@@ -146,6 +146,11 @@ ResolvedCommandState resolveRenderState(const RenderState& authored, const PassR
     takeFloor(pass.pointSize, resolved.state.pointSize, kMinimumPointSize);
     takeFloor(pass.lineWidth, resolved.state.lineWidth, kMinimumLineWidth);
 
+    // Culling is the pass' viewing switch too (see PassRenderState::cullMode): set, it beats both a StateNode's
+    // override and the material's two-sided statement - the viewport's "backface culling" switch is how a view looks
+    // at the content; unset leaves the content's authored word (DrawItem::applyMaterialSides, or the engine default).
+    take(pass.cullMode, resolved.state.cullMode);
+
     return resolved;
 }
 

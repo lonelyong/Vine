@@ -1,6 +1,6 @@
 # graphics scene graph: nodes, state, collection, layers, picking
 
-> **Status**: current (the relation between collection and snapshots is in `graphics-threading.md` §2.2; the backface-culling pass override, §2.13 / §4.2, is specified 2026-12-21 and lands with backlog `T119`)
+> **Status**: current (the relation between collection and snapshots is in `graphics-threading.md` §2.2; the backface-culling pass override, §2.13 / §4.2, is specified 2026-12-21 and landed with `T119`)
 > **Last verified**: 2026-12-21
 > **Scope**: strict tree, state folding, collection memo, layers and picking.
 > **Sources**: `Node.hpp` / `Group.hpp` / `StateNode.hpp` / `RenderState.hpp` / `StateResolution.hpp` /
@@ -116,8 +116,12 @@ fragment (`G10`). The one placement this cannot cover is an INSTANCE matrix, rec
 VIEWING SWITCH (`G4` `G14`; ADR-2026-12-21): `PassRenderState::cullMode` (optional, the same override semantics as
 `polygonMode`) folds at the override end of the priority table - unset leaves the content's authored cull mode (default
 `None`), a set value beats both a `StateNode` and the material's `double_sided` statement for every command the pass draws.
-The viewer-side field is `ViewStyle::cull_backfaces`, mapped to the picture pass' `state.cullMode` (`appfw-render-view.md`
-§2.5); a depth / shadow pass keeps the content's cull state.
+The viewer-side field is `ViewStyle::cull_backfaces`, mapped onto the PICTURE'S GEOMETRY PASSES (`appfw-render-view.md`
+§2.5): the picture pass when it draws geometry (the forward picture), otherwise the chain's `PassStage::Geometry` Scene
+passes (the deferred G-buffer) - a Fullscreen pass never carries a cull override (`Plan` refuses one, `FieldUnusedByKind`,
+because the generated full-screen triangle's winding is a BACK face under the backend's front-face constant, so a cull
+override on it would drop the whole picture). A depth / shadow pass, the background and the overlays keep the content's
+cull state.
 
 2.14 **A subtree's turn has two OSG spellings, and they are two states** (`G1` `G4` `G6` `G12`): the scene graph is
 OSG's, so its class names and their accessors are kept (`Group`, `MatrixTransform`, `PositionAttitudeTransform`,
@@ -309,7 +313,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | T5 | `SceneTest.SettingAParentedNodeAsRootDetachesIt` / `SceneTest.ARootAttachedElsewhereTakesTheSceneOutOfThePicture`. |
 | T6 | Transparent order: two transparent objects whose local coordinates are far from the origin have a command order consistent with their bounding boxes' distance (the current gap is `../bugs/graphics-transparent-sort-uses-origin.md`). |
 | T7 | Face orientation under a placement: a mirrored draw is the AUTHORED front to both readers — `VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace` (front, authored back, both cull directions, each with and without a mirror) and `VkContentDrawTest.AMirroredPlacementIsLitAsItsUnmirroredTwin` (a lit mirror image, against an unlit control). The derivation is device-free: `DrawItemTest.AMirroredPlacementReversesTheAuthoredWinding`, `VkStateMappingTest.TheFrontFaceStatesTheSdksCounterClockwiseRule`. |
-| T8 | The pass culling override folds at the override end of the priority table (beats content and the default; unset leaves the content's word) | `resolveRenderState` cases in `GraphicsTest` and a `VkContentDrawTest` pixel case (planned, backlog `T119`) |
+| T8 | The pass culling override folds at the override end of the priority table (beats content and the default; unset leaves the content's word) | `PassStateTest.ThePassCullOverrideBeatsContentAndTheDefaultAndUnsetLeavesContent`, `PassChainTest.AModeAndTheRowsBesideItAreOneStatement`, `VkContentDrawTest.ABackfaceCullingPassOverrideBeatsTheContentAuthoredCullMode` |
 
 ## 9. Status and Evolution
 
@@ -326,8 +330,9 @@ while an instance matrix is read per instance in the vertex stage, so a mirrored
 still be culled and shaded as the reverse of what it is (trigger: the first host that places mirrored instances through
 one draw; the fix is a split per handedness, which the collection can do inside the existing mechanism). A mirrored NODE
 is served (§2.13). The orthographic pick origin (`W1`), opacity-only blending (`W2`) and the double-sided import (`W3`)
-are landed here rather than tracked. Specified and not landed yet: the backface-culling pass override of §2.13 (backlog `T119`,
-ADR-2026-12-21).
+are landed here rather than tracked. The backface-culling pass override of §2.13 landed with backlog `T119`
+(ADR-2026-12-21): a Fullscreen pass refuses a cull override (`Plan`, `FieldUnusedByKind`), so the cull switch lands on
+the picture's geometry passes.
 
 ### 9.3 Compatibility / migration
 

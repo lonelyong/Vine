@@ -68,11 +68,15 @@ const uint VN_ALPHA_MODE_BLEND  = 2u;
 // per drawable costs one small write instead of a vertex-stream pass.
 // `model` is the drawable's world matrix (object -> world, column-major). It is the one place the world model is
 // published: the push range carries `view * model` only, so a HOST stage that needs the world matrix declares this
-// block and reads it. NO BUILT-IN STAGE READS `model` (review 18 Y8): the built-in vertex stages need the push
-// range's `model_view`, and their normal transform is derived from it in `vine_normal.glsl`.
+// block and reads it. NO BUILT-IN STAGE READS `model` (review 18 Y8): the built-in vertex stages read the push
+// range's `model_view` and the normal matrix below.
 // `params.x` is the drawable's effective opacity (scene x node x geometry); `params.y` is the point size in framebuffer
 // pixels (the vertex stages write it to gl_PointSize; 1.0 when nobody authored one); z and w are reserved for the user
 // parameter slot.
+// `normal` is the draw placement's normal matrix, `transpose(inverse(mat3(view * model)))` in view space, packed
+// once per draw (three std140 columns; lane 3 of each is padding, see ShaderAbi.hpp). The content vertex stages apply
+// it through `vine_normal.glsl`; an INSTANCED draw composes its per-instance factor there first, because the instance
+// matrix is per-instance vertex data and never reaches this block.
 //
 // It is its OWN set (1) because it is bound PER DRAWABLE with a dynamic offset: the scene shares one buffer
 // and one descriptor set, and each draw selects its slot.
@@ -80,6 +84,7 @@ layout(set = 1, binding = 0, std140) uniform VineDrawBlock
 {
     mat4 model;
     vec4 params;
+    mat3 normal;
 } vn_draw;
 #endif
 
@@ -88,7 +93,9 @@ layout(set = 1, binding = 0, std140) uniform VineDrawBlock
 // lights, positions AND directions already in VIEW space (so no world matrix is needed here).
 //
 // `position_kind[i].w` is the kind (LightType: 1 = directional, 2 = point, 3 = spot; -1 = an unused slot),
-// `direction_range[i].w` is the range (<= 0 = no cutoff), `cone[i]` holds cos(inner) / cos(outer) for a spot.
+// `direction_range[i].xyz` is the light's UNIT-LENGTH view-space direction (packLightBlock normalises it; zero for a
+// light that has none), `direction_range[i].w` is the range (<= 0 = no cutoff), `cone[i]` holds cos(inner) /
+// cos(outer) for a spot.
 // The arrays are PARALLEL rather than an array of structs because the ABI scanner sizes built-in member types
 // only (see ProgramAbi) - a struct array would be a declaration no layer could measure.
 //
@@ -109,6 +116,10 @@ layout(set = 0, binding = 6, std140) uniform VineLightsBlock
 // times the cone's smoothstep for a spot). A slot that is unused or cannot be evaluated returns 0, which is what
 // the shading loops skip on.
 //
+// THE STORED DIRECTIONS ARE UNIT LENGTH BY CONTRACT: `packLightBlock`'s `toViewDirection` normalises the direction and
+// the spot axis, so this function reads `direction_range[i].xyz` directly and normalises nothing per fragment. The
+// zero-length test stays because a slot whose direction nobody set is a light that contributes nothing.
+//
 // ONE function rather than a loop per program: the two programs that light (forward and deferred) differ in
 // where their surface data comes from, not in what a light IS - and a second copy of the attenuation/cone
 // arithmetic is exactly the drift this file exists to prevent.
@@ -128,7 +139,7 @@ float vnEvaluateLight(int vn_index, vec3 vn_pos, out vec3 vn_to_light)
         {
             return 0.0;
         }
-        vn_to_light = normalize(-vn_d);
+        vn_to_light = -vn_d;   // unit length by contract: no normalize here
         return 1.0;
     }
     // Point and spot: the vector from the fragment to the light, in view space.
@@ -156,7 +167,7 @@ float vnEvaluateLight(int vn_index, vec3 vn_pos, out vec3 vn_to_light)
         {
             return 0.0;
         }
-        float vn_cosine = dot(-vn_to_light, normalize(vn_raw_axis));
+        float vn_cosine = dot(-vn_to_light, vn_raw_axis);   // the axis is unit length by contract
         float vn_inner = vn_lights.cone[vn_index].x;
         float vn_outer = vn_lights.cone[vn_index].y;
         // A zero-width soft edge (inner == outer) is a hard cut; smoothstep would divide by zero there.

@@ -1,6 +1,6 @@
 # graphics material: one PBR model, a texture set, instances
 
-> **Status**: current (M1–M3 landed, M4 not done, see §9.1/§9.2; the draw-side normal matrix of §2.12 lands with backlog `T118`)
+> **Status**: current (M1–M3 landed, M4 not done, see §9.1/§9.2; the draw-side normal matrix of §2.12 landed with `T118`)
 > **Last verified**: 2026-12-21
 > **Scope**: the material data model, the texture set and sampling, instance overrides, upload dedup, forward/deferred consistency;
 > not the material DSL, runtime name reflection, bindless or IBL.
@@ -166,7 +166,7 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 | F9 | variant | `VN_TEXTURED` binary bit, sampler kind from the BaseColor slot + constant fallbacks | done |
 | F10 | upload dedup | composite instance revision; changing the asset rewrites instances | done |
 | F11 | diagnostics | a material texture that cannot be made resident leaves its slot absent and reports `vk.content.material_texture_skipped` once per episode | done (slot resolution enforces kind and colour space and the block's slot bits say which maps are bound; there is no host-side validator) |
-| F12 | normal transform | the authored normal reaches both shading paths through the inverse transpose of the placement: the draw factor is packed per draw in `VineDrawBlock::normal`, the instance factor is composed in the vertex stage (instance matrix included) | done (draw factor: specified, backlog `T118`) |
+| F12 | normal transform | the authored normal reaches both shading paths through the inverse transpose of the placement: the draw factor is packed per draw in `VineDrawBlock::normal`, the instance factor is composed in the vertex stage (instance matrix included) | done |
 
 ### 3.2 F1–F2 asset and instance
 
@@ -387,7 +387,7 @@ and then call the same function. All three alpha branches are in the shading: Op
 Blend uses that product as output alpha, and sorting and the blend switch read the same classification result. Slot
 kind/format violations clear the presence bit and report `vk.content.material_texture_skipped` at slot resolution (F11); the
 two-sided statement resolves into the draw's cull state unless a StateNode states one (§2.13). The normal transform's draw factor
-is specified to move into `VineDrawBlock::normal` (ADR-2026-12-21, backlog `T118`); the per-instance factor stays in the vertex
+is packed into `VineDrawBlock::normal` by `packDrawBlock` (ADR-2026-12-21, `T118`); the per-instance factor stays in the vertex
 stage.
 
 ### 9.2 Known gaps / backlog
@@ -396,7 +396,6 @@ stage.
   and `models::PbrMaterial` carries no texture references, alpha mode/cutoff or occlusion.
 - The derivative tangent basis under mirrored UVs is a known approximation, not a bug; introduce a tangent channel when needed.
 - IBL, SSAO and transmission (KHR_materials_transmission) are outside this design.
-- The draw-side normal matrix (§2.12, F12) is specified and not landed yet: backlog `T118`.
 
 ### 9.3 Compatibility / migration
 

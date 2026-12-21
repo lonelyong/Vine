@@ -62,7 +62,7 @@ TEST(AppShellCatalogueTest, HiddenAndExcludedCommandsGetNoButton)
     ASSERT_NE(feature_group, nullptr);
 
     EXPECT_EQ(buttonCount(*pipeline_group), 2);
-    EXPECT_EQ(buttonCount(*feature_group), 5) << "the seven entries minus the hidden Wireframe and the excluded Shadows";
+    EXPECT_EQ(buttonCount(*feature_group), 6) << "the eight entries minus the hidden Wireframe and the excluded Shadows";
 }
 
 TEST(AppShellCatalogueTest, AGroupWithNothingShownIsNotAdded)
@@ -93,8 +93,8 @@ TEST(AppShellCatalogueTest, ATabWithNothingShownIsNotAdded)
         vn::String(vn::app_shell::kPipelineForwardCommand),      vn::String(vn::app_shell::kPipelineDeferredCommand),
         vn::String(vn::app_shell::kShadingModeLitCommand),       vn::String(vn::app_shell::kShadingModeFlatCommand),
         vn::String(vn::app_shell::kShadingModeUnlitCommand),     vn::String(vn::app_shell::kShadingModeNormalsCommand),
-        vn::String(vn::app_shell::kShadingModeWireframeCommand), vn::String(vn::app_shell::kShadowsCommand),
-        vn::String(vn::app_shell::kAntiAliasingCommand),
+        vn::String(vn::app_shell::kShadingModeWireframeCommand), vn::String(vn::app_shell::kBackfaceCullingCommand),
+        vn::String(vn::app_shell::kShadowsCommand),              vn::String(vn::app_shell::kAntiAliasingCommand),
     };
 
     vn::app_shell::buildAppShellRibbon(wnd.get(), policy);

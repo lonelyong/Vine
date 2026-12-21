@@ -105,10 +105,13 @@ TEST(ShaderAbiTest, ThePushRangeIsTwoMatricesAndTheHostProgramContract)
 
 TEST(ShaderAbiTest, DrawBlockIsOneMatrixPlusTheParameterSlot)
 {
-    EXPECT_EQ(sizeof(VineDrawBlock), 80u);
+    // The draw block grew by the std140 normal matrix (ADR-2026-12-21, backlog T118): `model` (64 B) and `params`
+    // (16 B) keep their offsets and `normal` (three 16-byte columns, 48 B) follows at 80, for 128 B in all.
+    EXPECT_EQ(sizeof(VineDrawBlock), 128u) << "model (64) + params (16) + the std140 normal mat3 (48)";
     EXPECT_EQ(alignof(VineDrawBlock), 16u);
     EXPECT_EQ(offsetof(VineDrawBlock, model), 0u);
     EXPECT_EQ(offsetof(VineDrawBlock, params), 64u);
+    EXPECT_EQ(offsetof(VineDrawBlock, normal), 80u);
 }
 
 TEST(ShaderAbiTest, ShadowBlockIsTheViewToLightMatrixPlusItsParameters)

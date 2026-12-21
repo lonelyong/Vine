@@ -8569,7 +8569,7 @@ TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
     stats_row.enabled  = false;
     rows.push_back(stats_row);
 
-    ASSERT_TRUE(chain->restyle(ShadingMode::Unlit, rows).applied());
+    ASSERT_TRUE(chain->restyle(ShadingMode::Unlit, false, rows).applied());
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Unlit);
     EXPECT_FALSE(chain->isPassEnabled(gizmo));
     EXPECT_FALSE(chain->isPassEnabled(stats));
@@ -8580,15 +8580,29 @@ TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
     PassDesc       foreign;
     foreign.name                  = u8"not_this_chains_pass";
     const PassDesc foreign_rows[] = { foreign };
-    const ChainOutcome foreign_outcome = chain->restyle(ShadingMode::Normals, foreign_rows);
+    const ChainOutcome foreign_outcome = chain->restyle(ShadingMode::Normals, false, foreign_rows);
     EXPECT_TRUE(foreign_outcome.notStated()) << "a row this chain does not state refuses the set";
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Unlit);
     EXPECT_FALSE(chain->isPassEnabled(gizmo)) << "a refused statement changes nothing";
 
     // The one-row case is the whole-style verb with no rows beside it (setShadingMode IS this call).
-    ASSERT_TRUE(chain->restyle(ShadingMode::Wireframe).applied());
+    ASSERT_TRUE(chain->restyle(ShadingMode::Wireframe, false).applied());
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Wireframe);
     EXPECT_FALSE(chain->isPassEnabled(gizmo)) << "the rows stated before stay stated";
+
+    // THE CULL SWITCH IS THE PICTURE'S GEOMETRY STATE (PassRenderState::cullMode): on states `CullMode::Back` on the
+    // forward picture pass (it draws the geometry), and off RESETS the override - not `CullMode::None`, which would be
+    // a second way for a view to overrule every material's `double_sided` and every StateNode's authored cull mode.
+    ASSERT_TRUE(chain->restyle(ShadingMode::Wireframe, true).applied());
+    EXPECT_TRUE(chain->cullBackfaces());
+    EXPECT_EQ(chain->picturePass()->declaration().state.cullMode, CullMode::Back);
+    // setShadingMode states the MODE ALONE: the cull override the picture pass carries survives it.
+    ASSERT_TRUE(chain->setShadingMode(ShadingMode::Flat).applied());
+    EXPECT_TRUE(chain->shadingMode() == ShadingMode::Flat);
+    EXPECT_TRUE(chain->cullBackfaces()) << "setShadingMode does not touch the picture's cull state";
+    ASSERT_TRUE(chain->restyle(ShadingMode::Flat, false).applied());
+    EXPECT_FALSE(chain->cullBackfaces());
+    EXPECT_FALSE(chain->picturePass()->declaration().state.cullMode.has_value()) << "off resets the override; it is not CullMode::None";
 }
 
 TEST(PassChainTest, ASampleCountAboveTheDeviceLimitRefusesTheBuild)

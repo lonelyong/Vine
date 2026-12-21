@@ -16,16 +16,19 @@ TMPL_PREFIX bool Matrix3x3<T, Order>::invert()
     if (math::isZero(det, EPS<T>()))
         return false;
 
-    const T   inv_det = T(1) / det;
+    const T inv_det = T(1) / det;
+    // THE ADJUGATE IS THE TRANSPOSE OF THE COFACTOR MATRIX: inverse(r, c) = cofactor(c, r) / det, so each cofactor
+    // goes to (column, row). Storing it at (row, column) gave the inverse TRANSPOSE - which equals the inverse only
+    // for a symmetric matrix, and a diagonal-only test could not tell the two apart.
     Matrix3x3 adj;
     adj.element(0, 0) = (e * i - f * h);
-    adj.element(1, 0) = -(b * i - c * h);
-    adj.element(2, 0) = (b * f - c * e);
-    adj.element(0, 1) = -(d * i - f * g);
+    adj.element(0, 1) = -(b * i - c * h);
+    adj.element(0, 2) = (b * f - c * e);
+    adj.element(1, 0) = -(d * i - f * g);
     adj.element(1, 1) = (a * i - c * g);
-    adj.element(2, 1) = -(a * f - c * d);
-    adj.element(0, 2) = (d * h - e * g);
-    adj.element(1, 2) = -(a * h - b * g);
+    adj.element(1, 2) = -(a * f - c * d);
+    adj.element(2, 0) = (d * h - e * g);
+    adj.element(2, 1) = -(a * h - b * g);
     adj.element(2, 2) = (a * e - b * d);
 
     for (int i = 0; i < 3; ++i) {

@@ -316,16 +316,29 @@ TEST(EmbeddedShadersTest, TheContentVertexStagesSizeTheirPointsFromTheDrawBlock)
 
 TEST(EmbeddedShadersTest, TheContentVertexStagesTransformNormalsThroughTheOneFragment)
 {
-    // REVIEW 11 V2: a placement may scale its axes unevenly (a scale vector is legal, and an instance matrix can
-    // carry one), and then a normal turns by the INVERSE TRANSPOSE of the model-view - not by the matrix itself.
-    // Both content vertex stages have to state that one rule; a stage that lost the include still compiles, it just
-    // shades a direction the surface does not have, which is why the spelling is checked in the SHIPPED text.
+    // REVIEW 11 V2 / ADR-2026-12-21: a placement may scale its axes unevenly (a scale vector is legal, and an
+    // instance matrix can carry one), and then a normal turns by the INVERSE TRANSPOSE of the placement. The draw
+    // placement's factor is packed once per draw (`VineDrawBlock::normal`, packDrawBlock) and the stages apply it
+    // with `vnTransformNormal`; the instance factor composes FIRST through the same fragment, because an instance
+    // matrix is per-instance vertex data that never reaches the per-draw packing. Both content vertex stages carry
+    // the one rule - a stage that lost the include still compiles, it just shades a direction the surface does not
+    // have - and neither inverts the combined model-view per vertex any more.
     for (const std::u8string_view source : { kBuiltinForwardVert, kBuiltinGbufferVert }) {
         const std::string text = asByteString(source);
         EXPECT_NE(text.find("vec3 vnTransformNormal("), std::string::npos)
             << "the stage must carry vine_normal.glsl's one rule (its fragment was not inlined)";
-        EXPECT_NE(text.find("vn_view_normal = vnTransformNormal(vn_model_view, vn_Normal);"), std::string::npos)
-            << "the normal must go through that function with the instance matrix already folded into the placement";
+        EXPECT_NE(text.find("vec3 vnTransformInstanceNormal("), std::string::npos)
+            << "the instance factor is composed by the same fragment";
+        EXPECT_NE(text.find("vn_view_normal = vnTransformNormal(vn_draw.normal, vn_object_normal);"), std::string::npos)
+            << "the normal must be turned by the DRAW placement's packed normal matrix (VineDrawBlock::normal)";
+        EXPECT_NE(text.find("vn_object_normal = vnTransformInstanceNormal(mat3(vn_InstanceModel), vn_object_normal);"), std::string::npos)
+            << "an instanced draw composes the per-instance inverse transpose FIRST: (view*model*instance)^-T = (view*model)^-T * instance^-T";
+        EXPECT_NE(text.find("#define VN_PARAM_DRAW"), std::string::npos)
+            << "the vertex stage must declare the draw block it reads the normal matrix from";
+        EXPECT_EQ(text.find("inverse(mat3(vn_model_view"), std::string::npos)
+            << "the inverse transpose is packed per draw; a per-vertex inverse of the combined model-view is the cost the draw block removed";
+        EXPECT_EQ(text.find("inverse(mat3(vn_pc.modelView"), std::string::npos)
+            << "the combined model-view must not be inverted in the vertex stage";
         EXPECT_EQ(text.find("vn_view_normal = mat3("), std::string::npos)
             << "the raw upper-3x3 spelling is only the normal transform for a rigid or uniformly scaled placement";
     }
@@ -700,6 +713,27 @@ TEST(EmbeddedShadersTest, EveryBuiltInProgramIsOneObjectPerText)
     EXPECT_NE(deferredLightProgram().get(), shadowedDeferredLightProgram().get());
     EXPECT_NE(fullscreenCopyProgram(1).get(), fullscreenCopyProgram(2).get());
     EXPECT_NE(fullscreenCopyProgram(1).get(), fullscreenCopyProgram(1, FullscreenCopyChannels::Alpha).get());
+}
+
+TEST(EmbeddedShadersTest, TheLightEvaluationReadsTheStoredUnitDirectionsWithoutRenormalising)
+{
+    // T120 (backlog): `packLightBlock`'s `toViewDirection` normalises every stored light direction and the spot axis,
+    // so the shading fragment reads `direction_range[i].xyz` directly - a per-fragment `normalize()` of an already
+    // unit vector was pure cost. The zero-length tests stay (a slot whose direction nobody set contributes nothing),
+    // and the contract is stated where the block is declared (`vine_params.glsl` / `LightAbi.hpp`).
+    for (const std::u8string_view source : { kBuiltinForwardFrag, kBuiltinDeferredLightingFrag }) {
+        const std::string text = asByteString(source);
+        EXPECT_NE(text.find("UNIT-LENGTH view-space direction"), std::string::npos)
+            << "the light block's direction_range contract must be stated in the stage's text";
+        EXPECT_EQ(text.find("normalize(-vn_d)"), std::string::npos)
+            << "the directional light's stored direction is unit length by contract";
+        EXPECT_EQ(text.find("normalize(vn_raw_axis)"), std::string::npos)
+            << "the spot axis is unit length by contract";
+        EXPECT_NE(text.find("vn_to_light = -vn_d;"), std::string::npos) << "the stored direction is used directly";
+        EXPECT_NE(text.find("dot(-vn_to_light, vn_raw_axis)"), std::string::npos);
+        EXPECT_NE(text.find("dot(vn_d, vn_d) < 1e-6"), std::string::npos) << "the zero-length guard stays";
+        EXPECT_NE(text.find("dot(vn_raw_axis, vn_raw_axis) < 1e-6"), std::string::npos) << "the zero-length guard stays";
+    }
 }
 
 } // namespace

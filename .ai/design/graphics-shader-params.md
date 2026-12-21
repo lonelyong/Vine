@@ -1,6 +1,6 @@
 # graphics shader parameter ABI: block definitions, dedup and names
 
-> **Status**: current (P0 implemented: GLSL declaration dedup + build-time inline; P1 not done, see §9.2; the draw block's normal matrix, §2.9, is specified and lands with backlog `T118`)
+> **Status**: current (P0 implemented: GLSL declaration dedup + build-time inline; P1 not done, see §9.2; the draw block's normal matrix, §2.9, and the light block's unit-direction contract, §2.2, landed with `T118` / `T120`)
 > **Last verified**: 2026-12-21
 > **Scope**: the declaration home, name resolution and the backend's byte-writing contract for the four parameter blocks draw / material / shadow / lights and for the 128-byte `VinePushRange`, which is the whole host-program contract and states what the view data a content draw carries is (2.8).
 > **Sources**: `ShaderAbi.hpp` / `LightAbi.hpp` / `shaders/vine_params.glsl` (the current block layout).
@@ -342,7 +342,8 @@ ask this ABI yet - [ADR-2026-11-26](../decisions/ADR-2026-11-26-host-program-con
 | T6 | Each program declares only its own blocks | `ShaderAbiTest` (one entry per block) + `EmbeddedShadersTest`: forward declares 5 bindings, gbuffer 1 |
 | T7 | The host-program contract has one home | `grep -rn 'VineViewBlock\|buildViewBlock' src` is empty; `ShaderAbiTest.ThePushRangeIsTwoMatricesAndTheHostProgramContract` pins size and offsets; `grep -rn 'struct.*PushRange' src` finds the SDK declaration only |
 | T8 | The draw block's normal matrix is the inverse transpose of the draw placement, and the block's size/offsets are pinned | `ShaderAbiTest.DrawBlockIsOneMatrixPlusTheParameterSlot` (updated: 128 B, `normal` at 80) + `DrawBlockTest` (packed normal columns, non-uniform scale, zero-determinant fallback) |
-| T9 | Both content vertex stages read `vn_draw.normal` through `vine_normal.glsl` and no placed path calls `inverse(`; an instanced draw composes the instance factor | `EmbeddedShadersTest.TheContentVertexStagesTransformNormalsThroughTheOneFragment` (updated) + `VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose` (pixel witness) |
+| T9 | Both content vertex stages read `vn_draw.normal` through `vine_normal.glsl` and no placed path calls `inverse(`; an instanced draw composes the instance factor | `EmbeddedShadersTest.TheContentVertexStagesTransformNormalsThroughTheOneFragment` (updated) + `VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose` (pixel witness, singular placement included) |
+| T10 | `vnEvaluateLight` reads the stored unit directions without re-normalising and keeps the zero-length guards; the contract is stated on the block | `EmbeddedShadersTest.TheLightEvaluationReadsTheStoredUnitDirectionsWithoutRenormalising` |
 
 ## 9. Status and Evolution
 
@@ -355,13 +356,17 @@ the same copy. Bytes and the existing tests are unchanged.
 The light block is a "typed light array" (position / direction / range / cone angle, one UBO shared by both paths),
 see [ADR](../decisions/ADR-2026-10-24-light-block-typed-lights.md).
 
-§2.9 (the draw-block normal matrix) and the light block's unit-direction contract (§2.2) are specified 2026-12-21 and land
-with backlog `T118` / `T120`; `VineDrawBlock` stays 80 B until then.
+§2.9 (the draw-block normal matrix, `T118`) and the light block's unit-direction contract (§2.2, `T120`) landed
+2026-12-21: `VineDrawBlock` is 128 B (`normal` at 80, std140 `mat3`), `packDrawBlock(model, model_view, ...)` packs
+`transpose(inverse(mat3(model_view)))`, the content vertex stages apply it in one `mat3 * vec3`, and `vnEvaluateLight`
+reads the stored unit directions without re-normalising (zero-length guards kept). `VN_RENDER_BACKEND_ABI_VERSION` is
+39u. The C++ inverse transpose goes through `Matrix3x3::inverted()`, whose adjugate was transposed - fixed in the same
+batch (`Matrix3x3Test.invertIsTheTrueInverseNotItsTranspose`).
 
 ### 9.2 Known gaps / backlog
 
 P1 (the name table and `Material::set`, user extension points, `ParameterSink`) is trigger-gated, see
-`../backlog/graphics.md` §2.5. The material block is already PBR (see `graphics-material.md` F4), and the texture set / BRDF / instances advance per that file's §9.2 M2–M4. Open implementation items recorded with this spec: `T118` (§2.9 draw-block normal matrix) and `T120` (`vnEvaluateLight`'s redundant `normalize`s); `S33` is the trigger-gated per-instance normal matrix attribute.
+`../backlog/graphics.md` §2.5. The material block is already PBR (see `graphics-material.md` F4), and the texture set / BRDF / instances advance per that file's §9.2 M2–M4. `T118` and `T120` are landed; `S33` is the trigger-gated per-instance normal matrix attribute.
 
 ### 9.3 Compatibility / migration
 

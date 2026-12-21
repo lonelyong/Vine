@@ -132,3 +132,6 @@
 # 38 - backend-owned mechanism headers moved out of the SDK into gfx_backend_vk/internal; the contract closure lost
 #      them and attributes LoadOp/StoreOp/AttachmentOps to AttachmentPolicy.hpp. No crossing layout or vtable moved.
 38 81f79519aff4403f1f06a6af49e5d9325ae3e6a203b8a913ae61dff37cf94ae1
+# 39 - VineDrawBlock gained the std140 normal mat3 (80 -> 128 B, packed by packDrawBlock) and PassRenderState gained
+#      `cullMode` (std::optional<CullMode>): both crossing values the backend folds grew (ADR-2026-12-21, T118/T119).
+39 58751b196952d4e6526198d616c814208ab9ac9df7684009f2e8c911ceb94d5c

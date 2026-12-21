@@ -58,10 +58,14 @@ void main()
 #endif
     vec4 vn_view_position = vn_model_view * vec4(vn_Vertex, 1.0);
     vn_view_pos = vn_view_position.xyz;
-    // The same rule the forward stage states, from the same fragment (vine_normal.glsl): the instance matrix is part of
-    // the placement, so the inverse transpose is taken of the combined matrix and a non-uniform instance scale is
-    // handled without a second spelling.
-    vn_view_normal = vnTransformNormal(vn_model_view, vn_Normal);
+    // The same rule the forward stage states, from the same fragment (vine_normal.glsl): the draw placement's inverse
+    // transpose is packed once per draw (VineDrawBlock::normal), and an instance matrix composes its own factor here
+    // first - (view * model * instance)^-T = (view * model)^-T * instance^-T.
+    vec3 vn_object_normal = vn_Normal;
+#ifdef VN_INSTANCED
+    vn_object_normal = vnTransformInstanceNormal(mat3(vn_InstanceModel), vn_object_normal);
+#endif
+    vn_view_normal = vnTransformNormal(vn_draw.normal, vn_object_normal);
 #ifdef VN_VERTEX_COLOR
     vn_color = vn_Color;
 #endif

@@ -32,6 +32,7 @@ inline constexpr const char8_t* kShadingModeFlatCommand      = u8"set_shading_fl
 inline constexpr const char8_t* kShadingModeUnlitCommand     = u8"set_shading_unlit";
 inline constexpr const char8_t* kShadingModeNormalsCommand   = u8"set_shading_normals";
 inline constexpr const char8_t* kShadingModeWireframeCommand = u8"set_shading_wireframe";
+inline constexpr const char8_t* kBackfaceCullingCommand      = u8"toggle_backface_culling";
 inline constexpr const char8_t* kPipelineForwardCommand      = u8"set_pipeline_forward";
 inline constexpr const char8_t* kPipelineDeferredCommand     = u8"set_pipeline_deferred";
 inline constexpr const char8_t* kShadowsCommand              = u8"toggle_shadows";
@@ -88,6 +89,21 @@ bool isShadowsEnabled();
  * @return true when the target's own picture is declared with more than one sample.
  */
 bool isAntiAliasingEnabled();
+
+/**
+ * @brief Answers whether the current command target's 3D area culls back faces in its picture's geometry passes.
+ *
+ * @details
+ * - THE LIVE CHAIN'S ANSWER (`PassChain::cullBackfaces()`): it reads the declared cull override of the picture's
+ *   geometry passes, so a host chain's picture reads correctly - a style works through a chain the viewer did not
+ *   build, unlike a recipe fact. Before the first build there is no chain, and the stored style is the request.
+ * - The switch beats content-authored culling (`StateNode::setCullMode`, a material's `double_sided`) while on, and
+ *   resets the override while off, so the button reports the view's switch, not any material's word.
+ *
+ * @return true when the target area's picture geometry passes cull back faces (or the stored style asks for it
+ *         before a build).
+ */
+bool isBackfaceCullingEnabled();
 
 /**
  * @brief Common part of every Render-tab item: what the button asks, and the ONE verb that states it.
@@ -305,6 +321,28 @@ class SetShadingWireframeCommand : public StyleCommand
     void choose(vn::appfw::gui::ViewStyle& style) const override
     {
         style.mode = vn::graphics::ShadingMode::Wireframe;
+    }
+};
+
+/// Backface culling: the picture's geometry passes drop back faces (a viewing switch - a STYLE command: one
+/// declaration diff, never a build).
+class ToggleBackfaceCullingCommand final : public StyleCommand
+{
+    VN_OBJECT_META_DECL;
+    VN_DECLARE_COMMAND(ToggleBackfaceCullingCommand, kBackfaceCullingCommand)
+
+  public:
+    String description() const override
+    {
+        return vn::appfw::translate("app_shell", "Backface culling: drop the back faces of the viewed content (a viewing switch, no rebuild)");
+    }
+
+  protected:
+    bool availableOn(const vn::appfw::gui::Viewer& viewer) const override;
+    vn::String unavailableDetail() const override;
+    void choose(vn::appfw::gui::ViewStyle& style) const override
+    {
+        style.cull_backfaces = !style.cull_backfaces;
     }
 };
 

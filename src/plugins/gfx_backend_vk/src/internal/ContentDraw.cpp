@@ -100,17 +100,22 @@ vn::math::Mat4d foldToDeviceClip(const vn::math::Mat4d& projection) noexcept
 }
 
 /**
- * @brief Fills the push range from a pass' camera and one drawable's model matrix.
+ * @brief Fills the push range from a pass' camera and one drawable's model-view placement.
  *
- * @param camera The pass' camera snapshot (its projection is folded, see foldToDeviceClip).
- * @param model  The drawable's world transform.
+ * @details
+ * - THE MODEL-VIEW PRODUCT IS THE CALLER'S (`view * model`): the draw block's normal matrix is the inverse transpose
+ *   of the same product (`packDrawBlock`), so a recorded command multiplies it ONCE and hands the one value to both
+ *   consumers.
+ *
+ * @param camera     The pass' camera snapshot (its projection is folded, see foldToDeviceClip).
+ * @param model_view `view * model` for THIS drawable, column-major.
  * @return The range's bytes.
  */
-detail::PushRangeConstants pushConstantsOf(const vn::graphics::CameraSnapshot& camera, const vn::math::Mat4d& model) noexcept
+detail::PushRangeConstants pushConstantsOf(const vn::graphics::CameraSnapshot& camera, const vn::math::Mat4d& model_view) noexcept
 {
     detail::PushRangeConstants push{};
     copyMatrix(foldToDeviceClip(camera.projection), push.projection);
-    copyMatrix(camera.view * model, push.model_view);
+    copyMatrix(model_view, push.model_view);
     return push;
 }
 
@@ -560,8 +565,11 @@ void ContentDraw::record(const DrawScope&                         scope,
         if (material_values != nullptr) {
             vn::graphics::packMaterialBlock(*material_values, texture_flags, material_block);
         }
+        // THE PLACEMENT, BUILT ONCE: `view * model` feeds the push range below and the draw block's normal matrix
+        // (the inverse transpose of the same product), so the two consumers cannot see two placements.
+        const vn::math::Mat4d       model_view = draw.view.camera.view * command.model_matrix;
         vn::graphics::VineDrawBlock draw_block{};
-        (void)vn::graphics::packDrawBlock(command.model_matrix, command.opacity, resolved.state.pointSize, draw_block);
+        (void)vn::graphics::packDrawBlock(command.model_matrix, model_view, command.opacity, resolved.state.pointSize, draw_block);
         writeSlice(slice, material_block, lights_block, draw_block, shadow_block);
 
         const VkDescriptorSet content_set = scratch.contentSetFor(slots, shadow_view, shadow_sampler);
@@ -602,7 +610,7 @@ void ContentDraw::record(const DrawScope&                         scope,
                                              4U,
                                              offsets);
 
-        const detail::PushRangeConstants push = pushConstantsOf(draw.view.camera, command.model_matrix);
+        const detail::PushRangeConstants push = pushConstantsOf(draw.view.camera, model_view);
         caches.table().vkCmdPushConstants(commands,
                                         caches.contentPipelineLayout(),
                                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

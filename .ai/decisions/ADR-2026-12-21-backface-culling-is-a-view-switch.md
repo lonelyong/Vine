@@ -1,6 +1,6 @@
 # ADR-2026-12-21: backface culling is a view switch, stated on the pass and the style
 
-- Status: accepted (specified 2026-12-21; implementation tracked as backlog `T119`)
+- Status: accepted (specified 2026-12-21; implemented 2026-12-21, backlog `T119`)
 - Date: 2026-12-21
 - Related: `../design/graphics-scene.md` (§2.3, §2.13, §3.1 F11, §4.2, §8), `../design/appfw-render-view.md` (§2.2, §2.5, §2.8, §3.1.7 F7, §5 C7, §8), `../design/graphics-material.md` §2.13, `PassDesc.hpp`, `StateResolution.hpp`, `ViewerOptions.hpp`, `PassChain.cpp`, `Viewer.cpp`
 
@@ -44,16 +44,19 @@ fact (`mode` -> `program` + `state.polygonMode`, overlay visibility -> `enabled`
    and RESET (unset, not `None`) when false. The mapping lives in the one style -> `PassDesc` mapping
    (`PassChain::pictureDeclaration` / `PassChain::restyle`), and `Viewer::setStyle` states the difference as ONE plan like
    the mode (`Viewer.cpp` `styleChain`), so the switch never builds or allocates.
-3. **The override lands on the PICTURE pass only**: depth / shadow passes state their own `PassRenderState` and keep the
-   content's cull mode (a shadow map's two-sided record is orthogonal to how the picture is viewed; a single-sided thin
-   caster must not lose its shadow).
+3. **The override lands on the picture's GEOMETRY passes** (see the amendment below; the original wording was "the
+   picture pass only"): the picture pass itself when it draws geometry (`DrawKind::Scene` - the forward picture),
+   otherwise the chain's `PassStage::Geometry` Scene passes (the deferred G-buffer). Depth / shadow passes state their
+   own `PassRenderState` and keep the content's cull mode (a shadow map's two-sided record is orthogonal to how the
+   picture is viewed; a single-sided thin caster must not lose its shadow), and a Fullscreen pass never carries a cull
+   override (`Plan` refuses one, `FieldUnusedByKind`).
 4. **No backend change**: the vk backend already reads `resolved.state.cullMode` and emits `vkCmdSetCullMode` as dynamic
    state (only when the value differs); a mirrored draw keeps its `vkCmdSetFrontFace` flip, so `Back` culls the AUTHORED
    back face in every view.
 5. **The UI switch** is a style command beside the shading-mode commands in `app_shell` (`StyleCommand` family): it sets
-   `ViewStyle::cull_backfaces` through `Viewer::setStyle`, and the checked state reads the live picture pass'
-   `declaration().state.cullMode == CullMode::Back` (falling back to the stored style when no chain exists, the live-chain
-   rule of `appfw-render-view.md` §2.9).
+   `ViewStyle::cull_backfaces` through `Viewer::setStyle`, and the checked state reads the live chain's
+   `PassChain::cullBackfaces()` (falling back to the stored style when no chain exists, the live-chain rule of
+   `appfw-render-view.md` §2.9).
 
 ## Consequences
 
@@ -85,3 +88,24 @@ fact (`mode` -> `program` + `state.polygonMode`, overlay visibility -> `enabled`
   back faces pay (the forward fragment's `discard` keeps early-Z unguaranteed)
 - `../design/graphics-scene.md` §2.13 / §9.2, `../design/graphics-material.md` §2.13, `../design/appfw-render-view.md`
   §2.5 / §2.8
+
+## Amendment (2026-12-21, implementation)
+
+- **Why decision 3 changed to the picture's geometry passes**: the deferred picture pass is a FULL-SCREEN pass
+  (`deferred_lighting` / `present`), and `recordFullscreen` applies `resolved.state.cullMode` to its one generated
+  triangle - whose winding is a BACK face under `StateMapping::kFrontFace`, so a cull override there would have removed
+  the whole deferred picture while culling no geometry. The switch therefore lands on the passes that rasterise the
+  viewed content's geometry: the picture pass when it is a `DrawKind::Scene` pass (the forward picture), otherwise the
+  chain's `PassStage::Geometry` Scene passes (the deferred G-buffer). `Plan` refuses a cull override on a Fullscreen
+  pass (`FieldUnusedByKind`, like `topology`), and `PassChain::cullBackfaces()` answers from the same targets. Depth /
+  shadow passes, the background and the overlays keep the content's cull state as decided.
+- **Names landed**: `PassChain::restyle(ShadingMode, bool cull_backfaces, span<const PassDesc> rows)` states the whole
+  style in one plan; the private `restylePicture` is the one implementation, and `setShadingMode` (mode alone) passes
+  `std::nullopt` so a host picture pass' authored cull state survives. `Viewer::styleChain` diffs `cullBackfaces()` and
+  calls `restyle` whenever the mode OR the cull switch moved. The ribbon command is `ToggleBackfaceCullingCommand`
+  (`toggle_backface_culling`, icon `backface_culling.svg`); the checked provider is `isBackfaceCullingEnabled()`.
+- **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 38u -> 39u together with the T118 `VineDrawBlock` growth in the same batch;
+  `scripts/backend_abi_baseline.txt` carries `39 58751b196952d4e6526198d616c814208ab9ac9df7684009f2e8c911ceb94d5c`.
+- **Measurement**: the MeshStudio A/B fps comparison on `F:\parts\dvsxcv.stl` was not re-run in this batch (the fps
+  readout needs an interactive window); the earlier measurement (lit ~50 fps vs unlit / wireframe ~90 fps with the
+  same vertex stage) remains the reason the fragment stage is the limiter a closed solid's back faces pay for.

@@ -26,7 +26,10 @@ namespace
  *   per-geometry program the content came with - which is exactly what a null override means. Wireframe is the same
  *   idea one layer down: the pass RASTERISES the triangles as their edges (unlit, so the structure reads instead of
  *   the shading), and clearing that override is how every other mode goes back to surfaces.
- * - ONE MAPPING (`G1`): the statement a mode is lives here, so `setShadingMode` and `restyle` cannot spell it twice.
+ * - The backface-culling switch is NOT a program: `restylePicture` states it on the picture's geometry passes
+ *   (`appendCullTargets`), and a full-screen picture pass never carries a cull override (see Plan).
+ * - ONE MAPPING (`G1`): the statement a mode is lives here, so `setShadingMode`, `restyle` and a viewer's style diff
+ *   cannot spell it twice.
  *
  * @param mode    What the picture is to mean.
  * @param current The picture pass' declaration (every other field survives the statement).
@@ -123,6 +126,38 @@ ShadingMode PassChain::shadingMode() const noexcept
     return mode_;
 }
 
+void PassChain::appendCullTargets(std::vector<String>& targets) const
+{
+    const sptr<RenderPass> picture = picturePass();
+    if (picture != nullptr && picture->declaration().kind == DrawKind::Scene) {
+        targets.push_back(picture->declaration().name);
+        return;
+    }
+    // A full-screen picture pass has no geometry: the chain's geometry-stage content passes are the picture's
+    // geometry (the deferred G-buffer), if it has any.
+    for (const StatedPass& row : rows_) {
+        if (row.declaration.kind == DrawKind::Scene && row.declaration.stage == PassStage::Geometry) {
+            targets.push_back(row.declaration.name);
+        }
+    }
+}
+
+bool PassChain::cullBackfaces() const
+{
+    std::vector<String> targets;
+    appendCullTargets(targets);
+    if (targets.empty()) {
+        return false; // nothing rasterises geometry for this picture: there is nothing to cull
+    }
+    for (const String& target : targets) {
+        const sptr<RenderPass> pass = registry_.findFor(target, scope_);
+        if (pass != nullptr && pass->declaration().state.cullMode != CullMode::Back) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool PassChain::canExpress(ShadingMode mode) const
 {
     const sptr<RenderPass> picture = picturePass();
@@ -136,11 +171,17 @@ bool PassChain::canExpress(ShadingMode mode) const
 
 ChainOutcome PassChain::setShadingMode(ShadingMode mode)
 {
-    // THE MODE AND NOTHING ELSE: the whole-style verb with no row stated beside the picture (see restyle).
-    return restyle(mode);
+    // THE MODE AND NOTHING ELSE: the picture's cull state (a host's picture pass may author one) is left as it is.
+    return restylePicture(mode, std::nullopt, {});
 }
 
-ChainOutcome PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows)
+ChainOutcome PassChain::restyle(ShadingMode mode, bool cull_backfaces, std::span<const PassDesc> rows)
+{
+    // THE WHOLE STYLE: the mode, the cull switch and the caller's rows in one plan (see restylePicture).
+    return restylePicture(mode, cull_backfaces, rows);
+}
+
+ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cull_backfaces, std::span<const PassDesc> rows)
 {
     const sptr<RenderPass> picture = picturePass();
     if (picture == nullptr) {
@@ -170,16 +211,51 @@ ChainOutcome PassChain::restyle(ShadingMode mode, std::span<const PassDesc> rows
     }
     mode_refused_.rearm(); // the condition is over: the next refusal is a new episode
 
-    // ONE PLAN FOR THE WHOLE STATEMENT (`G4` / `G10`): the picture row (what the mode means) and the caller's rows
-    // (the fields stated beside it - an overlay's enabled flag above all) are handed over as this chain's shape, so
-    // the engine validates and applies them together; nothing is half stated when it refuses.
+    // ONE PLAN FOR THE WHOLE STATEMENT (`G4` / `G10`): the picture row (what the mode means), the cull switch's rows
+    // and the caller's rows (the fields stated beside it - an overlay's enabled flag above all) are handed over as
+    // this chain's shape, so the engine validates and applies them together; nothing is half stated when it refuses.
     std::vector<PassDesc> shape;
-    shape.reserve(rows.size() + 1U);
+    shape.reserve(rows.size() + 2U);
     shape.push_back(pictureDeclaration(mode, picture->declaration()));
     const String picture_name = shape.front().name;
+
+    // THE CULL SWITCH IS A STATE ON THE PASSES THAT RASTERISE THE VIEWED CONTENT'S GEOMETRY (see appendCullTargets):
+    // the picture pass itself when it draws geometry, otherwise the chain's geometry-stage content passes (the
+    // deferred G-buffer behind a full-screen picture). Off resets the override on the same passes, so the content's
+    // authored word applies again.
+    std::vector<String> cull_targets;
+    if (cull_backfaces.has_value()) {
+        appendCullTargets(cull_targets);
+        for (const String& target : cull_targets) {
+            if (target == picture_name) {
+                if (*cull_backfaces) {
+                    shape.front().state.cullMode = CullMode::Back;
+                }
+                else {
+                    shape.front().state.cullMode.reset();
+                }
+                continue;
+            }
+            const sptr<RenderPass> target_pass = registry_.findFor(target, scope_);
+            if (target_pass == nullptr) {
+                continue;
+            }
+            PassDesc desc = target_pass->declaration();
+            if (*cull_backfaces) {
+                desc.state.cullMode = CullMode::Back;
+            }
+            else {
+                desc.state.cullMode.reset();
+            }
+            shape.push_back(std::move(desc));
+        }
+    }
+
     for (const PassDesc& desc : rows) {
-        // The mode is the statement about the picture: a row naming the same pass does not get to contradict it.
-        if (desc.name != picture_name) {
+        // The style is the statement about the picture and about the passes the cull switch lands on: a row naming
+        // one of them does not get to contradict it.
+        const bool styled = desc.name == picture_name || std::find(cull_targets.begin(), cull_targets.end(), desc.name) != cull_targets.end();
+        if (!styled) {
             shape.push_back(desc);
         }
     }

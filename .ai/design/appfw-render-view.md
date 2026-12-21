@@ -1,6 +1,6 @@
 # appfw's render view
 
-> **Status**: current (the backface-culling style field of §2.5 - `ViewStyle::cull_backfaces` - is specified 2026-12-21 and lands with backlog `T119`)
+> **Status**: current (the backface-culling style field of §2.5 - `ViewStyle::cull_backfaces` - is specified 2026-12-21 and landed with `T119`)
 > **Last verified**: 2026-12-21
 > **Scope**: the host-facing side of `RenderControl` / `Viewer` / `SceneView` / `PassChain`; the surface lifetime is in `appfw-render-surface.md`, and the graphics layer's recipes and pass scheduling are in `graphics-architecture.md`.
 > **Sources**: `RenderControl.hpp`, `Viewer.hpp`, `ViewerOptions.hpp`, `SceneView.hpp`, `PassChain.hpp`.
@@ -81,7 +81,7 @@ are business logic.
 
 - **What it is**: the request is two values. `PipelineRecipe` owns what the chain IS MADE OF - which passes exist, which targets exist and their shape, `layer_mask`, and the fields that decide those (`path`, `shadows`, `samples`, the off-screen sizes). `ViewStyle` owns what one pass DRAWS - `mode` (with its polygon mode) and which declared overlays show. `ViewerOptions` is the pair, stated at construction; it has no live setter.
 - **Why**: one type carried both halves, so its own header had to explain two costs, and a per-click choice stayed cheap only through a rule every caller and every shell had to know (`G1`: one concept, one owner; `G7`: the rule belongs in the framework). The split is the one industry draws - Vulkan's pipeline state object against its dynamic state, Filament's `RenderTarget` against its `View`, Unreal's project settings against `FEngineShowFlags`, Blender's off-screen target against the `View3DShading` struct - and those pairs are divided by WHAT THE VALUE DESCRIBES, not by what applying it costs (`G14`).
-- **Boundary**, and it is checkable: a `ViewStyle` field is a fact ONE `PassDesc` carries (`program`, `state.polygonMode`, `state.cullMode`, `enabled`); every other field is a `PipelineRecipe` field, because it decides which rows or targets exist or states a fact on every row. "A style change never allocates" then follows from the mechanism instead of resting on today's implementation (`G9`), and a gate can enforce it (every `ViewStyle` field names a `PassDesc` member). Today's live set is `mode`, `show_gizmo`, `show_stats` and `cull_backfaces` (true maps the picture pass' `state.cullMode` to `CullMode::Back`, false resets it to the content's own word - the viewport backface-culling switch, ADR-2026-12-21); a new one arrives with its own consumer (`G8`).
+- **Boundary**, and it is checkable: a `ViewStyle` field is a fact ONE `PassDesc` carries (`program`, `state.polygonMode`, `state.cullMode`, `enabled`); every other field is a `PipelineRecipe` field, because it decides which rows or targets exist or states a fact on every row. "A style change never allocates" then follows from the mechanism instead of resting on today's implementation (`G9`), and a gate can enforce it (every `ViewStyle` field names a `PassDesc` member). Today's live set is `mode`, `show_gizmo`, `show_stats` and `cull_backfaces` (true maps the picture's geometry passes' `state.cullMode` to `CullMode::Back` - the picture pass when it draws geometry, otherwise the chain's `PassStage::Geometry` Scene passes - false resets the override to the content's own word: the viewport backface-culling switch, ADR-2026-12-21); a new one arrives with its own consumer (`G8`).
 
 ### 2.6 A rebuild is the same scope restated, removal included
 
@@ -97,9 +97,9 @@ are business logic.
 
 ### 2.8 A style statement is ONE plan, and only the fields that differ
 
-- **What it is**: `setStyle` reads each field off the live chain (`shadingMode()`, `isPassEnabled(role)`), states only the ones that DIFFER - the picture's mode, its `cull_backfaces` mapping (`state.cullMode`) and every declared overlay's enabled flag - and hands them over as ONE plan (`PassChain::restyle`; the mode alone is `setShadingMode`, which is that call with no rows beside it). An equal style commits nothing.
+- **What it is**: `setStyle` reads each field off the live chain (`shadingMode()`, `cullBackfaces()`, `isPassEnabled(role)`), states only the ones that DIFFER - the picture's mode, its `cull_backfaces` mapping (`state.cullMode` on the picture's geometry passes) and every declared overlay's enabled flag - and hands them over as ONE plan (`PassChain::restyle(mode, cull_backfaces, rows)`; the mode alone is `setShadingMode`, which leaves the cull state as it is). An equal style commits nothing.
 - **Why**: a field per commit applies this chain's whole shape up to three times per click, and a refusal landing between two of them leaves a picture nobody described - "a refusal changes nothing" (R7) would hold per field and not per statement. The fields are one statement because a `ViewStyle` is one (2.5), so they get one plan (`G4` / `G10`).
-- **Boundary**: the mode is the CHAIN's vocabulary, not the caller's - `restyle(mode, rows)` takes the mode and the other rows, and the chain owns what that mode means on its picture pass (`program` + `state.polygonMode`, and `state.cullMode` from the style's `cull_backfaces`), so no caller spells the picture row. `restate` stays the general per-row verb behind `setPassEnabled` and `resize`.
+- **Boundary**: the style is the CHAIN's vocabulary, not the caller's - `restyle(mode, cull_backfaces, rows)` takes the style and the other rows, and the chain owns what the style means on its picture (`program` + `state.polygonMode` on the picture pass; `state.cullMode` on the passes that rasterise geometry, and a Fullscreen pass never carries one), so no caller spells the picture row. `restate` stays the general per-row verb behind `setPassEnabled` and `resize`.
 
 ### 2.9 What a picture can express is answered from both sides, and they agree
 
@@ -190,7 +190,7 @@ are business logic.
 
 ### 3.1.7 F7 A style change never builds
 
-- **Behaviour**: `setStyle` compares each field with the live chain and states only the ones that differ - the mode override (with its polygon mode) and `cull_backfaces` (`state.cullMode`) on the picture pass and each declared overlay's enabled flag - as ONE plan (2.8); `setShadingMode(mode)` is that call with no rows beside it. It never allocates, and it MAY be refused - the chain refuses a mode its picture pass cannot express, and a shape change landing inside a frame is refused like every other; the outcome carries the sentence and nothing was stated. A rebuild (F8) replays the whole style on the new chain.
+- **Behaviour**: `setStyle` compares each field with the live chain and states only the ones that differ - the mode override (with its polygon mode) and `cull_backfaces` (`state.cullMode` on the picture's geometry passes) and each declared overlay's enabled flag - as ONE plan (2.8); `setShadingMode(mode)` is that call with no rows beside it and leaves the cull state as it is. It never allocates, and it MAY be refused - the chain refuses a mode its picture pass cannot express, and a shape change landing inside a frame is refused like every other; the outcome carries the sentence and nothing was stated. A rebuild (F8) replays the whole style on the new chain.
 - **Constraints**: C7.
 - **Requirements**: R7.
 - **Acceptance** (T15): `AModeAndTheRowsBesideItAreOneStatement`, `AStyleChangeNeverBuilds`, `ARefusedStyleChangeChangesNothing`.
@@ -385,7 +385,7 @@ are business logic.
 | T15 | a mode and the rows beside it are one statement; a row this chain does not state refuses the whole set | `AModeAndTheRowsBesideItAreOneStatement` |
 | T16 | the samples ask agrees with what the build does, for both paths and both counts | `TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses` |
 | T17 | the 3D ability answers the request and a frame request; the widget is not part of it | `DocumentViewTest.The3DAreaIsAnAbilityInterface` (two panes), `AppShellDisplayTest` (commands drive the picture) |
-| T18 | the backface-culling style field maps to the picture pass' `state.cullMode` (Back when true, reset when false) in the same one-plan diff and never builds | `RenderControlTest` style and `AppShellDisplayTest` command cases (planned, backlog `T119`) |
+| T18 | the backface-culling style field maps to the picture's geometry passes' `state.cullMode` (Back when true, reset when false) in the same one-plan diff and never builds | `RenderControlTest.AStyleCullSwitchStatesThePicturePassAndNeverBuilds`, `AppShellDisplayTest.TheBackfaceCullingCommandTogglesTheStyleAndNeverRebuilds` |
 
 ## 9. Status and Evolution
 
@@ -406,7 +406,6 @@ out the `RenderControl`; the display commands no longer name a widget
 - **A command finding its view**: dispatch resolves the target (`gui::resolveCommandTarget()`: the current document's view → its document) and carries it with the execution; there is no window-level `primaryRenderControl()` and no publish slot.
   A window shows one view at a time (tabs), and several 3D areas side by side are expressed by the view's panes.
 - Per-instance attributes and GPU indirect are not in the render-view layer, see `../backlog/graphics.md`.
-- Backface culling as a view switch (`ViewStyle::cull_backfaces` + `PassRenderState::cullMode`, ADR-2026-12-21) is specified and lands with backlog `T119`.
 
 ### 9.3 Compatibility / migration
 

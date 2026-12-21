@@ -167,6 +167,18 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
                                                            u8"draws one triangle, so the override would select nothing "
                                                            u8"while recompiling its pipeline") });
             }
+            // A CULL OVERRIDE IS A CONTENT SWITCH: it drops the faces of the content geometry a Scene pass draws
+            // (see PassRenderState::cullMode). A Fullscreen pass draws one generated triangle with no authored face,
+            // so the override means nothing there - and it is not harmless: the triangle's winding is the backend's,
+            // not the content's, so a cull mode on it can remove the whole picture.
+            if (pass.state.cullMode.has_value()) {
+                problems.push_back(PlanProblem{ PlanProblemCode::FieldUnusedByKind,
+                                                name,
+                                                String(u8"pass '") + name +
+                                                    String(u8"' is a Fullscreen pass and states a cull-mode override; it "
+                                                           u8"draws one generated triangle with no authored face, so the "
+                                                           u8"override would select nothing") });
+            }
         }
         if (name.empty()) {
             problems.push_back(PlanProblem{ PlanProblemCode::EmptyPassName,

@@ -1830,6 +1830,86 @@ TEST(VkContentDrawTest, TheFragmentStageSeesTheSdksFrontFace)
     EXPECT_EQ(render(authored_back, vn::math::Mat4d{}, cull_front), back) << "CullMode::Front keeps the geometry's back";
 }
 
+TEST(VkContentDrawTest, ABackfaceCullingPassOverrideBeatsTheContentAuthoredCullMode)
+{
+    // ADR-2026-12-21 (backlog T119): PassRenderState::cullMode is the viewport's backface-culling switch, folded at
+    // the override end of the priority table. Set, it beats every content-authored word - the engine default, a
+    // StateNode's authored cull mode, a two-sided material's CullMode::None - for every command the pass draws;
+    // unset leaves the content's own word. Read in pixels: the authored back face survives with no override and
+    // disappears when the pass culls Back; the authored front face disappears when the pass culls Front.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    const sptr<RenderTarget>  target        = makeTarget();
+    const sptr<ShaderProgram> program       = makeProgramWith(kFacingFragment);
+    const sptr<Geometry>      front_face    = makeTriangle();     // CCW in the picture: the SDK's front face
+    const sptr<Geometry>      authored_back = makeTriangle(true); // reversed indices: the geometry's own back
+
+    const auto render = [&](const sptr<Geometry>& shape, const RenderState& authored, const PassRenderState& pass_state) {
+        DrawItem draw_item(shape, nullptr, vn::math::Mat4d{});
+        draw_item.program             = program;
+        draw_item.program_description = program->description();
+        draw_item.authored_state      = authored;
+
+        auto commands = std::make_shared<std::vector<DrawItem>>();
+        commands->push_back(std::move(draw_item));
+
+        DrawPacket draw;
+        draw.kind        = DrawKind::Scene;
+        draw.view.camera = identityCamera();
+        draw.commands    = commands;
+
+        FrameDescription frame;
+        FrameDescription::Pass entry;
+        entry.pass = vn::test::framePassForTest();
+        PassDraw pass;
+        pass.target                   = target.get();
+        pass.attachment_policy        = AttachmentPolicy{};
+        pass.attachment_policy->color = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
+        pass.state                    = pass_state;
+        pass.packets.push_back(std::move(draw));
+        entry.draw = std::move(pass);
+        frame.passes.push_back(std::move(entry));
+        (void)backend->executeFrame(frame);
+
+        const ColorReadback read = backend->readColorImage(target, 0);
+        EXPECT_TRUE(read.ok());
+        return pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+    };
+
+    const std::array<int, 4> clear{ 0, 0, 0, 255 };
+    const std::array<int, 4> front{ 255, 0, 0, 255 }; // kFacingFragment: red on a front face
+    const std::array<int, 4> back{ 0, 255, 0, 255 };  // green on a back face
+
+    // Control: with no pass override the authored back face is drawn (the engine default is CullMode::None).
+    EXPECT_EQ(render(authored_back, RenderState{}, PassRenderState{}), back);
+    EXPECT_EQ(render(front_face, RenderState{}, PassRenderState{}), front);
+
+    // Pass Back: the authored back disappears (cleared) and the authored front stays.
+    PassRenderState cull_back;
+    cull_back.cullMode = CullMode::Back;
+    EXPECT_EQ(render(authored_back, RenderState{}, cull_back), clear) << "the pass' Back override drops the authored back face";
+    EXPECT_EQ(render(front_face, RenderState{}, cull_back), front);
+
+    // Pass Front: the opposite.
+    PassRenderState cull_front;
+    cull_front.cullMode = CullMode::Front;
+    EXPECT_EQ(render(authored_back, RenderState{}, cull_front), back) << "Front keeps the authored back";
+    EXPECT_EQ(render(front_face, RenderState{}, cull_front), clear) << "Front drops the authored front";
+
+    // A content-authored cull mode (a StateNode's word) is beaten by the pass override in either direction.
+    RenderState content_front;
+    content_front.cullMode = CullMode::Front;
+    // The authored Front would drop the front face; the pass' Back replaces it, so the front face is the one that
+    // stays and the authored back is the one that goes.
+    EXPECT_EQ(render(front_face, content_front, cull_back), front)
+        << "the pass override beats the content's authored cull mode";
+    EXPECT_EQ(render(authored_back, content_front, cull_back), clear);
+}
+
 TEST(VkContentDrawTest, AMirroredPlacementIsLitAsItsUnmirroredTwin)
 {
     // Y1 (review 18): two-sided shading turns a BACK face's normal toward the viewer (`vnFacingNormal`), which is right
@@ -1962,6 +2042,15 @@ TEST(VkContentDrawTest, ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTr
     EXPECT_NEAR(turned_bent[2], 228, 2) << "the composed direction is the inverse transpose of turn * stretch";
     EXPECT_NEAR(rigid[1], 66, 2) << "a rigid placement was already right and the fix must not move it";
     EXPECT_NEAR(rigid[2], 246, 2) << "a rigid placement's normal is the authored one turned by the rotation alone";
+
+    // A SINGULAR placement collapses its subtree on one axis (graphics-material.md N7): the upper 3x3 has no inverse,
+    // `Matrix3x3::inverted()` keeps the original matrix, and the packed draw factor is the raw upper 3x3 -
+    // deterministic, not zeros and not NaN. The collapse here is along the quad's own plane (z), so coverage
+    // survives: the raw upper 3x3 maps the authored normal (0, 1/sqrt2, 1/sqrt2) onto +y and the pixel is (0, 255, 0).
+    const std::array<int, 4> collapsed = render(vn::math::scale<double>(1.0, 1.0, 0.0));
+    EXPECT_NEAR(collapsed[0], 0, 2);
+    EXPECT_NEAR(collapsed[1], 255, 2) << "a singular placement packs the raw upper 3x3, deterministically";
+    EXPECT_NEAR(collapsed[2], 0, 2);
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::CompileFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);

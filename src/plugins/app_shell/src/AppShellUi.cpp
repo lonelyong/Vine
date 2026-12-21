@@ -77,8 +77,10 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
     // while the requested path is Deferred (DisplayCommand::availability); anti-aliasing is a forward feature too and
     // greys itself the same way, while shadows are a photo of the content and stay available on both paths.
     // EVERY SWITCH carries a checked provider read from the dispatch target (isCurrentShadingMode /
-    // isCurrentRenderPath / isShadowsEnabled / isAntiAliasingEnabled), so switching documents or running a command
-    // moves the highlight instead of the button remembering a stale state.
+    // isCurrentRenderPath / isBackfaceCullingEnabled / isShadowsEnabled / isAntiAliasingEnabled), so switching
+    // documents or running a command moves the highlight instead of the button remembering a stale state.
+    // Backface culling sits on the STYLE side of the divider: it is a viewing switch over the picture's geometry,
+    // one declaration diff and never a rebuild (ToggleBackfaceCullingCommand is a StyleCommand).
     auto* pipeline_group = vn::appfw::gui::buildCommandGroup(
         u8"render.pipeline",
         vn::appfw::translate("app_shell", "Pipeline"),
@@ -104,6 +106,8 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
               [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Normals); } },
             { vn::appfw::translate("app_shell", "Wireframe"), u8":/icons/shading_wireframe.svg", kShadingModeWireframeCommand,
               [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Wireframe); } },
+            { vn::appfw::translate("app_shell", "Backface culling"), u8":/icons/backface_culling.svg", kBackfaceCullingCommand,
+              [] { return isBackfaceCullingEnabled(); } },
             // The recipe switches sit apart from the style switches, so the separator is also the honest split.
             vn::appfw::gui::divider(),
             { vn::appfw::translate("app_shell", "Shadows"), u8":/icons/shadows.svg", kShadowsCommand,

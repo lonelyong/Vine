@@ -69,6 +69,32 @@ TEST(Matrix3x3, invertRoundTrip)
                 EXPECT_NEAR(id(i, j), 0.0, 1e-12);
 }
 
+TEST(Matrix3x3, invertIsTheTrueInverseNotItsTranspose)
+{
+    // A NON-SYMMETRIC matrix is the only one that tells the inverse from its transpose (a diagonal or symmetric
+    // matrix is its own transpose): the round trip above passed on a diagonal matrix while the inverse returned
+    // M^-T. The shear's inverse has -2 at (0, 1) and 0 at (1, 0); the inverse transpose has the two swapped.
+    Mat3d m(1, 2, 0, 0, 1, 0, 0, 0, 1);
+    Mat3d inv = m.inverted();
+    EXPECT_DOUBLE_EQ(inv(0, 1), -2.0);
+    EXPECT_DOUBLE_EQ(inv(1, 0), 0.0);
+
+    const Mat3d id = m * inv;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            EXPECT_NEAR(id(i, j), (i == j) ? 1.0 : 0.0, 1e-12);
+
+    // A general non-symmetric matrix: M * M^-1 is the identity, and the two off-diagonal entries differ (so this is
+    // not the transpose of the inverse either).
+    Mat3d       g(1, 2, 3, 0, 1, 4, 5, 6, 0);
+    const Mat3d g_inv = g.inverted();
+    const Mat3d g_id  = g * g_inv;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            EXPECT_NEAR(g_id(i, j), (i == j) ? 1.0 : 0.0, 1e-12);
+    EXPECT_NE(g_inv(0, 1), g_inv(1, 0));
+}
+
 TEST(Matrix3x3, multiply)
 {
     Mat3d a(1, 2, 3, 4, 5, 6, 7, 8, 9);

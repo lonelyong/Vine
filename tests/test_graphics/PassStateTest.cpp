@@ -77,6 +77,7 @@ TEST(PassStateTest, AStatedStateReachesTheFrameValueUnchanged)
     PassDesc desc = scenePass(camera, content, target);
     desc.state.depth       = DepthPolicy::TestOnly;
     desc.state.polygonMode = PolygonMode::Line;
+    desc.state.cullMode    = CullMode::Back;
     desc.state.pointSize   = 7.0F;
     desc.state.lineWidth   = 2.5F;
     desc.state.topology    = Topology::Points;
@@ -87,6 +88,8 @@ TEST(PassStateTest, AStatedStateReachesTheFrameValueUnchanged)
     // ① the declaration's own value answers every item, so the narrow accessors are views of ONE home.
     EXPECT_EQ(pass->state().depth, DepthPolicy::TestOnly);
     EXPECT_EQ(pass->state().polygonMode, PolygonMode::Line);
+    ASSERT_TRUE(pass->state().cullMode.has_value());
+    EXPECT_EQ(*pass->state().cullMode, CullMode::Back);
     ASSERT_TRUE(pass->state().pointSize.has_value());
     EXPECT_FLOAT_EQ(*pass->state().pointSize, 7.0F);
     EXPECT_EQ(pass->state().topology, Topology::Points);
@@ -101,6 +104,8 @@ TEST(PassStateTest, AStatedStateReachesTheFrameValueUnchanged)
     ASSERT_TRUE(pass->describe(content.get(), described)) << "a Scene pass with content and a camera describes a packet";
     EXPECT_EQ(described.state.depth, DepthPolicy::TestOnly);
     EXPECT_EQ(described.state.polygonMode, PolygonMode::Line);
+    ASSERT_TRUE(described.state.cullMode.has_value());
+    EXPECT_EQ(*described.state.cullMode, CullMode::Back);
     ASSERT_TRUE(described.state.pointSize.has_value());
     EXPECT_FLOAT_EQ(*described.state.pointSize, 7.0F);
     ASSERT_TRUE(described.state.lineWidth.has_value());
@@ -122,6 +127,7 @@ TEST(PassStateTest, ADeclarationThatStatesNothingAnswersTheDefaults)
 
     EXPECT_EQ(desc.state.depth, DepthPolicy::TestAndWrite);
     EXPECT_FALSE(desc.state.polygonMode.has_value());
+    EXPECT_FALSE(desc.state.cullMode.has_value()) << "a pass with no opinion leaves the content's cull mode alone";
     EXPECT_FALSE(desc.state.pointSize.has_value());
     EXPECT_FALSE(desc.state.lineWidth.has_value());
     EXPECT_FALSE(desc.state.topology.has_value()) << "a pass with no opinion leaves the DATA's assembly alone";
@@ -145,4 +151,44 @@ TEST(PassStateTest, AStatedTopologyOverridesTheDataAssembly)
     viewing.topology = Topology::Points;
     const ResolvedCommandState as_points = resolveRenderState(RenderState{}, viewing, Topology::Triangles);
     EXPECT_EQ(as_points.topology, Topology::Points) << "the pass reinterprets every command it draws";
+}
+
+/*
+ * @brief The pass cull override is a VIEWING SWITCH: set it beats every content-authored word, unset leaves it.
+ *
+ * It folds at the override end of the priority table (graphics-scene.md 4.1) with the same semantics as the
+ * rasterisation and topology switches: a StateNode's setCullMode, a material's two-sided statement (which
+ * `DrawItem::applyMaterialSides` resolves into an authored `CullMode::None`) and the engine default are all beaten
+ * by a set pass value, and an unset one leaves the content's own word alone.
+ */
+TEST(PassStateTest, ThePassCullOverrideBeatsContentAndTheDefaultAndUnsetLeavesContent)
+{
+    // Default: nothing authored, no pass override - no culling (the engine's documented default).
+    const ResolvedCommandState defaults = resolveRenderState(RenderState{}, PassRenderState{}, Topology::Triangles);
+    EXPECT_EQ(defaults.state.cullMode, CullMode::None);
+
+    // The CONTENT's word passes through when the pass says nothing: a StateNode's authored cull mode ...
+    RenderState authored;
+    authored.cullMode = CullMode::Front;
+    EXPECT_EQ(resolveRenderState(authored, PassRenderState{}, Topology::Triangles).state.cullMode, CullMode::Front)
+        << "an unset pass override leaves the content's word";
+
+    // ... and the state a two-sided material resolves to (`DrawItem::applyMaterialSides` is the same authored value).
+    RenderState two_sided;
+    two_sided.cullMode = CullMode::None;
+    EXPECT_EQ(resolveRenderState(two_sided, PassRenderState{}, Topology::Triangles).state.cullMode, CullMode::None);
+
+    // The PASS override wins whichever direction it states - it is the viewport's switch, not a material fact.
+    PassRenderState viewing;
+    viewing.cullMode = CullMode::Back;
+    EXPECT_EQ(resolveRenderState(authored, viewing, Topology::Triangles).state.cullMode, CullMode::Back)
+        << "the viewing switch beats a StateNode's cull mode";
+    EXPECT_EQ(resolveRenderState(two_sided, viewing, Topology::Triangles).state.cullMode, CullMode::Back)
+        << "the viewing switch beats a two-sided material's None";
+    EXPECT_EQ(resolveRenderState(RenderState{}, viewing, Topology::Triangles).state.cullMode, CullMode::Back);
+
+    PassRenderState cull_front;
+    cull_front.cullMode = CullMode::Front;
+    EXPECT_EQ(resolveRenderState(authored, cull_front, Topology::Triangles).state.cullMode, CullMode::Front);
+    EXPECT_EQ(resolveRenderState(two_sided, cull_front, Topology::Triangles).state.cullMode, CullMode::Front);
 }

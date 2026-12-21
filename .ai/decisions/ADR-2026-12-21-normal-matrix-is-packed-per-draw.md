@@ -1,6 +1,6 @@
 # ADR-2026-12-21: the normal matrix of a draw placement is packed per draw
 
-- Status: accepted (specified 2026-12-21; implementation tracked as backlog `T118`)
+- Status: accepted (specified 2026-12-21; implemented 2026-12-21, backlog `T118`)
 - Date: 2026-12-21
 - Related: `../design/graphics-material.md` (§2.12, §3.8 F12, C7, R5, N7, T8), `../design/graphics-shader-params.md` (§2.2, §2.9, §4.3, §9.3), `shaders/vine_normal.glsl`, `builtin_forward.vert` / `builtin_gbuffer.vert`, `ShaderAbi.hpp` (`VineDrawBlock`), `DrawAbi.hpp` (`packDrawBlock`)
 - Supersedes: `ADR-2026-11-28-the-normal-transform-is-the-inverse-transpose.md` (deleted; git keeps it)
@@ -89,3 +89,19 @@ inverse-transpose uniform.
 - measurement: per-vertex inverse ~35-40 ALU operations x 6,315,108 vertices on the STL above; unlit / wireframe ~90 fps
   vs lit ~50 fps with the same vertex stage (the vertex stage was not the frame's limiter; MeshStudio interactive
   observation, 2026-12-21)
+
+## Amendment (2026-12-21, implementation)
+
+- **The C++ inverse transpose exposed a defect in `base/math`**: `Matrix3x3::invert()` stored the cofactor matrix
+  instead of its adjugate (the transpose of the cofactor matrix), so it answered the inverse TRANSPOSE - the inverse
+  only for a symmetric matrix, which a diagonal-only test could not tell apart. `packDrawBlock` is the first
+  non-symmetric caller. The defect is fixed in `Matrix3x3.cpp` (`inverse(r, c) = cofactor(c, r) / det`) and pinned by
+  `Matrix3x3Test.invertIsTheTrueInverseNotItsTranspose`; `packDrawBlock` writes `placement.inverted().transposed()`,
+  and the pixel witness (`VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose`, singular
+  placement case included) reads the inverse-transpose direction.
+- **Names landed**: `vine_normal.glsl` carries `vnTransformNormal(mat3, vec3)` (the multiply) and, under
+  `VN_INSTANCED`, `vnTransformInstanceNormal(mat3, vec3)` (the instance factor); `ContentDraw.cpp` builds
+  `model_view = camera.view * command.model_matrix` once and hands it to `packDrawBlock` and `pushConstantsOf`.
+- **ABI**: `VineDrawBlock` is 128 B (`model` at 0, `params` at 64, `normal` at 80); `VN_RENDER_BACKEND_ABI_VERSION`
+  moved to 39u together with the `T119` `PassRenderState` layout in the same batch, and both are recorded in
+  `scripts/backend_abi_baseline.txt`.

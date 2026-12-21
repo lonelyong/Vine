@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -537,6 +538,20 @@ class VN_GRAPHICS_API PassChain {
      */
     ShadingMode shadingMode() const noexcept;
 
+    /**
+     * @brief Answers whether the passes the backface-culling switch lands on currently cull back faces (see restyle).
+     *
+     * @details
+     * - THE LIVE ANSWER: it reads the declared `state.cullMode` of the picture's geometry passes (`CullMode::Back` on
+     *   each - the picture pass when it draws geometry, otherwise the chain's `PassStage::Geometry` Scene passes), not
+     *   a value the chain remembers, so a host chain's picture reads correctly and a rebuild starts from nothing.
+     * - A chain with no such pass answers false (nothing rasterises geometry, so there is nothing to cull).
+     * - The style verbs are `setShadingMode` / `restyle`; this is the ASK a viewer diffs its style against.
+     *
+     * @return true when every pass the cull switch lands on declares `CullMode::Back`.
+     */
+    bool cullBackfaces() const;
+
     /** @brief Sets what the picture MEANS on a LIVE chain (see ShadingMode).
      *
      * @details
@@ -572,25 +587,37 @@ class VN_GRAPHICS_API PassChain {
     bool canExpress(ShadingMode mode) const;
 
     /**
-     * @brief States what the picture MEANS and several of this chain's rows in ONE plan: a whole style, atomically.
+     * @brief States what the picture MEANS, whether it culls back faces, and several of this chain's rows in ONE
+     *        plan: a whole style, atomically.
      *
      * @details
-     * - THE MODE IS THIS CHAIN'S VOCABULARY, NOT THE CALLER'S (`G1`): which override a mode is belongs to the chain
-     *   (the mapping setShadingMode applies), so the caller names the mode and the rows it also wants stated rather
-     *   than spelling the picture row itself.
+     * - THE STYLE IS THIS CHAIN'S VOCABULARY, NOT THE CALLER'S (`G1`): which override a mode is, and where the
+     *   backface-culling switch lands, belongs to the chain, so the caller names the style and the rows it also wants
+     *   stated rather than spelling pass rows itself.
      * - ONE COMMIT FOR A WHOLE STYLE (`G4` / `G10`): `setShadingMode` plus one `setPassEnabled` per overlay applies
      *   this chain's plan once per field, and a refusal between two of them leaves the picture half stated. This is
      *   the one commit those fields belong to, and a refusal then changes nothing at all.
-     * - @p rows states the OTHER rows - an overlay's enabled flag above all. A row naming the picture pass does not
-     *   override the mode: the mode IS the statement about the picture.
+     * - THE CULL SWITCH IS THE PICTURE'S GEOMETRY STATE (`PassRenderState::cullMode`): it lands on the pass(es) that
+     *   rasterise the viewed content's geometry - the picture pass itself when it draws geometry (`DrawKind::Scene`,
+     *   the forward picture), otherwise the chain's `PassStage::Geometry` Scene passes (the deferred G-buffer behind a
+     *   full-screen picture). A depth / shadow pass, the background and the overlays keep the content's cull state,
+     *   and a full-screen pass never carries a cull override (`Plan` refuses it: its one generated triangle has no
+     *   authored face). While on the override beats content-authored culling (a `StateNode` and the material's
+     *   `double_sided`) - the viewport's backface-culling switch; while off the targets state NO cull override and
+     *   the content's own word applies.
+     * - @p rows states the OTHER rows - an overlay's enabled flag above all. A row naming a pass the style already
+     *   states does not get to contradict it: the style IS the statement about that pass.
      * - Refused exactly as setShadingMode is, once per episode, and nothing is stated when it is (`G4`).
      *
-     * @param mode What the picture is to mean (see ShadingMode).
-     * @param rows The other declarations to state, each replacing the row of the same name (empty: the mode alone).
+     * @param mode           What the picture is to mean (see ShadingMode).
+     * @param cull_backfaces Whether the picture's geometry passes cull BACK faces: true states `CullMode::Back` on
+     *                       them, false resets their cull override to the content's own word.
+     * @param rows           The other declarations to state, each replacing the row of the same name (empty: the
+     *                       style alone).
      * @return What the commit did (see ChainOutcome); `CannotExpress` when the picture pass cannot mean @p mode,
      *         `NotStated` when a row is not this chain's.
      */
-    [[nodiscard]] ChainOutcome restyle(ShadingMode mode, std::span<const PassDesc> rows = {});
+    [[nodiscard]] ChainOutcome restyle(ShadingMode mode, bool cull_backfaces, std::span<const PassDesc> rows = {});
 
   private:
     /**
@@ -626,6 +653,32 @@ class VN_GRAPHICS_API PassChain {
     const StatedPass* rowForRole(const String& role) const noexcept;
     /** @brief Reports that @p role names no row of this chain, once per episode (see setPassEnabled). */
     void reportUnknownRole(const String& role);
+
+    /**
+     * @brief The one implementation of the style verbs (see restyle): @p cull_backfaces unset leaves the picture's
+     *        cull state as it is (`setShadingMode` states the mode alone).
+     *
+     * @param mode           What the picture is to mean.
+     * @param cull_backfaces The backface-culling switch, or `std::nullopt` to leave the cull state alone.
+     * @param rows           The other declarations to state.
+     * @return What the commit did (see ChainOutcome).
+     */
+    ChainOutcome restylePicture(ShadingMode mode, std::optional<bool> cull_backfaces, std::span<const PassDesc> rows);
+
+    /**
+     * @brief Fills @p targets with the names of the passes the backface-culling switch lands on (see restyle).
+     *
+     * @details
+     * - THE PASSES THAT RASTERISE THE VIEWED CONTENT'S GEOMETRY: the picture pass when its kind is `DrawKind::Scene`
+     *   (the forward picture), otherwise this chain's own `PassStage::Geometry` Scene passes (the deferred G-buffer
+     *   behind the full-screen lighting pass).
+     * - A full-screen picture pass is never a target: it draws one generated triangle with no authored face, and
+     *   `Plan` refuses a cull override on one. Nothing else is a target either - a depth / shadow pass, the
+     *   background and the overlays keep the content's cull state.
+     *
+     * @param targets Receives the pass names.
+     */
+    void appendCullTargets(std::vector<String>& targets) const;
 
     /**
      * @brief Hands this chain's shape to the engine, with the given rows replaced by candidate declarations.

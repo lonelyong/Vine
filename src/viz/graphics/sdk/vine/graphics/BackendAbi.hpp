@@ -219,8 +219,15 @@
  *      vocabulary are no longer in the contract's include closure, while `LoadOp` / `StoreOp` / `AttachmentOps`
  *      moved to `AttachmentPolicy.hpp`. NO CROSSING VALUE LAYOUT OR VIRTUAL SLOT MOVED - the frozen declaration
  *      text changed (the closure lost those types and attributes the three attachment enums to another header).
+ * 39u - two values the backend is handed per record grew (ADR-2026-12-21, backlog T118 / T119). `VineDrawBlock`
+ *      gained `normal` (a std140 `mat3`: three 16-byte columns, 48 B, at offset 80), so the draw placement's inverse
+ *      transpose is packed once per draw by `packDrawBlock` instead of computed per vertex (`ShaderAbi.hpp`; the
+ *      block is 80 -> 128 B). `PassRenderState` gained `cullMode` (`std::optional<CullMode>`, after `polygonMode`),
+ *      the pass' face-culling override - the viewport's backface-culling switch (`StateResolution.hpp`). LAYOUT
+ *      MOVED for both: a 38u module reads the shorter draw-block slice (its normal matrix is whatever follows in the
+ *      ring) and folds a different `PassRenderState` layout.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 38u
+#define VN_RENDER_BACKEND_ABI_VERSION 39u
 
 VN_GRAPHICS_NS_BEGIN
 

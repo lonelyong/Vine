@@ -73,6 +73,7 @@ VN_OBJECT_META_IMPL(SetShadingFlatCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(SetShadingUnlitCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(SetShadingNormalsCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(SetShadingWireframeCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(ToggleBackfaceCullingCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(SetPipelineForwardCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(SetPipelineDeferredCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(ToggleShadowsCommand, vn::appfw::Command)
@@ -124,6 +125,19 @@ bool isAntiAliasingEnabled()
 {
     auto* viewer = currentViewer();
     return viewer != nullptr && viewer->ownsPicture() && viewer->viewerOptions().recipe.samples > 1;
+}
+
+bool isBackfaceCullingEnabled()
+{
+    auto* viewer = currentViewer();
+    if (viewer == nullptr) {
+        return false;
+    }
+    const auto view       = viewer->view();
+    const auto live_chain = view != nullptr ? view->chain() : vn::sptr<vn::graphics::PassChain>{};
+    // A STYLE FACT: the live chain's answer (so a host's own chain reads correctly); before the first build there is
+    // no chain, and the stored request is all there is (`appfw-render-view.md` 2.9).
+    return live_chain != nullptr ? live_chain->cullBackfaces() : viewer->viewerOptions().style.cull_backfaces;
 }
 
 vn::appfw::CommandAvailability DisplayCommand::availability(const vn::appfw::CommandAvailabilityContext& context) const
@@ -252,6 +266,19 @@ bool SetShadingWireframeCommand::availableOn(const vn::appfw::gui::Viewer& viewe
 vn::String SetShadingWireframeCommand::unavailableDetail() const
 {
     return noGeometryDetail();
+}
+
+bool ToggleBackfaceCullingCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const
+{
+    // A STYLE SWITCH: the picture's geometry passes can always carry a cull override (the chain maps it), so there is
+    // no field precondition - the 3D-area gate is the family's (DisplayCommand::availability).
+    static_cast<void>(viewer);
+    return true;
+}
+
+vn::String ToggleBackfaceCullingCommand::unavailableDetail() const
+{
+    return vn::String();
 }
 
 bool SetPipelineForwardCommand::availableOn(const vn::appfw::gui::Viewer& viewer) const

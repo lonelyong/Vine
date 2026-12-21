@@ -148,19 +148,27 @@ inline constexpr float kFarClipZ = 0.0F;
  *   PUBLISHED: the push range carries `view * model` and no separate model matrix (see VinePushRange), so a host stage
  *   that needs the world matrix declares this block and reads `vn_draw.model`. The backend packs it for every
  *   recorded command (`packDrawBlock`).
- * - NO BUILT-IN STAGE READS `model` (review 18 Y8). The built-in vertex stages need the push range's `model_view`,
- *   and their normal transform derives from it in `shaders/vine_normal.glsl`; the member is the host-facing half the
- *   block publishes. It is packed for every draw either way - removing it is a decision for the batch that changes
- *   this block's shape (an ABI change), not a per-frame saving invented here.
+ * - NO BUILT-IN STAGE READS `model` (review 18 Y8). The built-in vertex stages need the push range's `model_view` and
+ *   the normal matrix below; the member is the host-facing half the block publishes. It is packed for every draw
+ *   either way - removing it is a decision for the batch that changes this block's shape (an ABI change), not a
+ *   per-frame saving invented here.
  * - `params.x` is the drawable's effective opacity (the ONE transparency channel, see BlendState) and `params.y` is
  *   the point size in framebuffer pixels (the resolved state item whose destination is this block - see
  *   RenderState::pointSize; the content vertex stages write it to `gl_PointSize`, and 1.0 means nobody authored one).
  *   `z` and `w` stay reserved for the user parameter slot (P10: material overrides / user parameters); until then
  *   they pack as zero.
+ * - `normal` is the draw placement's NORMAL MATRIX, `transpose(inverse(mat3(view * model)))` in view space, packed
+ *   once per draw by `packDrawBlock` (graphics-shader-params.md 2.9, ADR-2026-12-21): std140 `mat3` is three 16-byte
+ *   columns, so column `c`, row `r` sits at `c * 4 + r` and lane 3 of each column is padding written as zero. The
+ *   content vertex stages read it through `vine_normal.glsl` as one `mat3 * vec3`; an INSTANCED draw composes the
+ *   per-instance factor in the vertex stage from `vn_InstanceModel`, because an instance matrix is per-instance
+ *   vertex data and never reaches the per-draw packing. A zero determinant leaves the raw upper 3x3 in `normal`
+ *   (`Matrix3x3::inverted()`'s answer), so a collapsed placement stays deterministic.
  */
 struct alignas(16) VineDrawBlock {
     std::array<float, 16> model{};  // Object -> world (column-major mat4).
     std::array<float, 4>  params{}; // x = opacity, y = point size (px), z/w = user slot (reserved).
+    std::array<float, 12> normal{}; // transpose(inverse(mat3(view*model))) as 3 std140 columns; lane 3 of each is zero.
 };
 
 /**
@@ -299,9 +307,10 @@ struct alignas(16) VineShadowBlock {
 static_assert(sizeof(VinePushRange) == 128u, "the push range is two mat4 - the device's guaranteed minimum");
 static_assert(alignof(VinePushRange) == 16u, "the push range must stay std140 / root-constant aligned");
 static_assert(offsetof(VinePushRange, model_view) == 64u, "std140: the second matrix follows the first");
-static_assert(sizeof(VineDrawBlock) == 80u, "VineDrawBlock must be 1 mat4 + 1 vec4");
+static_assert(sizeof(VineDrawBlock) == 128u, "VineDrawBlock must be 1 mat4 + 1 vec4 + 1 std140 mat3");
 static_assert(alignof(VineDrawBlock) == 16u, "VineDrawBlock must stay std140 / D3D-cbuffer aligned");
 static_assert(offsetof(VineDrawBlock, params) == 64u, "VineDrawBlock std140 offset");
+static_assert(offsetof(VineDrawBlock, normal) == 80u, "VineDrawBlock std140 offset");
 static_assert(sizeof(VineShadowBlock) == 80u, "VineShadowBlock must be 1 mat4 + 1 vec4");
 static_assert(alignof(VineShadowBlock) == 16u, "VineShadowBlock must stay std140 / D3D-cbuffer aligned");
 static_assert(offsetof(VineShadowBlock, params) == 64u, "VineShadowBlock std140 offset");

@@ -462,3 +462,51 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
     EXPECT_NE(scene_view->chain()->target(vn::String(vn::graphics::BuiltinPipeline::kPictureTarget)), nullptr)
         << "the multisampled picture is a target the chain owns";
 }
+
+// 背面剔除是 STYLE 开关（ToggleBackfaceCullingCommand 是 StyleCommand）：一次声明差、不重建；勾选读的是活着的链。
+TEST(AppShellDisplayTest, TheBackfaceCullingCommandTogglesTheStyleAndNeverRebuilds)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+
+    ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    auto*      control = view->renderControl();
+    ASSERT_NE(control, nullptr);
+    const auto scene_view = control->view();
+    ASSERT_NE(scene_view, nullptr);
+    const auto chain = scene_view->chain();
+    ASSERT_NE(chain, nullptr);
+    ASSERT_NE(chain->picturePass(), nullptr);
+    EXPECT_FALSE(vn::app_shell::isBackfaceCullingEnabled()) << "off by default: the content's cull state applies";
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<vn::app_shell::ToggleBackfaceCullingCommand>(vn::String(vn::app_shell::kBackfaceCullingCommand)));
+
+    ASSERT_EQ(vn::appfw::gui::MainWindow::current(), &window);
+    const auto target  = vn::appfw::gui::resolveCommandTarget(&window);
+    const auto toggled = commands.executeCommandAndWait(vn::String(vn::app_shell::kBackfaceCullingCommand), target);
+    EXPECT_EQ(toggled.status(), vn::appfw::CommandStatus::Success) << toggled.message().as_std_str();
+    EXPECT_TRUE(control->viewerOptions().style.cull_backfaces);
+    EXPECT_TRUE(chain->cullBackfaces());
+    EXPECT_EQ(chain->picturePass()->declaration().state.cullMode, vn::graphics::CullMode::Back);
+    EXPECT_EQ(scene_view->chain(), chain) << "a style switch never rebuilds";
+    EXPECT_TRUE(vn::app_shell::isBackfaceCullingEnabled()) << "the checked provider reads the live chain";
+
+    const auto off = commands.executeCommandAndWait(vn::String(vn::app_shell::kBackfaceCullingCommand), target);
+    EXPECT_EQ(off.status(), vn::appfw::CommandStatus::Success) << off.message().as_std_str();
+    EXPECT_FALSE(chain->cullBackfaces());
+    EXPECT_FALSE(chain->picturePass()->declaration().state.cullMode.has_value())
+        << "off resets the override; it is not CullMode::None";
+    EXPECT_FALSE(vn::app_shell::isBackfaceCullingEnabled());
+}
