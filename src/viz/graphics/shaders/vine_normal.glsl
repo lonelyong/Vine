@@ -12,7 +12,7 @@
 //
 // THE TWO FACTORS, AND WHERE EACH LIVES (ADR-2026-12-21, graphics-shader-params.md 2.9):
 //   - the DRAW factor - transpose(inverse(mat3(view * model))) - is constant per draw, so the backend packs it once
-//     per recorded command into VineDrawBlock::normal (`packDrawBlock`) and this fragment only multiplies by it;
+//     per recorded command into VineDrawBlock::normal (`packDrawBlock`) and the vertex stage only multiplies by it;
 //   - the INSTANCE factor - transpose(inverse(mat3(vn_InstanceModel))) - cannot travel there: the instance matrix is
 //     per-instance vertex data and never reaches the per-draw packing, so an INSTANCED draw composes it in the vertex
 //     stage, instance factor first:

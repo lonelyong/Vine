@@ -94,9 +94,9 @@ bool isAntiAliasingEnabled();
  * @brief Answers whether the current command target's 3D area culls back faces in its picture's geometry passes.
  *
  * @details
- * - THE LIVE CHAIN'S ANSWER (`PassChain::cullBackfaces()`): it reads the declared cull override of the picture's
- *   geometry passes, so a host chain's picture reads correctly - a style works through a chain the viewer did not
- *   build, unlike a recipe fact. Before the first build there is no chain, and the stored style is the request.
+ * - THE LIVE CHAIN'S ANSWER (`PassChain::style()`): it reads the declared cull override of the picture's geometry
+ *   passes, so a host chain's picture reads correctly - a style works through a chain the viewer did not build,
+ *   unlike a recipe fact. Before the first build there is no chain, and the stored style is the request.
  * - The switch beats content-authored culling (`StateNode::setCullMode`, a material's `double_sided`) while on, and
  *   resets the override while off, so the button reports the view's switch, not any material's word.
  *

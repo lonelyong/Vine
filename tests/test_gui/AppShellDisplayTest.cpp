@@ -498,14 +498,14 @@ TEST(AppShellDisplayTest, TheBackfaceCullingCommandTogglesTheStyleAndNeverRebuil
     const auto toggled = commands.executeCommandAndWait(vn::String(vn::app_shell::kBackfaceCullingCommand), target);
     EXPECT_EQ(toggled.status(), vn::appfw::CommandStatus::Success) << toggled.message().as_std_str();
     EXPECT_TRUE(control->viewerOptions().style.cull_backfaces);
-    EXPECT_TRUE(chain->cullBackfaces());
+    EXPECT_TRUE(chain->style().cull_backfaces);
     EXPECT_EQ(chain->picturePass()->declaration().state.cullMode, vn::graphics::CullMode::Back);
     EXPECT_EQ(scene_view->chain(), chain) << "a style switch never rebuilds";
     EXPECT_TRUE(vn::app_shell::isBackfaceCullingEnabled()) << "the checked provider reads the live chain";
 
     const auto off = commands.executeCommandAndWait(vn::String(vn::app_shell::kBackfaceCullingCommand), target);
     EXPECT_EQ(off.status(), vn::appfw::CommandStatus::Success) << off.message().as_std_str();
-    EXPECT_FALSE(chain->cullBackfaces());
+    EXPECT_FALSE(chain->style().cull_backfaces);
     EXPECT_FALSE(chain->picturePass()->declaration().state.cullMode.has_value())
         << "off resets the override; it is not CullMode::None";
     EXPECT_FALSE(vn::app_shell::isBackfaceCullingEnabled());

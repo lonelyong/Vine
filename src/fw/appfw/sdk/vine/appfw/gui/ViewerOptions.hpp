@@ -59,10 +59,12 @@ struct VN_APPFW_API PipelineRecipe {
  * @brief WHAT THE PICTURE MEANS AND WHICH DECLARED OVERLAYS SHOW: one pass' state. A change never allocates.
  *
  * @details
- * - A STYLE FIELD IS ONE `PassDesc` MEMBER (`G14`): `mode` is `program` + `state.polygonMode` on the picture pass,
- *   `cull_backfaces` is `state.cullMode` on the same pass, and an overlay's visibility is that leaf pass' `enabled`.
- *   So a change is one plan of the fields that differ and can never build or allocate - which is why a per-click
- *   choice is a style field and not a recipe one.
+ * - THE PICTURE HALF IS `vn::graphics::PictureStyle` (`mode` + `cull_backfaces`): `mode` is `program` +
+ *   `state.polygonMode` on the picture pass, `cull_backfaces` is `state.cullMode` on the picture's GEOMETRY passes
+ *   (the picture pass for a forward picture, the G-buffer behind a full-screen picture), and an overlay's visibility
+ *   is that leaf pass' `enabled`. Each field is one `PassDesc` member (`G14`), so a change is one plan of the fields
+ *   that differ and can never build or allocate - which is why a per-click choice is a style field and not a recipe
+ *   one.
  * - IT MAY STILL BE REFUSED: the chain says whether it can express a mode (`PassChain::canExpress`), and a declaration
  *   diff landing inside a frame is refused like every other shape change. A refusal changes nothing.
  * - THE STYLE IS REMEMBERED EVEN WHEN THE OVERLAY IS ABSENT (`N12`): hiding the gizmo and then switching to a recipe
@@ -78,9 +80,9 @@ struct VN_APPFW_API ViewStyle {
     /// Whether a declared frame-rate readout is shown (meaningless while the recipe declares none).
     bool show_stats{ true };
 
-    /// Whether the picture pass culls BACK faces - the viewport's backface-culling switch (ADR-2026-12-21):
-    /// `true` maps the picture pass' `state.cullMode` to `CullMode::Back`, `false` resets it to the content's own
-    /// word (`StateNode::setCullMode` / the material's `double_sided`). A viewing switch, so while set it beats
+    /// Whether the picture's geometry passes cull BACK faces - the viewport's backface-culling switch (ADR-2026-12-21):
+    /// `true` maps their `state.cullMode` to `CullMode::Back`, `false` resets the override to the content's own word
+    /// (`StateNode::setCullMode` / the material's `double_sided`). A viewing switch, so while set it beats
     /// content-authored culling; it never rebuilds (`C7`).
     bool cull_backfaces{ false };
 

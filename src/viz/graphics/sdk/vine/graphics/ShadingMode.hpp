@@ -21,8 +21,8 @@ VN_GRAPHICS_NS_BEGIN
  *   into a forward one; a caller that has to know before it builds asks the BUILDER about the path it is about to
  *   build (`BuiltinPipeline::canExpress`), which is the same rule read from the request side.
  * - PassChain::setShadingMode() is the live switch among the modes a chain can express - one override on the picture
- *   pass, never a rebuild. PassChain::restyle() is how a viewer states a mode together with the rest of its style, as
- *   one plan.
+ *   pass, never a rebuild. PassChain::restyle() is how a viewer states a mode together with the rest of the picture's
+ *   style (`PictureStyle`), as one plan.
  * - It lives here (rather than on a view) because a mode is a property of the chain that draws the
  *   picture: the chain owns the picture pass the override lands on, and two views drawn by two
  *   chains can be showing two different modes at once.

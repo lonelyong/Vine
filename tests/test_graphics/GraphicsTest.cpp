@@ -5307,18 +5307,27 @@ TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
     ASSERT_GT(measured.passes[0].record_micros, 0u) << "the pass ran, so it has a cost to inherit";
     const RenderPass* const measured_pass = measured.passes[0].pass;
 
-    PassDesc second = first;
-    second.name     = u8"second";
-    Plan only_second;
-    only_second.passes.push_back(second);
-    ASSERT_TRUE(engine->applyPlan(only_second, engine).applied());
+    // THE DANGEROUS CONFIGURATION IS THE ALLOCATOR'S CHOICE: the removed node's block may or may not be handed to its
+    // replacement (review 35 measured it landing there once; a build whose declaration size falls in another heap
+    // bucket may not). The replacement is retried a few times and the case SKIPS where the allocator never picks the
+    // removed address - the same precondition shape `VkResidencyTest` / `VkBuiltinProgramTest` use - while every
+    // replacement is required to start at 0 either way.
+    bool recycled = false;
+    for (int round = 0; round < 64 && !recycled; ++round) {
+        PassDesc next = first;
+        next.name     = String(u8"second_") + String::number(round);
+        Plan only_next;
+        only_next.passes.push_back(next);
+        ASSERT_TRUE(engine->applyPlan(only_next, engine).applied());
 
-    const FrameTable replaced = engine->frameTable();
-    ASSERT_EQ(replaced.passes.size(), 1u);
-    ASSERT_EQ(replaced.passes[0].pass, measured_pass)
-        << "the allocator did not hand the removed node's block back - this case is not in the dangerous configuration";
-    EXPECT_EQ(replaced.passes[0].record_micros, 0u)
-        << "a pass that has not run cannot inherit the removed pass' cost through a recycled address";
+        const FrameTable replaced = engine->frameTable();
+        ASSERT_EQ(replaced.passes.size(), 1u);
+        EXPECT_EQ(replaced.passes[0].record_micros, 0u) << "a pass that has not run cannot inherit the removed pass' cost";
+        recycled = replaced.passes[0].pass == measured_pass;
+    }
+    if (!recycled) {
+        GTEST_SKIP() << "this allocator did not hand the removed pass' address back";
+    }
 }
 
 TEST(RenderEngineTest, PassOrderAnswersWhereARegisteredPassRuns)
@@ -8569,7 +8578,7 @@ TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
     stats_row.enabled  = false;
     rows.push_back(stats_row);
 
-    ASSERT_TRUE(chain->restyle(ShadingMode::Unlit, false, rows).applied());
+    ASSERT_TRUE(chain->restyle(PictureStyle{ .mode = ShadingMode::Unlit }, rows).applied());
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Unlit);
     EXPECT_FALSE(chain->isPassEnabled(gizmo));
     EXPECT_FALSE(chain->isPassEnabled(stats));
@@ -8580,29 +8589,80 @@ TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
     PassDesc       foreign;
     foreign.name                  = u8"not_this_chains_pass";
     const PassDesc foreign_rows[] = { foreign };
-    const ChainOutcome foreign_outcome = chain->restyle(ShadingMode::Normals, false, foreign_rows);
+    const ChainOutcome foreign_outcome = chain->restyle(PictureStyle{ .mode = ShadingMode::Normals }, foreign_rows);
     EXPECT_TRUE(foreign_outcome.notStated()) << "a row this chain does not state refuses the set";
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Unlit);
     EXPECT_FALSE(chain->isPassEnabled(gizmo)) << "a refused statement changes nothing";
 
-    // The one-row case is the whole-style verb with no rows beside it (setShadingMode IS this call).
-    ASSERT_TRUE(chain->restyle(ShadingMode::Wireframe, false).applied());
+    // The one-row case is the whole-style verb with no rows beside it (setShadingMode IS the mode-only case).
+    ASSERT_TRUE(chain->restyle(PictureStyle{ .mode = ShadingMode::Wireframe }).applied());
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Wireframe);
     EXPECT_FALSE(chain->isPassEnabled(gizmo)) << "the rows stated before stay stated";
 
     // THE CULL SWITCH IS THE PICTURE'S GEOMETRY STATE (PassRenderState::cullMode): on states `CullMode::Back` on the
     // forward picture pass (it draws the geometry), and off RESETS the override - not `CullMode::None`, which would be
     // a second way for a view to overrule every material's `double_sided` and every StateNode's authored cull mode.
-    ASSERT_TRUE(chain->restyle(ShadingMode::Wireframe, true).applied());
-    EXPECT_TRUE(chain->cullBackfaces());
+    ASSERT_TRUE(chain->restyle(PictureStyle{ .mode = ShadingMode::Wireframe, .cull_backfaces = true }).applied());
+    EXPECT_TRUE(chain->style().cull_backfaces);
     EXPECT_EQ(chain->picturePass()->declaration().state.cullMode, CullMode::Back);
     // setShadingMode states the MODE ALONE: the cull override the picture pass carries survives it.
     ASSERT_TRUE(chain->setShadingMode(ShadingMode::Flat).applied());
     EXPECT_TRUE(chain->shadingMode() == ShadingMode::Flat);
-    EXPECT_TRUE(chain->cullBackfaces()) << "setShadingMode does not touch the picture's cull state";
-    ASSERT_TRUE(chain->restyle(ShadingMode::Flat, false).applied());
-    EXPECT_FALSE(chain->cullBackfaces());
+    EXPECT_TRUE(chain->style().cull_backfaces) << "setShadingMode does not touch the picture's cull state";
+    ASSERT_TRUE(chain->restyle(PictureStyle{ .mode = ShadingMode::Flat }).applied());
+    EXPECT_FALSE(chain->style().cull_backfaces);
     EXPECT_FALSE(chain->picturePass()->declaration().state.cullMode.has_value()) << "off resets the override; it is not CullMode::None";
+}
+
+/**
+ * @brief The cull switch on a full-screen picture lands on the geometry passes and leaves the picture program alone.
+ *
+ * A deferred picture's picture pass (`deferred_lighting`) is a Fullscreen pass that draws one generated triangle
+ * through the program its declaration names - that program is its ONLY shading, not a per-geometry mode override.
+ * `restyle(Lit)` must therefore leave the picture row unchanged (clearing the program is how `Lit` clears a Scene
+ * pass' override, and doing it here leaves the pass with nothing to draw), while the cull switch lands on the
+ * chain's geometry pass (the G-buffer) - the pass that rasterises the content.
+ */
+TEST(PassChainTest, ACullSwitchOnAFullScreenPictureCullsTheGeometryAndKeepsThePictureProgram)
+{
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    engine->initialize();
+
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
+
+    BuiltinPipelineDesc options;
+    options.path    = ShadingPath::Deferred;
+    options.camera  = cam;
+    options.content = content;
+
+    auto chain = BuiltinPipeline::build(engine, options);
+    ASSERT_NE(chain, nullptr);
+
+    const sptr<RenderPass> picture = chain->picturePass();
+    ASSERT_NE(picture, nullptr);
+    ASSERT_TRUE(picture->declaration().kind == DrawKind::Fullscreen);
+    const auto program_before = picture->program();
+    ASSERT_NE(program_before, nullptr) << "the lighting pass draws through its full-screen program";
+    const sptr<RenderPass> gbuffer = engine->pass(String(u8"gbuffer"));
+    ASSERT_NE(gbuffer, nullptr);
+    ASSERT_TRUE(gbuffer->declaration().kind == DrawKind::Scene);
+    EXPECT_FALSE(chain->style().cull_backfaces);
+    EXPECT_FALSE(gbuffer->declaration().state.cullMode.has_value());
+
+    ASSERT_TRUE(chain->restyle(PictureStyle{ .mode = ShadingMode::Lit, .cull_backfaces = true }).applied());
+    EXPECT_TRUE(chain->style().cull_backfaces) << "the cull switch reads on from the geometry pass";
+    EXPECT_EQ(gbuffer->declaration().state.cullMode, CullMode::Back) << "the cull switch lands on the geometry pass";
+    EXPECT_EQ(picture->program(), program_before) << "a full-screen picture has no mode override to clear";
+    EXPECT_FALSE(picture->declaration().state.cullMode.has_value()) << "a full-screen pass never carries a cull override";
+    EXPECT_EQ(chain->shadingMode(), ShadingMode::Lit);
+
+    ASSERT_TRUE(chain->restyle(PictureStyle{ .mode = ShadingMode::Lit }).applied());
+    EXPECT_FALSE(chain->style().cull_backfaces);
+    EXPECT_FALSE(gbuffer->declaration().state.cullMode.has_value()) << "off resets the override; it is not CullMode::None";
+    EXPECT_EQ(picture->program(), program_before);
 }
 
 TEST(PassChainTest, ASampleCountAboveTheDeviceLimitRefusesTheBuild)

@@ -109,3 +109,20 @@ fact (`mode` -> `program` + `state.polygonMode`, overlay visibility -> `enabled`
 - **Measurement**: the MeshStudio A/B fps comparison on `F:\parts\dvsxcv.stl` was not re-run in this batch (the fps
   readout needs an interactive window); the earlier measurement (lit ~50 fps vs unlit / wireframe ~90 fps with the
   same vertex stage) remains the reason the fragment stage is the limiter a closed solid's back faces pay for.
+
+## Amendment (2026-12-21, review round)
+
+- **A full-screen picture keeps its declaration on every restyle**: `pictureDeclaration` now returns a non-`Scene`
+  picture row unchanged. Before this, a deferred chain's `restyle(Lit, …)` (reached by the cull switch) ran `Lit`'s
+  "clear the program override" step on the full-screen lighting / present pass - its `program` IS its only shading,
+  so the pass answered `engine.screen.no_program` and the deferred picture stopped drawing. `Plan`'s
+  `FieldUnusedByKind` on a Fullscreen cull override is unchanged (a full-screen pass still never carries one).
+  Witness: `PassChainTest.ACullSwitchOnAFullScreenPictureCullsTheGeometryAndKeepsThePictureProgram`.
+- **One style value, one ask**: the picture's style is `vn::graphics::PictureStyle` (`mode` + `cull_backfaces`,
+  compared by value; `PictureStyle.hpp`). `PassChain::restyle(const PictureStyle&, rows)` states it;
+  `PassChain::style()` answers it and replaces `PassChain::cullBackfaces()` (a single bool question beside it).
+  `Viewer::styleChain` diffs `chain.style() != PictureStyle{...}` once.
+- **One cull target answer**: `PassChain::cullTargets()` resolves the target pass handles once; `style()` reads and
+  `restylePicture()` states through it (removing the name-then-look-up double resolution, whose null-pass arm read
+  a missing node as "already culled").
+- **Plan witness**: `PlanTest.AFieldTheKindDoesNotReadIsRefused` covers the Fullscreen cull-override refusal.

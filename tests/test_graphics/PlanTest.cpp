@@ -539,10 +539,10 @@ TEST(PlanTest, AnUnnamedPassIsNotRoundTrippable)
 /*
  * @brief A field the kind's execution never reads is refused, not silently ignored.
  *
- * A Fullscreen pass draws one program over its resolved inputs and never walks a scene, so a layer mask or a
- * topology override would select nothing. Both are refused and nothing of the plan is applied; a field that is
- * ONE value with two readings by kind (`content` for a light set, `program` for a per-command override) is an
- * ordinary declaration.
+ * A Fullscreen pass draws one program over its resolved inputs and never walks a scene, so a layer mask, a
+ * topology override or a cull override would select nothing. Each is refused and nothing of the plan is applied; a
+ * field that is ONE value with two readings by kind (`content` for a light set, `program` for a per-command override)
+ * is an ordinary declaration.
  */
 TEST(PlanTest, AFieldTheKindDoesNotReadIsRefused)
 {
@@ -571,6 +571,15 @@ TEST(PlanTest, AFieldTheKindDoesNotReadIsRefused)
     fullscreen_with_topology.state.topology = Topology::Points;
     result                                  = engine->applyPlan(Plan{ { fullscreen_with_topology } }, engine);
     ASSERT_TRUE(result.invalid()) << "a full-screen pass assembles no commands for a topology override to select";
+    EXPECT_EQ(result.problems.front().code, PlanProblemCode::FieldUnusedByKind);
+
+    // A cull override is a viewing switch over the faces a pass RASTERISES; a full-screen pass draws one generated
+    // triangle whose winding is the backend's, so the override has no authored face to select - and it is not
+    // harmless: it can remove the whole picture.
+    PassDesc fullscreen_with_cull       = fullscreen_with_content;
+    fullscreen_with_cull.state.cullMode = CullMode::Back;
+    result                              = engine->applyPlan(Plan{ { fullscreen_with_cull } }, engine);
+    ASSERT_TRUE(result.invalid()) << "a full-screen pass has no authored face for a cull override to select";
     EXPECT_EQ(result.problems.front().code, PlanProblemCode::FieldUnusedByKind);
 
     // ...and on the kind that reads it, the same declaration is the expressible shape.

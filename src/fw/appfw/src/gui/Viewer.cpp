@@ -137,9 +137,9 @@ struct Viewer::Impl {
      * - WHAT ALREADY IS WHAT THE STYLE SAYS IS NOT RESTATED: a host may call setStyle on every refresh (a model
      *   change, a widget repaint), and a rebuild replays a style the fresh chain may already mean - so the statement
      *   is the diff, and an equal style commits nothing at all.
-     * - THE DIFF IS ONE PLAN (`G4` / `G10`): the picture's mode, its backface-culling switch (`state.cullMode`) and
-     *   each declared overlay's enabled flag are stated together (see PassChain::restyle), so a refusal leaves the
-     *   picture as it was instead of half styled.
+     * - THE DIFF IS ONE PLAN (`G4` / `G10`): the picture's style (`PictureStyle`: the mode and the backface-culling
+     *   switch) and each declared overlay's enabled flag are stated together (see PassChain::restyle), so a refusal
+     *   leaves the picture as it was instead of half styled.
      *
      * @param chain_to_style The live chain (or the freshly built one, before it is adopted).
      * @param wanted   The style to state.
@@ -148,8 +148,10 @@ struct Viewer::Impl {
      */
     bool styleChain(vn::graphics::PassChain& chain_to_style, const ViewStyle& wanted, const bool remember)
     {
-        const bool mode_changes = chain_to_style.shadingMode() != wanted.mode;
-        const bool cull_changes = chain_to_style.cullBackfaces() != wanted.cull_backfaces;
+        vn::graphics::PictureStyle wanted_picture;
+        wanted_picture.mode           = wanted.mode;
+        wanted_picture.cull_backfaces = wanted.cull_backfaces;
+        const bool picture_changes    = chain_to_style.style() != wanted_picture;
 
         std::vector<vn::graphics::PassDesc> rows;
         const auto overlay_row = [&chain_to_style, &rows](const char8_t* role_name, const bool show) {
@@ -166,17 +168,16 @@ struct Viewer::Impl {
         overlay_row(vn::graphics::BuiltinPipeline::kGizmoRole, wanted.show_gizmo);
         overlay_row(vn::graphics::BuiltinPipeline::kStatsRole, wanted.show_stats);
 
-        if (!mode_changes && !cull_changes && rows.empty()) {
+        if (!picture_changes && rows.empty()) {
             if (remember) {
                 style = wanted;
             }
             return true;
         }
-        // The picture row is stated whenever the picture's style moved (mode OR cull), so the ONE restyle call owns
-        // both fields and the chain maps them; a pure row change (an overlay) keeps the picture row as it is.
-        const bool stated = ((mode_changes || cull_changes) ? chain_to_style.restyle(wanted.mode, wanted.cull_backfaces, rows)
-                                                            : chain_to_style.restate(rows))
-                                .applied();
+        // THE PICTURE'S STYLE IS ONE STATEMENT: when its mode OR its cull switch moved, the ONE restyle call states
+        // the whole PictureStyle and the chain maps it; a pure row change (an overlay) keeps the picture as it is.
+        const vn::graphics::ChainOutcome outcome = picture_changes ? chain_to_style.restyle(wanted_picture, rows) : chain_to_style.restate(rows);
+        const bool                       stated  = outcome.applied();
         if (stated && remember) {
             style = wanted;
         }

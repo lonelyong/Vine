@@ -26,17 +26,24 @@ namespace
  *   per-geometry program the content came with - which is exactly what a null override means. Wireframe is the same
  *   idea one layer down: the pass RASTERISES the triangles as their edges (unlit, so the structure reads instead of
  *   the shading), and clearing that override is how every other mode goes back to surfaces.
+ * - A FULL-SCREEN PICTURE HAS NO MODE TO STATE: its `program` is the pass' only shading (there is no per-geometry
+ *   program below it), so clearing it the way Lit clears a Scene pass' override would leave the pass with nothing to
+ *   draw (`engine.screen.no_program`). The only mode such a picture can express is Lit (see canExpress), which is
+ *   the declaration unchanged.
  * - The backface-culling switch is NOT a program: `restylePicture` states it on the picture's geometry passes
- *   (`appendCullTargets`), and a full-screen picture pass never carries a cull override (see Plan).
+ *   (`cullTargets`), and a full-screen picture pass never carries a cull override (see Plan).
  * - ONE MAPPING (`G1`): the statement a mode is lives here, so `setShadingMode`, `restyle` and a viewer's style diff
  *   cannot spell it twice.
  *
  * @param mode    What the picture is to mean.
  * @param current The picture pass' declaration (every other field survives the statement).
- * @return The declaration the picture pass is to state.
+ * @return The declaration the picture pass is to state (unchanged for a full-screen picture).
  */
 PassDesc pictureDeclaration(ShadingMode mode, const PassDesc& current)
 {
+    if (current.kind != DrawKind::Scene) {
+        return current;
+    }
     PassDesc desc = current;
     switch (mode) {
     case ShadingMode::Lit:
@@ -126,36 +133,39 @@ ShadingMode PassChain::shadingMode() const noexcept
     return mode_;
 }
 
-void PassChain::appendCullTargets(std::vector<String>& targets) const
+std::vector<sptr<RenderPass>> PassChain::cullTargets() const
 {
-    const sptr<RenderPass> picture = picturePass();
+    std::vector<sptr<RenderPass>> targets;
+    const sptr<RenderPass>        picture = picturePass();
     if (picture != nullptr && picture->declaration().kind == DrawKind::Scene) {
-        targets.push_back(picture->declaration().name);
-        return;
+        targets.push_back(picture);
+        return targets;
     }
     // A full-screen picture pass has no geometry: the chain's geometry-stage content passes are the picture's
-    // geometry (the deferred G-buffer), if it has any.
+    // geometry (the deferred G-buffer), if it has any. A row whose node does not resolve is left out: `style()` and
+    // `restylePicture()` read and state the cull switch through this one answer, so a missing node is "no target",
+    // never "already culled".
     for (const StatedPass& row : rows_) {
         if (row.declaration.kind == DrawKind::Scene && row.declaration.stage == PassStage::Geometry) {
-            targets.push_back(row.declaration.name);
+            const sptr<RenderPass> pass = registry_.findFor(row.declaration.name, scope_);
+            if (pass != nullptr) {
+                targets.push_back(pass);
+            }
         }
     }
+    return targets;
 }
 
-bool PassChain::cullBackfaces() const
+PictureStyle PassChain::style() const
 {
-    std::vector<String> targets;
-    appendCullTargets(targets);
-    if (targets.empty()) {
-        return false; // nothing rasterises geometry for this picture: there is nothing to cull
-    }
-    for (const String& target : targets) {
-        const sptr<RenderPass> pass = registry_.findFor(target, scope_);
-        if (pass != nullptr && pass->declaration().state.cullMode != CullMode::Back) {
-            return false;
-        }
-    }
-    return true;
+    PictureStyle current;
+    current.mode = mode_;
+    const std::vector<sptr<RenderPass>> targets = cullTargets();
+    current.cull_backfaces = !targets.empty() &&
+                             std::all_of(targets.begin(), targets.end(), [](const sptr<RenderPass>& pass) {
+                                 return pass->declaration().state.cullMode == CullMode::Back;
+                             });
+    return current;
 }
 
 bool PassChain::canExpress(ShadingMode mode) const
@@ -175,10 +185,10 @@ ChainOutcome PassChain::setShadingMode(ShadingMode mode)
     return restylePicture(mode, std::nullopt, {});
 }
 
-ChainOutcome PassChain::restyle(ShadingMode mode, bool cull_backfaces, std::span<const PassDesc> rows)
+ChainOutcome PassChain::restyle(const PictureStyle& style, std::span<const PassDesc> rows)
 {
-    // THE WHOLE STYLE: the mode, the cull switch and the caller's rows in one plan (see restylePicture).
-    return restylePicture(mode, cull_backfaces, rows);
+    // THE WHOLE STYLE: the picture's mode, its cull switch and the caller's rows in one plan (see restylePicture).
+    return restylePicture(style.mode, style.cull_backfaces, rows);
 }
 
 ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cull_backfaces, std::span<const PassDesc> rows)
@@ -219,35 +229,29 @@ ChainOutcome PassChain::restylePicture(ShadingMode mode, std::optional<bool> cul
     shape.push_back(pictureDeclaration(mode, picture->declaration()));
     const String picture_name = shape.front().name;
 
-    // THE CULL SWITCH IS A STATE ON THE PASSES THAT RASTERISE THE VIEWED CONTENT'S GEOMETRY (see appendCullTargets):
-    // the picture pass itself when it draws geometry, otherwise the chain's geometry-stage content passes (the
-    // deferred G-buffer behind a full-screen picture). Off resets the override on the same passes, so the content's
-    // authored word applies again.
+    // THE CULL SWITCH IS A STATE ON THE PASSES THAT RASTERISE THE VIEWED CONTENT'S GEOMETRY (see cullTargets): the
+    // picture pass itself when it draws geometry, otherwise the chain's geometry-stage content passes (the deferred
+    // G-buffer behind a full-screen picture). Off resets the override on the same passes, so the content's authored
+    // word applies again. The picture row `pictureDeclaration` built IS the statement about the picture pass: when it
+    // is a target the switch joins that row instead of adding a second one for the same pass.
     std::vector<String> cull_targets;
     if (cull_backfaces.has_value()) {
-        appendCullTargets(cull_targets);
-        for (const String& target : cull_targets) {
-            if (target == picture_name) {
-                if (*cull_backfaces) {
-                    shape.front().state.cullMode = CullMode::Back;
-                }
-                else {
-                    shape.front().state.cullMode.reset();
-                }
-                continue;
-            }
-            const sptr<RenderPass> target_pass = registry_.findFor(target, scope_);
-            if (target_pass == nullptr) {
-                continue;
-            }
-            PassDesc desc = target_pass->declaration();
+        for (const sptr<RenderPass>& target : cullTargets()) {
+            const String& target_name = target->declaration().name;
+            cull_targets.push_back(target_name);
+            PassDesc desc = target->declaration();
             if (*cull_backfaces) {
                 desc.state.cullMode = CullMode::Back;
             }
             else {
                 desc.state.cullMode.reset();
             }
-            shape.push_back(std::move(desc));
+            if (target_name == picture_name) {
+                shape.front().state.cullMode = desc.state.cullMode;
+            }
+            else {
+                shape.push_back(std::move(desc));
+            }
         }
     }
 

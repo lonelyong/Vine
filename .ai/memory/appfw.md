@@ -683,13 +683,13 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 
 ## Display model, iteration 2 (2026-12-03, after `B1`-`B8`)
 
-- **A style statement is ONE plan.** `PassChain::restyle(mode, rows)` states the picture's mode and the other rows
-  (an overlay's `enabled`) in ONE plan; `setShadingMode(mode)` is that call with no rows, and `restate(desc)` /
-  `restate(std::span<const PassDesc>)` are the general per-row forms. The table follows only a shape the engine took.
-  `Viewer::Impl::styleChain` reads every field off the LIVE chain (`shadingMode()`, `isPassEnabled(role)`) and states
-  only the differences, so an equal style commits nothing (a host may restate its style on every refresh - a model
-  change, a repaint). Before: three plan applications per statement, and a refusal between two of them left the
-  picture half styled.
+- **A style statement is ONE plan.** `PassChain::restyle(PictureStyle, rows)` states the picture's style (`mode` +
+  `cull_backfaces`) and the other rows (an overlay's `enabled`) in ONE plan; `setShadingMode(mode)` is the mode-alone
+  verb, and `restate(desc)` / `restate(std::span<const PassDesc>)` are the general per-row forms. The table follows
+  only a shape the engine took. `Viewer::Impl::styleChain` reads every field off the LIVE chain (`style()`,
+  `isPassEnabled(role)`) and states only the differences, so an equal style commits nothing (a host may restate its
+  style on every refresh - a model change, a repaint). Before: three plan applications per statement, and a refusal
+  between two of them left the picture half styled.
 - **One authority for "can this picture express this mode".** `BuiltinPipeline::canExpress(desc, mode)` answers from
   the DESCRIPTION (`mode == Lit || path == Forward`); `PassChain::canExpress(mode)` answers from the built picture
   pass (`DrawKind::Scene`). A viewer asks the builder before a rebuild - asking the chain would mean building it, and

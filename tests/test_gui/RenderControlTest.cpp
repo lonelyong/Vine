@@ -1152,8 +1152,8 @@ TEST(RenderControlTest, ARebuildReplaysTheWholeStyleOnTheNewChain)
 }
 
 // The backface-culling switch is the third style field (`ViewStyle::cull_backfaces`): `setStyle` states it as ONE
-// declaration diff on the picture pass and never builds; true maps `state.cullMode` to `CullMode::Back`, false RESETS
-// the override (not `CullMode::None`); and a rebuild replays it like the rest of the style (`N12`).
+// declaration diff on the picture's geometry passes and never builds; true maps `state.cullMode` to `CullMode::Back`,
+// false RESETS the override (not `CullMode::None`); and a rebuild replays it like the rest of the style (`N12`).
 TEST(RenderControlTest, AStyleCullSwitchStatesThePicturePassAndNeverBuilds)
 {
     HostedControl host;
@@ -1161,20 +1161,20 @@ TEST(RenderControlTest, AStyleCullSwitchStatesThePicturePassAndNeverBuilds)
     auto*         viewer  = control->viewer();
     ASSERT_NE(viewer, nullptr);
 
-    // A recipe (any recipe) builds the viewer's picture; the cull switch is stated on its picture pass.
+    // A recipe (any recipe) builds the viewer's picture; the cull switch is stated on its picture's geometry pass.
     vn::appfw::gui::PipelineRecipe recipe;
     ASSERT_TRUE(control->setRecipe(recipe));
     const auto chain = control->view()->chain();
     ASSERT_NE(chain, nullptr);
     ASSERT_NE(chain->picturePass(), nullptr);
-    EXPECT_FALSE(chain->cullBackfaces()) << "off by default: the content's cull state is the content's word";
+    EXPECT_FALSE(chain->style().cull_backfaces) << "off by default: the content's cull state is the content's word";
 
     vn::appfw::gui::ViewStyle style = control->viewerOptions().style;
     style.cull_backfaces            = true;
     ASSERT_TRUE(control->setStyle(style));
     EXPECT_EQ(control->view()->chain(), chain) << "a style change never builds";
     EXPECT_EQ(chain->picturePass()->declaration().state.cullMode, vn::graphics::CullMode::Back);
-    EXPECT_TRUE(chain->cullBackfaces());
+    EXPECT_TRUE(chain->style().cull_backfaces);
     EXPECT_TRUE(control->viewerOptions().style.cull_backfaces);
 
     // A mode change and the cull switch are the SAME plan (`restyle`): the cull override survives it.
@@ -1188,7 +1188,7 @@ TEST(RenderControlTest, AStyleCullSwitchStatesThePicturePassAndNeverBuilds)
     style.cull_backfaces = false;
     ASSERT_TRUE(control->setStyle(style));
     EXPECT_FALSE(chain->picturePass()->declaration().state.cullMode.has_value());
-    EXPECT_FALSE(chain->cullBackfaces());
+    EXPECT_FALSE(chain->style().cull_backfaces);
 
     // A rebuild replays the whole style: the new chain culls back faces again.
     style.cull_backfaces = true;
@@ -1198,7 +1198,7 @@ TEST(RenderControlTest, AStyleCullSwitchStatesThePicturePassAndNeverBuilds)
     const auto rebuilt = control->view()->chain();
     ASSERT_NE(rebuilt, nullptr);
     EXPECT_NE(rebuilt, chain) << "the recipe change rebuilds";
-    EXPECT_TRUE(rebuilt->cullBackfaces()) << "a rebuild replays the style's cull switch";
+    EXPECT_TRUE(rebuilt->style().cull_backfaces) << "a rebuild replays the style's cull switch";
     EXPECT_EQ(rebuilt->picturePass()->declaration().state.cullMode, vn::graphics::CullMode::Back);
     EXPECT_EQ(control->viewerOptions().style.cull_backfaces, true);
 }
