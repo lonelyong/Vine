@@ -92,7 +92,7 @@ struct VN_GRAPHICS_API TextureSlotBinding {
  *   instance states this value, the parent's does not apply" (graphics-material.md 2.3). Each texture slot is its
  *   own item because a host may replace a normal map and keep the base colour.
  * - The values are STABLE BITS, not ordinals: `MaterialParameterMask` reports them, a host stores them, and a bit
- *   that moved would silently change what an override means. Keep `materialParameterOf()` in step when a slot is
+ *   that moved would silently change what an override means. Keep `materialParameterIdOf()` in step when a slot is
  *   added.
  */
 enum class MaterialParameterId : std::uint32_t
@@ -201,7 +201,7 @@ class VN_GRAPHICS_API MaterialParameterMask final {
  * @param slot The slot to name.
  * @return The bit that overrides that slot.
  */
-constexpr MaterialParameterId materialParameterOf(TextureSlot slot) noexcept
+constexpr MaterialParameterId materialParameterIdOf(TextureSlot slot) noexcept
 {
     switch (slot) {
     case TextureSlot::BaseColor: return MaterialParameterId::BaseColorTexture;

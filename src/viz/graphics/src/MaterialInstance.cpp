@@ -130,7 +130,7 @@ void MaterialInstance::setTexture(TextureSlot slot, sptr<Texture> texture, const
 {
     const std::size_t   index   = static_cast<std::size_t>(slot);
     TextureSlotBinding& binding = overrides_.textures[index];
-    const MaterialParameterId item = materialParameterOf(slot);
+    const MaterialParameterId item = materialParameterIdOf(slot);
     if (overrides_mask_.has(item) && binding.texture.get() == texture.get() && binding.sampler == sampler) {
         return;
     }
