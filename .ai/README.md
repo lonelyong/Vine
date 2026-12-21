@@ -935,6 +935,16 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   severities bypassing its episode (F6), M0-era comments in the new units (F7), and references left behind by the
   day's removals (F8). All eight findings were fixed in the follow-up batch (2026-12-21); no public API or ABI
   changed.
+- `graphics-2026-12-21-review-48-publication-window-and-dynamic-state-parity.md` — the forty-eighth pass, the wrap-up
+  audit of the same vk-backend work after review 47's fix batch: F1 `capabilities()` still read the rest of
+  `Capabilities` unlocked while bring-up/teardown wrote it (N6) — now `DeviceCore::publishCapabilities` /
+  `capabilities` under `caps_mutex`; F2 `SessionOpen::createDevice()` read `DeviceDesc::presentation` instead of
+  `DeviceWindows::ownsWindow()`; F3 the bring-up attach refusal bypassed `reports_.attach` and three fallback
+  sentences disagreed; F4 living headers and design pages still named removed recorder/cache/planner members and
+  `FrameSnapshot`, and `DeviceWindows::close()` claimed to end the creation intent it keeps; F5 the handle-missing
+  witness covered only the ask-after-bring-up order (added `AHandleDeviceAskedBeforeBringUpWarnsOnce`); F6 the
+  dynamic-state list parity lost its vsg test at T60, restored as `scripts/check_vk_dynamic_states.py` (ctest
+  `vk_dynamic_states`). No public API or ABI change; `test_vk` 316 cases.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

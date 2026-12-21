@@ -31,7 +31,6 @@
 VN_BACKEND_VK_NS_BEGIN
 
 using vn::graphics::Capabilities;
-using vn::graphics::DevicePresentation;
 using vn::graphics::DiagnosticCategory;
 using vn::graphics::DiagnosticSeverity;
 
@@ -603,7 +602,7 @@ bool SessionOpen::createDevice()
             device_extension_names.push_back("VK_KHR_swapchain");
         }
         else {
-            const bool probe = core_.desc.presentation == DevicePresentation::Probe;
+            const bool probe = core_.windows.ownsWindow();
             core_.report(
                 deviceDiagnostic(probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning,
                                  probe ? DiagnosticCategory::InitFailed : DiagnosticCategory::UnsupportedRequest,
@@ -762,71 +761,73 @@ void SessionOpen::probeCapabilities()
         (void)core_.session->ensureTimestampQueries(2U);
     }
 
-    core_.caps                = Capabilities{};
-    core_.caps.render_targets = true;
-    core_.caps.features.bits  = 0U;
+    Capabilities caps{};
+    caps.render_targets = true;
+    caps.features.bits  = 0U;
     // THE FEATURE BITS ARE WHAT WAS ENABLED, not what the device might do: each one is set from the SAME value
     // `pEnabledFeatures` carried, so a switch a host sees advertised is a switch the driver will accept.
     // Anisotropy additionally requires a limit above 1: a bit saying "anisotropy is available" beside a factor of 1
     // would advertise a quality setting that cannot do anything.
     if (wanted_features_.fillModeNonSolid == VK_TRUE) {
-        core_.caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::Wireframe);
+        caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::Wireframe);
     }
     if (wanted_features_.samplerAnisotropy == VK_TRUE && properties.limits.maxSamplerAnisotropy > 1.0F) {
-        core_.caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::AnisotropicFiltering);
+        caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::AnisotropicFiltering);
     }
     // GPU TIMINGS ANSWERS FOR THE QUEUE THIS BACKEND RUNS ON (review 30): the same `queueWritesTimestamps` the clock
     // above engages, so the advertised feature and the report that carries the timings can never disagree.
     if (queueWritesTimestamps(core_.timestamp_valid_bits, core_.timestamp_period)) {
-        core_.caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::GpuTimings);
+        caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::GpuTimings);
     }
     // THE POOL ACCOUNTS FOR ITSELF (see Feature::MemoryUsage): every block it reserves and every slice it hands out is
     // this backend's own bookkeeping, so "how much memory does this device hold for me" is a measurement rather than
     // an estimate, and the numbers reach the host through `FrameReport::memory`.
-    core_.caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::MemoryUsage);
+    caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::MemoryUsage);
     // ONE target has ONE sample count, and its colour and depth attachments must both support it, so the set this
     // device offers is the INTERSECTION of the two (a device whose depth tops out lower is the binding side). That
     // intersection is a `VkSampleCountFlags` BIT SET, while `Capabilities::limits.max_samples` states the largest COUNT a
     // target may ask for - the number a host hands to `RenderTarget::setSamples` - so the limit is read OUT of the
     // set rather than being the set. The same set is what `TargetTable::ensure` clamps a request against.
     core_.supported_sample_counts = static_cast<std::uint32_t>(properties.limits.framebufferColorSampleCounts & properties.limits.framebufferDepthSampleCounts);
-    core_.caps.limits.max_samples = largestSampleCount(core_.supported_sample_counts);
+    caps.limits.max_samples       = largestSampleCount(core_.supported_sample_counts);
     // THE LIMITS TRAVEL BESIDE THE BITS, and each is the device's own answer: "anisotropy exists" and "how much of
     // it" are different facts, and so are "wide lines are allowed" and "how wide".
-    core_.caps.limits.max_anisotropy =
-        core_.caps.features.supports(vn::graphics::Features::Feature::AnisotropicFiltering) ? properties.limits.maxSamplerAnisotropy : 1.0F;
+    caps.limits.max_anisotropy = caps.features.supports(vn::graphics::Features::Feature::AnisotropicFiltering) ? properties.limits.maxSamplerAnisotropy : 1.0F;
     // THE BIAS HAS THE SAME SHAPE ONE FIELD OVER: `|mipLodBias|` above `maxSamplerLodBias` is a spec-invalid sampler
     // (`VUID-VkSamplerCreateInfo-mipLodBias-01069`), so the device answers the number, the host can bound a slider
     // with it, and the image cache clamps the request to it (see 2.27).
-    core_.caps.limits.max_sampler_lod_bias = properties.limits.maxSamplerLodBias;
+    caps.limits.max_sampler_lod_bias = properties.limits.maxSamplerLodBias;
     // THE RANGE IS ONLY USABLE WITH THE FEATURE THAT LEGALISES IT (`wideLines`): a device without it draws 1-pixel
     // lines whatever `lineWidthRange` says, so the limit is the same gate `max_anisotropy` states above - a limit
     // earns its number only when the switch beside it is on (review 25 `B2`).
-    core_.caps.limits.max_line_width =
+    caps.limits.max_line_width =
         (wanted_features_.wideLines == VK_TRUE && properties.limits.lineWidthRange[1] > 0.0F) ? properties.limits.lineWidthRange[1] : 1.0F;
     // THE DEVICE'S OWN COUNT: an off-full-screen pass here can reference as many colour attachments as the device
     // takes, and capping that below what the device offers would be an amputation nothing in this backend needs.
-    core_.caps.limits.max_color_attachments = properties.limits.maxColorAttachments;
+    caps.limits.max_color_attachments = properties.limits.maxColorAttachments;
     // ONE DEVICE SAMPLER PER DISTINCT `Sampler` is what the image cache creates, and the spec's note on
     // `maxSamplerAllocationCount` says exceeding the count is undefined behaviour - so the number is stated to the host
     // and the cache refuses the state that would be the (N+1)th instead of creating it (see 2.27).
-    core_.caps.limits.max_sampler_count = properties.limits.maxSamplerAllocationCount;
+    caps.limits.max_sampler_count     = properties.limits.maxSamplerAllocationCount;
     // THE EXTENT A TARGET MAY DECLARE IS THE SMALLEST OF FIVE ANSWERS (review 28): an attachment is an image
     // (`maxImageDimension2D`), the pass states a framebuffer extent (`maxFramebufferWidth` / `maxFramebufferHeight`)
     // and a viewport (`maxViewportDimensions`), and one target must fit all of them - so the ceiling is their minimum,
     // read once here and refused by the table that builds the target, never handed to `vkCreateImage` as an extent
     // whose failure shape is the driver's. Vulkan guarantees 4096 for each, so a conformant device answers at least
     // that.
-    core_.caps.limits.max_target_extent = std::min({ properties.limits.maxImageDimension2D,
-                                                     properties.limits.maxFramebufferWidth,
-                                                     properties.limits.maxFramebufferHeight,
-                                                     properties.limits.maxViewportDimensions[0],
-                                                     properties.limits.maxViewportDimensions[1] });
+    caps.limits.max_target_extent     = std::min({ properties.limits.maxImageDimension2D,
+                                                   properties.limits.maxFramebufferWidth,
+                                                   properties.limits.maxFramebufferHeight,
+                                                   properties.limits.maxViewportDimensions[0],
+                                                   properties.limits.maxViewportDimensions[1] });
 
     // THE TEXTURE CEILING (see Capabilities::limits.max_texture_extent): a texture is the OTHER image this backend
     // creates, and it creates either a 2-D image or a cube - so the answer is the smaller of the two shapes'
     // dimensions, one number that has to hold for both.
-    core_.caps.limits.max_texture_extent = std::min(properties.limits.maxImageDimension2D, properties.limits.maxImageDimensionCube);
+    caps.limits.max_texture_extent = std::min(properties.limits.maxImageDimension2D, properties.limits.maxImageDimensionCube);
+    // ONE PUBLICATION: until this store every reader sees the previous whole value, never the half-filled struct
+    // assembled above (review 48 F1; `Device::capabilities()` is askable from any thread, N6).
+    core_.publishCapabilities(caps);
 }
 
 void SessionOpen::loadPipelineCache()
@@ -864,13 +865,14 @@ bool SessionOpen::openContentCaches()
     // command, and an anisotropy factor past the device's maximum is an invalid sampler - both are clamped to the
     // numbers the capabilities just reported, so a host asking for more gets the device's best answer instead of a
     // validation error.
-    core_.caches.setLineWidthLimit(core_.caps.limits.max_line_width);
-    core_.caches.setMaxAnisotropy(core_.caps.limits.max_anisotropy);
-    core_.caches.setMaxSamplerLodBias(core_.caps.limits.max_sampler_lod_bias);
-    core_.caches.setMaxSamplerCount(core_.caps.limits.max_sampler_count);
+    const Capabilities caps = core_.capabilities();
+    core_.caches.setLineWidthLimit(caps.limits.max_line_width);
+    core_.caches.setMaxAnisotropy(caps.limits.max_anisotropy);
+    core_.caches.setMaxSamplerLodBias(caps.limits.max_sampler_lod_bias);
+    core_.caches.setMaxSamplerCount(caps.limits.max_sampler_count);
     // AND THE TEXTURE CEILING: the image cache refuses a texture above it by name, before vkCreateImage could
     // receive a spec-invalid extent (see ContentImages::setMaxTextureExtent).
-    core_.caches.setMaxTextureExtent(core_.caps.limits.max_texture_extent);
+    core_.caches.setMaxTextureExtent(caps.limits.max_texture_extent);
     core_.caches.setCreationFeedback(core_.creation_feedback);
     return true;
 }
@@ -929,13 +931,14 @@ void SessionOpen::openTargetTable()
     // so a build's check is an AND against the mask rather than a driver call on the frame path. A release parks
     // THROUGH the table, so "the entry left the map" and "the images wait for the watermark" are one call and no
     // caller can do half of it.
+    const Capabilities caps = core_.capabilities();
     core_.target_table.open(
         TargetTable::Device{ core_.device, &core_.device_table, &core_.allocator },
         TargetTable::Limits{ core_.supported_sample_counts,
                              core_.depth_resolve_supported,
                              buildableColorFormats(core_.physical),
-                             core_.caps.limits.max_color_attachments,
-                             core_.caps.limits.max_target_extent },
+                             caps.limits.max_color_attachments,
+                             caps.limits.max_target_extent },
         [core = &core_](const vn::graphics::RenderDiagnostic& diagnostic) { core->report(diagnostic); },
         [core = &core_](std::shared_ptr<TargetObjects> doomed) {
             // THE RECORD IS THE SUBJECT OF THE RELEASE (see DeviceCore::releaseLater): a pass handle or a
@@ -1062,7 +1065,7 @@ void DeviceCore::close()
     physical          = VK_NULL_HANDLE;
     queue_family      = 0U;
     validation        = false;
-    caps              = Capabilities{};
+    publishCapabilities(Capabilities{});
     // THE NEXT SESSION STARTS WITH NOTHING REPORTED: these episodes are about one session's wiring and one session's
     // answers, so the rebuild a lost device needs must be able to tell its own story (see ReportOnce). The target
     // table's six episodes are re-armed by its own `open()`.

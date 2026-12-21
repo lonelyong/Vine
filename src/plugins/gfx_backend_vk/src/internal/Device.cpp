@@ -269,8 +269,9 @@ vn::graphics::SurfaceTargetResult Device::createSurfaceTarget(const vn::windowin
 Capabilities Device::capabilities() const noexcept
 {
     // THE PRESENTATION ANSWER HAS ONE SOURCE (see DeviceWindows::presenting): a session that cannot present or whose
-    // window closed answers false here without a duplicated flag.
-    Capabilities out = impl->caps;
+    // window closed answers false here without a duplicated flag. THE REST IS THE PUBLISHED SNAPSHOT (see
+    // DeviceCore::capabilities): one whole value, readable from any thread (N6) while bring-up or teardown moves it.
+    Capabilities out = impl->capabilities();
     out.presentation = impl->windows.presenting();
     return out;
 }
@@ -351,7 +352,7 @@ bool Device::releaseContent(const vn::Buffer<float>& buffer)
         return false;
     }
     // The element type is the caller's way of saying WHICH stream; the residency keys on the buffer's ADDRESS (see
-    // ContentDraw::releaseStreams), so the two overloads share one rule and one body would.
+    // ContentCaches::releaseStreams), so the two overloads share one rule and one body would.
     const std::size_t dropped = impl->caches.releaseStreams(&buffer);
     if (dropped > 0U) {
         ++impl->released_nodes;

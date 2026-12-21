@@ -557,6 +557,18 @@ void DeviceCore::noteResidency(vn::graphics::ResidencyLedger& ledger) const
                                             .retired = program_numbers.pipeline_releases });
 }
 
+void DeviceCore::publishCapabilities(const vn::graphics::Capabilities& value) noexcept
+{
+    const std::lock_guard<std::mutex> held(caps_mutex);
+    caps = value;
+}
+
+vn::graphics::Capabilities DeviceCore::capabilities() const noexcept
+{
+    const std::lock_guard<std::mutex> held(caps_mutex);
+    return caps;
+}
+
 WindowDevice DeviceCore::windowDevice() noexcept
 {
     return WindowDevice{ &device_table, instance, physical, device, queue, queue_family, &allocator };

@@ -280,7 +280,7 @@ struct ContentImages::Impl {
      *        can still name the entry.
      *
      * @details
-     * - The same rule the content recorder states (see ContentDraw::setRetirement): the cache answers "is this image
+     * - The same rule the content cache states (see ContentCaches::setRetirement): the cache answers "is this image
      *   resident", the queue answers "may this object be destroyed", and without a queue - before initialize, or during
      *   a teardown that already idled the device - the destruction runs at once.
      *

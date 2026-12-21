@@ -5265,3 +5265,31 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `ctest -R test_vk` green (315 cases);
   all 21 `scripts/check_*.py` gates green; `git diff --check` clean. Review:
   `.ai/research/graphics-2026-12-20-review-47-semantics-framework-and-ownership.md`.
+
+## 2026-12-21 — review 48: the wrap-up pass (publication, window episodes, dynamic-state gate)
+
+- **Scope**: the vk backend after review 47's fix batch (`f9e066fa`, `8ddb23f1`) plus the living pages/headers it cites.
+  Page: `.ai/research/graphics-2026-12-21-review-48-publication-window-and-dynamic-state-parity.md`.
+- **F1**: `Device::capabilities()` copied `impl->caps` unlocked while `probeCapabilities()` wrote it field by field and
+  `close()` cleared it (N6 says askable any time). `DeviceCore::publishCapabilities(value)` / `capabilities()` now hold
+  `caps_mutex`; bring-up assembles a local and publishes once; `openContentCaches` / `openTargetTable` read the
+  snapshot; `Device::capabilities()` merges `windows.presenting()`.
+- **F2**: `SessionOpen::createDevice()` reads `core_.windows.ownsWindow()` (new accessor, `mode_ == Probe`) instead of
+  `desc.presentation`; the window half's Probe branches call it too.
+- **F3**: `attachSurfaces()` gates `vk.window.attach_failed` through `reports_.attach` (same episode as `createTarget`);
+  the fallback sentences for `handle_missing` / `own_window_failed` / `attach_failed` are one string each;
+  `Reports::attach` doc states surface/attach/present-support (not swapchain).
+- **F4**: stale names swept: `Device.hpp` (`ContentPlanner::planCommand`, `FrameDriver::ScratchNumbers` +
+  `ContentCaches::Numbers`), `Device.cpp` (`ContentCaches::releaseStreams`), `ContentImages.cpp`
+  (`ContentCaches::setRetirement`), `vk-backend.md` §2.11 / §3.1.5, `graphics-rendering.md` 2.8 (`ContentPrograms`'s
+  `buildPipeline`, `ContentDraw::recordCallState`), `graphics-shader-params.md` (`foldToDeviceClip` in
+  `ContentDraw.cpp`), `graphics-sessions.md` (`FrameHead` / `FrameHead::DrawPlan`, 4 places), and
+  `DeviceWindows::close()` doc (creation intent survives).
+- **F5**: new `VkWindowPresentTest.AHandleDeviceAskedBeforeBringUpWarnsOnce` (the ask-before-initialize order: one
+  Warning, bring-up reads the consumed episode).
+- **F6**: new gate `scripts/check_vk_dynamic_states.py` (ctest `vk_dynamic_states`): writer `vkCmdSet*` sites vs
+  declared `ContentPrograms.cpp` `dynamic_states` (+ `dynamicStateCount`), required equal; mutation (drop
+  `VK_DYNAMIC_STATE_FRONT_FACE`) -> 4 findings, restored green. Registered in `tests/test_vk/CMakeLists.txt`; design
+  refs in `graphics-rendering.md` 2.8 and `vk-backend.md` §10.1.
+- **Verified**: build `vn_plugin_gfx_backend_vk` + `test_vk` clean; `ctest -R test_vk` green (316 cases, 49 suites);
+  the 22 `scripts/check_*.py` gates green; doc gates 0 findings. No public API; ABI stays 38u.

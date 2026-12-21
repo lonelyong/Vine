@@ -71,8 +71,8 @@ Everything not shareable is **one copy per session**, so it needs no lock: owner
 ### 2.3 Frame-head snapshot: the caches are read once at the frame head, and the recording path takes no lock (`G10`)
 
 - **What it is**: at the start of a frame the session takes the device caches' **exclusive lock once** and resolves the identities this frame will use — the frame value already
-  lists them: each `DrawItem`'s geometry / program / material description and each pass' target — into **session-local tables** (`FrameSnapshot`: identity → handle +
-  state). Recording then reads only the session's own tables and **never touches the device caches again**.
+  lists them: each `DrawItem`'s geometry / program / material description and each pass' target — into the frame's **resolved values** (`FrameHead` / `FrameHead::DrawPlan`: identity → handle +
+  state). Recording then reads only those values and **never touches the device caches again**.
 - **Why not "take a read lock per lookup"**: a 2000-draw frame at 20–40 ns per `std::shared_mutex` read lock is 40–80 µs, 5–9% of this machine's host-side frame time
   (~0.9 ms), and all that buys is "reading a table nobody writes" — `G10`'s textbook waste, and the same reason `D2` was rejected.
 - **Why the snapshot is not expensive**: its cost is O(identities in this frame), not O(the cache); in the steady state it only does hash lookups and allocates nothing
@@ -194,7 +194,7 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
 ### 2.9 A backend's whole multi-session cost is one session type (`G5` / `G9`)
 
 - **What a backend supplies**: one `RenderFrameExecutor` implementation, owned by the device, holding the frame machinery (command pool / completion fence / timestamp pool /
-  frame books), the frame scratch (ring / descriptor pools / set tables / `FrameSnapshot`) and its own default content program; it overrides `createFrameDriver()` /
+  frame books), the frame scratch (ring / descriptor pools / set tables), the frame head (`FrameHead`) and its own default content program; it overrides `createFrameDriver()` /
   `releaseFrameDriver()` and nothing else.
 - **What it inherits unchanged**: the device owns the content caches, the targets and the body gate, the frame head resolves the caches into the driver's values, completion is
   `DeviceClock` + `RetirementQueue`, and a release parks to the watermark. These are this backend's implementation of promises the SDK states in its headers and report
@@ -240,8 +240,8 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
 ### 3.1.3 F3 Device caches + frame-head snapshot
 
 - **Behaviour**: `ContentCaches` (the device) owns the lock and the three units (`ContentPrograms` programs / pipelines / layouts, `ContentGeometry` geometries / streams /
-  residence, `ContentImages` images / samplers); `ContentPlanner` resolves the head over them; `FrameScratch` (the session) holds the ring, descriptor pools, set tables,
-  per-frame counters and the `FrameSnapshot`.
+  residence, `ContentImages` images / samplers); `ContentPlanner` resolves the head over them; `FrameScratch` (the session) holds the ring, descriptor pools, set tables
+  and per-frame counters, and the driver's `FrameHead` holds what the head resolved.
 - **Constraints** (C3): the recording path **must not** take the device caches' lock; every device-cache read happens at the frame-head snapshot.
 - **Requirements** (R3): a steady-state frame's device-cache lock acquisition count is **0** (observable: one counter + one case).
 - **Acceptance** (T3): a 2000-draw frame has a lock count of 0; a frame with misses has a count ≤ the miss count + 1.
@@ -397,7 +397,7 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 | `ContentCaches` | the device coordinator: one exclusive `ContentLock` + `ContentPrograms` / `ContentGeometry` / `ContentImages` + device settings | split out of `ContentDraw` |
 | `ContentPrograms` / `ContentGeometry` / `ContentImages` | compiled programs/pipelines/layouts; geometries/streams/residence; textures/samplers/stand-ins; `ContentImages` mints the upload batch ids (`openBatch()` / `closeBatch()`) | one owner per concept (`G1`) |
 | `ContentPlanner` | frame-head resolver over the three units (writes `FrameHead::DrawPlan` values) | borrowed by the driver beside `ContentDraw` |
-| `FrameScratch` | ring / descriptor pools / set tables / `FrameSnapshot` | split out of `ContentDraw` |
+| `FrameScratch` | ring / descriptor pools / set tables | split out of `ContentDraw` |
 | `ResidencyClaims` | the three states + publish / withdraw / retire | reuses `RetirementQueue`'s epoch semantics |
 | `FrameBuilds` | one frame's admissions: the `Use` hits, the `Build` claims, the `Copy` temporaries | a frame-scoped value reused by its driver; `publishAll` is called once the frame completes and `clear` collects the rest |
 | `TargetTable` | target → session; try-claim / release | a conflict reports once, deduplicated by (target, episode) |

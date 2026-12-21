@@ -386,7 +386,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @details
      * - THE SAME VALUE `executeFrame` takes, walked to the same identities: this device resolves each pass' target,
-     *   each command's program and geometry and the pipeline its state selects (see `ContentDraw::prepare`), and it
+     *   each command's program and geometry and the pipeline its state selects (see `ContentPlanner::planCommand`), and it
      *   records the pass' texture uploads and the 1x1 stand-in (see `ContentPlanner::resolveTextures`), so a later frame of
      *   the same declarations builds nothing (its upload/compile deltas are zero).
      * - WHAT IT DELIBERATELY DOES NOT DO. No swapchain image is acquired, no window is resized, no rendering instance
@@ -452,7 +452,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      */
     std::uint64_t contentPipelines() const noexcept;
 
-    /** @brief The recorder's cache witnesses (see ContentDraw::Progress): what the cost model actually did. */
+    /** @brief The recorder's cache witnesses (see `FrameDriver::ScratchNumbers` and `ContentCaches::Numbers`): what the cost model actually did. */
     struct ContentCacheCounters {
         std::uint64_t ring_builds{ 0 }; ///< Uniform rings created, cumulative (one in a steady session).
         std::uint64_t set_builds{ 0 };  ///< Descriptor sets BUILT, cumulative - a cache miss, not a draw.

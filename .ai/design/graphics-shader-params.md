@@ -117,7 +117,7 @@ the range lives in a backend's private header any more.
 - `VineViewBlock` (view / inverse view / projection / view-proj / camera position / time, 288 B) is DELETED: no backend
   uploaded it and no shader declared it, so the block was a promise with no producer - the one thing a shape header must
   not be (`G8`, `G12`). The dead `buildViewBlock` references pointed at a function that was never written; the fold they
-  meant is `ContentDraw::foldToDeviceClip`.
+  meant is `foldToDeviceClip` in `ContentDraw.cpp`.
 - Each backend keeps its own half: it aliases the SDK type (`using PushRangeConstants = VinePushRange` in the vk backend),
   sizes its pipeline layout from `sizeof`, and fills the two values. A second backend inherits the contract instead of
   rediscovering it.

@@ -61,7 +61,8 @@ class VN_BACKEND_VK_API DeviceWindows final {
         vn::graphics::ReportOnce own_window;
         /// A Probe device was handed a window it did not create (a host states Handle for its own window).
         vn::graphics::ReportOnce foreign_window;
-        /// The window's surface / swapchain could not be created.
+        /// A window target could not be attached to the device (its surface could not be created, or the queue
+        /// cannot present to it); createTarget and attachSurfaces share this episode and code.
         vn::graphics::ReportOnce attach;
         /// A window this device already hands a target out for was asked for again.
         vn::graphics::ReportOnce occupied;
@@ -126,6 +127,20 @@ class VN_BACKEND_VK_API DeviceWindows final {
     {
         mode_ = mode;
         presenting_.store(mode != vn::graphics::DevicePresentation::None, std::memory_order_relaxed);
+    }
+
+    /**
+     * @brief Gets whether this device owns the window it presents through (the `Probe` creation intent).
+     *
+     * @details
+     * - THE CREATION INTENT'S ONE QUESTION (`G1`): `mode_` is set once by @ref setMode, and the session bring-up's
+     *   device choice asks this instead of reading `DeviceDesc::presentation` a second time (review 48 F2).
+     *
+     * @return true when the creation intent makes this device's window its own (a `Probe` device).
+     */
+    bool ownsWindow() const noexcept
+    {
+        return mode_ == vn::graphics::DevicePresentation::Probe;
     }
 
     /**
@@ -224,7 +239,8 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * @brief Attaches each target to @p device (no-op when the session presents nothing).
      *
      * @details
-     * - `attach` per target, warning `vk.window.attach_failed` and `stopPresenting()` on the first failure.
+     * - `attach` per target, warning `vk.window.attach_failed` through the `attach` episode and `stopPresenting()`
+     *   on the first failure.
      *
      * @param device The Vulkan handles the targets borrow.
      */
@@ -276,8 +292,8 @@ class VN_BACKEND_VK_API DeviceWindows final {
     void releaseTargets() noexcept;
 
     /**
-     * @brief Ends the session's window half: targets, own window, window system, the creation intent and the report
-     *        episodes (idempotent).
+     * @brief Ends the session's window half: targets, own window, window system and the report episodes; the
+     *        creation intent survives and @ref presenting returns to it (idempotent).
      */
     void close() noexcept;
 

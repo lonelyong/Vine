@@ -579,6 +579,29 @@ class VN_BACKEND_VK_API DeviceCore final {
      */
     WindowDevice windowDevice() noexcept;
 
+    /**
+     * @brief Publishes @p value as this device's whole capabilities value (see @ref capabilities).
+     *
+     * @details
+     * - ONE WHOLE VALUE, NOT FIELD BY FIELD: `Device::capabilities()` is askable from any thread (`N6`), so a reader
+     *   must never see a half-written struct while bring-up or teardown moves it (review 48 F1).
+     * - Bring-up assembles the value locally and calls this once; `close()` publishes an empty one.
+     *
+     * @param value The value to publish (an empty one when the session ends).
+     */
+    void publishCapabilities(const vn::graphics::Capabilities& value) noexcept;
+
+    /**
+     * @brief Gets the last published capabilities value, whole (safe from any thread, `N6`).
+     *
+     * @details
+     * - The presentation bit is not part of it: `DeviceWindows::presenting()` is its one source and the caller merges
+     *   it (see `Device::capabilities`).
+     *
+     * @return A consistent snapshot of the device's capability value.
+     */
+    vn::graphics::Capabilities capabilities() const noexcept;
+
   private:
     ///
     /// THE QUEUE'S EXTERNAL SYNCHRONIZATION (Vulkan: host access to a `VkQueue` must be serialized). Two drivers submit
@@ -633,9 +656,13 @@ class VN_BACKEND_VK_API DeviceCore final {
     /// dropped, because the host's sink may call back into the device and would otherwise meet a mutex it holds.
     vn::graphics::ReportOnce host_reentry_report{};
     mutable std::mutex       reentry_mutex{};
-    /// The creation input (`DeviceDesc`) and the capabilities this device reports (`Capabilities`; the
-    /// presentation bit answers from `windows.presenting()`). The window half takes no lock of its own:
-    /// a frame or host verb that reaches it holds `body_gate`; its bring-up is `initialize()`'s (see `DeviceWindows`).
+    /// Guards the published capabilities value: a reader is any thread (see @ref capabilities) while bring-up and
+    /// teardown publish it whole (`publishCapabilities`).
+    mutable std::mutex caps_mutex{};
+    /// The creation input (`DeviceDesc`) and the capabilities this device reports (`Capabilities`; written only
+    /// through `publishCapabilities`, read through `capabilities`, and the presentation bit answers from
+    /// `windows.presenting()`). The window half takes no lock of its own: a frame or host verb that reaches it holds
+    /// `body_gate`; its bring-up is `initialize()`'s (see `DeviceWindows`).
     vn::graphics::DeviceDesc   desc{};
     vn::graphics::Capabilities caps{};
 

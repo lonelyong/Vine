@@ -150,3 +150,13 @@ set_tests_properties(vk_buffer_creation PROPERTIES WORKING_DIRECTORY ${CMAKE_SOU
 add_test(NAME vk_bindings
 	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_bindings.py --root ${CMAKE_SOURCE_DIR})
 set_tests_properties(vk_bindings PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+# THE DYNAMIC STATE LIST HAS TWO FACES (.ai/design/graphics-rendering.md 2.8): the pipeline declares one list
+# (`ContentPrograms.cpp`'s `dynamic_states`) and the recorder writes one set of commands (`ContentDraw::recordCallState`).
+# The test that pinned the pair for the retired reference backend went with its deletion (`ADR-2026-11-23` D4), and a
+# Vulkan pipeline's declared list cannot be read back from the driver - so the gate reads both faces from the tree: a
+# state a command writes without a declaration is a validation error whose write is silently ignored, and a declared
+# state nothing writes trusts a neutral create-info default the draw meant to replace.
+add_test(NAME vk_dynamic_states
+	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_dynamic_states.py --root ${CMAKE_SOURCE_DIR})
+set_tests_properties(vk_dynamic_states PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

@@ -313,8 +313,9 @@ and every cache has a witness a test can read.**
   refusal value (a read answers `Failed`, a target creation answers `UnsupportedSurface`, a counter answers 0) and reports **one** `vk.device.reentry` (`G4`: a refusal
   must be heard rather than silently continuing). The report sink's lock is **recursive**, because a sink may itself call back (a second report from the same thread is
   that `vk.device.reentry`). Around it sits a set of small locks: `clock_mutex` (`DeviceClock` + `RetirementQueue`, both this module's types, documented as not
-  thread-safe with the device supplying their lock, `P4`), one for the allocator, one for the target map, one for the report sink, one for each session's default
-  program and its books. The window half takes no lock of its own: a frame or host verb that reaches `DeviceWindows` holds `body_gate` (its bring-up is `initialize()`'s, before any frame), and `capabilities().presentation` reads `DeviceWindows::presenting()`. `presenting_` is a relaxed atomic because that read is askable from any thread (`graphics-sessions.md` N6) while a frame thread pumps the window or a host verb ends it. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
+  thread-safe with the device supplying their lock, `P4`), one for the allocator, one for the target map, one for the report sink, one for the published capabilities
+  (`DeviceCore::publishCapabilities` / `capabilities`: a whole value any thread reads, N6), one for each session's default program and its books. The window half takes
+  no lock of its own: a frame or host verb that reaches `DeviceWindows` holds `body_gate` (its bring-up is `initialize()`'s, before any frame), and `capabilities().presentation` reads `DeviceWindows::presenting()`. `presenting_` is a relaxed atomic because that read is askable from any thread (`graphics-sessions.md` N6) while a frame thread pumps the window or a host verb ends it. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
   their driver by `ContentImages::BatchId`, and a replaced image parks to the watermark. Sampled targets (a full-screen source / a pass input) also take a target lease.
   **Cases**: `VkMultiSessionTest.AFrameBodyDoesNotWaitForAnotherDriversFrame`,
   `VkConcurrentFrameTest.AHostVerbCalledFromInsideAFrameIsRefusedInsteadOfHanging`.
@@ -324,12 +325,12 @@ and every cache has a witness a test can read.**
   (`retirementNumbers` / `frameReport`) take `clock_mutex` too.
 - **Three pieces of frame scratch**: `ContentDraw` is not one object that holds everything but three: `ContentCaches` (**the device**: its one `ContentLock` over the
   three units `ContentPrograms` / `ContentGeometry` / `ContentImages`, with the layouts / pipeline cache those units own), `FrameScratch` (**the driver**: the constant
-  ring + the descriptor pool + the set tables + `frame_index`), and `ContentDraw` itself (**the recorder**: it borrows the first two and has only `prepare` /
-  `prepareScreen` / `record` / `recordFullscreen`). `FrameDriver` owns its `scratch`, `recorder` and `planner` (`ContentPlanner`); `DeviceCore` keeps the shared state
+  ring + the descriptor pool + the set tables + `frame_index`), and `ContentDraw` itself (**the recorder**: it borrows the first two and has `beginFrame` /
+  `record` / `recordFullscreen` plus its state helpers). `FrameDriver` owns its `scratch`, `recorder` and `planner` (`ContentPlanner`); `DeviceCore` keeps the shared state
   (including `caches`); `createScratch()` is called by `initialize()` once the layouts exist, and on teardown the scratch goes before the caches (the sets' layouts are
   borrowed).
 - **Why this shape**: one frame in flight per driver (§2.3) makes "between frames" an **instant**, so release, readback and cache filling can share one machine;
-  `ContentDraw`'s `beginFrame` / `endFrame` resetting device-level state is a direct consequence. Under that premise, splitting it into two objects would only add a layer
+  `ContentDraw`'s `beginFrame` and `ContentCaches`'s `endFrame` resetting the frame state is a direct consequence. Under that premise, splitting it into two objects would only add a layer
   of forwarding (`G8`).
 - **Boundary**: two drivers' frame bodies may run at the same time; two frames of the same driver are still serialised by its `FrameGate` (another thread **waits**, a
   same-thread reentry is **refused**, `vk.session.frame_reentry` / `PresentOutcome::Refused`). A window frame takes the body gate exclusively (the swap chain is one device
@@ -1123,7 +1124,7 @@ and every cache has a witness a test can read.**
   values always were; cull mode, polygon mode, depth test/write/compare and blend enable/factors joined them when the
   floor rose to `VK_EXT_extended_dynamic_state` / `_state2` / `_state3` (REQUIRED - a device without them is refused
   at `initialize` with `vk.init.dynamic_state_missing`). The commands live in ONE recorder helper
-  (`recordRasterState`), so a state change compiles nothing: `VkContentTargetTest` pins that a wireframe paints fewer
+  (`ContentDraw::recordCallState`), so a state change compiles nothing: `VkContentTargetTest` pins that a wireframe paints fewer
   pixels than the filled frame and creates no pipeline, and `VkContentDrawTest.AStateChangeIsACommandNotAPipeline`
   pins the same for blend - with the pixel as the proof the command ran. The one EDS3 switch this helper does NOT state
   is alpha-to-coverage (`vkCmdSetAlphaToCoverageEnableEXT`): stating it is one command, but coverage is derived from the
@@ -1866,6 +1867,9 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - `scripts/check_vk_exposure.py`: the exposure-boundary gate.
 - `scripts/check_vk_layout_literals.py`: the layout-spelling gate (§2.7, ctest `vk_layout_literals`).
 - `scripts/check_vk_bindings.py`: the binding-table gate (§2.26, ctest `vk_bindings`).
+- `scripts/check_vk_dynamic_states.py`: the dynamic-state list parity gate (`graphics-rendering.md` 2.8, ctest
+  `vk_dynamic_states`: every `vkCmdSet*` the recorder issues is declared by `ContentPrograms`'s `buildPipeline`, and
+  every declared state is written).
 
 ### 10.2 Documents and ADRs
 

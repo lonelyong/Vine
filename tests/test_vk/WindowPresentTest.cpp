@@ -993,3 +993,35 @@ TEST(VkWindowPresentTest, AHandleDeviceWithoutAHandleWarnsOnceAndRunsOffScreen)
 
     backend->shutdown();
 }
+
+TEST(VkWindowPresentTest, AHandleDeviceAskedBeforeBringUpWarnsOnce)
+{
+    // THE OTHER ORDER THE SDK DOCUMENTS: a host may create its target before initialize() (the creation input of
+    // DevicePresentation::Handle). The ask and the bring-up share ONE code, ONE EPISODE and ONE severity (review 47
+    // F6, review 48 F5): the ask reports the Warning, the bring-up reads the same episode and does not repeat it, and
+    // the session still runs off-screen.
+    const DeviceDesc desc{ DevicePresentation::Handle, {} };
+    auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);
+    ASSERT_NE(backend, nullptr);
+    EXPECT_TRUE(backend->capabilities().presentation) << "before a session the answer is the creation intent";
+
+    std::vector<vn::graphics::RenderDiagnostic> diagnostics;
+    backend->setDiagnosticSink([&diagnostics](const vn::graphics::RenderDiagnostic& diagnostic) { diagnostics.push_back(diagnostic); });
+
+    const SurfaceTargetResult answer = backend->createSurfaceTarget({});
+    EXPECT_FALSE(answer.ok());
+    EXPECT_EQ(answer.status, SurfaceTargetStatus::UnsupportedSurface);
+    EXPECT_EQ(answer.target, nullptr);
+    ASSERT_EQ(diagnostics.size(), 1U) << "the target ask's refusal is one report";
+    EXPECT_EQ(diagnostics[0].severity, vn::graphics::DiagnosticSeverity::Warning);
+    EXPECT_EQ(diagnostics[0].category, vn::graphics::DiagnosticCategory::UnsupportedRequest);
+    EXPECT_EQ(diagnostics[0].code, u8"vk.window.handle_missing");
+
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    EXPECT_FALSE(backend->capabilities().presentation) << "a Handle device with no window presents nothing";
+    EXPECT_EQ(diagnostics.size(), 1U) << "the bring-up read the same episode the ask had consumed";
+
+    backend->shutdown();
+}
