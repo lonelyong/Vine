@@ -1,7 +1,7 @@
 # graphics scene graph: nodes, state, collection, layers, picking
 
-> **Status**: current (the relation between collection and snapshots is in `graphics-threading.md` §2.2)
-> **Last verified**: 2026-11-28
+> **Status**: current (the relation between collection and snapshots is in `graphics-threading.md` §2.2; the backface-culling pass override, §2.13 / §4.2, is specified 2026-12-21 and lands with backlog `T119`)
+> **Last verified**: 2026-12-21
 > **Scope**: strict tree, state folding, collection memo, layers and picking.
 > **Sources**: `Node.hpp` / `Group.hpp` / `StateNode.hpp` / `RenderState.hpp` / `StateResolution.hpp` /
 > `Scene.hpp` / `Camera.hpp` / `RayIntersection.hpp`; the derived half lives in `src/viz/graphics/src/ScenePublisher.hpp`.
@@ -112,7 +112,12 @@ authored back face instead of its outside, and `gl_FrontFacing` reports the auth
 (`vnFacingNormal`, one call in both shading stages, which turns a back face's normal toward the viewer because a back face
 is the same surface seen from behind). Nothing about a mirror reaches a shader, a varying or an ABI byte — the alternative
 (a per-draw flag plus a flat varying, or a determinant per vertex) pays for the same answer at every vertex or every
-fragment (`G10`). The one placement this cannot cover is an INSTANCE matrix, recorded in §9.2.
+fragment (`G10`). The one placement this cannot cover is an INSTANCE matrix, recorded in §9.2. A PASS MAY OVERRIDE CULLING AS A
+VIEWING SWITCH (`G4` `G14`; ADR-2026-12-21): `PassRenderState::cullMode` (optional, the same override semantics as
+`polygonMode`) folds at the override end of the priority table - unset leaves the content's authored cull mode (default
+`None`), a set value beats both a `StateNode` and the material's `double_sided` statement for every command the pass draws.
+The viewer-side field is `ViewStyle::cull_backfaces`, mapped to the picture pass' `state.cullMode` (`appfw-render-view.md`
+§2.5); a depth / shadow pass keeps the content's cull state.
 
 2.14 **A subtree's turn has two OSG spellings, and they are two states** (`G1` `G4` `G6` `G12`): the scene graph is
 OSG's, so its class names and their accessors are kept (`Group`, `MatrixTransform`, `PositionAttitudeTransform`,
@@ -147,7 +152,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | F8 | Layers | Nearest declaration wins; `clearLayers()` restores inheritance; default `kDefaultLayer`. |
 | F9 | drawOrder | Nearest declaration wins; the outer sort key within a pass (higher = drawn later). |
 | F10 | material / program | Primitive > geometry-level default > nearest `StateNode` > pass. |
-| F11 | State | Every item optional; the priority table (`pass override > content > defaults`) has ONE implementation (`resolveRenderState(authored, pass, data_topology, transparent)`), the ASSEMBLY (topology) is a data fact that travels beside the state in `ResolvedCommandState`, and the transparency class is an input so the blend it resolves is the one the sort's answer implies. |
+| F11 | State | Every item optional; the priority table (`pass override > content > defaults`) has ONE implementation (`resolveRenderState(authored, pass, data_topology, transparent)`), the ASSEMBLY (topology) is a data fact that travels beside the state in `ResolvedCommandState`, and the transparency class is an input so the blend it resolves is the one the sort's answer implies. A pass states its side in one `PassRenderState`: `depth` is a policy and `polygonMode` / `cullMode` / `pointSize` / `lineWidth` / `topology` are overrides (§2.13). |
 
 ### 3.3 Collection
 
@@ -208,6 +213,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | `StateNode::setMaterial()` / `setProgram()` | Subtree material / program |
 | `PassDesc::depth_range` / `RenderPass::depthRange()` | The whole pass's depth band (`DepthRange`; unset = the whole range) |
 | `resolveRenderState(authored, pass, topology)` | The only resolution point (`StateResolution.hpp`) |
+| `PassRenderState::cullMode` | The pass' culling override: unset = the content's authored cull mode (default `None`); set = that `CullMode` for every command the pass draws (the picture pass' backface-culling view switch, §2.13, ADR-2026-12-21) |
 
 ### 4.3 Scene and collection
 
@@ -303,6 +309,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | T5 | `SceneTest.SettingAParentedNodeAsRootDetachesIt` / `SceneTest.ARootAttachedElsewhereTakesTheSceneOutOfThePicture`. |
 | T6 | Transparent order: two transparent objects whose local coordinates are far from the origin have a command order consistent with their bounding boxes' distance (the current gap is `../bugs/graphics-transparent-sort-uses-origin.md`). |
 | T7 | Face orientation under a placement: a mirrored draw is the AUTHORED front to both readers — `VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace` (front, authored back, both cull directions, each with and without a mirror) and `VkContentDrawTest.AMirroredPlacementIsLitAsItsUnmirroredTwin` (a lit mirror image, against an unlit control). The derivation is device-free: `DrawItemTest.AMirroredPlacementReversesTheAuthoredWinding`, `VkStateMappingTest.TheFrontFaceStatesTheSdksCounterClockwiseRule`. |
+| T8 | The pass culling override folds at the override end of the priority table (beats content and the default; unset leaves the content's word) | `resolveRenderState` cases in `GraphicsTest` and a `VkContentDrawTest` pixel case (planned, backlog `T119`) |
 
 ## 9. Status and Evolution
 
@@ -319,7 +326,8 @@ while an instance matrix is read per instance in the vertex stage, so a mirrored
 still be culled and shaded as the reverse of what it is (trigger: the first host that places mirrored instances through
 one draw; the fix is a split per handedness, which the collection can do inside the existing mechanism). A mirrored NODE
 is served (§2.13). The orthographic pick origin (`W1`), opacity-only blending (`W2`) and the double-sided import (`W3`)
-are landed here rather than tracked.
+are landed here rather than tracked. Specified and not landed yet: the backface-culling pass override of §2.13 (backlog `T119`,
+ADR-2026-12-21).
 
 ### 9.3 Compatibility / migration
 

@@ -5313,3 +5313,19 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `VkPrepareUploadTest` failed-prepare expects `stream_uploads == 2` (streams are pending now). New:
   `VkMemoryAllocatorTest.AStreamLandsInDeviceLocalMemoryAndIsWritableOnlyWhereATypeIsBoth`.
 - **Verified**: `test_vk` 316 cases, 314 passed + 2 pre-existing skips; `vn_plugin_gfx_backend_vk` and MeshStudio built.
+
+## 2026-12-21 — design landed: draw-block normal matrix and backface culling as a view switch (specs only)
+
+- **What**: two decisions recorded, no code changed - `ADR-2026-12-21-normal-matrix-is-packed-per-draw.md` (the draw
+  placement's `transpose(inverse(mat3(view * model)))` is packed per draw into `VineDrawBlock::normal`, block 80 -> 128 B,
+  `packDrawBlock(model, model_view, opacity, point_size, out)`, the instance factor stays in `vine_normal.glsl`; supersedes
+  and deletes `ADR-2026-11-28-the-normal-transform-is-the-inverse-transpose.md`) and
+  `ADR-2026-12-21-backface-culling-is-a-view-switch.md` (`PassRenderState::cullMode` optional override +
+  `ViewStyle::cull_backfaces` mapped to the picture pass' `state.cullMode`; the vk backend already reads the resolved value).
+  Design pages: `graphics-shader-params.md` §2.9, `graphics-material.md` §2.12 / §3.8 F12, `graphics-scene.md` §2.13 / §4.2,
+  `appfw-render-view.md` §2.5 / §2.8.
+- **Next session**: backlog `T118` (normal matrix), `T119` (culling view switch; measure first by wrapping the MeshStudio root
+  in a `StateNode(CullMode::Back)`), `T120` (`vnEvaluateLight` drops its two redundant `normalize`s - `packLightBlock` already
+  normalises the direction); `S33` is the trigger-gated per-instance normal matrix attribute.
+- **ABI**: both changes move the frozen closure (`ShaderAbi.hpp` / `StateResolution.hpp`), so `VN_RENDER_BACKEND_ABI_VERSION`
+  bumps and the baseline line is appended when they land.

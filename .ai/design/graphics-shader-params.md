@@ -1,7 +1,7 @@
 # graphics shader parameter ABI: block definitions, dedup and names
 
-> **Status**: current (P0 implemented: GLSL declaration dedup + build-time inline; P1 not done, see §9.2)
-> **Last verified**: 2026-11-16
+> **Status**: current (P0 implemented: GLSL declaration dedup + build-time inline; P1 not done, see §9.2; the draw block's normal matrix, §2.9, is specified and lands with backlog `T118`)
+> **Last verified**: 2026-12-21
 > **Scope**: the declaration home, name resolution and the backend's byte-writing contract for the four parameter blocks draw / material / shadow / lights and for the 128-byte `VinePushRange`, which is the whole host-program contract and states what the view data a content draw carries is (2.8).
 > **Sources**: `ShaderAbi.hpp` / `LightAbi.hpp` / `shaders/vine_params.glsl` (the current block layout).
 > **Backlog**: `../backlog/graphics.md`
@@ -10,7 +10,7 @@
 
 ### 1.1 Problem and background
 
-The parameter blocks carry all the data between the engine and the shaders, and their sizes are settled (`VineDrawBlock` 80 B,
+The parameter blocks carry all the data between the engine and the shaders, and their sizes are settled (`VineDrawBlock` 128 B (the per-draw normal matrix, §2.9),
 `VineMaterialBlock` 80 B (params2 carries normal scale and occlusion strength), `VineShadowBlock` 80 B, `VineLightsBlock` 528 B: one ambient light + 8 typed light
 slots, see [ADR](../decisions/ADR-2026-10-24-light-block-typed-lights.md); the view is the 128-byte `VinePushRange`,
 see 2.8), and the C++ offsets are pinned by `static_assert`.
@@ -67,12 +67,14 @@ Dedup is not a discipline problem: a duplicated declaration is not in front of t
 | Buffer | Contents | Upload timing |
 |---|---|---|
 | view | NOT a block: the 128-byte `VinePushRange` (projection + model-view), filled per draw | per draw (2.8) |
-| draw | world model matrix (published for a HOST stage; no built-in stage reads it - see `graphics-material.md` 2.12), opacity, point size, user slots | per draw (ring + dynamic offset) |
+| draw | world model matrix (published for a HOST stage; no built-in stage reads it - see `graphics-material.md` 2.12), opacity, point size, the draw placement's normal matrix (§2.9), user slots | per draw (ring + dynamic offset) |
 | material | base colour / emissive / metallic·roughness·occlusion·alpha cutoff / flags | per material (after dedup) |
 | shadow | light-space matrix, shadow parameters | per pass |
 | lights | one ambient light + `kMaxLights` typed lights (directional / point / spot; position and direction in view space) | per view |
 
 Two points in the table: `params`'s `x` is the effective opacity (the only transparency channel), `y` is the point size (framebuffer pixels, written into `gl_PointSize` in the vertex stage; decided by `StateNode::setPointSize` or a pass override and after resolution **goes into the draw block, not `PipelineKey`**, so two sizes share one pipeline), `z`/`w` are the user slots. `kMaxLights` (`LightAbi.hpp`) is the single definition of light capacity (the GLSL array length, the backend struct size and the drop wording all derive from it, `EmbeddedShadersTest` reads the array length back), it is **not** a content limit (`Scene::addLight` has none, see `graphics-scene.md` §2.7), and the drop is reported, not silent: the backend that packs the block counts what the block does not represent and says so once per episode (`vk.content.lights_ignored`, review 41 `V5`).
+
+The draw block's third field is the per-draw normal matrix (`normal`, §2.9): `transpose(inverse(mat3(view * model)))`, the inverse transpose of the draw placement only - the per-instance factor is the vertex stream's, not a parameter. The light block's direction field is UNIT LENGTH by contract: `packLightBlock`'s `toViewDirection` normalises it, so `vnEvaluateLight` in `vine_params.glsl` reads `direction_range[i].xyz` without re-normalising, and the zero-length test is the only check it keeps.
 
 Per-vertex and per-instance data **are not parameters**: position / normal / colour / UV go through the canonical attributes, custom channels keep their source
 location (≥ 3, avoiding 8 and 12–15, see `ShaderAbi.hpp`).
@@ -121,6 +123,25 @@ the range lives in a backend's private header any more.
 - Each backend keeps its own half: it aliases the SDK type (`using PushRangeConstants = VinePushRange` in the vk backend),
   sizes its pipeline layout from `sizeof`, and fills the two values. A second backend inherits the contract instead of
   rediscovering it.
+
+2.9 **A per-draw constant travels in the draw block: the normal matrix** (`G10` `G14`, costs `G1`; ADR-2026-12-21): the
+inverse transpose of the draw placement, `transpose(inverse(mat3(view * model)))`, is constant per draw; `packDrawBlock(model,
+model_view, opacity, point_size, out)` computes it once per recorded command and writes it into `VineDrawBlock::normal` - a
+std140 `mat3` (three `vec4` columns, 48 B) appended after `params`: `model` at 0 (64 B), `params` at 64 (16 B), `normal` at 80,
+block 128 B. The two content vertex stages already declare `VN_PARAM_DRAW` (for `params.y`) and turn the normal with one
+`mat3 * vec3` through `vine_normal.glsl`'s `vnTransformNormal(mat3, vec3)`. An INSTANCED draw composes the per-instance factor
+in the vertex stage from `vn_InstanceModel` (`transpose(inverse(mat3(vn_InstanceModel)))`, instance factor first, draw factor
+second - `(view * model * instance)^-T = (view * model)^-T * instance^-T`): the instance matrix is per-instance vertex data
+and never reaches the per-draw packing. Why: the vertex stage repeated one 3x3 inverse per vertex for a value that is constant
+per draw (roughly 35-40 ALU operations x 6,315,108 vertices on the STL of ADR-2026-12-21, and again in the depth program that
+reuses `builtin_forward.vert`), and the industry keeps a per-object normal matrix in the per-draw constant block (three.js
+`normalMatrix`, Unity `unity_WorldToObject`, Unreal per-primitive inverse-transpose). Boundary: the push range carries no normal
+matrix and gains nothing (§2.8); no binding is added; `VineDrawBlock::model` stays the object -> world matrix for host stages
+(`Y8`). Trade: `G1` is paid - the formula has a C++ implementation for the draw factor and a GLSL one for the instance factor,
+each computing the factor of the matrix it owns (`G14`), and the pixel witness
+`VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose` pins the placed path; `VineDrawBlock` is in
+the backend contract closure, so `VN_RENDER_BACKEND_ABI_VERSION` moves when the block grows. Rejected options: the push range, a
+reintroduced view block, a per-instance attribute, a fragment-stage transform and a scale-shape variant (§7 D6-D8 and the ADR).
 
 ## 3. Features
 
@@ -236,7 +257,7 @@ The block structs (four in `ShaderAbi.hpp`, `VineLightsBlock` in `LightAbi.hpp`,
 | `packLightBlock(lights, camera, out)` | Fills the lights one draw packet declared into `VineLightsBlock` by the one rule (view space); returns the number of lights the block represents (not counting the ambient fallback) |
 | `packedSlotOf(lights, id)` | The slot a light takes under the same rule (matched by `LightValue::id`); the shadow block's `params.w` names it with this, avoiding a second slot derivation |
 | `packMaterialBlock(values, present_slots, out)` | Fills resolved material values into `VineMaterialBlock` field by field (including `params2` = normal scale and occlusion strength; two-sidedness is a render-state fact and is not in the block); no clamping or rewriting, the slot mask is given by the caller (otherwise a slot that failed to upload would make the shader sample the stand-in) |
-| `packDrawBlock(model, opacity, point_size, out)` | Fills the model matrix (column-major), the effective opacity and the point size into `VineDrawBlock`; the reserved words `params.z/w` are always written 0 |
+| `packDrawBlock(model, model_view, opacity, point_size, out)` | Fills the model matrix (column-major), the effective opacity, the point size and the draw placement's normal matrix (`transpose(inverse(mat3(model_view)))`, §2.9) into `VineDrawBlock`; the reserved words `params.z/w` are always written 0. A zero-determinant `model_view` packs the original upper 3x3 (deterministic; the collapsed placement's picture is undefined, `graphics-material.md` N7) |
 
 ### 4.4 How a user shader uses it
 
@@ -263,6 +284,7 @@ ask this ABI yet - [ADR-2026-11-26](../decisions/ADR-2026-11-26-host-program-con
 | C7 | The SDK's ABI headers have two layers: **shape** (dependency-free, `ShaderAbi.hpp`, std only) and **the face that fills bytes** (`LightAbi.hpp` / `MaterialAbi.hpp` / `DrawAbi.hpp`, which may depend on the model and math). The dependency direction can only be shape ← fill face ← backend; a shape header must not include a model/math header (back edge), a new block's shape goes into `ShaderAbi.hpp` and a fill face that needs values gets its own header. |
 | C8 | Each L1 block has one packing function, in the SDK's fill face; the backend only decides where the bytes go (buffer / offset / descriptor) and must not rewrite the field mapping or re-derive slots. An exception must state its reason and be written in §3.3: today only the shadow block (its input `ShadowFacts` is in the backend half), and its slot derivation must still call `packedSlotOf`. |
 | C9 | The host-program contract is stated in the SDK: the push range's layout, its size and the conventions its two matrices carry live in `ShaderAbi.hpp`. A backend may alias and fill them; it may not declare a second layout, and the SDK declares no view block that no backend binds (§2.8). |
+| C10 | A per-draw constant (the draw placement's normal matrix) travels in the draw block and is written by the block's one packing rule (`packDrawBlock`); the per-instance factor is computed where its matrix lives (the vertex stream) and the composition is `vine_normal.glsl`'s one rule; the push range carries no normal matrix (§2.8, §2.9). |
 
 ### 5.2 Requirements (R#)
 
@@ -293,6 +315,7 @@ ask this ABI yet - [ADR-2026-11-26](../decisions/ADR-2026-11-26-host-program-con
 | P7 | The fragment changed but embedding did not rerun | The fragment must be in `VineShaders.cmake`'s `INCLUDES`: otherwise the generation rule does not depend on it and the embedded copy silently goes stale; T3's expanded hash is the fallback |
 | P8 | A wrong guard (a block declared twice or not at all) | Declared twice → the program gains a binding that must be filled; not declared → undeclared identifier. Both surface in `ShaderAbiTest` (one entry per block, with the declared binding count) or at compile time |
 | P9 | Treating the point size (or any value the vertex stage reads) as pipeline state | In Vulkan the point size is the `gl_PointSize` output, not raster state; putting it into `PipelineKey` = one pipeline per size, and changing it would need a rebuild. Its destination is the draw block's `params.y` (floor 1.0, `largePoints` is a device requirement); `DrawBlockTest.ThePointSizeTravelsBesideTheOpacityWithoutTouchingIt` / `EmbeddedShadersTest.TheContentVertexStagesSizeTheirPointsFromTheDrawBlock` / `SceneViewViewportTest.ThePassLevelPointSizeOverridesTheContentAndNeverReachesZero` pin the whole path |
+| P10 | A per-draw constant computed per vertex | `VineDrawBlock::normal` is packed with `transpose(inverse(mat3(model_view)))`; a vertex stage that calls `inverse(` on the combined model-view again (outside the `VN_INSTANCED` branch) is the regression. `EmbeddedShadersTest`'s structural case and the vertex ALU count detect it; the singular placement packs the original 3x3 (N7's undefined picture), not a NaN |
 
 ## 7. Rejected Options
 
@@ -303,6 +326,9 @@ ask this ABI yet - [ADR-2026-11-26](../decisions/ADR-2026-11-26-host-program-con
 | D3 | A material DSL (own language + compiler) | The gain is automatic variants and cross-backend source, the cost is a compiler; no need today. |
 | D4 | A schema generator now | An internal ABI, one module, a few changes a year; after dedup only the "fragment ↔ C++" pair is left and generation costs more than it returns. Reopen when a second shader language appears. See the ADR. |
 | D5 | Lazy per-draw parameter upload / specialization constants | The block is written once for many frames, there is nothing to save. |
+| D6 | Pack the normal matrix into `VinePushRange` | The range is 128 B = Vulkan's guaranteed minimum and the whole host-program contract (§2.8); no room, and it would change the host contract. See [ADR](../decisions/ADR-2026-12-21-normal-matrix-is-packed-per-draw.md). |
+| D7 | A per-instance normal matrix as a second vertex attribute | The instance stream is a public `BufferSlice<float>` of 16-scalar matrices, and locations 0-15 already exhaust Vulkan's guaranteed 16 vertex attributes; reopen when a hot instanced draw appears (backlog `S33`). See [ADR](../decisions/ADR-2026-12-21-normal-matrix-is-packed-per-draw.md). |
+| D8 | Transform the normal in the fragment stage with the per-draw matrix | Fragments outnumber vertices; one `mat3 * vec3` per fragment is more work than one per vertex. See [ADR](../decisions/ADR-2026-12-21-normal-matrix-is-packed-per-draw.md). |
 
 ## 8. Tests and Acceptance
 
@@ -315,6 +341,8 @@ ask this ABI yet - [ADR-2026-11-26](../decisions/ADR-2026-11-26-host-program-con
 | T5 | The fragment really made it into the program text | Delete the declaration → undeclared identifier, the build-time gate fails (the same command as T3) |
 | T6 | Each program declares only its own blocks | `ShaderAbiTest` (one entry per block) + `EmbeddedShadersTest`: forward declares 5 bindings, gbuffer 1 |
 | T7 | The host-program contract has one home | `grep -rn 'VineViewBlock\|buildViewBlock' src` is empty; `ShaderAbiTest.ThePushRangeIsTwoMatricesAndTheHostProgramContract` pins size and offsets; `grep -rn 'struct.*PushRange' src` finds the SDK declaration only |
+| T8 | The draw block's normal matrix is the inverse transpose of the draw placement, and the block's size/offsets are pinned | `ShaderAbiTest.DrawBlockIsOneMatrixPlusTheParameterSlot` (updated: 128 B, `normal` at 80) + `DrawBlockTest` (packed normal columns, non-uniform scale, zero-determinant fallback) |
+| T9 | Both content vertex stages read `vn_draw.normal` through `vine_normal.glsl` and no placed path calls `inverse(`; an instanced draw composes the instance factor | `EmbeddedShadersTest.TheContentVertexStagesTransformNormalsThroughTheOneFragment` (updated) + `VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose` (pixel witness) |
 
 ## 9. Status and Evolution
 
@@ -327,14 +355,17 @@ the same copy. Bytes and the existing tests are unchanged.
 The light block is a "typed light array" (position / direction / range / cone angle, one UBO shared by both paths),
 see [ADR](../decisions/ADR-2026-10-24-light-block-typed-lights.md).
 
+§2.9 (the draw-block normal matrix) and the light block's unit-direction contract (§2.2) are specified 2026-12-21 and land
+with backlog `T118` / `T120`; `VineDrawBlock` stays 80 B until then.
+
 ### 9.2 Known gaps / backlog
 
 P1 (the name table and `Material::set`, user extension points, `ParameterSink`) is trigger-gated, see
-`../backlog/graphics.md` §2.5. The material block is already PBR (see `graphics-material.md` F4), and the texture set / BRDF / instances advance per that file's §9.2 M2–M4.
+`../backlog/graphics.md` §2.5. The material block is already PBR (see `graphics-material.md` F4), and the texture set / BRDF / instances advance per that file's §9.2 M2–M4. Open implementation items recorded with this spec: `T118` (§2.9 draw-block normal matrix) and `T120` (`vnEvaluateLight`'s redundant `normalize`s); `S33` is the trigger-gated per-instance normal matrix attribute.
 
 ### 9.3 Compatibility / migration
 
-P0 changes no byte and no interface and can land on its own; P1 only adds interfaces, the existing field sugar stays; the generator is evaluated only when a second shader language appears.
+P0 changes no byte and no interface and can land on its own; P1 only adds interfaces, the existing field sugar stays; the generator is evaluated only when a second shader language appears. §2.9's block change (`VineDrawBlock` 80 -> 128 B, `packDrawBlock` gains `model_view`) bumps `VN_RENDER_BACKEND_ABI_VERSION` and appends the `scripts/backend_abi_baseline.txt` line; `model` (0) and `params` (64) keep their offsets, and a host program that reads only those fields needs a rebuild, not an edit.
 
 ## 10. References
 
@@ -344,7 +375,7 @@ P0 changes no byte and no interface and can land on its own; P1 only adds interf
   (the host-program contract, §2.8; the header is a leaf: std only).
 - `LightAbi.hpp` — the light block's capacity, shape and only packing rule (`packLightBlock` / `packedSlotOf`).
 - `MaterialAbi.hpp` — `packMaterialBlock`: material values → `VineMaterialBlock` (the slot mask is the caller's declaration).
-- `DrawAbi.hpp` — `packDrawBlock`: model matrix / opacity / point size → `VineDrawBlock` (column-major, reserved slots always 0).
+- `DrawAbi.hpp` — `packDrawBlock`: model matrix / opacity / point size / draw-placement normal matrix → `VineDrawBlock` (column-major, reserved slots always 0; §2.9).
 - Why the three fill faces are not in `ShaderAbi.hpp`: see §3.3 and §5.1 C7.
 - `../decisions/ADR-2026-10-24-shader-parameter-abi.md` — why hand-written, why no reflection, why no generator yet.
 - glslang `-V`'s `non-opaque uniforms outside a block` as measured (P1).

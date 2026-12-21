@@ -1,7 +1,7 @@
 # graphics architecture: device, engine, chain, one frame
 
 > **Status**: current
-> **Last verified**: 2026-11-28
+> **Last verified**: 2026-12-21
 > **Scope**: the layering of device/window/area/view/engine, and one frame's compilation and scheduling.
 > **Sources**: `RenderEngine.hpp` / `PassChain.hpp` / `PassRegistry.hpp` / `OutputRegistry.hpp` /
 > `DiagnosticsHandle.hpp` / `SceneView.hpp` / `RenderArea.hpp` / `RenderBackend.hpp`.
@@ -394,7 +394,8 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     function (`resolveRenderState`), so they are one value; the narrow accessors (`depthPolicy()`,
     `polygonModeOverride()`, `pointSizeOverride()`, `lineWidthOverride()`) read that one member, which is what makes
     them views of a home rather than copies of it - and `RenderPass::state()` returns the member itself, so a backend
-    folds what the host wrote.
+    folds what the host wrote. `cullMode` is the same kind of override added in the same value (`graphics-scene.md` §2.13,
+    ADR-2026-12-21): unset = the content's authored cull mode, set = every command the pass draws.
     The program half, for the same reason: `PassDesc::program` is ONE field with TWO readings by kind - a Scene
     pass's program OVERRIDES every command's own program (null leaves each geometry's program), while a Fullscreen
     pass draws its one triangle through it (null draws nothing). The previous pair (`program` for Fullscreen,

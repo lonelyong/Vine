@@ -1,7 +1,7 @@
 # appfw's render view
 
-> **Status**: current
-> **Last verified**: 2026-12-01
+> **Status**: current (the backface-culling style field of §2.5 - `ViewStyle::cull_backfaces` - is specified 2026-12-21 and lands with backlog `T119`)
+> **Last verified**: 2026-12-21
 > **Scope**: the host-facing side of `RenderControl` / `Viewer` / `SceneView` / `PassChain`; the surface lifetime is in `appfw-render-surface.md`, and the graphics layer's recipes and pass scheduling are in `graphics-architecture.md`.
 > **Sources**: `RenderControl.hpp`, `Viewer.hpp`, `ViewerOptions.hpp`, `SceneView.hpp`, `PassChain.hpp`.
 > **Backlog**: `../backlog/graphics.md`
@@ -54,7 +54,7 @@ path, and because that is how every renderer splits it (`2.5`).
 ### 2.2 The two API layers
 
 **The fast layer** (`RenderControl` / `Viewer`): `viewerOptions()` / `setRecipe()` / `setStyle()` / `setShadingMode()` / `release(view)` / `view()` / `isActive()` / `ownsPicture()` / `takeArea()`.
-`ViewerOptions` is the construction pair `{PipelineRecipe, ViewStyle}` and has NO live setter. `PipelineRecipe` states what the chain is made of: `path`, `shadows`, `samples`, `gizmo_overlay` / `stats_overlay` (existence), `offscreen_width/height`, `layer_mask`. `ViewStyle` states `mode` and `show_gizmo` / `show_stats` (visibility).
+`ViewerOptions` is the construction pair `{PipelineRecipe, ViewStyle}` and has NO live setter. `PipelineRecipe` states what the chain is made of: `path`, `shadows`, `samples`, `gizmo_overlay` / `stats_overlay` (existence), `offscreen_width/height`, `layer_mask`. `ViewStyle` states `mode`, `show_gizmo` / `show_stats` (visibility) and `cull_backfaces` (the picture pass' backface-culling switch, §2.5).
 A command reaches this layer through the ability, not through the widget: `gui::View3D` answers the borrowed `Viewer` and a frame request, and the control's forwards above are the convenience layer for hosts that already hold the widget (2.10).
 
 **The low level** (the graphics SDK): `BuiltinPipeline::build(engine, desc)` for one of the two built-in pictures, or a `PassChain` of the host's own (`addPass` / `apply`); then `view()->setChain(chain)`, `surface()->present(pass)`, `view()->setManipulator(...)`.
@@ -81,7 +81,7 @@ are business logic.
 
 - **What it is**: the request is two values. `PipelineRecipe` owns what the chain IS MADE OF - which passes exist, which targets exist and their shape, `layer_mask`, and the fields that decide those (`path`, `shadows`, `samples`, the off-screen sizes). `ViewStyle` owns what one pass DRAWS - `mode` (with its polygon mode) and which declared overlays show. `ViewerOptions` is the pair, stated at construction; it has no live setter.
 - **Why**: one type carried both halves, so its own header had to explain two costs, and a per-click choice stayed cheap only through a rule every caller and every shell had to know (`G1`: one concept, one owner; `G7`: the rule belongs in the framework). The split is the one industry draws - Vulkan's pipeline state object against its dynamic state, Filament's `RenderTarget` against its `View`, Unreal's project settings against `FEngineShowFlags`, Blender's off-screen target against the `View3DShading` struct - and those pairs are divided by WHAT THE VALUE DESCRIBES, not by what applying it costs (`G14`).
-- **Boundary**, and it is checkable: a `ViewStyle` field is a fact ONE `PassDesc` carries (`program`, `state.polygonMode`, `enabled`); every other field is a `PipelineRecipe` field, because it decides which rows or targets exist or states a fact on every row. "A style change never allocates" then follows from the mechanism instead of resting on today's implementation (`G9`), and a gate can enforce it (every `ViewStyle` field names a `PassDesc` member). Today's live set is `mode` and two overlay visibilities; a new one arrives with its own consumer (`G8`).
+- **Boundary**, and it is checkable: a `ViewStyle` field is a fact ONE `PassDesc` carries (`program`, `state.polygonMode`, `state.cullMode`, `enabled`); every other field is a `PipelineRecipe` field, because it decides which rows or targets exist or states a fact on every row. "A style change never allocates" then follows from the mechanism instead of resting on today's implementation (`G9`), and a gate can enforce it (every `ViewStyle` field names a `PassDesc` member). Today's live set is `mode`, `show_gizmo`, `show_stats` and `cull_backfaces` (true maps the picture pass' `state.cullMode` to `CullMode::Back`, false resets it to the content's own word - the viewport backface-culling switch, ADR-2026-12-21); a new one arrives with its own consumer (`G8`).
 
 ### 2.6 A rebuild is the same scope restated, removal included
 
@@ -97,9 +97,9 @@ are business logic.
 
 ### 2.8 A style statement is ONE plan, and only the fields that differ
 
-- **What it is**: `setStyle` reads each field off the live chain (`shadingMode()`, `isPassEnabled(role)`), states only the ones that DIFFER - the picture's mode and every declared overlay's enabled flag - and hands them over as ONE plan (`PassChain::restyle`; the mode alone is `setShadingMode`, which is that call with no rows beside it). An equal style commits nothing.
+- **What it is**: `setStyle` reads each field off the live chain (`shadingMode()`, `isPassEnabled(role)`), states only the ones that DIFFER - the picture's mode, its `cull_backfaces` mapping (`state.cullMode`) and every declared overlay's enabled flag - and hands them over as ONE plan (`PassChain::restyle`; the mode alone is `setShadingMode`, which is that call with no rows beside it). An equal style commits nothing.
 - **Why**: a field per commit applies this chain's whole shape up to three times per click, and a refusal landing between two of them leaves a picture nobody described - "a refusal changes nothing" (R7) would hold per field and not per statement. The fields are one statement because a `ViewStyle` is one (2.5), so they get one plan (`G4` / `G10`).
-- **Boundary**: the mode is the CHAIN's vocabulary, not the caller's - `restyle(mode, rows)` takes the mode and the other rows, and the chain owns what that mode means on its picture pass (`program` + `state.polygonMode`), so no caller spells the picture row. `restate` stays the general per-row verb behind `setPassEnabled` and `resize`.
+- **Boundary**: the mode is the CHAIN's vocabulary, not the caller's - `restyle(mode, rows)` takes the mode and the other rows, and the chain owns what that mode means on its picture pass (`program` + `state.polygonMode`, and `state.cullMode` from the style's `cull_backfaces`), so no caller spells the picture row. `restate` stays the general per-row verb behind `setPassEnabled` and `resize`.
 
 ### 2.9 What a picture can express is answered from both sides, and they agree
 
@@ -190,7 +190,7 @@ are business logic.
 
 ### 3.1.7 F7 A style change never builds
 
-- **Behaviour**: `setStyle` compares each field with the live chain and states only the ones that differ - the mode override (with its polygon mode) on the picture pass and each declared overlay's enabled flag - as ONE plan (2.8); `setShadingMode(mode)` is that call with no rows beside it. It never allocates, and it MAY be refused - the chain refuses a mode its picture pass cannot express, and a shape change landing inside a frame is refused like every other; the outcome carries the sentence and nothing was stated. A rebuild (F8) replays the whole style on the new chain.
+- **Behaviour**: `setStyle` compares each field with the live chain and states only the ones that differ - the mode override (with its polygon mode) and `cull_backfaces` (`state.cullMode`) on the picture pass and each declared overlay's enabled flag - as ONE plan (2.8); `setShadingMode(mode)` is that call with no rows beside it. It never allocates, and it MAY be refused - the chain refuses a mode its picture pass cannot express, and a shape change landing inside a frame is refused like every other; the outcome carries the sentence and nothing was stated. A rebuild (F8) replays the whole style on the new chain.
 - **Constraints**: C7.
 - **Requirements**: R7.
 - **Acceptance** (T15): `AModeAndTheRowsBesideItAreOneStatement`, `AStyleChangeNeverBuilds`, `ARefusedStyleChangeChangesNothing`.
@@ -258,7 +258,7 @@ are business logic.
 | C4 | One area has exactly one presentation; a host pass and the default chain never coexist. |
 | C5 | Input goes through the view's one router: the active tool first, then the manipulator; there is no second route. |
 | C6 | An attach that cannot be served is refused with a reason, never an exception; no device-count ceiling (the old four-device one retired with the reference backend). |
-| C7 | A `ViewStyle` field is a fact ONE `PassDesc` carries (`program`, `state.polygonMode`, `enabled`) and restates nothing else - no pass, no target, no program identity; a per-click choice is never a `PipelineRecipe` field. |
+| C7 | A `ViewStyle` field is a fact ONE `PassDesc` carries (`program`, `state.polygonMode`, `state.cullMode`, `enabled`) and restates nothing else - no pass, no target, no program identity; a per-click choice is never a `PipelineRecipe` field. |
 | C8 | A `PipelineRecipe` field decides which passes or targets exist, or states a fact on EVERY row (`layer_mask`); it is never restated on a live chain, and it is never edited per frame. |
 | C9 | One area, one picture, one author: the viewer builds and rebuilds only the chain it holds, and only while the area presents its view or presents nothing. |
 | C10 | A recipe change is a SCOPED REPLACE in the view's scope - the rows the new recipe no longer names are removed, the ones it still names are updated in place. A scoped upsert alone is not a rebuild (`T95`). |
@@ -269,7 +269,7 @@ are business logic.
 | --- | --- |
 | R1 | Configured before the attach = zero rebuilds; a recipe change after it = one chain build. |
 | R2 | Setting the same `ViewerOptions` again is idempotent; no default chain while the host has declared a main pass. |
-| R3 | Run-time switches (mode, overlay visibility) rebuild nothing; a rebuild carries the run-time choices. |
+| R3 | Run-time switches (mode, the cull switch, overlay visibility) rebuild nothing; a rebuild carries the run-time choices. |
 | R4 | While the host has taken over, `Viewer` builds and declares nothing; `release(view)` hands the view back. |
 | R5 | A tool claims only the buttons it handles, so navigation does not change when a tool is active; swapping the manipulator does not change it either. |
 | R6 | A device-cap failure must carry a reason and must not escape to the event loop. |
@@ -385,6 +385,7 @@ are business logic.
 | T15 | a mode and the rows beside it are one statement; a row this chain does not state refuses the whole set | `AModeAndTheRowsBesideItAreOneStatement` |
 | T16 | the samples ask agrees with what the build does, for both paths and both counts | `TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses` |
 | T17 | the 3D ability answers the request and a frame request; the widget is not part of it | `DocumentViewTest.The3DAreaIsAnAbilityInterface` (two panes), `AppShellDisplayTest` (commands drive the picture) |
+| T18 | the backface-culling style field maps to the picture pass' `state.cullMode` (Back when true, reset when false) in the same one-plan diff and never builds | `RenderControlTest` style and `AppShellDisplayTest` command cases (planned, backlog `T119`) |
 
 ## 9. Status and Evolution
 
@@ -405,6 +406,7 @@ out the `RenderControl`; the display commands no longer name a widget
 - **A command finding its view**: dispatch resolves the target (`gui::resolveCommandTarget()`: the current document's view → its document) and carries it with the execution; there is no window-level `primaryRenderControl()` and no publish slot.
   A window shows one view at a time (tabs), and several 3D areas side by side are expressed by the view's panes.
 - Per-instance attributes and GPU indirect are not in the render-view layer, see `../backlog/graphics.md`.
+- Backface culling as a view switch (`ViewStyle::cull_backfaces` + `PassRenderState::cullMode`, ADR-2026-12-21) is specified and lands with backlog `T119`.
 
 ### 9.3 Compatibility / migration
 
@@ -414,7 +416,7 @@ New code uses the interface of §4 only.
 `ViewerOptions` is `{recipe, style}`: a read is `viewerOptions().recipe.path` / `.style.mode`, and a Deferred request carrying a non-Lit mode is a refusal instead of a forward build.
 The aggregate has no live setter (`D13`): `setRecipe` / `setStyle` are the two live entries and the pair is stated at construction. `setShadingMode` keeps its name as the one-line `setStyle`; `setViewerOptions` is withdrawn. `BuiltinPipelineDesc::mode` and `BuiltinPipeline::effectivePath` are removed with it (`B4`), so a direct `BuiltinPipeline::build` caller states a coherent request too.
 A host that read `viewerOptions().mode` while a HOST chain was live must read the chain's own `shadingMode()`: the viewer's stored style describes the picture it built, not the host's.
-`gui::View3D` lost `renderControl() const` and gained `viewer()` + `requestFrame()`; every view that derives it is rebuilt (plugin ABI 20u). `RenderControl` keeps its request forwards for hosts that hold the widget; commands use the ability → `Viewer`.
+`gui::View3D` lost `renderControl() const` and gained `viewer()` + `requestFrame()`; every view that derives it is rebuilt (plugin ABI 20u). `RenderControl` keeps its request forwards for hosts that hold the widget; commands use the ability → `Viewer`. `ViewStyle` gains `cull_backfaces` (default false): a viewer that does not set it keeps the content's cull state (`CullMode` / `double_sided`).
 
 ## 10. References
 

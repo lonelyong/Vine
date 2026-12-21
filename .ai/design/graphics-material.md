@@ -1,7 +1,7 @@
 # graphics material: one PBR model, a texture set, instances
 
-> **Status**: current (M1–M3 landed, M4 not done, see §9.1/§9.2)
-> **Last verified**: 2026-12-20
+> **Status**: current (M1–M3 landed, M4 not done, see §9.1/§9.2; the draw-side normal matrix of §2.12 lands with backlog `T118`)
+> **Last verified**: 2026-12-21
 > **Scope**: the material data model, the texture set and sampling, instance overrides, upload dedup, forward/deferred consistency;
 > not the material DSL, runtime name reflection, bindless or IBL.
 > **Sources**: `Material.hpp` / `ShaderAbi.hpp` / `shaders/vine_params.glsl` (the material block), `vine_material.glsl`
@@ -111,17 +111,21 @@ as another colour space. This follows `Colorf`'s global linear-light convention.
 80 B, see F4) and die with the frame; an instance's revision = the parent revision combined with its own revision, so a parent asset change re-resolves every instance once.
 An instance copies neither textures nor bytes beyond the block.
 
-2.12 **A normal turns by the inverse transpose, once for both paths** (`G1` `G4` `G10`; review 11 `V2`, review 18 `Y8`): the
+2.12 **A normal turns by the inverse transpose, once for both paths, its per-draw factor packed once** (`G1` `G4` `G10` `G14`; review 11 `V2`, review 18 `Y8`; ADR-2026-12-21): the
 built-in vertex stages hand the shading the drawable's normal in VIEW space, and the transform is
-`transpose(inverse(mat3(model_view)))` with an instanced draw's matrix already folded into `model_view`. The matrix's own upper
-3x3 is the same DIRECTION only while the placement is rigid or uniformly scaled - and a non-uniform placement is legal (a
-`PositionAttitudeTransform` states a scale VECTOR, a non-uniform parent scale leaves a shear on a rotated child, and an instance
-matrix can carry a non-uniform scale without any node stating one). The old spelling therefore lit a legal draw from a direction
-its surface does not have, silently. The rule's one home is `shaders/vine_normal.glsl`, and BOTH content vertex stages include
-it (forward and G-buffer); the depth stage reads no normal and does not. The CPU-side alternative - a normal matrix in the draw
-block - cannot serve an instanced draw, whose matrix never reaches the per-draw packing, so the rule lives on the vertex stage;
-the cost is one 3x3 inverse per vertex of those two stages (stated, not hidden). `VineDrawBlock::model` stays the world model a
-host stage may read; no built-in stage reads it (`Y8`).
+`transpose(inverse(mat3(model_view)))` where `model_view` is the whole placement (`view * model`, times the instance matrix on
+an instanced draw). The matrix's own upper 3x3 is the same DIRECTION only while the placement is rigid or uniformly scaled -
+and a non-uniform placement is legal (a `PositionAttitudeTransform` states a scale VECTOR, a non-uniform parent scale leaves a
+shear on a rotated child, and an instance matrix can carry a non-uniform scale without any node stating one). The old spelling
+therefore lit a legal draw from a direction its surface does not have, silently. The rule's one home is `shaders/vine_normal.glsl`,
+and BOTH content vertex stages include it (forward and G-buffer); the depth stage reads no normal and does not. The DRAW
+placement's factor (`transpose(inverse(mat3(view * model)))`) is constant per draw and is packed once per draw into
+`VineDrawBlock::normal` by `packDrawBlock` (`graphics-shader-params.md` §2.9), so a placed draw turns the normal with one
+`mat3 * vec3`; the INSTANCE factor (`transpose(inverse(mat3(vn_InstanceModel)))`) stays in the vertex stage because the
+instance matrix is per-instance vertex data that never reaches the per-draw packing, and
+`(view * model * instance)^-T = (view * model)^-T * instance^-T`. The price is stated, not hidden: the formula has a C++
+implementation (the draw factor) and a GLSL one (the instance factor), and the pixel witness pins their agreement.
+`VineDrawBlock::model` stays the world model a host stage may read; no built-in stage reads it (`Y8`).
 
 2.13 **Map scalars and two-sidedness are material facts** (`G1` `G4` `G13`): `normal_scale` is glTF's
 `normalTexture.scale` (it scales the tangent-space XY before normalization); `occlusion_strength` is glTF's
@@ -131,6 +135,10 @@ engine default (no culling); true/false resolves into the draw's authored cull s
 `DrawItem::applyMaterialSides()` unless a `StateNode` explicitly states a cull mode, so a material swap changes culling with the material. The
 import conversion sets it on the `Material` rather than wrapping the leaf in a `StateNode`. The two map scalars are in the material ABI's fifth
 row (`params2`); two-sidedness is a render-state fact and is not packed into the block.
+
+A PASS MAY ALSO OVERRIDE CULLING AS A VIEWING SWITCH (`PassRenderState::cullMode`, `ViewStyle::cull_backfaces` -
+`graphics-scene.md` §2.13, ADR-2026-12-21): a set override beats both the `StateNode` and the material's statement, the
+viewport's backface-culling switch.
 
 2.14 **One value, one binding, no Object base** (`G1` `G4` `G13`): `MaterialParameters` is the one parameter payload,
 `MaterialDescription` the one published value, `Material` and `MaterialInstance` the two content nodes, and `MaterialBinding`
@@ -158,7 +166,7 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 | F9 | variant | `VN_TEXTURED` binary bit, sampler kind from the BaseColor slot + constant fallbacks | done |
 | F10 | upload dedup | composite instance revision; changing the asset rewrites instances | done |
 | F11 | diagnostics | a material texture that cannot be made resident leaves its slot absent and reports `vk.content.material_texture_skipped` once per episode | done (slot resolution enforces kind and colour space and the block's slot bits say which maps are bound; there is no host-side validator) |
-| F12 | normal transform | the authored normal reaches both shading paths through the inverse transpose of the placement (instance matrix included) | done |
+| F12 | normal transform | the authored normal reaches both shading paths through the inverse transpose of the placement: the draw factor is packed per draw in `VineDrawBlock::normal`, the instance factor is composed in the vertex stage (instance matrix included) | done (draw factor: specified, backlog `T118`) |
 
 ### 3.2 F1–F2 asset and instance
 
@@ -248,19 +256,25 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 
 - **Behaviour**: both content vertex stages (`builtin_forward.vert`, `builtin_gbuffer.vert`) compute
   `vn_model_view = vn_pc.model_view [× vn_InstanceModel]` once, place the vertex with it, and transform the authored normal with
-  `vnTransformNormal(vn_model_view, vn_Normal)` from `vine_normal.glsl`. The fragment stages normalise the interpolated result as
-  before; nothing about the varyings or their locations changed.
-- **Constraint** (C7): a normal is never transformed by the placement matrix itself; the one function in `vine_normal.glsl` is the
-  only place the rule is spelled, and both paths include it.
-- **Requirement** (R5): the combined matrix (instance included) is the argument, so a non-uniform instance scale needs no second
-  spelling and the forward picture and the G-buffer cannot disagree about one placement.
+  `vine_normal.glsl`'s `vnTransformNormal(vn_draw.normal, vn_Normal)` - the draw block's `normal` is
+  `transpose(inverse(mat3(vn_pc.model_view)))`, packed once per draw (`graphics-shader-params.md` §2.9). An INSTANCED draw
+  composes the per-instance factor first: `vnTransformNormal(vn_draw.normal, transpose(inverse(mat3(vn_InstanceModel))) * vn_Normal)`,
+  so the combined normal transform is `(view * model)^-T * instance^-T = (view * model * instance)^-T`. The fragment stages
+  normalise the interpolated result as before; nothing about the varyings or their locations changed.
+- **Constraint** (C7): a normal is never transformed by the placement matrix itself; `vine_normal.glsl` is the one home of the
+  rule (the multiply and the instance composition), both content stages include it, and the draw factor is written only by
+  `packDrawBlock`.
+- **Requirement** (R5): the draw factor and the instance factor compose to the inverse transpose of the COMBINED placement, so a
+  non-uniform instance scale needs no second spelling and the forward picture and the G-buffer cannot disagree about one
+  placement.
 - **Acceptance** (T8): `VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose` drives the SHIPPED
   forward vertex stage with a probe fragment that writes `abs(normalize(vn_view_normal))`, and reads three placements in pixels
   (y-stretched, the same stretch behind a 30-degree turn, and the turn alone); `EmbeddedShadersTest.TheContentVertexStagesTransformNormalsThroughTheOneFragment`
-  pins that both stages carry the one function and neither spells the raw 3x3.
+  pins that both stages carry the one rule and that no placed path calls `inverse(` on the combined model-view.
 - **Caveat** (N7): a placement with a zero scale collapses its subtree (`PositionAttitudeTransform` states it); the normal along the
-  collapsed axis then has no inverse to take. The old spelling mapped it to zero as well, so the picture of a collapsed draw was
-  already undefined - the transform states that boundary rather than the normal function inventing a fallback.
+  collapsed axis then has no inverse to take. `Matrix3x3::inverted()` returns the original matrix on a zero determinant, so the
+  packed `normal` is deterministic (the raw upper 3x3) and the picture of a collapsed draw stays undefined - the transform states
+  that boundary rather than the normal function inventing a fallback.
 
 ## 4. Public Interface
 
@@ -290,6 +304,7 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 | `vine_material.glsl` | `VineSurface vnSampleMaterial(vn_n, vn_position, vn_uv)`: the four data slots → surface; a missing slot short-circuits by flags; includes `vine_alpha.glsl` for the base slot and the coverage |
 | `vine_brdf.glsl` | `vnEvaluateBRDF(vn_base_color, vn_metallic, vn_roughness, vn_n, vn_v, vn_l)`: no radiance and no cosine (the caller multiplies) |
 | `vine_gbuffer.glsl` | `vnOctahedralEncode` / `vnOctahedralDecode` and the four attachments' packing comments; `VN_TEXTURED` declares the five slot samplers |
+| `vine_normal.glsl` | The normal transform rule: `vnTransformNormal(vn_normal_matrix, vn_normal)` is one `mat3 * vec3` over `VineDrawBlock::normal` (the draw placement's inverse transpose, §2.12); an INSTANCED draw composes `transpose(inverse(mat3(vn_InstanceModel)))` first (`(view * model * instance)^-T = (view * model)^-T * instance^-T`) |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -303,7 +318,7 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 | C4 | Mask does not enter the transparent queue; Blend goes through forward only. |
 | C5 | The import conversion happens in one place, `SceneBuild.cpp`. |
 | C6 | The variant count does not grow with the texture-slot count. |
-| C7 | A normal is turned by the inverse transpose of the combined model-view (instance matrix included), through `vine_normal.glsl`'s one function; never by the placement matrix itself. |
+| C7 | A normal is turned by the inverse transpose of the placement: the draw factor is packed per draw in `VineDrawBlock::normal` by `packDrawBlock`, the instance factor is composed in the vertex stage from `vn_InstanceModel`, and `vine_normal.glsl` is the one home of the multiply and the composition; never by the placement matrix itself. |
 
 ### 5.2 Requirements (R#)
 
@@ -313,7 +328,7 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 | R2 | Samplers are cached by `Sampler` value; equal state shares one sampler object. |
 | R3 | forward and deferred share one BRDF and one light evaluation. |
 | R4 | The per-drawable transparency magnitude has one source, `vn_draw.params.x`; sorting and the blend switch read **the same** classification result. |
-| R5 | The normal transform takes the COMBINED model-view (instance matrix already folded in); a non-uniform instance scale is therefore covered by the same rule as a placed draw. |
+| R5 | The normal transform is the inverse transpose of the whole placement (draw factor x instance factor); a non-uniform instance scale is therefore covered by the same rule as a placed draw. |
 
 ### 5.3 Invariants (N#)
 
@@ -325,7 +340,7 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 | N4 | deferred takes Opaque / Mask only; Blend can appear only in the forward overlay. |
 | N5 | The split between material alpha and drawable opacity is "mode / magnitude", do not substitute one for the other. |
 | N6 | base_color may be Cube, the other four slots may be D2 only; this is a kind contract, not an option, and a mismatched kind or transfer function is reported at slot resolution. |
-| N7 | A zero scale on an axis collapses the placement's geometry, and the normal along that axis has no inverse transpose; the draw's picture is undefined there (the transform states the collapse). |
+| N7 | A zero scale on an axis collapses the placement's geometry, and the normal along that axis has no inverse transpose; `Matrix3x3::inverted()` keeps the original matrix on a zero determinant (the packed `normal` is deterministic), and the draw's picture is undefined there (the transform states the collapse). |
 
 ## 6. Caveats and Traps
 
@@ -357,7 +372,7 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 | T5 | Import matches field by field | `SceneBuildTest.TheThreeSourceMaterialsBecomePbrFactorsAndPbrOpacityBecomesLeafOpacity` |
 | T6 | Variant matrix and binding counts in step | `EmbeddedShadersTest` / `ShaderAbiTest` |
 | T7 | The reporting rhythm | `ReportOnceTest.OnlyTheFirstCallOfAnEpisodeReports`; the per-slot refusal's code is registered in `scripts/diagnostic_codes.txt` (`vk.content.material_texture_skipped`) and covered by `VkContentDrawTest.AMaterialSlotWithWrongFormatOrKindIsReportedAndLeavesTheFlagClear` |
-| T8 | The normal transform is the inverse transpose, on both content stages | `VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose` (pixels: y-stretch / turned stretch / rigid) + `EmbeddedShadersTest.TheContentVertexStagesTransformNormalsThroughTheOneFragment` (both stages carry the one rule) |
+| T8 | The normal transform is the inverse transpose, on both content stages, with the draw factor packed per draw | `VkContentDrawTest.ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose` (pixels: y-stretch / turned stretch / rigid) + `EmbeddedShadersTest.TheContentVertexStagesTransformNormalsThroughTheOneFragment` (both stages carry the one rule and no placed path calls `inverse(`) |
 
 ## 9. Status and Evolution
 
@@ -371,7 +386,9 @@ and then call the same function. All three alpha branches are in the shading: Op
 `opacity × material α × texture α × vertex α` (vertex alpha when the geometry feeds a colour) and is then treated as opaque,
 Blend uses that product as output alpha, and sorting and the blend switch read the same classification result. Slot
 kind/format violations clear the presence bit and report `vk.content.material_texture_skipped` at slot resolution (F11); the
-two-sided statement resolves into the draw's cull state unless a StateNode states one (§2.13).
+two-sided statement resolves into the draw's cull state unless a StateNode states one (§2.13). The normal transform's draw factor
+is specified to move into `VineDrawBlock::normal` (ADR-2026-12-21, backlog `T118`); the per-instance factor stays in the vertex
+stage.
 
 ### 9.2 Known gaps / backlog
 
@@ -379,6 +396,7 @@ two-sided statement resolves into the draw's cull state unless a StateNode state
   and `models::PbrMaterial` carries no texture references, alpha mode/cutoff or occlusion.
 - The derivative tangent basis under mirrored UVs is a known approximation, not a bug; introduce a tangent channel when needed.
 - IBL, SSAO and transmission (KHR_materials_transmission) are outside this design.
+- The draw-side normal matrix (§2.12, F12) is specified and not landed yet: backlog `T118`.
 
 ### 9.3 Compatibility / migration
 
