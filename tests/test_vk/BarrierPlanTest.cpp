@@ -12,18 +12,13 @@
 #include <set>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
-#include <vine/graphics/AttachmentPolicy.hpp>
 
-using vn::backend_vk::barrierFor;
+using vn::backend_vk::barrierBetween;
 using vn::backend_vk::BarrierBatch;
 using vn::backend_vk::ImageLayout;
 using vn::backend_vk::ImageState;
-using vn::backend_vk::loadOpOf;
-using vn::backend_vk::requiresTransition;
 using vn::backend_vk::stateOf;
-using vn::backend_vk::storeOpOf;
-using vn::graphics::LoadOp;
-using vn::graphics::StoreOp;
+using vn::backend_vk::transitionsLayout;
 
 namespace
 {
@@ -63,13 +58,13 @@ TEST(BarrierPlanTest, ShaderReadOnlyCoversBothGraphicsStages)
 
 TEST(BarrierPlanTest, AUsageTransitionsNoLayoutAgainstItself)
 {
-    // WHAT THE ANSWER MEANS: `requiresTransition` describes the LAYOUT half only. Two identical usages need no layout
+    // WHAT THE ANSWER MEANS: `transitionsLayout` describes the LAYOUT half only. Two identical usages need no layout
     // change - and they may still need the barrier, which the next case pins.
     for (const ImageLayout usage : kUsages) {
-        EXPECT_FALSE(requiresTransition(usage, usage)) << "two identical usages state the same layout";
+        EXPECT_FALSE(transitionsLayout(usage, usage)) << "two identical usages state the same layout";
     }
-    EXPECT_TRUE(requiresTransition(ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly));
-    EXPECT_TRUE(requiresTransition(ImageLayout::Present, ImageLayout::ColorAttachment));
+    EXPECT_TRUE(transitionsLayout(ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly));
+    EXPECT_TRUE(transitionsLayout(ImageLayout::Present, ImageLayout::ColorAttachment));
 }
 
 TEST(BarrierPlanTest, ASameStateBarrierStillCarriesTheDependency)
@@ -82,7 +77,7 @@ TEST(BarrierPlanTest, ASameStateBarrierStillCarriesTheDependency)
     const VkImage image = reinterpret_cast<VkImage>(static_cast<std::uint64_t>(0x1234));
 
     const VkImageMemoryBarrier2 barrier =
-        barrierFor(image, ImageLayout::DepthAttachment, ImageLayout::DepthAttachment, VK_IMAGE_ASPECT_DEPTH_BIT);
+        barrierBetween(image, ImageLayout::DepthAttachment, ImageLayout::DepthAttachment, VK_IMAGE_ASPECT_DEPTH_BIT);
 
     EXPECT_EQ(barrier.oldLayout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
     EXPECT_EQ(barrier.newLayout, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
@@ -149,7 +144,7 @@ TEST(BarrierPlanTest, ATransitionCarriesBothSidesOfTheTable)
     const VkImage image = reinterpret_cast<VkImage>(static_cast<std::uint64_t>(0x1234));
 
     const VkImageMemoryBarrier2 barrier =
-        barrierFor(image, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly, VK_IMAGE_ASPECT_COLOR_BIT);
+        barrierBetween(image, ImageLayout::ColorAttachment, ImageLayout::ShaderReadOnly, VK_IMAGE_ASPECT_COLOR_BIT);
 
     const ImageState before = stateOf(ImageLayout::ColorAttachment);
     const ImageState after  = stateOf(ImageLayout::ShaderReadOnly);
@@ -179,25 +174,4 @@ TEST(BarrierPlanTest, UndefinedDiscardsAndPresentOwnsNothing)
     const ImageState present = stateOf(ImageLayout::Present);
     EXPECT_EQ(present.layout, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     EXPECT_EQ(present.stages, VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT);
-}
-
-TEST(BarrierPlanTest, APassClockBoundaryWaitsForEveryCommand)
-{
-    // THE STAGE IS THE MEANING (see kPassClockBoundaryStage). A timestamp answers "when did everything before it
-    // finish", so a pass' boundary must wait for every command the pass recorded; `TOP_OF_PIPE` records the ARRIVAL
-    // instead, which is queue latency rather than the pass. A software rasteriser executes commands in order and makes
-    // either value look plausible, so the stage itself is pinned here rather than observed from a timing.
-    EXPECT_EQ(vn::backend_vk::kPassClockBoundaryStage, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
-    // AND THE FRAME'S START IS THE ONE BOUNDARY THAT MUST NOT WAIT: nothing before it belongs to this frame.
-    EXPECT_EQ(vn::backend_vk::kFrameClockStartStage, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
-}
-
-TEST(BarrierPlanTest, LoadAndStoreOperationsMapOneToOne)
-{
-    EXPECT_EQ(loadOpOf(LoadOp::Load), VK_ATTACHMENT_LOAD_OP_LOAD);
-    EXPECT_EQ(loadOpOf(LoadOp::Clear), VK_ATTACHMENT_LOAD_OP_CLEAR);
-    EXPECT_EQ(loadOpOf(LoadOp::DontCare), VK_ATTACHMENT_LOAD_OP_DONT_CARE);
-
-    EXPECT_EQ(storeOpOf(StoreOp::Store), VK_ATTACHMENT_STORE_OP_STORE);
-    EXPECT_EQ(storeOpOf(StoreOp::DontCare), VK_ATTACHMENT_STORE_OP_DONT_CARE);
 }

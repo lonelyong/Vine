@@ -95,11 +95,30 @@ PassAttachmentOps resolveAttachmentOps(const bool                               
     return load;
 }
 
+VkAttachmentLoadOp loadOpOf(const vn::graphics::LoadOp op) noexcept
+{
+    switch (op) {
+    case vn::graphics::LoadOp::Load: return VK_ATTACHMENT_LOAD_OP_LOAD;
+    case vn::graphics::LoadOp::Clear: return VK_ATTACHMENT_LOAD_OP_CLEAR;
+    case vn::graphics::LoadOp::DontCare: return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    }
+    return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+}
+
+VkAttachmentStoreOp storeOpOf(const vn::graphics::StoreOp op) noexcept
+{
+    switch (op) {
+    case vn::graphics::StoreOp::Store: return VK_ATTACHMENT_STORE_OP_STORE;
+    case vn::graphics::StoreOp::DontCare: return VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    }
+    return VK_ATTACHMENT_STORE_OP_DONT_CARE;
+}
+
 void beginRendering(const VolkDeviceTable&       table,
                     const VkCommandBuffer        commands,
                     const PassAttachmentSet&     attachments,
                     const PassAttachmentOps& load,
-                    RecordingTally* const        tally)
+                    BarrierTally* const          tally)
 {
     // THE TRANSITIONS FIRST, ONE DEPENDENCY FOR THE WHOLE PASS (see the header). The destination is always the rendering
     // layout; the source is the record the owner keeps for THAT image, which may be the same value - `order` appends

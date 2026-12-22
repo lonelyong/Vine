@@ -210,14 +210,14 @@ std::uint64_t ContentCaches::lockWaits() const noexcept
     return lock_.waits();
 }
 
-ResidencyClaims& ContentCaches::residence() noexcept
+ResidencyClaims& ContentCaches::residency() noexcept
 {
-    return geometry_.residence();
+    return geometry_.residency();
 }
 
-const ResidencyClaims& ContentCaches::residence() const noexcept
+const ResidencyClaims& ContentCaches::residency() const noexcept
 {
-    return geometry_.residence();
+    return geometry_.residency();
 }
 
 ContentLock::Lock ContentCaches::lock() const
@@ -273,19 +273,19 @@ std::size_t ContentCaches::releaseStreams(const void* buffer)
     return geometry_.releaseStreams(buffer, held);
 }
 
-ContentImages::BatchId ContentCaches::openUploadBatch()
+ContentBatchId ContentCaches::openUploadBatch()
 {
     const ContentLock::Lock held = lock();
     return images_.openBatch(held);
 }
 
-void ContentCaches::closeUploadBatch(const ContentImages::BatchId batch) noexcept
+void ContentCaches::closeUploadBatch(const ContentBatchId batch) noexcept
 {
     const ContentLock::Lock held = lock();
     images_.closeBatch(batch, held);
 }
 
-bool ContentCaches::hasPendingUploads(const ContentImages::BatchId batch) const
+bool ContentCaches::hasPendingUploads(const ContentBatchId batch) const
 {
     const ContentLock::Lock held = lock();
     // BOTH KINDS OF UPLOAD: a texture copy and a device-local stream copy are recorded on the same driver's command
@@ -299,7 +299,7 @@ std::size_t ContentCaches::releaseTexture(const vn::graphics::Texture& texture)
     return images_.releaseTexture(texture, held);
 }
 
-void ContentCaches::endFrame(const ContentImages::BatchId batch, const bool completed) noexcept
+void ContentCaches::endFrame(const ContentBatchId batch, const bool completed) noexcept
 {
     const ContentLock::Lock held = lock();
     if (!ready()) {

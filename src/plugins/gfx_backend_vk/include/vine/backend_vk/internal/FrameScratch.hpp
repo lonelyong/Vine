@@ -25,7 +25,7 @@ inline constexpr std::uint32_t kMaxCachedSets = 1024U;
 /// @brief The ring's first capacity: 256 KiB of constants is ~650 draws of one slice each (see FrameScratch).
 inline constexpr VkDeviceSize kInitialRingBytes = 256U * 1024U;
 
-/// @brief Frames a cached set survives unused before it is freed (the same spirit as the reference backend's window).
+/// @brief Frames a cached set survives unused before it is freed.
 inline constexpr std::uint64_t kSetRetentionFrames = 600U;
 
 /// @brief How often unused sets are swept (a frame count; sweeping every frame would be pointless work).
@@ -121,7 +121,8 @@ class VN_BACKEND_VK_API FrameScratch final {
     VkDeviceSize drawOffset() const noexcept;
     /** @brief Byte offset of the shadow block inside one draw's slice. */
     VkDeviceSize shadowOffset() const noexcept;
-    /** @brief Size of one draw's slice: material, lights, draw and the shadow block. */
+    /** @brief Bytes the four uniform blocks span: material, lights, draw and the shadow block (a slice is this rounded
+     *         up to the uniform offset alignment, see @ref reserveSlice). */
     VkDeviceSize uniformSize() const noexcept;
 
     /**

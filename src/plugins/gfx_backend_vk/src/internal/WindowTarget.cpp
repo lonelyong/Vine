@@ -687,7 +687,7 @@ bool WindowTarget::acquire(vn::String* why)
     return false;
 }
 
-void WindowTarget::beginPass(const VkCommandBuffer commands, const PassAttachmentOps& load, RecordingTally* const tally)
+void WindowTarget::beginPass(const VkCommandBuffer commands, const PassAttachmentOps& load, BarrierTally* const tally)
 {
     if (impl == nullptr || !impl->image_acquired || impl->image_index >= impl->images.size()) {
         return; // nothing acquired: the caller never reaches here (see acquire), and a pass with no image is nothing

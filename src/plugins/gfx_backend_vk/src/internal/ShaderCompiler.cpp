@@ -197,7 +197,7 @@ namespace
 
     const EShLanguage language = languageOf(stage.type);
     if (language == EShLangCount) {
-        why = vn::String(u8"vk: only vertex, fragment and compute stages are compiled (M2 uses the first two)");
+        why = vn::String(u8"vk: only vertex, fragment and compute stages are compiled");
         return false;
     }
 

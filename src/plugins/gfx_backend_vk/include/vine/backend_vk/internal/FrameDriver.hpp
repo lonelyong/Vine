@@ -13,11 +13,13 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
+#include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/ContentDraw.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentPlanner.hpp>
 #include <vine/backend_vk/internal/DeviceClock.hpp>
-#include <vine/backend_vk/internal/FrameBuilds.hpp>
+#include <vine/backend_vk/internal/DeviceReports.hpp>
+#include <vine/backend_vk/internal/FrameAdmissions.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/FrameRecording.hpp>
@@ -58,6 +60,25 @@ struct FrameBooks {
 };
 
 /**
+ * @brief The stage a PASS' clock boundary is written at: `ALL_COMMANDS`, because a timestamp answers "when did
+ *        everything before it finish".
+ *
+ * @details
+ * - WHAT IT REPLACES. The boundary used to be written at `TOP_OF_PIPE`, a stage that imposes no wait - so a pass' span
+ *   measured when the command processor ARRIVED at the boundary, not when the pass' work was done. On a device with a
+ *   command front-end that runs ahead of execution that number is queue latency; on a device that executes commands in
+ *   order (a software rasteriser) it happens to look right, which is why the meaning is pinned HERE, as a value, and
+ *   not only by a timing case: `VkPassTimingTest.AHeavyPassReportsMoreTimeThanACheapOne` states the property, this
+ *   constant states the stage, and only the second is observable on every device.
+ * - IT IS THE SAME RULE THE BARRIERS FOLLOW: a synchronisation point says what it WAITS for, and "everything" is what
+ *   the end of a pass means (see `stateOf`).
+ */
+inline constexpr VkPipelineStageFlags2 kPassClockBoundaryStage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
+/** @brief The stage a frame's clock STARTS at: no wait, because nothing before it is part of the frame. */
+inline constexpr VkPipelineStageFlags2 kFrameClockStartStage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+
+/**
  * @brief ONE FRAME DRIVER: the command machinery a frame needs, its books, and the gate that makes them safe.
  *
  * @details
@@ -68,7 +89,7 @@ struct FrameBooks {
  *   `.ai/design/graphics-sessions.md`).
  * - WHAT IT DOES NOT OWN: the Vulkan device and queue, the memory pool, the content caches, the targets, the clock and
  *   the park queue. Those belong to the device (`DeviceCore`) and are shared by every session it will ever hand out;
- *   this type borrows the core through `owner`.
+ *   this type borrows the core through `owner_`.
  * - THE FRAME VERBS ARE HERE: `executeFrame` / `prepareFrame` / `frameReport` run a frame of THIS driver, and the
  *   device's `executor()` is its own driver. A host that asks for another driver gets another `FrameDriver`, so two
  *   engines' frames may record and submit at the same time - each over its own machinery and the device's shared
@@ -83,10 +104,10 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
   private:
     /// The device whose services this driver borrows (it owns this object, so it outlives it). Declared FIRST so the
     /// `recorder_` member can borrow the device's caches while this object is being constructed.
-    DeviceCore& owner;
+    DeviceCore& owner_;
 
-    /// One frame call's open books (defined in FrameDriver.cpp): the token, the books, the builds, the head and the
-    /// claims, opened in order and released in reverse.
+    /// One frame call's open books (defined in FrameDriver.cpp): the token, the books, the admissions, the head and
+    /// the claims, opened in order and released in reverse.
     struct Run;
     /// Closes a warm-up's frame token on every exit (defined in FrameDriver.cpp).
     struct FrameTokenCloser;
@@ -158,11 +179,10 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *   records the frame moved (and closed the cache batch on the end failure); the caller answers
      *   `recording_.unrunOutcome()`.
      *
-     * @param frame The frame being recorded (its pass count sized the frame head).
-     * @param run   The frame's open run (see Run).
+     * @param run The frame's open run (see Run).
      * @return true when the command buffer closed and the frame may be submitted.
      */
-    bool recordFrame(const vn::graphics::FrameDescription& frame, Run& run);
+    bool recordFrame(Run& run);
 
     /**
      * @brief Transitions the sources one pass samples into SHADER_READ_ONLY before the pass begins.
@@ -224,11 +244,10 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *   found the device gone is classified once through `noteDeviceLost`; a presented frame counts
      *   `books_.progress.presented`.
      *
-     * @param run       The frame's open run.
      * @param completed Whether the frame's submission completed (from `submitFrame`).
      * @return The frame's present outcome.
      */
-    vn::graphics::PresentOutcome presentFrame(Run& run, bool completed);
+    vn::graphics::PresentOutcome presentFrame(bool completed);
 
     /**
      * @brief Puts back every record the frame moved when the frame never reached the queue.
@@ -380,7 +399,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @return The id `createScratch()` opened (never 0), or 0 when no scratch exists (before `createScratch()` or
      *         after `destroyScratch()`).
      */
-    ContentImages::BatchId uploadBatch() const noexcept
+    ContentBatchId uploadBatch() const noexcept
     {
         return upload_batch_;
     }
@@ -392,22 +411,11 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      */
     std::uint64_t frameHeadStorageGrows() const noexcept;
 
-    /**
-     * @brief What the recording path spent (see Device::RecordingNumbers): dependencies, barriers, state commands and
-     *        debug labels, cumulative.
-     */
-    struct RecordingNumbers {
-        std::uint64_t barrier_dependencies{ 0 }; ///< `vkCmdPipelineBarrier2` calls the frame path recorded.
-        std::uint64_t barriers{ 0 };             ///< Image barriers those calls carried.
-        std::uint64_t state_commands{ 0 };       ///< `vkCmdSet*` calls the recorder issued.
-        std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
-    };
-
     /** @brief Gets what the recording path spent (see RecordingNumbers). */
     RecordingNumbers recordingNumbers() const noexcept;
 
     /**
-     * @brief The frame scratch's witnesses (see Device::ContentCacheCounters): uniform ring builds, descriptor set
+     * @brief The frame scratch's witnesses (see ContentCacheCounters): uniform ring builds, descriptor set
      *        builds and sets live now.
      */
     struct ScratchNumbers {
@@ -514,7 +522,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @param present_to The target the frame named, or null.
      * @return The window, or null when the frame names none or a foreign one.
      */
-    [[nodiscard]] WindowTarget* resolvePresenter(vn::graphics::PresentTarget* present_to) const noexcept;
+    WindowTarget* resolvePresenter(vn::graphics::PresentTarget* present_to) const noexcept;
 
     /**
      * @brief Resolves every claimed pass' plans and texture uploads, under ONE hold of the cache lock.
@@ -530,9 +538,9 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *   this runs, and a plan that read the field twice could compile two variants of one answer.
      *
      * @param head         The claimed passes (their plans are filled) and the frame-level texture facts.
-     * @param frame_builds This frame's geometry admissions (see FrameBuilds).
+     * @param frame_admissions This frame's geometry admissions (see FrameAdmissions).
      */
-    void resolveFrameHead(FrameHead& head, FrameBuilds& frame_builds) noexcept;
+    void resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admissions) noexcept;
 
   private:
     VkCommandPool command_pool_{ VK_NULL_HANDLE };
@@ -592,7 +600,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     FrameDriverId clock_window_{ 0 };
     bool                        clock_window_live_{ false };
     /// This driver's texture-upload batch (see `uploadBatch()`): minted by `createScratch()`, 0 when no scratch exists.
-    ContentImages::BatchId      upload_batch_{ 0 };
+    ContentBatchId              upload_batch_{ 0 };
 
     /**
      * @brief THIS DRIVER'S frame scratch: the uniform ring its draws write constants into, and the descriptor pool
@@ -620,12 +628,12 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     FrameRecording recording_{};
     ///
     /// WHAT THE RECORDING PATH SPENT, cumulative: the dependencies it stated and the barriers inside them (see
-    /// `RecordingTally`). The witness for "a pass' entry is ONE dependency" (see Device::recordingNumbers).
-    RecordingTally barrier_tally_{};
+    /// `BarrierTally`). The witness for "a pass' entry is ONE dependency" (see Device::recordingNumbers).
+    BarrierTally barrier_tally_{};
     /// THIS DRIVER'S RESIDENCY BOOK, REUSED ACROSS FRAMES: one frame's admissions, claims, copies and borrows keep
     /// their storage between frames, so a steady frame allocates nothing here. `begin()` opens it and the guard on
     /// every frame path calls `clear()`, which is also where an early return withdraws an unresolved claim.
-    FrameBuilds frame_builds_{};
+    FrameAdmissions frame_admissions_{};
 };
 
 VN_BACKEND_VK_NS_END

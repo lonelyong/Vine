@@ -5346,3 +5346,90 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **DEFECT FIXED (deferred restyle wiped the picture program)**: `PassChain::pictureDeclaration` cleared `program` + `polygonMode` for `Lit` even when the picture pass is `DrawKind::Fullscreen` (`deferred_lighting` / `present`) - the pass' `program` is its only shading, so the deferred picture answered `engine.screen.no_program` and drew nothing. Now a non-`Scene` picture row is returned unchanged (the only expressible mode there is `Lit`, see `canExpress`). Witness: `PassChainTest.ACullSwitchOnAFullScreenPictureCullsTheGeometryAndKeepsThePictureProgram`.
 - **One style value**: `vn::graphics::PictureStyle` (`PictureStyle.hpp`: `mode` + `cull_backfaces`, value-equal); `PassChain::restyle(const PictureStyle&, rows)`; `PassChain::style()` replaces `PassChain::cullBackfaces()`; `PassChain::cullTargets()` is the one resolved target list (null rows excluded - the old name lookup skipped a missing node as "already culled"); `Viewer::styleChain` diffs `style() != wanted_picture`.
 - **Pass-cost witness de-flaked**: `RenderEngineTest.ARecycledPassAddressDoesNotInheritTheRemovedPassesCost` asserted the allocator recycled the removed node's block (it stopped once `PassDesc` grew with `cullMode`); the replacement is now retried up to 64 rounds and the case GTEST_SKIPs when the allocator never recycles (mirroring `VkResidencyTest` / `VkBuiltinProgramTest`), while every replacement must answer `record_micros == 0`.
+
+## 2026-12-22 — review 49: vk backend structure / concepts / boundaries
+
+- **Page**: `.ai/research/graphics-2026-12-22-review-49-structure-concepts-and-boundaries.md`. All seven findings fixed;
+  no public API, no ABI change; `test_vk` 318 cases / 49 suites (316 pass, 2 skips), 18 static gates green.
+- **F1** `TargetTable::ensure`: ten copies of the `if (episode.shouldReport()) { if (report_) report_(targetDiagnostic(...)); }`
+  block replaced by a file-local `refuseTarget` template (`TargetTable.cpp` anonymous namespace) that owns both gates;
+  the sentence is a lambda called only when the episode reports (lazy, like the original). `ensure()` 347 -> 303 lines.
+  The gate's `CODE_BUILDER_NAMES` in `scripts/check_diagnostic_formats.py` gained `refuseTarget`.
+- **F2** `DeviceReadback.cpp`: the two verbs' shared ritual (kind/same-thread/initialized guards, pre-gate `peek`, counted
+  exclusive gate, post-gate `lookup`, `ReadbackStaging` open, copy, size check) is one file-local `readImage<T>` template;
+  each verb passes `peek_check` / `record_pick` / `decode` / `copy` lambdas with its own refusal order unchanged.
+- **F3** `internal/DeviceReports.hpp` now defines `ContentCacheCounters`, `RetirementNumbers`, `RecordingNumbers`,
+  `PipelineCacheReport` once; `Device` keeps member aliases, `FrameDriver` aliases `RecordingNumbers`, `DeviceCore` uses
+  `RetirementNumbers` / `PipelineCacheReport` directly (`CacheBooks` / `RetirementSnapshot` gone). `DeviceReport.cpp`
+  160 -> 139 lines.
+- **F4** `internal/ContentBatch.hpp` declares `ContentBatchId`; `ContentImages::BatchId` is an alias of it;
+  `ContentGeometry`'s five batch verbs and internal functions take `ContentBatchId` (was raw `std::uint64_t`);
+  `ContentCaches` / `ContentPlanner` / `FrameDriver` updated. Design pages now name `ContentBatchId`.
+- **F5** removed unused includes: `DeviceCore.hpp` (`ImageLayout`, `ResidencyClaims`, `RenderBackend`, `Matrix4x4`;
+  `FrameReport.hpp` is KEPT - `ResidencyLedger` needs it), `Device.hpp` (`FrameGate`), `WindowTarget.hpp`
+  (`TargetPlan.hpp` -> `DrawState.hpp`, where `RenderPassCompatibility` lives); `BarrierPlan.hpp` / `DynamicRendering.hpp`
+  quoted includes normalised to `<vine/backend_vk/internal/...>`.
+- **F6** `DeviceCore::enterHostVerb(verb)` = exclusive gate + one `vk.device.reentry` report; 12 host-verb call sites
+  (Device.cpp 6, DeviceReport.cpp 5, close() 1) use it. Readbacks keep their direct gate (no report) - documented.
+- **F7** 34 stale lines swept (`grep -rnE 'M[0-9]\b|reference backend|BC-09' src/plugins/gfx_backend_vk` -> 0): milestone
+  narration, retired-backend comparisons, and `ShaderCompiler.cpp`'s diagnostic sentence no longer says "(M2 uses the first two)".
+- **Gate traps met**: new headers must be named in a living design doc (`check_doc_symbols`); a file-level `/**` block needs
+  `@file` when followed by another doc block (`check_comment_blocks`); a new diagnostic-builder name must be listed in
+  `CODE_BUILDER_NAMES` or every code it passes looks unused (`check_diagnostic_formats`).
+
+## 2026-12-22 — review 50: vk backend naming / semantics / structure / performance / conventions
+
+- **Page**: `.ai/research/graphics-2026-12-22-review-50-naming-semantics-structure-performance-conventions.md`. All six
+  findings fixed; no public API, no ABI change; `test_vk` 319 cases / 49 suites (317 pass, 2 skips), 18 static gates
+  green.
+- **F1** `FrameHead`: `Pass::clear()` / `Packet::clear()` called `packets.clear()` / `plans.clear()`, which destroys the
+  `Packet` and `DrawPlan` elements (and their `vertex_streams` buffers) every frame. Measured with a standalone probe:
+  **2 heap allocations per steady frame** (1 plan array + 1 stream-binding reserve) while `storageGrows()` stayed flat
+  (it counted only `packets.capacity()`). Now `Packet` owns `plan_slots_` + `plan_count_` (`plans()`, `beginPlans`,
+  `clear()`), `Pass` owns `packet_slots_` + `packet_count_` (`packets()`, `beginPackets`, `clear()`), and
+  `FrameHead::beginPlans(Packet&, count)` / `beginPass` count growth in `storage_grows_`; probe now shows **0**
+  allocations. New test `VkFrameHeadTest.AFrameHeadKeepsItsPacketAndPlanStorageAcrossFrames` compares pointers across
+  cleared frames.
+- **F2** `ContentDraw::record`: `foldToDeviceClip(camera.projection)` (a 4x4 double matmul) ran per command though the
+  camera is the packet's - now folded once per packet into `pushConstantsOf(folded_projection, model_view)`; and
+  `resolveDynamicState(resolved)` ran twice per command (`record` + `recordCallState`) - `recordCallState` now takes
+  the caller's `DynamicState` and both callers resolve once.
+- **F3** `FrameGate`: `Shared` / `Exclusive` collapsed into one private `Lease<bool shared_side>` template; the public
+  `Shared` / `Exclusive` names remain as aliases (`FrameGate.hpp` 374 → 339 lines).
+- **F4** naming: `residence()` / "residence table" (module + `ResidenceWireTest` call sites + `vk-backend.md` §4.3,
+  `graphics-sessions.md` §3.1.3 / §4.3) renamed to the SDK's `residency()` / "residency table"; the test file/suite
+  names stay historical.
+- **F5** conventions: private fields gained `_` (`ContentDraw::{caches_, scratch_, recorded_}`, `DeviceWindows::owner_`,
+  `FrameDriver::owner_`, `DeviceCore::queue_submit_`); `[[nodiscard]]` removed from pure queries
+  (`DeviceCore::retirementNumbers`, `DeviceWindows::presenter`, `FrameDriver::resolvePresenter`) and from
+  `ContentCaches::releaseTexture` (its three sibling release verbs carry none).
+- **F6** semantics: dropped the dead `FrameDescription` parameter of `FrameDriver::recordFrame` and the dead `Run&` of
+  `presentFrame`; `FrameScratch::uniformSize()` doc corrected (1232 bytes of blocks vs a 1280-byte slice at the
+  256-byte alignment); fixed a malformed `Device.hpp` `@brief` line and "three numbers" → "numbers" in
+  `contentCacheCounters()`'s doc.
+
+## 2026-12-23 — BarrierPlan: unit name and member subjects
+
+- **Moved by subject (`G14`)**: `loadOpOf` / `storeOpOf` from `BarrierPlan.hpp` to `DynamicRendering.hpp` (their only
+  consumer, which writes the result into `VkRenderingAttachmentInfo`), and `kPassClockBoundaryStage` /
+  `kFrameClockStartStage` to `FrameDriver.hpp` (the timestamp writer). The cases moved with them:
+  `AttachmentOpsTest.LoadAndStoreOperationsMapOneToOne` and `VkPassTimingTest.APassClockBoundaryWaitsForEveryCommand`.
+  `BarrierPlan.{hpp,cpp}` now include no `vine/graphics` header and joined `VK_GRAPHICS_FREE_UNITS` (E2, C10).
+- **Naming**: `RecordingTally` -> `BarrierTally` (it counts only barrier dependencies / barriers; the field was
+  already `barrier_tally_`); `requiresTransition` -> `transitionsLayout` (states what it answers: `from != to`, never
+  the dependency half); `barrierFor` (usages) folded into a `barrierBetween` overload.
+- **Doc subject**: the unit-level block was attached to `struct ImageState`; it is now `@file BarrierPlan.hpp`, with
+  `ImageState` owning its own brief (and `///<` fields). `vk-backend.md` §2.1 / C10 / §2.7 / §4.3 / P18 updated and
+  the `BarrierPlan.hpp` / `StateMapping` row split into two rows.
+- **Verified**: build clean, `test_vk` pass, static gates green.
+
+## 2026-12-23 — FrameBuilds -> FrameAdmissions (file name / member subject)
+
+- **Rename**: `FrameBuilds.hpp/.cpp` -> `FrameAdmissions.hpp/.cpp`, class `FrameBuilds` -> `FrameAdmissions`,
+  `FrameDriver::frame_builds_` -> `frame_admissions_`, parameter `builds` -> `admissions`. The members are the three
+  answers of `ResidencyClaims::admit` (`resolved_` = the `Use` memo, `claimed_` = `Build` claims, `copies_` = `Copy`
+  temporaries) plus the borrowed shares, and every call site doc already said "this frame's admissions". Field
+  comments added in `///` form (`session_`, `claimed_`, `copies_`, `borrowed_`). `tests/test_vk/CMakeLists.txt` and
+  the living docs (`vk-backend.md` §4.3 rows, `graphics-sessions.md`, `graphics-threading.md`, `.ai/README.md`)
+  updated; memory/research/ADR history keeps the old name.
+- **Verified**: build clean, `test_vk` pass, static gates green.

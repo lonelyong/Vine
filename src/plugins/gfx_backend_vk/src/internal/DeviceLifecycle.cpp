@@ -733,8 +733,9 @@ void SessionOpen::probeCapabilities()
 {
     const VkPhysicalDeviceProperties& properties = properties_;
 
-    // CAPABILITIES ARE WHAT THIS BACKEND CAN SERVE, not what the device can do: M1 builds off-screen colour targets and
-    // reads them back, and still presents nothing (M5).
+    // CAPABILITIES ARE WHAT THIS BACKEND CAN SERVE, not what the device can do: off-screen colour targets and their
+    // readback are always served, and the presentation bit answers from `DeviceWindows::presenting()` (merged in
+    // `Device::capabilities()`).
 
     // DEPTH RESOLVE IS ASKED OF THE DEVICE, NOT ASSUMED FROM THE FLOOR: the SHAPE is core in Vulkan 1.3 (one
     // `resolveMode` field on the depth attachment), but the MODE this backend states is `SAMPLE_ZERO` - the only one no
@@ -837,7 +838,7 @@ void SessionOpen::loadPipelineCache()
     // THE PIPELINE CACHE FILE (see PipelineCacheFile): a cache is valid for ONE device and driver identity, so the key
     // is read here and the file is refused unless it states the same one. A refused file is a slower start, never a
     // failed session - the next shutdown overwrites it with this session's.
-    core_.cache_books = DeviceCore::CacheBooks{};
+    core_.cache_books = {};
     core_.cache_key   = PipelineCacheKey::of(properties);
     if (!core_.cache_directory.empty()) {
         PipelineCacheRefusal refusal   = PipelineCacheRefusal::Missing;
@@ -852,7 +853,7 @@ bool SessionOpen::openContentCaches()
 {
     const VkPhysicalDeviceProperties& properties = properties_;
 
-    // M2'S CONTENT PATH: the layouts, the descriptor pool and the caches every draw uses. A device that cannot build
+    // THE CONTENT PATH: the layouts, the descriptor pool and the caches every draw uses. A device that cannot build
     // them is not a device that can draw, so it refuses to come up rather than answering frames with nothing.
     if (!core_.caches.create(core_.device_table, core_.device, core_.allocator, properties.limits.minUniformBufferOffsetAlignment, initial_pipeline_cache_)) {
         core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
@@ -972,11 +973,10 @@ bool DeviceCore::open()
 void DeviceCore::close()
 {
     // SHUTDOWN IS THE ONE HOST VERB THAT OWNS THE WHOLE DEVICE: every frame in flight must be over before anything is
-    // destroyed, so it takes the gate exclusively (see DeviceCore::body_gate). Called from inside a frame body it does
-    // nothing: the device keeps what it has, which is the only safe answer (see reportHostReentry).
-    const FrameGate::Exclusive device_lock = body_gate.enterExclusive();
+    // destroyed, so it takes the gate exclusively (see DeviceCore::enterHostVerb). Called from inside a frame body it
+    // does nothing: the device keeps what it has, which is the only safe answer.
+    const FrameGate::Exclusive device_lock = enterHostVerb(u8"shutdown()");
     if (!device_lock) {
-        reportHostReentry(u8"shutdown()");
         return;
     }
     if (device != VK_NULL_HANDLE) {

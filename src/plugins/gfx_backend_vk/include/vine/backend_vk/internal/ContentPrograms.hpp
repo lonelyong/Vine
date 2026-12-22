@@ -120,7 +120,7 @@ class VN_BACKEND_VK_API ContentPrograms final {
     };
 
     /**
-     * @brief One built pipeline, held as a share so a frame that resolved it can keep it alive (see `FrameBuilds`).
+     * @brief One built pipeline, held as a share so a frame that resolved it can keep it alive (see `FrameAdmissions`).
      */
     struct PipelineHandle {
         VkPipeline pipeline{ VK_NULL_HANDLE };

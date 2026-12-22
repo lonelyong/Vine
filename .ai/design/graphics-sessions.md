@@ -89,7 +89,7 @@ Everything not shareable is **one copy per session**, so it needs no lock: owner
   **by value** to the driver (`FrameHead`: one `FrameHead::DrawPlan` per draw packet, with the frame-level texture / sampler facts hanging off the head); texture uploads are
   recorded into the frame's command buffer at the frame head as well; `record` / `recordFullscreen` read only those values. A whole frame's acquisition count is a constant **4**
   (1 at the frame head + 1 each for the frame head's and the frame tail's bookkeeping + 1 in `endFrame`) and **does not grow with the draw count** (`VkFrameHeadTest`).
-- **Recording is owned per driver too**: texture-upload staging and replaced images are grouped by `ContentImages::BatchId` (minted by `ContentImages::openBatch()` when the driver creates its scratch), and the frame tail
+- **Recording is owned per driver too**: texture-upload staging and replaced images are grouped by `ContentBatchId` (minted by `ContentImages::openBatch()` when the driver creates its scratch), and the frame tail
   releases **only its own** batch; a replaced image is parked to the watermark, because another driver's in-flight frame may still hold the old view.
 - **Pipelines are the exception, and they were always on a miss**: a pipeline key includes state (topology / blend / depth), state is resolved per command, and the frame head
   cannot compute it — but the pipeline table is written only on **creation**, which is an ms-scale miss anyway, so one exclusive lock there does not change the conclusion.
@@ -99,7 +99,7 @@ Everything not shareable is **one copy per session**, so it needs no lock: owner
 ```
 Absent ──frame-head miss, claim won──▶ Uploading(owner, token)
                                    │  the owner's frame completes (today: executeFrame returns after the fence was waited)
-                                   ├──▶ Resident          (publish: FrameBuilds::publishAll)
+                                   ├──▶ Resident          (publish: FrameAdmissions::publishAll)
                                    └──▶ Absent            (withdraw: the fill or the frame failed, done by the guard)
 Resident ──releaseContent──▶ Retiring(epoch) ──device watermark ≥ epoch──▶ release
 ```
@@ -117,7 +117,7 @@ A race (another session sees `Uploading` at its frame head): **build an unpublis
 `P2` explains why this is not "wait": waiting is the one shape that can lock two sessions **against each other**; copying is bounded (at most `N−1` copies per identity,
 and only in the frame where two engines first draw it at the same time). `prepare()` does it during loading, so a real host usually never hits it.
 
-**The three rules are enforced by the types and the wiring** — `ContentGeometry::ensureGeometry` + `FrameBuilds` — not by call sites remembering them. The
+**The three rules are enforced by the types and the wiring** — `ContentGeometry::ensureGeometry` + `FrameAdmissions` — not by call sites remembering them. The
 frame head asks the table and dispatches on the answer (`Use` takes the cached entry and fills the hole a release punched / `Build` fills and leaves a claim / `Copy` builds
 this frame's own copy); `publishAll()` publishes this frame's claims only after the frame fence was waited on, a failed fill is never registered and the guard returns it to
 `Absent`, and the destructor collects unpublished claims and copies together. Two drivers' **frame-head resolution** still sits on the caches' one lock (`C3` is about the
@@ -211,7 +211,7 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
 | F1 | Session type and creation | the device owns sessions; `createFrameDriver()` lends one and answers `&executor()` by default | landed: the SDK's default seam + the engine holding it; vk has several drivers (each with its own command pool / fence / scratch / default program), **frame bodies really run in parallel**, and a window frame takes the body gate exclusively |
 | F2 | Per-session frame machinery | command pool / fence / timestamp pool / frame books / frame gate, one per session | landed: `FrameDriver` owns the frame machinery and the frame body, and `Device` only forwards |
 | F3 | Device caches + frame-head snapshot | the caches are read once at the frame head; the recording path takes no lock | landed: `ContentCaches` (one lock over `ContentPrograms` / `ContentGeometry` / `ContentImages`) / `ContentPlanner` / `FrameScratch` are separate; plans go by value; the observation point is `contentCacheCounters().cache_lock_acquisitions` (a constant 4 per frame) |
-| F4 | Residency's three states | `Absent → Uploading → Resident`, publish or withdraw, a race means a copy | landed: the state machine + `ensureGeometry` asking the table (`Use`/`Build`/`Copy`); `FrameBuilds` publishes when the frame completes, a racing frame builds a temporary copy, and failure and release each have an owner (see §3.1.4) |
+| F4 | Residency's three states | `Absent → Uploading → Resident`, publish or withdraw, a race means a copy | landed: the state machine + `ensureGeometry` asking the table (`Use`/`Build`/`Copy`); `FrameAdmissions` publishes when the frame completes, a racing frame builds a temporary copy, and failure and release each have an owner (see §3.1.4) |
 | F5 | Target claims | one claim per frame; a conflict skips only that pass | landed: the `TargetTable` claim set + the frame/preparation wiring; a conflict between two sessions really happens (that pass alone is skipped, reported as `vk.target.claim_conflict`) |
 | F6 | Cross-session retirement | vk adopts `DeviceClock` + `RetirementQueue`; a release may be called while another session frames | landed: the clock / the park queue / the watermark / the open-frame rule are all in the tree; release does not wait for a frame (R6) |
 | F7 | Device-level readback | its own pool and fence, waits for the device watermark before copying, counted in `deviceWaits()` | landed: `ReadbackStaging` carries its own command pool and fence; the wait is the body gate's "between frames", and each readback counts one `deviceWaits()`; a call from inside a frame body answers `Failed` (see §3.1.7) |
@@ -240,7 +240,7 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
 ### 3.1.3 F3 Device caches + frame-head snapshot
 
 - **Behaviour**: `ContentCaches` (the device) owns the lock and the three units (`ContentPrograms` programs / pipelines / layouts, `ContentGeometry` geometries / streams /
-  residence, `ContentImages` images / samplers); `ContentPlanner` resolves the head over them; `FrameScratch` (the session) holds the ring, descriptor pools, set tables
+  residency, `ContentImages` images / samplers); `ContentPlanner` resolves the head over them; `FrameScratch` (the session) holds the ring, descriptor pools, set tables
   and per-frame counters, and the driver's `FrameHead` holds what the head resolved.
 - **Constraints** (C3): the recording path **must not** take the device caches' lock; every device-cache read happens at the frame-head snapshot.
 - **Requirements** (R3): a steady-state frame's device-cache lock acquisition count is **0** (observable: one counter + one case).
@@ -261,8 +261,8 @@ move-only `Claim`) / `Copy(owner)`; `Claim::publish()` is the owner's declaratio
 destroyed (rule 3 is enforced by the type, not by call sites remembering it); tokens increase monotonically and are never reused, so an old claim cannot resurrect an entry
 after `forget` (`releaseContent`).
 **The wiring lands the three rules on the cache**: `ContentGeometry::ensureGeometry` asks the table before uploading — `Use` takes the cached entry (filling the hole
-`releaseStreams` punched), `Build` fills the cached entry and hands the `Claim` to this frame's `FrameBuilds`, and `Copy` builds a **detached** geometry outside
-the table that serves this frame only. `FrameBuilds` is a frame-scoped value: `publishAll()` publishes the fills that worked **after the frame fence was waited on** (a failed
+`releaseStreams` punched), `Build` fills the cached entry and hands the `Claim` to this frame's `FrameAdmissions`, and `Copy` builds a **detached** geometry outside
+the table that serves this frame only. `FrameAdmissions` is a frame-scoped value: `publishAll()` publishes the fills that worked **after the frame fence was waited on** (a failed
 fill **never registers a claim**: the failure site lets the guard return it to `Absent`, so `Resident` can never be reached by a failed fill), and the destructor withdraws
 unpublished claims and destroys the temporary copies **immediately** (a copy never enters the table, only this frame could name it, and this frame is over; its upload counts in
 `stream_builds`, and destroying it is not a release, so it does not count in `stream_releases`). Preparation's publication point is the return of its transfer-only submission;
@@ -395,11 +395,11 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 | `DeviceWindows` | the window half: the `WindowSystem`, the Probe own window, the window targets, the presentation state (the one source of `capabilities().presentation`) and the window reports | `DeviceWindows.cpp` |
 | `FrameDriver` | frame machinery + frame scratch + frame gate + frame books + the claim set; the frame body as named phases (`executeFrame`: `Run` → `claimPasses` → `recordFrame` → `submitFrame` → `presentFrame`; `prepareFrame`: `submitWarmupBatch`) | state private; the device reads witness getters (`uploadBatch`, `frameHeadStorageGrows`, `recordingNumbers`, `scratchNumbers`); its identity is a `graphics::FrameDriverId` (issued by `DeviceClock`) |
 | `ContentCaches` | the device coordinator: one exclusive `ContentLock` + `ContentPrograms` / `ContentGeometry` / `ContentImages` + device settings | split out of `ContentDraw` |
-| `ContentPrograms` / `ContentGeometry` / `ContentImages` | compiled programs/pipelines/layouts; geometries/streams/residence; textures/samplers/stand-ins; `ContentImages` mints the upload batch ids (`openBatch()` / `closeBatch()`) | one owner per concept (`G1`) |
+| `ContentPrograms` / `ContentGeometry` / `ContentImages` | compiled programs/pipelines/layouts; geometries/streams/residency; textures/samplers/stand-ins; `ContentImages` mints the upload batch ids (`openBatch()` / `closeBatch()`) | one owner per concept (`G1`) |
 | `ContentPlanner` | frame-head resolver over the three units (writes `FrameHead::DrawPlan` values) | borrowed by the driver beside `ContentDraw` |
 | `FrameScratch` | ring / descriptor pools / set tables | split out of `ContentDraw` |
 | `ResidencyClaims` | the three states + publish / withdraw / retire | reuses `RetirementQueue`'s epoch semantics |
-| `FrameBuilds` | one frame's admissions: the `Use` hits, the `Build` claims, the `Copy` temporaries | a frame-scoped value reused by its driver; `publishAll` is called once the frame completes and `clear` collects the rest |
+| `FrameAdmissions` | one frame's admissions: the `Use` hits, the `Build` claims, the `Copy` temporaries | a frame-scoped value reused by its driver; `publishAll` is called once the frame completes and `clear` collects the rest |
 | `TargetTable` | target → session; try-claim / release | a conflict reports once, deduplicated by (target, episode) |
 
 ## 5. Constraints, Requirements and Invariants

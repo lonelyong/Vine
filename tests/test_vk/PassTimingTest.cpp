@@ -23,6 +23,7 @@
 #include <vine/graphics/RenderTarget.hpp>
 
 #include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/FrameDriver.hpp>
 
 #include "PlanTestSupport.hpp"
 
@@ -182,4 +183,20 @@ TEST(VkPassTimingTest, AHeavyPassReportsMoreTimeThanACheapOne)
         << " us) - a boundary that does not wait measures arrival, not work";
 
     backend->shutdown();
+}
+
+/**
+ * @brief A boundary's STAGE is the meaning: every pass boundary waits, the frame's start does not.
+ *
+ * A timestamp answers "when did everything before it finish", so a pass' boundary must wait for every command the
+ * pass recorded; `TOP_OF_PIPE` records the ARRIVAL instead, which is queue latency rather than the pass. A software
+ * rasteriser executes commands in order and makes either value look plausible, so the stage itself is pinned here
+ * rather than observed from a timing.
+ */
+TEST(VkPassTimingTest, APassClockBoundaryWaitsForEveryCommand)
+{
+    // THE STAGE IS THE MEANING (see kPassClockBoundaryStage).
+    EXPECT_EQ(vn::backend_vk::kPassClockBoundaryStage, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+    // AND THE FRAME'S START IS THE ONE BOUNDARY THAT MUST NOT WAIT: nothing before it belongs to this frame.
+    EXPECT_EQ(vn::backend_vk::kFrameClockStartStage, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT);
 }

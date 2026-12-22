@@ -9,8 +9,9 @@
 #include <volk.h>
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
+#include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/ContentCaches.hpp>
-#include <vine/backend_vk/internal/FrameBuilds.hpp>
+#include <vine/backend_vk/internal/FrameAdmissions.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/PassSelection.hpp>
 #include <vine/graphics/Primitive.hpp>
@@ -69,25 +70,25 @@ constexpr SlotContract slotContractOf(const vn::graphics::TextureSlot slot) noex
  *   the binding's `view` and sets its presence bit, and the entry is borrowed for the frame's life so a release that
  *   lands while the frame records parks the image instead of destroying what the command buffer samples.
  *
- * @param images   The image cache that serves the view.
- * @param texture  The texture to upload or find resident.
- * @param commands The frame's command buffer.
- * @param batch    The driver recording the upload (see ContentImages::BatchId).
- * @param held     The content lock proof (the caller holds the caches' lock).
- * @param binding  Receives the view and presence bit on success (untouched on failure).
- * @param builds   This frame's book (the entry is borrowed for its life).
- * @param tally    Receives the barriers the upload recorded, or null.
- * @param why      Receives the reason when no view is served, or null to ignore.
+ * @param images     The image cache that serves the view.
+ * @param texture    The texture to upload or find resident.
+ * @param commands   The frame's command buffer.
+ * @param batch      The driver recording the upload (see ContentBatchId).
+ * @param held       The content lock proof (the caller holds the caches' lock).
+ * @param binding    Receives the view and presence bit on success (untouched on failure).
+ * @param admissions This frame's book (the entry is borrowed for its life).
+ * @param tally      Receives the barriers the upload recorded, or null.
+ * @param why        Receives the reason when no view is served, or null to ignore.
  * @return true when the view was assigned.
  */
 [[nodiscard]] bool bindUploadedTexture(ContentImages&                               images,
                                        const vn::sptr<const vn::graphics::Texture>& texture,
                                        const VkCommandBuffer                        commands,
-                                       const ContentImages::BatchId                 batch,
+                                       const ContentBatchId                         batch,
                                        const ContentLock::Lock&                     held,
                                        FrameHead::SlotBinding&                      binding,
-                                       FrameBuilds&                                 builds,
-                                       RecordingTally*                              tally,
+                                       FrameAdmissions&                             admissions,
+                                       BarrierTally*                              tally,
                                        vn::String*                                  why)
 {
     const ContentImages::TextureView image = images.viewFor(texture, commands, batch, held, why, tally);
@@ -96,7 +97,7 @@ constexpr SlotContract slotContractOf(const vn::graphics::TextureSlot slot) noex
     }
     binding.view    = image.view;
     binding.present = true;
-    builds.borrow(image.owner);
+    admissions.borrow(image.owner);
     return true;
 }
 
@@ -144,10 +145,10 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
                                  FrameHead::DrawPlan&                                          plan,
                                  ContentRefusal&                                               refusal,
                                  const ContentLock::Lock&                                      held,
-                                 FrameBuilds&                                                  builds,
+                                 FrameAdmissions&                                              admissions,
                                  const VkCommandBuffer                                         commands,
-                                 const ContentImages::BatchId                                  batch,
-                                 RecordingTally* const                                         tally)
+                                 const ContentBatchId                                          batch,
+                                 BarrierTally* const                                         tally)
 {
     // A FAILURE LEAVES AN EMPTY PLAN (`pipeline == VK_NULL_HANDLE` is what the recorder skips) - via `clear()`, NOT
     // a fresh DrawPlan: the plan's stream vector lives in the frame head's reused storage, and assigning over it
@@ -205,7 +206,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
                        build_why.empty() ? vn::String(u8"vk: the content program could not be compiled") : std::move(build_why));
         return false;
     }
-    ContentGeometry::GeometryEntry* const streams = geometry_.ensureGeometry(geometry, builds, commands, batch, build_why, held, tally);
+    ContentGeometry::GeometryEntry* const streams = geometry_.ensureGeometry(geometry, admissions, commands, batch, build_why, held, tally);
     if (streams == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                        contentRefusalCode(ContentRefusalCause::GeometryRefused),
@@ -257,9 +258,9 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     plan.pipeline = pipeline_handle->pipeline;
     // THE HANDLES ABOVE ARE COPIES, SO THE FRAME MUST KEEP WHAT THEY NAME (see `borrow`): a host release or a
     // revision replacement that lands while this frame records destroys nothing this plan already holds.
-    builds.borrow(pipeline_handle);
+    admissions.borrow(pipeline_handle);
     if (instances != nullptr) {
-        builds.borrow(instances);
+        admissions.borrow(instances);
     }
     plan.material     = std::move(material);
     plan.variant      = variant;
@@ -291,7 +292,7 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
                                     FrameHead::DrawPlan&                         plan,
                                     ContentRefusal&                              refusal,
                                     const ContentLock::Lock&                     held,
-                                    FrameBuilds&                                 builds)
+                                    FrameAdmissions&                             admissions)
 {
     // AN EMPTY PLAN IS "THIS DRAW RECORDS NOTHING" - via clear(), not a fresh DrawPlan (see planCommand).
     plan.clear();
@@ -323,9 +324,9 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
     // THE STATE, resolved from the pass (a full-screen packet has no per-command state of its own) - WITH THE DEPTH
     // POLICY FORCED OFF. A full-screen packet is the canonical triangle at z = 0.0, which under this engine's
     // reverse-Z convention is the FAR plane: any depth test against what the destination carries discards every
-    // fragment. The destinations that expose this are exactly the ones the reference backend's M4b rule names: a
-    // window pass' depth attachment clears D24 to 0 (far), and the deferred chain's composite BORROWS the G-buffer's
-    // depth. The pass' depth policy is about the CONTENT it draws into that target, not about this call.
+    // fragment. A window pass' depth attachment clears D24 to 0 (far), and the deferred chain's composite BORROWS the
+    // G-buffer's depth - the destinations that expose this rule. The pass' depth policy is about the CONTENT it draws
+    // into that target, not about this call.
     vn::graphics::PassRenderState fullscreen_state = pass.state;
     fullscreen_state.depth                         = vn::graphics::DepthPolicy::Disabled;
     plan.resolved          = vn::graphics::resolveRenderState(vn::graphics::RenderState{}, fullscreen_state, vn::graphics::Topology::Triangles);
@@ -342,7 +343,7 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
         return false;
     }
     plan.pipeline = pipeline_handle->pipeline;
-    builds.borrow(pipeline_handle); // see planCommand: the handle is a copy of what the frame must keep alive
+    admissions.borrow(pipeline_handle); // see planCommand: the handle is a copy of what the frame must keep alive
     return true;
 }
 
@@ -352,9 +353,9 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
                                      FrameHead::DrawPlan&                                     plan,
                                      ContentRefusal&                                          refusal,
                                      const ContentLock::Lock&                                 held,
-                                     const ContentImages::BatchId                             batch,
-                                     FrameBuilds&                                             builds,
-                                     RecordingTally*                                          tally)
+                                     const ContentBatchId                                     batch,
+                                     FrameAdmissions&                                         admissions,
+                                     BarrierTally*                                          tally)
 {
     plan.slots = {};
     // THE STAND-IN FIRST: it is what an absent slot binds, and its own copy has to be recorded before any rendering
@@ -366,8 +367,8 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
         // THE STAND-INS ARE SHARED CONSTANTS, BUT THE FRAME THAT CAN BIND THEM STILL KEEPS EACH ONE: a batch that
         // failed on another driver drops and rebuilds one (see batchAbandoned), and this frame's plan names either the
         // 2D or the cube view (`plan.variant.cube_texcoord` selects the latter).
-        builds.borrow(fallbacks.two_d.owner);
-        builds.borrow(fallbacks.cube.owner);
+        admissions.borrow(fallbacks.two_d.owner);
+        admissions.borrow(fallbacks.cube.owner);
     }
     head.fallback_view              = images_.fallbackView(held);
     head.fallback_cube_view         = images_.fallbackCubeView(held);
@@ -421,7 +422,7 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
             continue; // absent until its faces are filled
         }
         vn::String upload_why;
-        if (!bindUploadedTexture(images_, named.texture, commands, batch, held, binding, builds, tally, &upload_why)) {
+        if (!bindUploadedTexture(images_, named.texture, commands, batch, held, binding, admissions, tally, &upload_why)) {
             refuse_slot(upload_why.empty() ? vn::String(u8"vk: a material texture could not be uploaded") : std::move(upload_why));
             continue;
         }
@@ -435,9 +436,9 @@ void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSou
                                     FrameHead::DrawPlan&                             plan,
                                     ContentRefusal&                                  refusal,
                                     const ContentLock::Lock&                         held,
-                                    const ContentImages::BatchId                     batch,
-                                    FrameBuilds&                                     builds,
-                                    RecordingTally*                                  tally)
+                                    const ContentBatchId                             batch,
+                                    FrameAdmissions&                                 admissions,
+                                    BarrierTally*                                  tally)
 {
     plan.import_count = 0;
     for (const vn::graphics::ImageSource& input : inputs) {
@@ -461,7 +462,7 @@ void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSou
         // texture with no pixels has nothing to upload.
         if (input.texture->isComplete() && commands != VK_NULL_HANDLE) {
             vn::String upload_why;
-            if (bindUploadedTexture(images_, input.texture, commands, batch, held, binding, builds, tally, &upload_why)) {
+            if (bindUploadedTexture(images_, input.texture, commands, batch, held, binding, admissions, tally, &upload_why)) {
                 if (input.sampler.has_value()) {
                     applySlotSampler(images_, *input.sampler, held, binding, refusal);
                 }

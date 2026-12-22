@@ -327,7 +327,7 @@ keeps the old argument.
   one owner (the device's residency) and are lent to a frame for its life; they are destroyed only when no submitted
   work names them (the park's timeline) and no value the device lent still names them (`use_count` probe, re-asked at a
   later frame end), and neither window makes a release wait (`R6`). `RetirementQueue::ReleaseFn` receives the timeline
-  so a release act may ask for another window; the pass handle, `FrameRecording::read_records` and `FrameBuilds::borrow`
+  so a release act may ask for another window; the pass handle, `FrameRecording::read_records` and `FrameAdmissions::borrow`
   are the values that keep a record or a content entry alive until the frame ends (both originally named follow-ups are
   closed - see its appended correction).
 
@@ -943,6 +943,28 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   witness covered only the ask-after-bring-up order (added `AHandleDeviceAskedBeforeBringUpWarnsOnce`); F6 the
   dynamic-state list parity lost its vsg test at T60, restored as `scripts/check_vk_dynamic_states.py` (ctest
   `vk_dynamic_states`). No public API or ABI change; `test_vk` 316 cases.
+- `graphics-2026-12-22-review-49-structure-concepts-and-boundaries.md` — the forty-ninth pass, a structure / concept
+  pass over the same backend at `dba46baa`: what holds (the review-46 ownership axis, the three independent content
+  units, one lock proof, the acyclic include graph), then seven findings — `TargetTable::ensure`'s ten repeated
+  episode-report blocks (F1, now one `refuseTarget` template with a lazy sentence; 347 → 303 lines), the two readback
+  verbs' duplicated wait ritual (F2, now one `readImage<T>` with per-verb policy callables), three report values
+  defined twice with hand copies (F3, now `DeviceReports.hpp` + aliases), `ContentGeometry` spelling
+  `ContentImages::BatchId` as bare `uint64_t` after T67 (F4, now shared `ContentBatch.hpp` / `ContentBatchId`),
+  unused includes and quoted include drift (F5), twelve copies of the host-verb gate + re-entry pair (F6, now
+  `DeviceCore::enterHostVerb`), and the module's M1–M13 / "reference backend" narrative plus one diagnostic sentence
+  naming M2 (F7). All fixed; no public API or ABI change; `test_vk` 318 cases, 18 gates green.
+- `graphics-2026-12-22-review-50-naming-semantics-structure-performance-conventions.md` — the fiftieth pass, a
+  naming / semantics / structure / performance / conventions pass over the same backend: F1 `FrameHead`'s packet and
+  plan storage was destroyed by `clear()` every frame (measured 2 heap allocations per steady frame while
+  `storageGrows()` stayed flat; now retained storage + live counts + span accessors, 0 allocations, plus the new
+  `VkFrameHeadTest.AFrameHeadKeepsItsPacketAndPlanStorageAcrossFrames`); F2 `ContentDraw::record` folded the camera
+  projection per command and resolved the dynamic state twice per command (now once per packet and once per command);
+  F3 `FrameGate::Shared` / `Exclusive` are one `Lease<shared_side>` template behind the two public aliases (374 → 339
+  lines); F4 `residence()` / "the residence table" renamed to the SDK's `residency()` / "residency table" across the
+  module, tests and two living pages; F5 six private fields gained their trailing `_` and four `[[nodiscard]]` markers
+  on pure queries / one sibling release verb were removed; F6 the dead `recordFrame` / `presentFrame` parameters, the
+  `FrameScratch::uniformSize()` doc (1232 bytes vs a 1280-byte slice), a malformed `Device.hpp` brief line and "three
+  numbers" (five) were corrected. No public API or ABI change; `test_vk` 319 cases, 18 gates green.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

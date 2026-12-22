@@ -2,9 +2,6 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-using vn::graphics::LoadOp;
-using vn::graphics::StoreOp;
-
 ImageState stateOf(const ImageLayout usage) noexcept
 {
     // THE TABLE, one row per usage. Every row states all three spellings together, because they are one fact: a layout
@@ -46,7 +43,7 @@ ImageState stateOf(const ImageLayout usage) noexcept
     return ImageState{};
 }
 
-bool requiresTransition(const ImageLayout from, const ImageLayout to) noexcept
+bool transitionsLayout(const ImageLayout from, const ImageLayout to) noexcept
 {
     return from != to;
 }
@@ -97,10 +94,10 @@ VkImageMemoryBarrier2 barrierBetween(const VkImage               image,
     return barrier;
 }
 
-VkImageMemoryBarrier2 barrierFor(const VkImage              image,
-                                 const ImageLayout          from,
-                                 const ImageLayout          to,
-                                 const VkImageAspectFlags   aspect) noexcept
+VkImageMemoryBarrier2 barrierBetween(const VkImage            image,
+                                     const ImageLayout         from,
+                                     const ImageLayout         to,
+                                     const VkImageAspectFlags  aspect) noexcept
 {
     return barrierBetween(image, stateOf(from), stateOf(to), aspect);
 }
@@ -108,7 +105,7 @@ VkImageMemoryBarrier2 barrierFor(const VkImage              image,
 void recordBarriers(const VolkDeviceTable&                 table,
                     const VkCommandBuffer                  commands,
                     const std::span<const VkImageMemoryBarrier2> barriers,
-                    RecordingTally* const                  tally) noexcept
+                    BarrierTally* const                    tally) noexcept
 {
     // ONE DEPENDENCY, N BARRIERS (see the header). An empty batch owes the queue nothing: a pass with no image to move
     // records no command at all rather than an empty one.
@@ -129,7 +126,7 @@ void recordBarriers(const VolkDeviceTable&                 table,
 void recordBarrier(const VolkDeviceTable&       table,
                    const VkCommandBuffer        commands,
                    const VkImageMemoryBarrier2& barrier,
-                   RecordingTally* const        tally) noexcept
+                   BarrierTally* const          tally) noexcept
 {
     recordBarriers(table, commands, std::span<const VkImageMemoryBarrier2>(&barrier, 1U), tally);
 }
@@ -171,7 +168,7 @@ VkBufferMemoryBarrier2 bufferBarrierBetween(const VkBuffer     buffer,
 void recordBufferBarrier(const VolkDeviceTable&       table,
                          const VkCommandBuffer        commands,
                          const VkBufferMemoryBarrier2& barrier,
-                         RecordingTally* const        tally) noexcept
+                         BarrierTally* const          tally) noexcept
 {
     // ONE DEPENDENCY, ONE BARRIER - the buffer twin of recordBarriers (see there), through the same 1.3 command.
     VkDependencyInfo dependency{};
@@ -188,7 +185,7 @@ void recordBufferBarrier(const VolkDeviceTable&       table,
 BarrierBatch::BarrierBatch(const VolkDeviceTable&              table,
                            const VkCommandBuffer               commands,
                            const std::span<VkImageMemoryBarrier2> storage,
-                           RecordingTally* const               tally) noexcept
+                           BarrierTally* const                 tally) noexcept
   : table_(&table)
   , commands_(commands)
   , storage_(storage)
@@ -240,7 +237,7 @@ bool transitionImage(const VolkDeviceTable& table,
                      ImageLayout&           record,
                      const ImageLayout      to,
                      const VkImageAspectFlags aspect,
-                     RecordingTally* const  tally) noexcept
+                     BarrierTally* const    tally) noexcept
 {
     // ONE CALL FOR THE PAIR (see the header): a mover that recorded a barrier without writing the record - or wrote a
     // record the barrier did not state - is the defect this signature removes. Nothing to do when the image is already
@@ -251,25 +248,6 @@ bool transitionImage(const VolkDeviceTable& table,
     recordBarrier(table, commands, barrierBetween(image, stateOf(record), stateOf(to), aspect), tally);
     record = to;
     return true;
-}
-
-VkAttachmentLoadOp loadOpOf(const LoadOp op) noexcept
-{
-    switch (op) {
-    case LoadOp::Load: return VK_ATTACHMENT_LOAD_OP_LOAD;
-    case LoadOp::Clear: return VK_ATTACHMENT_LOAD_OP_CLEAR;
-    case LoadOp::DontCare: return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-    }
-    return VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-}
-
-VkAttachmentStoreOp storeOpOf(const StoreOp op) noexcept
-{
-    switch (op) {
-    case StoreOp::Store: return VK_ATTACHMENT_STORE_OP_STORE;
-    case StoreOp::DontCare: return VK_ATTACHMENT_STORE_OP_DONT_CARE;
-    }
-    return VK_ATTACHMENT_STORE_OP_DONT_CARE;
 }
 
 VN_BACKEND_VK_NS_END

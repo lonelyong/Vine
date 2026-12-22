@@ -254,10 +254,10 @@ struct Session {
         return true;
     }
 
-    vn::backend_vk::Device::PipelineCacheReport report() const
+    vn::backend_vk::PipelineCacheReport report() const
     {
         const auto* device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
-        return device != nullptr ? device->pipelineCacheReport() : vn::backend_vk::Device::PipelineCacheReport{};
+        return device != nullptr ? device->pipelineCacheReport() : vn::backend_vk::PipelineCacheReport{};
     }
 };
 

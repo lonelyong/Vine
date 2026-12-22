@@ -31,7 +31,7 @@ target_link_libraries(${VK_BACKEND_TARGET} PRIVATE
     # commands), and volk's own target carries the Vulkan headers (`Vulkan::Headers`) so the plugin does not link
     # VulkanSceneGraph just to get them.
     tp::volk
-    # GLSL -> SPIR-V at run time, through glslang's own front end (M2). Provisioned ONCE for every shader-compiling
+    # GLSL -> SPIR-V at run time, through glslang's own front end. Provisioned ONCE for every shader-compiling
     # backend by cmake/VineGlslang.cmake, so this plugin does not own the compiler.
     glslang::glslang
     glslang::SPIRV

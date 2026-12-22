@@ -494,7 +494,7 @@ TEST(VkResidencyTest, AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCo
     const sptr<RenderTarget>   target   = makeTarget();
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
 
-    const vn::backend_vk::Device::RetirementNumbers before = device->retirementNumbers();
+    const vn::backend_vk::RetirementNumbers before = device->retirementNumbers();
     ASSERT_EQ(before.pending, 0U) << "nothing was released yet, so nothing is parked";
 
     ASSERT_TRUE(backend->releaseContent(content.geometry.get()));
@@ -505,7 +505,7 @@ TEST(VkResidencyTest, AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCo
     const std::optional<ResidencyRow> after = rowOf(backend->frameReport(), ResidencyKind::Geometry);
     ASSERT_TRUE(after.has_value());
     EXPECT_EQ(after->live, 0U) << "a released geometry holds no streams";
-    const vn::backend_vk::Device::RetirementNumbers parked = device->retirementNumbers();
+    const vn::backend_vk::RetirementNumbers parked = device->retirementNumbers();
     EXPECT_EQ(parked.pending, before.pending + 2U) << "the release was destroyed instead of handed to the queue";
     EXPECT_EQ(parked.released, before.released) << "it was released before its frame was proven complete";
     EXPECT_EQ(parked.device_waits, 0U) << "parking a release must not idle the device";
@@ -514,7 +514,7 @@ TEST(VkResidencyTest, AReleaseIsHandedOverParkedAndDestroyedAfterTheFramesThatCo
     // lets go - and it does so on the frame's own last step, not on a device idle.
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
     ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), sceneDraw(content, material))), PresentOutcome::Skipped);
-    const vn::backend_vk::Device::RetirementNumbers drained = device->retirementNumbers();
+    const vn::backend_vk::RetirementNumbers drained = device->retirementNumbers();
     EXPECT_EQ(drained.pending, 0U) << "the parked release never became due";
     EXPECT_EQ(drained.released, before.released + 2U) << "the parked release never ran";
     EXPECT_EQ(drained.device_waits, 0U) << "the drain idled the device";
@@ -853,9 +853,9 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
 
     const sptr<RenderTarget> target = makeTarget();
 
-    // THE TWO NUMBERS THIS CASE READS, as the frame path has spent them so far (see `Device::RecordingNumbers`).
+    // THE TWO NUMBERS THIS CASE READS, as the frame path has spent them so far (see `RecordingNumbers`).
     const auto recorded = [device]() {
-        const vn::backend_vk::Device::RecordingNumbers numbers = device->recordingNumbers();
+        const vn::backend_vk::RecordingNumbers numbers = device->recordingNumbers();
         return std::pair<std::uint64_t, std::uint64_t>{ numbers.barrier_dependencies, numbers.barriers };
     };
 

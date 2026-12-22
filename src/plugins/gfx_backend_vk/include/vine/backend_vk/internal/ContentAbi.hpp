@@ -110,9 +110,8 @@ static_assert(kTextureSlots + 1U <= 16U,
  *
  * @details
  * - THE ENGINE'S TERM COMPARES ONE TEXEL (see BuiltinShaders' shadow term): filtering would average a caster's depth
- *   with the surface behind it and move every silhouette, so the map is read exactly. The reference backend states the
- *   same three fields for the same reason (`ContentPipeline::depthSampler`), which is what makes the two backends
- *   sample the same value.
+ *   with the surface behind it and move every silhouette, so the map is read exactly. The three fields below are that
+ *   term's whole sampler contract.
  * - Clamp rather than repeat is the other half: map coordinates are clamped into the rectangle by the shader's own
  *   range test, and a wrapped read would sample the opposite edge if that test ever disagreed with the sampler.
  */

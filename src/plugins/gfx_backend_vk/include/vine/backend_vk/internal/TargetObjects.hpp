@@ -378,10 +378,10 @@ struct TargetObjects {
      * @param table    The device's entry points (volk table).
      * @param commands The command buffer being recorded.
      * @param to       The usage the picture is about to be in.
-     * @param tally    Receives the barrier this move recorded (see `RecordingTally`), or null.
+     * @param tally    Receives the barrier this move recorded (see `BarrierTally`), or null.
      * @return true when a barrier was recorded.
      */
-    bool transitionDepthPicture(const VolkDeviceTable& table, VkCommandBuffer commands, ImageLayout to, RecordingTally* tally = nullptr) noexcept;
+    bool transitionDepthPicture(const VolkDeviceTable& table, VkCommandBuffer commands, ImageLayout to, BarrierTally* tally = nullptr) noexcept;
 
     /**
      * @brief Puts this set's own layout records back to `Undefined` because the commands that would have moved them
@@ -438,9 +438,9 @@ struct TargetObjects {
      * @param commands    The command buffer being recorded (outside any rendering instance).
      * @param load        The pass' load policy - one answer per attachment (see AttachmentPolicy).
      * @param last_writer Whether no later pass of this frame writes this target (see `resolvesSampleBuffers`).
-     * @param tally       Receives what the pass' entry dependency cost (see `RecordingTally`), or null.
+     * @param tally       Receives what the pass' entry dependency cost (see `BarrierTally`), or null.
      */
-    void beginPass(const VolkDeviceTable& table, VkCommandBuffer commands, const PassAttachmentOps& load, bool last_writer, RecordingTally* tally = nullptr);
+    void beginPass(const VolkDeviceTable& table, VkCommandBuffer commands, const PassAttachmentOps& load, bool last_writer, BarrierTally* tally = nullptr);
 
     /**
      * @brief Closes the rendering instance @ref beginPass opened (see `DynamicRendering::endRendering`).

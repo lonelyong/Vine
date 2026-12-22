@@ -8,13 +8,13 @@
 #include <optional>
 #include <span>
 
+#include <vine/backend_vk/internal/DeviceReports.hpp>
 #include <vine/backend_vk/internal/Handles.hpp>
 #include <vine/backend_vk/internal/ImageLayout.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
-#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/RenderBackend.hpp>
 #include <vine/windowing/NativeWindowHandle.hpp>
 
@@ -27,29 +27,26 @@ class DeviceCore;
  *
  * @details
  * - WHAT IT IS. A `RenderBackend` implemented directly on Vulkan through volk: it owns one `VkInstance`, one
- *   `VkPhysicalDevice`, one `VkDevice` and one graphics queue, off-screen targets with their attachment sets, and (M2)
- *   one content draw per `DrawItem` - a GLSL program compiled through glslang into a pipeline, the geometry's
- *   channels uploaded as vertex/index streams, the SDK's 128-byte `VinePushRange` (projection + model-view) and the
- *   `VineDrawBlock` uniform block a content stage reads, and
- *   `vkCmdDrawIndexed`.
- * - WHAT IT DOES, MILESTONE BY MILESTONE. M4 landed the engine's content ABI (material, texture slots, lights, the
- *   draw block and the 128-byte camera push) and the full-screen draw path; M5 serves a HOST window
- *   (`DevicePresentation::Handle`) through a per-window swapchain, and asks `windowing::createWindow()` for the window
- *   a `Probe` device owns (the backend creates none of its own, `windowing-design.md` 2.6);
- *   M6 makes residency an answered question - `releaseContent` lets go of what a host names, `prepareFrame` builds a
- *   frame's content without running it, and `frameReport` says what the last frame did and what is resident; M8
- *   compiles the engine's own programs under the variant names their drawables ask for; M9 records a DEPTH-ONLY pass
- *   (a target with a depth attachment and no colour attachment is the engine's shadow map) and binds that map plus the
- *   `VineShadowBlock` a pass' declared inputs resolve to; M10 runs the engine's DEFERRED chain - the four-attachment
- *   RGBA16F G-buffer, then a full-screen lighting pass that samples it through the pass' declared inputs; M11 draws
- *   MULTI-SAMPLED targets - the colour is drawn into multisampled sample buffers and RESOLVED into the single-sample
- *   image a later pass samples and a readback answers, a sampleable depth is resolved the same way through the depth
- *   attachment's own `resolveMode` / `resolveImageView` (`sample0`), and a count the device cannot build is REFUSED once
- *   rather than lowered (ADR-2026-11-14-sample-count-refused-not-lowered); M12 opens the one escape door
- *   (`support/Handles.hpp`) and is kept honest by `scripts/check_vk_exposure.py`; M13 lets a warm-up submit ONE
- *   transfer-only batch, so `prepareFrame` can stage a texture without running a frame. It answers
- *   `capabilities()` from what it can really serve - `render_targets == true`, and `presentation == true` once a
- *   window target can present.
+ *   `VkPhysicalDevice`, one `VkDevice` and one graphics queue, off-screen targets with their attachment sets, and one
+ *   content draw per `DrawItem` - a GLSL program compiled through glslang into a pipeline, the geometry's channels
+ *   uploaded as vertex/index streams, the SDK's 128-byte `VinePushRange` (projection + model-view) and the
+ *   `VineDrawBlock` uniform block a content stage reads, and `vkCmdDrawIndexed`.
+ * - WHAT IT SERVES. The engine's content ABI (material, texture slots, lights, the draw block and the 128-byte camera
+ *   push) and the full-screen draw path; a HOST window (`DevicePresentation::Handle`) through a per-window swapchain,
+ *   and the window a `Probe` device owns through `windowing::createWindow()` (the backend creates none of its own,
+ *   `windowing-design.md` 2.6); residency as an answered question - `releaseContent` lets go of what a host names,
+ *   `prepareFrame` builds a frame's content without running it, and `frameReport` says what the last frame did and
+ *   what is resident; the engine's programs compiled under the variant names their drawables ask for; a DEPTH-ONLY
+ *   pass (a target with a depth attachment and no colour attachment is the engine's shadow map) and the map plus the
+ *   `VineShadowBlock` a pass' declared inputs resolve to; the engine's DEFERRED chain - the four-attachment RGBA16F
+ *   G-buffer, then a full-screen lighting pass that samples it through the pass' declared inputs; MULTI-SAMPLED
+ *   targets - the colour is drawn into multisampled sample buffers and RESOLVED into the single-sample image a later
+ *   pass samples and a readback answers, a sampleable depth is resolved the same way through the depth attachment's
+ *   own `resolveMode` / `resolveImageView` (`sample0`), and a count the device cannot build is REFUSED once rather
+ *   than lowered (ADR-2026-11-14-sample-count-refused-not-lowered); one escape door (`support/Handles.hpp`), kept
+ *   honest by `scripts/check_vk_exposure.py`; and a warm-up that may submit ONE transfer-only batch, so `prepareFrame`
+ *   can stage a texture without running a frame. It answers `capabilities()` from what it can really serve -
+ *   `render_targets == true`, and `presentation == true` once a window target can present.
  * - WHAT IT STILL DOES NOT DO. Point-light (cube) shadows: the engine's one map is 2D, so a cube needs a layered
  *   target and six matrices (backlog S6, not triggered). A depth resolve needs a mode the device supports
  *   (`supportedDepthResolveModes` including `sample0`); a device without it refuses a multisampled target that resolves
@@ -85,7 +82,7 @@ class DeviceCore;
  * @note A FRAME CONSULTS THE CACHES ONCE (S6c-1). The frame head resolves every program, stream, pipeline and texture
  *       upload under one cache hold and keeps the answers as values (`FrameHead`); the recording path
  *       then takes no cache lock and names no cache entry. Texture uploads and the images a revision replaced belong to
- *       the DRIVER's batch (`ContentImages::BatchId`), and a replaced image is parked against the watermark, so the
+ *   the DRIVER's batch (`ContentBatchId`), and a replaced image is parked against the watermark, so the
  *       frame that ends first cannot free an object the frame still recording names.
  */
 class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
@@ -163,7 +160,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @brief Selects the program content without one of its own is drawn with.
      *
      * @details
-     * - M2 does not compile the program by itself: the announcement takes the program's TEXT as a value (see
+     * - The device does not compile the program by itself: the announcement takes the program's TEXT as a value (see
      *   `ShaderProgram::description`), so a later edit of the object cannot change what a recorded frame draws.
      * - A program the content path cannot compile (no vertex or fragment stage, GLSL glslang refuses) is reported on
      *   this device's diagnostics channel and the content it would shade is skipped, not drawn with something else.
@@ -176,9 +173,9 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @brief Builds the target a host announced, before any frame names it.
      *
      * @details
-     * - The same ability the reference backend has (BC-09): the attachments come from `TargetTable::ensure` here,
-     *   so a frame that later names the target finds them built and builds nothing. A shape this device cannot build
-     *   is reported once, on the call, and the announcement is not taken.
+     * - THE ATTACHMENTS COME FROM `TargetTable::ensure`: a frame that later names the target finds them built and
+     *   builds nothing. A shape this device cannot build is reported once, on the call, and the announcement is not
+     *   taken.
      *
      * @param target Target the host will draw into, or null for the window's acquired image.
      */
@@ -303,8 +300,8 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *   READBACK'S OWN (`ReadbackStaging`'s command pool and fence), so a readback never borrows a frame driver's
      *   command buffer (C7 of `.ai/design/graphics-sessions.md`).
      * - IT WAITS FOR THE FRAMES IN FLIGHT, AND THE WAIT IS COUNTED: with several drivers "between frames" is a moment
-     *   the device names for the host, and every readback is one stop in `RetirementNumbers::device_waits` (the same
-     *   witness the reference backend raises with its readback idle). A refusal answered without waiting does not.
+     *   the device names for the host, and every readback is one stop in `RetirementNumbers::device_waits` (see
+     *   `RetirementQueue::noteDeviceWait`). A refusal answered without waiting does not.
      * - REFUSED FROM INSIDE A FRAME: a diagnostic sink or hook that calls this while this device drives a frame
      *   answers `Failed` instead of waiting for the frame it is itself inside; read from the host's own thread, after
      *   the frame.
@@ -354,9 +351,9 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @details
      * - WHICH PASSES RUN. One that names an off-screen target is recorded as ONE DYNAMIC-RENDERING INSTANCE (colour
      *   attachments CLEAR or LOAD, depth CLEAR or LOAD, as `AttachmentPolicy` says); one that names no target draws into the
-     *   acquired image of `present_to` when that is a window this device handed out, and the frame's tail presents it
-     *   (M5). A frame that names no presenter, or a pass that names a target this device cannot build, is reported once
-     *   and left out.
+     *   acquired image of `present_to` when that is a window this device handed out, and the frame's tail presents it.
+     *   A frame that names no presenter, or a pass that names a target this device cannot build, is reported once and
+     *   left out.
      * - WHAT A PASS SAMPLES. A pass that DECLARES an input which is a shadow map (a target stating whose shadow it is,
      *   with a published view-projection) gets that map bound and its `VineShadowBlock` packed per draw packet: a map
      *   whose light this call does not announce, or whose light stopped casting, leaves the switch off and shades
@@ -452,61 +449,18 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      */
     std::uint64_t contentPipelines() const noexcept;
 
-    /** @brief The recorder's cache witnesses (see `FrameDriver::ScratchNumbers` and `ContentCaches::Numbers`): what the cost model actually did. */
-    struct ContentCacheCounters {
-        std::uint64_t ring_builds{ 0 }; ///< Uniform rings created, cumulative (one in a steady session).
-        std::uint64_t set_builds{ 0 };  ///< Descriptor sets BUILT, cumulative - a cache miss, not a draw.
-        std::uint64_t sets_live{ 0 };   ///< Descriptor sets cached NOW.
-        /// CACHE LOCK ACQUISITIONS, cumulative (see ContentCaches::lockAcquisitions). THE WITNESS FOR "THE RECORDING
-        /// PATH TAKES NO CACHE LOCK": a frame resolves its content once at its head, so this number grows with FRAMES
-        /// and with host verbs, never with the draw packets inside a frame.
-        std::uint64_t cache_lock_acquisitions{ 0 };
-        /// How many of those had to WAIT for another holder (see ContentCaches::lockWaits): zero in a steady
-        /// single-engine loop, and the number a regression in the three-phase rule moves first.
-        std::uint64_t cache_lock_waits{ 0 };
-    };
-
-    /** @brief What the park queue holds: the releases waiting for the frame that could still name them. */
-    struct RetirementNumbers {
-        std::uint64_t pending{ 0 };      ///< Releases waiting for their frame to be proven complete.
-        std::uint64_t released{ 0 };     ///< Releases the queue has run, cumulative.
-        std::uint64_t device_waits{ 0 }; ///< Destructive idles taken because parking was unavailable.
-    };
-
     /**
      * @brief Gets the recorder's cache witnesses (see ContentCacheCounters).
      *
      * @details
      * - THE EVIDENCE FOR THE COST MODEL: a draw's constants go into one ring (bound through dynamic offsets) and a
      *   descriptor set is cached by the resources it binds, so a steady frame creates no ring and builds no set. A
-     *   test asks these three numbers instead of counting driver calls from outside - the same arrangement
+     *   test asks these numbers instead of counting driver calls from outside - the same arrangement
      *   `contentPipelines()` uses for "a resize must not recompile".
      *
      * @return The witnesses (zeros when no recorder is up).
      */
     ContentCacheCounters contentCacheCounters() const noexcept;
-
-    /**
-     * @brief WHAT THE RECORDING PATH SPENT: the dependencies it stated, the barriers inside them, the state commands it
-     *        issued and the regions it named.
-     *
-     * @details
-     * - THE WITNESSES FOR THREE PROPERTIES THAT WOULD OTHERWISE BE COMMENTS (`G11`, and §2.4's "an optimisation without a
-     *   witness has not landed"):
-     *   * `barrier_dependencies` / `barriers` - a pass' entry is ONE dependency carrying its attachments (see
-     *     `RecordingTally`), so a seven-attachment pass states one command with seven barriers in it; an implementation
-     *     that stops batching grows the first number and leaves the second alone.
-     *   * `state_commands` - a state change is one command and a repeated state is none (see `ContentDraw`'s shadow), so
-     *     this number grows with distinct state, not with the draws that share one.
-     *   * `debug_labels` - the frame names itself and every pass to a capture tool (see @ref debugMarkers).
-     * - CUMULATIVE, like `contentCacheCounters()`: a case takes the delta around a frame.
-     */
-    struct RecordingNumbers {
-        std::uint64_t barrier_dependencies{ 0 }; ///< `vkCmdPipelineBarrier2` calls the frame path recorded.
-        std::uint64_t barriers{ 0 };             ///< Image barriers those calls carried.
-        std::uint64_t state_commands{ 0 };       ///< `vkCmdSet*` calls the recorder issued.
-        std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
-    };
 
     /**
      * @brief Gets what the recording path spent (see RecordingNumbers).
@@ -528,10 +482,10 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     bool debugMarkers() const noexcept;
 
     /**
-     * @brief Gets how many times the frame head's reusable storage had to GROW (see FrameHead::storageGrows).     *
+     * @brief Gets how many times the frame head's reusable storage had to GROW (see FrameHead::storageGrows).
      * @details
-     * - THE WITNESS FOR "A STEADY FRAME DOES NOT REBUILD ITS STORAGE" (I-02): the head clears its pass/call slots and
-     *   keeps their capacity, so a steady frame leaves this number where it was. It is exposed for the same reason
+     * - THE WITNESS FOR "A STEADY FRAME DOES NOT REBUILD ITS STORAGE" (I-02): the head clears its pass, packet and
+     *   plan slots and keeps their capacity, so a steady frame leaves this number where it was. It is exposed for the same reason
      *   `contentCacheCounters()` is - the cost model needs an observable number, not a comment.
      * - NOT A `FrameReport` FIELD: that report describes a frame's cost to the HOST, while this number exists to keep
      *   a promise about the BACKEND, so it must not enter the public report.
@@ -558,15 +512,8 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      */
     MemoryStats memoryStats() const noexcept;
 
-    /** @brief What the park queue holds: the releases waiting for the frame that could still name them.
-     *
-     * @details
-     * - A RELEASE IS TWO FACTS, and residency answers only the first: the cache forgets an entry at once (so the
-     *   residency numbers drop and the next frame uploads it again), while the Vulkan objects behind it live until the
-     *   completion watermark has passed every frame that could still read them. Without this pair a test cannot tell
-     *   "destroyed" from "handed over to the queue".
-     * - `device_waits` must stay 0 on a session whose queue is armed: a non-zero number means a release could not be
-     *   parked and the device was idled instead (see RetirementQueue::parkingAvailable).
+    /**
+     * @brief Gets what the park queue holds (see RetirementNumbers): the releases waiting for a proven frame.
      *
      * @return The queue's numbers (zeros when no session is up).
      */
@@ -590,7 +537,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     const TargetTable& targetTable() const noexcept;
 
     /**
-     * @brief Gets the device's RESIDENCE TABLE: who may build a geometry and who has to copy it (see ResidencyClaims).
+     * @brief Gets the device's RESIDENCY TABLE: who may build a geometry and who has to copy it (see ResidencyClaims).
      *
      * @details
      * - EXPOSED FOR THE SAME REASON `targetTable()` IS: residency is a fact about the DEVICE, not about one frame,
@@ -600,30 +547,9 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *
      * @return The table (empty before `initialize()`, cleared by `shutdown()`).
      */
-    ResidencyClaims& residence() noexcept;
-    /** @brief Gets the residence table for a reader that only reports on it (see the mutable overload). */
-    const ResidencyClaims& residence() const noexcept;
-
-    /**
-     * @brief What the persisted pipeline cache did for this session (see PipelineCacheFile).
-     *
-     * @details
-     * - THE EVIDENCE FOR A WARM START: `loaded_bytes` is a cache this session REUSED, `saved_bytes` one it produced for
-     *   the next, and `discarded` says a file was there and refused - another device or driver, a corrupt file, an
-     *   empty one. Without these numbers "the cache is not helping" and "the cache is not wired" look the same.
-     * - IT SURVIVES `shutdown()`: the save happens while the session ends, so the numbers stay readable until the next
-     *   `initialize()` starts a fresh report (the same rule `FrameReport::timing` follows per frame).
-     */
-    struct PipelineCacheReport {
-        bool          persisted{ false };    ///< A cache directory was stated at creation (nothing is written without one).
-        bool          discarded{ false };    ///< A file was there and refused (see PipelineCacheRefusal).
-        std::uint64_t loaded_bytes{ 0 };     ///< Bytes accepted from the file and handed to `vkCreatePipelineCache`.
-        std::uint64_t saved_bytes{ 0 };      ///< Bytes written when the session ended (0 when there was nothing to save).
-        bool          hits_measured{ false }; ///< This device answers pipeline creation feedback, so `cache_hits` means something.
-        std::uint64_t cache_hits{ 0 };        ///< Pipelines the driver served FROM the cache (see hits_measured).
-        bool          preload_handed{ false };  ///< A previous session's blob was handed to `vkCreatePipelineCache`.
-        bool          preload_refused{ false }; ///< The driver refused it (a corrupt cache; drivers differ in checking).
-    };
+    ResidencyClaims& residency() noexcept;
+    /** @brief Gets the residency table for a reader that only reports on it (see the mutable overload). */
+    const ResidencyClaims& residency() const noexcept;
 
     /**
      * @brief Gets what the persisted pipeline cache did (see PipelineCacheReport).

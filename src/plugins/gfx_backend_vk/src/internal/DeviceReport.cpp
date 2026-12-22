@@ -29,11 +29,10 @@ Handles Device::handles() const noexcept
 
 std::uint64_t Device::contentPipelines() const noexcept
 {
-    // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers zero rather
-    // than waiting for itself: no pipeline count is a better answer than a hung sink (see reportHostReentry).
-    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb). Called from a frame body's thread it answers zero
+    // rather than waiting for itself: no pipeline count is a better answer than a hung sink.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"contentPipelines()");
     if (!device_lock) {
-        impl->reportHostReentry(u8"contentPipelines()");
         return 0U;
     }
     return impl->caches.pipelinesCreated();
@@ -44,18 +43,12 @@ std::uint64_t Device::frameHeadStorageGrows() const noexcept
     return impl->session != nullptr ? impl->session->frameHeadStorageGrows() : 0U;
 }
 
-Device::RecordingNumbers Device::recordingNumbers() const noexcept
+RecordingNumbers Device::recordingNumbers() const noexcept
 {
     if (impl->session == nullptr) {
         return RecordingNumbers{};
     }
-    const FrameDriver::RecordingNumbers numbers = impl->session->recordingNumbers();
-    RecordingNumbers out;
-    out.barrier_dependencies = numbers.barrier_dependencies;
-    out.barriers             = numbers.barriers;
-    out.state_commands       = numbers.state_commands;
-    out.debug_labels         = numbers.debug_labels;
-    return out;
+    return impl->session->recordingNumbers();
 }
 
 bool Device::debugMarkers() const noexcept
@@ -63,13 +56,12 @@ bool Device::debugMarkers() const noexcept
     return impl->debug_label_begin != nullptr;
 }
 
-Device::ContentCacheCounters Device::contentCacheCounters() const noexcept
+ContentCacheCounters Device::contentCacheCounters() const noexcept
 {
-    // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers an empty set
-    // of counters rather than waiting for itself (see reportHostReentry).
-    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb). Called from a frame body's thread it answers an empty
+    // set of counters rather than waiting for itself.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"contentCacheCounters()");
     if (!device_lock) {
-        impl->reportHostReentry(u8"contentCacheCounters()");
         return ContentCacheCounters{};
     }
     // TWO OWNERS, ONE ANSWER: the ring and the descriptor sets belong to the device's own driver (a second driver would
@@ -85,11 +77,10 @@ Device::ContentCacheCounters Device::contentCacheCounters() const noexcept
 
 MemoryStats Device::memoryStats() const noexcept
 {
-    // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers empty stats
-    // rather than waiting for itself (see reportHostReentry).
-    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb). Called from a frame body's thread it answers empty
+    // stats rather than waiting for itself.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"memoryStats()");
     if (!device_lock) {
-        impl->reportHostReentry(u8"memoryStats()");
         return MemoryStats{};
     }
     return impl->allocator.stats();
@@ -105,50 +96,38 @@ const TargetTable& Device::targetTable() const noexcept
     return impl->target_table;
 }
 
-ResidencyClaims& Device::residence() noexcept
+ResidencyClaims& Device::residency() noexcept
 {
-    return impl->caches.residence();
+    return impl->caches.residency();
 }
 
-const ResidencyClaims& Device::residence() const noexcept
+const ResidencyClaims& Device::residency() const noexcept
 {
-    return impl->caches.residence();
+    return impl->caches.residency();
 }
 
-Device::RetirementNumbers Device::retirementNumbers() const noexcept
+RetirementNumbers Device::retirementNumbers() const noexcept
 {
-    // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers zeros rather
-    // than waiting for itself (see reportHostReentry).
-    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb). Called from a frame body's thread it answers zeros
+    // rather than waiting for itself.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"retirementNumbers()");
     if (!device_lock) {
-        impl->reportHostReentry(u8"retirementNumbers()");
         return RetirementNumbers{};
     }
     // AND THE QUEUE'S OWN LOCK: a release no longer waits for the frames (R6), so a park may be appending while this
     // verb reads the numbers.
-    const DeviceCore::RetirementSnapshot numbers = impl->retirementNumbers();
-    return RetirementNumbers{ numbers.pending, numbers.released, numbers.device_waits };
+    return impl->retirementNumbers();
 }
 
-Device::PipelineCacheReport Device::pipelineCacheReport() const noexcept
+PipelineCacheReport Device::pipelineCacheReport() const noexcept
 {
-    // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate). Called from a frame body's thread it answers an empty
-    // report rather than waiting for itself (see reportHostReentry).
-    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb). Called from a frame body's thread it answers an empty
+    // report rather than waiting for itself.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"pipelineCacheReport()");
     if (!device_lock) {
-        impl->reportHostReentry(u8"pipelineCacheReport()");
         return PipelineCacheReport{};
     }
-    PipelineCacheReport report{
-        .persisted       = impl->cache_books.persisted,
-        .discarded       = impl->cache_books.discarded,
-        .loaded_bytes    = impl->cache_books.loaded_bytes,
-        .saved_bytes     = impl->cache_books.saved_bytes,
-        .hits_measured   = impl->cache_books.hits_measured,
-        .cache_hits      = impl->cache_books.cache_hits,
-        .preload_handed  = impl->cache_books.preload_handed,
-        .preload_refused = impl->cache_books.preload_refused,
-    };
+    PipelineCacheReport report = impl->cache_books;
     // A HIT MOVES WHILE THE SESSION RUNS, so it is read from the recorder while there is one (the rest of the report is
     // fixed when it happens and kept in the books, which is what makes it readable after shutdown).
     if (impl->device != VK_NULL_HANDLE) {

@@ -59,9 +59,9 @@ struct ShadowSource {
  *   produces it - the frame's HEAD, where every cache is asked exactly once - which is what makes the contract
  *   sentence true: "the head resolves, the recording reads". The representation behind that phrase is this
  *   backend's own: the SDK has no `DrawPlan` and must not grow one (`G7`).
- * - IT IS NOT SEAM VOCABULARY (`G2`). `FrameHead` lives in `backend_vk/internal/`; the ADR that coined the word did so
- *   while two backends shared the SPELLING (ADR-2026-11-16-redesign-seam-and-vocabulary), and the reference backend has
- *   since retired. A second backend would spell its own resolved-frame value, not include this declaration.
+ * - IT IS NOT SEAM VOCABULARY (`G2`). `FrameHead` lives in `backend_vk/internal/`; the word was coined while two
+ *   backends shared the SPELLING (ADR-2026-11-16-redesign-seam-and-vocabulary). A second backend would spell its own
+ *   resolved-frame value, not include this declaration.
  * - A HEAD IS A VALUE, AND IT OWNS WHAT IT NAMES (`G4` / `G10`). Everything here was true when the caches were asked
  *   (the buffers, the pipeline, the state, the slots); a release or a replacement that lands while the frame records
  *   cannot change what this frame already resolved, and the objects the values name are parked until the device's
@@ -69,8 +69,8 @@ struct ShadowSource {
  * - WHAT IS FRAME-LEVEL AND WHAT IS PER PACKET. The 1x1 white stand-ins (2D and cube) and the two samplers are the
  *   same for every packet of one frame, so they live HERE (resolved once at the head); the slots a packet binds are
  *   its own, so they live in its `DrawPlan`. Recording reads the head and the plan, and asks no cache (`C3`).
- * - THE CONTAINERS ARE REUSED ACROSS FRAMES. `beginFrame` / `beginPass` clear the slots and keep their capacity, so a
- *   steady frame resolves without growing the vectors.
+ * - THE CONTAINERS ARE REUSED ACROSS FRAMES. `beginFrame` / `beginPass` clear the slots - the pass, the packet and
+ *   the plan storage alike - and keep their capacity, so a steady frame resolves without growing the vectors.
  * - WHAT IT IS NOT. It is not a cache (see `ContentCaches`), and it is not the frame's scratch (see `FrameScratch`):
  *   a head lives for one frame, belongs to one frame driver, and is discarded with it.
  *
@@ -171,19 +171,53 @@ class FrameHead final {
      *   the frame's count of them is `draw_packets`.
      */
     struct Packet {
-        std::vector<DrawPlan> plans{};
         /// The head's first reason this packet could not be resolved (reported where the draw is recorded).
         ContentRefusal refusal{};
 
-        /** @brief Releases the plans and the refusal; the plans vector keeps its capacity. */
+        /** @brief Gets the packet's plans, one per command of the draw packet it describes. */
+        std::span<DrawPlan> plans() noexcept
+        {
+            return std::span<DrawPlan>(plan_slots_.data(), plan_count_);
+        }
+
+        /** @brief Gets the packet's plans for a const reader (see the mutable overload). */
+        std::span<const DrawPlan> plans() const noexcept
+        {
+            return std::span<const DrawPlan>(plan_slots_.data(), plan_count_);
+        }
+
+        /**
+         * @brief Opens @p count plan slots, clearing what an earlier frame left in them; the storage is kept.
+         *
+         * @param count Plans this packet states (one per command of its draw packet).
+         * @return true when the plan storage had to GROW (see FrameHead::storageGrows).
+         */
+        bool beginPlans(const std::size_t count)
+        {
+            const bool grew = count > plan_slots_.size();
+            if (grew) {
+                plan_slots_.resize(count);
+            }
+            for (std::size_t index = 0; index < count; ++index) {
+                plan_slots_[index].clear();
+            }
+            plan_count_ = count;
+            return grew;
+        }
+
+        /** @brief Releases what the live plans name and the refusal; the plan storage keeps its capacity. */
         void clear() noexcept
         {
-            for (DrawPlan& plan : plans) {
-                plan.clear();
+            for (std::size_t index = 0; index < plan_count_; ++index) {
+                plan_slots_[index].clear();
             }
-            plans.clear();
+            plan_count_ = 0;
             refusal.clear();
         }
+
+      private:
+        std::vector<DrawPlan> plan_slots_{}; ///< Reused plan storage (see beginPlans).
+        std::size_t           plan_count_{ 0 }; ///< Live entries of plan_slots_ (see plans).
     };
 
     /**
@@ -212,24 +246,57 @@ class FrameHead final {
         /// The shadow map this pass samples, as the claim resolved it - an empty one means "no map".
         ShadowSource shadow{};
 
-        /// The draw packets, in the order the pass states them: one plan per command inside each (see Packet).
-        /// Index-parallel to `draw->packets`, so slot `i` is the same packet described there and resolved here.
-        std::vector<Packet> packets{};
+        /** @brief Gets the draw packets, in the order the pass states them, one plan per command inside each. */
+        std::span<Packet> packets() noexcept
+        {
+            return std::span<Packet>(packet_slots_.data(), packet_count_);
+        }
 
-        /** @brief Releases every draw packet and the pass' facts; the vectors keep their capacity. */
+        /** @brief Gets the draw packets for a const reader (see the mutable overload). */
+        std::span<const Packet> packets() const noexcept
+        {
+            return std::span<const Packet>(packet_slots_.data(), packet_count_);
+        }
+
+        /**
+         * @brief Opens @p count draw-packet slots, clearing what an earlier frame left in them; the storage is kept.
+         *
+         * @param count Draw packets the pass states (index-parallel to `draw->packets`).
+         * @return true when the packet storage had to GROW (see FrameHead::storageGrows).
+         */
+        bool beginPackets(const std::size_t count)
+        {
+            const bool grew = count > packet_slots_.size();
+            if (grew) {
+                packet_slots_.resize(count);
+            }
+            for (std::size_t index = 0; index < count; ++index) {
+                packet_slots_[index].clear();
+            }
+            packet_count_ = count;
+            return grew;
+        }
+
+        /** @brief Releases every draw packet and the pass' facts; the storage keeps its capacity. */
         void clear() noexcept
         {
-            for (Packet& packet : packets) {
-                packet.clear();
+            for (std::size_t index = 0; index < packet_count_; ++index) {
+                packet_slots_[index].clear();
             }
-            packets.clear();
-            entry  = nullptr;
-            draw   = nullptr;
-            target = PassTarget{};
+            packet_count_ = 0;
+            entry         = nullptr;
+            draw          = nullptr;
+            target        = PassTarget{};
             sources.clear();
             shadow_map.reset();
             shadow = ShadowSource{};
         }
+
+      private:
+        /// Slots, reused across frames (see beginPackets): one plan per command inside each (see Packet).
+        /// Index-parallel to `draw->packets`, so slot `i` is the same packet described there and resolved here.
+        std::vector<Packet> packet_slots_{};
+        std::size_t         packet_count_{ 0 }; ///< Live entries of packet_slots_ (see packets).
     };
 
   public:
@@ -265,13 +332,9 @@ class FrameHead final {
             ++storage_grows_;
         }
         Pass& slot = passes_[used_];
-        for (Packet& packet : slot.packets) {
-            packet.clear();
-        }
-        if (packet_count > slot.packets.capacity()) {
+        if (slot.beginPackets(packet_count)) {
             ++storage_grows_;
         }
-        slot.packets.resize(packet_count);
         // ONE READ SLOT PER PACKET, all null until `resolveReadSet` fills the ones that sample a target: sized HERE so
         // the recording path indexes it without a check, and re-sized over reused storage like every other slot.
         slot.sources.clear();
@@ -281,15 +344,34 @@ class FrameHead final {
     }
 
     /**
+     * @brief Opens @p count plan slots on @p packet, clearing what an earlier frame left in them; the storage is kept.
+     *
+     * @details
+     * - THE PLAN SLOTS ARE THIS CLASS'S TOO: the packet and plan storage is cleared in place and only ever grows, so a
+     *   steady frame reuses every plan and the stream bindings inside it (see the file note).
+     *
+     * @param packet The pass slot's packet to resolve into (see FrameHead::Pass::packets).
+     * @param count  Plans to open, one per command of the packet's draw.
+     * @return The plans to fill; valid until the next beginFrame or beginPlans on this packet.
+     */
+    std::span<DrawPlan> beginPlans(Packet& packet, const std::size_t count) noexcept
+    {
+        if (packet.beginPlans(count)) {
+            ++storage_grows_;
+        }
+        return packet.plans();
+    }
+
+    /**
      * @brief Gets how many times the reusable storage had to GROW (a warm-up count, not a per-frame one).
      *
      * @details
      * - THE WITNESS FOR THE FILE NOTE'S REUSE PROMISE (`G11`): "a steady frame resolves without growing the
      *   vectors" is a claim about capacity, and this is the number that moves when a vector is rebuilt instead of
      *   cleared. A steady frame must leave it unchanged; the first frames may grow it freely.
-     * - WHAT IT DOES NOT COUNT: the plan storage's other growth (`DrawPlan::vertex_streams`, the pipeline key's
-     *   channel list) happens outside this class and is not counted here - the counter proves the PASS/CALL storage,
-     *   which is the part this class owns.
+     * - WHAT IT COUNTS: the pass slots, the packet slots and the plan slots - the storage this class owns. What it
+     *   does not count is `DrawPlan::vertex_streams`, which the planner reserves while it fills a plan, and the
+     *   pipeline key's channel list; both grow outside this class.
      *
      * @return The cumulative growth count (0 before the first frame).
      */

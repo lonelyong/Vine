@@ -17,9 +17,9 @@ VN_BACKEND_VK_NS_BEGIN
  * @brief One GLSL stage compiled to SPIR-V words, ready for `vkCreateShaderModule`.
  *
  * @details
- * - WHY A STRUCT AND NOT A `VkShaderModule`. The compilation half is what M2 learns and what a test can run without a
- *   device: glslang needs no Vulkan object, so "GLSL -> SPIR-V" is testable on its own (and the module, which does need
- *   a device, is created by the content path that owns the device).
+ * - WHY A STRUCT AND NOT A `VkShaderModule`. The compilation half is what a test can run without a device: glslang
+ *   needs no Vulkan object, so "GLSL -> SPIR-V" is testable on its own (and the module, which does need a device, is
+ *   created by the content path that owns the device).
  * - The words are the module's whole input: `vkCreateShaderModule` takes exactly this and nothing else.
  */
 struct SpirvModule {

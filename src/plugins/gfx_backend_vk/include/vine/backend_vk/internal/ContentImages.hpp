@@ -10,6 +10,7 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
+#include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPark.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
@@ -18,7 +19,7 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-struct RecordingTally;
+struct BarrierTally;
 
 /**
  * @brief The content path's sampled images: `Texture` objects uploaded once per revision, and the samplers that read
@@ -54,11 +55,11 @@ struct RecordingTally;
  *   a cube map's six faces, and a refusal that costs one object instead of "the faces built so far".
  * - AN IMAGE BECOMES RESIDENT WHEN ITS COPY IS PROVEN, NOT WHEN ITS COPY IS RECORDED (`G6` / `G10`). The two kinds of
  *   content this backend fills from GPU work follow ONE rule: a geometry publishes on the frame's fence
- *   (`FrameBuilds`), and a texture is PENDING in the batch that recorded it until that batch completes
+ *   (`FrameAdmissions`), and a texture is PENDING in the batch that recorded it until that batch completes
  *   (@ref batchCompleted). Recording is not evidence - a frame whose submit failed would otherwise leave a resident
  *   entry whose image is still `UNDEFINED` and never re-uploaded (`T66`), and another driver's frame head would bind a
  *   view whose copy had not even been submitted. A competitor that wants the texture meanwhile copies it for itself,
- *   exactly as it does for a geometry (`FrameBuilds`).
+ *   exactly as it does for a geometry (`FrameAdmissions`).
  * - WHAT "ABSENT" MEANS. A slot whose texture is null, empty or incomplete is not uploaded; the caller binds
  *   @ref fallbackView (or @ref fallbackCubeView for a cube-sampled BaseColor slot) with @ref fallbackSampler and
  *   clears the material's slot bit, so the shader never reads a binding nobody wrote (the slot bits are the
@@ -76,7 +77,7 @@ class VN_BACKEND_VK_API ContentImages final {
      * @details
      * - THE SHARE IS THE RESIDENCY-BORROWING RULE (ADR-2026-11-24): a release ends residency, not the objects, so a
      *   frame that resolved a view keeps the entry until the frame ends. The frame stores `owner` in its own book
-     *   (`FrameBuilds::borrow`) and records the raw handle it copied - so the park's `use_count` probe
+     *   (`FrameAdmissions::borrow`) and records the raw handle it copied - so the park's `use_count` probe
      *   answers "is any frame still naming this?"
      */
     struct TextureView {
@@ -105,8 +106,10 @@ class VN_BACKEND_VK_API ContentImages final {
      *   driver's uploads may be destroyed the moment THAT driver's submission completed, and no sooner - releasing it
      *   with another driver's frame end is the use-after-free two concurrent frames would otherwise hand the driver.
      * - 0 IS "NOBODY": ids come from @ref openBatch, start at 1 and are never reused, so a real batch is never 0.
+     * - THE ID IS THE SHARED `ContentBatchId` (see `ContentBatch.hpp`): this cache MINTS it, and the geometry unit
+     *   keeps its own pending book under the same id. `BatchId` stays as this unit's spelling of that shared value.
      */
-    using BatchId = std::uint64_t;
+    using BatchId = ContentBatchId;
 
   public:
     /** @brief Builds an empty cache; nothing exists until @ref create. */
@@ -374,7 +377,7 @@ class VN_BACKEND_VK_API ContentImages final {
      * @param batch    The driver recording the copy (see @ref BatchId).
      * @param held     The content lock proof (the caller holds the caches' lock).
      * @param why      Receives the reason when no view can be served, or null to ignore.
-     * @param tally    Receives the barriers the upload recorded (see `RecordingTally`), or null.
+     * @param tally    Receives the barriers the upload recorded (see `BarrierTally`), or null.
      * @return The view and its share (`view == VK_NULL_HANDLE` when nothing can serve it).
      */
     [[nodiscard]] TextureView viewFor(const vn::sptr<const vn::graphics::Texture>& texture,
@@ -382,7 +385,7 @@ class VN_BACKEND_VK_API ContentImages final {
                                       BatchId                                      batch,
                                       const ContentLock::Lock&                     held,
                                       vn::String*                                  why,
-                                      RecordingTally*                              tally = nullptr);
+                                      BarrierTally*                              tally = nullptr);
 
     /**
      * @brief Gets (or creates) the sampler for @p sampler.
@@ -414,14 +417,14 @@ class VN_BACKEND_VK_API ContentImages final {
      * @param batch    The driver recording the copy (see @ref BatchId).
      * @param held     The content lock proof (the caller holds the caches' lock).
      * @param why      Receives the reason when the 2D stand-in cannot be built, or null to ignore.
-     * @param tally    Receives the barriers the upload recorded (see `RecordingTally`), or null.
+     * @param tally    Receives the barriers the upload recorded (see `BarrierTally`), or null.
      * @return Both stand-ins' views and shares (`two_d.view == VK_NULL_HANDLE` when the 2D one cannot be built).
      *
      * @note The cube stand-in is built only when the 2D one is usable; a failure there leaves `two_d` usable and
      *       answers a null `cube.view` without overwriting @p why.
      */
     [[nodiscard]] FallbackViews
-    ensureFallback(VkCommandBuffer commands, BatchId batch, const ContentLock::Lock& held, vn::String* why, RecordingTally* tally = nullptr);
+    ensureFallback(VkCommandBuffer commands, BatchId batch, const ContentLock::Lock& held, vn::String* why, BarrierTally* tally = nullptr);
 
     /**
      * @brief Gets the 1x1 white 2D view every absent 2D slot is bound to (null until @ref ensureFallback succeeded).

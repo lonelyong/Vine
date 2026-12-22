@@ -25,8 +25,8 @@ This gate is that split made executable:
      would make the door load-bearing, and the design's own landing criterion (§8) is that the vk frame
      path does not include it. The plugin offers the door; it must not walk through it.
   4. E2 - the LOW-LEVEL units stay free of the render seam. `MemoryAllocator`, `PipelineCacheFile`,
-     `ReadbackStaging`, `WindowSystem`, `HostBuffer` and `Handles` include nothing from `vine/graphics`, which is what
-     makes them "a tool could use these beside the plugin" rather than a claim
+     `ReadbackStaging`, `WindowSystem`, `HostBuffer`, `Handles` and `BarrierPlan` include nothing from
+     `vine/graphics`, which is what makes them "a tool could use these beside the plugin" rather than a claim
      (`.ai/design/vk-backend.md` C10). They are not extracted into a library today because no consumer
      outside the plugin exists (G8) - and that option stays a move instead of an archaeology project only
      as long as one convenience include cannot quietly re-tie them to the seam.
@@ -86,10 +86,12 @@ VK_GRAPHICS_FREE_UNITS = (
     "src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/WindowSystem.hpp",
     "src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/HostBuffer.hpp",
     "src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/Handles.hpp",
+    "src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/BarrierPlan.hpp",
     "src/plugins/gfx_backend_vk/src/internal/MemoryAllocator.cpp",
     "src/plugins/gfx_backend_vk/src/internal/PipelineCacheFile.cpp",
     "src/plugins/gfx_backend_vk/src/internal/ReadbackStaging.cpp",
     "src/plugins/gfx_backend_vk/src/internal/WindowSystem.cpp",
+    "src/plugins/gfx_backend_vk/src/internal/BarrierPlan.cpp",
 )
 
 # V6: where every plugin keeps the units only it may name. The NAMES are derived at run time (see main), because a list

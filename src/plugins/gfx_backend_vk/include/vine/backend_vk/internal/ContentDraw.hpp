@@ -42,12 +42,12 @@ class FrameScratch;
  * - WHAT IT DOES NOT DO. It does not compile, upload or build pipelines: the frame head resolves every command (and
  *   `prepareFrame` runs the SAME resolution), so a frame cannot ask for something the preparation would not have built
  *   (`R23`) - and the recorder cannot change what the caches hold.
- * - THE CONTENT ABI IS THE ENGINE'S, NOT THIS BACKEND'S (M4): set 0 is the content set - material at binding 0, the
+ * - THE CONTENT ABI IS THE ENGINE'S, NOT THIS BACKEND'S: set 0 is the content set - material at binding 0, the
  *   five texture slots at 1-5, the light block at 6, the shadow pair at 7/8 - and set 1 binding 0 is the draw block.
  *   The camera matrices are the 128-byte push range (`projection`, `modelView`), exactly the L2 realization
  *   `vine_params.glsl` describes. A full-screen draw uses the OTHER ABI: the source target's attachments at set 0
  *   bindings 0..N-1.
- * - THE SHADOW ABI IS PART OF THAT SET (M9): binding 7 is the map and binding 8 is `VineShadowBlock`, because the
+ * - THE SHADOW ABI IS PART OF THAT SET: binding 7 is the map and binding 8 is `VineShadowBlock`, because the
  *   engine's forward text declares both unconditionally. A pass that samples no map binds the 1x1 stand-in and zeroes
  *   the block (`params.x = 0` is the switch the one text takes its unshadowed path with), so a shadow is an
  *   ADDITIONAL fact about a pass rather than a second pipeline.
@@ -56,8 +56,8 @@ class FrameScratch;
  *   leaves the rest of the pass drawn, and the FIRST reason travels in a `ContentRefusal` so the device's report
  *   carries the code of the cause rather than a sentence about a symptom.
  *
- * @note The name says what it records, and it is deliberately the CONTENT half: the clear-only pass M1 records stays in
- *       the device, because a pass' scope is the device's, not this object's.
+ * @note The name says what it records, and it is deliberately the CONTENT half: the clear-only pass stays in the
+ *       device, because a pass' scope is the device's, not this object's.
  *
  * @warning Not thread-safe: one frame at a time, from the thread that drives its scratch (the SDK's per-driver
  *          contract). Two drivers are concurrent because each owns its own recorder and scratch.
@@ -323,6 +323,8 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @param viewport          The pass' rectangle (or the whole target).
      * @param scissor           The same rectangle as a scissor.
      * @param resolved          The command's resolved state (cull, polygon, depth, blend, dynamic half).
+     * @param dynamic           The dynamic half of @p resolved, already resolved by the caller (its line width is read
+     *                          here and the caller's own polygon offset travels separately).
      * @param color_attachments How many colour attachments the pass writes (0 = depth-only: no blend).
      * @param depth_bias_units  The depth bias this call states (`DynamicState`'s, or zero for a full-screen draw).
      * @param depth_bias_factor The factor that goes with it.
@@ -334,6 +336,7 @@ class VN_BACKEND_VK_API ContentDraw final {
                          const VkViewport&                         viewport,
                          const VkRect2D&                           scissor,
                          const vn::graphics::ResolvedCommandState& resolved,
+                         const DynamicState&                       dynamic,
                          std::uint32_t                             color_attachments,
                          float                                     depth_bias_units,
                          float                                     depth_bias_factor,
@@ -356,10 +359,10 @@ class VN_BACKEND_VK_API ContentDraw final {
                     const vn::graphics::VineShadowBlock&   shadow) const noexcept;
 
   private:
-    ContentCaches& caches;
-    FrameScratch&  scratch;
+    ContentCaches& caches_;
+    FrameScratch&  scratch_;
     /// What the last commands left bound (see RecordedState); reset by @ref beginFrame, and only there.
-    RecordedState  recorded{};
+    RecordedState  recorded_{};
     /// The vertex bind lists of the command being recorded: cleared and refilled per call, so their storage is
     /// allocated once instead of twice per command (see the class note on the recording cost).
     std::vector<VkBuffer>     bind_buffers_{};

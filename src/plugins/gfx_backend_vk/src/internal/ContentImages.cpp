@@ -194,9 +194,9 @@ struct ContentImages::Impl {
         std::vector<std::shared_ptr<Entry>>           retired;
         std::vector<std::pair<VkBuffer, MemorySlice>> staging;
     };
-    std::unordered_map<std::uint64_t, Batch> batches;
+    std::unordered_map<ContentBatchId, Batch> batches;
     /// The next batch id (see openBatch): starts at 1 and is never reused, so no batch is 0 ("nobody").
-    std::uint64_t next_batch_{ 1 };
+    ContentBatchId next_batch_{ 1 };
 
     /**
      * @brief What the PREPARE phase built for one upload: one host-visible buffer holding every layer and mip, the image
@@ -230,7 +230,7 @@ struct ContentImages::Impl {
     struct StandIn
     {
         std::shared_ptr<Entry> entry{};
-        std::uint64_t          pending_batch{ 0 };
+        ContentBatchId         pending_batch{ 0 };
     };
 
     /// THE TWO STAND-INS: a 2D one every absent 2D slot binds, and a cube one matching `samplerCube` when its
@@ -641,9 +641,9 @@ struct ContentImages::Impl {
      * @param staged   What the prepare phase built (its buffer is handed to @p book).
      * @param commands The frame's command buffer, outside any rendering instance.
      * @param book     The recording driver's books.
-     * @param tally    Receives the barriers this recorded (see `RecordingTally`), or null.
+     * @param tally    Receives the barriers this recorded (see `BarrierTally`), or null.
      */
-    void recordUpload(Entry& entry, StagedUpload& staged, VkCommandBuffer commands, Batch& book, RecordingTally* tally)
+    void recordUpload(Entry& entry, StagedUpload& staged, VkCommandBuffer commands, Batch& book, BarrierTally* tally)
     {
         const ImageState from = stateOf(ImageLayout::Undefined);
         const ImageState to   = transferWriteState();
@@ -681,14 +681,14 @@ struct ContentImages::Impl {
      * @param commands The command buffer the current frame is being recorded into.
      * @param batch    The driver recording the copy (see `BatchId`).
      * @param why      Receives the reason when it cannot be built, or null to ignore.
-     * @param tally    Receives the barriers the upload recorded (see `RecordingTally`), or null.
+     * @param tally    Receives the barriers the upload recorded (see `BarrierTally`), or null.
      * @return The stand-in's view and its share (empty when it could not be built).
      */
     [[nodiscard]] TextureView ensureStandIn(const StandInKind kind,
                                             const VkCommandBuffer commands,
                                             const BatchId batch,
                                             vn::String* why,
-                                            RecordingTally* tally)
+                                            BarrierTally* tally)
     {
         if (device == VK_NULL_HANDLE || table == nullptr) {
             return {};
@@ -1121,7 +1121,7 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
                                                   const BatchId                                batch,
                                                   const ContentLock::Lock&                     held,
                                                   vn::String*                                  why,
-                                                  RecordingTally*                              tally)
+                                                  BarrierTally*                              tally)
 {
     (void)held;
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
@@ -1273,7 +1273,7 @@ VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, const 
 }
 
 ContentImages::FallbackViews
-ContentImages::ensureFallback(const VkCommandBuffer commands, const BatchId batch, const ContentLock::Lock& held, vn::String* why, RecordingTally* tally)
+ContentImages::ensureFallback(const VkCommandBuffer commands, const BatchId batch, const ContentLock::Lock& held, vn::String* why, BarrierTally* tally)
 {
     (void)held;
     FallbackViews views;

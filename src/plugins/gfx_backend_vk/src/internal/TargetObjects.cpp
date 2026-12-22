@@ -405,7 +405,7 @@ void TargetObjects::beginPass(const VolkDeviceTable&     table,
                               const VkCommandBuffer      commands,
                               const PassAttachmentOps&   load,
                               const bool                 last_writer,
-                              RecordingTally* const      tally)
+                              BarrierTally* const      tally)
 {
     // TRANSCRIPTION, NOT DERIVATION: every layout below is the record of the image it names. The only decisions taken
     // here are which image plays which role, and those are shape facts (`isMultisampled`, `hasDepth`, `hasDepthResolve`)
@@ -481,7 +481,7 @@ void TargetObjects::endPass(const VolkDeviceTable& table, const VkCommandBuffer 
 bool TargetObjects::transitionDepthPicture(const VolkDeviceTable& table,
                                           const VkCommandBuffer  commands,
                                           const ImageLayout      to,
-                                          RecordingTally* const  tally) noexcept
+                                          BarrierTally* const  tally) noexcept
 {
     const VkImage    picture = depthPicture();
     const ImageLayout from    = depthPictureLayout();

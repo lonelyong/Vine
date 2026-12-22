@@ -41,12 +41,14 @@
 #include <vine/math/Matrix4x4.hpp>
 
 #include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/FrameHead.hpp>
 
 #include "PlanTestSupport.hpp"
 
 using vn::Colorf;
 using vn::sptr;
 using vn::String;
+using vn::backend_vk::FrameHead;
 using vn::graphics::AttachmentPolicy;
 using vn::graphics::CameraSnapshot;
 using vn::graphics::ColorReadback;
@@ -215,7 +217,7 @@ TEST(VkUniformRingTest, ASteadyFrameCreatesNoRingAndBuildsNoSet)
 
     // FRAME ONE: the ring and the sets this drawable needs come into existence.
     (void)backend->executeFrame(frame, nullptr);
-    const vn::backend_vk::Device::ContentCacheCounters first = device->contentCacheCounters();
+    const vn::backend_vk::ContentCacheCounters first = device->contentCacheCounters();
     EXPECT_EQ(first.ring_builds, 1U) << "a frame must reuse the ring it came up with";
     EXPECT_GE(first.set_builds, 2U) << "a content draw binds a content set and the per-draw set";
     EXPECT_GE(first.sets_live, 2U);
@@ -229,7 +231,7 @@ TEST(VkUniformRingTest, ASteadyFrameCreatesNoRingAndBuildsNoSet)
     for (int frame_index = 0; frame_index < 2; ++frame_index) {
         (void)backend->executeFrame(frame, nullptr);
     }
-    const vn::backend_vk::Device::ContentCacheCounters steady = device->contentCacheCounters();
+    const vn::backend_vk::ContentCacheCounters steady = device->contentCacheCounters();
     EXPECT_EQ(steady.ring_builds, first.ring_builds) << "a steady frame replaced the uniform ring";
     EXPECT_EQ(steady.set_builds, first.set_builds) << "a steady frame built a descriptor set for a draw it had already served";
     EXPECT_EQ(steady.sets_live, first.sets_live) << "the cache grew across steady frames";
@@ -276,11 +278,11 @@ TEST(VkUniformRingTest, TwoDrawablesWithDifferentMaterialsShareTheRing)
     const FrameDescription frame = drawingFrame(target.get(), commands);
 
     (void)backend->executeFrame(frame, nullptr);
-    const vn::backend_vk::Device::ContentCacheCounters first = device->contentCacheCounters();
+    const vn::backend_vk::ContentCacheCounters first = device->contentCacheCounters();
     // Two materials with no texture bind the SAME image views (the white stand-ins), so the cache is allowed to answer
     // one set for both - what must hold is that a second frame builds nothing new.
     (void)backend->executeFrame(frame, nullptr);
-    const vn::backend_vk::Device::ContentCacheCounters steady = device->contentCacheCounters();
+    const vn::backend_vk::ContentCacheCounters steady = device->contentCacheCounters();
 
     EXPECT_EQ(steady.ring_builds, 1U);
     EXPECT_EQ(steady.set_builds, first.set_builds) << "the second frame built a set it had already built";
@@ -523,4 +525,39 @@ TEST(VkFrameHeadTest, ASteadyFrameDoesNotGrowTheHeadsStorage)
     EXPECT_EQ(device->frameHeadStorageGrows(), grown) << "a steady frame rebuilt the head's storage instead of clearing it";
 
     backend->shutdown();
+}
+
+TEST(VkFrameHeadTest, AFrameHeadKeepsItsPacketAndPlanStorageAcrossFrames)
+{
+    // I-02's witness at its widest scope: the file note promises a steady frame "resolves without growing the
+    // vectors", and the containers under test are not only the pass list - the packet slots and the plan slots (with
+    // the vertex-stream bindings inside each plan) must be reused too. `Pass::clear()` once destroyed the packet
+    // slots and `Packet::clear()` destroyed the plans, so a steady frame re-allocated one plan array and one
+    // stream-binding array per packet while `storageGrows()` stayed flat. The pointers below are the witness: a
+    // rebuilt vector moves, and the head's growth counter must not move either.
+    FrameHead head;
+    const auto open_frame = [&head]() -> FrameHead::Packet& {
+        head.beginFrame(1U);
+        FrameHead::Pass&   pass   = head.beginPass(1U);
+        FrameHead::Packet& packet = pass.packets().front();
+        (void)head.beginPlans(packet, 2U);
+        return packet;
+    };
+
+    FrameHead::Packet& first = open_frame();
+    first.plans()[0].vertex_streams.reserve(3U);
+    const FrameHead::DrawPlan* const                 plan_data   = first.plans().data();
+    const FrameHead::DrawPlan::VertexBinding* const stream_data = first.plans()[0].vertex_streams.data();
+    const std::uint64_t                              grown       = head.storageGrows();
+    ASSERT_GT(grown, 0U) << "the counter never saw the first frame grow anything, so this case would prove nothing";
+
+    for (int steady = 0; steady < 3; ++steady) {
+        head.clear();
+        FrameHead::Packet& next = open_frame();
+        ASSERT_EQ(next.plans().size(), 2U);
+        EXPECT_EQ(next.plans().data(), plan_data) << "a steady frame rebuilt the plan slots instead of clearing them";
+        EXPECT_EQ(next.plans()[0].vertex_streams.data(), stream_data) << "a steady frame freed a plan's stream storage";
+        EXPECT_GE(next.plans()[0].vertex_streams.capacity(), 3U);
+        EXPECT_EQ(head.storageGrows(), grown) << "the growth witness moved on a frame whose storage fits";
+    }
 }

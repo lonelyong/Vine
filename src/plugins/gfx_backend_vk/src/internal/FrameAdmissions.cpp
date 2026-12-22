@@ -1,4 +1,4 @@
-#include <vine/backend_vk/internal/FrameBuilds.hpp>
+#include <vine/backend_vk/internal/FrameAdmissions.hpp>
 
 #include <algorithm>
 #include <memory>
@@ -7,18 +7,18 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-FrameBuilds::FrameBuilds() noexcept = default;
+FrameAdmissions::FrameAdmissions() noexcept = default;
 
-FrameBuilds::FrameBuilds(const FrameDriverId session) noexcept
+FrameAdmissions::FrameAdmissions(const FrameDriverId session) noexcept
   : session_(session)
 {}
 
-FrameBuilds::~FrameBuilds()
+FrameAdmissions::~FrameAdmissions()
 {
     clear();
 }
 
-FrameBuilds::FrameBuilds(FrameBuilds&& other) noexcept
+FrameAdmissions::FrameAdmissions(FrameAdmissions&& other) noexcept
   : session_(other.session_)
   , resolved_(std::move(other.resolved_))
   , claimed_(std::move(other.claimed_))
@@ -26,7 +26,7 @@ FrameBuilds::FrameBuilds(FrameBuilds&& other) noexcept
   , borrowed_(std::move(other.borrowed_))
 {}
 
-FrameBuilds& FrameBuilds::operator=(FrameBuilds&& other) noexcept
+FrameAdmissions& FrameAdmissions::operator=(FrameAdmissions&& other) noexcept
 {
     if (this != &other) {
         clear();
@@ -39,13 +39,13 @@ FrameBuilds& FrameBuilds::operator=(FrameBuilds&& other) noexcept
     return *this;
 }
 
-void FrameBuilds::begin(const FrameDriverId session) noexcept
+void FrameAdmissions::begin(const FrameDriverId session) noexcept
 {
     clear();
     session_ = session;
 }
 
-void FrameBuilds::clear() noexcept
+void FrameAdmissions::clear() noexcept
 {
     // THE CLAIMS FIRST (their destructor puts an unresolved key back to Absent - P1's prevention, not its cleanup),
     // THEN THE COPIES - which own no Vulkan object, so dropping them is all there is to do (`ensureStream` put their
@@ -57,12 +57,12 @@ void FrameBuilds::clear() noexcept
     borrowed_.clear();
 }
 
-FrameDriverId FrameBuilds::session() const noexcept
+FrameDriverId FrameAdmissions::session() const noexcept
 {
     return session_;
 }
 
-ContentGeometry::GeometryEntry* FrameBuilds::entryOf(const vn::graphics::ContentRef& ref) const noexcept
+ContentGeometry::GeometryEntry* FrameAdmissions::entryOf(const vn::graphics::ContentRef& ref) const noexcept
 {
     for (const auto& [known_ref, entry] : resolved_) {
         if (known_ref == ref) {
@@ -72,7 +72,7 @@ ContentGeometry::GeometryEntry* FrameBuilds::entryOf(const vn::graphics::Content
     return nullptr;
 }
 
-void FrameBuilds::noteUsed(const vn::graphics::ContentRef& ref, ContentGeometry::GeometryEntry& entry)
+void FrameAdmissions::noteUsed(const vn::graphics::ContentRef& ref, ContentGeometry::GeometryEntry& entry)
 {
     for (auto& [known_ref, known_entry] : resolved_) {
         if (known_ref == ref) {
@@ -83,12 +83,12 @@ void FrameBuilds::noteUsed(const vn::graphics::ContentRef& ref, ContentGeometry:
     resolved_.emplace_back(ref, &entry);
 }
 
-void FrameBuilds::noteClaim(ResidencyClaims::Claim claim)
+void FrameAdmissions::noteClaim(ResidencyClaims::Claim claim)
 {
     claimed_.push_back(std::move(claim));
 }
 
-void FrameBuilds::borrow(const std::shared_ptr<const void>& entry)
+void FrameAdmissions::borrow(const std::shared_ptr<const void>& entry)
 {
     if (entry == nullptr) {
         return;
@@ -102,7 +102,7 @@ void FrameBuilds::borrow(const std::shared_ptr<const void>& entry)
     }
 }
 
-ContentGeometry::GeometryEntry* FrameBuilds::noteCopy(const vn::graphics::ContentRef& ref, ContentGeometry::GeometryEntry copy)
+ContentGeometry::GeometryEntry* FrameAdmissions::noteCopy(const vn::graphics::ContentRef& ref, ContentGeometry::GeometryEntry copy)
 {
     // THE COPY LIVES IN THIS OBJECT, NOT IN THE CACHE (see the class note): the cache's tables are keyed by identity,
     // and a second entry under one key would be a second thing every later frame could find.
@@ -118,7 +118,7 @@ ContentGeometry::GeometryEntry* FrameBuilds::noteCopy(const vn::graphics::Conten
     return stored;
 }
 
-void FrameBuilds::publishAll()
+void FrameAdmissions::publishAll()
 {
     // EVERY CLAIM HERE NAMES A USABLE FILL: a failed build never records one (its ticket withdraws where the failure
     // happened). A claim whose key a host released in the meantime answers `stale` - counted, not an error.

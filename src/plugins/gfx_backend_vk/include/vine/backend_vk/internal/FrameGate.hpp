@@ -58,109 +58,74 @@ class FrameGate
         std::uint64_t waits{ 0 };        ///< Entries that had to block for another caller to leave.
     };
 
+  private:
+    /**
+     * @brief ONE LEASE MECHANISM, TWO SIDES: the right to hold the gate on one side of it.
+     *
+     * @details
+     * - THE TWO RIGHTS ARE `Shared` AND `Exclusive` (below); the lease itself - the move-only handle, the destructor
+     *   that leaves the side it took, and the empty answer for a refusal - is one rule stated once, so the two sides
+     *   cannot drift apart.
+     *
+     * @tparam shared_side true for the SHARED side, false for the EXCLUSIVE side.
+     */
+    template <bool shared_side>
+    class Lease
+    {
+      public:
+        /** @brief Builds an empty lease: the caller may not enter (it already holds this gate). */
+        Lease() noexcept = default;
+
+        /**
+         * @brief Takes over the lease @p other holds (it is left empty).
+         *
+         * @param other The lease to take from; it is empty when this returns.
+         */
+        Lease(Lease&& other) noexcept
+          : gate_(other.gate_)
+        {
+            other.gate_ = nullptr;
+        }
+
+        Lease(const Lease&)            = delete;
+        Lease& operator=(const Lease&) = delete;
+        Lease& operator=(Lease&&)      = delete;
+
+        /** @brief Leaves the side this lease held when it goes. */
+        ~Lease()
+        {
+            if (gate_ != nullptr) {
+                gate_->leave(shared_side);
+            }
+        }
+
+        /**
+         * @brief Answers whether this lease holds the gate (false: the entry was refused).
+         *
+         * @return True when this lease holds the gate (false: the entry was refused).
+         */
+        explicit operator bool() const noexcept
+        {
+            return gate_ != nullptr;
+        }
+
+      private:
+        friend class FrameGate;
+
+        /** @brief Takes the lease @p gate already acquired (called by FrameGate::enterShared / enterExclusive). */
+        explicit Lease(FrameGate* gate) noexcept
+          : gate_(gate)
+        {
+        }
+
+        FrameGate* gate_{ nullptr };
+    };
+
+  public:
     /** @brief The right to SHARE the gate: another body may run beside this one, a host verb may not. */
-    class Shared
-    {
-      public:
-        /** @brief Builds an empty lease: the caller may not enter (it already holds this gate). */
-        Shared() noexcept = default;
-
-        /**
-         * @brief Takes over the lease @p other holds (it is left empty).
-         *
-         * @param other The lease to take from; it is empty when this returns.
-         */
-        Shared(Shared&& other) noexcept
-          : gate_(other.gate_)
-        {
-            other.gate_ = nullptr;
-        }
-
-        Shared(const Shared&)            = delete;
-        Shared& operator=(const Shared&) = delete;
-        Shared& operator=(Shared&&)      = delete;
-
-        /** @brief Leaves the shared side when this lease held it. */
-        ~Shared()
-        {
-            if (gate_ != nullptr) {
-                gate_->leave(true);
-            }
-        }
-
-        /**
-         * @brief Answers whether this lease holds the gate (false: the entry was refused).
-         *
-         * @return True when this lease holds the gate (false: the entry was refused).
-         */
-        explicit operator bool() const noexcept
-        {
-            return gate_ != nullptr;
-        }
-
-      private:
-        friend class FrameGate;
-
-        /** @brief Takes the lease @p gate already acquired (called by FrameGate::enterShared). */
-        explicit Shared(FrameGate* gate) noexcept
-          : gate_(gate)
-        {
-        }
-
-        FrameGate* gate_{ nullptr };
-    };
-
+    using Shared = Lease<true>;
     /** @brief The right to OWN the gate: no frame body runs while it is held, and no host verb runs beside it. */
-    class Exclusive
-    {
-      public:
-        /** @brief Builds an empty lease: the caller may not enter (it already holds this gate). */
-        Exclusive() noexcept = default;
-
-        /**
-         * @brief Takes over the lease @p other holds (it is left empty).
-         *
-         * @param other The lease to take from; it is empty when this returns.
-         */
-        Exclusive(Exclusive&& other) noexcept
-          : gate_(other.gate_)
-        {
-            other.gate_ = nullptr;
-        }
-
-        Exclusive(const Exclusive&)            = delete;
-        Exclusive& operator=(const Exclusive&) = delete;
-        Exclusive& operator=(Exclusive&&)      = delete;
-
-        /** @brief Leaves the exclusive side when this lease held it. */
-        ~Exclusive()
-        {
-            if (gate_ != nullptr) {
-                gate_->leave(false);
-            }
-        }
-
-        /**
-         * @brief Answers whether this lease holds the gate (false: the entry was refused).
-         *
-         * @return True when this lease holds the gate (false: the entry was refused).
-         */
-        explicit operator bool() const noexcept
-        {
-            return gate_ != nullptr;
-        }
-
-      private:
-        friend class FrameGate;
-
-        /** @brief Takes the lease @p gate already acquired (called by FrameGate::enterExclusive). */
-        explicit Exclusive(FrameGate* gate) noexcept
-          : gate_(gate)
-        {
-        }
-
-        FrameGate* gate_{ nullptr };
-    };
+    using Exclusive = Lease<false>;
 
     /** @brief Builds a free gate (no body and no host verb is inside). */
     FrameGate() = default;

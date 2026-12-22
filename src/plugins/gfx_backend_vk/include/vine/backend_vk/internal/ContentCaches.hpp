@@ -11,6 +11,7 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/backend_vk/internal/ContentAbi.hpp>
+#include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/ContentGeometry.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
@@ -31,7 +32,7 @@ VN_BACKEND_VK_NS_BEGIN
  * @details
  * - ONE COORDINATOR, THREE UNITS (`G1` / `G2`). What the device keeps between frames falls into three independent
  *   kinds, each with its own tables and its own question: `ContentPrograms` (compiled programs and pipelines),
- *   `ContentGeometry` (geometry entries, uploaded streams and the residence table) and `ContentImages` (uploaded
+ *   `ContentGeometry` (geometry entries, uploaded streams and the residency table) and `ContentImages` (uploaded
  *   textures, samplers and the 1x1 stand-ins). This class owns them together with the ONE `ContentLock` they share,
  *   and forwards the device-level verbs to the unit that owns the answer.
  * - WHY ONE LOCK FOR ALL THREE. A frame head resolves a draw's program, geometry, pipeline and textures under one
@@ -56,7 +57,7 @@ VN_BACKEND_VK_NS_BEGIN
  *          can name anything).
  *
  * @see `ContentPlanner` (the frame-head resolver), `ContentDraw` (the recorder that consumes the plans),
- *      `FrameBuilds` (one frame's admissions and the shares that keep what it resolved alive).
+ *      `FrameAdmissions` (one frame's admissions and the shares that keep what it resolved alive).
  */
 class VN_BACKEND_VK_API ContentCaches final {
   public:
@@ -234,13 +235,13 @@ class VN_BACKEND_VK_API ContentCaches final {
     std::uint64_t lockWaits() const noexcept;
 
     /**
-     * @brief Gets the device's RESIDENCE TABLE: who may build a geometry, who may use it, and who has to copy it.
+     * @brief Gets the device's RESIDENCY TABLE: who may build a geometry, who may use it, and who has to copy it.
      *
      * @return The table (empty before `create`, cleared by `destroy`).
      */
-    ResidencyClaims& residence() noexcept;
-    /** @brief Gets the residence table for a reader that only reports on it (see the mutable overload). */
-    const ResidencyClaims& residence() const noexcept;
+    ResidencyClaims& residency() noexcept;
+    /** @brief Gets the residency table for a reader that only reports on it (see the mutable overload). */
+    const ResidencyClaims& residency() const noexcept;
 
     /**
      * @brief Takes the caches' one lock (see `ContentLock`): the frame head holds it while it resolves its content.
@@ -259,7 +260,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     const ContentPrograms& programs() const noexcept;
 
     /**
-     * @brief Gets the geometry entries, uploaded streams and residence table (see `ContentGeometry`).
+     * @brief Gets the geometry entries, uploaded streams and residency table (see `ContentGeometry`).
      *
      * @return The unit (borrowed; this object owns it).
      */
@@ -311,17 +312,17 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @return The batch id (never 0).
      */
-    ContentImages::BatchId openUploadBatch();
+    ContentBatchId openUploadBatch();
 
     /**
      * @brief Drops @p batch's book when its driver goes away (see `ContentImages::closeBatch`).
      *
      * @param batch The batch id @ref openUploadBatch minted for that driver.
      */
-    void closeUploadBatch(ContentImages::BatchId batch) noexcept;
+    void closeUploadBatch(ContentBatchId batch) noexcept;
 
     /** @brief Gets whether @p batch recorded a texture OR stream copy into a command buffer not yet waited for. */
-    bool hasPendingUploads(ContentImages::BatchId batch) const;
+    bool hasPendingUploads(ContentBatchId batch) const;
 
     /**
      * @brief Drops every uploaded revision of @p texture (see ContentImages::releaseTexture).
@@ -329,7 +330,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @param texture Texture whose images leave the cache (borrowed; the host keeps the object).
      * @return Entries dropped (0 when the cache is not up or nothing was resident).
      */
-    [[nodiscard]] std::size_t releaseTexture(const vn::graphics::Texture& texture);
+    std::size_t releaseTexture(const vn::graphics::Texture& texture);
 
     /**
      * @brief Closes one driver's upload batch (textures and streams), then runs the frame-end ownership sweeps.
@@ -346,10 +347,10 @@ class VN_BACKEND_VK_API ContentCaches final {
      *   collected in the same frame end. The batch's outcome does not enter it: holdings are a host fact, not a
      *   submission's.
      *
-     * @param batch     The driver whose command buffer was recorded (see ContentImages::BatchId).
+     * @param batch     The driver whose command buffer was recorded (see ContentBatchId).
      * @param completed Whether that command buffer ran to completion.
      */
-    void endFrame(ContentImages::BatchId batch, bool completed) noexcept;
+    void endFrame(ContentBatchId batch, bool completed) noexcept;
 
   private:
     /** @brief Tears the three units down without taking the lock (the body shared by `create` and `destroy`). */

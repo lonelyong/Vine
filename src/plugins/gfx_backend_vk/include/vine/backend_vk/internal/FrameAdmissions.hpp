@@ -13,7 +13,7 @@
 VN_BACKEND_VK_NS_BEGIN
 
 /**
- * @brief ONE FRAME'S DEALINGS WITH RESIDENCY: what it admitted, what it built instead of waiting, and what it
+ * @brief ONE FRAME'S RESIDENCY ADMISSIONS: the `Use` memo, the `Build` claims and the `Copy` temporaries, and what it
  *        BORROWS from the tables while it records.
  *
  * @details
@@ -57,36 +57,36 @@ VN_BACKEND_VK_NS_BEGIN
  *
  * @see `.ai/design/graphics-sessions.md` §2.4, §3.1.4 (F4).
  */
-class VN_BACKEND_VK_API FrameBuilds final {
+class VN_BACKEND_VK_API FrameAdmissions final {
   public:
     /** @brief Builds a value that owns nothing and publishes nothing (a caller with no device). */
-    FrameBuilds() noexcept;
+    FrameAdmissions() noexcept;
 
     /**
      * @brief Builds the admissions of one frame, asked in the name of @p session.
      *
      * @param session The frame driver's id (see `FrameDriverId`).
      */
-    explicit FrameBuilds(FrameDriverId session) noexcept;
+    explicit FrameAdmissions(FrameDriverId session) noexcept;
 
     /** @brief Withdraws every unresolved claim and drops every copy (see the class note). */
-    ~FrameBuilds();
+    ~FrameAdmissions();
 
     /** @brief Takes over @p other's admissions; @p other is left empty. */
-    FrameBuilds(FrameBuilds&& other) noexcept;
+    FrameAdmissions(FrameAdmissions&& other) noexcept;
 
     /** @brief Settles what this object held, then takes over @p other's admissions. */
-    FrameBuilds& operator=(FrameBuilds&& other) noexcept;
+    FrameAdmissions& operator=(FrameAdmissions&& other) noexcept;
 
-    FrameBuilds(const FrameBuilds&)            = delete;
-    FrameBuilds& operator=(const FrameBuilds&) = delete;
+    FrameAdmissions(const FrameAdmissions&)            = delete;
+    FrameAdmissions& operator=(const FrameAdmissions&) = delete;
 
   public:
     /**
      * @brief Opens this object for one frame's admissions, keeping the storage it already owns.
      *
      * @details
-     * - The driver holds one `FrameBuilds` and calls this per frame, so the resolved-geometry memo and the claim,
+     * - The driver holds one `FrameAdmissions` and calls this per frame, so the resolved-geometry memo and the claim,
      *   copy and borrow lists keep their capacity: a steady frame allocates nothing here.
      * - Any unresolved admissions from an earlier call are withdrawn first (the same rule the destructor states).
      *
@@ -103,7 +103,7 @@ class VN_BACKEND_VK_API FrameBuilds final {
      */
     void clear() noexcept;
 
-    /** @brief Gets the id this frame asks the residence table in (see `FrameDriverId`). */
+    /** @brief Gets the id this frame asks the residency table in (see `FrameDriverId`). */
     FrameDriverId session() const noexcept;
 
     /** @brief Gets what this frame already resolved for @p ref, or null (no second table ask). */
@@ -155,13 +155,17 @@ class VN_BACKEND_VK_API FrameBuilds final {
     void publishAll();
 
   private:
+    /// The frame driver whose residency this book answers for (see `FrameDriverId`).
     FrameDriverId session_{ 0 };
     /// A flat memo, not a hash map: a frame resolves a handful of geometries, and the vector keeps its capacity
     /// across frames, so a steady frame allocates nothing here.
     std::vector<std::pair<vn::graphics::ContentRef, ContentGeometry::GeometryEntry*>> resolved_{};
-    std::vector<ResidencyClaims::Claim>                                               claimed_{};
-    std::vector<std::unique_ptr<ContentGeometry::GeometryEntry>>                      copies_{};
-    std::vector<std::shared_ptr<const void>>                                          borrowed_{}; // The entries this frame named (see borrow).
+    /// The `Build` claims this frame holds: published at its completion evidence, withdrawn when that is never reached.
+    std::vector<ResidencyClaims::Claim> claimed_{};
+    /// The `Copy` temporaries this frame owns: detached entries no cache table holds (see noteCopy).
+    std::vector<std::unique_ptr<ContentGeometry::GeometryEntry>> copies_{};
+    /// The entries this frame resolved and keeps alive until it ends (see borrow).
+    std::vector<std::shared_ptr<const void>> borrowed_{};
 };
 
 VN_BACKEND_VK_NS_END

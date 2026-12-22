@@ -13,6 +13,7 @@
 #include <vine/Buffer.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
+#include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentPark.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
@@ -22,8 +23,8 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-class FrameBuilds;
-struct RecordingTally;
+class FrameAdmissions;
+struct BarrierTally;
 
 /**
  * @brief THE DEVICE'S GEOMETRY RESIDENCY: geometry revisions, the uploaded stream bytes their channels and
@@ -36,7 +37,7 @@ struct RecordingTally;
  *   draws it.
  * - WHO MAY BUILD A GEOMETRY IS THIS UNIT'S TABLE (`ResidencyClaims`, F4): `ensureGeometry` asks `admit` before it
  *   uploads a stream. A key this driver may build is uploaded into the cache's entry and PUBLISHED when the frame
- *   is proven complete (`FrameBuilds::publishAll`); a key another driver is building is COPIED for this frame and
+ *   is proven complete (`FrameAdmissions::publishAll`); a key another driver is building is COPIED for this frame and
  *   thrown away with it; a resident key is used. So a driver never waits for another driver's FRAME over one
  *   geometry, and the copies are bounded: at most one per competitor, only on the frame in which two drivers
  *   first draw the same thing (`.ai/design/graphics-sessions.md` §2.4).
@@ -54,21 +55,21 @@ struct RecordingTally;
  * - RELEASE IS A TWO-PART ANSWER. An announced release forgets the entry NOW (so residency numbers answer the
  *   question they are asked and the next frame uploads again) while the Vulkan objects park on the device's
  *   completion watermark (`setRetirement`) AND on the entry's own share count: every frame that resolved the entry
- *   holds a share (see `FrameBuilds::borrow`), so a release announced while another driver records destroys
+ *   holds a share (see `FrameAdmissions::borrow`), so a release announced while another driver records destroys
  *   nothing that driver is about to submit. Without a park seam they are destroyed immediately, which is correct
  *   before `initialize()` and during `shutdown` (both sit on an idle queue).
  * - ONE LOCK, ONE PROOF. Every verb that reads or writes the tables takes the content lock's `ContentLock::Lock`
  *   proof (the lock itself belongs to `ContentCaches` and is taken once at a frame head).
  *
  * @warning The lock is NOT recursive, and `destroy()` is teardown only (the device is idle; no frame can name
- *          anything). Where a verb runs with the content lock held and asks the residence table, the order is
+ *          anything). Where a verb runs with the content lock held and asks the residency table, the order is
  *          always content-then-table; nothing holds the table's lock and asks this unit.
  *
- * @note `FrameBuilds::publishAll` takes only the residence table's lock, and its destructor takes no lock of this
+ * @note `FrameAdmissions::publishAll` takes only the residency table's lock, and its destructor takes no lock of this
  *       unit, so the order is a property of the code and not of a comment a later edit may contradict.
  *
  * @see `ContentPlanner` (the frame-head resolver), `ContentPrograms` (compiled programs and pipelines),
- *      `ContentImages` (textures and samplers), `FrameBuilds` (one frame's admissions and the copies it owns).
+ *      `ContentImages` (textures and samplers), `FrameAdmissions` (one frame's admissions and the copies it owns).
  */
 class VN_BACKEND_VK_API ContentGeometry final {
   public:
@@ -197,7 +198,7 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *   `Buffer` takes its entry and nothing else - the geometries that read it keep their other bindings.
      * - A COMPETITOR'S TEMPORARY COPY COUNTS IN THE CUMULATIVE FIELDS ONLY: it was a real upload (`stream_builds` /
      *   `stream_bytes`), but it never enters these tables, so it is not live - and disposing it is not a release
-     *   announcement, so `stream_releases` stays unmoved (see `FrameBuilds`).
+     *   announcement, so `stream_releases` stays unmoved (see `FrameAdmissions`).
      */
     struct Progress {
         std::uint64_t stream_builds{ 0 };   ///< Uploaded vertex/index buffers, cumulative.
@@ -241,7 +242,7 @@ class VN_BACKEND_VK_API ContentGeometry final {
     void setRetirement(ContentParkFn park, const ContentLock::Lock& held);
 
     /**
-     * @brief Gets (or uploads) one geometry revision's streams, ASKING THE RESIDENCE TABLE WHO MAY BUILD IT (F4).
+     * @brief Gets (or uploads) one geometry revision's streams, ASKING THE RESIDENCY TABLE WHO MAY BUILD IT (F4).
      *
      * @details
      * - THREE ANSWERS, THREE FILLS (see `ResidencyClaims::admit`). `Use` returns the resident entry. `Build` fills the
@@ -255,29 +256,29 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *   geometry is reported once instead of failing the same way every frame. Its claim is NOT published - `Resident`
      *   has to mean "usable" - so the key returns to `Absent` and the next frame may claim it again (it then finds the
      *   remembered refusal and answers null without uploading).
-     * - THE FRAME ASKS ONCE per description: `builds` answers every later command of the same frame, so a frame with
+     * - THE FRAME ASKS ONCE per description: `admissions` answers every later command of the same frame, so a frame with
      *   a thousand draws of one geometry costs one admission, not a thousand.
      *
      * @param description The geometry's shape as a value (the entry only NAMES it: see `GeometryEntry`).
-     * @param builds      This frame's admissions (see `FrameBuilds`).
+     * @param admissions  This frame's admissions (see `FrameAdmissions`).
      * @param commands    The frame's command buffer: a stream that is not host-writable is copied here, at the frame
      *                    head (outside any rendering instance). Null refuses a stream that would need a copy.
-     * @param batch       The driver recording the uploads (see `ContentImages::BatchId`): the pending copies and the
-     *                    staging buffers are this batch's.
+     * @param batch       The driver recording the uploads (see `ContentBatchId`): the pending copies and the staging
+     *                    buffers are this batch's.
      * @param why         Receives the first failure's reason.
      * @param held        The content lock proof (the caller holds the caches' lock).
-     * @param tally       Receives the barriers the copies recorded (see `RecordingTally`), or null.
+     * @param tally       Receives the barriers the copies recorded (see `BarrierTally`), or null.
      * @return The entry this frame names (the cache's, or this frame's temporary copy), or null when a stream could
      *         not be uploaded.
      */
     [[nodiscard]] GeometryEntry*
     ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description,
-                   FrameBuilds&                                             builds,
+                   FrameAdmissions&                                         admissions,
                    VkCommandBuffer                                          commands,
-                   std::uint64_t                                            batch,
+                   ContentBatchId                                           batch,
                    vn::String&                                              why,
                    const ContentLock::Lock&                                 held,
-                   RecordingTally*                                          tally = nullptr);
+                   BarrierTally*                                          tally = nullptr);
 
     /**
      * @brief Resolves an INSTANCE stream: the per-instance model matrices a command reads at locations 12-15.
@@ -294,7 +295,7 @@ class VN_BACKEND_VK_API ContentGeometry final {
      * @param transforms The instance segment the command reads (its buffer is not null: only an instanced command
      *                   reaches this, see `ContentPlanner::planCommand`).
      * @param commands   The frame's command buffer the copy is recorded on (see @ref ensureGeometry).
-     * @param batch      The driver recording the uploads (see `ContentImages::BatchId`).
+     * @param batch      The driver recording the uploads (see `ContentBatchId`).
      * @param why        Receives the reason when the bytes could not be uploaded.
      * @param held       The content lock proof (the caller holds the caches' lock).
      * @param tally      Receives the barriers the copy recorded, or null.
@@ -303,10 +304,10 @@ class VN_BACKEND_VK_API ContentGeometry final {
     [[nodiscard]] std::shared_ptr<const StreamEntry>
     resolveInstanceStream(const vn::BufferSlice<float>& transforms,
                           VkCommandBuffer               commands,
-                          std::uint64_t                 batch,
+                          ContentBatchId                batch,
                           vn::String&                   why,
                           const ContentLock::Lock&      held,
-                          RecordingTally*               tally = nullptr);
+                          BarrierTally*               tally = nullptr);
 
     /**
      * @brief Marks one driver's stream-upload batch COMPLETE: its pending copies are provable now (the fence was waited).
@@ -318,10 +319,10 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *   are equal bytes.
      * - THE STAGING BUFFERS MAY GO NOW: only THIS driver's command buffer named them and its fence has been waited.
      *
-     * @param batch The driver whose submission completed (see `ContentImages::BatchId`).
+     * @param batch The driver whose submission completed (see `ContentBatchId`).
      * @param held  The content lock proof (the caller holds the caches' lock).
      */
-    void batchCompleted(std::uint64_t batch, const ContentLock::Lock& held) noexcept;
+    void batchCompleted(ContentBatchId batch, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Marks one driver's stream-upload batch ABANDONED: nothing it copied is published.
@@ -332,10 +333,10 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *   `ContentImages::batchAbandoned`.
      * - THE STAGING IS PARKED, NOT DESTROYED: a submit that failed may still have executed part of the command buffer.
      *
-     * @param batch The driver whose submission did not complete (see `ContentImages::BatchId`).
+     * @param batch The driver whose submission did not complete (see `ContentBatchId`).
      * @param held  The content lock proof (the caller holds the caches' lock).
      */
-    void batchAbandoned(std::uint64_t batch, const ContentLock::Lock& held) noexcept;
+    void batchAbandoned(ContentBatchId batch, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Gets whether this unit has a stream copy recorded into a command buffer that has not been waited for yet.
@@ -344,11 +345,11 @@ class VN_BACKEND_VK_API ContentGeometry final {
      * - THE COMPLEMENT OF `ContentImages::hasPendingUploads`, for the frame head: a warm-up whose only work was a
      *   stream copy has to submit its transfer batch too.
      *
-     * @param batch The driver to ask about (see `ContentImages::BatchId`).
+     * @param batch The driver to ask about (see `ContentBatchId`).
      * @param held  The content lock proof (the caller holds the caches' lock).
      * @return true when a recorded stream copy has not been published yet.
      */
-    bool hasPendingUploads(std::uint64_t batch, const ContentLock::Lock& held) const noexcept;
+    bool hasPendingUploads(ContentBatchId batch, const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief Drops @p description's entry, and every upload nothing else names, so a later frame resolves them again.
@@ -362,7 +363,7 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *   re-pointed at a hole - so the residency row falls now and the next frame uploads exactly what left.
      * - A REMEMBERED REFUSAL IS FORGOTTEN TOO: after an announcement the next frame must be free to try the bytes again
      *   (see `StreamEntry::failed`).
-     * - THE RESIDENCE KEY IS FORGOTTEN AS WELL (F4): the next frame may claim and build the key again, and a claim
+     * - THE RESIDENCY KEY IS FORGOTTEN AS WELL (F4): the next frame may claim and build the key again, and a claim
      *   still in flight over it becomes stale and cannot resurrect what the host let go (see `ResidencyClaims::forget`).
      *
      * @param description The geometry's shape as the frame named it (the same value a released `Geometry` answers).
@@ -427,19 +428,19 @@ class VN_BACKEND_VK_API ContentGeometry final {
     Progress progress(const ContentLock::Lock& held) const noexcept;
 
     /**
-     * @brief Gets the device's RESIDENCE TABLE: who may build a geometry, who may use it, and who has to copy it.
+     * @brief Gets the device's RESIDENCY TABLE: who may build a geometry, who may use it, and who has to copy it.
      *
      * @details
      * - THE DEVICE-LEVEL FACT TWO DRIVERS SHARE, exposed for the same reason `Device::targetTable()` is: a claim is
      *   about the DEVICE, not one frame, and a test that plays "the other driver" must be able to hold one (see
-     *   `.ai/design/graphics-sessions.md` §3.1.4). The frame path asks it through `FrameBuilds`; nothing outside this
+     *   `.ai/design/graphics-sessions.md` §3.1.4). The frame path asks it through `FrameAdmissions`; nothing outside this
      *   backend is promised this shape.
      *
      * @return The table (empty before `create`, cleared by `destroy`).
      */
-    ResidencyClaims& residence() noexcept;
-    /** @brief Gets the residence table for a reader that only reports on it (see the mutable overload). */
-    const ResidencyClaims& residence() const noexcept;
+    ResidencyClaims& residency() noexcept;
+    /** @brief Gets the residency table for a reader that only reports on it (see the mutable overload). */
+    const ResidencyClaims& residency() const noexcept;
 
   private:
     struct Impl;

@@ -1,5 +1,5 @@
 /**
- * @brief The residence table WIRED INTO THE DEVICE: a key another driver is building is copied for this frame and
+ * @brief The residency table WIRED INTO THE DEVICE: a key another driver is building is copied for this frame and
  *        thrown away, a key this driver won is published when its frame's fence proves the fill, and a released key
  *        leaves the table with its entry (see ResidencyClaims and `.ai/design/graphics-sessions.md` §2.4, §3.1.4).
  *
@@ -10,7 +10,7 @@
  * refused is withdrawn instead of published, so the key is never left `Uploading` (`P1`) and never reported
  * `Resident` while unusable; and a released geometry is forgotten, so the next frame may build it again.
  *
- * HOW THE OTHER DRIVER IS PLAYED. The deterministic cases hold a claim through `Device::residence()` - the same door
+ * HOW THE OTHER DRIVER IS PLAYED. The deterministic cases hold a claim through `Device::residency()` - the same door
  * `TargetClaimFrameTest` uses for a target lease - so "another driver is in the middle of this key" is a fact the
  * test states rather than a race it hopes for. The two-session case uses two real threads and asserts the bound that
  * holds whatever the interleaving: one claim, one publish, at most one copy.
@@ -256,12 +256,12 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     // It also leaves ONE key resident (`warmup`), which is why the numbers below start from a claim and a resident one.
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(warmup, program)), nullptr);
     ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
-    ASSERT_EQ(device->residence().numbers().resident, 1U) << "the warm-up frame published nothing";
+    ASSERT_EQ(device->residency().numbers().resident, 1U) << "the warm-up frame published nothing";
 
     const vn::sptr<const vn::graphics::GeometryDescription> description = geometry->description();
 
     // THE OTHER DRIVER, PLAYED HERE (see the file note): it claimed the key and is still filling it.
-    ResidencyClaims::Decision other = device->residence().admit(description->ref(), 9999U);
+    ResidencyClaims::Decision other = device->residency().admit(description->ref(), 9999U);
     ASSERT_EQ(other.kind, ResidencyClaims::Decision::Kind::Build) << "the key was not absent: this case would prove nothing";
 
     // FRAME ONE: the picture must be right although the cache holds no entry for the key - the frame was given a
@@ -271,12 +271,12 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     ASSERT_TRUE(read.ok());
     expectRed(read.values, "the frame that met an Uploading key");
 
-    ResidencyClaims::Numbers numbers = device->residence().numbers();
+    ResidencyClaims::Numbers numbers = device->residency().numbers();
     EXPECT_EQ(numbers.copies, 1U) << "the frame did not take the Copy answer";
     EXPECT_EQ(numbers.claims, 2U) << "the frame claimed a key another driver is building (only the warm-up and the test may)";
     EXPECT_EQ(numbers.uploading, 1U) << "the other driver's claim is gone";
     EXPECT_EQ(numbers.resident, 1U) << "the copy was published as if it were the shared entry (only the warm-up's is)";
-    EXPECT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Uploading);
+    EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Uploading);
 
     // FRAME TWO, MEASURED: the copy uploads through the SHARED stream table (one upload per `(buffer, revision)`, see
     // ContentGeometry's ensureStream), so this frame's copy ALIASED the first one's bytes and copied nothing - a competitor
@@ -286,21 +286,21 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     const MemoryStats after = device->memoryStats();
     EXPECT_EQ(after.allocations - before.allocations, 0U) << "a second copy re-uploaded bytes the first copy had put in the table";
     EXPECT_EQ(after.used_bytes, before.used_bytes) << "a steady copy frame allocated nothing";
-    EXPECT_EQ(device->residence().numbers().copies, 2U) << "the second frame did not copy too";
+    EXPECT_EQ(device->residency().numbers().copies, 2U) << "the second frame did not copy too";
 
     // THE OTHER DRIVER ABANDONS ITS FILL: the key returns to Absent (P1's prevention), so the next frame may build it.
     other.claim.withdraw();
-    EXPECT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Absent);
+    EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Absent);
 
     // FRAME THREE: this driver now wins the key and publishes it - the claim survives the frame and becomes Resident
     // when the fence proves the fill complete (not when the head returns).
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
-    numbers = device->residence().numbers();
+    numbers = device->residency().numbers();
     EXPECT_EQ(numbers.claims, 3U) << "the frame that should have won the key did not claim it";
     EXPECT_EQ(numbers.published, 2U) << "the frame that won the key did not publish it";
     EXPECT_EQ(numbers.resident, 2U) << "the published key is not resident beside the warm-up's";
     EXPECT_EQ(numbers.uploading, 0U) << "a published key was left Uploading";
-    EXPECT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Resident);
+    EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Resident);
     // PUBLISHING NAMES THE BYTES THE COPIES ALREADY UPLOADED - it does not copy them again (see `ensureStream`). That the
     // published entry really is resident is what frame four proves: a USED key allocates nothing.
     EXPECT_EQ(device->memoryStats().used_bytes, before.used_bytes) << "publishing uploaded bytes that were already resident";
@@ -312,8 +312,8 @@ TEST(VkResidenceWireTest, AKeyAnotherDriverIsFillingIsCopiedForThisFrameAndDisca
     const MemoryStats steady = device->memoryStats();
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
     EXPECT_EQ(device->memoryStats().allocations, steady.allocations) << "a steady frame uploaded the geometry again";
-    EXPECT_EQ(device->residence().numbers().copies, 2U);
-    EXPECT_EQ(device->residence().numbers().claims, 3U);
+    EXPECT_EQ(device->residency().numbers().copies, 2U);
+    EXPECT_EQ(device->residency().numbers().claims, 3U);
 
     backend->shutdown();
 }
@@ -380,7 +380,7 @@ TEST(VkResidenceWireTest, TwoDriversFirstDrawingOneGeometryShareOneEntryAndAtMos
 
     // THE BOUND, WHATEVER THE INTERLEAVING: one claim won, one fill published, at most one copy built - so the same
     // geometry was uploaded at most twice, which is T4's acceptance criterion at the device level.
-    const ResidencyClaims::Numbers numbers = device->residence().numbers();
+    const ResidencyClaims::Numbers numbers = device->residency().numbers();
     EXPECT_EQ(numbers.claims, 1U) << "two drivers both won the same key";
     EXPECT_EQ(numbers.published, 1U) << "the winning driver did not publish";
     EXPECT_EQ(numbers.resident, 1U);
@@ -441,21 +441,21 @@ TEST(VkResidenceWireTest, ARefusedBuildIsWithdrawnInsteadOfPublished)
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(big_geometry, program)), nullptr);
     EXPECT_GT(refusals, 0) << "the injection was never reached: the case proved nothing";
 
-    EXPECT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Absent)
+    EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Absent)
         << "a refused build was left Uploading or published as usable";
-    EXPECT_EQ(device->residence().numbers().uploading, 0U) << "a refused build left its key Uploading (P1)";
-    EXPECT_EQ(device->residence().numbers().resident, 1U) << "a refused build was published (only the warm-up's key is)";
+    EXPECT_EQ(device->residency().numbers().uploading, 0U) << "a refused build left its key Uploading (P1)";
+    EXPECT_EQ(device->residency().numbers().resident, 1U) << "a refused build was published (only the warm-up's key is)";
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 1U)
         << "the refused stream was not reported to the host";
 
     // THE HOST LETS GO AND THE POOL RECOVERS: the release forgets the failed entry, and the next frame builds it.
     device->setMemoryBlockCreator({});
     ASSERT_TRUE(backend->releaseContent(big_geometry.get()));
-    EXPECT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Absent);
+    EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Absent);
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(big_geometry, program)), nullptr);
-    EXPECT_EQ(device->residence().numbers().published, 2U) << "the rebuilt key was not published beside the warm-up's";
-    EXPECT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Resident);
-    EXPECT_EQ(device->residence().numbers().uploading, 0U);
+    EXPECT_EQ(device->residency().numbers().published, 2U) << "the rebuilt key was not published beside the warm-up's";
+    EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Resident);
+    EXPECT_EQ(device->residency().numbers().uploading, 0U);
 
     backend->shutdown();
 }
@@ -478,17 +478,17 @@ TEST(VkResidenceWireTest, AReleasedGeometryIsForgottenSoTheNextFrameMayBuildItAg
     const vn::sptr<const vn::graphics::GeometryDescription> description = geometry->description();
 
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
-    ASSERT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Resident);
-    ASSERT_EQ(device->residence().numbers().published, 1U);
+    ASSERT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Resident);
+    ASSERT_EQ(device->residency().numbers().published, 1U);
 
     ASSERT_TRUE(backend->releaseContent(geometry.get()));
-    EXPECT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Absent)
+    EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Absent)
         << "the released key stayed in the table";
-    EXPECT_EQ(device->residence().numbers().resident, 0U);
+    EXPECT_EQ(device->residency().numbers().resident, 0U);
 
     // THE NEXT FRAME CLAIMS AND BUILDS IT AGAIN: the release forgot the key, so the driver may and does win it.
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(geometry, program)), nullptr);
-    const ResidencyClaims::Numbers numbers = device->residence().numbers();
+    const ResidencyClaims::Numbers numbers = device->residency().numbers();
     EXPECT_EQ(numbers.claims, 2U) << "the released key was not claimable again";
     EXPECT_EQ(numbers.published, 2U) << "the rebuilt key was not published";
     EXPECT_EQ(numbers.resident, 1U);
@@ -541,7 +541,7 @@ TEST(VkResidenceWireTest, AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain)
     expectRed(before.values, "the frame before the edit");
 
     // THE EDIT: every vertex moves right, out of the target, announced ON THE BUFFER when the scope ends. The geometry
-    // revision, the description and the verdict of the residence table all stay what they were.
+    // revision, the description and the verdict of the residency table all stay what they were.
     {
         auto edit = position_buffer->edit();
         float* const values = edit.data();
@@ -561,10 +561,10 @@ TEST(VkResidenceWireTest, AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain)
 
     // THE ENTRY WAS NOT REBUILT AS A NEW KEY: the edit is a stream replacement inside a resident geometry, so the table
     // keeps one claim and one publish - a second build would mean a byte edit had become a shape change.
-    const ResidencyClaims::Numbers numbers = device->residence().numbers();
+    const ResidencyClaims::Numbers numbers = device->residency().numbers();
     EXPECT_EQ(numbers.claims, 1U) << "a byte edit claimed the geometry again";
     EXPECT_EQ(numbers.resident, 1U);
-    EXPECT_EQ(device->residence().stateOf(description->ref()), ResidencyClaims::State::Resident);
+    EXPECT_EQ(device->residency().stateOf(description->ref()), ResidencyClaims::State::Resident);
 
     backend->shutdown();
 }

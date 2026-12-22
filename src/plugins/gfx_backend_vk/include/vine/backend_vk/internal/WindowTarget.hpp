@@ -9,11 +9,11 @@
 #include <volk.h>
 
 #include <vine/String.hpp>
+#include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/DynamicRendering.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/WindowPresentTarget.hpp>
-#include <vine/backend_vk/internal/TargetPlan.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -173,11 +173,11 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      *
      * @param commands The command buffer being recorded (outside any rendering instance).
      * @param load     The pass' load policy and clear values (one colour attachment, one depth attachment).
-     * @param tally    Receives what the pass' entry dependency cost (see `RecordingTally`), or null.
+     * @param tally    Receives what the pass' entry dependency cost (see `BarrierTally`), or null.
      *
      * @warning The caller acquired an image first (@ref acquire) and ends the pass with @ref endPass.
      */
-    void beginPass(VkCommandBuffer commands, const PassAttachmentOps& load, RecordingTally* tally = nullptr);
+    void beginPass(VkCommandBuffer commands, const PassAttachmentOps& load, BarrierTally* tally = nullptr);
 
     /**
      * @brief Closes the rendering instance @ref beginPass opened.

@@ -1368,7 +1368,7 @@ TEST(VkMultiSessionTest, AFrameKeepsTheContentItResolvedUntilTheFrameEnds)
 {
     // THE OTHER HALF OF THE CONTENT WINDOW: one engine RECORDS while another engine's frames END. Every frame end runs
     // the park's turn, so a release announced while this frame records is one turn away from destroying the streams this
-    // frame's command buffer already bound - unless the frame keeps the entry it resolved (`FrameBuilds::borrow`).
+    // frame's command buffer already bound - unless the frame keeps the entry it resolved (`FrameAdmissions::borrow`).
     //
     // THE EVIDENCE IS THE SANITIZER RUN: with the borrow removed, the parked `VkBuffer` is destroyed at one of the other
     // driver's frame ends and this frame then submits a command buffer naming it (ASan: heap-use-after-free). What the
@@ -1542,7 +1542,7 @@ TEST(VkMultiSessionTest, AReleaseRacingAFramesContentNeverLeavesACommandBufferNa
 {
     // T60: CONTENT IS THE SAME WINDOW THE TARGET HALF CLOSED. A frame head resolves the geometry streams and the
     // pipelines its commands name; a host may release that content at any moment afterwards (`R6`: a release does not
-    // wait for the frames in flight). Before the frame kept what it resolved (`FrameBuilds::borrow`), the
+    // wait for the frames in flight). Before the frame kept what it resolved (`FrameAdmissions::borrow`), the
     // park could destroy a `VkBuffer` that a live command buffer had already bound.
     //
     // THE INTERLEAVING IS NOT FORCED - nothing sits on the other side of the cache lock - so what this case requires is

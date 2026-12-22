@@ -78,14 +78,12 @@ bool sameScissor(const VkRect2D& left, const VkRect2D& right) noexcept
  *   backend-neutral - while Vulkan defines framebuffer coordinates with the origin at the TOP-left and a depth
  *   range of [0, 1] that this backend reads with the GREATER comparison (see StateMapping::compareOp): a nearer
  *   fragment must own the LARGER stored value.
- * - One matrix carries both parts, exactly as the reference backend's `foldToDeviceClip` does: y is negated
- *   (diag(1, -1, 1, 1) makes the picture upright in the device's top-left framebuffer space) and z is
- *   mapped to `0.5 - 0.5 z` (near -1 -> 1, far +1 -> 0, matching the depth the pass clears to). The winding this
- *   leaves is stated once, by measurement, in StateMapping::kFrontFace.
+ * - One matrix carries both parts: y is negated (diag(1, -1, 1, 1) makes the picture upright in the device's
+ *   top-left framebuffer space) and z is mapped to `0.5 - 0.5 z` (near -1 -> 1, far +1 -> 0, matching the depth the
+ *   pass clears to). The winding this leaves is stated once, by measurement, in StateMapping::kFrontFace.
  * - FOLDING ONLY Y WAS A DEPTH BUG: the fragments' stored depths kept the OpenGL direction, so with GREATER the
- *   FARTHER fragment won whenever two overlapped. This backend's own tests had stated their depths in the folded
- *   direction, which is why they could not see it; the parity suite, which hands the SAME frame to both backends,
- *   did (M7).
+ *   FARTHER fragment won whenever two overlapped. A test that states its depths in the folded direction agrees with
+ *   itself and misses it - the depth has to be read back against the folded convention.
  *
  * @param projection The camera's clip-space projection.
  * @return The same projection in the device's clip convention.
@@ -100,21 +98,24 @@ vn::math::Mat4d foldToDeviceClip(const vn::math::Mat4d& projection) noexcept
 }
 
 /**
- * @brief Fills the push range from a pass' camera and one drawable's model-view placement.
+ * @brief Fills the push range from a camera projection ALREADY folded to the device's clip convention and one
+ *        drawable's model-view placement.
  *
  * @details
  * - THE MODEL-VIEW PRODUCT IS THE CALLER'S (`view * model`): the draw block's normal matrix is the inverse transpose
  *   of the same product (`packDrawBlock`), so a recorded command multiplies it ONCE and hands the one value to both
  *   consumers.
+ * - THE FOLDED PROJECTION IS THE PACKET'S: the camera belongs to the draw packet, not to one command of it, so the
+ *   caller folds it once per packet (see ContentDraw::record) and this function only copies the bytes.
  *
- * @param camera     The pass' camera snapshot (its projection is folded, see foldToDeviceClip).
- * @param model_view `view * model` for THIS drawable, column-major.
+ * @param folded_projection The camera's projection in the device's clip convention (see foldToDeviceClip).
+ * @param model_view        `view * model` for THIS drawable, column-major.
  * @return The range's bytes.
  */
-detail::PushRangeConstants pushConstantsOf(const vn::graphics::CameraSnapshot& camera, const vn::math::Mat4d& model_view) noexcept
+detail::PushRangeConstants pushConstantsOf(const vn::math::Mat4d& folded_projection, const vn::math::Mat4d& model_view) noexcept
 {
     detail::PushRangeConstants push{};
-    copyMatrix(foldToDeviceClip(camera.projection), push.projection);
+    copyMatrix(folded_projection, push.projection);
     copyMatrix(model_view, push.model_view);
     return push;
 }
@@ -220,15 +221,15 @@ vn::graphics::VineShadowBlock buildShadowBlock(const ShadowSource& shadow, const
 } // namespace
 
 ContentDraw::ContentDraw(ContentCaches& device_caches, FrameScratch& frame_scratch) noexcept
-  : caches(device_caches)
-  , scratch(frame_scratch)
+  : caches_(device_caches)
+  , scratch_(frame_scratch)
 {
 }
 
 void ContentDraw::beginFrame() noexcept
 {
     // A NEW COMMAND BUFFER HOLDS NOTHING (see the header): what the last frame set is not a fact about this one.
-    recorded = RecordedState{};
+    recorded_ = RecordedState{};
 }
 
 std::uint64_t ContentDraw::stateCommands() const noexcept
@@ -238,10 +239,10 @@ std::uint64_t ContentDraw::stateCommands() const noexcept
 
 void ContentDraw::bindPipeline(const VkCommandBuffer commands, const VkPipeline pipeline) noexcept
 {
-    if (recorded.pipeline == pipeline) {
+    if (recorded_.pipeline == pipeline) {
         return;
     }
-    caches.table().vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    caches_.table().vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     ++state_commands_;
     // THE STATE SURVIVES THE BIND, BECAUSE THE DYNAMIC SET IS A CONSTANT HERE. A bind resets no dynamic state, and a
     // value only stops being usable when the NEW pipeline does not declare that state. Every pipeline this backend
@@ -249,65 +250,65 @@ void ContentDraw::bindPipeline(const VkCommandBuffer commands, const VkPipeline 
     // states, so every value the buffer holds is still a value the new pipeline reads: re-stating the rectangle after
     // each bind would be one command per item with no new meaning (the case `TwoAlternatingPipelinesRestateNoState`
     // pins it). An edit that gives a SECOND builder a narrower list must reset the shadow where it binds.
-    recorded.pipeline = pipeline;
+    recorded_.pipeline = pipeline;
 }
 
 void ContentDraw::recordCallState(const VkCommandBuffer                     commands,
                                   const VkViewport&                         viewport,
                                   const VkRect2D&                           scissor,
                                   const vn::graphics::ResolvedCommandState& resolved,
+                                  const DynamicState&                       dynamic,
                                   const std::uint32_t                       color_attachments,
                                   const float                               depth_bias_units,
                                   const float                               depth_bias_factor,
                                   const bool                                reverses_winding) noexcept
 {
-    const VolkDeviceTable& table = caches.table();
+    const VolkDeviceTable& table = caches_.table();
 
     // THE RECTANGLE IS A PASS FACT (it is computed from the pass' draw size), so a pass with N draws used to state it N
     // times. Now it is stated when it differs - which, inside one pass, is never after the first draw.
-    if (!recorded.viewport_set || !sameViewport(recorded.viewport, viewport)) {
+    if (!recorded_.viewport_set || !sameViewport(recorded_.viewport, viewport)) {
         table.vkCmdSetViewport(commands, 0U, 1U, &viewport);
-        recorded.viewport     = viewport;
-        recorded.viewport_set = true;
+        recorded_.viewport     = viewport;
+        recorded_.viewport_set = true;
         ++state_commands_;
     }
-    if (!recorded.scissor_set || !sameScissor(recorded.scissor, scissor)) {
+    if (!recorded_.scissor_set || !sameScissor(recorded_.scissor, scissor)) {
         table.vkCmdSetScissor(commands, 0U, 1U, &scissor);
-        recorded.scissor     = scissor;
-        recorded.scissor_set = true;
+        recorded_.scissor     = scissor;
+        recorded_.scissor_set = true;
         ++state_commands_;
     }
 
-    // THE DYNAMIC HALF IS THE SEAM'S VALUE (`DynamicState`), so a change to it lands in one place; the device's range is
-    // this layer's clamp (a width above it is an invalid command).
-    const DynamicState dynamic    = resolveDynamicState(resolved);
-    const float                     line_width = std::clamp(dynamic.line_width, 1.0F, caches.lineWidthLimit());
-    if (!recorded.line_width_set || recorded.line_width != line_width) {
+    // THE DYNAMIC HALF IS THE SEAM'S VALUE (`DynamicState`), resolved once by the caller; the device's range is this
+    // layer's clamp (a width above it is an invalid command).
+    const float line_width = std::clamp(dynamic.line_width, 1.0F, caches_.lineWidthLimit());
+    if (!recorded_.line_width_set || recorded_.line_width != line_width) {
         table.vkCmdSetLineWidth(commands, line_width);
-        recorded.line_width     = line_width;
-        recorded.line_width_set = true;
+        recorded_.line_width     = line_width;
+        recorded_.line_width_set = true;
         ++state_commands_;
     }
-    if (!recorded.depth_bias_set || recorded.depth_bias_units != depth_bias_units || recorded.depth_bias_factor != depth_bias_factor) {
+    if (!recorded_.depth_bias_set || recorded_.depth_bias_units != depth_bias_units || recorded_.depth_bias_factor != depth_bias_factor) {
         table.vkCmdSetDepthBias(commands, depth_bias_units, 0.0F, depth_bias_factor);
-        recorded.depth_bias_units  = depth_bias_units;
-        recorded.depth_bias_factor = depth_bias_factor;
-        recorded.depth_bias_set    = true;
+        recorded_.depth_bias_units  = depth_bias_units;
+        recorded_.depth_bias_factor = depth_bias_factor;
+        recorded_.depth_bias_set    = true;
         ++state_commands_;
     }
 
     // THE RASTER HALF: cull, polygon mode, depth test/write/compare and blend - commands since `T54`, and each stated only
     // when it differs from what the buffer already holds.
     const VkPolygonMode polygon = StateMapping::polygonMode(resolved.state.polygonMode);
-    if (!recorded.raster_set || recorded.polygon != polygon) {
+    if (!recorded_.raster_set || recorded_.polygon != polygon) {
         table.vkCmdSetPolygonModeEXT(commands, polygon);
-        recorded.polygon = polygon;
+        recorded_.polygon = polygon;
         ++state_commands_;
     }
     const VkCullModeFlags cull = StateMapping::cullMode(resolved.state.cullMode);
-    if (!recorded.raster_set || recorded.cull != cull) {
+    if (!recorded_.raster_set || recorded_.cull != cull) {
         table.vkCmdSetCullMode(commands, cull);
-        recorded.cull = cull;
+        recorded_.cull = cull;
         ++state_commands_;
     }
     // THE FRONT FACE FOLLOWS THE DRAW, NOT THE PICTURE (graphics-scene.md §2.13, `DrawItem::reversesWinding`): a
@@ -315,30 +316,30 @@ void ContentDraw::recordCallState(const VkCommandBuffer                     comm
     // and then `CullMode` and `gl_FrontFacing` (two-sided shading) both mean the AUTHORED side. Unmirrored draws keep
     // the pipeline's constant, so the usual pass states nothing here.
     const VkFrontFace front_face = StateMapping::frontFace(reverses_winding);
-    if (!recorded.raster_set || recorded.front_face != front_face) {
+    if (!recorded_.raster_set || recorded_.front_face != front_face) {
         table.vkCmdSetFrontFace(commands, front_face);
-        recorded.front_face = front_face;
+        recorded_.front_face = front_face;
         ++state_commands_;
     }
     const VkBool32 depth_test = resolved.state.depth.test ? VK_TRUE : VK_FALSE;
-    if (!recorded.raster_set || recorded.depth_test != depth_test) {
+    if (!recorded_.raster_set || recorded_.depth_test != depth_test) {
         table.vkCmdSetDepthTestEnable(commands, depth_test);
-        recorded.depth_test = depth_test;
+        recorded_.depth_test = depth_test;
         ++state_commands_;
     }
     const VkBool32 depth_write = resolved.state.depth.write ? VK_TRUE : VK_FALSE;
-    if (!recorded.raster_set || recorded.depth_write != depth_write) {
+    if (!recorded_.raster_set || recorded_.depth_write != depth_write) {
         table.vkCmdSetDepthWriteEnable(commands, depth_write);
-        recorded.depth_write = depth_write;
+        recorded_.depth_write = depth_write;
         ++state_commands_;
     }
     const VkCompareOp depth_compare = StateMapping::compareOp(resolved.state.depth.compare);
-    if (!recorded.raster_set || recorded.depth_compare != depth_compare) {
+    if (!recorded_.raster_set || recorded_.depth_compare != depth_compare) {
         table.vkCmdSetDepthCompareOp(commands, depth_compare);
-        recorded.depth_compare = depth_compare;
+        recorded_.depth_compare = depth_compare;
         ++state_commands_;
     }
-    recorded.raster_set = true;
+    recorded_.raster_set = true;
 
     // A DEPTH-ONLY PASS HAS NO ATTACHMENT TO BLEND INTO, so it states no blend at all - the content rule for an MRT
     // target too (its attachments hold data, not a surface), which is why "enabled" is decided here rather than sent.
@@ -348,8 +349,8 @@ void ContentDraw::recordCallState(const VkCommandBuffer                     comm
     const VkBool32      blend_enabled = color_attachments == 1U && resolved.state.blend.enabled ? VK_TRUE : VK_FALSE;
     const VkBlendFactor blend_src     = StateMapping::blendFactor(resolved.state.blend.src);
     const VkBlendFactor blend_dst     = StateMapping::blendFactor(resolved.state.blend.dst);
-    if (recorded.blend_set && recorded.blend_enabled == blend_enabled && recorded.blend_src == blend_src && recorded.blend_dst == blend_dst &&
-        recorded.blend_attachments == color_attachments) {
+    if (recorded_.blend_set && recorded_.blend_enabled == blend_enabled && recorded_.blend_src == blend_src && recorded_.blend_dst == blend_dst &&
+        recorded_.blend_attachments == color_attachments) {
         return;
     }
     constexpr std::uint32_t kChunk = 8U;
@@ -372,11 +373,11 @@ void ContentDraw::recordCallState(const VkCommandBuffer                     comm
         table.vkCmdSetColorBlendEquationEXT(commands, first, count, equations);
         state_commands_ += 2U;
     }
-    recorded.blend_enabled     = blend_enabled;
-    recorded.blend_src         = blend_src;
-    recorded.blend_dst         = blend_dst;
-    recorded.blend_attachments = color_attachments;
-    recorded.blend_set         = true;
+    recorded_.blend_enabled     = blend_enabled;
+    recorded_.blend_src         = blend_src;
+    recorded_.blend_dst         = blend_dst;
+    recorded_.blend_attachments = color_attachments;
+    recorded_.blend_set         = true;
 }
 
 void ContentDraw::writeSlice(const VkDeviceSize                    slice,
@@ -385,16 +386,16 @@ void ContentDraw::writeSlice(const VkDeviceSize                    slice,
                              const vn::graphics::VineDrawBlock&     draw,
                              const vn::graphics::VineShadowBlock&   shadow) const noexcept
 {
-    std::byte* const bytes = scratch.slicePointer(slice);
+    std::byte* const bytes = scratch_.slicePointer(slice);
     if (bytes == nullptr) {
         return;
     }
     std::memcpy(bytes, &material, sizeof(material));
-    std::memcpy(bytes + scratch.lightsOffset(), &lights, sizeof(lights));
-    std::memcpy(bytes + scratch.drawOffset(), &draw, sizeof(draw));
+    std::memcpy(bytes + scratch_.lightsOffset(), &lights, sizeof(lights));
+    std::memcpy(bytes + scratch_.drawOffset(), &draw, sizeof(draw));
     // THE SHADOW BLOCK is the call's own statement (see buildShadowBlock); its `params.x = 0` is the engine's "no
     // shadow reached this pass" switch, which is what a pass that samples no map states.
-    std::memcpy(bytes + scratch.shadowOffset(), &shadow, sizeof(shadow));
+    std::memcpy(bytes + scratch_.shadowOffset(), &shadow, sizeof(shadow));
 }
 
 ContentDraw::DrawScope ContentDraw::DrawScope::forPass(const VkCommandBuffer         commands,
@@ -450,7 +451,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         *lights = LightCounts{};
     }
 
-    if (!caches.ready() || !scratch.ready() || scope.head == nullptr || scope.commands == VK_NULL_HANDLE || draw.commands == nullptr) {
+    if (!caches_.ready() || !scratch_.ready() || scope.head == nullptr || scope.commands == VK_NULL_HANDLE || draw.commands == nullptr) {
         return;
     }
     // NO CAMERA MEANS NO DRAW (see DrawPacket::camera): the pass issues nothing, and that is not a failure.
@@ -509,6 +510,9 @@ void ContentDraw::record(const DrawScope&                         scope,
     // THE SHADOW: the map the pass samples becomes a block for every command of the packet (the caster's slot, its
     // bias and the matrix that maps a fragment's view position into the producer's clip - see buildShadowBlock).
     const vn::graphics::VineShadowBlock shadow_block = buildShadowBlock(shadow, draw);
+    // THE CAMERA IS THE PACKET'S TOO: folding its projection is one matrix product for the whole packet, not one per
+    // command (see pushConstantsOf and foldToDeviceClip).
+    const vn::math::Mat4d folded_projection = foldToDeviceClip(draw.view.camera.projection);
 
     for (std::size_t command_index = 0; command_index < draw.commands->size(); ++command_index) {
         const vn::graphics::DrawItem& command = (*draw.commands)[command_index];
@@ -553,7 +557,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         // ONE SLICE OF THE FRAME'S RING, WRITTEN BY OFFSET (see UniformRing): no buffer is created for this draw, and
         // a frame that does not fit skips the draw and grows the ring before the next one.
         VkDeviceSize slice = 0;
-        if (!scratch.reserveSlice(slice)) {
+        if (!scratch_.reserveSlice(slice)) {
             refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::UniformRingFull),
                    vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
@@ -572,8 +576,8 @@ void ContentDraw::record(const DrawScope&                         scope,
         (void)vn::graphics::packDrawBlock(command.model_matrix, model_view, command.opacity, resolved.state.pointSize, draw_block);
         writeSlice(slice, material_block, lights_block, draw_block, shadow_block);
 
-        const VkDescriptorSet content_set = scratch.contentSetFor(slots, shadow_view, shadow_sampler);
-        const VkDescriptorSet draw_set    = content_set != VK_NULL_HANDLE ? scratch.drawSetFor() : VK_NULL_HANDLE;
+        const VkDescriptorSet content_set = scratch_.contentSetFor(slots, shadow_view, shadow_sampler);
+        const VkDescriptorSet draw_set    = content_set != VK_NULL_HANDLE ? scratch_.drawSetFor() : VK_NULL_HANDLE;
         if (content_set == VK_NULL_HANDLE || draw_set == VK_NULL_HANDLE) {
             refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),
@@ -590,6 +594,7 @@ void ContentDraw::record(const DrawScope&                         scope,
                         viewport,
                         scissor,
                         resolved,
+                        dynamic,
                         plan.color_attachments,
                         dynamic.polygon_offset.units,
                         dynamic.polygon_offset.factor,
@@ -598,21 +603,21 @@ void ContentDraw::record(const DrawScope&                         scope,
         // THE SLICE REACHES THE SHADERS AS A DYNAMIC OFFSET, in binding order across both sets - the order the table in
         // ContentAbi names: the material, the lights and the shadow block of set 0, then the draw block of set 1.
         const std::uint32_t offsets[4]{ static_cast<std::uint32_t>(slice),
-                                        static_cast<std::uint32_t>(slice + scratch.lightsOffset()),
-                                        static_cast<std::uint32_t>(slice + scratch.shadowOffset()),
-                                        static_cast<std::uint32_t>(slice + scratch.drawOffset()) };
-        caches.table().vkCmdBindDescriptorSets(commands,
+                                        static_cast<std::uint32_t>(slice + scratch_.lightsOffset()),
+                                        static_cast<std::uint32_t>(slice + scratch_.shadowOffset()),
+                                        static_cast<std::uint32_t>(slice + scratch_.drawOffset()) };
+        caches_.table().vkCmdBindDescriptorSets(commands,
                                              VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                             caches.contentPipelineLayout(),
+                                             caches_.contentPipelineLayout(),
                                              0U,
                                              2U,
                                              sets,
                                              4U,
                                              offsets);
 
-        const detail::PushRangeConstants push = pushConstantsOf(draw.view.camera, model_view);
-        caches.table().vkCmdPushConstants(commands,
-                                        caches.contentPipelineLayout(),
+        const detail::PushRangeConstants push = pushConstantsOf(folded_projection, model_view);
+        caches_.table().vkCmdPushConstants(commands,
+                                        caches_.contentPipelineLayout(),
                                         VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                                         0U,
                                         sizeof(push),
@@ -637,7 +642,7 @@ void ContentDraw::record(const DrawScope&                         scope,
             bind_offsets_.push_back(0U);
         }
         if (!bind_buffers_.empty()) {
-            caches.table().vkCmdBindVertexBuffers(commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
+            caches_.table().vkCmdBindVertexBuffers(commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
         }
 
         const std::uint32_t instance_count = plan.instance_buffer != VK_NULL_HANDLE ? command.instance_count : 1U;
@@ -645,11 +650,11 @@ void ContentDraw::record(const DrawScope&                         scope,
         if (plan.index_buffer != VK_NULL_HANDLE) {
             // ONE UPLOAD, N PRIMITIVES: the shared index stream starts at the buffer's own first element, so where this
             // primitive begins is `firstIndex` - a draw argument, not a second copy of the arena.
-            caches.table().vkCmdBindIndexBuffer(commands, plan.index_buffer, 0U, VK_INDEX_TYPE_UINT32);
-            caches.table().vkCmdDrawIndexed(commands, plan.index_count, instance_count, plan.first_index, 0, first_instance);
+            caches_.table().vkCmdBindIndexBuffer(commands, plan.index_buffer, 0U, VK_INDEX_TYPE_UINT32);
+            caches_.table().vkCmdDrawIndexed(commands, plan.index_count, instance_count, plan.first_index, 0, first_instance);
         }
         else if (plan.vertex_count > 0U) {
-            caches.table().vkCmdDraw(commands, plan.vertex_count, instance_count, 0U, first_instance);
+            caches_.table().vkCmdDraw(commands, plan.vertex_count, instance_count, 0U, first_instance);
         }
         else {
             refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
@@ -673,7 +678,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
         *lights = LightCounts{};
     }
 
-    if (!caches.ready() || !scratch.ready() || scope.head == nullptr || scope.commands == VK_NULL_HANDLE) {
+    if (!caches_.ready() || !scratch_.ready() || scope.head == nullptr || scope.commands == VK_NULL_HANDLE) {
         return;
     }
     // The same contract a content draw follows: no camera names no picture.
@@ -778,7 +783,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     // THE SAME RING AND THE SAME RULE as the content path: the constants are written into a slice and bound as dynamic
     // offsets; the set itself depends only on the images it names.
     VkDeviceSize slice = 0;
-    if (!scratch.reserveSlice(slice)) {
+    if (!scratch_.reserveSlice(slice)) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::UniformRingFull),
                    vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
@@ -788,7 +793,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
 
     const VkImageView shadow_view    = shadow.view != VK_NULL_HANDLE ? shadow.view : head.fallback_view;
     const VkSampler   shadow_sampler = head.shadow_sampler != VK_NULL_HANDLE ? head.shadow_sampler : head.fallback_sampler;
-    const VkDescriptorSet set            = scratch.fullscreenSetFor(slots, shadow_view, shadow_sampler);
+    const VkDescriptorSet set            = scratch_.fullscreenSetFor(slots, shadow_view, shadow_sampler);
     if (set == VK_NULL_HANDLE) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),
@@ -800,13 +805,14 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     // THE SAME STATE PATH AS THE CONTENT DRAW (see recordCallState), except the bias: this draw is the canonical triangle
     // at the far plane, so it states zero rather than the pass' polygon offset. It also states the SDK's front face
     // (false): a full-screen rectangle is generated in clip space and carries no placement to mirror.
-    recordCallState(commands, viewport, scissor, resolved, plan.color_attachments, 0.0F, 0.0F, false);
+    const DynamicState dynamic = resolveDynamicState(resolved);
+    recordCallState(commands, viewport, scissor, resolved, dynamic, plan.color_attachments, 0.0F, 0.0F, false);
     // The full-screen set's dynamic bindings are the lights and the shadow block, in binding order (see ContentAbi).
-    const std::uint32_t offsets[2]{ static_cast<std::uint32_t>(slice + scratch.lightsOffset()),
-                                     static_cast<std::uint32_t>(slice + scratch.shadowOffset()) };
-    caches.table().vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, caches.fullscreenPipelineLayout(), 0U, 1U, &set, 2U, offsets);
+    const std::uint32_t offsets[2]{ static_cast<std::uint32_t>(slice + scratch_.lightsOffset()),
+                                     static_cast<std::uint32_t>(slice + scratch_.shadowOffset()) };
+    caches_.table().vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, caches_.fullscreenPipelineLayout(), 0U, 1U, &set, 2U, offsets);
     // The full-screen triangle: three vertices generated from gl_VertexIndex, no buffer, no index stream.
-    caches.table().vkCmdDraw(commands, 3U, 1U, 0U, 0U);
+    caches_.table().vkCmdDraw(commands, 3U, 1U, 0U, 0U);
 }
 
 VN_BACKEND_VK_NS_END

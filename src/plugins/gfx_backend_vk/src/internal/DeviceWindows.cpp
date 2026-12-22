@@ -17,14 +17,14 @@ using vn::graphics::SurfaceTargetStatus;
 namespace
 {
 
-/// @brief The size a Probe device's own window comes up at (the reference backend's own default: 640x360).
+/// @brief The size a Probe device's own window comes up at (the device-created window's default: 640x360).
 constexpr int kProbeWindowWidth  = 640;
 constexpr int kProbeWindowHeight = 360;
 
 } // namespace
 
 DeviceWindows::DeviceWindows(DeviceCore& owner_device) noexcept
-  : owner(owner_device)
+  : owner_(owner_device)
 {
 }
 
@@ -120,7 +120,7 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
     // device keeps its session and runs the off-screen frames (the host may fix its window and ask again).
     if (presenting() && !surfaces_available) {
         const bool probe = ownsWindow();
-        owner.report(deviceDiagnostic(probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning,
+        owner_.report(deviceDiagnostic(probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning,
                                       probe ? DiagnosticCategory::InitFailed : DiagnosticCategory::UnsupportedRequest,
                                       u8"vk.window.present_unsupported",
                                       probe ? vn::String(u8"vk: the instance does not offer a surface extension the window a Probe device promised needs")
@@ -135,7 +135,7 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
         if (!ensureOwnWindow(&why)) {
             // A PROBE DEVICE PROMISED A WINDOW (it is what the creation input says), so not having one is a failed
             // session rather than a quiet degradation - a host that wants the off-screen form asks for None.
-            owner.report(deviceDiagnostic(DiagnosticSeverity::Error,
+            owner_.report(deviceDiagnostic(DiagnosticSeverity::Error,
                                           DiagnosticCategory::InitFailed,
                                           u8"vk.window.own_window_failed",
                                           why.empty() ? vn::String(u8"vk: the device-owned (Probe) window could not be brought up") : std::move(why)));
@@ -148,7 +148,7 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
         // reads, and a Warning like the other off-screen degradations (the session keeps running; a Probe promise is
         // what fails the session, see present_unsupported above).
         if (reports_.handle_missing.shouldReport()) {
-            owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
+            owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.window.handle_missing",
                                           u8"vk: DevicePresentation::Handle needs a valid native window handle; this device presents nothing"));
@@ -173,7 +173,7 @@ void DeviceWindows::createSurfaces(const VkInstance instance)
     for (const auto& surface : surfaces_) {
         vn::String why;
         if (!surface->createArea(instance, &why)) {
-            owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
+            owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.window.surface_failed",
                                           why.empty() ? vn::String(u8"vk: the host window's surface could not be created") : std::move(why)));
@@ -198,7 +198,7 @@ void DeviceWindows::attachSurfaces(const WindowDevice& device)
             // ONE CODE, ONE EPISODE (review 48 F3): the same `reports_.attach` createTarget reads, so the bring-up
             // refusal and a later target ask cannot report the same condition twice.
             if (reports_.attach.shouldReport()) {
-                owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
+                owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.attach_failed",
                                               why.empty() ? vn::String(u8"vk: the window target could not be attached to this device") : std::move(why)));
@@ -223,7 +223,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
     if (!window_handle.isValid()) {
         if (!ownsWindow()) {
             if (reports_.handle_missing.shouldReport()) {
-                owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
+                owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.handle_missing",
                                               u8"vk: DevicePresentation::Handle needs a valid native window handle; this device presents nothing"));
@@ -233,7 +233,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
         vn::String why_window;
         if (!ensureOwnWindow(&why_window)) {
             if (reports_.own_window.shouldReport()) {
-                owner.report(
+                owner_.report(
                     deviceDiagnostic(DiagnosticSeverity::Warning,
                                      DiagnosticCategory::UnsupportedRequest,
                                      u8"vk.window.own_window_failed",
@@ -249,7 +249,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
         // of leaving the surface creation to fail with a message about a window nobody asked this device to serve.
         if (own_window_ == nullptr || !(own_window_->nativeHandle() == window_handle)) {
             if (reports_.foreign_window.shouldReport()) {
-                owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
+                owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.foreign_window",
                                               u8"vk: this device owns its window (DevicePresentation::Probe); a host that brings its own states Handle"));
@@ -265,7 +265,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
             // device presents nothing" are said once per episode, and a host that asked has to learn why the picture
             // it expected never appears.
             if (reports_.occupied.shouldReport()) {
-                owner.report(deviceDiagnostic(
+                owner_.report(deviceDiagnostic(
                     DiagnosticSeverity::Warning,
                     DiagnosticCategory::UnsupportedRequest,
                     u8"vk.window.occupied",
@@ -280,7 +280,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
         vn::String reason;
         if (!target->attach(*device, &reason)) {
             if (reports_.attach.shouldReport()) {
-                owner.report(deviceDiagnostic(DiagnosticSeverity::Warning,
+                owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.attach_failed",
                                               reason.empty() ? vn::String(u8"vk: the window target could not be attached to this device") : std::move(reason)));

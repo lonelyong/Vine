@@ -41,7 +41,7 @@ struct FrameScratch::Impl {
      *   nothing the previous frame recorded is still reading it.
      * - A FRAME THAT DOES NOT FIT IS SKIPPED, NOT GROWN IN PLACE: growing would destroy a buffer the command buffer
      *   being recorded already names. `demand` remembers what the frame asked for and beginFrame grows to it before
-     *   anything is recorded - the same "grow between frames" rule the reference backend's block storage states.
+     *   anything is recorded - the "grow between frames" rule (see C5).
      * - REPLACING IT DROPS THE SET CACHE: every cached set names the old buffer (see ensureRing).
      */
     struct UniformRing {

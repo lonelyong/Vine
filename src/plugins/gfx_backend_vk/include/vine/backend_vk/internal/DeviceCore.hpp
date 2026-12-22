@@ -16,26 +16,23 @@
 
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentCaches.hpp>
+#include <vine/backend_vk/internal/DeviceClock.hpp>
+#include <vine/backend_vk/internal/DeviceReports.hpp>
 #include <vine/backend_vk/internal/DeviceWindows.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
-#include <vine/backend_vk/internal/ImageLayout.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/PipelineCacheFile.hpp>
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
-#include <vine/backend_vk/internal/ResidencyClaims.hpp>
+#include <vine/backend_vk/internal/RetirementQueue.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/graphics/Capabilities.hpp>
-#include <vine/backend_vk/internal/DeviceClock.hpp>
-#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/FrameReport.hpp>
 #include <vine/graphics/ImageInput.hpp>
-#include <vine/graphics/RenderBackend.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/ReportOnce.hpp>
-#include <vine/backend_vk/internal/RetirementQueue.hpp>
-#include <vine/math/Matrix4x4.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -99,7 +96,7 @@ deviceDiagnostic(const vn::graphics::DiagnosticSeverity severity, const vn::grap
  *   their objects - it does not run a frame.
  * - LOCK ORDER. The locks here are local to one question and never nest on the hot path: the `body_gate` admits frame
  *   bodies (SHARED) and serialises host verbs (EXCLUSIVE); `clock_mutex` protects the clock and the retirement queue;
- *   `queue_submit` protects the Vulkan queue's external synchronization; `report_mutex` protects the host's diagnostic
+ *   `queue_submit_` protects the Vulkan queue's external synchronization; `report_mutex` protects the host's diagnostic
  *   sink; `reentry_mutex` protects the host-reentry episode's flag. The target table and the content caches own their
  *   own locks. A release (`releaseLater`) runs with no frame body and no cache lock held, so a parked act can take
  *   the clock or the pool's own lock without inverting an order.
@@ -111,24 +108,6 @@ deviceDiagnostic(const vn::graphics::DiagnosticSeverity severity, const vn::grap
  */
 class VN_BACKEND_VK_API DeviceCore final {
   public:
-    /**
-     * @brief What one session's persisted pipeline cache did (see `PipelineCacheFile`).
-     *
-     * @details
-     * - FIXED ONCE THE SESSION STARTED, except `cache_hits`, which is read from the content caches while the session is
-     *   up (see `Device::pipelineCacheReport`). Kept across `shutdown()` because the save happens as the session ends.
-     */
-    struct CacheBooks {
-        bool          persisted{ false };
-        bool          discarded{ false };
-        std::uint64_t loaded_bytes{ 0 };
-        std::uint64_t saved_bytes{ 0 };
-        bool          hits_measured{ false };
-        std::uint64_t cache_hits{ 0 };
-        bool          preload_handed{ false };
-        bool          preload_refused{ false };
-    };
-
     /**
      * @brief The answers this backend cannot serve, ONE EPISODE EACH (see ReportOnce).
      *
@@ -184,13 +163,6 @@ class VN_BACKEND_VK_API DeviceCore final {
     };
 
     MemoryReports memory_reports{};
-
-    /** @brief The retirement queue's numbers at one moment (see `Device::retirementNumbers`). */
-    struct RetirementSnapshot {
-        std::uint64_t pending{ 0 };
-        std::uint64_t released{ 0 };
-        std::uint64_t device_waits{ 0 };
-    };
 
     /**
      * @brief What one @ref submitAndWait did: the submission's number, the driver's two answers and the evidence rules
@@ -264,6 +236,23 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @param verb The verb's name, as the sentence names it (for example `u8"setRenderTarget()"`).
      */
     void reportHostReentry(const char8_t* verb);
+
+    /**
+     * @brief Takes the exclusive host-verb gate for @p verb and reports a re-entrant refusal once (see @ref body_gate).
+     *
+     * @details
+     * - THE ONE SPELLING OF "A HOST VERB OWNS THE GATE" (`G1` / `G6`): a host verb enters `body_gate` EXCLUSIVELY - it
+     *   waits for the frames in flight - and a call from a frame body's thread gets an empty lease, answers its own
+     *   refusal value, and reports ONE `vk.device.reentry` naming @p verb through @ref reportHostReentry. Every host
+     *   verb calls this, so the rule and the sentence that names the refused verb are stated once.
+     * - A READBACK IS THE ONE EXCEPTION: it takes the gate itself and answers `Failed` with no report (see
+     *   `Device::readColorImage`), because a sink calling back into the device is a host protocol violation rather
+     *   than a device fact for the frame's diagnostic channel.
+     *
+     * @param verb The verb's name, as the refusal sentence names it (for example `u8"memoryStats()"`).
+     * @return The exclusive lease; empty when this thread already holds the gate (the refusal was reported).
+     */
+    [[nodiscard]] FrameGate::Exclusive enterHostVerb(const char8_t* verb);
 
     /**
      * @brief Forwards one message the Vulkan loader or a validation layer produced.
@@ -399,7 +388,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *   when @p wait_semaphore is not null (its stage is @p wait_stage); the signal semaphore info is attached only
      *   when @p signal_semaphore is not null, at `VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT` (a signal's stage mask is not
      *   consulted, but it must be a valid value).
-     * - THE QUEUE LOCK IS PRIVATE TO THIS TYPE: `queue_submit` is taken for the `vkQueueSubmit2` call only - the fence
+     * - THE QUEUE LOCK IS PRIVATE TO THIS TYPE: `queue_submit_` is taken for the `vkQueueSubmit2` call only - the fence
      *   wait stays outside it, which is what keeps two frames' device time overlapping.
      * - THE DOOR AND THE NUMBER: one `refuseNextSubmit` is consumed before numbering; an armed door answers
      *   `VK_ERROR_OUT_OF_HOST_MEMORY` with `submission == 0`. `noteSubmission()` runs inside the lock, so the numbers
@@ -429,7 +418,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @brief Runs one readback copy's submit-and-wait under the device's queue lock (see ReadbackStaging::run).
      *
      * @details
-     * - THE ONE READER OF `queue_submit` FOR A READBACK: the staging unit stays seam-free and does not see the lock
+     * - THE ONE READER OF `queue_submit_` FOR A READBACK: the staging unit stays seam-free and does not see the lock
      *   (`C10`), so the device hands it the queue and its own external-synchronization lock.
      *
      * @param staging The copy to run (its command buffer is already recorded).
@@ -451,10 +440,10 @@ class VN_BACKEND_VK_API DeviceCore final {
      *
      * @return The numbers at this moment.
      */
-    [[nodiscard]] RetirementSnapshot retirementNumbers() const noexcept
+    RetirementNumbers retirementNumbers() const noexcept
     {
         const std::lock_guard<std::mutex> clock_held(clock_mutex);
-        RetirementSnapshot                numbers;
+        RetirementNumbers                 numbers;
         numbers.pending      = retirement.pending();
         numbers.released     = retirement.released();
         numbers.device_waits = retirement.deviceWaits();
@@ -611,7 +600,7 @@ class VN_BACKEND_VK_API DeviceCore final {
     ///
     /// `vkQueuePresentKHR` is the one queue call that does not take it: a window frame holds `body_gate` EXCLUSIVELY, so
     /// no other submitter can be inside while it presents (see executeFrame).
-    mutable std::mutex queue_submit{};
+    mutable std::mutex queue_submit_{};
 
     /**
      * @brief Parks @p destroy behind both windows (see releaseLater); called with the clock lock held.
@@ -706,12 +695,12 @@ class VN_BACKEND_VK_API DeviceCore final {
      *   application data directory was defaulted by its factory). An empty directory is "keep nothing", not a fault.
      * - THE KEY IS READ FROM THE DEVICE, ONCE, at initialize(): vendor / device / driver / API / `pipelineCacheUUID`,
      *   which is the identity a pipeline cache is only valid for.
-     * - `cache_books` is the session's answer (see Device::PipelineCacheReport); it is reset when a session starts and
+     * - `cache_books` is the session's answer (see PipelineCacheReport); it is reset when a session starts and
      *   KEPT when it ends, because the save is part of the ending.
      */
     std::filesystem::path cache_directory{};
     PipelineCacheKey      cache_key{};
-    CacheBooks            cache_books{};
+    PipelineCacheReport   cache_books{};
 
     /// The sample counts the device's COLOUR and DEPTH attachments both offer, as Vulkan spells them
     /// (`VK_SAMPLE_COUNT_*_BIT`): one target has one sample count, so a count either attachment cannot do is a count
@@ -754,7 +743,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      */
     std::uint32_t timestamp_valid_bits{ 0 };
 
-    /// M2's content path, DEVICE HALF: compiled programs, uploaded streams, pipelines, the shared layouts and the
+    /// THE CONTENT PATH, DEVICE HALF: compiled programs, uploaded streams, pipelines, the shared layouts and the
     /// image cache. The frame's own half (the uniform ring and the descriptor pool) is each driver's `FrameScratch`.
     ContentCaches caches{};
 
@@ -766,9 +755,8 @@ class VN_BACKEND_VK_API DeviceCore final {
      * @brief The device's submission clock and its park queue: WHEN an object a host released may really be destroyed.
      *
      * @details
-     * - ONE CLOCK, ONE PARK QUEUE, like the reference backend: whether a buffer or an image may be destroyed is a
-     *   question about the WHOLE device, because every frame reads the same objects - so the answer cannot live in a
-     *   session.
+     * - ONE CLOCK, ONE PARK QUEUE: whether a buffer or an image may be destroyed is a question about the WHOLE
+     *   device, because every frame reads the same objects - so the answer cannot live in a session.
      * - THE CLOCK IS THE DEVICE'S, NOT A SESSION'S: every submit takes the next number from it (inside the queue's
      *   external-synchronization lock, so the numbers follow the queue's own order) and reports that number's proof
      *   after the fence. Nothing here is per-driver, which is what makes an idle driver harmless (see DeviceClock).

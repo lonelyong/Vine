@@ -11,6 +11,7 @@
 #include <utility>
 
 #include <vine/backend_vk/internal/FrameDriver.hpp>
+#include <vine/math/Matrix4x4.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -162,6 +163,15 @@ void DeviceCore::reportHostReentry(const char8_t* verb)
                                 u8" was called from inside a frame body (a hook or a sink called back into "
                                 u8"the device); it did nothing - the verb needs the frames in flight to "
                                 u8"end, so ask between frames"));
+}
+
+FrameGate::Exclusive DeviceCore::enterHostVerb(const char8_t* const verb)
+{
+    FrameGate::Exclusive lock = body_gate.enterExclusive();
+    if (!lock) {
+        reportHostReentry(verb);
+    }
+    return lock;
 }
 
 void DeviceCore::reportDriverMessage(int severity_flags, const char* text)
@@ -339,9 +349,9 @@ DeviceCore::SubmissionOutcome DeviceCore::submitAndWait(const VkCommandBuffer co
 
     SubmissionOutcome outcome;
     outcome.submit = [&]() {
-        // THE QUEUE IS EXTERNALLY SYNCHRONIZED (see queue_submit): another driver may be submitting on its own thread
+        // THE QUEUE IS EXTERNALLY SYNCHRONIZED (see queue_submit_): another driver may be submitting on its own thread
         // right now, and the lock is taken for the driver call only - the fence wait below stays outside it.
-        const std::lock_guard<std::mutex> submit_held(queue_submit);
+        const std::lock_guard<std::mutex> submit_held(queue_submit_);
         if (takeSubmitRefusal()) {
             return VK_ERROR_OUT_OF_HOST_MEMORY; // the test door (see Device::refuseNextSubmit): a failure, not a loss
         }
@@ -382,7 +392,7 @@ DeviceCore::SubmissionOutcome DeviceCore::submitAndWait(const VkCommandBuffer co
 
 StagingRunResult DeviceCore::runStaging(ReadbackStaging& staging) noexcept
 {
-    return staging.run(queue, queue_submit);
+    return staging.run(queue, queue_submit_);
 }
 
 void DeviceCore::releaseAllParked()
@@ -410,7 +420,7 @@ void DeviceCore::releaseLater(std::weak_ptr<const void> named, std::function<voi
     }
     // NO EVIDENCE, SO NO PARKING: the honest answer to "we cannot prove it" is to stop the device (and count it),
     // never to guess a window that would destroy an object a submitted command buffer still names. The idle is a
-    // host call on every queue, so it takes the queue's external-synchronization lock (see queue_submit): a frame
+    // host call on every queue, so it takes the queue's external-synchronization lock (see queue_submit_): a frame
     // on another thread may be inside its submit right now (a release runs beside frames, R6). ANY BODY STILL
     // RECORDING IS WAITED OUT FIRST: a body holds a frame window from its first line, so "no window" already
     // means "no body" - the gate is how this device SAYS that, and a refusal can only mean this thread is inside
@@ -418,7 +428,7 @@ void DeviceCore::releaseLater(std::weak_ptr<const void> named, std::function<voi
     const FrameGate::Exclusive bodies = body_gate.enterExclusive();
     (void)bodies;
     if (device != VK_NULL_HANDLE) {
-        const std::lock_guard<std::mutex> submit_held(queue_submit);
+        const std::lock_guard<std::mutex> submit_held(queue_submit_);
         (void)device_table.vkDeviceWaitIdle(device);
     }
     {
@@ -504,8 +514,8 @@ bool DeviceCore::resolveShadowSource(std::span<const vn::graphics::ImageSource> 
         }
         if (!map.isDepthPromoted()) {
             // The host said this target's depth is NOT to be read as a texture (RenderTarget::setDepthPromotion):
-            // binding it anyway would serve a picture the host declared it does not want, and the reference backend
-            // refuses the same map for the same reason (`DepthFacts` / `depthPlan().sampleable`).
+            // binding it anyway would serve a picture the host declared it does not want (`DepthFacts` /
+            // `depthPlan().sampleable`).
             continue;
         }
         if (std::find(lent.begin(), lent.end(), &map) != lent.end()) {

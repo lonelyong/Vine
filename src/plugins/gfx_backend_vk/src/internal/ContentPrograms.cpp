@@ -200,7 +200,7 @@ struct ContentPrograms::Impl {
     std::vector<vn::graphics::ContentRef> ended_programs{};
     /// How many pipelines were CREATED (a resize must leave this unmoved; see pipelinesCreated).
     std::uint64_t created_{ 0 };
-    /// M6's books (see Progress): cumulative builds and releases; the live total is counted from the table.
+    /// The books (see Progress): cumulative builds and releases; the live total is counted from the table.
     std::uint64_t program_builds_{ 0 };
     std::uint64_t pipeline_releases_{ 0 };
     /// Pipelines the driver reported as served from the cache (see setCreationFeedback): the persisted cache's witness.

@@ -8,15 +8,14 @@
 
 #include <volk.h>
 
-#include <vine/graphics/AttachmentPolicy.hpp>
-
-#include "ImageLayout.hpp"
+#include <vine/backend_vk/internal/ImageLayout.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
 /**
+ * @file BarrierPlan.hpp
  * @brief THE ONE PLACE where a neutral "what is this image being used for" becomes a Vulkan layout, stage and access
- *        mask.
+ *        mask, and where a barrier is built, batched and recorded.
  *
  * @details
  * - WHY A TABLE. This backend's `ImageLayout` states what an image is FOR (a colour attachment, a depth
@@ -25,8 +24,9 @@ VN_BACKEND_VK_NS_BEGIN
  *   inline wherever a barrier is needed is how a backend ends up with two answers for one pass; one function per
  *   direction keeps the answer single.
  * - WHY THE INPUT IS THIS MODULE'S AND NOT THE SDK'S. The SDK states only what every family can answer
- *   (`LoadOp` / `StoreOp`, and what a pass declares); a LAYOUT is one family's spelling of "this image is being
- *   written as colour", so it lives here with the table that consumes it (backlog T15, review 8 §4.7/§4.8).
+ *   (what a pass declares, and the load/store ops `DynamicRendering` maps); a LAYOUT is one family's spelling of
+ *   "this image is being written as colour", so it lives here with the table that consumes it (backlog T15,
+ *   review 8 §4.7/§4.8).
  *   A second API family replaces THIS TABLE and this input, not the seam.
  * - SYNCHRONISATION 2, NOT THE VULKAN-1.0 FORM. The floor is Vulkan 1.3, so a barrier is a
  *   `VkImageMemoryBarrier2` inside a `VkDependencyInfo` and is recorded by `vkCmdPipelineBarrier2`: the stage masks live
@@ -44,30 +44,16 @@ VN_BACKEND_VK_NS_BEGIN
  *
  * @note Not thread-safe only in the sense that every function here is stateless; they may be called from any thread.
  */
-struct ImageState {
-    VkImageLayout         layout{ VK_IMAGE_LAYOUT_UNDEFINED };         // The layout that usage requires.
-    VkPipelineStageFlags2 stages{ VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT }; // The stages a barrier must synchronise.
-    VkAccessFlags2        access{ 0 };                                 // The memory a barrier must make visible.
-};
 
 /**
- * @brief The stage a PASS' clock boundary is written at: `ALL_COMMANDS`, because a timestamp answers "when did
- *        everything before it finish".
- *
- * @details
- * - WHAT IT REPLACES. The boundary used to be written at `TOP_OF_PIPE`, a stage that imposes no wait - so a pass' span
- *   measured when the command processor ARRIVED at the boundary, not when the pass' work was done. On a device with a
- *   command front-end that runs ahead of execution that number is queue latency; on a device that executes commands in
- *   order (a software rasteriser) it happens to look right, which is why the meaning is pinned HERE, as a value, and
- *   not only by a timing case: `VkPassTimingTest.AHeavyPassReportsMoreTimeThanACheapOne` states the property, this
- *   constant states the stage, and only the second is observable on every device.
- * - IT IS THE SAME RULE THE BARRIERS FOLLOW: a synchronisation point says what it WAITS for, and "everything" is what
- *   the end of a pass means (see `stateOf`).
+ * @brief One image usage's Vulkan spelling: the layout that usage requires, the stages a barrier must synchronise and
+ *        the memory it must make visible.
  */
-inline constexpr VkPipelineStageFlags2 kPassClockBoundaryStage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-
-/** @brief The stage a frame's clock STARTS at: no wait, because nothing before it is part of the frame. */
-inline constexpr VkPipelineStageFlags2 kFrameClockStartStage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
+struct ImageState {
+    VkImageLayout         layout{ VK_IMAGE_LAYOUT_UNDEFINED };           ///< The layout that usage requires.
+    VkPipelineStageFlags2 stages{ VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT }; ///< The stages a barrier must synchronise.
+    VkAccessFlags2        access{ 0 };                                   ///< The memory a barrier must make visible.
+};
 
 /**
  * @brief What one recording pass asked the queue to wait for: dependencies (the driver calls) and the barriers inside
@@ -82,7 +68,7 @@ inline constexpr VkPipelineStageFlags2 kFrameClockStartStage = VK_PIPELINE_STAGE
  * - CUMULATIVE, because it is a driver's lifetime counter (see `Device::recordingNumbers`): a test takes the delta
  *   around a frame, exactly as it does for the ring and the set cache.
  */
-struct RecordingTally {
+struct BarrierTally {
     std::uint64_t dependencies{ 0 }; ///< `vkCmdPipelineBarrier2` calls recorded (image and buffer barriers alike).
     std::uint64_t barriers{ 0 };     ///< The barriers those calls carried (image and buffer barriers alike).
 };
@@ -123,10 +109,10 @@ ImageState stateOf(ImageLayout usage) noexcept;
  * @param to   Usage the image is about to be in.
  * @return true when the two usages differ (the barrier also transitions the layout); false when they are identical.
  */
-bool requiresTransition(ImageLayout from, ImageLayout to) noexcept;
+bool transitionsLayout(ImageLayout from, ImageLayout to) noexcept;
 
 /**
- * @brief Builds the barrier that moves @p image from one usage to another.
+ * @brief Builds the barrier that moves @p image from one USAGE to another: the usage form of @ref barrierBetween.
  *
  * @details
  * - `oldLayout` / `newLayout` come from @p from and @p to, and the access masks from the same table, so a caller cannot
@@ -139,10 +125,10 @@ bool requiresTransition(ImageLayout from, ImageLayout to) noexcept;
  * @param aspect Aspect mask (colour or depth).
  * @return The barrier, ready to be recorded (see recordBarrier).
  */
-VkImageMemoryBarrier2 barrierFor(VkImage           image,
-                                              ImageLayout from,
-                                              ImageLayout to,
-                                               VkImageAspectFlags aspect) noexcept;
+VkImageMemoryBarrier2 barrierBetween(VkImage            image,
+                                     ImageLayout         from,
+                                     ImageLayout         to,
+                                     VkImageAspectFlags  aspect) noexcept;
 
 /**
  * @brief Gets the state a copy WRITES to: `TRANSFER_DST_OPTIMAL` with the transfer stage and write access.
@@ -187,9 +173,9 @@ ImageState transferReadState() noexcept;
  * @return The barrier, ready to be recorded (see recordBarrier).
  */
 VkImageMemoryBarrier2 barrierBetween(VkImage            image,
-                                                  const ImageState&  from,
-                                                  const ImageState&  to,
-                                                  VkImageAspectFlags aspect) noexcept;
+                                     const ImageState&   from,
+                                     const ImageState&   to,
+                                     VkImageAspectFlags  aspect) noexcept;
 
 /**
  * @brief Builds the barrier that moves a RANGE of @p image's subresources from one usage to another.
@@ -207,9 +193,9 @@ VkImageMemoryBarrier2 barrierBetween(VkImage            image,
  * @return The barrier, ready to be recorded (see recordBarrier).
  */
 VkImageMemoryBarrier2 barrierBetween(VkImage                        image,
-                                                  const ImageState&              from,
-                                                  const ImageState&              to,
-                                                  const VkImageSubresourceRange& range) noexcept;
+                                     const ImageState&              from,
+                                     const ImageState&              to,
+                                     const VkImageSubresourceRange& range) noexcept;
 
 /**
  * @brief Records ONE dependency carrying @p barriers, counting it in @p tally when one is given.
@@ -218,7 +204,7 @@ VkImageMemoryBarrier2 barrierBetween(VkImage                        image,
  * - THE BATCH IS THE POINT, NOT AN OPTIMISATION OF THE SAME STATEMENT. Vulkan describes the ordering a pass' entry
  *   needs as one `VkDependencyInfo` with N image barriers inside it; recording N dependencies that each carry one
  *   barrier is a different, larger command stream that says the same thing. Every engine that states a pass' entry
- *   transitions in one call does so for that reason, and the count is observable (`RecordingTally`).
+ *   transitions in one call does so for that reason, and the count is observable (`BarrierTally`).
  * - AN EMPTY BATCH RECORDS NOTHING: a pass with no image to move owes the queue no dependency.
  * - ONE PLACE names `vkCmdPipelineBarrier2`, still (see @ref recordBarrier).
  *
@@ -230,7 +216,7 @@ VkImageMemoryBarrier2 barrierBetween(VkImage                        image,
 void recordBarriers(const VolkDeviceTable&                 table,
                     VkCommandBuffer                        commands,
                     std::span<const VkImageMemoryBarrier2> barriers,
-                    RecordingTally*                        tally = nullptr) noexcept;
+                    BarrierTally*                          tally = nullptr) noexcept;
 
 /**
  * @brief Records one image barrier through synchronisation 2.
@@ -241,7 +227,7 @@ void recordBarriers(const VolkDeviceTable&                 table,
  *   is set - the barrier already carries both stage masks and both access masks (see @ref ImageState).
  * - A barrier that names no image is still legal to record (see @ref barrierBetween); the caller decides whether it is
  *   worth recording at all - and a barrier between two IDENTICAL states is worth recording whenever something has to be
- *   ordered (see @ref requiresTransition).
+ *   ordered (see @ref transitionsLayout).
  *
  * @param table    The device table to record through.
  * @param commands The command buffer being recorded.
@@ -251,7 +237,7 @@ void recordBarriers(const VolkDeviceTable&                 table,
 void recordBarrier(const VolkDeviceTable& table,
                    VkCommandBuffer        commands,
                    const VkImageMemoryBarrier2& barrier,
-                   RecordingTally*        tally = nullptr) noexcept;
+                   BarrierTally*          tally = nullptr) noexcept;
 
 /**
  * @brief A BUFFER's synchronisation state: the stages that must wait for the access, and the access they see.
@@ -314,7 +300,7 @@ VkBufferMemoryBarrier2 bufferBarrierBetween(VkBuffer           buffer,
  *
  * @details
  * - It is the one place the 1.3 command is named for a buffer too, so a copy's barriers are the same kind of command
- *   the image uploads record - and `RecordingTally` counts them the same way (one dependency, one barrier).
+ *   the image uploads record - and `BarrierTally` counts them the same way (one dependency, one barrier).
  *
  * @param table    The device table to record through.
  * @param commands The command buffer being recorded.
@@ -324,23 +310,7 @@ VkBufferMemoryBarrier2 bufferBarrierBetween(VkBuffer           buffer,
 void recordBufferBarrier(const VolkDeviceTable&        table,
                          VkCommandBuffer               commands,
                          const VkBufferMemoryBarrier2& barrier,
-                         RecordingTally*               tally = nullptr) noexcept;
-
-/**
- * @brief Gets the attachment load operation for @p op.
- *
- * @param op The pass' neutral load operation (see `PassAttachmentOps`).
- * @return The Vulkan attachment load operation.
- */
-VkAttachmentLoadOp loadOpOf(vn::graphics::LoadOp op) noexcept;
-
-/**
- * @brief Gets the attachment store operation for @p op.
- *
- * @param op The pass' neutral store operation (see `PassAttachmentOps`).
- * @return The Vulkan attachment store operation.
- */
-VkAttachmentStoreOp storeOpOf(vn::graphics::StoreOp op) noexcept;
+                         BarrierTally*                 tally = nullptr) noexcept;
 
 /**
  * @brief MOVES @p image to @p to, recording the barrier AND writing the record that says where it now is.
@@ -371,7 +341,7 @@ bool transitionImage(const VolkDeviceTable& table,
                      ImageLayout&           record,
                      ImageLayout            to,
                      VkImageAspectFlags     aspect,
-                     RecordingTally*        tally = nullptr) noexcept;
+                     BarrierTally*          tally = nullptr) noexcept;
 
 /**
  * @brief ONE PASS' MOVES, appended and then recorded as ONE dependency: each move writes the record it moved.
@@ -406,7 +376,7 @@ class BarrierBatch final {
      * @param storage  The caller's fixed array (one entry per move the caller may state).
      * @param tally    Receives what {@ref flush} recorded, or null.
      */
-    BarrierBatch(const VolkDeviceTable& table, VkCommandBuffer commands, std::span<VkImageMemoryBarrier2> storage, RecordingTally* tally = nullptr) noexcept;
+    BarrierBatch(const VolkDeviceTable& table, VkCommandBuffer commands, std::span<VkImageMemoryBarrier2> storage, BarrierTally* tally = nullptr) noexcept;
 
     BarrierBatch(const BarrierBatch&)            = delete;
     BarrierBatch& operator=(const BarrierBatch&) = delete;
@@ -454,7 +424,7 @@ class BarrierBatch final {
     const VolkDeviceTable*         table_{ nullptr };
     VkCommandBuffer                commands_{ VK_NULL_HANDLE };
     std::span<VkImageMemoryBarrier2> storage_{};
-    RecordingTally*                tally_{ nullptr };
+    BarrierTally*                  tally_{ nullptr };
     std::size_t                    used_{ 0U };
 };
 

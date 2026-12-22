@@ -359,7 +359,7 @@ There is exactly one answer to "when does this copy expire": the publication val
   the residency claims' locks are leaves. A change that needs a second lock inside one of them states the new order here, in this list, before it lands -
   that sentence is the whole defence against an ABBA, and it is cheaper than a lock-order detector.
 - **The shipped backend**: `vk` keeps the frame machinery on the session/driver (collection staging, frame-head snapshot, the device gate's two sides, `FrameHead` value plans,
-  a lock-free recording path), and wires `ResidencyClaims` into the frame (F4) — `ContentGeometry::ensureGeometry` asks the table first, and the frame-scoped `FrameBuilds`
+  a lock-free recording path), and wires `ResidencyClaims` into the frame (F4) — `ContentGeometry::ensureGeometry` asks the table first, and the frame-scoped `FrameAdmissions`
   publishes after the frame fence waits. The decision and its argument are in `../decisions/ADR-2026-11-15-device-is-a-pool-sessions-own-frames.md`, and the shape of the
   implementation is in `graphics-sessions.md` (types, lock table, state machines).
 

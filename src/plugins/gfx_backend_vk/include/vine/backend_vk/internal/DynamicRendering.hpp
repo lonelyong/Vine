@@ -7,11 +7,10 @@
 
 #include <volk.h>
 
+#include <vine/backend_vk/internal/BarrierPlan.hpp>
+#include <vine/backend_vk/internal/ImageLayout.hpp>
 #include <vine/graphics/AttachmentPolicy.hpp>
 #include <vine/graphics/FrameDescription.hpp>
-
-#include "BarrierPlan.hpp"
-#include "ImageLayout.hpp"
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -170,8 +169,8 @@ constexpr bool resolvesSampleBuffers(const bool multisampled, const bool last_wr
  * @details
  * - THE SEAM'S OWN VOCABULARY. A load is "keep what is there", "make a value" or "nothing to keep"; a store is
  *   "keep the result" or "nothing will read it" - `vn::graphics::LoadOp` / `StoreOp`, the neutral pair each family
- *   binds to its API. Stating them per attachment is what makes `BarrierPlan::loadOpOf` / `storeOpOf` the ONE place
- *   those facts become Vulkan enums, instead of a second conditional inside the recorder (`G1` / `G6`).
+ *   binds to its API. Stating them per attachment is what makes `loadOpOf` / `storeOpOf` the ONE place those facts
+ *   become Vulkan enums, instead of a second conditional inside the recorder (`G1` / `G6`).
  * - WHY THE STORE IS STATED AND NOT ASSUMED. This backend keeps every attachment's contents by default, but a
  *   MULTISAMPLED pass resolves into a separate picture: the SAMPLE BUFFERS are then content nothing can read, so
  *   keeping them is pure bandwidth and, on a tiled renderer, a tile flush nobody consumes (`G10`). `beginRendering`
@@ -245,6 +244,30 @@ PassAttachmentOps resolveAttachmentOps(bool                                  pre
                                                              std::size_t                           color_count) noexcept;
 
 /**
+ * @brief Gets the attachment load operation for @p op.
+ *
+ * @details
+ * - THE MAPPING LIVES WITH THE INSTANCE THAT STATES IT: `beginRendering` writes the result straight into
+ *   `VkRenderingAttachmentInfo::loadOp`, so the neutral op and its Vulkan spelling cannot drift into a second file.
+ *
+ * @param op The pass' neutral load operation (see `PassAttachmentOps`).
+ * @return The Vulkan attachment load operation.
+ */
+VkAttachmentLoadOp loadOpOf(vn::graphics::LoadOp op) noexcept;
+
+/**
+ * @brief Gets the attachment store operation for @p op.
+ *
+ * @details
+ * - THE MAPPING LIVES WITH THE INSTANCE THAT STATES IT: `beginRendering` writes the result straight into
+ *   `VkRenderingAttachmentInfo::storeOp`, so the neutral op and its Vulkan spelling cannot drift into a second file.
+ *
+ * @param op The pass' neutral store operation (see `PassAttachmentOps`).
+ * @return The Vulkan attachment store operation.
+ */
+VkAttachmentStoreOp storeOpOf(vn::graphics::StoreOp op) noexcept;
+
+/**
  * @brief Records the attachment transitions a pass needs, then `vkCmdBeginRendering`.
  *
  * @details
@@ -257,7 +280,7 @@ PassAttachmentOps resolveAttachmentOps(bool                                  pre
  * - ONE DEPENDENCY, NOT ONE PER ATTACHMENT. Every attachment barrier this pass needs is stated in ONE `VkDependencyInfo`
  *   - one `BarrierBatch` (`order`, then a single `flush`): a seven-attachment multisampled set states one command, not
  *   seven. Vulkan's model is that a dependency orders two sets of accesses; splitting it per image says the same thing
- *   more expensively, and the count is a number this backend publishes (see `RecordingTally`).
+ *   more expensively, and the count is a number this backend publishes (see `BarrierTally`).
  * - THE INSTANCE NAMES THE TABLE'S ROWS, NOT A SPELLING OF ITS OWN. Its `imageLayout` / `resolveImageLayout` are
  *   `stateOf(ImageLayout::ColorAttachment)`'s and `stateOf(ImageLayout::DepthAttachment)`'s `.layout` - the same rows
  *   the entry barriers are built from - so "which layout does this image hold when rendering" has one answer in the
@@ -276,13 +299,13 @@ PassAttachmentOps resolveAttachmentOps(bool                                  pre
  * @param commands    The command buffer being recorded (outside any rendering instance).
  * @param attachments The attachment set, as roles (borrowed for the call; a role's spans are its own images' records).
  * @param load        The pass' load policy and clear values.
- * @param tally       Receives what the entry's dependency cost (see `RecordingTally`), or null.
+ * @param tally       Receives what the entry's dependency cost (see `BarrierTally`), or null.
  */
 void beginRendering(const VolkDeviceTable&       table,
                     VkCommandBuffer              commands,
                     const PassAttachmentSet&     attachments,
                     const PassAttachmentOps& load,
-                    RecordingTally*              tally = nullptr);
+                    BarrierTally*              tally = nullptr);
 
 /**
  * @brief Records `vkCmdEndRendering`, closing the instance @ref beginRendering opened.

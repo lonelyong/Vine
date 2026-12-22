@@ -120,11 +120,10 @@ void Device::limitSamplerCountForTest(const std::uint32_t max_samplers) noexcept
 
 void Device::setMemoryBlockCreator(MemoryBlockCreator creator)
 {
-    // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate): it waits for the frames in flight instead of racing them.
-    // Called from a frame body's thread it does nothing instead of waiting for itself (see reportHostReentry).
-    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb): it waits for the frames in flight instead of racing
+    // them; called from a frame body's thread it does nothing instead of waiting for itself.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"setMemoryBlockCreator()");
     if (!device_lock) {
-        impl->reportHostReentry(u8"setMemoryBlockCreator()");
         return;
     }
     // A TEST SEAM, NOT A POLICY (see the header): blocks are created lazily, so this is read by the first target or
@@ -134,11 +133,10 @@ void Device::setMemoryBlockCreator(MemoryBlockCreator creator)
 
 void Device::setDefaultContentProgram(vn::sptr<const vn::graphics::ShaderProgram> program)
 {
-    // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate): it waits for the frames in flight instead of racing them.
-    // Called from a frame body's thread it does nothing instead of waiting for itself (see reportHostReentry).
-    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb): it waits for the frames in flight instead of racing
+    // them; called from a frame body's thread it does nothing instead of waiting for itself.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"setDefaultContentProgram()");
     if (!device_lock) {
-        impl->reportHostReentry(u8"setDefaultContentProgram()");
         return;
     }
     // THE DRIVER'S SETTING (see RenderFrameExecutor::setDefaultContentProgram): this device runs its own frames through
@@ -156,9 +154,8 @@ vn::graphics::RenderFrameExecutor* Device::createFrameDriver()
     // that is ALREADY up must come up here, or it would answer frames with no command pool. A HOST VERB, so it owns
     // the gate; from a frame body's thread it answers null (creating drivers from a sink is wiring this layer cannot
     // serve).
-    const FrameGate::Exclusive guard = impl->body_gate.enterExclusive();
+    const FrameGate::Exclusive guard = impl->enterHostVerb(u8"createFrameDriver()");
     if (!guard) {
-        impl->reportHostReentry(u8"createFrameDriver()");
         return nullptr;
     }
     std::unique_ptr<FrameDriver> session = std::make_unique<FrameDriver>(*impl);
@@ -189,11 +186,10 @@ void Device::releaseFrameDriver(vn::graphics::RenderFrameExecutor& session)
     if (&session == impl->session.get()) {
         return; // the device's own driver is not a host's to return (see the header)
     }
-    const FrameGate::Exclusive guard = impl->body_gate.enterExclusive();
+    const FrameGate::Exclusive guard = impl->enterHostVerb(u8"releaseFrameDriver()");
     if (!guard) {
         // From a frame body's thread the answer is "nothing was released": destroying a driver a frame is running on
-        // would be a use-after-free, and waiting would be the thread waiting for itself.
-        impl->reportHostReentry(u8"releaseFrameDriver()");
+        // would be a use-after-free, and the refusal was reported by enterHostVerb.
         return;
     }
     const auto found = std::find_if(impl->extra_sessions.begin(), impl->extra_sessions.end(), [&session](const std::unique_ptr<FrameDriver>& candidate) {
@@ -219,17 +215,16 @@ vn::graphics::RenderFrameExecutor& Device::executor()
 
 void Device::setRenderTarget(RenderTarget* target)
 {
-    // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate): it waits for the frames in flight instead of racing them.
-    // Called from a frame body's thread it does nothing instead of waiting for itself (see reportHostReentry).
-    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb): it waits for the frames in flight instead of racing
+    // them; called from a frame body's thread it does nothing instead of waiting for itself.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"setRenderTarget()");
     if (!device_lock) {
-        impl->reportHostReentry(u8"setRenderTarget()");
         return;
     }
-    // THIS VERB BUILDS WHAT IT ANNOUNCES (BC-09, see RenderDevice::setRenderTarget and the reference backend):
-    // "a target can be built without a frame" is one ability in both backends, so a later frame that names this
-    // target finds its attachments built and builds nothing. The table reports its own refusal once and answers no
-    // record; the announcement is then not taken (the host learns at the call site, not on the first frame).
+    // THIS VERB BUILDS WHAT IT ANNOUNCES (see RenderDevice::setRenderTarget): "a target can be built without a frame",
+    // so a later frame that names this target finds its attachments built and builds nothing. The table reports its own
+    // refusal once and answers no record; the announcement is then not taken (the host learns at the call site, not on
+    // the first frame).
     if (target != nullptr) {
         (void)impl->target_table.ensure(*target);
     }
@@ -250,12 +245,11 @@ void Device::releaseRenderTarget(RenderTarget* target)
 
 vn::graphics::SurfaceTargetResult Device::createSurfaceTarget(const vn::windowing::NativeWindowHandle native_handle)
 {
-    // A HOST VERB OWNS THE GATE (see DeviceCore::body_gate): it appends to the device's window list, which every frame
-    // body reads - so it waits for the frames in flight. Called from a frame body's thread it answers UnsupportedSurface
-    // rather than waiting for itself.
-    const FrameGate::Exclusive device_lock = impl->body_gate.enterExclusive();
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb): it appends to the device's window list, which every
+    // frame body reads - so it waits for the frames in flight. Called from a frame body's thread it answers
+    // UnsupportedSurface rather than waiting for itself.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"createSurfaceTarget()");
     if (!device_lock) {
-        impl->reportHostReentry(u8"createSurfaceTarget()");
         return SurfaceTargetResult(SurfaceTargetStatus::UnsupportedSurface, nullptr);
     }
 

@@ -29,7 +29,9 @@
 using vn::backend_vk::PassAttachmentOps;
 using vn::backend_vk::PassAttachmentSet;
 using vn::backend_vk::beginRendering;
+using vn::backend_vk::loadOpOf;
 using vn::backend_vk::resolveAttachmentOps;
+using vn::backend_vk::storeOpOf;
 using vn::backend_vk::resolvesSampleBuffers;
 using vn::backend_vk::ResolvedAttachment;
 using vn::graphics::AttachmentOps;
@@ -274,4 +276,20 @@ TEST(AttachmentOpsTest, AResolvedRoleDoesNotStoreItsSampleBuffers)
         << "the resolve is the only reader of a sample buffer, so keeping it buys nothing";
     EXPECT_NE(CapturedEntry::color_resolve[0], static_cast<VkImageView>(VK_NULL_HANDLE))
         << "a resolving pass names the picture it resolves into";
+}
+
+/**
+ * @brief The neutral load/store ops become Vulkan's attachment enums one to one.
+ *
+ * The instance's `loadOp` / `storeOp` come from these two functions (see `beginRendering`), so a neutral op the engine
+ * states cannot arrive at the driver as another operation.
+ */
+TEST(AttachmentOpsTest, LoadAndStoreOperationsMapOneToOne)
+{
+    EXPECT_EQ(loadOpOf(LoadOp::Load), VK_ATTACHMENT_LOAD_OP_LOAD);
+    EXPECT_EQ(loadOpOf(LoadOp::Clear), VK_ATTACHMENT_LOAD_OP_CLEAR);
+    EXPECT_EQ(loadOpOf(LoadOp::DontCare), VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+
+    EXPECT_EQ(storeOpOf(StoreOp::Store), VK_ATTACHMENT_STORE_OP_STORE);
+    EXPECT_EQ(storeOpOf(StoreOp::DontCare), VK_ATTACHMENT_STORE_OP_DONT_CARE);
 }

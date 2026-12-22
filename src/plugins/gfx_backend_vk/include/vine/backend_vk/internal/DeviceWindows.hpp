@@ -35,7 +35,7 @@ class DeviceCore;
  * - LIFETIME ORDER IS STRUCTURAL. `window_system_` is declared before `surfaces_`, and `own_window_` before them both,
  *   so a target's surface is destroyed before the connection it was created on and before the window it names
  *   (`WindowSystem`'s and `Window`'s own warnings); `close()` states the order explicitly too.
- * - WHAT IT BORROWS. `DeviceCore& owner` only to report through `owner.report(...)`: a window refusal is one episode
+ * - WHAT IT BORROWS. `DeviceCore& owner_` only to report through `owner_.report(...)`: a window refusal is one episode
  *   (see `Reports`) and the sink belongs to the device.
  *
  * @warning Not thread-safe: the device drives one frame at a time; the window state is reached under the device's
@@ -268,7 +268,7 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * @param present_to The presenter a frame named, or null.
      * @return The target, or null when the frame names none or a foreign one.
      */
-    [[nodiscard]] WindowTarget* presenter(const vn::graphics::PresentTarget* present_to) const noexcept;
+    WindowTarget* presenter(const vn::graphics::PresentTarget* present_to) const noexcept;
 
     /**
      * @brief Gets the surface the physical-device selection must be able to present to, or `VK_NULL_HANDLE`.
@@ -315,7 +315,7 @@ class VN_BACKEND_VK_API DeviceWindows final {
 
   private:
     /// The device whose sink this half reports through (it owns this object, so it outlives it).
-    DeviceCore& owner;
+    DeviceCore& owner_;
 
     /// The creation input (`DeviceDesc::presentation`): THE ONE carrier of the creation intent (@ref prepare and
     /// @ref createTarget read it); @ref close returns @ref presenting to it.

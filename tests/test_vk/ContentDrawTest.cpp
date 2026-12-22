@@ -2460,9 +2460,9 @@ TEST(VkContentDrawTest, APassEntryIsOneDependencyWhateverItWrites)
     entry.draw        = std::move(pass);
     frame.passes.push_back(std::move(entry));
 
-    const vn::backend_vk::Device::RecordingNumbers before = device->recordingNumbers();
+    const vn::backend_vk::RecordingNumbers before = device->recordingNumbers();
     (void)backend->executeFrame(frame, nullptr);
-    const vn::backend_vk::Device::RecordingNumbers after = device->recordingNumbers();
+    const vn::backend_vk::RecordingNumbers after = device->recordingNumbers();
 
     EXPECT_EQ(after.barrier_dependencies - before.barrier_dependencies, 1U)
         << "a pass' entry is ONE dependency, however many attachments it states";

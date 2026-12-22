@@ -1,0 +1,101 @@
+#pragma once
+
+#include <vine/backend_vk/backend_vk_global.hpp>
+
+#include <cstdint>
+
+VN_BACKEND_VK_NS_BEGIN
+
+/**
+ * @file DeviceReports.hpp
+ * @brief THE REPORT VALUES THE DEVICE HANDS OUT: one definition per value, shared by the unit that owns the numbers and
+ *        the `Device` facade that answers them.
+ *
+ * @details
+ * - WHY THEY LIVE HERE (`G1` / `G4`): each of these values used to be declared twice - once in the unit that owns the
+ *   facts (`DeviceCore` / `FrameDriver`) and once in `Device` - with a field-by-field copy in `DeviceReport.cpp`
+ *   between them. A new field then had to be added in two places, and a forgotten line in the copy dropped it silently;
+ *   one definition is both the owner's snapshot and the report a host reads.
+ * - A REPORT IS A VALUE OF A MOMENT, read under the owner's lock or the device gate: `ContentCacheCounters` and
+ *   `RecordingNumbers` are cumulative, `RetirementNumbers` describes the park queue now, and `PipelineCacheReport`
+ *   survives `shutdown()` because the save happens as the session ends.
+ */
+
+/**
+ * @brief The recorder's cache witnesses (see `FrameDriver::ScratchNumbers` and `ContentCaches::Numbers`): what the cost
+ *        model actually did.
+ */
+struct ContentCacheCounters {
+    std::uint64_t ring_builds{ 0 }; ///< Uniform rings created, cumulative (one in a steady session).
+    std::uint64_t set_builds{ 0 };  ///< Descriptor sets BUILT, cumulative - a cache miss, not a draw.
+    std::uint64_t sets_live{ 0 };   ///< Descriptor sets cached NOW.
+    /// CACHE LOCK ACQUISITIONS, cumulative (see ContentCaches::lockAcquisitions). THE WITNESS FOR "THE RECORDING PATH
+    /// TAKES NO CACHE LOCK": a frame resolves its content once at its head, so this number grows with FRAMES and with
+    /// host verbs, never with the draw packets inside a frame.
+    std::uint64_t cache_lock_acquisitions{ 0 };
+    /// How many of those had to WAIT for another holder (see ContentCaches::lockWaits): zero in a steady single-engine
+    /// loop, and the number a regression in the three-phase rule moves first.
+    std::uint64_t cache_lock_waits{ 0 };
+};
+
+/**
+ * @brief What the park queue holds: the releases waiting for the frame that could still name them.
+ *
+ * @details
+ * - A RELEASE IS TWO FACTS, and residency answers only the first: the cache forgets an entry at once (so the residency
+ *   numbers drop and the next frame uploads it again), while the Vulkan objects behind it live until the completion
+ *   watermark has passed every frame that could still read them. Without this pair a test cannot tell "destroyed" from
+ *   "handed over to the queue".
+ * - `device_waits` must stay 0 on a session whose queue is armed: a non-zero number means a release could not be parked
+ *   and the device was idled instead (see `RetirementQueue::parkingAvailable`).
+ */
+struct RetirementNumbers {
+    std::uint64_t pending{ 0 };      ///< Releases waiting for their frame to be proven complete.
+    std::uint64_t released{ 0 };     ///< Releases the queue has run, cumulative.
+    std::uint64_t device_waits{ 0 }; ///< Destructive idles taken because parking was unavailable.
+};
+
+/**
+ * @brief WHAT THE RECORDING PATH SPENT: the dependencies it stated, the barriers inside them, the state commands it
+ *        issued and the regions it named.
+ *
+ * @details
+ * - THE WITNESSES FOR THREE PROPERTIES THAT WOULD OTHERWISE BE COMMENTS (`G11`, and §2.4's "an optimisation without a
+ *   witness has not landed"):
+ *   * `barrier_dependencies` / `barriers` - a pass' entry is ONE dependency carrying its attachments (see
+ *     `BarrierTally`), so a seven-attachment pass states one command with seven barriers in it; an implementation
+ *     that stops batching grows the first number and leaves the second alone.
+ *   * `state_commands` - a state change is one command and a repeated state is none (see `ContentDraw`'s shadow), so
+ *     this number grows with distinct state, not with the draws that share one.
+ *   * `debug_labels` - the frame names itself and every pass to a capture tool (see `Device::debugMarkers`).
+ * - CUMULATIVE, like `ContentCacheCounters`: a case takes the delta around a frame.
+ */
+struct RecordingNumbers {
+    std::uint64_t barrier_dependencies{ 0 }; ///< `vkCmdPipelineBarrier2` calls the frame path recorded.
+    std::uint64_t barriers{ 0 };             ///< Image barriers those calls carried.
+    std::uint64_t state_commands{ 0 };       ///< `vkCmdSet*` calls the recorder issued.
+    std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
+};
+
+/**
+ * @brief What the persisted pipeline cache did for this session (see `PipelineCacheFile`).
+ *
+ * @details
+ * - THE EVIDENCE FOR A WARM START: `loaded_bytes` is a cache this session REUSED, `saved_bytes` one it produced for
+ *   the next, and `discarded` says a file was there and refused - another device or driver, a corrupt file, an empty
+ *   one. Without these numbers "the cache is not helping" and "the cache is not wired" look the same.
+ * - IT SURVIVES `shutdown()`: the save happens while the session ends, so the numbers stay readable until the next
+ *   `initialize()` starts a fresh report (the same rule `FrameReport::timing` follows per frame).
+ */
+struct PipelineCacheReport {
+    bool          persisted{ false };      ///< A cache directory was stated at creation (nothing is written without one).
+    bool          discarded{ false };      ///< A file was there and refused (see PipelineCacheRefusal).
+    std::uint64_t loaded_bytes{ 0 };       ///< Bytes accepted from the file and handed to `vkCreatePipelineCache`.
+    std::uint64_t saved_bytes{ 0 };        ///< Bytes written when the session ended (0 when there was nothing to save).
+    bool          hits_measured{ false };  ///< This device answers pipeline creation feedback, so `cache_hits` means something.
+    std::uint64_t cache_hits{ 0 };         ///< Pipelines the driver served FROM the cache (see hits_measured).
+    bool          preload_handed{ false }; ///< A previous session's blob was handed to `vkCreatePipelineCache`.
+    bool          preload_refused{ false }; ///< The driver refused it (a corrupt cache; drivers differ in checking).
+};
+
+VN_BACKEND_VK_NS_END

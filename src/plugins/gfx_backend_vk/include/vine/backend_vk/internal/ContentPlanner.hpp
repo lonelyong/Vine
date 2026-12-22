@@ -10,6 +10,7 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
+#include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
@@ -25,7 +26,7 @@ VN_BACKEND_VK_NS_BEGIN
 class ContentCaches;
 class ContentGeometry;
 class ContentPrograms;
-class FrameBuilds;
+class FrameAdmissions;
 
 /**
  * @brief THE FRAME-HEAD RESOLVER: turns one frame's commands and draws into plans, building on a miss.
@@ -50,7 +51,7 @@ class FrameBuilds;
  * @warning Not thread-safe: one frame driver calls it on the thread that drives its frame. The caches it reaches are
  *          shared under the `ContentLock` the caller holds.
  *
- * @see `ContentDraw` (the recorder that consumes the plans), `FrameHead` (where the values land), `FrameBuilds` (the
+ * @see `ContentDraw` (the recorder that consumes the plans), `FrameHead` (where the values land), `FrameAdmissions` (the
  *      frame's admissions and the shares that keep what it resolved alive).
  */
 class VN_BACKEND_VK_API ContentPlanner final {
@@ -83,11 +84,11 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param plan              Receives what was resolved (cleared on entry).
      * @param refusal           Receives the reason a command could not be resolved, with its code and category.
      * @param held              The content lock (see `ContentLock::Lock`).
-     * @param builds            This frame's admissions (see `FrameBuilds`): the geometry is admitted once per frame
+     * @param admissions        This frame's admissions (see `FrameAdmissions`): the geometry is admitted once per frame
      *                          and a key another driver is building is copied instead of waited for.
      * @param commands          The frame's command buffer: a stream that is not host-writable is copied here, at the
      *                          frame head (outside any rendering instance).
-     * @param batch             The driver recording the uploads (see `ContentImages::BatchId`).
+     * @param batch             The driver recording the uploads (see `ContentBatchId`).
      * @param tally             Receives the barriers the stream and texture copies recorded, or null.
      * @return true when the command can be recorded.
      */
@@ -98,10 +99,10 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                    FrameHead::DrawPlan&                                          plan,
                                    ContentRefusal&                                               refusal,
                                    const ContentLock::Lock&                                      held,
-                                   FrameBuilds&                                                  builds,
+                                   FrameAdmissions&                                              admissions,
                                    VkCommandBuffer                                               commands,
-                                   ContentImages::BatchId                                        batch,
-                                   RecordingTally*                                               tally = nullptr);
+                                   ContentBatchId                                                batch,
+                                   BarrierTally*                                               tally = nullptr);
 
     /**
      * @brief Resolves ONE FULL-SCREEN DRAW into @p plan: its fragment program, pipeline and resolved state.
@@ -118,7 +119,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param plan              Receives what was resolved (cleared on entry).
      * @param refusal           Receives the reason the draw could not be resolved, with its code and category.
      * @param held              The content lock (see `ContentLock::Lock`).
-     * @param builds            This frame's book: the pipeline this resolves is borrowed for the frame's life.
+     * @param admissions        This frame's book: the pipeline this resolves is borrowed for the frame's life.
      * @return true when the draw can be recorded.
      */
     [[nodiscard]] bool planFullscreen(const vn::graphics::DrawPacket&              draw,
@@ -127,7 +128,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                       FrameHead::DrawPlan&                         plan,
                                       ContentRefusal&                              refusal,
                                       const ContentLock::Lock&                     held,
-                                      FrameBuilds&                                 builds);
+                                      FrameAdmissions&                             admissions);
 
     /**
      * @brief Resolves one draw packet's texture bindings into @p plan, recording every upload that is missing on
@@ -141,15 +142,15 @@ class VN_BACKEND_VK_API ContentPlanner final {
      *   every call of one frame, so they are resolved onto @p head and the recording reads them from there. The slots
      *   are per call and stay in @p plan.
      *
-     * @param material The material to resolve (its slots are read; null means "no material", everything absent).
-     * @param commands The frame's command buffer (uploads are recorded before any rendering instance begins).
-     * @param head     The frame's head (its stand-in view/sampler and shadow sampler are (re)filled here).
-     * @param plan     Receives the slots (cleared on entry).
-     * @param refusal  Receives the first reason a texture could not be served (kept when already refused).
-     * @param held     The content lock (see `ContentLock::Lock`).
-     * @param batch    The driver recording the uploads (see `ContentImages::BatchId`).
-     * @param builds   This frame's book: every image entry served here is BORROWED for the frame's life.
-     * @param tally    Receives the barriers the uploads recorded (see `RecordingTally`), or null.
+     * @param material   The material to resolve (its slots are read; null means "no material", everything absent).
+     * @param commands   The frame's command buffer (uploads are recorded before any rendering instance begins).
+     * @param head       The frame's head (its stand-in view/sampler and shadow sampler are (re)filled here).
+     * @param plan       Receives the slots (cleared on entry).
+     * @param refusal    Receives the first reason a texture could not be served (kept when already refused).
+     * @param held       The content lock (see `ContentLock::Lock`).
+     * @param batch      The driver recording the uploads (see `ContentBatchId`).
+     * @param admissions This frame's book: every image entry served here is BORROWED for the frame's life.
+     * @param tally      Receives the barriers the uploads recorded (see `BarrierTally`), or null.
      */
     void resolveTextures(const vn::sptr<const vn::graphics::MaterialDescription>& material,
                          VkCommandBuffer                                          commands,
@@ -157,9 +158,9 @@ class VN_BACKEND_VK_API ContentPlanner final {
                          FrameHead::DrawPlan&                                     plan,
                          ContentRefusal&                                          refusal,
                          const ContentLock::Lock&                                 held,
-                         ContentImages::BatchId                                   batch,
-                         FrameBuilds&                                             builds,
-                         RecordingTally*                                          tally = nullptr);
+                         ContentBatchId                                             batch,
+                         FrameAdmissions&                                         admissions,
+                         BarrierTally*                                          tally = nullptr);
 
     /**
      * @brief Resolves a full-screen pass' IMPORTED inputs, in declaration order, into the bindings after its source.
@@ -176,15 +177,15 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * - ONE ABSENT SLOT IS NOT A SKIPPED DRAW (the material path's rule): a texture the cache cannot serve, or one
      *   that is not complete yet, stays the stand-in and the refusal names the cause.
      *
-     * @param inputs   The pass' declared inputs, resolved for this frame (`FrameDescription::Pass::inputs`).
-     * @param commands The frame's command buffer (uploads are recorded here, outside any rendering instance).
-     * @param head     The frame's stand-in and samplers (see @ref resolveTextures).
-     * @param plan     Receives the import bindings (`plan.imports` / `plan.import_count`).
-     * @param refusal  Receives the first reason an import is not bound.
-     * @param held     The content lock (see `ContentLock::Lock`).
-     * @param batch    The driver recording the uploads (see `ContentImages::BatchId`).
-     * @param builds   This frame's book: every image entry served here is BORROWED for the frame's life.
-     * @param tally    Receives the barriers the uploads recorded, or null.
+     * @param inputs     The pass' declared inputs, resolved for this frame (`FrameDescription::Pass::inputs`).
+     * @param commands   The frame's command buffer (uploads are recorded here, outside any rendering instance).
+     * @param head       The frame's stand-in and samplers (see @ref resolveTextures).
+     * @param plan       Receives the import bindings (`plan.imports` / `plan.import_count`).
+     * @param refusal    Receives the first reason an import is not bound.
+     * @param held       The content lock (see `ContentLock::Lock`).
+     * @param batch      The driver recording the uploads (see `ContentBatchId`).
+     * @param admissions This frame's book: every image entry served here is BORROWED for the frame's life.
+     * @param tally      Receives the barriers the uploads recorded, or null.
      */
     void resolveImports(std::span<const vn::graphics::ImageSource> inputs,
                         VkCommandBuffer                            commands,
@@ -192,9 +193,9 @@ class VN_BACKEND_VK_API ContentPlanner final {
                         FrameHead::DrawPlan&                       plan,
                         ContentRefusal&                            refusal,
                         const ContentLock::Lock&                   held,
-                        ContentImages::BatchId                     batch,
-                        FrameBuilds&                               builds,
-                        RecordingTally*                            tally = nullptr);
+                        ContentBatchId                             batch,
+                        FrameAdmissions&                           admissions,
+                        BarrierTally*                            tally = nullptr);
 
   private:
     ContentPrograms& programs_;
