@@ -442,6 +442,8 @@ bool DocumentManager::registerFormat(const DocumentFormatRegistration& registrat
                 toUtf8View(registration.name), toUtf8View(registration.type_id));
         return false;
     }
+    std::vector<String> claimed_here;
+    claimed_here.reserve(registration.extensions.size());
     for (const String& suffix : registration.extensions) {
         if (!validFormatSuffix(suffix)) {
             VN_LOGW("the format '{}' of document type '{}' declares an invalid suffix '{}'", toUtf8View(registration.name),
@@ -449,6 +451,12 @@ bool DocumentManager::registerFormat(const DocumentFormatRegistration& registrat
             return false;
         }
         const String wanted = normalizeSuffix(suffix);
+        if (std::find(claimed_here.begin(), claimed_here.end(), wanted) != claimed_here.end()) {
+            VN_LOGW("the format '{}' of document type '{}' lists the suffix '{}' twice", toUtf8View(registration.name),
+                    toUtf8View(registration.type_id), toUtf8View(suffix));
+            return false;
+        }
+        claimed_here.push_back(wanted);
         for (const Format& format : existing) {
             for (const String& claimed : format.extensions) {
                 if (normalizeSuffix(claimed) == wanted) {
@@ -683,34 +691,47 @@ bool DocumentManager::canSave(const Document& document) const
     return format != nullptr && format->write != nullptr;
 }
 
-bool DocumentManager::save(Document& document)
+bool DocumentManager::writeThrough(Document& document, const String& format_name, const DocumentSource& source)
 {
-    if (!canSave(document)) {
-        return false;
-    }
-
     const auto type = d->types.find(document.typeId());
     if (type == d->types.end() || !type->second.content) {
         VN_LOGW("the document '{}' cannot be saved: its type '{}' registers no content callback", toUtf8View(document.title()),
                 toUtf8View(document.typeId()));
         return false;
     }
-    const Format* format = d->findFormatRecord(document.typeId(), document.format());
+    const Format* format = d->findFormatRecord(document.typeId(), format_name);
     if (format == nullptr || !format->write) {
+        VN_LOGW("document type '{}' has no writable format '{}'", toUtf8View(document.typeId()), toUtf8View(format_name));
         return false;
     }
 
-    // The content is the type owner's payload; write is run here, on the application thread, between the content
-    // callback and markSaved() - it is never handed out as a value (C14, N16).
+    // Copy both callbacks and the name BEFORE any user code runs: the content callback or the writer may register
+    // another format of the type, which reallocates the type's format list and invalidates `format` (G10). The
+    // content is the type owner's payload; write runs here, on the application thread, between the content callback
+    // and markSaved() - it is never handed out as a value (C14, N16).
     const std::function<bool(const vn::Object&, const DocumentSource&)> write = format->write;
-    std::unique_ptr<vn::Object> content = type->second.content(document);
-    if (content == nullptr) {
+    const String                                                        written_format = format->name;
+    const std::function<std::unique_ptr<vn::Object>(const Document&)>   content = type->second.content;
+
+    std::unique_ptr<vn::Object> payload = content(document);
+    if (payload == nullptr) {
         VN_LOGW("the content callback of document type '{}' produced no payload for '{}'", toUtf8View(document.typeId()),
                 toUtf8View(document.title()));
         return false;
     }
-    if (!write(*content, document.source())) {
-        VN_LOGW("the format '{}' refused to write '{}'", toUtf8View(format->name), toUtf8View(document.title()));
+    if (!write(*payload, source)) {
+        VN_LOGW("the format '{}' refused to write '{}'", toUtf8View(written_format), toUtf8View(document.title()));
+        return false;
+    }
+    return true;
+}
+
+bool DocumentManager::save(Document& document)
+{
+    if (!canSave(document)) {
+        return false;
+    }
+    if (!writeThrough(document, document.format(), document.source())) {
         return false;
     }
     document.markSaved();
@@ -723,33 +744,11 @@ bool DocumentManager::saveAs(Document& document, const DocumentSource& source, c
         VN_LOGW("save-as refused: the source is invalid");
         return false;
     }
-    const auto type = d->types.find(document.typeId());
-    if (type == d->types.end() || !type->second.content) {
-        VN_LOGW("save-as refused: the document type '{}' registers no content callback", toUtf8View(document.typeId()));
+    if (!writeThrough(document, format_name, source)) {
         return false;
     }
-    const Format* format = d->findFormatRecord(document.typeId(), format_name);
-    if (format == nullptr || !format->write) {
-        VN_LOGW("save-as refused: document type '{}' has no writable format '{}'", toUtf8View(document.typeId()),
-                toUtf8View(format_name));
-        return false;
-    }
-
-    const std::function<bool(const vn::Object&, const DocumentSource&)> write = format->write;
-    std::unique_ptr<vn::Object> content = type->second.content(document);
-    if (content == nullptr) {
-        VN_LOGW("the content callback of document type '{}' produced no payload for '{}'", toUtf8View(document.typeId()),
-                toUtf8View(document.title()));
-        return false;
-    }
-    if (!write(*content, source)) {
-        VN_LOGW("the format '{}' refused to write '{}' to the chosen source", toUtf8View(format->name),
-                toUtf8View(document.title()));
-        return false;
-    }
-
     document.setSource(source);
-    document.format_ = format->name;
+    document.format_ = format_name;
     document.markSaved();
     return true;
 }

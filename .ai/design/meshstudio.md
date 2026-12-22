@@ -1,12 +1,13 @@
 # Mesh Studio — the mesh inspection and processing product
 
-> **Status**: current (open, simplify, generate_normals, export and convert work; triangle selection/deletion and
-> part merging work; the GUI carries editing and reload on an Edit ribbon tab and file operations on the shell's
-> Backstage)
-> **Last verified**: 2026-12-10
+> **Status**: current (open through the shell's format flow, simplify, generate_normals, export and convert work;
+> triangle selection/deletion and part merging work; the GUI carries editing and reload on an Edit ribbon tab and
+> file operations on the shell's Backstage)
+> **Last verified**: 2026-12-22
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
-> (`meshstudio::Kit`) they link, the Edit ribbon tab and the Open/Export Backstage pages, the document-centric commands (`open_mesh`,
-> `simplify`, `generate_normals`, `export`), and the headless `convert` with its processing chain. It excludes mesh
+> (`meshstudio::Kit`) they link, the Edit ribbon tab and the Export Backstage page (Open/Save are the shell's
+> `FilePages`), the document-centric commands (`simplify`, `generate_normals`, `export`), the `model` type's
+> registered formats and payload, and the headless `convert` with its processing chain. It excludes mesh
 > I/O itself (see `meshio-brepio-design.md`) and the host contract (see `appfw-app-hosts.md`).
 > **Sources**: `src/apps/meshstudio/`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, and
 > `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`.
@@ -40,7 +41,8 @@ The pieces that already exist and must not be duplicated:
 - Simplification reduces a model's triangle count towards a ratio, and normal generation authors a smooth or a
   flat normal channel - both as in-memory operations on the current document.
 - A document reports its own content change, so the view rebuilds and the info panel re-reads the counts.
-- `open_mesh` opens a file into a document without a dialog, so a shell can drive the same workflow as the GUI.
+- The shell's `open_document_source` opens a file through the type's registered formats without a dialog, so a
+  shell can drive the same workflow as the GUI.
 - The GUI reaches every command from a product-owned Mesh ribbon tab.
 - A `meshstudio-cli` console front end, plus a headless `convert` that can run the same processing steps, for
   scripts.
@@ -144,8 +146,9 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.7 Orchestration is a command or the REPL, never `main.cpp`
 
-- **What**: interactive sequences are the REPL (`open_mesh a.obj` → `simplify --ratio 0.5` → `export b.stl`), whose
-  dispatcher re-resolves the current document per line. The one-shot path is `convert`, a command that composes
+- **What**: interactive sequences are the REPL (`open_document_source type=model input=file:a.obj` → `simplify
+  --ratio 0.5` → `export b.stl`), whose dispatcher re-resolves the current document per line. The one-shot path is
+  `convert`, a command that composes
   `loadModel()`, the in-memory operations and `exportModel()` for when no document can be open; `--simplify` and
   `--normals` name its processing steps, in the fixed order simplify then normals. Its success result declares
   `output` (the path written) and `format` (the format the run resolved, which is the output extension's answer when
@@ -191,8 +194,9 @@ the headless `convert` chain - run the same operations.**
   `frame_selection`).
   `installMeshStudioBackstage()` adds ONE page to the shell's Backstage - `Export` (role `Export`, `export`) - with a
   command-bound entry; the page carries provider `meshstudio` and is withdrawn in the plugin's `unload()`. The `Open`
-  page beside it is the shell's (`app_shell::FilePages`): it is built from the model type's registered `open_entry`
-  and inline-SVG icon (`DocumentTypeRegistration`), so this product contributes no Open page of its own.
+  page beside it are the shell's (`app_shell::FilePages`): they are built from the model type's readable/writable
+  formats (`DocumentFileFlow::openFilters()` / `saveFilters()`) and its inline-SVG icon
+  (`DocumentTypeRegistration`), so this product contributes no Open or Save page of its own.
 - **Why**: `G4`, `G12` — a command already carries its own name, description and requirement; a button or a Backstage
   entry that binds the name inherits the enabled state, the tooltip and the refusal reason, so neither surface has a
   second copy of "can this run now". `G5` — the presentation lives in the product plugin, next to the commands it
@@ -285,11 +289,12 @@ the headless `convert` chain - run the same operations.**
   `G5` — the values a click sends are the values the CLI can send, so the product states no widget.
 - **Boundary**: the form is the framework's (`appfw-command-arguments.md` F16); the product states defaults and
   bounds, and a bound such as `ratio` in (0, 1] stays in the command body, where it answers `InvalidArguments`.
-  `frame_selection` declares no parameters, so it runs without a form. `open_mesh` is reached from the Backstage's Open
-  page rather than a ribbon button, so its one `input:file` parameter is asked by the same generated form (its Browse
-  button is the file picker); `export` is reached from the Export page — the generated form is the same one a ribbon
-  button would have opened (§2.10). There is ONE open command: a second command that asked for the path itself would be
-  a second declaration of the same parameter collection, so the page binds `open_mesh` like any other command.
+  `frame_selection` declares no parameters, so it runs without a form. The shell's `open_document_source` is reached
+  from the Backstage's Open page rather than a ribbon button, so its `type` and optional `input` are asked through
+  the same generated form (the input's Browse opens the source prompt); `export` is reached from the Export page —
+  the generated form is the same one a ribbon button would have opened (§2.10). There is ONE open command: a second
+  command that asked for the path itself would be a second declaration of the same parameter collection, so the Open
+  page binds `open_document_source` with the type id like any other command.
 
 ### 2.15 An operation binds an algorithm to its parameters
 
@@ -394,24 +399,25 @@ the headless `convert` chain - run the same operations.**
   opener picks a policy of its own, and a cache that could hand out a model without aliasing (a parsed-scene cache)
   would change that one line rather than the chain.
 
-### 2.19 A launched file is opened by the open command, after the boot (G1, G3, G6, G11)
+### 2.19 A launched file is opened by the open flow, after the boot (G1, G3, G6, G11)
 
-- **What**: the GUI process's positional arguments are opened by dispatching `open_mesh` once per file, in
-  command-line order, after the boot ended. `MeshStudioPlugin::subscribeLaunchedFiles()` connects to
-  `Application::bootFinished()`; the handler reads `parseGuiInvocation().files` and starts
-  `openLaunchedFiles()` (`LaunchedFiles.hpp`), a coroutine that awaits each `executeCommandAsync(u8"open_mesh", {input})`
-  and shows a non-success answer through `presentCommandResult()`. The last file that opened stays current; a failed
-  file does not stop the rest; a cancelled run does.
+- **What**: the GUI process's positional arguments are opened by dispatching the shell's `open_document_source` once
+  per file, in command-line order, after the boot ended. `MeshStudioPlugin::subscribeLaunchedFiles()` connects to
+  `Application::bootFinished()`; the handler reads `parseGuiInvocation().files` and starts `openLaunchedFiles()`
+  (`LaunchedFiles.hpp`), a coroutine that awaits each `executeCommandAsync(u8"open_document_source",
+  {type = "model", input = sourceText(fileSource(path))})` and shows a non-success answer through
+  `presentCommandResult()`. The last file that opened stays current; a failed file does not stop the rest; a
+  cancelled run does.
 - **Why**: a launched file must get what a click in the Open page gets - the worker read, the two-stage progress bar,
   the cancel button, the history entry and the failure sentence - and those are the command's (`2.17`, `F16`), not a
   second reading path's (`G1`, `G6`). The boot's progress sink is closed and the main window is up at
   `bootFinished()`, which is the first moment a top-level command is admitted (`appfw-startup-phases.md` F8, N6), so
   the file is read while the window paints instead of holding the boot (`G3`, `G10`).
-- **Boundary**: the product decides WHICH command opens a file and which parameter names it; the framework contributes
-  the beat and the command line grammar (`appfw-app-hosts.md` 2.18). A console host is never served: its own command
-  line already says `open_mesh <input>`, so `load()` subscribes only in its `HostCapability::Widgets` branch and the
-  subscription helper does not re-ask a capability its caller already established. The launch has no separate
-  "recent files" or single-instance behaviour - a second launch is a second process.
+- **Boundary**: the shell owns the open command and the framework owns the beat and the command line grammar
+  (`appfw-app-hosts.md` 2.18); this product supplies the type id and the path's source text. A console host is never
+  served: its own command line names its source, so `load()` subscribes only in its `HostCapability::Widgets` branch
+  and the subscription helper does not re-ask a capability its caller already established. The launch has no
+  separate "recent files" or single-instance behaviour - a second launch is a second process.
 
 ### 2.20 A plugin's `Model` becomes a `model` document through the kit's published payload (G1, G5, G9, G13)
 
@@ -456,22 +462,22 @@ the headless `convert` chain - run the same operations.**
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
 | F1 | Console front end | `meshstudio-cli` boots the framework, loads `plugins/vine/meshstudio`, dispatches `argv` through `CommandManager` | in place |
-| F2 | Open a document | `open_mesh <input>` opens a mesh file as the current `model` document | in place |
+| F2 | Open a document | `open_document_source type=model input=file:<path>` opens a mesh file through the `model` type's registered formats as the current `model` document | in place |
 | F3 | Simplify the current model | `simplify [--ratio]` clusters the current document's triangles towards the ratio | in place |
 | F4 | Generate normals | `generate_normals [--mode]` authors smooth or flat normals on the current document | in place |
 | F5 | Export the current model | `export <output> [--format] [--encoding]` serializes the current document | in place |
 | F6 | Headless conversion and chain | `convert <input> <output> [--format] [--encoding] [--simplify] [--normals]` composes load → (simplify → normals) → export | in place |
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
 | F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
-| F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Document` (reload) and `Mesh` (simplify / normals / delete / merge / frame) groups and its `Export` Backstage page; the shell's `FilePages` builds `Open` from the model type's registered open command | in place |
+| F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Document` (reload) and `Mesh` (simplify / normals / delete / merge / frame) groups and its `Export` Backstage page; the shell's `FilePages` builds `Open` from the model type's readable formats with a file suffix | in place |
 | F10 | Structure panel | the current document's node tree with per-part visibility, the model's size and the selected part | in place |
 | F11 | Frame the selection | `frame_selection` aims the camera at the selected part's world box | in place |
 | F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
 | F13 | Merge parts | `merge --scope selection\|model` flattens the selected part or the whole model into one node with one entry per material | in place |
 | F14 | Composable operations | `kit::Operation` and its four concrete classes hold their parameters and apply the free functions; `kit::runOperations` runs an ordered list and names the step that refused | in place |
 | F15 | Simplification progress and cancellation | `simplify` reports per-mesh/per-pass progress and honours the ambient host's cancel token; `SimplifyCommand` is `LongRunning` | landed |
-| F16 | Opening progress | `open_mesh` reads on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from `LoadedModelPayload` | landed |
-| F17 | Files launched with the process | the GUI opens each positional file by running `open_mesh` once, in order, from `Application::bootFinished()`; the command supplies progress, cancel, history and the failure sentence | landed |
+| F16 | Opening progress | `open_document_source` reads through the type's format on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from the format's `ModelDocumentPayload` | landed |
+| F17 | Files launched with the process | the GUI opens each positional file by running `open_document_source` once (type `model`), in order, from `Application::bootFinished()`; the command supplies progress, cancel, history and the failure sentence | landed |
 | F18 | Plugin model payload | `meshstudio::kit::ModelDocumentPayload` + the `model` type's opener and `content` callback: a plugin hands over a `Model` and gets the ordinary `model` document, or takes the `Model` of one to write its own format | landed (2026-12-22) |
 
 ### 3.2 F1 Console front end
@@ -485,9 +491,11 @@ the headless `convert` chain - run the same operations.**
 
 ### 3.3 F2 Open a document
 
-- **Behaviour**: `open_mesh <input>` reads the file (on a worker, reporting progress - `2.17`, F16) and creates the
-  document through the `LoadedModelPayload` opener, then sets it current. It declares no document requirement. The
-  success result names what it created: `document` (title) and `type` (type id) declared outputs.
+- **Behaviour**: `open_document_source type=model input=file:<path>` reads the file (on a worker through the model
+  type's format `read`, reporting progress - `2.17`, F16), opens the payload through the type's registered opener
+  (`ModelDocumentPayload`) and sets the document current (`openFormatPayload()` + `setCurrent()`). The command
+  declares no document requirement. The success result names what it created: `document` (title) and `type` (type
+  id) declared outputs.
 - **Constraints**: `C6`, `C17`.
 - **Requirements**: `R3`, `R19`.
 - **Acceptance**: `T6`, `T27`.
@@ -551,8 +559,9 @@ the headless `convert` chain - run the same operations.**
 
 - **Behaviour**: `installMeshStudioRibbon()` adds an Edit tab after the shell's View tab with two groups:
   `Document` (`Reload`) first, then `Mesh` (`Simplify`, `Normals`, `Delete`, `Merge`, `Frame`).
-  `installMeshStudioBackstage()` adds the `Export` page to the shell's Backstage; the `Open` page beside it is the
-  shell's `FilePages`, built from the model type's registration (`open_entry = open_mesh / input`, its icon). Every button
+  `installMeshStudioBackstage()` adds the `Export` page to the shell's Backstage; the `Open` and `Save` pages beside
+  it are the shell's `FilePages`, built from the model type's readable and writable formats with a file suffix (and
+  its inline-SVG icon). Every button
   and entry binds a command name, so its enabled state and tooltip come from the command registry, and clicking it
   runs the command through the framework's GUI entry: a command that declares parameters is asked for them first (the
   generated form, §2.14), so `Simplify` asks for its ratio and `Export` for its output path instead of running the
@@ -637,14 +646,16 @@ the headless `convert` chain - run the same operations.**
 
 ### 3.16 F16 Opening progress
 
-- **Behaviour**: `open_mesh` declares `LongRunning`. Its body runs `readModelFile(path, range)` on a worker and
-  creates the document on the application thread after `MainThreadDispatcher::resumeOnMainThread()` - the opener
-  stays the one door into a document, fed by `LoadedModelPayload`. The operation is one scale in two stages: the
-  loader owns its first `0.9` of the worker stage (byte-level read progress and a per-mesh build), validation and
-  normal authoring own the last `0.1`, and the install stage closes when the document is shown, the view's scene
-  built and its first frame drawn - so the bar never reports 100 % while the application thread is still making the
-  picture. The stage label names the file for the read and the scene for the install, and the read's cancellation is
-  the range's, with no token handed in beside it.
+- **Behaviour**: the shell's `open_document_source` declares `LongRunning`. It resolves the source's readable format
+  (`DocumentFileFlow::readerForSource()`) and runs that format's `read` (`readModelFile(path, range)`) on a worker;
+  back on the application thread after `MainThreadDispatcher::resumeOnMainThread()`, `openFormatPayload()` opens the
+  returned `ModelDocumentPayload` through the type's registered opener and `setCurrent()` selects the document. The
+  opener stays the one door into a document. The run is one scale in two stages: the loader owns its first `0.9` of
+  the worker stage (byte-level read progress and a per-mesh build), validation and normal authoring own the last
+  `0.1`, and the install stage closes when the document is shown, the view's scene built and its first frame drawn -
+  so the bar never reports 100 % while the application thread is still making the picture. The stage label names
+  the file for the read and the scene for the install, and the read's cancellation is the range's, with no token
+  handed in beside it.
 - **Constraints**: `C17`.
 - **Requirements**: `R19`.
 - **Acceptance**: `T27`, `T28`.
@@ -654,9 +665,10 @@ the headless `convert` chain - run the same operations.**
 
 - **Behaviour**: in a windowed host the plugin connects to `Application::bootFinished()`. The handler parses the GUI
   command line (`parseGuiInvocation()`), and for each file starts `openLaunchedFiles()`, which awaits one
-  `executeCommandAsync("open_mesh", {input = <path>})` per file in argument order, shows a non-success answer through
-  `presentCommandResult()`, and returns when the list ends or a run is cancelled. Each successful open already makes
-  its document current, so the last file opened is the one on screen.
+  `executeCommandAsync("open_document_source", {type = "model", input = sourceText(fileSource(path))})` per file in
+  argument order, shows a non-success answer through `presentCommandResult()`, and returns when the list ends or a
+  run is cancelled. Each successful open already makes its document current, so the last file opened is the one on
+  screen.
 - **Constraints**: `C18`.
 - **Requirements**: `R20`.
 - **Acceptance**: `T30`, `T31`.
@@ -721,7 +733,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `OpenMeshPathCommand` | `open_mesh`, group `Model`, opens a path into a document | no target requirement; the Backstage Open entry binds it and the generated form asks for `input` |
+| `open_document_source` (app_shell) | `open_document_source`, group `Document`, the shell's one open flow: `type` required, `input` optional `Source` | no target requirement; the Open page binds it with `{type: model}` and the launched-file flow dispatches it with `{type: model, input: sourceText(fileSource(path))}` |
 | `ReloadDocumentCommand` | `reload_document`, group `Model`, `document_types = {"model"}` | re-reads the document's source into the same document; `meshstudio-reload.md` |
 | `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"model"}`, `LongRunning` | `--ratio` in (0, 1]; runs on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
 | `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"model"}` | `--mode smooth\|flat` |
@@ -737,7 +749,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- |
 | `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
 | `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
-| `LoadedModelPayload` + `openLoadedModelPayload` | an already-read `Model`, its display name and its source; the opener re-applies the viewer's acceptance rule and creates the `ModelDocument` without touching a file | the worker half of `open_mesh` (2.17); the file's opener is `MeshFilePayload` |
+| `LoadedModelPayload` + `openLoadedModelPayload` | an already-read `Model`, its display name and its source; the opener re-applies the viewer's acceptance rule and creates the `ModelDocument` without touching a file | the earlier worker-half payload; the open flow's format `read` returns `ModelDocumentPayload` instead |
 | `ModelDocumentPayload` + `openModelDocumentPayload` | a plugin's `Model` and its display name; the opener refuses a null model, applies `prepareModelForViewer()` and builds the `ModelDocument` with no source | the public creation entry (`2.20`), opened by `DocumentManager::open(&payload)`; the same payload is what the `model` type's `content` callback returns | <!-- drift-ok -->
 | `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state; survives a rebuild, cleared when the part is gone |
 | `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a `(entry, triangle)` set, or empty | view state; cleared on every content change |
@@ -777,7 +789,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   text variant, and the `convert` result names the resolved format it wrote.
 - `C5` `convert` is the only command that names files, because it is the batch composition for when no document can
   be open.
-- `C6` `open_mesh` uses the registered opener, so "what a file becomes" has one answer.
+- `C6` `open_document_source` opens through the type's registered format and opener, so "what a file becomes"
+  has one answer.
 - `C7` A successful in-place change calls `ModelDocument::commitChange()` exactly once; that call is the only
   broadcaster of "the document changed".
 - `C8` `meshstudio/kit/Operations.hpp` includes base-module headers only (meshio, models, io) and states no GUI
@@ -804,12 +817,13 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   postcondition is the file, unlike an in-place edit whose stopped run leaves the model exactly as it was - and the
   fact is read from the range's own cancellation, never from a step's message.
 - `C17` Opening reads on a worker and creates the document on the application thread: after the hop the body awaits
-  `MainThreadDispatcher::resumeOnMainThread()` before it touches the document manager, and `readModelFile()` stays
-  the one read rule (the loaded payload carries its result and identity, never a second parse).
-- `C18` A launched file is opened by the `open_mesh` command, one top-level run per file in argument order, started
-  from `Application::bootFinished()`; the product adds no second reader, no second progress surface and no
-  single-instance forwarding. `load()` subscribes only in a host with `HostCapability::Widgets`, and the subscription
-  helper does not re-ask that capability.
+  `MainThreadDispatcher::resumeOnMainThread()` before it touches the document manager, and the format `read`
+  (`readModelFile()`) stays the one read rule (its payload carries the result and display name, never a second
+  parse).
+- `C18` A launched file is opened by the `open_document_source` command (with `type` `model`), one top-level run per
+  file in argument order, started from `Application::bootFinished()`; the product adds no second reader, no second
+  progress surface and no single-instance forwarding. `load()` subscribes only in a host with
+  `HostCapability::Widgets`, and the subscription helper does not re-ask that capability.
 - `C19` A plugin hands a `Model` to the `model` document, and takes one from it, only through
   `meshstudio::kit::ModelDocumentPayload` (display name + `sptr<vn::models::Model>`, no source): the type registers an
   opener for it (the only door that builds a `ModelDocument` and applies `prepareModelForViewer()`) and a `content`
@@ -818,9 +832,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 ### 5.2 Requirements
 
 - `R1` `meshstudio-cli --version` prints the display name and exits 0; `--help` prints the grammar and exits 0.
-- `R2` Both front ends register `open_mesh`, `simplify`, `generate_normals`, `export` and
-  `convert` when the product plugin loads.
-- `R3` `open_mesh <file>` opens a `model` document and makes it current.
+- `R2` Both front ends provide the shell's `open_document_source` and register `simplify`, `generate_normals`,
+  `export` and `convert` when the product plugin loads.
+- `R3` `open_document_source type=model input=file:<file>` opens a `model` document and makes it current.
 - `R4` `simplify` / `generate_normals` with no current model document answer `NotApplicable` (exit 3).
 - `R5` `simplify` / `generate_normals` on a model document run their operation and announce the change once.
 - `R6` `export` writes the current model in the chosen format; `convert a.obj b.stl` writes a real STL and reports
@@ -846,11 +860,12 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R18` `simplify` reports a monotonic fraction in [0, 1] and stops early when the range's cancellation is
   requested; a run with an empty range is the unchanged algorithm, and a `LongRunning` `simplify` command reports
   into the ambient host and answers `Cancelled` when the user requests it.
-- `R19` `open_mesh` is `LongRunning`, reports its read as real byte progress inside the worker stage (then validation
-  and normals inside the same stage), answers `Cancelled` when the range's cancellation was requested even mid-read or
-  mid-build, and leaves the open set unchanged on every refusal or cancellation.
-- `R20` Each file named on the GUI command line becomes exactly one `open_mesh` run; a failed file does not stop the
-  rest, a cancelled run stops the sequence, and the last file that opened is the current document.
+- `R19` `open_document_source` is `LongRunning`, reports its format `read` as real byte progress inside the worker
+  stage (then validation and normals inside the same stage), answers `Cancelled` when the range's cancellation was
+  requested even mid-read or mid-build, and leaves the open set unchanged on every refusal or cancellation.
+- `R20` Each file named on the GUI command line becomes exactly one `open_document_source` run (type `model`); a
+  failed file does not stop the rest, a cancelled run stops the sequence, and the last file that opened is the
+  current document.
 - `R21` A plugin that links `meshstudio::Kit` and has a `Model` opens it as the ordinary `model` document through
   `DocumentManager::open(&payload)` (and `setCurrent()` when it wants it selected): the document records no source,
   MeshStudio's view and commands accept it, and a model the viewer refuses answers nullptr; a format registered for
@@ -863,9 +878,10 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   content answers `Failed` with the exporter's reason.
 - `N3` `NotApplicable` is not a failure: the CLI maps it to exit 3, distinct from success and failure.
 - `N4` Interactive sequences are the REPL (it re-resolves the current document per line); a one-shot invocation
-  resolves its target once, so it uses `open_mesh`/`convert` rather than a chain.
-- `N5` A dirty viewer document may still close: the product has no write-back source, so the in-memory result is kept
-  only by an explicit export; refusing the close would trap the user.
+  resolves its target once, so it uses `open_document_source`/`convert` rather than a chain.
+- `N5` A dirty viewer document may still close: the product installs no close question and keeps no undo history, so
+  a refusing `canClose()` would trap the user (`../backlog/meshstudio.md` M5); its content can be written through the
+  shell's save/save-as formats or kept by an explicit export.
 - `N6` After simplification a mesh's texture coordinates and colours are its representative corner's: a cluster is
   a cell of space, not a place on the surface the mapping was authored for, so the mapping is not re-parameterised.
 - `N7` A smooth normal is derived from the triangles that exist after the last geometry change; a reduced mesh
@@ -933,7 +949,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 ### 6.5 P5 The plugin is not loaded, so the commands are missing
 
-- **How it fails**: `meshstudio-cli open_mesh ...` reports an unknown command because the product plugin was not
+- **How it fails**: `meshstudio-cli simplify` reports an unknown command because the product plugin was not
   discovered (wrong product id, wrong plugin root).
 - **How to detect it**: `meshstudio-cli --list-plugins` omits `meshstudio`.
 - **How to prevent it**: the id comes from `vn_add_product` (`apps::kProductId`) and the plugin installs under
@@ -998,11 +1014,11 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | # | Criterion | Case / command |
 | --- | --- | --- |
 | T1 | `meshstudio-cli --version` prints `Vine Mesh Studio CLI <version>` and exits 0 | `meshstudio_cli_version` (CTest) |
-| T2 | `--list-commands` lists `open_mesh`, `simplify`, `generate_normals`, `export`, `convert` | `meshstudio_cli_list_commands` (CTest) |
+| T2 | `--list-commands` lists `open_document_source`, `simplify`, `generate_normals`, `export`, `convert` | `meshstudio_cli_list_commands` (CTest) |
 | T3 | `convert` OBJ -> ASCII STL writes a real STL that reads back as one triangle, reports `format: stl`, and prints one JSON document with the declared outputs under `--json` | `MeshOperationsTest.ConvertsObjToAsciiStl`, `meshstudio_cli_convert` |
 | T4 | Smooth normals point out of a known plane and leave the counts alone | `MeshOperationsTest.SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts` |
 | T5 | A content change raises `changed` once, marks dirty and updates the counts | `MeshStudioTest.AContentChangeAnnouncesItselfAndUpdatesTheCounts` |
-| T6 | `open_mesh` opens a document and reports its name/type; a processing command with none refuses | `meshstudio_cli_open_mesh_reports_the_document`, `meshstudio_cli_simplify_needs_document` |
+| T6 | `open_document_source` opens a document and reports its name/type; a processing command with none refuses | `meshstudio_cli_open_document_source_reports_the_document`, `meshstudio_cli_simplify_needs_document` |
 | T7 | The info panel re-reads the counts when the current document changes | `MeshStudioTest.TheInfoPanelFollowsAContentChange` |
 | T8 | The format defaults to the extension; the option wins; an unknown extension is refused; a text encoding for a binary-only format is refused | `MeshOperationsTest.DefaultsTheFormatFromTheOutputExtension`, `MeshOperationsTest.ResolvesTheFormatFromTheOptionOrTheExtension`, `MeshOperationsTest.RefusesAnUnknownOutputFormat`, `meshstudio_cli_convert` (refusal case) |
 | T9 | The `--format` choices are the exporter's vocabulary | `MeshOperationsVocabularyTest.TheFormatChoicesAreTheExporterVocabulary` |
@@ -1012,7 +1028,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T13 | A reduced mesh whose source had normals is re-authored | `MeshOperationsTest.SimplificationKeepsTheNormalChannelTheSourceHad` |
 | T14 | `convert --simplify --normals` writes fewer triangles than the source had | `MeshOperationsTest.ConvertSimplifiesAndAuthorsNormalsBeforeWriting`, `meshstudio_cli_convert_chain` |
 | T15 | The chain is part of the generated usage | `meshstudio_cli_convert_usage` |
-| T16 | The Edit tab exists after the View tab with `Document` and `Mesh` groups; the camera preference is the application's, not a group this product contributes; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the model type's open command | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
+| T16 | The Edit tab exists after the View tab with `Document` and `Mesh` groups; the camera preference is the application's, not a group this product contributes; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the model type's readable formats with a file suffix | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
 | T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and the selection | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection` |
 | T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioTest.HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
 | T19 | A selection survives a content rebuild and is cleared when its part disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
@@ -1026,8 +1042,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T27 | reading a model reports byte-level progress between the endpoints and answers `Cancelled` when stopped before the read, during it or during the build | `MeshOperationsTest.LoadingABinaryStlReportsByteLevelProgress`, `MeshOperationsTest.CancellingALoadAnswersCancelledAndReturnsNoModel`, `MeshOperationsTest.CancellingALoadMidReadStopsBeforeTheWholeFileIsRead`, `MeshOperationsTest.CancellingALoadDuringTheBuildAnswersCancelledAndReturnsNoModel` (`test_meshstudio`); the command half is not automated for the T26 reason |
 | T28 | one command's scale reserves its install stage: the worker stage closes at `kWorkerStageShare`, the install stage takes the scale to 1.0, and both are inert when there is no host | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` |
 | T29 | an in-place edit's four outcomes answer from one place, and a model that changed is announced exactly once while a no-op is not announced at all | `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
-| T30 | every launched file becomes one `open_mesh` run in argument order; a failed file does not stop the rest; a cancelled run stops the sequence | `MeshStudioLaunchedFilesTest.*` (`test_gui`) |
-| T31 | the launch subscription is made only in a windowed host, so a console run's `open_mesh <file>` command line is not read as files | `MeshStudioPlugin::load()` (`subscribeLaunchedFiles()` is called only inside its `Widgets` branch); the console front end is covered by `test_cli` |
+| T30 | every launched file becomes one `open_document_source` run (type `model`) in argument order; a failed file does not stop the rest; a cancelled run stops the sequence | `MeshStudioLaunchedFilesTest.*` (`test_gui`) |
+| T31 | the launch subscription is made only in a windowed host, so a console run's `open_document_source ...` command line is not read as files | `MeshStudioPlugin::load()` (`subscribeLaunchedFiles()` is called only inside its `Widgets` branch); the console front end is covered by `test_cli` |
 | T32 | a conversion the caller stops writes no output, answers not-ok with the cancellation message, and reads that fact from the run's range rather than from a step's message | `MeshOperationsTest.CancellingAConversionWritesNothingAndAnswersNotOk` |
 | T33 | a plugin-built `Model` opens as the ordinary `model` document through `kit::ModelDocumentPayload` and the `model` type's opener; a null model and a model with no triangle mesh are refused with nullptr; the document records no source; the type's `content` callback returns a payload carrying the document's current model | planned - `MeshStudioTest.APluginModelPayloadOpensAModelDocument` |
 
@@ -1035,11 +1051,11 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 ### 9.1 Current state
 
-`open_mesh`, `simplify`, `generate_normals`, `export` and `convert` all work. Processing commands act on the
-current document, announce a change once, and stay silent (no dirty flag) when nothing changed. The GUI has a
-product-owned Edit tab beside the shell's View tab for editing commands - including `reload_document` in its
-`Document` group - and Open/Export pages on the shell's Backstage for file commands, and the
-console front end is installed as `meshstudio-cli`. The camera's metaphor is not here: the shell states it as an
+`open_document_source` (the shell's flow over the registered formats), `simplify`, `generate_normals`, `export`
+and `convert` all work. Processing commands act on the current document, announce a change once, and stay silent
+(no dirty flag) when nothing changed. The GUI has a product-owned Edit tab beside the shell's View tab for editing
+commands - including `reload_document` in its `Document` group - and the shell's Open/Save pages plus the product's
+Export page on the Backstage, and the console front end is installed as `meshstudio-cli`. The camera's metaphor is not here: the shell states it as an
 application preference (`graphics-navigation.md` 2.13).
 `convert` runs the same operations as the document commands, in the fixed order simplify then normals, and a run the
 caller stops writes no file and answers not-ok, which the command reports as `Cancelled`.
@@ -1056,9 +1072,9 @@ generated form (§2.14), so a GUI run and a CLI run send the same values. Progre
 `vn::progress::ProgressRange` seam (§2.16, F15), landed with `simplify` as the reference implementation: the command
 is `LongRunning`, hops to a worker, hands the worker stage's range to the kit and maps a stop request it reads back
 to `Cancelled`; the ambient bar and cancel button it reports into are `appfw-progress.md`. Opening a model takes the
-same shape through a different seam (§2.17, F16): the read runs on the worker, reports real byte progress through
-that range, and the document is created back on the application thread from `LoadedModelPayload`, so the opener
-stays the only door into a `ModelDocument`. Progress and cancellation now have ONE vocabulary end to end: the loader,
+same shape through the shell's format flow (§2.17, F16): the format `read` runs on the worker, reports real byte
+progress through that range, and the document is created back on the application thread from the read's
+`ModelDocumentPayload`, so the opener stays the only door into a `ModelDocument`. Progress and cancellation now have ONE vocabulary end to end: the loader,
 the kit and the commands all speak `ProgressRange`. Every command that hops reports into ONE scale with two stages - the worker stage
 and the install stage that covers the application-thread half - so 100 % is reached with the picture, not with the
 parsed bytes (§2.17, `N12`).
@@ -1074,17 +1090,18 @@ parsed bytes (§2.17, `N12`).
   edge-collapse replacement would land behind the same `kit::simplify()` contract (`../backlog/meshstudio.md`
   M4).
 - Texture coordinates are not re-parameterised by simplification (`N6`); a textured model needs a high ratio.
-- `export` writes a new file and does not update the document's source; there is no `save` and no undo yet, so a
-  dirty document still closes freely (`N5`, `../backlog/meshstudio.md` M5). The workbench decision
-  (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4) fixes the shape: a bounded stack of shallow
-  models in `ModelDocument`, snapshot at the start of an Undoable command's body, and the rule that such a
+- `export` writes a new file and does not update the document's source; the shell's `save_document` /
+  `save_document_as` write through the registered formats and record the source. There is no undo and no close
+  question yet, so a dirty document still closes freely (`N5`, `../backlog/meshstudio.md` M5). The workbench
+  decision (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4) fixes the shape: a bounded stack of
+  shallow models in `ModelDocument`, snapshot at the start of an Undoable command's body, and the rule that such a
   command replaces entries instead of mutating a mesh a snapshot shares.
 - Element editing is in place: triangle selection/deletion and part merging are specified in
-  `meshstudio-editing.md`; undo/save is still `M5`, so an edit is not undoable yet and a dirty document still
-  closes freely (`N5`).
+  `meshstudio-editing.md`; undo and a close question are still `M5`, so an edit is not undoable yet and a dirty
+  document still closes freely (`N5`).
 - Reload from the document's source is implemented (`meshstudio-reload.md`): a file-opened document records
-  `DocumentSource{u8"file", <path>}`, `reload_document` re-reads it through the same rule `open_mesh` uses, and
-  the model type's openers list only the `file` scheme (the memory opener records no source).
+  `DocumentSource{u8"file", <path>}`, `reload_document` resolves the readable format by the source's suffix and
+  re-reads it through the same `read` the open flow uses, and the memory opener records no source.
 - The plugin model payload (`2.20`, F18) and the mesh formats registered through the document-format registry
   (appfw-document-model.md 2.12) are in the tree (2026-12-22): the `content` callback returns a `ModelDocumentPayload`
   for the document's current `Model`, so a foreign format reads and writes a `model` document without an appfw-aware
@@ -1140,7 +1157,7 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   `../decisions/ADR-2026-12-04-meshstudio-editing-addresses-model-elements.md`.
 - Operation objects: `../decisions/ADR-2026-12-04-meshstudio-operations-are-configured-objects.md`.
 - Progress and cancellation: `../decisions/ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md`.
-- Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification,
-  save/undo).
+- Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification, undo
+  and a refusing close).
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, `tests/test_graphics` (the conversion's node
   table and the box framing).

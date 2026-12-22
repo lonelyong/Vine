@@ -112,7 +112,7 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
     void installRibbon(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
-     * @brief 往外壳 Backstage 加本产品的 Open / Export 页；宿主没建 Backstage 时留下空的拥有者。
+     * @brief 往外壳 Backstage 加本产品的 Export 页（Open / Save 由外壳的 FilePages 从注册表构建）；宿主没建 Backstage 时留下空的拥有者。
      *
      * @param app    宿主应用（产品命令策略决定哪些页出现）。
      * @param window 接收页的主窗口。
@@ -124,8 +124,9 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
      *
      * @details
      * - The boot is over where a top-level command is first admitted (`Application::bootFinished()`), and a launched
-     *   file is opened by dispatching the product's own `open_mesh` command - so the launch gets the command's
-     *   progress bar, cancel button, history entry and failure sentence instead of a second reading path.
+     *   file is opened by dispatching the shell's `open_document_source` command with the `model` type id - so the
+     *   launch gets the command's progress bar, cancel button, history entry and failure sentence instead of a second
+     *   reading path.
      * - The handler starts a detached coroutine that holds no plugin state (`openLaunchedFiles()`,
      *   `LaunchedFiles.hpp`), so the work survives the plugin being disabled mid-run and needs no bookkeeping beyond
      *   the connection.

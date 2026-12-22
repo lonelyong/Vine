@@ -60,7 +60,7 @@ std::vector<vn::appfw::CommandParameterSet> AddRigidObjectCommand::parameterSets
     input.label       = vn::appfw::translate(u8"robotstudio", u8"File");
     input.description = vn::appfw::translate(u8"robotstudio", u8"Mesh file to import");
     // The loader's own set is what it can read; the loader spells an extension with its dot, while the picker's filter
-    // and `open_device`'s extensions want the bare name.
+    // wants the bare name.
     for (const vn::String& extension : vn::meshio::MeshLoader::supportedExtensions()) {
         input.extensions.push_back(!extension.empty() && extension.data()[0] == '.' ? extension.substr(1) : extension);
     }

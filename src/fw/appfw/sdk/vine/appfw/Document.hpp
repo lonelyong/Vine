@@ -83,7 +83,7 @@ VN_APPFW_API std::filesystem::path fileSourcePath(const DocumentSource& source);
  * @brief The canonical text of a source: `scheme:address`, or empty when the source is invalid.
  *
  * @details
- * - THE ONE SPELLING A SOURCE TRAVELS AS: the argument a document type's open command receives, the cell a manager
+ * - THE ONE SPELLING A SOURCE TRAVELS AS: the `input` argument the shell's open flow receives, the cell a manager
  *   panel shows, and what a persisted recent entry is reopened with. One spelling means two surfaces cannot disagree
  *   (`G1`).
  * - A source is valid (see DocumentSource::valid()) when both halves are non-empty and the scheme carries no ':', so
@@ -101,7 +101,7 @@ VN_APPFW_API String sourceText(const DocumentSource& source);
  * @details
  * - THE INVERSE OF sourceText(): splits the text at the FIRST colon into the scheme and the address; the address keeps
  *   every later colon. A text with no colon, an empty scheme or an empty address is not a source.
- * - It is the only parser the `Source` command parameter kind and the product open commands use, so the grammar
+ * - It is the only parser the `Source` command parameter kind and the shell's open flow use, so the grammar
  *   stated to a user and the grammar dispatch checks are one function (`G1`, `G4`).
  * - A Windows path is not a source: `C:\dir\a.stl` parses as scheme `C` (its first colon is the drive separator),
  *   which is why every producer builds a source with fileSource() and spells it with sourceText() (`N11` in

@@ -20,13 +20,13 @@ namespace vn::app_shell
  * @brief Owns the Backstage "Recent" page: one command item per recent document, rebuilt whenever the list changes.
  *
  * @details
- * - THE PAGE BINDS COMMANDS IT DOES NOT KNOW: an entry's command and values come from the recent-documents service
- *   (`RecentDocuments::reopenFor()`), so the shell offers every product's reopened documents without naming any
- *   product command; an item is an ordinary command item (the command name is its identity).
- * - ONE PAGE, REBUILT FROM THE LIST: the entries change while the application runs (an opened document, a save-as, an
- *   opener registered at load), so the page is withdrawn and built again from the list whenever
- *   `RecentDocuments::changed` fires. An entry whose type has no opener, or whose command the product's policy does
- *   not show, is not offered - a row that reopens nothing is not an entry.
+ * - THE PAGE BINDS THE FRAMEWORK OPEN FLOW: an entry's type and source come from `RecentDocuments::reopenFor()`;
+ *   the shell's file flow (`DocumentFileFlow::readerForSource()`) resolves the source to a readable format, and the
+ *   item binds `open_document_source` with `{type, input: sourceText(source)}`. The recent service names no command.
+ * - ONE PAGE, REBUILT FROM THE LIST: the entries change while the application runs (an opened document, a save-as, a
+ *   format registered at load), so the page is withdrawn and built again from the list whenever
+ *   `RecentDocuments::changed` fires. An entry whose source the file flow cannot resolve, or whose command the
+ *   product's policy does not show, is not offered - a row that reopens nothing is not an entry.
  * - AN EMPTY LIST IS NO PAGE: a navigation page left with nothing is not added; the page appears when the first
  *   reopenable entry exists and leaves when there is none.
  * - THE PAGE SITS AFTER THE PRODUCT'S OPEN PAGE (role `Open`): the file surface reads New -> Open -> Recent -> Save.

@@ -606,8 +606,9 @@ composes `isTargetBusy()` as `DocumentManager`'s close gate. The decision, its r
 `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`.
 
 F12 landed 2026-12-10: `presentCommandResult()` is the one presentation of a programmatic run's answer, used by
-`executeDetached()` and by the plugin that runs `open_mesh` once per file the GUI process was launched with. The
-decision behind it and its rejected alternatives are `../decisions/ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md`.
+`executeDetached()` and by the plugin that runs the shell's `open_document_source` once per file the GUI process was
+launched with. The decision behind it and its rejected alternatives are
+`../decisions/ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md`.
 
 ### 9.2 Known gaps / backlog
 

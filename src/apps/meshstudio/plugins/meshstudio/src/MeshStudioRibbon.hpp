@@ -32,8 +32,9 @@ namespace meshstudio
  *   (`CameraManipulator::preferredMode()`), stated once by the shell's `Navigation` group; a product that has a 3D
  *   area contributes no camera control, because the preference is not its document's fact (`appfw-app-hosts.md`
  *   2.17).
- * - File commands that choose a FILE are not here: `open_mesh` and `export` belong to the shell's file Backstage
- *   (see MeshStudioBackstage.hpp), so the ribbon tab names what it edits rather than how a document got there.
+ * - File commands that choose a FILE are not here: the shell's `FilePages` carries Open/Save and this product's
+ *   Backstage page carries `export` (see MeshStudioBackstage.hpp), so the ribbon tab names what it edits rather
+ *   than how a document got there.
  * - The Edit tab is placed after the shell's render page (`vine.tab.render`), so content work lands before the Plugins
  *   and Help tabs; the placement falls back to the end of the block if that anchor does not exist.
  * - Nothing is built in a host without widgets: the caller only calls this once it has a main window, and the

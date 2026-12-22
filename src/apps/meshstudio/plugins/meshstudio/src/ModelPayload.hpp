@@ -60,9 +60,9 @@ struct MeshFilePayload : public vn::Object {
  * @brief An already-read model, plus the identity a document needs (display name and source).
  *
  * @details
- * - This payload splits "read" from "build the document": `open_mesh` runs the slow half (read the file, validate
- *   it, author normals) on a worker and turns the model into a document back on the application thread. Parsing
- *   still has ONE implementation - the command's reading rule is the opener's (`readModelFile()`) - and the payload
+ * - This payload splits "read" from "build the document": the open flow runs the slow half (read the file,
+ *   validate it, author normals) on a worker and turns the model into a document back on the application thread.
+ *   Parsing still has ONE implementation - the format `read` and the opener use `readModelFile()` - and the payload
  *   only carries the result; it never interprets the file (`G1`).
  * - The opener's duty is unchanged: only the opener builds a document, so "how does a model become a
  *   `ModelDocument`" has one answer. The opener also re-applies the SAME acceptance rule

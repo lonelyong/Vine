@@ -135,8 +135,8 @@ RecentDocuments::RecentDocuments(rptr<ConfigManager> config, rptr<DocumentManage
 
     // Automatic recording: a document that enters the open set with a source is one the user just opened. The
     // document is alive during the event (DocumentManager::opened), and remember(Document) copies what outlives it.
-    // The same manager announces a newly registered type: its open command is what a recent entry reopens through,
-    // so a surface showing the list is told to read the type registry again.
+    // The same manager announces a newly registered type or format: what a recent entry reopens through may have
+    // appeared or changed, so a surface showing the list is told to read the type registry again.
     if (documents != nullptr) {
         d->documents = documents;
         d->opened_connection = documents->opened.connect([this](DocumentManager&, DocumentEventArgs& args) {

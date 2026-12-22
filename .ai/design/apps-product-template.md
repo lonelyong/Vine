@@ -208,10 +208,10 @@ src/apps/<id>/
   session in the shell would make every document type adapt to one editor policy, and putting it in a command would
   duplicate the document's state (`appfw-document-model.md` §2.1).
 - **Boundary**: this is the contract a product with an editable document follows; a product whose documents are
-  read-only states that instead. The reference implementation is `partial` (`F7`): `ModelDocument` has open, change,
-  dirty and export today, while source, save, undo and a refusing `canClose()` are `M5` in
-  `../backlog/meshstudio.md`. A product that has not landed that batch states the same gap rather than claiming a
-  complete session (`P6`).
+  read-only states that instead. The reference implementation is `partial` (`F7`): `ModelDocument` has open through
+  its registered formats, content change, dirty, save/save-as and export today, while undo and a refusing
+  `canClose()` (with a product close question) are `M5` in `../backlog/meshstudio.md`. A product that has not landed
+  that batch states the same gap rather than claiming a complete session (`P6`).
 
 ### 2.9 Tests read the library headless and the shell with widgets (G11)
 
@@ -355,10 +355,12 @@ src/apps/<id>/
 
 ### 3.7 F7 Document session
 
-- **Behaviour**: `open_mesh` opens a `model` document; `simplify` and `generate_normals` transform it in memory and
-  announce one content change; `export` writes a new file and leaves the document's source alone. The session contract
-  is `C12`: a source, `save` back to it, undo as shallow-model snapshots and a `canClose()` that refuses while dirty.
-  The reference implements the first half today; `M5` lands the rest.
+- **Behaviour**: `open_document_source type=model input=file:<path>` opens a `model` document through the type's
+  registered formats; `simplify` and `generate_normals` transform it in memory and announce one content change;
+  `save_document` / `save_document_as` write through the formats and record the source; `export` writes a new file
+  and leaves the document's source alone. The session contract is `C12`: a source, `save` back to it, undo as
+  shallow-model snapshots and a `canClose()` that refuses while dirty. The reference has the first half today;
+  undo and the refusing close (`M5`) land the rest.
 - **Constraints**: `C9`, `C12`.
 - **Requirements**: `R8`.
 - **Acceptance**: `T11`.
@@ -489,8 +491,8 @@ states only what every product has, so one product's vocabulary never becomes pa
 - `C11` A build script or test names a plugin by the target `vn_add_plugin()` returned (`vn_plugin_<short_name>`) or by
   a file path; the short name is the plugin's identity, not a build target name.
 - `C12` A document type that reports `isDirty()` also saves to its source, refuses to close while dirty and snapshots a
-  shallow model at the start of an `Undoable` command. The reference's `F7` is partial until `M5` lands, and a product
-  that has not landed it states the same gap (2.8, `P6`).
+  shallow model at the start of an `Undoable` command. The reference's `F7` is partial until undo and the refusing
+  close (`M5`) land, and a product that has not landed it states the same gap (2.8, `P6`).
 - `C13` A plugin's `load()` registers the document surface (type, then openers, then commands) before any widget
   contribution, and passes the window it resolved to the installers; an installer does not look the window up again.
 - `C14` A product-owned contribution id carries the product id (`<product>.tab.<name>`, `<product>.dock.<name>`, the
@@ -506,10 +508,11 @@ states only what every product has, so one product's vocabulary never becomes pa
 - `R5` A new operation is one library function plus one command class; no surface, dispatch table or CLI grammar is
   edited.
 - `R6` `MeshStudioPlugin` builds no view, panel, tab or page in a console host; it registers the same commands there.
-- `R7` The Edit tab is placed after `vine.tab.render`; the Open/Export pages are role-ordered and withdrawn by the
-  `meshstudio` provider.
-- `R8` `open_mesh` opens a `model` document; `simplify` and `generate_normals` announce one change; `export` writes a
-  new file without changing the source. Save, undo and a refusing close are `M5`.
+- `R7` The Edit tab is placed after `vine.tab.render`; the shell's Open/Save pages and the product's Export page
+  are role-ordered, and the product's page is withdrawn by the `meshstudio` provider.
+- `R8` `open_document_source` opens a `model` document; `simplify` and `generate_normals` announce one change;
+  `export` writes a new file without changing the source; the shell's save writes through the registered formats,
+  while undo and a refusing close are `M5`.
 - `R9` The three test seams run in CI: the library suite without a display, the GUI suite under the test platform, and
   the installed-binary smokes.
 - `R10` The app-support unit links into a front end only; no framework library depends on it.
@@ -573,9 +576,9 @@ states only what every product has, so one product's vocabulary never becomes pa
 
 ### 6.6 P6 A template that claims the editing session
 
-- **How it fails**: a new product assumes `save`, undo and a dirty close already exist because the document has
+- **How it fails**: a new product assumes undo and a dirty-close prompt already exist because the document has
   `isDirty()` and `canClose()`; a user edits, closes, and the result is gone.
-- **How to detect it**: `canClose()` returns true for a dirty document, `source()` is invalid and no command sets
+- **How to detect it**: `canClose()` returns true for a dirty document and no command sets
   `CommandFlags::Undoable`.
 - **How to prevent it**: state the session as `partial` (`F7`), implement it per `M5`, and make the product's design
   page state the same boundary.
@@ -625,8 +628,8 @@ is the second consumer that keeps the shared unit honest.
 
 ### 9.2 Known Gaps and Backlog
 
-- The editing session (`save`, undo, a refusing `canClose()`) is `M5` in `../backlog/meshstudio.md`; until it lands,
-  `F7` is `partial` and `N5` of `meshstudio.md` still holds.
+- The editing session's undo and a refusing `canClose()` (`M5`) are in `../backlog/meshstudio.md`; until they
+  land, `F7` is `partial` and `N5` of `meshstudio.md` still holds.
 - Window layout / open-document persistence has no consumer; it stays out of the template (`D7`).
 - A scaffold generator stays rejected (`D1`) until a product is created by someone who cannot read `meshstudio.md`;
   at that point the trigger is a second template consumer, not this page.

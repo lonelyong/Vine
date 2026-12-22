@@ -23,8 +23,8 @@ VN_APPFW_NS_BEGIN
  *   text (or the caller's typed value) with it, and the command reads the converted value.
  * - `Choice` is text restricted to CommandParameter::choices, which is how a mode keyword becomes a
  *   declaration fact instead of a hand-written comparison in every command.
- * - `Source` is the canonical `scheme:address` text of a document source (see DocumentSource): it is the kind an
- *   open command's source parameter declares, and it is prompted with UserIO::askSourceAsync().
+ * - `Source` is the canonical `scheme:address` text of a document source (see DocumentSource): it is the kind the
+ *   shell's `open_document_source` input parameter declares, and it is prompted with UserIO::askSourceAsync().
  * - The kind also names the UserIO call a generated prompt uses, so adding one is both a grammar and a
  *   prompt decision (see appfw-command-arguments.md F10).
  * - A declared output (CommandOutput) uses the same kind set; `Choice` and `Source` are not valid output kinds

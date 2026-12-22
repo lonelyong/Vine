@@ -44,14 +44,6 @@
         <translation>新文档无法切换为当前文档</translation>
     </message>
     <message>
-        <source>open_device needs an input source</source>
-        <translation>open_device 需要输入来源</translation>
-    </message>
-    <message>
-        <source>open_device needs a file: source</source>
-        <translation>open_device 需要 file: 来源</translation>
-    </message>
-    <message>
         <source>Opening the device</source>
         <translation>正在打开设备</translation>
     </message>
@@ -130,14 +122,6 @@
     <message>
         <source>Workcell package or loose workcell file</source>
         <translation>工作单元包或散装工作单元文件</translation>
-    </message>
-    <message>
-        <source>open_scene needs an input source</source>
-        <translation>open_scene 需要输入来源</translation>
-    </message>
-    <message>
-        <source>open_scene needs a file: source</source>
-        <translation>open_scene 需要 file: 来源</translation>
     </message>
     <message>
         <source>Opening the workcell</source>

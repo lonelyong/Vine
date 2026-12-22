@@ -230,8 +230,8 @@ notifications.
 - **Behaviour**: `beginOperationProgress` resets and names the execution's one scale; `workerStage` carves the first
   `kWorkerStageShare`; `installStage` writes the install label and returns the remaining scope; `runOnWorker` writes the
   worker label and hops the callable onto a worker with the carved range. The install scope is held by the caller's
-  application-thread block, so the bar reaches 100 % with the result. MeshStudio's `readAndInstallModelFile` and
-  `simplify` use it; RobotStudio's open commands use it next.
+  application-thread block, so the bar reaches 100 % with the result. The shell's `open_document_source`,
+  MeshStudio's `reload_document` / `simplify` and RobotStudio's package and geometry readers use it.
 - **Constraints** (`C12`): stages are carved on the thread that owns the scope graph; the caller awaits the hop in the
   same frame that carved the range (`N7`).
 - **Requirements** (`R9`): the helper never names a host; an execution without one runs the same code path unobserved.
@@ -363,7 +363,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 ### 6.7 A command asks the bar for its host
 
 - How it fails: a background command reads `ProgressHost::foregroundHost()` to find "its" host, gets the task that owns the bar, and its `range()`/`setLabel()` reset and rename the bar owner's indicator while its own host stays at zero.
-- How to detect it: run a non-document `LongRunning` command beside a document `LongRunning` one (the meshstudio `open_mesh` beside `simplify` is the reachable case); the bar jumps or reaches 100 % before the foreground command finished.
+- How to detect it: run a non-document `LongRunning` command beside a document `LongRunning` one (the shell's `open_document_source` beside meshstudio's `simplify` is the reachable case); the bar jumps or reaches 100 % before the foreground command finished.
 - How to prevent it: report through `CommandExecutionContext::progress()`. The context hands the execution's own host as an inert-capable `OperationProgress`; the manager never gives a command the bar's host, and `foregroundHost()` stays a presentation/embedder query. The background-progress witness in `test_gui` pins it.
 
 ### 6.8 A stage that is started as a task (or the reverse)

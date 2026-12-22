@@ -64,7 +64,7 @@ related documents**.
 - `appfw-ribbon.md` — Ribbon identity/roles/placement: id, role, placement, the drop zone and order resolution, plus the `RibbonComboBox` value-picker control.
 - `appfw-command-binding.md` — a command entry's display state: enabled / target requirements / tooltip description / checked provider.
 - `appfw-backstage.md` — the application-button event, menu versus Backstage, the top-level overlay window and page navigation.
-- `appfw-recent.md` — recent documents and the last directory: the two Application services (`RecentDocuments`, `RecentDirectories`), the type's open entry carrying the canonical source text, the shell's Backstage "Recent" page, and the one start-path rule every file dialog uses.
+- `appfw-recent.md` — recent documents and the last directory: the two Application services (`RecentDocuments`, `RecentDirectories`), an entry's `{type_id, source}` resolved by the shell's file flow, the shell's Backstage "Recent" page, and the one start-path rule every file dialog uses.
 - `appfw-status-bar.md` — the status bar as a framework surface: two item zones (left message area, right indicators), the borrow/return ownership contract, the progress cluster as an ordinary left-side item, and the cluster's control-first layout (bar, cancel, badge, elided message) with flat palette styling.
 - `appfw-dock-panels.md` — dock panels as places: a pane is created at its side and joins that side's tab group, closing one hides it (identity, content and side survive), `expand()` puts it back into the group, `isOnScreen()` / `dockArea()` / `onScreenChanged` state and announce the pane's visibility, and `DockPanelToggles` is the way back.
 - `appfw-app-info.md` — app identity and app info: `AppInfo` / `AppConfig::info`, `Application::appInfo()`, the about panel and dialogs.
@@ -73,7 +73,7 @@ related documents**.
 - `app-vntest-cli.md` — the `vntest-cli` front end: console target, identity, options, exit codes, command dispatch, REPL, configuration and streams.
 - `meshstudio.md` — the Mesh Studio product: its GUI and console front ends, the algorithm library both of them link (`meshstudio::Kit`: `convert` / `simplify` / `generateNormals` / `smoothNormals`, `deleteTriangles` / `mergeNodes`, `modelBounds` and the loader/exporter helpers), the plugin's own `ModelDocument`, the Mesh ribbon tab (editing commands) and the shell View tab's 3D navigation-mode selector, the structure panel (node tree, per-part visibility, size and selection readouts), selection as a model index, and the operation commands both front ends run.
 - `meshstudio-editing.md` — the product's element editing: the address `(entry index, triangle ordinal)`, triangle selection as view state with an overlay highlight that shares the mesh's vertex channels, triangle deletion as an index rewrite that shares those channels, part merging as a flatten to one node with one entry per material, and the two lower-layer additions it landed (a leaf-to-entry row in `SceneBuild`, channel adoption on `Mesh`).
-- `meshstudio-reload.md` — the product's reload from the source (implemented): the source record `Document` owns and the opener fills, one reading rule with `open_mesh` (a `ModelFileReadResult` that carries its failure reason), a failed read leaving the document untouched, `adoptSourceModel()` as the one clean install (one broadcast), the entry on the Edit tab's `Document` group, and why the document keeps no pristine copy of the loaded model (the file is the original).
+- `meshstudio-reload.md` — the product's reload from the source (implemented): the source record `Document` owns and the opener fills, one reading rule shared with the `model` type's registered formats (a `ModelFileReadResult` that carries its failure reason), a failed read leaving the document untouched, `adoptSourceModel()` as the one clean install (one broadcast), the entry on the Edit tab's `Document` group, and why the document keeps no pristine copy of the loaded model (the file is the original).
 - `robotstudio.md` — the Robot Studio product (design only): one GUI front end, one content plugin and the headless `robotstudio::Kit`; the two document types (`device` = one `Device` + its own `kinematics::State`, `scene` = one `Workcell` + `State`); the one view both answer through a plugin-private `SceneSource` and the `SceneBuild` walk that keeps robotics out of graphics; what each document saves (a scene's joint values are content, a device's pose is view state); the structure / properties / joint panels; the commands, ribbon tab and Backstage page; and the stated deviation from the template's two-front-end checklist.
 - `appfw-translation.md` — UI text translation: only appfw and above, source language English, translations Chinese only, the Qt catalogue ships with the module and is embedded (a file may override it), loaded at startup with an English fallback.
 
@@ -1000,6 +1000,13 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   gate evaluated. §9 lands the no-ABI batch (F5 single sample, F9 stage transition, F11 row rewrite, F4/F13 cancel
   wording, F8 `hasActiveHosts()`) and records the correction to F7/F10: the stage's introspection accessors and the
   borrowed identity views are framework vocabulary and stay; the inert scope's zero answers were the defect.
+- `meshstudio-2026-12-14-review-1.md` — the product's first review pass, on the framework and concept layer: the
+  three-way split, the operation abstraction, the progress/cancellation seam, the document model, selection identity
+  and the edit/undo story (draft, non-authoritative; tree `fcfdc9ca`).
+- `meshstudio-2026-12-14-review-2-function-and-architecture.md` — the second pass, on the user-facing function
+  surface and the architecture behind it (draft, non-authoritative; tree `fcfdc9ca`).
+- `meshstudio-2026-12-14-review-3-algorithms.md` — the third pass, on the five `meshstudio::Kit` algorithms, their
+  contracts and the numbers they produce (draft, non-authoritative; tree `fcfdc9ca`).
 
 ## backlog/ — open work
 

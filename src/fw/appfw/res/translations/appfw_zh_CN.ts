@@ -140,6 +140,10 @@
         <translation>可新建</translation>
     </message>
     <message>
+        <source>Can open</source>
+        <translation>可打开</translation>
+    </message>
+    <message>
         <source>Can save</source>
         <translation>可保存</translation>
     </message>
@@ -648,10 +652,6 @@
         <translation>已打开的文档（0）</translation>
     </message>
     <message>
-        <source>Open entry</source>
-        <translation>打开入口</translation>
-    </message>
-    <message>
         <source>Paths</source>
         <translation>路径</translation>
     </message>
@@ -758,10 +758,6 @@
     <message>
         <source>Source</source>
         <translation>来源</translation>
-    </message>
-    <message>
-        <source>Source scheme</source>
-        <translation>来源方案</translation>
     </message>
     <message>
         <source>Source: </source>

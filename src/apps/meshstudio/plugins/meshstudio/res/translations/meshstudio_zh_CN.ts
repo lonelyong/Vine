@@ -168,22 +168,6 @@
         <translation>export 需要输出路径</translation>
     </message>
     <message>
-        <source>open_mesh needs an input source</source>
-        <translation>open_mesh 需要输入来源</translation>
-    </message>
-    <message>
-        <source>open_mesh needs a source as scheme:address</source>
-        <translation>open_mesh 需要 scheme:address 形式的来源</translation>
-    </message>
-    <message>
-        <source>open_mesh only reads file: sources</source>
-        <translation>open_mesh 只读取 file: 来源</translation>
-    </message>
-    <message>
-        <source>Open a mesh file from a path</source>
-        <translation>从路径打开网格文件</translation>
-    </message>
-    <message>
         <source>Edit</source>
         <translation>编辑</translation>
     </message>

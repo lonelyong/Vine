@@ -99,9 +99,8 @@ inline std::optional<vn::String> prepareModelForViewer(vn::models::Model& model)
  * @brief What one model file read produced: the model with the identity a document needs, or why there is none.
  *
  * @details
- * - The file opener (`openMeshFilePayload`) and the open chain's one command shape (`readAndInstallModelFile`, which
- *   `open_mesh` and `reload_document` both call) share this one reading rule, so "what a model file becomes" has a
- *   single answer (`meshstudio-reload.md` 2.3).
+ * - The `model` type's format reads (`MeshStudioPlugin::registerDocumentSurface`) and `reload_document` call
+ *   `readModelFile()`, so "what a model file becomes" has a single answer (`meshstudio-reload.md` 2.3).
  * - `display_name` and `source` are the document's identity, computed by the reader (the file name, and the `file`
  *   scheme with the path) because the reader is what knows the file. A command that reads on a worker therefore needs
  *   no second naming rule when it builds the document back on the application thread.

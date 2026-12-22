@@ -305,9 +305,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   - `DocumentFormatInfo` is the registry's metadata record: `type_id`, `name`, `extensions`, `owner`, `can_read`,
     `can_write` - it carries no callback, so a listing cannot call a codec behind the manager's back.
   `registerFormat()` refuses (logged) an empty or unregistered `type_id`, an empty `name` or one already registered
-  for the type, a suffix that is empty or carries a dot, white space or a path separator, a suffix already belonging
-  to another format of the type, a registration with neither callback, and a writable format (`write` set) whose type
-  registered no `content` callback; the owner
+  for the type, a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within
+  the registration or already belonging to another format of the type, a registration with neither callback, and a
+  writable format (`write` set) whose type registered no `content` callback; the owner
   is `Application::registrationOwner()`; `types_changed` fires after a successful registration (the type's derived
   save facts may have changed); there is no unregister (as for types and openers - a format callback must stay valid
   for the process lifetime). `Document` gains `format()` - the name of the format its bytes are in, empty for a
@@ -650,7 +650,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | `DocumentFormatRegistration` | `{ type_id, name, extensions, read, write }`: one serialization format of one document type (`2.12`) | `read`: `std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)`, worker-safe, null = refusal; `write`: `bool(const vn::Object& content, const DocumentSource&)`, application thread (the manager runs it between the type's `content` callback and `Document::markSaved()`); readable when `read` is set, writable when `write` is set | <!-- drift-ok --> |
 | `DocumentFormatInfo` | the registry's record of one format: `type_id`, `name`, `extensions`, `owner`, `can_read`, `can_write` | returned by `formats()` / `findFormat()` / `formatForExtension()`; carries no callback (`2.12`) | <!-- drift-ok --> |
 | `DocumentFormatReader` | the readable codec value: `type_id`, `name`, `read` | returned by `readerForFormat()` / `readerForExtension()`; run `read` on a worker, hand the payload to `openFormatPayload()` (`2.12`) | <!-- drift-ok --> |
-| `DocumentManager::registerFormat` | `bool registerFormat(const DocumentFormatRegistration&)`: registers one format of a registered type; `types_changed` fires | refuses an unknown type, an empty or duplicate name, a suffix that is empty or carries a dot, white space or a path separator, a duplicate suffix, neither callback and a `write` whose type has no `content` callback | <!-- drift-ok --> |
+| `DocumentManager::registerFormat` | `bool registerFormat(const DocumentFormatRegistration&)`: registers one format of a registered type; `types_changed` fires | refuses an unknown type, an empty or duplicate name, a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within the registration or claimed by another format, neither callback and a `write` whose type has no `content` callback | <!-- drift-ok --> |
 | `DocumentManager::formats` / `findFormat` / `formatForExtension` | `std::vector<DocumentFormatInfo> formats(const String& type_id) const`; `std::optional<DocumentFormatInfo> findFormat(const String& type_id, const String& name) const`; `std::optional<DocumentFormatInfo> formatForExtension(const String& type_id, const String& extension) const` | registration order; suffix ASCII case-insensitive, a leading `.` accepted (`2.12`) | <!-- drift-ok --> |
 | `DocumentManager::readerForFormat` / `readerForExtension` | `std::optional<DocumentFormatReader> readerForFormat(const String& type_id, const String& name) const`; `std::optional<DocumentFormatReader> readerForExtension(const String& type_id, const String& extension) const` | nullopt for unknown or non-readable (`2.12`) | <!-- drift-ok --> |
 | `DocumentManager::openFormat` / `openFormatPayload` | `Document* openFormat(const String& type_id, const String& format, const DocumentSource& source, vn::progress::ProgressRange progress = {})`; `Document* openFormatPayload(const String& type_id, const String& format, const DocumentSource& source, std::unique_ptr<vn::Object> payload)` | read -> payload -> opener -> document, recording source + format before `opened`; does not touch `current`; the payload form is the application-thread install half (`2.12`) | <!-- drift-ok --> |
@@ -688,7 +688,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | C10 | A save-as records the new source and format, and clears dirty, only on a successful write; a failed one leaves the source, the format and the dirty flag untouched. `can_save` and `save_extensions` are derived from the registered formats (`can_save` = a writable format exists; empty `save_extensions` = no file suffix hint to offer). |
 | C11 | A source text is `scheme:address`: the scheme is non-empty and carries no `:`; `sourceText()` / `sourceFromText()` round-trip valid sources and reject what has no scheme. |
 | C12 | No document-type fact names a storage medium: registration and `DocumentTypeInfo` carry no scheme or path; a scheme appears only in `DocumentSource` and in a medium provider. |
-| C13 | One registry - `DocumentManager`'s formats - holds a type's formats: `DocumentTypeRegistration` states none and `Document` has no save or format virtuals. A registration is refused for an unregistered type, an empty or duplicate name, a suffix that is empty or carries a dot, white space or a path separator, a duplicate suffix, a format with neither `read` nor `write`, and a `write` whose type registered no `content` callback. |
+| C13 | One registry - `DocumentManager`'s formats - holds a type's formats: `DocumentTypeRegistration` states none and `Document` has no save or format virtuals. A registration is refused for an unregistered type, an empty or duplicate name, a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within the registration or claimed by another format, a format with neither `read` nor `write`, and a `write` whose type registered no `content` callback. |
 | C14 | A format's `read` returns a payload a registered opener of the type accepts and never builds a `Document`; the opener is the only construction door; `write` receives the type's content payload (the `content` callback's result), never the `Document`. `read` is worker-safe and touches no manager or document state; `write` runs on the application thread, is never handed out as a value (only `save()` / `saveAs()` run it, between the type's `content` callback and `Document::markSaved()`) and touches no manager state; the manager's format verbs run on the application thread. |
 | C15 | The open door of a type is its readable formats: `DocumentTypeInfo.can_open` is derived, and the shell's file flow (`app_shell`'s `DocumentFileFlow`) reads `formats(type_id)` at call time for `openFilters()` (readable formats with a file suffix: the prompt's filters and the Open page's types), `readerForSource()` (a `file` source's path suffix -> a readable format) and `saveFilters()` (writable formats with a file suffix, the recorded format first) - never a static list on a command or on a type. A type with no readable format having a file suffix has no file open flow: the Open page does not list it and `open_document_source` refuses it. |
 | C16 | A `file` source's format is resolved by its path suffix through the shell's file flow (`readerForExtension()`); a non-`file` source and a suffix no readable format claims are refused with a sentence (the latter naming the readable formats' suffixes). The save-as dialog's named filters are the writable formats; the picked path's suffix names the format (`formatForExtension()`, must be writable), and a suffix that names no writable format - including none - is refused naming the writable suffixes. |
@@ -886,9 +886,10 @@ Saving as a new file (2.6, F8) is in place too: the type states the formats a sa
 source only when the write succeeded, and `app_shell`'s `save_document_as` is the host half that asks.
 
 The source-and-medium model (2.7-2.10, F2 / F6 / F8 / F9, `T10`) is in the tree: `DocumentSource` has one text
-spelling, a type declares an optional `open_entry` and an explicit `can_save`, `DocumentTypeInfo` carries only the
-type's facts, `DocumentManager::openers()` lists opener registrations, and the `Source` parameter kind with
-`UserIO::askSourceAsync()` is the one parser and prompt both open commands and the type registry use.
+spelling, `DocumentTypeInfo` carries the type's facts derived from its formats, `DocumentManager::openers()` lists
+opener registrations, and the `Source` parameter kind with `UserIO::askSourceAsync()` is the one parser and prompt
+the shell's open flow uses. The readable formats are the type's open door (`2.12`); `open_entry` and the declared
+`can_save` / `save_extensions` facts are gone, derived from the formats instead.
 
 The document-format registry (2.12, F10) is in the tree (2026-12-22, plugin ABI 47u): a format is registered per
 type with its `read` / `write` codec and suffix hints; the shell's `open_document_source` is the one open flow, the
@@ -897,12 +898,12 @@ save-as dialog offers the writable formats, and the products register their form
 ### 9.2 Known gaps / backlog
 
 - `MeshLoader::load()` / `loadMerged()` take a path or a stream and have no `Vfs` entry ⇒ a model file addressed as `Vfs` + virtual path cannot be read.
-- The storage-medium provider seam (2.8) is not built: the only medium is `file`, and the product open commands
-  read a path while the product writers/reloaders (`RoboticsDocument::saveAs()`, `ReloadDocumentCommand`, the robot
-  documents' `reload()`) call `fileSourcePath()` directly. Trigger: the first non-file medium (FTP, HTTP, a cloud
-  drive) or a type that must save without a file suffix. Then a provider registered by scheme reads and writes the
-  bytes of a `DocumentSource`, `UserIO::askSourceAsync()` is the picker seam, and the type's writer stops
-  interpreting the scheme.
+- The storage-medium provider seam (2.8) is not built: the only medium is `file`, and the shell's file flow,
+  the product format callbacks and the reloaders (`DocumentFileFlow`, `DocumentManager::openFormat()`,
+  `ReloadDocumentCommand`, the robot documents' `reload()`) call `fileSourcePath()` directly. Trigger: the first
+  non-file medium (FTP, HTTP, a cloud drive) or a type that must save without a file suffix. Then a provider
+  registered by scheme reads and writes the bytes of a `DocumentSource`, `UserIO::askSourceAsync()` is the picker
+  seam, and the type's format stops interpreting the scheme.
 - The visual command parameter form (`gui::CommandParameterDialog`) prompts `File`/`Directory` with its own Qt file
   dialog and does not call `UserIO`; its `Source` row is therefore a second prompt site beside `askSourceAsync()` -
   when a non-file medium exists the form's Browse must ask the host's source chooser, not a file dialog.

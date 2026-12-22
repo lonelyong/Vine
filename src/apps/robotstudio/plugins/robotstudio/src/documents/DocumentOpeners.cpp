@@ -16,16 +16,10 @@
 namespace robotstudio
 {
 
-namespace
+vn::String fileDisplayName(const std::filesystem::path& path)
 {
-
-/// The display name one file gives a document: its file name.
-vn::String displayNameOf(const std::filesystem::path& path)
-{
-    return vn::String::fromLocal8Bit(path.filename().string().c_str());
+    return vn::String(path.filename().u8string());
 }
-
-} // namespace
 
 std::unique_ptr<vn::appfw::Document> openDeviceFilePayload(const DeviceFilePayload& payload)
 {
@@ -34,7 +28,7 @@ std::unique_ptr<vn::appfw::Document> openDeviceFilePayload(const DeviceFilePaylo
         VN_LOGW("robotstudio: could not open a device: {}", read.reason.as_std_str());
         return nullptr;
     }
-    return std::make_unique<DeviceDocument>(displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
+    return std::make_unique<DeviceDocument>(fileDisplayName(payload.path), vn::appfw::fileSource(payload.path),
                                             std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device)));
 }
 
@@ -53,7 +47,7 @@ std::unique_ptr<vn::appfw::Document> openWorkcellFilePayload(const WorkcellFileP
         VN_LOGW("robotstudio: could not open a workcell: {}", read.reason.as_std_str());
         return nullptr;
     }
-    return std::make_unique<WorkcellDocument>(displayNameOf(payload.path), vn::appfw::fileSource(payload.path),
+    return std::make_unique<WorkcellDocument>(fileDisplayName(payload.path), vn::appfw::fileSource(payload.path),
                                               std::shared_ptr<vn::robotics::workcell::Workcell>(std::move(read.workcell)));
 }
 

@@ -22,21 +22,22 @@ namespace vn::app_shell
 {
 
 /**
- * @brief Owns the shell's standard Backstage file pages: "Open" (one entry per registered type that declares an open
- *        command) and "Save" (the shell's save commands for a product whose types declare a save format).
+ * @brief Owns the shell's standard Backstage file pages: "Open" (one entry per registered type with a readable
+ *        format that has a file suffix) and "Save" (the shell's save commands when a registered type has a writable
+ *        format).
  *
  * @details
- * - THE PAGE IS BUILT FROM REGISTERED FACTS, NOT PRODUCT CODE: the Open page lists every document type whose
- *   registration carries an `open_entry` (`DocumentTypeRegistration`), with the type's display name and inline-SVG
- *   icon; the Save page exists when at least one registered type declares `can_save`. The shell never names a
- *   product command - the open command comes from the type's registration.
- * - REBUILT WHEN THE TYPE REGISTRY CHANGES: a product registers its types while the application runs (after the shell
- *   loaded), so the pages follow `DocumentManager::types_changed` and are withdrawn and rebuilt from the registry as
- *   it is now.
+ * - THE PAGES ARE BUILT FROM THE FORMAT REGISTRY, NOT PRODUCT CODE: the Open page lists every document type with a
+ *   file open flow (`DocumentFileFlow::openFilters()`), with the type's display name and inline-SVG icon, and binds
+ *   the framework's open flow `open_document_source` with the type id; the Save page exists when at least one
+ *   registered type derives `can_save` from a writable format. The shell never names a product command.
+ * - REBUILT WHEN THE TYPE REGISTRY CHANGES: a type or a format is registered while the application runs (after the
+ *   shell loaded), so the pages follow `DocumentManager::types_changed` and are withdrawn and rebuilt from the
+ *   registry as it is now.
  * - THE SAVE PAGE IS THE WRITE HALF OF THE FILE SURFACE: its entries are the shell's `save_document` /
  *   `save_document_as` (`appfw-backstage.md` 2.9), and the page exists only when a registered type can be written
  *   (`DocumentTypeInfo::can_save`).
- * - AN EMPTY PAGE IS NO PAGE: no type with an open entry leaves no Open page, no saveable type leaves no Save
+ * - AN EMPTY PAGE IS NO PAGE: no type with a file open flow leaves no Open page, no saveable type leaves no Save
  *   page, and the command policy (`CommandPolicy`) hides an entry (a hidden command produces no row and a page left
  *   with no row is not added).
  * - The pages carry their own provider id (`app_shell.files`), so a rebuild withdraws only these pages; destroying

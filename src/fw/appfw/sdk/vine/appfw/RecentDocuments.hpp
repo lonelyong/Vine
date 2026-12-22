@@ -31,7 +31,7 @@ struct VN_APPFW_API RecentDocument {
     /// Where the document came from; a recorded entry carries a valid source (see DocumentSource::valid()).
     DocumentSource source;
 
-    /// The document type id (Document::typeId()); the key the reopen command is registered under.
+    /// The document type id (Document::typeId()); the type whose readable formats reopen the entry (`can_open`).
     String type_id;
 
     /// The document's title when it was recorded: what a surface shows without opening the file.

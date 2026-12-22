@@ -157,6 +157,12 @@ TEST(DocumentFormatTest, FormatRegistrationRules)
         EXPECT_FALSE(refuse(bad)) << "suffix '" << reinterpret_cast<const char*>(bad_suffix) << "' must be refused";
     }
     {
+        vn::appfw::DocumentFormatRegistration repeated = format;
+        repeated.name                                  = u8"repeated";
+        repeated.extensions                            = { vn::String(u8"same"), vn::String(u8"SAME") };
+        EXPECT_FALSE(refuse(repeated)) << "a suffix repeated within one registration is refused";
+    }
+    {
         vn::appfw::DocumentFormatRegistration duplicate_suffix = format;
         duplicate_suffix.name                                  = u8"beta";
         duplicate_suffix.extensions                            = { vn::String(u8"alp") };
@@ -448,4 +454,64 @@ TEST(DocumentFormatTest, SavingThroughAFormatRecordsAndCleans)
     EXPECT_FALSE(manager.saveAs(*document, {}, u8"w"));
     EXPECT_FALSE(manager.saveAs(*document, file, u8"absent"));
     EXPECT_TRUE(document->source() == file);
+}
+
+TEST(DocumentFormatTest, RegisteringAFormatDuringASaveKeepsTheSavingFormat)
+{
+    vn::appfw::DocumentManager         manager;
+    vn::appfw::DocumentTypeRegistration type;
+    type.type_id = u8"reentrant";
+    type.create  = [](const vn::appfw::CommandArguments&) {
+        return std::make_unique<FormatDocument>(u8"reentrant", u8"doc");
+    };
+
+    int registered_during_content = 0;
+    type.content = [&manager, &registered_during_content](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        if (registered_during_content < 2) {
+            const char8_t* const extra_names[] = { u8"extra_one", u8"extra_two" };
+            const char8_t* const extra_name    = extra_names[registered_during_content];
+            ++registered_during_content;
+            vn::appfw::DocumentFormatRegistration extra;
+            extra.type_id    = u8"reentrant";
+            extra.name       = extra_name;
+            extra.extensions = { vn::String(extra_name) };
+            extra.write      = [](const vn::Object&, const vn::appfw::DocumentSource&) { return true; };
+            EXPECT_TRUE(manager.registerFormat(extra));
+        }
+        return std::make_unique<FormatPayload>();
+    };
+    ASSERT_TRUE(manager.registerType(type));
+
+    FormatCalls calls;
+    vn::appfw::DocumentFormatRegistration first;
+    first.type_id    = u8"reentrant";
+    first.name       = u8"first";
+    first.extensions = { vn::String(u8"first") };
+    first.write      = [&calls](const vn::Object&, const vn::appfw::DocumentSource&) {
+        ++calls.writes;
+        return true;
+    };
+    ASSERT_TRUE(manager.registerFormat(first));
+
+    auto* document = dynamic_cast<FormatDocument*>(manager.create(u8"reentrant"));
+    ASSERT_NE(document, nullptr);
+
+    // The content callback registers another format of the same type while save-as is already writing through
+    // `first`: the format list reallocates, and the save must still use and record `first`.
+    const vn::appfw::DocumentSource file{ u8"file", u8"/tmp/reentrant.first" };
+    ASSERT_TRUE(manager.saveAs(*document, file, u8"first"));
+    EXPECT_EQ(registered_during_content, 1);
+    EXPECT_EQ(calls.writes, 1);
+    EXPECT_EQ(document->format(), vn::String(u8"first"));
+    EXPECT_TRUE(document->source() == file);
+    EXPECT_FALSE(document->isDirty());
+
+    // save() has the same rule: its content callback also registers a format, and the recorded format still wins.
+    document->commitChange();
+    ASSERT_TRUE(manager.save(*document));
+    EXPECT_EQ(registered_during_content, 2);
+    EXPECT_EQ(calls.writes, 2);
+    EXPECT_EQ(document->format(), vn::String(u8"first"));
+    EXPECT_FALSE(document->isDirty());
+    EXPECT_EQ(manager.formats(u8"reentrant").size(), 3u);
 }

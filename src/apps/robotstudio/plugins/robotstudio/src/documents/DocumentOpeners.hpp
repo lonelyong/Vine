@@ -1,11 +1,22 @@
 #pragma once
 
+#include <filesystem>
+
+#include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
 
 #include "DocumentPayloads.hpp"
 
 namespace robotstudio
 {
+
+/**
+ * @brief The display name one file gives a robot document: its UTF-8 file name.
+ *
+ * @param path Path the document was read from.
+ * @return The file name (the document title), or empty when the path has none.
+ */
+vn::String fileDisplayName(const std::filesystem::path& path);
 
 /**
  * @brief Builds a device document from a file path (the opener registered for `DeviceFilePayload`).

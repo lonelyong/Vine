@@ -146,8 +146,9 @@ struct DocumentTypeRegistration {
  *   never a Document; `false` is a refusal. The manager runs it between the content callback and
  *   Document::markSaved(), and never hands it out as a value (N16).
  * - `extensions` are file-suffix hints without the dot (`stl`, not `.stl`), most preferred first: a suffix that is
- *   empty or carries a dot, white space or a path separator, or that another format of the type already claims, is
- *   refused at registration. A format may declare none (a codec that only reads a non-file scheme).
+ *   empty or carries a dot, `:`, white space or a path separator, that appears twice, or that another format of the
+ *   type already claims, is refused at registration. A format may declare none (a codec that only reads a non-file
+ *   scheme).
  */
 struct DocumentFormatRegistration {
     /// Id of the registered document type the format reads and writes; required, never empty, and registered first.
@@ -409,9 +410,9 @@ class VN_APPFW_API DocumentManager {
      *   save_extensions) may have changed. There is no unregister: a format callback must stay valid for the process
      *   lifetime, as a type's and an opener's do.
      * - Refused (logged): an empty or unregistered type id, an empty name or a name already registered for the type,
-     *   a suffix that is empty or carries a dot, white space or a path separator, a suffix another format of the type
-     *   already claims, a registration with neither `read` nor `write`, and a writable format whose type registered no
-     *   `content` callback. The owner is Application::registrationOwner().
+     *   a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within the
+     *   registration or claimed by another format of the type, a registration with neither `read` nor `write`, and a
+     *   writable format whose type registered no `content` callback. The owner is Application::registrationOwner().
      *
      * @param registration The format's type, name, suffix hints and codec callbacks.
      * @return true when the format was registered; false when one of the rules above refused it.
@@ -887,6 +888,23 @@ class VN_APPFW_API DocumentManager {
      */
     Document* openPayload(rptr<const Object> payload, const String* only_type, const DocumentSource* source,
                           const String* format);
+
+    /**
+     * @brief The shared write half of save() and saveAs(): runs the type's content callback and one format's `write`.
+     *
+     * @details
+     * - Resolves the type's `content` callback and the named format's `write`; a missing type, content callback or
+     *   writable format is refused. The callbacks and the format name are copied before user code runs, because a
+     *   callback may register another format of the type and reallocate the manager's format list (`G10`).
+     * - The `write` receives the content payload and `source`; a null content payload or a false write refuses and
+     *   leaves the document untouched. The caller records source/format and calls Document::markSaved() on true.
+     *
+     * @param document    Document whose type supplies the content callback.
+     * @param format_name Name of a writable format of the document's type.
+     * @param source      Source to write to.
+     * @return true when the format wrote the content; false on any refusal.
+     */
+    bool writeThrough(Document& document, const String& format_name, const DocumentSource& source);
 
     /**
      * @brief Non-template tail of registerOpener<Payload>(): the template restores the payload type inside both callbacks.

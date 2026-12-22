@@ -71,8 +71,8 @@ inline std::unique_ptr<vn::appfw::Document> openMeshPayload(const MeshPayload& p
  * - This is the OPENER, so reading is its decision (`appfw-document-model.md` 5.1); whoever builds the payload only
  *   has to say where the file is. It has the same shape as the in-memory door and differs in one place: it actually
  *   calls the format loader.
- * - The reading rule is not in this layer: `readModelFile()` is the one it shares with the open chain's command
- *   shape (`readAndInstallModelFile`), and this door only turns the result into a document.
+ * - The reading rule is not in this layer: `readModelFile()` is the one it shares with the `model` type's
+ *   registered formats, and this door only turns the result into a document.
  *
  * @param payload The file path to read; borrowed for the call.
  * @return The new document (the caller owns it); empty when the file cannot be read, or what it holds is not a

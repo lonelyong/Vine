@@ -51,14 +51,6 @@ vn::String resourceSvg(const QString& path)
     return vn::String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
 }
 
-/**
- * @brief The display name a file gives a robot document: its file name.
- */
-vn::String displayNameOf(const std::filesystem::path& path)
-{
-    return vn::String::fromLocal8Bit(path.filename().string().c_str());
-}
-
 } // namespace
 
 void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
@@ -148,7 +140,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
             return nullptr;
         }
         auto payload          = std::make_unique<LoadedDevicePayload>();
-        payload->display_name = displayNameOf(path);
+        payload->display_name = fileDisplayName(path);
         payload->source       = source;
         payload->device       = std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device));
         return payload;
@@ -185,7 +177,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
             return nullptr;
         }
         auto payload          = std::make_unique<LoadedWorkcellPayload>();
-        payload->display_name = displayNameOf(path);
+        payload->display_name = fileDisplayName(path);
         payload->source       = source;
         payload->workcell     = std::shared_ptr<vn::robotics::workcell::Workcell>(std::move(read.workcell));
         return payload;

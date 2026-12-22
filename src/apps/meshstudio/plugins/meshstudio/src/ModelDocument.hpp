@@ -137,12 +137,13 @@ class ModelDocument : public vn::appfw::ContentDocument {
     }
 
     /**
-     * @brief 查看器没有写回来源的路径（save 未实现），所以脏文档仍然可以关闭。
+     * @brief 脏文档仍然可以关闭：产品没有安装关闭询问，也没有 undo，拒绝关闭会把用户困住。
      *
      * @details
-     * - 内存里的结果只靠显式导出保留，拒绝关闭会把用户困住；将来有了 save/undo 再收紧这里。
+     * - 内容现在可以通过外壳的 save / save-as 经注册格式写回（`appfw-document-model.md` 2.12），但本产品还没装
+     *   关闭询问；`meshstudio.md` `N5` / `../backlog/meshstudio.md` `M5` 会把拒绝关闭与询问一起落地，再收紧这里。
      *
-     * @return 恒为 true：当前没有"未保存就不能关"的理由。
+     * @return 恒为 true：没有可回答的关闭询问，拒绝只会让文档关不掉。
      */
     bool canClose() const override
     {
