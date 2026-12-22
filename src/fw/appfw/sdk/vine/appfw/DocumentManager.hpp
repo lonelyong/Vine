@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <vine/Events.hpp>
@@ -14,7 +15,9 @@
 #include <vine/appfw/CloseAnswer.hpp>
 #include <vine/appfw/CloseResult.hpp>
 #include <vine/appfw/Command.hpp>
+#include <vine/appfw/Document.hpp>
 #include <vine/Ptr.hpp>
+#include <vine/progress/ProgressRange.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -76,10 +79,13 @@ class VN_APPFW_API DocumentEventArgs : public EventArgs {
 };
 
 /**
- * @brief What a plugin registers for one document type: how to show it and how to make one.
+ * @brief What a plugin registers for one document type: how to show it, how to make one and how its content becomes a payload.
  *
- * A struct rather than a parameter list because every field but the id is optional and named at the call site (see
- * CommandInfo for the same reasoning on the listing side).
+ * @details
+ * - A struct rather than a parameter list because every field but the id is optional and named at the call site (see
+ *   CommandInfo for the same reasoning on the listing side).
+ * - It declares NO open door, NO save fact and NO format (`appfw-document-model.md` 2.7): the type's formats are
+ *   registered through DocumentManager::registerFormat(), and can_open / can_save / save_extensions derive from them.
  */
 struct DocumentTypeRegistration {
     /// Id create() and registerOpener() take, and what Document::typeId() must report; required, never empty.
@@ -112,16 +118,108 @@ struct DocumentTypeRegistration {
     /// Creates a document with NO source (a "new document"), told the validated creation values; may be null for a
     /// type that can only be opened. The manager owns the document the factory answers.
     std::function<std::unique_ptr<Document>(const CommandArguments&)> create;
+
+    /**
+     * @brief Turns a document of this type into its content payload: the inverse of an opener's `open`.
+     *
+     * @details
+     * - The payload a format's `write` receives (DocumentFormatRegistration::write): the manager obtains it from the
+     *   document, hands it to `write`, and never exposes the document class to the format. A null payload refuses
+     *   the save, and a type that registered no content callback cannot register a writable format.
+     * - The payload is the same value the type's opener accepts, so the type owner publishes one content payload for
+     *   both directions (`appfw-document-model.md` 2.7, 2.12).
+     */
+    std::function<std::unique_ptr<vn::Object>(const Document&)> content;
 };
 
 /**
- * @brief One registered document type, as a manager panel needs it.
+ * @brief What a plugin registers for one format of a document type: its name, its file-suffix hints and its codec.
  *
- * The registration fields, plus what the registry knows and the type cannot say for itself: who registered it, whether
- * it can be created from nothing, and what it can be built FROM (the payload list, filled by registerOpener()).
+ * @details
+ * - ONE REGISTRATION PER SERIALIZATION FORMAT of a registered document type (registerFormat()). The capability is
+ *   the callback's presence: `read` set makes the format readable, `write` set makes it writable, and there is no
+ *   second boolean to contradict it (`appfw-document-model.md` 2.12).
+ * - `read` runs on the caller's thread in openFormat(), and on a worker when the caller takes it through
+ *   readerForFormat() / readerForExtension(); it is worker-safe (a value source, a payload result, no manager or
+ *   document state). A null payload is a refusal; the callback states why in a log line.
+ * - `write` runs on the application thread and receives the type's content payload (DocumentTypeRegistration::content),
+ *   never a Document; `false` is a refusal. The manager runs it between the content callback and
+ *   Document::markSaved(), and never hands it out as a value (N16).
+ * - `extensions` are file-suffix hints without the dot (`stl`, not `.stl`), most preferred first: a suffix that is
+ *   empty or carries a dot, white space or a path separator, or that another format of the type already claims, is
+ *   refused at registration. A format may declare none (a codec that only reads a non-file scheme).
+ */
+struct DocumentFormatRegistration {
+    /// Id of the registered document type the format reads and writes; required, never empty, and registered first.
+    String type_id;
+
+    /// The format's stable name, unique within the type (`stl`, `rsdev`, `acme.xyz`); required, never empty.
+    String name;
+
+    /// File-suffix hints without the dot, most preferred first; may be empty (no file suffix hint).
+    std::vector<String> extensions;
+
+    /// Reads a source into a payload a registered opener of the type accepts; null refuses (worker-safe).
+    std::function<std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)> read;
+
+    /// Writes the type's content payload to a source; true when the source now holds it (application thread).
+    std::function<bool(const vn::Object& content, const DocumentSource&)> write;
+};
+
+/**
+ * @brief One registered format as a listing reads it: its identity, its suffix hints and its capabilities.
+ *
+ * @details
+ * - Carries NO callback, so a listing or a UI value cannot call a codec behind the manager's back (`2.12`, D21);
+ *   the readable codec value is DocumentFormatReader.
+ */
+struct DocumentFormatInfo {
+    /// Id of the document type the format belongs to.
+    String type_id;
+    /// The format's name within the type.
+    String name;
+    /// File-suffix hints without the dot, most preferred first; empty = no file suffix hint.
+    std::vector<String> extensions;
+    /// Name of the plugin that registered the format; empty for a host registration.
+    String owner;
+    /// Whether the format registered a `read` callback.
+    bool can_read = false;
+    /// Whether the format registered a `write` callback.
+    bool can_write = false;
+};
+
+/**
+ * @brief The readable codec value a LongRunning command carries to a worker: the type, the format name and `read`.
+ *
+ * @details
+ * - Returned by readerForFormat() / readerForExtension(); std::nullopt for an unknown or non-readable format. The
+ *   caller runs `read` on a worker (worker-safe) and hands the payload to openFormatPayload() on the application
+ *   thread.
+ */
+struct DocumentFormatReader {
+    /// Id of the document type the format belongs to.
+    String type_id;
+    /// The format's name within the type.
+    String name;
+    /// The format's read callback (never empty).
+    std::function<std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)> read;
+};
+
+/**
+ * @brief One registered document type as the registry knows it: the declared facts plus the derived ones.
+ *
+ * @details
+ * - The record typeInfo() BUILDS ON DEMAND from the type's registration and its formats; the registry stores no
+ *   derived copy (`appfw-document-model.md` 2.7).
+ * - `owner` and `can_create` are the registry's facts (who registered the type, and whether a create factory was
+ *   given); `can_open`, `can_save` and `save_extensions` are DERIVED from `formats(type_id)` - a readable / writable
+ *   format exists, and the writable formats' extensions in registration order. Every other field is the type's own
+ *   declaration.
+ * - Opener registrations are NOT projected here: what a type can be built from is listed separately by
+ *   `DocumentManager::openers()` (`DocumentOpenerInfo`), so a type's facts have one owner and no derived copy.
  */
 struct DocumentTypeInfo {
-    /// Id create() and openers take.
+    /// Id create() and registerOpener() take.
     String type_id;
     /// Name to show a user; empty when the type registered none.
     String display_name;
@@ -133,13 +231,26 @@ struct DocumentTypeInfo {
     String owner;
     /// Whether registerType() was given a create factory (false: the type can only be opened).
     bool can_create = false;
-    /// Fully qualified names of the payload types this type's openers accept, from each payload's own metadata (the
-    /// payload name is not registered separately: the type is the key, so its name cannot drift from it).
-    std::vector<String> payload_types;
-    /// Source schemes this type's openers produce (see DocumentSource::scheme); empty for a type with no openers.
-    std::vector<String> source_schemes;
+    /// Whether some format of the type is readable; derived from formats(type_id).
+    bool can_open = false;
+    /// Whether some format of the type is writable; derived from formats(type_id).
+    bool can_save = false;
+    /// The FILE suffixes of the writable formats in registration order (picker hints); empty = no hint to offer.
+    std::vector<String> save_extensions;
     /// What a new document of this type may be told (empty: nothing to choose); see DocumentTypeRegistration::creation.
     CommandParameterSet creation;
+};
+
+/**
+ * @brief One registered opener as a listing reports it: the type it builds and the payload it accepts.
+ */
+struct DocumentOpenerInfo {
+    /// Id of the document type the opener builds.
+    String type_id;
+    /// Fully qualified name of the payload type, from the payload's own metadata.
+    String payload_type;
+    /// Tie-breaker among openers of the same payload (higher first); may be negative.
+    int priority = 0;
 };
 
 /**
@@ -183,7 +294,7 @@ struct VN_APPFW_API CreationResult {
  * type, never an Object it has to cast itself.
  *
  * A designated initializer list has to follow the declaration order below (C++20): type_id, priority, open,
- * source_scheme, refine.
+ * refine.
  */
 template <typename Payload>
 struct DocumentOpenerRegistration {
@@ -196,9 +307,6 @@ struct DocumentOpenerRegistration {
     /// Builds the document from the payload; required (a registration without one is refused). The manager owns the
     /// document the factory answers.
     std::function<std::unique_ptr<Document>(const Payload&)> open;
-
-    /// Scheme this opener produces (DocumentSource::scheme), for listing; may be empty.
-    String source_scheme;
 
     /// Optional finer judgement on the payload: a score above 0 accepts it (higher is tried earlier), 0 and below
     /// refuses it. A registration with no refine accepts every payload of its type with score 1.
@@ -239,6 +347,9 @@ class VN_APPFW_API DocumentManager {
     Event<DocumentManager, DocumentEventArgs> closed;
     /// Fired after current() changed; carries the NEW current document, null for "none".
     Event<DocumentManager, DocumentEventArgs> current_changed;
+    /// Fired after a document type or a format of a type was registered: what a surface derives from the type
+    /// registry (the shell's Open/Save pages, the Recent page's reopenability) re-reads it.
+    Event<DocumentManager, EventArgs> types_changed;
 
   public:
     /**
@@ -246,12 +357,14 @@ class VN_APPFW_API DocumentManager {
      *
      * Called by the plugin that owns the type, from its load(). One id is one type: a second registration under a
      * taken id is refused (rather than silently replacing the factory, which would leave the documents already built
-     * by the first one unexplained). A creation declaration the framework's rules reject is refused here as well,
-     * so an unusable table fails its registration instead of the first create() that reaches it.
+     * by the first one unexplained). A creation declaration the framework's rules reject is refused here as well, so
+     * an unusable registration fails instead of the first caller that reaches it. The type's open door and save facts
+     * derive from the formats registered for it (registerFormat()).
      *
-     * @param registration The type's id, how to show it and how to create one (see DocumentTypeRegistration).
-     * @return true when the type was registered; false when the id is empty, already taken, or its creation
-     *         declaration is invalid.
+     * @param registration The type's id, how to show it, create one and its optional content callback (see
+     *                     DocumentTypeRegistration).
+     * @return true when the type was registered; false when the id is empty, already taken, or one of its
+     *         declarations is invalid.
      */
     bool registerType(const DocumentTypeRegistration& registration);
 
@@ -270,6 +383,87 @@ class VN_APPFW_API DocumentManager {
      *         registered.
      */
     std::vector<DocumentTypeInfo> types() const;
+
+    /**
+     * @brief Looks one registered type up.
+     *
+     * @param type_id Id to look up.
+     * @return The type's facts, or std::nullopt when the id is not registered.
+     */
+    std::optional<DocumentTypeInfo> typeInfo(const String& type_id) const;
+
+    /**
+     * @brief Lists the registered opener registrations as a manager panel reads them.
+     *
+     * @return One entry per opener registration, in registration order; empty when none is registered.
+     */
+    std::vector<DocumentOpenerInfo> openers() const;
+
+  public:
+    /**
+     * @brief Registers one serialization format of a registered document type (see DocumentFormatRegistration).
+     *
+     * @details
+     * - Called by the plugin that owns the format, from its load(), after the type it belongs to was registered.
+     *   `types_changed` fires after a successful registration, because the type's derived facts (can_open, can_save,
+     *   save_extensions) may have changed. There is no unregister: a format callback must stay valid for the process
+     *   lifetime, as a type's and an opener's do.
+     * - Refused (logged): an empty or unregistered type id, an empty name or a name already registered for the type,
+     *   a suffix that is empty or carries a dot, white space or a path separator, a suffix another format of the type
+     *   already claims, a registration with neither `read` nor `write`, and a writable format whose type registered no
+     *   `content` callback. The owner is Application::registrationOwner().
+     *
+     * @param registration The format's type, name, suffix hints and codec callbacks.
+     * @return true when the format was registered; false when one of the rules above refused it.
+     */
+    bool registerFormat(const DocumentFormatRegistration& registration);
+
+    /**
+     * @brief Lists one type's registered formats in registration order.
+     *
+     * @param type_id Id of a registered type.
+     * @return One metadata entry per format; empty for an unregistered type or a type with no format.
+     */
+    std::vector<DocumentFormatInfo> formats(const String& type_id) const;
+
+    /**
+     * @brief Looks one format up by its name within a type.
+     *
+     * @param type_id Id of a registered type.
+     * @param name    Format name (exact match).
+     * @return The format's metadata, or std::nullopt when the type or the name is unknown.
+     */
+    std::optional<DocumentFormatInfo> findFormat(const String& type_id, const String& name) const;
+
+    /**
+     * @brief Looks one format up by a file suffix.
+     *
+     * @details
+     * - ASCII case-insensitive on the suffix; a single leading `.` is accepted (`stl` and `.STL` both match `stl`).
+     *
+     * @param type_id   Id of a registered type.
+     * @param extension Suffix to match, with or without its leading dot.
+     * @return The first format in registration order claiming the suffix, or std::nullopt.
+     */
+    std::optional<DocumentFormatInfo> formatForExtension(const String& type_id, const String& extension) const;
+
+    /**
+     * @brief Answers the readable codec value of one format, to carry to a worker.
+     *
+     * @param type_id Id of a registered type.
+     * @param name    Format name.
+     * @return The reader, or std::nullopt when the format is unknown or not readable.
+     */
+    std::optional<DocumentFormatReader> readerForFormat(const String& type_id, const String& name) const;
+
+    /**
+     * @brief Answers the readable codec value for a file suffix (see formatForExtension()).
+     *
+     * @param type_id   Id of a registered type.
+     * @param extension Suffix to match, with or without its leading dot.
+     * @return The reader, or std::nullopt when no format claims the suffix or the claimed one is not readable.
+     */
+    std::optional<DocumentFormatReader> readerForExtension(const String& type_id, const String& extension) const;
 
   public:
     /**
@@ -321,7 +515,6 @@ class VN_APPFW_API DocumentManager {
             Payload::desc(),
             registration.type_id,
             registration.priority,
-            registration.source_scheme,
             [open = registration.open](rptr<const Object> payload) -> std::unique_ptr<Document> {
                 // The key is Payload::desc() and open() matched the runtime type against it first, so this cast cannot
                 // fail - it is the checked way of giving the opener back the type it registered for.
@@ -371,6 +564,84 @@ class VN_APPFW_API DocumentManager {
      *         as, or when a handler of `opened` closed that document again before this call returned.
      */
     rptr<Document> open(rptr<const Object> payload);
+
+  public:
+    /**
+     * @brief Opens a source through one readable format: runs its `read` on the caller's thread, opens the payload
+     *        through the type's openers, records source + format and returns the document.
+     *
+     * @details
+     * - Refuses (nullptr, logged) an unknown or unreadable format of the type, a read that answered null, and a
+     *   payload no registered opener of the type accepts. Does NOT touch current() and fires nothing on a refusal.
+     * - The document's source and format are recorded BEFORE `opened` fires, so a handler sees them. The caller is
+     *   the application thread; a UI path takes readerForFormat() / readerForExtension() to a worker and calls
+     *   openFormatPayload() back here (`appfw-document-model.md` 2.12).
+     *
+     * @param type_id  Id of the registered type.
+     * @param format   Name of a readable format of that type.
+     * @param source   The source to read.
+     * @param progress Portion of the caller's scale the read reports into; empty = unobserved.
+     * @return The new document, borrowed (this manager owns it), or nullptr.
+     */
+    Document* openFormat(const String& type_id, const String& format, const DocumentSource& source,
+                         vn::progress::ProgressRange progress = {});
+
+    /**
+     * @brief The application-thread install half of a format read that ran on a worker (see openFormat()).
+     *
+     * @details
+     * - Refuses (nullptr, logged) an unknown or unreadable format of the type, a null payload and a payload no
+     *   registered opener of the type accepts. Records `source` and `format` on the document before `opened` fires;
+     *   does not touch current().
+     *
+     * @param type_id Id of the registered type.
+     * @param format  Name of the readable format the payload was read with.
+     * @param source  The source the payload was read from.
+     * @param payload The payload the format's read answered; null refuses.
+     * @return The new document, borrowed, or nullptr.
+     */
+    Document* openFormatPayload(const String& type_id, const String& format, const DocumentSource& source,
+                                std::unique_ptr<vn::Object> payload);
+
+  public:
+    /**
+     * @brief Reports whether a save in place would write: the document's format is a writable format of its type and
+     *        its source is valid.
+     *
+     * @param document Document to test.
+     * @return true when DocumentManager::save() would run the type's content callback and the format's write.
+     */
+    bool canSave(const Document& document) const;
+
+    /**
+     * @brief Writes the document back through its recorded format at its recorded source.
+     *
+     * @details
+     * - Asks the type's `content` callback for the content payload, runs the recorded format's `write(content,
+     *   source)` on this thread, and on success calls Document::markSaved(). A null content payload or a false write
+     *   is a refusal and changes nothing (the document keeps its source, its format and its dirty flag).
+     * - Refuses when canSave(document) is false.
+     *
+     * @param document Document to save.
+     * @return true when the source now holds the document's content; false on any refusal.
+     */
+    bool save(Document& document);
+
+    /**
+     * @brief Writes the document through a named writable format to `source`, recording source + format on success.
+     *
+     * @details
+     * - `format` must name a writable format of the document's type and `source` must be valid; the type's `content`
+     *   callback produces the payload the format's `write(content, source)` writes. On success the document records
+     *   `source` and `format` and Document::markSaved() is called; on failure source, format and dirty stay as they
+     *   were (`appfw-document-model.md` 2.6).
+     *
+     * @param document Document to write.
+     * @param source   Destination source; an invalid source is refused.
+     * @param format   Name of a writable format of the document's type.
+     * @return true when `source` now holds the content and the document recorded it; false on any refusal.
+     */
+    bool saveAs(Document& document, const DocumentSource& source, const String& format);
 
   public:
     /**
@@ -600,14 +871,31 @@ class VN_APPFW_API DocumentManager {
 
   private:
     /**
+     * @brief The one open path: resolves the openers, adopts the document, records the source/format and fires
+     *        `opened`.
+     *
+     * @details
+     * - `open()` passes no filter and no record; `openFormatPayload()` restricts candidates to the type's openers and
+     *   records the source and format before `opened` fires, so both paths cannot disagree about when a document
+     *   enters the set or what the event sees.
+     *
+     * @param payload   Borrowed payload to open from; nullptr answers nullptr.
+     * @param only_type When non-null, only openers of this type id are considered.
+     * @param source    When non-null, recorded on the document before `opened` fires.
+     * @param format    When non-null, recorded on the document before `opened` fires.
+     * @return The new document, borrowed (this manager owns it), or nullptr.
+     */
+    Document* openPayload(rptr<const Object> payload, const String* only_type, const DocumentSource* source,
+                          const String* format);
+
+    /**
      * @brief Non-template tail of registerOpener<Payload>(): the template restores the payload type inside both callbacks.
      */
-    bool addOpener(TypeId                                         payload_type,
-                   const String&                                  type_id,
-                   int                                            priority,
-                   String                                         source_scheme,
+    bool addOpener(TypeId                                                      payload_type,
+                   const String&                                               type_id,
+                   int                                                         priority,
                    std::function<std::unique_ptr<Document>(rptr<const Object>)> open,
-                   std::function<int(rptr<const Object>)>      refine);
+                   std::function<int(rptr<const Object>)>                       refine);
 
     struct Impl;
     std::unique_ptr<Impl> d;

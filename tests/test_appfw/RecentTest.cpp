@@ -4,7 +4,7 @@
 //   1. a remembered entry moves to the front, one source is one row, the list is bounded;
 //   2. the list is persisted per product through the configuration, and an unreadable entry is skipped;
 //   3. a document that opens with a source is recorded automatically, one without a source is not;
-//   4. reopening is the opener the product registered: its command with the source address as the declared argument;
+//   4. reopening is the open entry the entry's document type declares (command + parameter + canonical source text);
 //   5. the last directory: the caller's suggestion wins, a bare name lands in the last directory, a pick is stored.
 
 #include <gtest/gtest.h>
@@ -79,7 +79,21 @@ void registerOpenableType(vn::appfw::DocumentManager& documents)
 {
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id = RecentTestDocument::kTypeId;
+    registration.content = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<RecentTestPayload>();
+    };
     documents.registerType(registration);
+
+    // One readable and writable format: the type's open door and its save facts derive from formats.
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id    = RecentTestDocument::kTypeId;
+    format.name       = u8"mesh";
+    format.extensions = { vn::String(u8"mesh") };
+    format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<RecentTestPayload>();
+    };
+    format.write = [](const vn::Object&, const vn::appfw::DocumentSource&) { return true; };
+    documents.registerFormat(format);
 
     documents.registerOpener<RecentTestPayload>({
       .type_id = RecentTestDocument::kTypeId,
@@ -271,36 +285,81 @@ TEST(RecentDocumentsTest, RememberingADocumentRecordsItsSourceTypeAndTitle)
     EXPECT_EQ(recent.entries().size(), 1u);
 }
 
-TEST(RecentDocumentsTest, ReopeningIsTheRegisteredOpener)
+TEST(RecentDocumentsTest, AnOpenedDocumentAnswersItsTypesDeclaredSaveFormats)
+{
+    vn::appfw::DocumentManager documents;
+    registerOpenableType(documents);
+
+    RecentTestPayload payload;
+    payload.title = u8"cube.stl";
+    vn::appfw::Document* document = documents.open(&payload);
+    ASSERT_NE(document, nullptr);
+
+    // The save facts are DERIVED from the type's formats: its writable format is the one suffix hint.
+    const std::optional<vn::appfw::DocumentTypeInfo> info = documents.typeInfo(RecentTestDocument::kTypeId);
+    ASSERT_TRUE(info.has_value());
+    EXPECT_TRUE(info->can_save);
+    ASSERT_EQ(info->save_extensions.size(), 1u);
+    EXPECT_EQ(info->save_extensions.front(), vn::String(u8"mesh"));
+}
+
+TEST(RecentDocumentsTest, ReopeningIsTheTypesRegisteredOpenCommand)
 {
     vn::appfw::ConfigManager   config;
     vn::appfw::DocumentManager documents;
     vn::appfw::RecentDocuments recent(&config, &documents, u8"test");
 
-    EXPECT_EQ(recent.openerFor(u8"model"), nullptr);
-    EXPECT_TRUE(recent.registerOpener(u8"model", u8"open_mesh", u8"input"));
-    EXPECT_FALSE(recent.registerOpener(u8"model", u8"open_other", u8"input")) << "one opener per type";
-    EXPECT_FALSE(recent.registerOpener(u8"", u8"open_mesh", u8"input"));
-    EXPECT_FALSE(recent.registerOpener(u8"scene", u8"", u8"input"));
-    EXPECT_FALSE(recent.registerOpener(u8"scene", u8"open_scene", u8""));
-
     const vn::appfw::RecentDocument entry = fileEntry(u8"/data/cube.stl");
-    const std::optional<vn::appfw::RecentReopen> reopened = recent.reopenFor(entry);
-    ASSERT_TRUE(reopened.has_value());
-    EXPECT_EQ(reopened->command, u8"open_mesh");
-    ASSERT_TRUE(reopened->arguments.value<vn::String>(u8"input").has_value());
-    EXPECT_EQ(*reopened->arguments.value<vn::String>(u8"input"), entry.source.address);
 
-    // A type without an opener has nothing to dispatch; so does an entry without a source.
-    vn::appfw::RecentDocument unknown = fileEntry(u8"/data/cube.stl", u8"unknown");
-    EXPECT_FALSE(recent.reopenFor(unknown).has_value());
-    EXPECT_FALSE(recent.reopenFor(vn::appfw::RecentDocument{}).has_value());
+    // No type is registered under the entry's id: there is nothing to reopen.
+    EXPECT_FALSE(recent.reopenFor(entry).has_value());
 
-    // Registering an opener changes what a recent entry reopens to, so it fires changed.
     int changes = 0;
     recent.changed.connect([&changes](vn::appfw::RecentDocuments&, vn::EventArgs&) { ++changes; }).detach();
-    EXPECT_TRUE(recent.registerOpener(u8"scene", u8"open_scene", u8"input"));
+
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id      = u8"model";
+    registration.display_name = u8"Model";
+    ASSERT_TRUE(documents.registerType(registration));
+
+    // Registering a type changes what a recent entry may reopen to; a type with no readable format is not openable.
     EXPECT_EQ(changes, 1);
+    EXPECT_FALSE(recent.reopenFor(entry).has_value()) << "no readable format: the type has no open door";
+
+    // A readable format makes the type openable and announces it.
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id    = u8"model";
+    format.name       = u8"mesh";
+    format.extensions = { vn::String(u8"stl") };
+    format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<RecentTestPayload>();
+    };
+    ASSERT_TRUE(documents.registerFormat(format));
+    EXPECT_EQ(changes, 2);
+
+    const std::optional<vn::appfw::RecentReopen> reopened = recent.reopenFor(entry);
+    ASSERT_TRUE(reopened.has_value());
+    EXPECT_EQ(reopened->type_id, u8"model");
+    EXPECT_TRUE(reopened->source == entry.source);
+    EXPECT_EQ(vn::appfw::sourceText(reopened->source), vn::String(u8"file:/data/cube.stl"))
+      << "the source keeps its canonical scheme:address text";
+
+    // A non-file scheme is preserved: reopening never turns the source into a path.
+    vn::appfw::RecentDocument remote;
+    remote.source  = vn::appfw::DocumentSource{ u8"ftp", u8"server/cube.stl" };
+    remote.type_id = u8"model";
+    remote.title   = u8"cube.stl";
+    const std::optional<vn::appfw::RecentReopen> remote_reopened = recent.reopenFor(remote);
+    ASSERT_TRUE(remote_reopened.has_value());
+    EXPECT_EQ(remote_reopened->source.scheme, vn::String(u8"ftp"));
+    EXPECT_EQ(vn::appfw::sourceText(remote_reopened->source), vn::String(u8"ftp:server/cube.stl"));
+
+    // A type with no readable format has nothing to reopen; so does an entry with no source.
+    vn::appfw::DocumentTypeRegistration unopenable;
+    unopenable.type_id = u8"plain";
+    ASSERT_TRUE(documents.registerType(unopenable));
+    EXPECT_FALSE(recent.reopenFor(fileEntry(u8"/data/cube.dat", u8"plain")).has_value());
+    EXPECT_FALSE(recent.reopenFor(vn::appfw::RecentDocument{}).has_value());
 }
 
 TEST(RecentDirectoriesTest, TheStartPathPrefersTheSuggestionThenTheLastDirectory)

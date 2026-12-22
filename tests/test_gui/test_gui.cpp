@@ -12196,6 +12196,17 @@ struct PathCheckProbe : vn::appfw::UserIO {
     {
         return promptWithRequirements(text, summary);
     }
+
+    static std::vector<vn::String> accepted(const std::vector<vn::appfw::UserIO::FileFilter>& filters,
+                                            const std::vector<vn::String>&                      extensions)
+    {
+        return acceptedExtensions(filters, extensions);
+    }
+
+    static vn::String groupText(const vn::appfw::UserIO::FileFilter& filter)
+    {
+        return filterGroupText(filter);
+    }
 };
 
 /**
@@ -12216,6 +12227,43 @@ vn::String fromQString(const QString& text)
 }
 
 } // namespace
+
+TEST(UserIOTest, FileFiltersCarryTheNamedTypes)
+{
+    vn::appfw::UserIO::FileFilter model;
+    model.label      = u8"Model";
+    model.extensions = { vn::String(u8"stl"), vn::String(u8"obj") };
+    vn::appfw::UserIO::FileFilter scene;
+    scene.label      = u8"Scene";
+    scene.extensions = { vn::String(u8"rsdev") };
+    const std::vector<vn::appfw::UserIO::FileFilter> filters = { model, scene };
+
+    // The union of the filters' extensions is the accepted suffix set, replacing the flat extensions list.
+    const std::vector<vn::String> accepted = PathCheckProbe::accepted(filters, { vn::String(u8"ignored") });
+    ASSERT_EQ(accepted.size(), 3u);
+    EXPECT_EQ(accepted[0], vn::String(u8"stl"));
+    EXPECT_EQ(accepted[1], vn::String(u8"obj"));
+    EXPECT_EQ(accepted[2], vn::String(u8"rsdev"));
+
+    // The named groups keep their order and label; the first group is the picker's default type.
+    EXPECT_EQ(PathCheckProbe::groupText(model), vn::String(u8"Model (*.stl *.obj)"));
+    EXPECT_EQ(PathCheckProbe::groupText(scene), vn::String(u8"Scene (*.rsdev)"));
+    vn::appfw::UserIO::FileFilter unlabelled;
+    unlabelled.extensions = { vn::String(u8"stl") };
+    EXPECT_EQ(PathCheckProbe::groupText(unlabelled), vn::String(u8"*.stl"));
+
+    // No filters: the flat extensions rule stays in force.
+    EXPECT_EQ(PathCheckProbe::accepted({}, { vn::String(u8"stl") }).size(), 1u);
+    EXPECT_TRUE(PathCheckProbe::accepted({}, {}).empty());
+
+    // An answer inside the union is accepted; one outside it is refused.
+    vn::appfw::UserIO::FileReadOptions options;
+    options.filters          = filters;
+    options.require_existing = false;
+    EXPECT_TRUE(PathCheckProbe::check(u8"cube.rsdev", options).path.has_value());
+    EXPECT_TRUE(PathCheckProbe::check(u8"cube.stl", options).path.has_value());
+    EXPECT_FALSE(PathCheckProbe::check(u8"cube.txt", options).path.has_value());
+}
 
 TEST(UserIOTest, PathCheckTable)
 {
@@ -14056,9 +14104,11 @@ namespace
  */
 class PanelDocument : public vn::appfw::Document {
   public:
-    explicit PanelDocument(bool dirty)
+    explicit PanelDocument(bool dirty, vn::appfw::DocumentSource source = {})
       : dirty_(dirty)
-    {}
+    {
+        setSource(std::move(source));
+    }
 
     vn::String typeId() const override
     {
@@ -14085,7 +14135,8 @@ class PanelDocument : public vn::appfw::Document {
 struct PanelPayload : public vn::Object {
     VN_OBJECT_META_DECL;
 
-    bool dirty = false;
+    bool                     dirty = false;
+    vn::appfw::DocumentSource source;
 };
 
 VN_OBJECT_META_IMPL(PanelPayload, vn::Object)
@@ -14101,28 +14152,44 @@ TEST(DocumentManagerDialogTest, ListsWhatIsRegisteredAndWhatIsOpen)
     vn::appfw::DocumentManager documents;
 
     vn::appfw::DocumentTypeRegistration creatable;
-    creatable.type_id      = u8"panel_type";
-    creatable.display_name = u8"面板类型";
-    creatable.description  = u8"面板上的一行说明";
-    creatable.create       = [](const vn::appfw::CommandArguments&) { return std::make_unique<PanelDocument>(false); };
+    creatable.type_id         = u8"panel_type";
+    creatable.display_name    = u8"面板类型";
+    creatable.description     = u8"面板上的一行说明";
+    creatable.create          = [](const vn::appfw::CommandArguments&) { return std::make_unique<PanelDocument>(false); };
+    creatable.content         = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<PanelPayload>();
+    };
     ASSERT_TRUE(documents.registerType(creatable));
+
+    // One readable + writable format: the type can open and can save, and its suffix hints derive from the format.
+    vn::appfw::DocumentFormatRegistration creatable_format;
+    creatable_format.type_id    = u8"panel_type";
+    creatable_format.name       = u8"pv";
+    creatable_format.extensions = { vn::String(u8"pv") };
+    creatable_format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<PanelPayload>();
+    };
+    creatable_format.write = [](const vn::Object&, const vn::appfw::DocumentSource&) { return true; };
+    ASSERT_TRUE(documents.registerFormat(creatable_format));
 
     vn::appfw::DocumentTypeRegistration open_only;
     open_only.type_id = u8"panel_open_only";
     ASSERT_TRUE(documents.registerType(open_only));
 
     ASSERT_TRUE(documents.registerOpener<PanelPayload>({
-      .type_id       = u8"panel_type",
-      .priority      = 1,
-      .open          = [](const PanelPayload& payload) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<PanelDocument>(payload.dirty); },
-      .source_scheme = u8"file",
+      .type_id  = u8"panel_type",
+      .priority = 1,
+      .open     = [](const PanelPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return std::make_unique<PanelDocument>(payload.dirty, payload.source);
+      },
     }));
 
     vn::appfw::Document* current = documents.create(u8"panel_type");
     ASSERT_NE(current, nullptr);
     ASSERT_TRUE(documents.setCurrent(current));
     PanelPayload dirty_payload;
-    dirty_payload.dirty = true;
+    dirty_payload.dirty  = true;
+    dirty_payload.source = vn::appfw::DocumentSource{ u8"ftp", u8"host/cube.stl" };
     ASSERT_NE(documents.open(&dirty_payload), nullptr);
 
     auto* dialog = new guifw::DocumentManagerDialog(&documents);
@@ -14132,11 +14199,11 @@ TEST(DocumentManagerDialogTest, ListsWhatIsRegisteredAndWhatIsOpen)
     auto* root = dialog->impl<QWidget>();
     ASSERT_NE(root, nullptr);
 
-    // 两张表：类型表 6 列、文档表 4 列（按列数区分，比按 findChild 顺序稳）。
+    // 两张表：类型表 8 列、文档表 4 列（按列数区分，比按 findChild 顺序稳）。
     QTableWidget* types_table     = nullptr;
     QTableWidget* documents_table = nullptr;
     for (QTableWidget* table : root->findChildren<QTableWidget*>()) {
-        if (table->columnCount() == 6) {
+        if (table->columnCount() == 8) {
             types_table = table;
         }
         if (table->columnCount() == 4) {
@@ -14149,18 +14216,23 @@ TEST(DocumentManagerDialogTest, ListsWhatIsRegisteredAndWhatIsOpen)
     ASSERT_EQ(types_table->rowCount(), 2);
     EXPECT_EQ(types_table->item(0, 0)->text(), QStringLiteral("panel_open_only")) << "按 id 排序";
     EXPECT_EQ(types_table->item(0, 3)->text(), QStringLiteral("否（只能打开）")) << "没有 create 工厂要如实说";
+    EXPECT_EQ(types_table->item(0, 4)->text(), QStringLiteral("否")) << "没有可读格式：不能打开";
+    EXPECT_EQ(types_table->item(0, 5)->text(), QStringLiteral("否"));
     EXPECT_EQ(types_table->item(1, 0)->text(), QStringLiteral("panel_type"));
     EXPECT_EQ(types_table->item(1, 1)->text(), QStringLiteral("面板类型"));
     EXPECT_EQ(types_table->item(1, 2)->text(), QStringLiteral("主机")) << "没有注册者标签 ⇒ 主机";
     EXPECT_EQ(types_table->item(1, 3)->text(), QStringLiteral("是"));
-    EXPECT_TRUE(types_table->item(1, 4)->text().contains(QStringLiteral("PanelPayload"))) << "“能开什么”来自打开器，而载荷名来自载荷自己的元数据";
-    EXPECT_EQ(types_table->item(1, 5)->text(), QStringLiteral("file"));
+    EXPECT_EQ(types_table->item(1, 4)->text(), QStringLiteral("是")) << "有可读格式：能打开";
+    EXPECT_EQ(types_table->item(1, 5)->text(), QStringLiteral("是"));
+    EXPECT_EQ(types_table->item(1, 6)->text(), QStringLiteral("pv"));
+    EXPECT_TRUE(types_table->item(1, 7)->text().contains(QStringLiteral("PanelPayload"))) << "“能开什么”来自打开器，而载荷名来自载荷自己的元数据";
 
     ASSERT_EQ(documents_table->rowCount(), 2);
     EXPECT_TRUE(documents_table->item(0, 0)->text().startsWith(QStringLiteral("● "))) << "当前文档有标记";
     EXPECT_EQ(documents_table->item(0, 1)->text(), QStringLiteral("panel_type"));
     EXPECT_EQ(documents_table->item(0, 2)->text(), QStringLiteral("—（没有来源）")) << "新建的文档没有来源，面板要说清楚而不是留空";
     EXPECT_EQ(documents_table->item(0, 3)->text(), QStringLiteral("已保存"));
+    EXPECT_EQ(documents_table->item(1, 2)->text(), QStringLiteral("ftp:host/cube.stl")) << "来源按规范文本显示，scheme 不能丢";
     EXPECT_EQ(documents_table->item(1, 3)->text(), QStringLiteral("未保存"));
     EXPECT_FALSE(documents_table->item(1, 0)->text().startsWith(QStringLiteral("● "))) << "不是当前文档";
 

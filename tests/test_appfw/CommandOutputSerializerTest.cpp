@@ -220,6 +220,7 @@ TEST(CommandDocumentVocabularyTest, TheNamesAreTheContractedWords)
 
     EXPECT_EQ(fw::commandParameterKindName(fw::CommandParameterKind::Point3d), String(u8"point3d"));
     EXPECT_EQ(fw::commandParameterKindName(fw::CommandParameterKind::Choice), String(u8"choice"));
+    EXPECT_EQ(fw::commandParameterKindName(fw::CommandParameterKind::Source), String(u8"source"));
 }
 
 // A shape's outer node is its own word; a leaf keeps its kind's word, so a scalar output's document did not change.

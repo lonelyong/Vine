@@ -84,14 +84,16 @@ std::optional<RecentDocument> decodeEntry(const String& text)
 struct RecentDocuments::Impl {
     /// Configuration the list is stored in; nullptr for a service that persists nothing.
     ConfigManager* config{ nullptr };
+    /// Document manager whose open types declare how a file is reopened; nullptr for a manual list with no registry.
+    DocumentManager* documents{ nullptr };
     /// Key this product's list lives under (configKey()).
     String key;
     /// The entries, most recent first.
     std::vector<RecentDocument> entries;
-    /// Registered openers: type id and how that type is reopened. A short list - a product has a handful of types.
-    std::vector<std::pair<String, RecentOpener>> openers;
     /// Keeps the `opened` subscription alive; dropping it stops the automatic recording.
     Connection opened_connection;
+    /// Keeps the type-registry subscription alive; dropping it stops re-announcing reopenability changes.
+    Connection types_connection;
 
     /**
      * @brief Writes the entries to the configuration as the product's string array.
@@ -133,11 +135,18 @@ RecentDocuments::RecentDocuments(rptr<ConfigManager> config, rptr<DocumentManage
 
     // Automatic recording: a document that enters the open set with a source is one the user just opened. The
     // document is alive during the event (DocumentManager::opened), and remember(Document) copies what outlives it.
+    // The same manager announces a newly registered type: its open command is what a recent entry reopens through,
+    // so a surface showing the list is told to read the type registry again.
     if (documents != nullptr) {
+        d->documents = documents;
         d->opened_connection = documents->opened.connect([this](DocumentManager&, DocumentEventArgs& args) {
             if (Document* document = args.document(); document != nullptr) {
                 remember(*document);
             }
+        });
+        d->types_connection = documents->types_changed.connect([this](DocumentManager&, EventArgs&) {
+            EventArgs args;
+            changed.trigger(*this, args);
         });
     }
 }
@@ -204,44 +213,18 @@ void RecentDocuments::clear()
     changed.trigger(*this, args);
 }
 
-bool RecentDocuments::registerOpener(const String& type_id, const String& command, const String& argument)
-{
-    if (type_id.empty() || command.empty() || argument.empty()) {
-        return false;
-    }
-    if (openerFor(type_id) != nullptr) {
-        return false;
-    }
-
-    d->openers.emplace_back(type_id, RecentOpener{ command, argument });
-
-    // What a recent entry of this type reopens to changed, so a surface showing the list re-reads it.
-    EventArgs args;
-    changed.trigger(*this, args);
-    return true;
-}
-
-const RecentOpener* RecentDocuments::openerFor(const String& type_id) const
-{
-    for (const auto& entry : d->openers) {
-        if (entry.first == type_id) {
-            return &entry.second;
-        }
-    }
-    return nullptr;
-}
-
 std::optional<RecentReopen> RecentDocuments::reopenFor(const RecentDocument& entry) const
 {
-    const RecentOpener* opener = openerFor(entry.type_id);
-    if (opener == nullptr || !entry.source.valid()) {
+    if (d->documents == nullptr || !entry.source.valid()) {
         return std::nullopt;
     }
 
-    RecentReopen reopen;
-    reopen.command   = opener->command;
-    reopen.arguments = CommandArguments::fromValues({ { opener->argument, CommandValue(entry.source.address) } });
-    return reopen;
+    const std::optional<DocumentTypeInfo> type = d->documents->typeInfo(entry.type_id);
+    if (!type.has_value() || !type->can_open) {
+        return std::nullopt;
+    }
+
+    return RecentReopen{ entry.type_id, entry.source };
 }
 
 String RecentDocuments::configKey(const String& product_id)

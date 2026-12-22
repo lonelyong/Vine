@@ -24,21 +24,19 @@ namespace robotstudio
 {
 
 /**
- * @brief Owners of the product's Backstage pages and their command-bound entries.
+ * @brief Owners of the product's Backstage page and its command-bound entries.
+ *
+ * @details The Open and Save pages are the shell's (`app_shell::FilePages`): the shell builds them from the document
+ *          types' registered `open_entry` and `can_save`. This product contributes only the New page, whose
+ *          entries name the device kinds its catalogue builds.
  */
 struct RobotStudioBackstage {
-    std::unique_ptr<vn::appfw::gui::BackstagePage>              new_page;  ///< Page with role New.
-    std::vector<std::unique_ptr<vn::appfw::gui::RibbonAction>>  new_items; ///< `create_device` per kind, then `create_scene`.
-    std::unique_ptr<vn::appfw::gui::BackstagePage>              open;      ///< Page with role Open.
-    std::unique_ptr<vn::appfw::gui::RibbonAction>               device_item; ///< `open_device`.
-    std::unique_ptr<vn::appfw::gui::RibbonAction>               scene_item;  ///< `open_scene`.
-    std::unique_ptr<vn::appfw::gui::BackstagePage>              save;      ///< Page with role Save.
-    std::unique_ptr<vn::appfw::gui::RibbonAction>               save_item;    ///< `save_document`.
-    std::unique_ptr<vn::appfw::gui::RibbonAction>               save_as_item; ///< `save_document_as`.
+    std::unique_ptr<vn::appfw::gui::BackstagePage>             new_page;  ///< Page with role New.
+    std::vector<std::unique_ptr<vn::appfw::gui::RibbonAction>> new_items; ///< `create_device` per kind, then `create_scene`.
 };
 
 /**
- * @brief Adds the New page (one entry per buildable kind, then the empty scene), the Open page and the Save page.
+ * @brief Adds the New page (one entry per buildable kind, then the empty scene).
  *
  * @details
  * - CREATING A DOCUMENT IS A FILE-LIKE DECISION, so it lives where opening one does: the Backstage, not a ribbon
@@ -46,14 +44,12 @@ struct RobotStudioBackstage {
  *   kit and one entry here, with nothing else to edit (`G9`, `2.23`).
  * - An entry is one call: it binds `create_device` with the kind it means (or `create_scene`), so a click creates
  *   that document without a form. The commands still open their declared forms when invoked from the palette.
- * - THE THREE PAGES ARE THE DOCUMENT'S LIFETIME, ordered by role (New, then Open, then Save): the commands are the
- *   shell's (`save_document` / `save_document_as` act on whatever document the dispatch resolved), but the PROMISE
- *   belongs to this product - only its types declare a save format - so its Backstage is where a write is offered
- *   (`2.32`).
+ * - The Open and Save pages beside it are the shell's, built from the types' registered open commands and save
+ *   formats (`FilePages`); this product only states those facts on its document type registrations.
  * - The entries obey the command policy exactly like a ribbon button: a hidden command contributes no entry, and a
  *   page with no entry is not added (`2.8`).
  *
- * @param window Main window whose Backstage receives the pages.
+ * @param window Main window whose Backstage receives the page.
  * @param policy Product command policy.
  * @return Owners of what was added; empty when the window has no Backstage.
  */

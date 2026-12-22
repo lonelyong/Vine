@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <limits>
+#include <optional>
 #include <utility>
 
 #include <QComboBox>
@@ -20,6 +22,8 @@
 #include <QSpinBox>
 #include <QStringList>
 #include <QVBoxLayout>
+
+#include <vine/appfw/Document.hpp>
 
 #include "Convert.hpp"
 #include "FileDialogDirectory.hpp"
@@ -262,13 +266,30 @@ void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& 
                      edit,
                      [edit, kind = parameter.kind, save = !parameter.require_existing, label = rowLabel(parameter), browse] {
                          const QString filter = browse->property("vn_filter").toString();
-                         const QString start  = fileDialogPathStart(edit->text());
-                         QString       chosen;
+                         QString       start;
+                         if (kind == CommandParameterKind::Source) {
+                             // The base source prompt is the local file picker: a `file:` source already in the edit starts
+                             // in its directory; any other text starts from the last remembered directory.
+                             const std::optional<vn::appfw::DocumentSource> current =
+                               vn::appfw::sourceFromText(Convert::fromQString(edit->text()));
+                             if (current.has_value() && current->scheme == u8"file") {
+                                 start = fileDialogPathStart(
+                                   Convert::toQString(vn::String(vn::appfw::fileSourcePath(*current).u8string())));
+                             }
+                             else {
+                                 start = fileDialogPathStart(QString());
+                             }
+                         }
+                         else {
+                             start = fileDialogPathStart(edit->text());
+                         }
+                         QString chosen;
                          switch (kind) {
                          case CommandParameterKind::Directory:
                              chosen = QFileDialog::getExistingDirectory(edit, label, start);
                              break;
                          case CommandParameterKind::File:
+                         case CommandParameterKind::Source:
                              chosen = save ? QFileDialog::getSaveFileName(edit, label, start, filter)
                                            : QFileDialog::getOpenFileName(edit, label, start, filter);
                              break;
@@ -276,7 +297,16 @@ void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& 
                          }
                          if (!chosen.isEmpty()) {
                              rememberFileDialogPick(chosen);
-                             edit->setText(chosen);
+                             if (kind == CommandParameterKind::Source) {
+                                 // The base source prompt answers `fileSource(chosen)`: the edit carries its canonical
+                                 // text, which is what the Source parameter's value is.
+                                 const vn::String            chosen_text = Convert::fromQString(chosen);
+                                 const std::filesystem::path path(chosen_text.as_std_u8str());
+                                 edit->setText(Convert::toQString(vn::appfw::sourceText(vn::appfw::fileSource(path))));
+                             }
+                             else {
+                                 edit->setText(chosen);
+                             }
                          }
                      });
 
@@ -393,7 +423,8 @@ ParameterRow buildRow(QWidget* parent, const CommandParameter& parameter, const 
         break;
     }
     case CommandParameterKind::File:
-    case CommandParameterKind::Directory: buildPathRow(parent, parameter, row.editor, row.text, row.browse); break;
+    case CommandParameterKind::Directory:
+    case CommandParameterKind::Source: buildPathRow(parent, parameter, row.editor, row.text, row.browse); break;
     case CommandParameterKind::Choice: {
         auto* combo = new QComboBox(parent);
         // An optional choice with no default may be left unset: that entry is what keeps "absent" expressible, so
@@ -478,6 +509,16 @@ bool readRow(const ParameterRow& row, bool& provided, CommandValue& value, QStri
         // Text and a path travel exactly as typed: only the emptiness check above ignores surrounding blanks.
         provided = true;
         value    = CommandValue(Convert::fromQString(raw));
+        return true;
+    }
+    case CommandParameterKind::Source: {
+        const vn::String value_text = Convert::fromQString(raw);
+        if (!vn::appfw::sourceFromText(value_text).has_value()) {
+            error = rowProblem(parameter, translate("appfw", "must be a source (scheme:address)"));
+            return false;
+        }
+        provided = true;
+        value    = CommandValue(value_text);
         return true;
     }
     case CommandParameterKind::Double: {

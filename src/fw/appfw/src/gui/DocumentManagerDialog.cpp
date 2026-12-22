@@ -47,14 +47,15 @@ QString joinOrDash(const std::vector<String>& names)
 }
 
 /**
- * @brief The source of a document as one cell: "scheme:address", or a dash when it is backed by nothing.
+ * @brief The source of a document as one cell: its canonical text, or a dash when it is backed by nothing.
  */
-QString sourceText(const vn::appfw::DocumentSource& source)
+QString sourceCell(const vn::appfw::DocumentSource& source)
 {
-    if (!source.valid()) {
+    const vn::String text = vn::appfw::sourceText(source);
+    if (text.empty()) {
         return translate("appfw", "— (no source)");
     }
-    return QStringLiteral("%1:%2").arg(Convert::toQString(source.scheme), Convert::toQString(source.address));
+    return Convert::toQString(text);
 }
 
 } // namespace
@@ -89,18 +90,21 @@ DocumentManagerDialog::DocumentManagerDialog(vn::appfw::DocumentManager* manager
     data->filter->setClearButtonEnabled(true);
     lay->addWidget(data->filter);
 
-    // Registered types: what exists, who contributed it, and what it can be built from. The payload column is the one
-    // that answers "why does this file not open" - it lists what an opener registered for the type accepts.
+    // Registered types: what exists, who contributed it, how a user opens one, whether/how it saves, and what it can
+    // be built from. The payload column is the one that answers "why does this file not open" - it lists what an
+    // opener registered for the type accepts.
     data->types_label = new QLabel(translate("appfw", "Registered types"), root);
     lay->addWidget(data->types_label);
 
-    data->types_table = new QTableWidget(0, 6, root);
+    data->types_table = new QTableWidget(0, 8, root);
     data->types_table->setHorizontalHeaderLabels({ translate("appfw", "Type"),
                                                    translate("appfw", "Display name"),
                                                    translate("appfw", "Plugin"),
                                                    translate("appfw", "Can create"),
-                                                   translate("appfw", "Accepts payloads"),
-                                                   translate("appfw", "Source scheme") });
+                                                   translate("appfw", "Can open"),
+                                                   translate("appfw", "Can save"),
+                                                   translate("appfw", "File suffixes"),
+                                                   translate("appfw", "Accepts payloads") });
     data->types_table->horizontalHeader()->setStretchLastSection(true);
     data->types_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     data->types_table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -167,7 +171,8 @@ void DocumentManagerDialog::refresh()
         return;
     }
 
-    const std::vector<vn::appfw::DocumentTypeInfo> types = data->manager->types();
+    const std::vector<vn::appfw::DocumentTypeInfo>   types   = data->manager->types();
+    const std::vector<vn::appfw::DocumentOpenerInfo> openers = data->manager->openers();
     for (const auto& info : types) {
         const int row = data->types_table->rowCount();
         data->types_table->insertRow(row);
@@ -178,8 +183,18 @@ void DocumentManagerDialog::refresh()
                                    new QTableWidgetItem(info.display_name.empty() ? Convert::toQString(info.type_id) : Convert::toQString(info.display_name)));
         data->types_table->setItem(row, 2, new QTableWidgetItem(info.owner.empty() ? translate("appfw", "Host") : Convert::toQString(info.owner)));
         data->types_table->setItem(row, 3, new QTableWidgetItem(info.can_create ? translate("appfw", "Yes") : translate("appfw", "No (open only)")));
-        data->types_table->setItem(row, 4, new QTableWidgetItem(joinOrDash(info.payload_types)));
-        data->types_table->setItem(row, 5, new QTableWidgetItem(joinOrDash(info.source_schemes)));
+
+        data->types_table->setItem(row, 4, new QTableWidgetItem(info.can_open ? translate("appfw", "Yes") : translate("appfw", "No")));
+        data->types_table->setItem(row, 5, new QTableWidgetItem(info.can_save ? translate("appfw", "Yes") : translate("appfw", "No")));
+        data->types_table->setItem(row, 6, new QTableWidgetItem(joinOrDash(info.save_extensions)));
+
+        std::vector<vn::String> payloads;
+        for (const vn::appfw::DocumentOpenerInfo& opener : openers) {
+            if (opener.type_id == info.type_id) {
+                payloads.push_back(opener.payload_type);
+            }
+        }
+        data->types_table->setItem(row, 7, new QTableWidgetItem(joinOrDash(payloads)));
 
         if (!info.description.empty()) {
             data->types_table->item(row, 0)->setToolTip(Convert::toQString(info.description));
@@ -203,15 +218,15 @@ void DocumentManagerDialog::refresh()
         }
         data->documents_table->setItem(row, 0, title_item);
         data->documents_table->setItem(row, 1, new QTableWidgetItem(Convert::toQString(document->typeId())));
-        data->documents_table->setItem(row, 2, new QTableWidgetItem(sourceText(document->source())));
+        data->documents_table->setItem(row, 2, new QTableWidgetItem(sourceCell(document->source())));
         data->documents_table->setItem(row, 3, new QTableWidgetItem(document->isDirty() ? translate("appfw", "Unsaved") : translate("appfw", "Saved")));
     }
 
     data->types_label->setText(translate("appfw", "Registered types (%1)").arg(types.size()));
     data->documents_label->setText(translate("appfw", "Open documents (%1)").arg(documents.size()));
     data->message_label->setText(translate("appfw",
-                                           "Document types are registered by plugins; what can be opened follows from the accepted payloads. This view is "
-                                           "read-only - who can use a type is up to the plugin that registers it."));
+                                           "Document types are registered by plugins; what can be opened follows from their formats and accepted "
+                                           "payloads. This view is read-only - who can use a type is up to the plugin that registers it."));
 
     applyFilter();
 }

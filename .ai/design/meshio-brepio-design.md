@@ -1,7 +1,7 @@
 # meshio / brepio - the public face of shape I/O
 
 > **Status**: current (the public face is implemented as described here; the OCCT backend is still missing, see 9.2)
-> **Last verified**: 2026-12-04
+> **Last verified**: 2026-12-22
 > **Scope**: the public API of `src/loaders/meshio` and `src/loaders/brepio`: the format vocabulary, the loaders, the
 > exporters, failure and caching.
 > Excludes the geometry data itself (see `graphics-geometry.md`) and the definition of VFS / Stream (see
@@ -49,6 +49,8 @@ none inside the implementation:
 - No change to the data shape of `geom::spatial::Mesh` / `geom::spatial::Model`, only to the ownership of
   `BrepShape`.
 - No merging of robotics/io's own STL source (see `D5`).
+- No plugin format registration: `meshio` is the library of its built-in formats; a plugin adds a format through the
+  document model's format registry (`appfw-document-model.md` 2.12).
 
 ### 1.4 Conclusion in one sentence
 
@@ -324,6 +326,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | D7 | type-erasing `BrepShape` with `shared_ptr<const void>` | `G4`: every access needs a `static_cast`, leaving type safety to a convention | - |
 | D8 | keeping the assimp registry as the read contract | `G1`: a read table and a write table, back to item 1 of 1.1 | - |
 | D9 | a cross-module format-reader registry (`registerLoader()` + plugins) | no consumer (`G8`); it brings back a global mutable registry whose registration order and lifetime nobody owns (`G11`); the modules' options and returned shapes already differ (`Model` / `Mesh` / `BrepShape` / `PointCloud` / `Image`), so a unified entry could only degrade into `any` and push the type decision onto every caller (`G4`, `G7`). When "just read some file" is really wanted, the answer is a **static dispatch table** at the caller's layer (one function that explicitly lists "extension → concrete loader" plus a priority), not a registry. | - |
+| D10 | a plugin format registry inside `meshio` (`registerMeshFormat()` + a `MeshFormat` value type) | the built-in format library would own process-wide plugin state (`G11`), force every format through `vn::models::Model`, and restate the document type's open/save facts (`G1`); the document model's format registry is the one home (`appfw-document-model.md` 2.12) | `../decisions/ADR-2026-12-22-a-document-format-is-a-registered-codec.md` |
 
 ## 8. Tests and Acceptance
 

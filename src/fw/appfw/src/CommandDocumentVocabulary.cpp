@@ -12,6 +12,7 @@ String commandParameterKindName(CommandParameterKind kind)
     case CommandParameterKind::File: return String(u8"file");
     case CommandParameterKind::Directory: return String(u8"directory");
     case CommandParameterKind::Choice: return String(u8"choice");
+    case CommandParameterKind::Source: return String(u8"source");
     }
     return String(u8"string");
 }

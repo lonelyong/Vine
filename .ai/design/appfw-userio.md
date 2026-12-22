@@ -1,7 +1,7 @@
 # appfw's UserIO
 
 > **Status**: current
-> **Last verified**: 2026-12-21
+> **Last verified**: 2026-12-22
 > **Scope**: the `UserIO` contract, the console and visual backends, file reading and the input protocol.
 > **Sources**: `UserIO.hpp`, `ConsoleUserIO.cpp`, `VisualUserIO.cpp`, `ConsolePanel.hpp`, `src/fw/appfw/src/gui/Console*.hpp`, `tests/test_gui`.
 > **Backlog**: none (open items are in `../backlog/`)
@@ -28,7 +28,7 @@ Output written straight into a `QWidget` crosses threads; a blocking read perfor
 
 ### 1.4 One-paragraph conclusion
 
-`UserIO` gathers "output / ask / read a value / read a path" behind an implementation: callable from any thread, with the implementation doing the marshalling; one interactive slot plus a cancellable, wakeable wait; the GUI uses `ConsolePanel`, the headless backend a reader thread plus a line buffer.
+`UserIO` gathers "output / ask / read a value / read a path / read a source" behind an implementation: callable from any thread, with the implementation doing the marshalling; one interactive slot plus a cancellable, wakeable wait; the GUI uses `ConsolePanel`, the headless backend a reader thread plus a line buffer. A source read is medium-neutral (`askSourceAsync()`); its base implementation is the local file picker answering a `file:` source, and a host with another medium overrides it. File and source reads take named filters (`FileFilter`) that the picker presents as its type list.
 
 ## 2. Design Points
 
@@ -36,7 +36,7 @@ Output written straight into a `QWidget` crosses threads; a blocking read perfor
 
 | Class | Created by | Output | Input |
 | --- | --- | --- | --- |
-| `UserIO` (abstract base) | — | `putString` / `clear` | the four `askXxxAsync` plus the four file / directory reads |
+| `UserIO` (abstract base) | — | `putString` / `clear` | the four `askXxxAsync`, the four file / directory reads and `askSourceAsync` (medium-neutral; base implementation uses the file picker) |
 | `ConsoleUserIO` | `Application::createUserIO()`, the default without a GUI | `std::cout` (under a mutex) | a reader thread plus a line buffer |
 | `VisualUserIO` (a public SDK class with a private PImpl) | `GuiApplication::createUserIO()` | `ConsolePanel` (marshalled) | `line_entered` / `escape_pressed` plus an `AsyncManualResetEvent` |
 
@@ -76,6 +76,7 @@ Owner: `ApplicationData::user_io` (a `unique_ptr`, torn down before the dispatch
 - `UserIO::parseDouble()` and `UserIO::parsePoint3d()` are the shared answer-text rules beside `parseInt()`: both backends call them, so the finite check and the `x,y,z` split have one home. Each leaves its out-parameter untouched on failure.
 - The prompt, picker and path options of the waiting read live in the slot's `ReadUi` from the claim; the marshalled "show the prompt" call only displays them on the application thread, and the application thread reads the same snapshot when it parses a line or re-prompts. The answer is written on the application thread and read by the waiter after `done`.
 - `VisualUserIO`'s waiting read owns one typed answer slot (`ReadAnswer`, a `std::variant` over the accepted kinds) claimed, emptied and filled under the slot lock. `parseAnswer()` is the pure "line to answer or refusal" step (with whether a refusal keeps the typed line); `ReadSlot::complete(ticket, answer)` stores the answer and wakes `done`.
+- `FileReadOptions.filters` / `SourceReadOptions.filters` are named suffix groups (`FileFilter { label, extensions }`): the prompt presents them as its type list in order (the visual file dialog maps them to its name filters, the first being the default, and appends the selected type's preferred suffix when the user typed none; the console lists the labels), and when non-empty their union is the accepted suffix set (replacing the flat `extensions` rule). Each filter holds at least one suffix - a format with no file suffix contributes no filter. `askSourceAsync()`'s base implementation forwards the filters to `askFileAsync()`.
 
 ### 2.5 Output and completion
 
@@ -117,7 +118,7 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | --- | --- | --- | --- |
 | F1 | Output | `putString` / `clear` callable from any thread, marshalled by the implementation | landed |
 | F2 | Asking / reading a value | `getString/Int/Double/BoolAsync`; a single slot | landed |
-| F3 | File / directory reads | four separate interfaces; `;` separates several paths; a browse button | landed |
+| F3 | File / directory reads | four separate interfaces; `;` separates several paths; a browse button; named filters (`filters`) are the picker's type list | landed |
 | F4 | Completion | the snapshot is refreshed when the command set changes | landed |
 | F5 | Headless progress | `ConsoleProgressReporter`, one line per update | landed |
 | F6 | Command history | Up/Down recall the lines that ran as commands; an answer is not one | landed |
@@ -140,8 +141,8 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 
 ### 3.1.3 F3 File / directory reads
 
-- **Behaviour**: four separate interfaces (file / folder × single / multiple); several paths go on one line separated by `;`; the GUI offers a browse button. The browse button follows the same options the answer is checked by: `require_existing = true` opens a file dialog, `require_existing = false` opens a save dialog, so a read that names a file the caller will write is not asked to pick an existing one. Every entry of a list is checked against the read's own kind: a directory list refuses a file with the directory message, not the file one.
-- **Constraints** (C3): the options travel with the request (`FileReadOptions` / `DirectoryReadOptions`); the validation is shared in the base class.
+- **Behaviour**: four separate interfaces (file / folder × single / multiple); several paths go on one line separated by `;`; the GUI offers a browse button. The browse button follows the same options the answer is checked by: `require_existing = true` opens a file dialog, `require_existing = false` opens a save dialog, so a read that names a file the caller will write is not asked to pick an existing one. Every entry of a list is checked against the read's own kind: a directory list refuses a file with the directory message, not the file one. `askSourceAsync()` is the medium-neutral source read: the base implementation calls `askFileAsync()` with the same options and answers `fileSource(path)` (a `file:` source), and a host with a medium chooser overrides it (`appfw-document-model.md` 2.10). Named filters (`FileFilter { label, extensions }` on `FileReadOptions` / `SourceReadOptions`) are the picker's type list: the visual dialog shows them in order (first = default) and appends the selected type's preferred suffix when the user typed none, the console lists the labels, each filter holds at least one suffix (a format with no file suffix contributes no filter), and a non-empty `filters` makes the union of its extensions the accepted suffix set (replacing the flat `extensions`).
+- **Constraints** (C3): the options travel with the request (`FileReadOptions` / `DirectoryReadOptions` / `SourceReadOptions`); the validation is shared in the base class.
 - **Requirements** (R3): the headless side does not re-prompt; a bad path returns `nullopt`.
 - **Acceptance** (T3): `ConsoleUserIOReadTest.*` and the GUI browse end-to-end cases.
 - **Caveat** (N3): the negated `require_existing` reads as "save as", and is not named `must_exist`.
@@ -178,9 +179,12 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | --- | --- | --- |
 | `putString` / `clear` | callable from any thread | the implementation marshals |
 | `askStringAsync` / `askIntAsync` / `askDoubleAsync` / `askPoint3dAsync` | a single slot | range-checked for `int`; a member that asks the user is a COMMAND, so it takes a verb - `get*` stays for a cheap accessor |
+| `FileFilter` | `{ label, extensions }`: one named suffix group of a file / source prompt; `extensions` holds at least one suffix | `FileReadOptions.filters` / `SourceReadOptions.filters`; when non-empty the filters are the prompt's type list in order (first = default) and their union is the accepted suffix set (`F3`); a format with no file suffix contributes no filter | <!-- drift-ok --> |
 | `askFileAsync` / `askFilesAsync` / `askDirectoryAsync` / `askDirectoriesAsync` | file / directory reads | `;` separates several paths |
+| `askSourceAsync` / `SourceReadOptions` | medium-neutral source read; the base implementation is the local file picker answering `fileSource(path)` | `extensions` / `filters` / `require_existing` travel with the request; a host with another medium overrides |
 | `cancelPendingInput()` | callable from any thread | only flips an atomic flag and `set()`s |
-| `FileReadOptions` / `DirectoryReadOptions` | options | `extensions` / `require_existing` / `suggested_path` |
+| `FileReadOptions` / `DirectoryReadOptions` | options | `extensions` / `filters` / `require_existing` / `suggested_path` |
+| `SourceReadOptions` | options of `askSourceAsync` | `extensions` / `filters` / `require_existing` (hints the file medium honours; no `suggested_path`, another medium decides its own) |
 
 ### 4.2 The backends
 
@@ -212,10 +216,11 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | --- | --- |
 | R1 | With the panel destroyed, output is a no-op. |
 | R2 | `askIntAsync` yields only values in the `int` range; `toDouble` is finite. |
-| R3 | The headless side does not re-prompt; a bad path returns `nullopt`. |
+| R3 | The headless side does not re-prompt; a bad path returns `nullopt`; an answer outside the accepted suffix set (`extensions`, or the `filters`' union when non-empty) returns `nullopt`. |
 | R4 | Rebinding a panel detaches the old handler first. |
 | R5 | Progress wakes up zero times while idle; `poll()` needs no preceding `start()`. |
 | R6 | The completion refresh runs on the application thread, whichever thread changed the command set. |
+| R7 | A prompt's accepted suffix set is `extensions`, or the union of the `filters`' extensions when `filters` is non-empty (every filter holds at least one suffix); an answer outside it returns `nullopt`. |
 
 ### 5.3 Invariants (N#)
 
@@ -227,6 +232,7 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | N4 | While a foreground progress exists, the headless output carries a progress line. |
 | N5 | A cancellation never discards an answer that arrived first. |
 | N6 | Up/Down only recall commands: a submitted answer never becomes one. |
+| N7 | A prompt's named filters are presentation plus the accepted suffix set; the answer is still a path or a source, never a filter index. |
 
 ## 6. Caveats and Traps
 
@@ -291,12 +297,14 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 | T10 | a prompt whose read was cancelled before the posted show ran never reaches the panel | `UserIOTest.AQueuedPromptFromACancelledReadDoesNotReachThePanel` |
 | T11 | a line answered before the queued prompt show runs is checked against that read's own options | `UserIOTest.ALineEnteredBeforeTheQueuedPromptShowsIsCheckedAgainstItsOwnRead` |
 | T12 | a command that finishes on a worker thread renders its result on the application thread | `UserIOTest.ACommandFinishingOnAWorkerThreadRendersItsResultOnTheApplicationThread` |
+| T13 | named filters: the options carry the filters, the first is the default, an answer outside the union is refused | `UserIOTest.FileFiltersCarryTheNamedTypes` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
 
 The two backends, the single slot, the file / directory reads, the completion refresh and the headless progress are all in place.
+Named file / source filters (`FileFilter`, `filters` on `FileReadOptions` / `SourceReadOptions`) are in the tree (2026-12-22, plugin ABI 47u).
 The input line distinguishes a command from an answer by the mode its caller sets, so history and completion stay out of a read. The console's output and history are bounded, a rebind releases a waiting read, and the headless backend keeps one reader on stdin.
 
 ### 9.2 Known gaps / backlog
@@ -309,7 +317,9 @@ The input line distinguishes a command from an answer by the mode its caller set
 The prompt methods are commands and are named for it: `askStringAsync` / `askIntAsync` / `askDoubleAsync` /
 `askPoint3dAsync` and `askFileAsync` / `askFilesAsync` / `askDirectoryAsync` / `askDirectoriesAsync` (ABI **36u**;
 they were `get*Async` and `DirReadOptions`). `askIntAsync` returns an `int` (not an `int8_t`); the four file /
-directory read virtuals are appended at the end of the vtable.
+directory read virtuals are appended at the end of the vtable. `FileFilter` and the `filters` fields of
+`FileReadOptions` / `SourceReadOptions` changed those option structs' layouts in the document-format batch (plugin ABI
+47u, landed 2026-12-22); no virtual was added to `UserIO`.
 
 ## 10. References
 

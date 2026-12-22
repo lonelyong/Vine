@@ -10,6 +10,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
@@ -22,7 +23,7 @@ namespace guifw = vn::appfw::gui;
 namespace
 {
 
-/// A document type only this case's entries carry, so the shared service's opener registry has one owner here.
+/// A document type only this case's entries carry, registered once in the shared document manager.
 constexpr char8_t kTestType[] = u8"recent_page_test_model";
 
 /// The page's id (what a surface looks the page up by).
@@ -65,7 +66,13 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     recent->clear();
     RecentStateRestore restore;
 
-    ASSERT_TRUE(recent->registerOpener(kTestType, u8"open_mesh", u8"input"));
+    // The type's open door is its readable formats, so the shared document manager carries both the type and its format.
+    auto* documents = app->documentManager();
+    ASSERT_NE(documents, nullptr);
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id      = kTestType;
+    registration.display_name = u8"Recent page test";
+    ASSERT_TRUE(documents->registerType(registration));
 
     auto  wnd       = std::make_unique<guifw::MainWindow>();
     auto* backstage = new guifw::Backstage(wnd.get());
@@ -82,21 +89,36 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     page.install(*wnd, vn::appfw::CommandPolicy{});
     EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr) << "a list with nothing reopenable is no page";
 
-    // An entry whose type no opener was registered for is not offered.
+    // An entry whose type is not registered is not offered.
     recent->remember(fileEntry(u8"unknown.stl", u8"recent_page_test_unregistered"));
     EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr);
 
-    // The first reopenable entry brings the page up, with one command item bound to the registered opener.
+    // A registered type with no readable format has no open door yet: still no row.
     recent->remember(fileEntry(u8"a.stl"));
+    EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr) << "no readable format: the entry cannot be opened";
+
+    // Registering a readable format with the entry's suffix makes the row appear, bound to the shell's open flow.
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id    = kTestType;
+    format.name       = u8"stl";
+    format.extensions = { vn::String(u8"stl") };
+    format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return nullptr;
+    };
+    ASSERT_TRUE(documents->registerFormat(format));
+
     guifw::BackstagePage* recent_page = backstage->findPage(kRecentPageId);
     ASSERT_NE(recent_page, nullptr);
     ASSERT_EQ(recent_page->numItems(), 1);
     guifw::RibbonAction* item = recent_page->itemAt(0);
     ASSERT_NE(item, nullptr);
     EXPECT_EQ(item->text(), u8"a.stl");
-    EXPECT_EQ(item->command(), u8"open_mesh");
+    EXPECT_EQ(item->command(), u8"open_document_source");
+    ASSERT_TRUE(item->arguments().value<vn::String>(u8"type").has_value());
+    EXPECT_EQ(*item->arguments().value<vn::String>(u8"type"), vn::String(kTestType));
     ASSERT_TRUE(item->arguments().value<vn::String>(u8"input").has_value());
-    EXPECT_EQ(*item->arguments().value<vn::String>(u8"input"), u8"a.stl");
+    EXPECT_EQ(*item->arguments().value<vn::String>(u8"input"), vn::appfw::sourceText(fileEntry(u8"a.stl").source))
+      << "the reopen argument is the canonical source text, not a bare path";
 
     // The page sits after the product's Open page.
     const int open_index = [backstage, &open_page] {
@@ -125,10 +147,18 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     ASSERT_EQ(recent_page->numItems(), 2);
     EXPECT_EQ(recent_page->itemAt(0)->text(), u8"b.stl");
     EXPECT_EQ(recent_page->itemAt(1)->text(), u8"a.stl");
+    EXPECT_EQ(recent_page->itemAt(0)->command(), u8"open_document_source");
 
-    // A product that hides the open command gets no rows for its entries (the policy rule the catalogue helpers use).
+    // An entry whose suffix no readable format claims is not listed: one source maps to one format by its suffix.
+    recent->remember(fileEntry(u8"notes.txt"));
+    recent_page = backstage->findPage(kRecentPageId);
+    ASSERT_NE(recent_page, nullptr);
+    ASSERT_EQ(recent_page->numItems(), 2) << "the unresolvable entry has no row";
+    EXPECT_EQ(recent_page->itemAt(0)->text(), u8"b.stl");
+
+    // A product that hides the open flow gets no rows for its entries (the policy rule the catalogue helpers use).
     vn::appfw::CommandPolicy hiding;
-    hiding.hidden = { vn::String(u8"open_mesh") };
+    hiding.hidden = { vn::String(u8"open_document_source") };
     page.install(*wnd, hiding);
     EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr) << "every entry's command is hidden: no page";
 

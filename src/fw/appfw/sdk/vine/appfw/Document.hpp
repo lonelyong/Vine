@@ -3,6 +3,7 @@
 #include "appfw_global.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <vector>
 
 #include <vine/Object.hpp>
@@ -18,12 +19,12 @@ class DocumentManager;
  * A VALUE on purpose - two strings, nothing more - so a host can compare two documents' sources (is this one already
  * open?), remember the last one, and rebuild a "recent documents" list from a config file. The framework NEVER
  * interprets either string: the SCHEME names who does ("file", "package", "device", ...) and the ADDRESS is whatever
- * that party put there. The type reads its own source back in save(); the opener that built the document built the
- * address.
+ * that party put there. Today a format's read/write and the shell's file flow resolve the scheme (fileSourcePath()
+ * is the `file` scheme's helper); a medium provider is the deferred seam (appfw-document-model.md 2.8).
  *
  * THE EMPTY SOURCE (see valid()) means "this document is not backed by anything": a new document, or one that came
- * from a place there is no writing back to (the clipboard, a generated document). save() cannot succeed for it, and a
- * host offers "save as" instead of "save".
+ * from a place there is no writing back to (the clipboard, a generated document). A save in place cannot succeed for
+ * it, and a host offers "save as" instead of "save".
  */
 struct VN_APPFW_API DocumentSource {
     /// Who interprets the address; empty means the document has no source at all.
@@ -33,13 +34,13 @@ struct VN_APPFW_API DocumentSource {
     String address;
 
     /**
-     * @brief Reports whether this source names anything.
+     * @brief Reports whether this source names a location: a scheme and an address, the scheme carrying no ':'.
      *
-     * @return true when the document is backed by something a save could write to.
+     * @return true when the value is a usable source and can be spelled as `scheme:address` (sourceText()).
      */
     bool valid() const noexcept
     {
-        return !scheme.empty();
+        return !scheme.empty() && !address.empty() && scheme.find(u8':') == String::npos;
     }
 
     /// Compares sources by both halves (a host uses this to tell "already open" from "open it again").
@@ -79,20 +80,54 @@ VN_APPFW_API DocumentSource fileSource(const std::filesystem::path& path);
 VN_APPFW_API std::filesystem::path fileSourcePath(const DocumentSource& source);
 
 /**
+ * @brief The canonical text of a source: `scheme:address`, or empty when the source is invalid.
+ *
+ * @details
+ * - THE ONE SPELLING A SOURCE TRAVELS AS: the argument a document type's open command receives, the cell a manager
+ *   panel shows, and what a persisted recent entry is reopened with. One spelling means two surfaces cannot disagree
+ *   (`G1`).
+ * - A source is valid (see DocumentSource::valid()) when both halves are non-empty and the scheme carries no ':', so
+ *   the colon between them is unambiguous; an invalid source has no text and answers an empty string.
+ * - The address keeps every later colon, which is what lets the Windows path in `file:C:\dir\a.stl` round-trip.
+ *
+ * @param source Source to spell.
+ * @return `scheme + ":" + address`, or empty when `source` is invalid.
+ */
+VN_APPFW_API String sourceText(const DocumentSource& source);
+
+/**
+ * @brief The source a canonical text spells, or std::nullopt when the text is not a source.
+ *
+ * @details
+ * - THE INVERSE OF sourceText(): splits the text at the FIRST colon into the scheme and the address; the address keeps
+ *   every later colon. A text with no colon, an empty scheme or an empty address is not a source.
+ * - It is the only parser the `Source` command parameter kind and the product open commands use, so the grammar
+ *   stated to a user and the grammar dispatch checks are one function (`G1`, `G4`).
+ * - A Windows path is not a source: `C:\dir\a.stl` parses as scheme `C` (its first colon is the drive separator),
+ *   which is why every producer builds a source with fileSource() and spells it with sourceText() (`N11` in
+ *   `appfw-document-model.md`).
+ *
+ * @param text Text to parse.
+ * @return The source, or std::nullopt when the text names none.
+ */
+VN_APPFW_API std::optional<DocumentSource> sourceFromText(const String& text);
+
+/**
  * @brief The name a save-as picker starts with: the document's title carrying the type's preferred suffix.
  *
  * @details
  * - THE THIRD PIECE OF THE FILE-SOURCE VOCABULARY, beside fileSource() and fileSourcePath(): a title is a document's
- *   name, not a path, and `saveExtensions()` says which formats the type writes, so the suggestion is a fact of those
- *   two values rather than a decision either caller makes. Two hosts that each build one disagree the moment a title
- *   carries a suffix (an opened document is titled with its file name) or a type lists more than one format (`G1`).
+ *   name, not a path, and the writable formats say which suffixes the type writes, so the suggestion is a fact of
+ *   those two values rather than a decision either caller makes. Two hosts that each build one disagree the moment a
+ *   title carries a suffix (an opened document is titled with its file name) or a type lists more than one format
+ *   (`G1`).
  * - It REPLACES the suffix rather than appending one, so a document titled `robot.rsdev` suggests `robot.rsdev` and
  *   not `robot.rsdev.rsdev`.
  * - An empty title or an empty extension list suggests nothing (an empty path): a picker then starts empty, which is
  *   the honest answer - this code cannot invent a name out of nothing.
  *
  * @param title      The document's title.
- * @param extensions The type's save suffixes, most preferred first (see saveExtensions()).
+ * @param extensions The type's save suffixes, most preferred first (DocumentTypeInfo::save_extensions).
  * @return The suggested path, or an empty path when there is nothing to build one from.
  */
 VN_APPFW_API std::filesystem::path suggestedFileName(const String& title, const std::vector<String>& extensions);
@@ -179,82 +214,58 @@ class VN_APPFW_API Document : public Object {
 
   public:
     /**
-     * @brief Returns where this document came from, as save() understands it.
+     * @brief Returns where this document came from: the location a save in place writes back to.
      *
-     * @return The source recorded when the document was opened (or when a save-as completed); an INVALID source (see
-     *         DocumentSource::valid()) for a document that is not backed by anything.
+     * @return The source the manager recorded when a format opened the document (or when a save-as completed); an
+     *         INVALID source (see DocumentSource::valid()) for a document that is not backed by anything. A
+     *         payload-built document may carry the origin its payload states.
      */
     DocumentSource source() const noexcept;
 
     /**
-     * @brief Writes the document back to its source.
-     *
-     * WHAT "BACK" MEANS IS THE TYPE'S BUSINESS: a document opened from a file tree writes into that tree, one attached
-     * to a device pushes the state to the device, and a document with no source cannot be saved at all. The framework
-     * only calls this (a "save" command, or the path a host takes before closing a dirty document) and reports the
-     * outcome - it knows nothing about where the bytes go.
-     *
-     * The default refuses, because a type that never writes anywhere is legitimate (a scratch or generated document)
-     * and the framework must not pretend it saved something.
-     *
-     * @return true when the source now holds the document's current state, false when there is no source, the type
-     *         cannot write one, or the write failed (a failure is logged by the type).
-     */
-    virtual bool save();
-
-    /**
-     * @brief Writes the document to `source` and, when that succeeded, makes it the document's source.
+     * @brief Returns the name of the format this document's bytes are in.
      *
      * @details
-     * - THE SAVE-AS HALF OF save(): a type writes its current content to a location it did not come from and, when
-     *   the write succeeded, records that location, so `source()` answers it afterwards and the next save() writes
-     *   there. A write that FAILS changes nothing - the recorded source and the dirty flag stay as they were, which
-     *   is what lets a host offer the same question again (`C10` in `appfw-document-model.md`).
-     * - WHO CHOOSES THE SOURCE IS THE APPLICATION'S BUSINESS: asking (a save dialog, a console prompt) and building
-     *   the suggestion belong to the host, which is why this takes a source and never asks. A host that has a path
-     *   builds one with fileSource(); a type that records some other scheme is not asked to accept it.
-     * - The default refuses for the same reason save() does: a type that never writes anywhere is legitimate, and a
-     *   type that writes nowhere must not look as if it could be saved elsewhere.
+     * - The format registry's name for the codec that read (or wrote) this document's bytes
+     *   (DocumentManager::registerFormat()); EMPTY for a created document and for one built from a payload, which have
+     *   no format until a save-as names one (`C13`, `N12` of `appfw-document-model.md`).
+     * - The manager records it together with the source when a format opens the document and after a successful
+     *   save-as; `DocumentManager::canSave()` reads it (`2.12`).
      *
-     * @param source The location to write to; an INVALID source (see DocumentSource::valid()) is refused.
-     * @return true when `source` now holds the document's current state and was recorded; false when the source is
-     *         invalid, the type cannot write there, or the write failed (a failure is logged by the type).
+     * @return The registered format name, or an empty string when the document has no format.
      */
-    virtual bool saveAs(const DocumentSource& source);
-
-    /**
-     * @brief The file name suffixes a save-as of this document writes, without the dot.
-     *
-     * @details
-     * - THE TYPE'S ANSWER TO "WHAT WOULD A SAVE-AS WRITE", and the only thing a host needs to ask a good question: it
-     *   filters the picker with this list and names the suggestion after the title, so a save-as never offers a format
-     *   the type would refuse (`G4`, `G7`).
-     * - AN EMPTY LIST MEANS "this document cannot be written to a new place": the same types whose saveAs() refuses,
-     *   so a host disables the entry instead of asking a question that has no answer. Leaving the list empty is not
-     *   "no restriction" - a type that writes files knows the suffixes it writes.
-     * - The spelling is the one `CommandParameter::extensions` and `UserIO::FileReadOptions::extensions` take (`stl`,
-     *   not `.stl`), because those are the two places the answer is handed to (`G6`).
-     * - It may be NARROWER than what the type opens, but the framework's own product opens only its `.rsdev` / `.rscell`
-     *   packages, so its open and save lists agree (`appfw-document-model.md` 2.6).
-     *
-     * @return The suffixes, most preferred first; empty when this document has no writable format.
-     */
-    virtual std::vector<String> saveExtensions() const;
+    String format() const noexcept;
 
   protected:
     /**
      * @brief Records where this document came from, or clears it.
      *
-     * Called by the type - it is the half that can turn a payload into an address - when it was opened, and again by a
-     * successful save-as. The framework only reads it (Document::source()).
+     * Called by the manager when a format opens the document and after a successful save-as, and by an opener whose
+     * payload states an origin. The framework only reads it (Document::source()).
      *
      * @param source The source to record; an invalid one (see DocumentSource::valid()) clears it.
      */
     void setSource(DocumentSource source);
 
+    /**
+     * @brief The hook the manager calls after a successful write: the document's content now equals its source.
+     *
+     * @details
+     * - A save changes no content, so there is nothing to announce by default. ContentDocument overrides this to
+     *   clear its dirty flag without firing a signal; a type that follows its source in its title updates it here
+     *   (`appfw-document-model.md` 2.6).
+     *
+     * @note The manager calls this from DocumentManager::save() / saveAs() only, between the type's `content`
+     *       callback and the source/format record - never a product command.
+     */
+    virtual void markSaved();
+
   private:
     /// Where this document came from; invalid when it is backed by nothing.
     DocumentSource source_;
+
+    /// The registered format name the document's bytes are in; empty for a created or payload-built document.
+    String format_;
 };
 
 VN_APPFW_NS_END

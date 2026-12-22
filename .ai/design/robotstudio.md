@@ -146,7 +146,7 @@ flowchart LR
 
 ### 2.12 Commands are the vocabulary; surfaces bind names (G4, G12)
 
-- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:file` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `add_coordinate` (a name plus an optional parent: a reference frame with no body, `2.42`), `rename_object`, `mount_object`, `remove_object` and `set_home` (a scene document; the object or device defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved: the Edit tab's Document group binds `reload_document` only, and the product offers the write on its Backstage Save page (`2.32`, `2.40`), because only its own document types declare a save format.
+- **What**: the product's commands are `open_device` and `open_scene` (each declares an `input:source` parameter with the extensions the kit lists), `reload_document` (both document types, reads the source), the creation verbs `create_device` (a `kind` choice from `kit::deviceKinds()`) and `create_scene`, the builder's edits `add_link`, `rename_link`, `remove_link`, `set_link_parent` and `set_joint` (a device document), and the scene's edits `add_rigid_object` (a mesh file plus an optional name and parent, read on a worker), `add_coordinate` (a name plus an optional parent: a reference frame with no body, `2.42`), `rename_object`, `mount_object`, `remove_object` and `set_home` (a scene document; the object or device defaults to the picture's selection), and the material library's `add_material`, `set_material_color`, `remove_material` and `assign_visual_material` (a device document; RGBA channels are 0..255). Save and close stay the shell's commands, because they act on whatever `Document` the dispatch resolved: the Edit tab's Document group binds `reload_document` only, and the shell's Save page offers the write (`2.32`, `2.40`): this product's document types declare `can_save` (and `save_extensions` file suffix hints), so the shell's `FilePages` builds that page.
 - **Why**: a command name is the identity a ribbon button, a Backstage item and a future script all read; a product-owned "save" would be a second policy over `Document::save()` (`G1`).
 - **Boundary**: the declared parameter set is the only GRAMMAR; the product registers ONE input form
   (`ProductInputForm`, `2.43`) for the commands whose values name an object of the open document - it adds that
@@ -261,9 +261,12 @@ flowchart LR
 - **What**: `RoboticsDocument` is the family both document types derive, and it owns what every one of them has
   whatever its format: the display name, the registered type id, the `State` that poses its scene, and the ONE
   save/reload contract. `save()` is `saveAs(source())`; `saveAs()` calls the type's `writeSource()` and records the
-  source only when the format wrote; `saveExtensions()` returns the type's `saveFormat()`; `reload()` re-reads the
-  source through the type's own kit reader and adopts it. `DeviceDocument` and `WorkcellDocument` implement those three
-  hooks, and nothing repeats identity or saving. `kRoboticsDocumentTypeIds` (`RoboticsDocumentTypes.hpp`) is the one
+  source only when the format wrote; the type's `DocumentTypeRegistration` declares `can_save` and its file suffix
+  hints `save_extensions` (the kit's `deviceSaveExtensions()` / `workcellSaveExtensions()`, copied onto each adopted
+  document so the default `Document::saveExtensions()` answers them); `reload()` re-reads the source through the
+  type's own kit reader and
+  adopts it. `DeviceDocument` and `WorkcellDocument` implement the write/reload hooks, and nothing repeats identity
+  or saving. `kRoboticsDocumentTypeIds` (`RoboticsDocumentTypes.hpp`) is the one
   list of registered types: the view registers its factory for every entry, and `reload_document` declares that it acts
   on every entry.
 - **Why**: before this batch the two documents spelled `typeId`, `title`, `save`, `saveAs` and `saveExtensions` twice,
@@ -274,9 +277,9 @@ flowchart LR
   (`G1`, `G6`).
 - **Boundary**: the list is identity only. Type registration stays explicit in
   `installRobotStudioDocumentTypes()`, because each type states its own display name, creation declaration and factory
-  - three answers that are not the same for two types. Opening a file stays a command-layer recipe
-  (`OpenRobotFile.hpp`) rather than a type table, because it needs the command's progress, cancellation and failure
-  words, which belong to the command, not to the document.
+  - three answers that are not the same for two types. Opening a file is the type's registered `.rsdev` / `.rscell`
+  format (`read` returns the `Loaded...Payload` its opener accepts) reached through the shell's `open_document_source`,
+  not a product command or a type table (`appfw-document-model.md` 2.12).
 - **The vocabulary says what each type is**: shared infrastructure is named by its subject, not by "Robot" (which
   reads as one arm): `RoboticsDocument` (the family), `WorkcellDocument` (one workcell), `DocumentOpeners` /
   `DocumentPayloads` (how a document is built), and `SceneSource` / `SceneBuild` / `sceneFromSource()` /
@@ -379,7 +382,10 @@ flowchart LR
 - **Why**: New and Open answer WHICH document exists and where it lives, and Save writes it out; the tab's verbs
   answer what happens INSIDE one. On one surface a click's subject is ambiguous - does this button act on the open
   document, or replace it - and the file surface is what says so. The roles also order the pages without the product
-  stating a position, so a second product's page lands beside it by rule (`G1`, `G12`).
+  stating a position, so a second product's page lands beside it by rule (`G1`, `G12`). The document types declare
+  `open_entry` (`open_device` / `open_scene`, argument `input`) and `can_save` / `save_extensions` on their
+  registrations, and the shell's `FilePages` builds the standard `Open` and `Save` pages from those facts; this
+  product's own Backstage contribution is the `New` page.
 - **Boundary**: every entry is a command binding and carries no logic (`C8`); a page or group whose entries the
   policy hides is not added (`2.8`). WHICH commands earn an entry at all is `2.40`'s rule: a surface states the entries
   its subject needs, not the registered command list. A surface never restates WHICH DOCUMENT TYPES a command applies
@@ -387,12 +393,11 @@ flowchart LR
   (`CommandRequirements::document_types`). What a surface DOES state is how much room a refusal deserves (`2.41`): a
   refusal about WHICH document is open - none, or another type - leaves the page under the `Hide` policy, while a
   refusal the moment can remove keeps its entry greyed with its reason (`R9`). A per-type table on the surface is the
-  rejected shape, and so is a tab per type (`D17`). SAVING HAS ITS PAGE AND THE PROMISE IS THIS PRODUCT'S:
-  `save_document` / `save_document_as` are the shell's commands - they act on whatever document the dispatch resolved -
-  but only a document type says whether it can be written at all (MeshStudio's model declares no save format,
-  `meshstudio.md` 9), so the page that offers a write belongs to the product whose types can keep that promise. The
-  new `BackstagePageRole::Save` orders it after Open without a position being stated (`appfw-backstage.md` 2.9), so the
-  file surface reads New → Open → Save however the plugins load.
+  rejected shape, and so is a tab per type (`D17`). SAVING IS A TYPE FACT THE SHELL RENDERS: `save_document` /
+  `save_document_as` are the shell's commands, and the shell's `FilePages` builds the `Save` page when at least one
+  registered type declares `can_save` - this product's device and scene types do (MeshStudio's model declares
+  `can_save == false`, `meshstudio.md` 9). The `BackstagePageRole::Save` orders it after Open without a position being stated
+  (`appfw-backstage.md` 2.9), so the file surface reads New → Open → Save however the plugins load.
 
 ### 2.33 A link and a rigid object share the BODY, not their identity; one command, two answers (G1, G4, G10, G13)
 
@@ -1253,7 +1258,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | C24 | A new scene is an empty, named workcell with no source; creating it asks for nothing, because a scene grows through its own edits (2.24). |
 | C25 | A document has ONE write path: `save()` is `saveAs(source())`, a save-as records the new source only when the kit wrote the package, and the stated save format is the product package the kit's save list names (2.7). |
 | C26 | Every product panel is docked and then collapsed at start, and the product's View page carries one toggle per panel built by `DockPanelToggles`, grouped by the subject each panel shows (2.26); a panel is hidden by its close button, never destroyed (2.26, `appfw-dock-panels.md` 2.3). |
-| C27 | A robotics document owns its format rules: the identity, the `State`, `writeSource()`, `saveFormat()` and `reload()` are stated once in `RoboticsDocument` or in the one type that owns the format; a command, panel or script never branches on a document type. `kRoboticsDocumentTypeIds` is the one type list the all-types surfaces read (2.27). |
+| C27 | A robotics document owns its format rules: the identity, the `State`, `writeSource()` and `reload()` are stated once in `RoboticsDocument` or in the one type that owns the format, while the type registration declares its save capability and file suffix hints (`can_save`, `save_extensions`); a command, panel or script never branches on a document type. `kRoboticsDocumentTypeIds` is the one type list the all-types surfaces read (2.27). |
 | C28 | A joint value is converted and formatted by `JointUnits.hpp` only: a revolute degree of freedom is stated in degrees, a prismatic one in millimetres, and no surface scales or suffixes a number itself (2.29). |
 | C29 | A numeric control edits only on a gesture aimed at it: a wheel over a slider, or over a spin box that does not hold the focus, never changes it, and a gesture makes ONE content write - a drag poses live and writes on release, an entry when its field is finished, one keyboard burst (2.30). |
 | C30 | A refresh caused by a view-state signal rewrites facts only. Only a content change moves a field's baseline (keeping a field the user changed) and only a different subject fills it again (2.31). |
@@ -1523,7 +1528,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 | T36 | A scene whose motion device states no degree of freedom says there is no movable joint, and has no row | GUI suite `ASceneWithOnlyFixedJointsSaysThereIsNoMovableJoint` |
 | T37 | The link facts and the form state one joint in one unit; an interval stated backwards is stored ordered and stays bounded; an untouched component keeps the definition's exact value; a link with no joint offers no Joint page | GUI suite `TheLinkFactsAndTheLinkFormStateOneJointInOneUnit`, `TheBaseLinkShowsNoBlankJointPage`; headless kit suite `AnInvertedLimitPairIsTheSameIntervalStatedBackwards` |
 | T38 | A typed link name survives another surface's content edit while the fact row still states the definition | GUI suite `TheLinkInfoPanelKeepsATypedNameWhileTheDefinitionChanges` |
-| T39 | Every button on the Edit tab - including one per panel - and every entry on the Backstage New, Open and Save pages carries the product's own icon, and every panel picture resolves in the product's resource; the tab states no creation or save action | GUI suite `RobotStudioRibbonTest`: `EveryButtonOnTheEditTabCarriesAnIcon`, `EveryPanelToggleCarriesItsPanelsPicture`, `EveryPanelPictureResolves`, `CreatesAndSavesNothingOnTheRibbon`; `RobotStudioBackstageTest`: `EveryEntryOnTheNewPageCarriesAnIcon`, `EveryEntryOnTheOpenPageCarriesAnIcon`, `TheSavePageStatesTheWriteHalfAfterOpen`, `AHiddenWriteCommandLeavesNoSavePage` |
+| T39 | Every button on the Edit tab - including one per panel - and every entry on the Backstage New, Open and Save pages carries the product's own icon, and every panel picture resolves in the product's resource; the tab states no creation or save action | GUI suite `RobotStudioRibbonTest`: `EveryButtonOnTheEditTabCarriesAnIcon`, `EveryPanelToggleCarriesItsPanelsPicture`, `EveryPanelPictureResolves`, `CreatesAndSavesNothingOnTheRibbon`; `RobotStudioBackstageTest`: `EveryEntryOnTheNewPageCarriesAnIcon`, `TheShellOpenPageListsTheTypesWithTheirOwnIcons`, `TheShellSavePageStatesTheWriteHalfAfterOpen`, `AHiddenWriteCommandLeavesNoSavePage` |
 | T40 | The Link and Object groups are absent while no document is open and while the other document type is open, present for their own type, and come back when it is current again; the Document group stays in every state | ribbon suite `ATypeBoundGroupIsHiddenUnlessItsOwnDocumentIsOpen` |
 | T41 | A link's collision geometry is appended from a built shape and an extrinsic-XYZ placement, the live definition is untouched, the read half states what the create wrote, a missing/non-positive dimension / unknown link / out-of-range removal is refused, and removal drops exactly that index; a scene rigid object takes a geometry through the same rule and a device name is refused; the same shape appended to the visual slot and removed leaves the collision list alone | headless kit suite `ALinkCollisionBodyIsCreatedFromOnePrimitiveAndRemovedByIndex`, `ASceneRigidObjectTakesCollisionBodiesAndADeviceIsRefused` |
 | T43 | The create table's rows are keyed by their model descriptors and each answers its own token, builder and shape; a stored `TriangleMesh` is the mesh row, a table row with no dimensions states no size, and a model class the table does not offer has no row or token | headless kit suite `EveryGeometryKindIsOneRowAndTheModelClassIsItsIdentity` |
@@ -1755,6 +1760,14 @@ deviated from on purpose (`D1`, `2.1`).
   and no behaviour changed. A return type does not enter a non-template function's symbol, so `ROBOTSTUDIO_KIT_ABI_VERSION`
   stays `7u` and a consumer compiled against an earlier header still links; a consumer that NAMES one of the five
   recompiles, and the product plugin is rebuilt with this batch.
+
+- Landed 2026-12-22 (plugin ABI 47u): the document-format registry (`appfw-document-model.md` 2.12) retires
+  `Document::save()` / `saveAs()` / `saveExtensions()`, the `can_save` / `save_extensions` fields and `open_entry`
+  of `DocumentTypeRegistration`; this product's `device` / `scene` register a `content` callback (document -> the
+  type's content payload) and their `.rsdev` / `.rscell` formats in `DocumentManager` (`read` -> the existing
+  `Loaded...Payload` openers, `write` over the content payload), and retire `open_device` / `open_scene`: the
+  shell's `open_document_source` (its entry lists the types with a file open flow) is the open flow, and the save verbs
+  and the close question call `DocumentManager::canSave()` / `save()` / `saveAs()`.
 
 ## 10. References
 

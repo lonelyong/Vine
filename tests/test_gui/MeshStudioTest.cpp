@@ -46,6 +46,7 @@
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
 #include <vine/meshio/MeshFormat.hpp>
+#include <meshstudio/kit/ModelDocumentPayload.hpp>
 #include <meshstudio/kit/Operations.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/Model.hpp>
@@ -91,12 +92,69 @@ class OtherDocument : public vn::appfw::Document {
 
 constexpr const char8_t* kModelType = meshstudio::ModelDocument::kTypeId;
 
+/**
+ * @brief The readable STL format the model type's reload looks up: the same reading rule the plugin's meshio format
+ *        runs.
+ */
+vn::appfw::DocumentFormatRegistration modelStlFormat()
+{
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id    = kModelType;
+    format.name       = u8"stl";
+    format.extensions = { vn::String(u8"stl") };
+    format.read       = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
+        if (source.scheme != u8"file") {
+            return nullptr;
+        }
+        meshstudio::ModelFileReadResult read = meshstudio::readModelFile(vn::appfw::fileSourcePath(source), std::move(progress));
+        if (read.model == nullptr) {
+            return nullptr;
+        }
+        auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
+        payload->display_name = std::move(read.display_name);
+        payload->model        = std::move(read.model);
+        return payload;
+    };
+    return format;
+}
+
 bool registerModelType(vn::appfw::DocumentManager& documents)
 {
     vn::appfw::DocumentTypeRegistration registration;
     registration.type_id      = kModelType;
     registration.display_name = u8"模型";
-    return documents.registerType(registration);
+    if (!documents.registerType(registration)) {
+        return false;
+    }
+
+    // One readable STL format: `reload_document` resolves the reader by the source's suffix, so a document opened from
+    // a .stl file is reloadable.
+    return documents.registerFormat(modelStlFormat());
+}
+
+/**
+ * @brief Registers the model type and its readable STL format on the APPLICATION's document manager (idempotent).
+ *
+ * @details
+ * - `reload_document` resolves the reader through the document manager of its execution context's application (the
+ *   suite's shared one); these cases open their document in a local manager, so the registry the command queries must
+ *   know the format as well.
+ */
+void registerAppModelFormat()
+{
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(app, nullptr);
+    auto* documents = app->documentManager();
+    ASSERT_NE(documents, nullptr);
+    if (!documents->isTypeRegistered(kModelType)) {
+        vn::appfw::DocumentTypeRegistration registration;
+        registration.type_id      = kModelType;
+        registration.display_name = u8"模型";
+        ASSERT_TRUE(documents->registerType(registration));
+    }
+    if (!documents->findFormat(kModelType, u8"stl").has_value()) {
+        ASSERT_TRUE(documents->registerFormat(modelStlFormat()));
+    }
 }
 
 /**
@@ -117,9 +175,8 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
 bool registerMeshFileOpener(vn::appfw::DocumentManager& documents)
 {
     return documents.registerOpener<meshstudio::MeshFilePayload>({
-      .type_id       = kModelType,
-      .open          = [](const meshstudio::MeshFilePayload& payload) -> std::unique_ptr<vn::appfw::Document> { return meshstudio::openMeshFilePayload(payload); },
-      .source_scheme = u8"file",
+      .type_id = kModelType,
+      .open    = [](const meshstudio::MeshFilePayload& payload) -> std::unique_ptr<vn::appfw::Document> { return meshstudio::openMeshFilePayload(payload); },
     });
 }
 
@@ -1657,6 +1714,7 @@ TEST(MeshStudioTest, AReloadedDocumentMatchesTheFileItWasOpenedFrom)
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
+    registerAppModelFormat();
 
     meshstudio::ModelDocument* document = openModelFile(documents, path);
     ASSERT_NE(document, nullptr);
@@ -1703,6 +1761,7 @@ TEST(MeshStudioTest, AReloadSeesAFileThatChangedOnDisk)
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
+    registerAppModelFormat();
     meshstudio::ModelDocument* document = openModelFile(documents, path);
     ASSERT_NE(document, nullptr);
     ASSERT_EQ(document->triangleCount(), 1U);
@@ -1729,6 +1788,7 @@ TEST(MeshStudioTest, AFailedReloadLeavesTheDocumentAsItWas)
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
+    registerAppModelFormat();
     meshstudio::ModelDocument* document = openModelFile(documents, path);
     ASSERT_NE(document, nullptr);
     document->commitChange();
@@ -1787,6 +1847,7 @@ TEST(MeshStudioTest, ExportDoesNotMoveTheSource)
     vn::appfw::DocumentManager documents;
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerMeshFileOpener(documents));
+    registerAppModelFormat();
     meshstudio::ModelDocument* document = openModelFile(documents, path);
     ASSERT_NE(document, nullptr);
 
@@ -1810,8 +1871,7 @@ TEST(MeshStudioTest, ExportDoesNotMoveTheSource)
 
 TEST(MeshStudioTest, AFileDocumentRecordsItsSource)
 {
-    // 文件那条路记下 scheme "file" + 路径的 UTF-8 拼写（原样往返）；内存那条路没有来源，于是登记的
-    // source_schemes 只报 file（meshstudio-reload.md 3.3 / C4）。
+    // 文件那条路记下 scheme "file" + 路径的 UTF-8 拼写（原样往返）；内存那条路没有来源（meshstudio-reload.md 3.3 / C4）。
     const std::filesystem::path path = std::filesystem::temp_directory_path() / "vn_meshstudio_reload_source.stl";
     meshstudio::writeTriangleStlFile(path);
 
@@ -1830,16 +1890,7 @@ TEST(MeshStudioTest, AFileDocumentRecordsItsSource)
     ASSERT_NE(memory, nullptr);
     EXPECT_FALSE(memory->source().valid()) << "内存载荷不是位置，没有来源";
 
-    bool saw_model_type = false;
-    for (const vn::appfw::DocumentTypeInfo& info : documents.types()) {
-        if (info.type_id != vn::String(kModelType)) {
-            continue;
-        }
-        saw_model_type = true;
-        ASSERT_EQ(info.source_schemes.size(), 1U);
-        EXPECT_EQ(info.source_schemes.front(), vn::String(u8"file"));
-    }
-    EXPECT_TRUE(saw_model_type);
+    // A source's scheme is runtime data of the document, not an opener declaration.
 
     std::filesystem::remove(path);
 }

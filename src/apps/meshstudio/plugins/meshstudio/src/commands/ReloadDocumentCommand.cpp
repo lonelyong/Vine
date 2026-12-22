@@ -1,16 +1,26 @@
 #include "ReloadDocumentCommand.hpp"
 
+#include <exception>
 #include <filesystem>
+#include <memory>
+#include <optional>
 #include <utility>
 
+#include <meshstudio/kit/ModelDocumentPayload.hpp>
 #include <vine/String.hpp>
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandProgress.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/MainThreadDispatcher.hpp>
+#include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/Translation.hpp>
+#include <vine/logging/Log.hpp>
+#include <vine/progress/ProgressRange.hpp>
+#include <vine/progress/ProgressScope.hpp>
 
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
-#include "ModelFileStage.hpp"
-#include "ModelRead.hpp"
 
 namespace meshstudio
 {
@@ -20,8 +30,15 @@ VN_OBJECT_META_IMPL(ReloadDocumentCommand, vn::appfw::Command)
 namespace
 {
 
-/// The one source scheme a model file opener produces (MeshStudioPlugin::registerDocumentSurface).
+/// The one source scheme the model formats read (MeshStudioPlugin::registerDocumentSurface).
 constexpr const char8_t* kFileScheme = u8"file";
+
+/// The file name the read stage names; empty when the path has none.
+vn::String fileNameText(const std::filesystem::path& path)
+{
+    const std::u8string name = path.filename().u8string();
+    return vn::String(name.data(), name.size());
+}
 
 } // namespace
 
@@ -44,6 +61,13 @@ vn::appfw::CommandRequirements ReloadDocumentCommand::requirements() const
 
 vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
+    auto* app       = context != nullptr ? context->application() : nullptr;
+    auto* documents = app != nullptr ? app->documentManager() : nullptr;
+    if (documents == nullptr) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                           vn::appfw::translate("meshstudio", "The application is not ready"));
+    }
+
     ModelDocument* document = targetModel(context);
     if (document == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
@@ -65,17 +89,61 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
                                                vn::String(u8": ") + source.scheme);
     }
 
-    // Read first, install second: a failed read must leave the document exactly as it was (`C3`). The read is the
-    // open chain's one command shape (ModelFileStage.hpp), so this command differs from `open_mesh` only in the
-    // install below; `source()` was already copied into `path` on the application thread.
-    const std::filesystem::path path = vn::appfw::fileSourcePath(source);
-    co_return co_await readAndInstallModelFile(
-        context, path, vn::appfw::translate("meshstudio", "Reload"), [document](ModelFileReadResult&& read) -> vn::appfw::CommandResult {
-            // `adoptSourceModel()` announces the new content, and the views subscribed to it rebuild their scene and
-            // draw a frame synchronously inside this block, so the bar is still moving while the picture is made.
-            document->adoptSourceModel(std::move(read.model));
-            return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
-        });
+    // RELOAD IS THE FORMAT'S RULE: the readable format is resolved from the source's path suffix through the same
+    // resolver the shell's open flow uses, and its `read` is the one reading rule (`meshstudio.md` 2.20).
+    const std::filesystem::path path      = vn::appfw::fileSourcePath(source);
+    const std::u8string         extension = path.extension().u8string();
+    const std::optional<vn::appfw::DocumentFormatReader> reader =
+      documents->readerForExtension(ModelDocument::kTypeId, extension.empty() ? vn::String() : vn::String(extension.data(), extension.size()));
+    if (!reader.has_value()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
+                                           vn::appfw::translate("meshstudio", "This document's source cannot be read: no readable format for the file name"));
+    }
+
+    // Read first, install second: a failed read must leave the document exactly as it was (`C3`). The read runs on a
+    // worker and the install owns the rest of the one scale, like the open flow's two stages.
+    const vn::String            stage_label = vn::appfw::translate("meshstudio", "Reload") + u8" " + fileNameText(path);
+    vn::appfw::OperationProgress progress    = context->progress();
+    vn::progress::ProgressScope  root        = vn::appfw::beginOperationProgress(progress, stage_label);
+    vn::progress::ProgressRange  read_stage  = vn::appfw::workerStage(root);
+
+    std::unique_ptr<vn::Object> payload;
+    try {
+        const auto read = reader->read;
+        payload         = co_await vn::appfw::runOnWorker(progress, std::move(read_stage), stage_label,
+                                                 [read, source](vn::progress::ProgressRange read_progress) {
+                                                     return read(source, std::move(read_progress));
+                                                 });
+    }
+    catch (const std::exception& e) {
+        VN_LOGE("meshstudio: reloading {} threw on the worker: {}", fileNameText(path).as_std_str(), e.what());
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::String::fromUtf8(e.what()));
+    }
+    catch (...) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                           vn::appfw::translate("meshstudio", "The file could not be read"));
+    }
+
+    // Back on the application thread: the adopt below touches the document and the views subscribed to it.
+    co_await vn::appfw::MainThreadDispatcher::resumeOnMainThread();
+
+    if (context->isCancelled()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
+    }
+
+    auto* model_payload =
+      payload != nullptr ? vn::obj_cast<meshstudio::kit::ModelDocumentPayload>(payload.get()) : nullptr;
+    if (model_payload == nullptr || model_payload->model == nullptr) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                           vn::appfw::translate("meshstudio", "The file could not be read"));
+    }
+
+    vn::progress::ProgressScope installing =
+      vn::appfw::installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
+    // `adoptSourceModel()` announces the new content, and the views subscribed to it rebuild their scene and draw a
+    // frame synchronously inside this block, so the bar is still moving while the picture is made.
+    document->adoptSourceModel(std::move(model_payload->model));
+    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 
 } // namespace meshstudio

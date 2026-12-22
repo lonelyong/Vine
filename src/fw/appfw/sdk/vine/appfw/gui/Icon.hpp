@@ -32,6 +32,20 @@ class VN_APPFW_API Icon {
 
   public:
     /**
+     * @brief Builds an icon from inline SVG markup (the form a plugin or document-type registration carries).
+     *
+     * @details
+     * - Rendered once into a square pixmap and wrapped as a QIcon; Qt scales it for the button or row that shows it,
+     *   so every inline-SVG fact (plugin icon, document type icon) is drawn by the same rule.
+     * - An empty or unusable SVG answers a null icon, so a caller can fall back to its own default (`isNull()`).
+     *
+     * @param svg Inline SVG document text.
+     * @return The icon, or a null icon when @p svg is empty or does not render.
+     */
+    static Icon fromSvg(const String& svg);
+
+  public:
+    /**
      * @brief The underlying QIcon (read-only).
      */
     const QIcon& value() const;

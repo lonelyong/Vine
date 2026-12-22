@@ -22,7 +22,7 @@ class TestContentDocument : public vn::appfw::ContentDocument {
 
     // The base keeps these protected, which is the point: only the type decides when content changed.
     using vn::appfw::ContentDocument::adoptContent;
-    using vn::appfw::ContentDocument::markClean;
+    using vn::appfw::ContentDocument::markSaved;
 };
 
 } // namespace
@@ -73,7 +73,7 @@ TEST(ContentDocumentTest, MarkingCleanAfterASaveAnnouncesNothing)
     document.commitChange();
     announcements = 0;
 
-    document.markClean();
+    document.markSaved();
 
     EXPECT_FALSE(document.isDirty());
     EXPECT_EQ(0, announcements);

@@ -140,6 +140,10 @@
         <translation>可新建</translation>
     </message>
     <message>
+        <source>Can save</source>
+        <translation>可保存</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>取消</translation>
     </message>
@@ -468,6 +472,10 @@
         <translation>文件不存在: %1</translation>
     </message>
     <message>
+        <source>File suffixes</source>
+        <translation>文件后缀</translation>
+    </message>
+    <message>
         <source>Filter by name / alias / plugin / group / description…</source>
         <translation>筛选名称 / 别名 / 来源插件 / 分组 / 描述…</translation>
     </message>
@@ -604,6 +612,10 @@
         <translation>名称</translation>
     </message>
     <message>
+        <source>No</source>
+        <translation>否</translation>
+    </message>
+    <message>
         <source>No (open only)</source>
         <translation>否（只能打开）</translation>
     </message>
@@ -634,6 +646,10 @@
     <message>
         <source>Open documents (0)</source>
         <translation>已打开的文档（0）</translation>
+    </message>
+    <message>
+        <source>Open entry</source>
+        <translation>打开入口</translation>
     </message>
     <message>
         <source>Paths</source>
@@ -986,6 +1002,10 @@
     <message>
         <source>must be a number</source>
         <translation>必须是数字</translation>
+    </message>
+    <message>
+        <source>must be a source (scheme:address)</source>
+        <translation>必须是来源（scheme:address）</translation>
     </message>
     <message>
         <source>must be three numbers x,y,z</source>

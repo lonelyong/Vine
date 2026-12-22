@@ -68,6 +68,16 @@ class WorkcellDocument final : public RoboticsDocument {
     }
 
     /**
+     * @brief Returns the shared owner of the workcell: what the type's content payload carries.
+     *
+     * @return The workcell the document owns; null for an empty document.
+     */
+    std::shared_ptr<vn::robotics::workcell::Workcell> sharedWorkcell() const
+    {
+        return workcell_;
+    }
+
+    /**
      * @brief Answers the scene this document shows: the world frame, every object, and the state that poses them.
      *
      * @details
@@ -280,11 +290,6 @@ class WorkcellDocument final : public RoboticsDocument {
      * @param workcell The workcell the source just produced; null is an empty document.
      */
     void adoptSourceWorkcell(std::shared_ptr<vn::robotics::workcell::Workcell> workcell);
-
-  protected:
-    [[nodiscard]] bool writeSource(const std::filesystem::path& path) override;
-
-    std::vector<vn::String> saveFormat() const override;
 
   private:
     std::shared_ptr<vn::robotics::workcell::Workcell> workcell_;

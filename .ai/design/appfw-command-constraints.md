@@ -139,7 +139,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | F4 | The expectation phrase | `parameterExpectation` renders usage, help, listing, CLI report and every refusal sentence | landed |
 | F5 | Form limits | the generated dialog narrows spin and validator ranges from the constraint | landed |
 | F6 | Shared text mechanics | grapheme count and whole-string pattern compile move to one private helper; `ConfigItem` reads it | landed |
-| F7 | The kind's own invariant on every entry | typed values refuse a non-finite `Double` / `Point3d` coordinate, and both converters refuse a blank `File` / `Directory` | landed |
+| F7 | The kind's own invariant on every entry | typed values refuse a non-finite `Double` / `Point3d` coordinate; both converters refuse a blank `File` / `Directory` and a `Source` text that does not parse | landed |
 | F8 | The non-empty name rule | the product commands that hand-write "must not be empty" declare `min_length = 1` instead | landed |
 
 ### 3.1.1 F1 The Declared Constraint
@@ -192,7 +192,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 ### 3.1.7 F7 The Kind's Own Invariant on Every Entry
 
-- **Behaviour**: `detail::convertTypedValue` refuses a non-finite `Double` and a non-finite `Point3d` coordinate, as `parseDoubleToken` already does for a typed token; both converters (`convertToken` and `convertTypedValue`) refuse a blank `File` / `Directory`. The declarations' own kind comments ("a finite number", "a path names something") then hold on every entry.
+- **Behaviour**: `detail::convertTypedValue` refuses a non-finite `Double` and a non-finite `Point3d` coordinate, as `parseDoubleToken` already does for a typed token; both converters (`convertToken` and `convertTypedValue`) refuse a blank `File` / `Directory` and a `Source` text that `sourceFromText()` does not accept (`appfw-document-model.md` 2.9-2.10). The declarations' own kind comments ("a finite number", "a path names something") then hold on every entry.
 - **Constraints** (C1): a kind's own invariant is enforced by the kind's converter, not by a constraint. A `String`'s empty text is a VALUE, so a text that must not be empty states `min_length = 1` (F8); a path's empty text is not a path at all, which is why the converter refuses it and no command body asks.
 - **Requirements** (R6): the canonical record of a finite value or a named path is unchanged.
 - **Acceptance** (T13): see §8.
@@ -248,7 +248,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | C1 | A constraint judges a CONVERTED value: it never parses text, never sees a token and never rewrites or normalizes the value. A kind's own invariant (a finite `Double`, a finite `Point3d`, a `File`/`Directory` that names something) is the converter's, not a constraint's. |
 | C2 | A constraint is immutable declaration data cached at registration; dispatch, usage and the form read it. It is not re-consulted per keystroke by the framework, and no consumer mutates it. |
 | C3 | A constraint cannot read the open document, another parameter, the command instance or the availability context. If the rule needs one of those it is not a constraint (§2.10). |
-| C4 | Only the arm its kind allows is legal: `String` takes `CommandTextConstraint`; `Integer` and `Double` take `CommandNumberInterval`; `Point3d`, `File`, `Directory` and `Choice` take neither, because a path's shape is `extensions` (picker policy, 2.14 there) and a `Choice`'s set is `choices`. A path's *emptiness* is not an arm either: the empty text is not a path, so the converter refuses it (F7). |
+| C4 | Only the arm its kind allows is legal: `String` takes `CommandTextConstraint`; `Integer` and `Double` take `CommandNumberInterval`; `Point3d`, `File`, `Directory`, `Source` and `Choice` take neither, because a path's shape is `extensions` (picker policy, 2.14 there), a source's grammar is its converter's (`appfw-document-model.md` 2.9), and a `Choice`'s set is `choices`. A path's *emptiness* is not an arm either: the empty text is not a path, so the converter refuses it (F7). |
 | C5 | Every `CommandNumberInterval` bound is finite; an `Integer` parameter's bounds are integral and within `int`; `lower <= upper`, and an equal pair is excluded on at most one side. |
 | C6 | A text length counts grapheme clusters; a pattern matches the WHOLE value; `min_length <= max_length` and neither is negative. |
 | C7 | The pattern dialect is the one configuration already declares (`ConfigItem::regularExpression()`, `appfw-config.md` F7) and is compiled by the same helper; an empty pattern is unconstrained. |
@@ -374,7 +374,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | T5 | A child command's constraint refuses the child and reaches the parent unchanged | `test_appfw` |
 | T6 | A document type's `creation` set obeys the same constraint (`checkArguments` is shared) | `test_appfw` |
 | T7 | Registration refuses: arm/kind mismatch, `lower > upper`, equal-and-excluded, `min_length > max_length`, uncompilable pattern, non-integral `Integer` bound, default outside the constraint | `test_appfw` |
-| T8 | A `Choice`, a `Point3d`, a `File` and a `Directory` may declare no constraint; declaring one is refused | `test_appfw` |
+| T8 | A `Choice`, a `Point3d`, a `File`, a `Directory` and a `Source` may declare no constraint; declaring one is refused | `test_appfw` |
 | T9 | Usage, `--help`, `--list-commands` and the CLI report print the same expectation phrase | `test_appfw` / `test_cli` |
 | T10 | The generated form sets the spin and validator ranges and installs a pattern validator; a blank required field is still its only own refusal | `test_gui` `CommandParameterDialogTest.*` |
 | T11 | An undeclared constraint changes nothing: the canonical record, its replay and every sentence are the ones of today | `test_appfw` |

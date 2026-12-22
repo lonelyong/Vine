@@ -121,7 +121,7 @@ class VN_APPFW_API CommandValue {
      * @brief The storage kinds a value can hold.
      *
      * @details
-     * - String covers CommandParameterKind::String, `File`, `Directory` and `Choice`: the
+     * - String covers CommandParameterKind::String, `File`, `Directory`, `Choice` and `Source`: the
      *   declaration says what the text means, the value only carries it.
      * - List covers a declared output's record and list shapes alike: both are an ordered sequence of
      *   values, and only the declaration's shape says whether the positions are named fields or a

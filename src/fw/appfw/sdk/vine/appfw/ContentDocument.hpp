@@ -20,8 +20,8 @@ VN_APPFW_NS_BEGIN
  *   its scene, a panel re-reads its numbers) and the cost of that refresh belongs to the subscriber (`G4`).
  * - "Dirty" means "the content differs from what `save()` would have written"; a type whose content is disposable
  *   or auto-saved reports the same flag truthfully by never calling commitChange().
- * - The type still owns the content, the source, `save()` and the close policy. This base does NOT impose a
- *   close rule: a document that cannot write its source yet may keep accepting a close (see
+ * - The type still owns the content and the close policy; the manager records the source and the format. This base
+ *   does NOT impose a close rule: a document that cannot write its source yet may keep accepting a close (see
  *   `appfw-document-model.md` D5 and the product-session rule in `apps-product-template.md`).
  *
  * @note An in-memory edit calls commitChange() exactly once, after the content is consistent: two calls for one
@@ -81,9 +81,10 @@ class VN_APPFW_API ContentDocument : public Document {
      * @brief Clears dirty without firing changed(): a successful save wrote the current content.
      *
      * @details
-     * - Saving changes no content, so there is nothing to announce; subscribers already show what was written.
+     * - The manager calls this through Document::markSaved() after a format's write succeeded; saving changes no
+     *   content, so there is nothing to announce - subscribers already show what was written.
      */
-    void markClean() noexcept;
+    void markSaved() override;
 
   protected:
     ContentDocument() = default;

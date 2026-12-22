@@ -111,6 +111,52 @@ class ArgsProbeCommand : public vn::appfw::Command {
 };
 
 /**
+ * @brief A command declaring one required Source parameter, recording the text it received.
+ */
+class SourceProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"source_probe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    std::vector<vn::appfw::CommandParameterSet> parameterSets() const override
+    {
+        vn::appfw::CommandParameter input;
+        input.name     = u8"input";
+        input.kind     = vn::appfw::CommandParameterKind::Source;
+        input.position = 0;
+        input.required = true;
+
+        vn::appfw::CommandParameterSet set;
+        set.is_default = true;
+        set.parameters = { input };
+        return { set };
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        s_input = context->arguments().value<vn::String>(u8"input").value_or(vn::String{});
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+
+    /// The `input` text the last execution carried.
+    inline static vn::String s_input;
+};
+
+/**
  * @brief A command with a declaration: one default set with positional and named parameters, plus a second spelling that takes two points. It records what the
  *   carrier held when it ran.
  */
@@ -276,6 +322,10 @@ class InvalidDeclarationCommand : public vn::appfw::Command {
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
                                                                             .kind       = CommandParameterKind::Point3d,
                                                                             .constraint = vn::appfw::CommandNumberInterval{ .lower = vn::appfw::CommandNumberBound{ 0.0 } } } } } };
+        case 15: // A text constraint on a Source parameter.
+            return { CommandParameterSet{ .parameters = { CommandParameter{ .name       = u8"x",
+                                                                            .kind       = CommandParameterKind::Source,
+                                                                            .constraint = vn::appfw::CommandTextConstraint{ .min_length = 1 } } } } };
         default: // Duplicate positions in one set.
             return { CommandParameterSet{ .parameters = { CommandParameter{ .name = u8"x", .kind = CommandParameterKind::Double, .position = 0 },
                                                             CommandParameter{ .name = u8"y", .kind = CommandParameterKind::Double, .position = 0 } } } };
@@ -669,6 +719,7 @@ class OutputRelayCommand : public vn::appfw::Command {
 } // namespace
 
 VN_OBJECT_META_IMPL(ArgsProbeCommand, vn::appfw::Command)
+VN_OBJECT_META_IMPL(SourceProbeCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(DeclaredProbeCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(ConstrainedProbeCommand, vn::appfw::Command)
 VN_OBJECT_META_IMPL(InvalidDeclarationCommand, vn::appfw::Command)
@@ -1085,7 +1136,7 @@ TEST_F(CommandArgumentsManagerTest, InstanceEntryBypassesValidationAndFillsNoDef
 
 TEST_F(CommandArgumentsManagerTest, AnInvalidDeclarationIsRefusedAtRegistration)
 {
-    for (int variant = 0; variant < 15; ++variant) {
+    for (int variant = 0; variant < 16; ++variant) {
         InvalidDeclarationCommand::s_variant = variant;
         EXPECT_FALSE(manager->registerCommand<InvalidDeclarationCommand>(vn::format(u8"invalid_decl_{}", variant))) << "variant " << variant;
     }
@@ -1236,6 +1287,11 @@ TEST(CommandGrammarTest, TheExpectationPhraseIsTheWholeAdmittedSet)
     // decide whether the description needs the admitted set beside it.
     const CommandParameter plain{ .name = u8"label", .kind = CommandParameterKind::String };
     EXPECT_EQ(detail::parameterExpectation(plain), detail::parameterTypeLabel(plain));
+
+    // A Source names its form in the kind label, so usage and refusal teach `scheme:address` without another sentence.
+    const CommandParameter source{ .name = u8"input", .kind = CommandParameterKind::Source };
+    EXPECT_EQ(detail::parameterTypeLabel(source), String(u8"source (scheme:address)"));
+    EXPECT_EQ(detail::parameterExpectation(source), String(u8"source (scheme:address)"));
 }
 
 // A usage line is the line a user copies back, so its default is spelled as the TOKEN it is: the same package the
@@ -1272,6 +1328,38 @@ TEST_F(CommandArgumentsManagerTest, AnEmptyPathIsNotAValue)
     EXPECT_NE(from_values.message().as_std_str().find("parameter --input expects file"), std::string::npos)
       << from_values.message().as_std_str();
     EXPECT_EQ(manager->historyCount(), 0) << "a refused value is not an execution";
+}
+
+TEST_F(CommandArgumentsManagerTest, ASourceParameterTakesOnlyCanonicalSourceText)
+{
+    ASSERT_TRUE(manager->registerCommand<SourceProbeCommand>(u8"source_probe"));
+
+    const auto accepted = manager->executeCommandLineAsync(u8"source_probe file:C:\\dir\\a.stl").result();
+    EXPECT_EQ(accepted.status(), vn::appfw::CommandStatus::Success) << accepted.message().as_std_str();
+    EXPECT_EQ(SourceProbeCommand::s_input, vn::String(u8"file:C:\\dir\\a.stl"));
+
+    // A text with no scheme is refused before the command is built.
+    const auto no_scheme = manager->executeCommandLineAsync(u8"source_probe /tmp/a.stl").result();
+    EXPECT_EQ(no_scheme.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_NE(no_scheme.message().as_std_str().find("parameter --input expects source (scheme:address)"), std::string::npos)
+      << no_scheme.message().as_std_str();
+
+    // A Windows path parses as scheme `C` (the drive separator is the first colon); refusing an unsupported scheme
+    // belongs to the command, not to the converter.
+    const auto windows_path = manager->executeCommandLineAsync(u8"source_probe \"C:\\dir\\a.stl\"").result();
+    EXPECT_EQ(windows_path.status(), vn::appfw::CommandStatus::Success) << windows_path.message().as_std_str();
+    EXPECT_EQ(SourceProbeCommand::s_input, vn::String(u8"C:\\dir\\a.stl"));
+
+    // The typed entry shares the one converter: an empty scheme, an empty address or no colon is refused.
+    const auto typed_empty_scheme =
+      manager->executeCommandAndWait(u8"source_probe", CommandArguments::fromValues({ { u8"input", u8":address" } }));
+    EXPECT_EQ(typed_empty_scheme.status(), vn::appfw::CommandStatus::InvalidArguments);
+    const auto typed_empty_address =
+      manager->executeCommandAndWait(u8"source_probe", CommandArguments::fromValues({ { u8"input", u8"file:" } }));
+    EXPECT_EQ(typed_empty_address.status(), vn::appfw::CommandStatus::InvalidArguments);
+    const auto typed_no_colon =
+      manager->executeCommandAndWait(u8"source_probe", CommandArguments::fromValues({ { u8"input", u8"/tmp/a.stl" } }));
+    EXPECT_EQ(typed_no_colon.status(), vn::appfw::CommandStatus::InvalidArguments);
 }
 
 TEST_F(CommandArgumentsManagerTest, TheProgrammaticEntryRefusesMissingParametersInsteadOfAsking)

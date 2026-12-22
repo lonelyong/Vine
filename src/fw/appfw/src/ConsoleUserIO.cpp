@@ -482,7 +482,8 @@ vn::async::Task<std::optional<math::Point3d>> ConsoleUserIO::askPoint3dAsync(con
 
 vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::askFileAsync(const String& prompt, const FileReadOptions& options)
 {
-    const auto line = co_await promptLine(prompt, options.extensions, /*multiple=*/false);
+    const std::vector<String> accepted = acceptedExtensions(options.filters, options.extensions);
+    const auto                line     = co_await promptLine(prompt, accepted, /*multiple=*/false);
     if (!line.has_value()) {
         co_return std::nullopt;
     }
@@ -498,7 +499,8 @@ vn::async::Task<std::optional<std::filesystem::path>> ConsoleUserIO::askFileAsyn
 
 vn::async::Task<std::optional<UserIO::PathList>> ConsoleUserIO::askFilesAsync(const String& prompt, const FileReadOptions& options)
 {
-    const auto line = co_await promptLine(prompt, options.extensions, /*multiple=*/true);
+    const std::vector<String> accepted = acceptedExtensions(options.filters, options.extensions);
+    const auto                line     = co_await promptLine(prompt, accepted, /*multiple=*/true);
     if (!line.has_value()) {
         co_return std::nullopt;
     }

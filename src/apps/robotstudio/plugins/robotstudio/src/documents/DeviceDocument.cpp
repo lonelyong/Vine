@@ -32,10 +32,14 @@ DeviceDocument::DeviceDocument(vn::String name, vn::appfw::DocumentSource source
 
 kit::EditResult DeviceDocument::reload()
 {
-    if (!source().valid()) {
+    const vn::appfw::DocumentSource source = this->source();
+    if (!source.valid()) {
         return { false, false, vn::String(u8"the document has no source to reload from") };
     }
-    robotstudio::kit::DeviceReadResult read = robotstudio::kit::readDeviceFile(vn::appfw::fileSourcePath(source()));
+    if (source.scheme != u8"file") {
+        return { false, false, vn::String(u8"the document's source cannot be read") };
+    }
+    robotstudio::kit::DeviceReadResult read = robotstudio::kit::readDeviceFile(vn::appfw::fileSourcePath(source));
     if (read.device == nullptr) {
         return { false, false, std::move(read.reason) };
     }
@@ -226,24 +230,6 @@ void DeviceDocument::adoptSourceDevice(std::shared_ptr<vn::robotics::workcell::D
         state_.setup(device_->baseFrame());
     }
     adoptContent();
-}
-
-bool DeviceDocument::writeSource(const std::filesystem::path& path)
-{
-    if (device_ == nullptr) {
-        return false;
-    }
-    const robotstudio::kit::SaveResult result = robotstudio::kit::saveDeviceFile(*device_, path);
-    if (!result.ok) {
-        VN_LOGW("robotstudio: saving the device failed: {}", result.reason.as_std_str());
-        return false;
-    }
-    return true;
-}
-
-std::vector<vn::String> DeviceDocument::saveFormat() const
-{
-    return robotstudio::kit::deviceSaveExtensions();
 }
 
 } // namespace robotstudio

@@ -23,11 +23,13 @@ VN_APPFW_NS_BEGIN
  *   text (or the caller's typed value) with it, and the command reads the converted value.
  * - `Choice` is text restricted to CommandParameter::choices, which is how a mode keyword becomes a
  *   declaration fact instead of a hand-written comparison in every command.
+ * - `Source` is the canonical `scheme:address` text of a document source (see DocumentSource): it is the kind an
+ *   open command's source parameter declares, and it is prompted with UserIO::askSourceAsync().
  * - The kind also names the UserIO call a generated prompt uses, so adding one is both a grammar and a
  *   prompt decision (see appfw-command-arguments.md F10).
- * - A declared output (CommandOutput) uses the same kind set; `Choice` is not a valid output kind
- *   because an output has no list to choose from, and a produced value must hold the declared kind
- *   exactly.
+ * - A declared output (CommandOutput) uses the same kind set; `Choice` and `Source` are not valid output kinds
+ *   (an output has no list to choose from, and a source is a parameter kind rather than a produced value), and a
+ *   produced value must hold the declared kind exactly.
  * - The kind is the VALUE's type and nothing else: a path the command reads and a path it writes are both
  *   `File`, because both convert from the same text and validate the same way. Whether the file has to exist is
  *   CommandParameter::require_existing, which is picker policy (see that field).
@@ -59,6 +61,9 @@ enum class CommandParameterKind : std::uint8_t
 
     /// One of `choices`, matched case-insensitively; prompted as text.
     Choice,
+
+    /// Canonical `scheme:address` source text (see DocumentSource); prompted with UserIO::askSourceAsync().
+    Source,
 };
 
 /**
@@ -126,8 +131,8 @@ struct CommandTextConstraint
  * - The kind is the PARSER (what a token converts to); a constraint is the ADMISSION rule a converted value must pass.
  *   The type is a closed variant, so a contradiction cannot be written: a number carries no pattern and a text carries
  *   no interval.
- * - A text applies to `String` only, an interval to `Integer` and `Double`; `Point3d`, `File`, `Directory` and `Choice`
- *   declare none (a path's shape is `extensions`, a choice's set is `choices`). Registration refuses the rest.
+ * - A text applies to `String` only, an interval to `Integer` and `Double`; `Point3d`, `File`, `Directory`, `Choice` and
+ *   `Source` declare none (a path's shape is `extensions`, a choice's set is `choices`). Registration refuses the rest.
  * - A constraint cannot read the open document, another parameter or the command. A rule that needs one of those is not
  *   a constraint and stays in the command body (see `.ai/design/appfw-command-constraints.md` `C3`).
  */
@@ -144,9 +149,10 @@ using CommandParameterConstraint = std::variant<CommandTextConstraint, CommandNu
  *   `--name value` (or `--name=value`), and by `-s value` when `short_name` is set.
  * - `required` means every call must provide it; a required parameter has no default, and registration
  *   refuses the pair.
- * - For `File` / `Directory`, `extensions` and `require_existing` describe the picker a host shows; they never
- *   change validation (the command still decides whether the answer is usable). `names_object` is that same kind of
- *   fact for a text value that names something the target document owns (2.14's sibling).
+ * - For `File` / `Directory`, `extensions` and `require_existing` describe the picker a host shows; on `Source`
+ *   they are the file medium's picker hints only. They never change validation (the command still decides whether
+ *   the answer is usable). `names_object` is that same kind of fact for a text value that names something the
+ *   target document owns (2.14's sibling).
  * - A field is DISPLAY DATA unless it says otherwise: `label`, `description`, `choices`, `extensions`,
  *   `require_existing` and `names_object` are what a host draws and offers, and no two of them may disagree with the
  *   value's kind or with the command body's rule.
@@ -187,14 +193,16 @@ struct CommandParameter
     /// Accepted spellings for CommandParameterKind::Choice, in canonical order; empty otherwise.
     std::vector<String> choices;
 
-    /// Accepted extensions for a `File`/`Directory` picker; empty = no restriction.
+    /// Accepted extensions for a `File`/`Directory` picker; empty = no restriction. On a `Source` parameter this is a
+    /// hint the file medium's picker honours; another medium ignores it.
     std::vector<String> extensions;
 
     /// Whether the file a `File` parameter names must already exist; false = the command creates it.
     ///
     /// The DIRECTION of the I/O, and only that: a host reads it to decide which picker to show (a save dialog does
     /// not demand the file be there, an open dialog does) and to name the value in the usage line. The framework
-    /// never checks it, exactly like `extensions`; a path the command writes is a `File` like any other.
+    /// never checks it, exactly like `extensions`; a path the command writes is a `File` like any other. On a
+    /// `Source` parameter it is a hint for the file medium's picker; another medium decides its own.
     bool require_existing{ true };
 
     /// Whether the value is the NAME of one of the target document's own objects (a scene's objects, a definition's

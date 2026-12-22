@@ -39,9 +39,10 @@ enum class KeepChangesAnswer : std::uint8_t
  * - THE POLICY IS SEPARATE FROM THE DIALOG (`G1`, `G11`): `resolve()` decides what an answer MEANS, while the two acts
  *   an answer needs are handed in. A suite drives every answer without a modal dialog, and the Qt adapter below stays
  *   the thin presentation it should be.
- * - `Save` is the WRITE half, not "call `Document::save()`": a document that has a source is written back to it, one
- *   that has none is written to a file the user picks - both are "save" to the user, and which one applies is a fact
- *   about the document (`source()`), not a second answer.
+ * - `Save` is the WRITE half, not "call the manager's save unconditionally": a document that can be saved in place
+ *   (`DocumentManager::canSave()` - its recorded format is writable and its source is valid) is written back to its
+ *   source, one that cannot is written to a file the user picks; both are "save" to the user, and which one applies
+ *   is the manager's fact (`canSave()`), not a second answer.
  * - It is installed through `DocumentManager::setCloseQuestion()`, which asks it only after the document's own rule
  *   refused the close and after the close gate reported work still acting on it - the framework owns that order.
  */

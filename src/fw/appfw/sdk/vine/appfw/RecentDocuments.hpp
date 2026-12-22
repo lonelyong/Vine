@@ -11,7 +11,6 @@
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 
-#include "CommandArguments.hpp"
 #include "Document.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -48,38 +47,19 @@ struct VN_APPFW_API RecentDocument {
 };
 
 /**
- * @brief How one document type is reopened: the command that opens a file of it, and the parameter that carries the path.
+ * @brief One click on a recent entry: the type the entry belongs to and the source it came from.
  *
  * @details
- * - OPENING A FILE IS PRODUCT VOCABULARY: the framework cannot build a document from a path (the document type owns
- *   its payload and its readers), so the product registers the command that can, once per document type.
- * - The command receives the entry's source ADDRESS as the declared argument (see RecentDocuments::reopenFor()).
- */
-struct VN_APPFW_API RecentOpener {
-    /// Command name a click dispatches.
-    String command;
-
-    /// Declared parameter of that command that receives the source address.
-    String argument;
-
-    /**
-     * @brief Answers whether the two openers state the same invocation.
-     *
-     * @param other Opener to compare with.
-     * @return true when both names are equal.
-     */
-    bool operator==(const RecentOpener& other) const = default;
-};
-
-/**
- * @brief One click on a recent entry: the command to dispatch and the values it carries.
+ * - The shell's file flow resolves `{type_id, source}` through its open resolver and dispatches the open flow's
+ *   values (`type`, `input: sourceText(source)`); the recent service names no command (`appfw-document-model.md` 2.12,
+ *   `appfw-recent.md` F3).
  */
 struct VN_APPFW_API RecentReopen {
-    /// Registered command name (the row's identity on the command surface).
-    String command;
+    /// Id of the document type the entry belongs to (a type with `can_open`).
+    String type_id;
 
-    /// Values that reopen the entry: the opener's argument name with the entry's source address.
-    CommandArguments arguments;
+    /// Where the document came from: the canonical source, scheme included.
+    DocumentSource source;
 };
 
 /**
@@ -91,11 +71,13 @@ struct VN_APPFW_API RecentReopen {
  * - RECORDING IS AUTOMATIC: the service listens to `DocumentManager::opened` and records every document that carries
  *   a valid source; a host that writes a document to a new file states it again through remember(Document), which is
  *   what covers the save-as half (no manager event exists for a source that changes under a live document).
- * - REOPENING IS A PRODUCT FACT: a product registers the command that reopens each of its document types
- *   (registerOpener()), and reopenFor() turns an entry into the command and values a surface binds - the pair a
- *   command item (RibbonAction) carries, so the shell's Recent page binds it without knowing any product command.
+ * - REOPENING IS A TYPE FACT: reopenFor() answers the entry's `{type_id, source}` when the entry's type is registered
+ *   and can be opened (a readable format exists); the shell's file flow resolves the source and dispatches the open
+ *   flow (`appfw-document-model.md` 2.12).
  * - BOUNDED, MOVED TO THE FRONT, DEDUPLICATED BY SOURCE: at most kMaxEntries entries; remembering an existing source
  *   moves it to the front instead of adding a second row.
+ * - FOLLOWS THE TYPE REGISTRY TOO: registering a type or a format of one fires changed(), because what a recent entry
+ *   of that type reopens to has just appeared or changed.
  * - The service lives with the Application and is reached through Application::recentDocuments().
  *
  * THREAD AFFINITY: application thread only, like the DocumentManager it listens to and the widgets that read it.
@@ -105,8 +87,8 @@ class VN_APPFW_API RecentDocuments {
     /// How many entries the list keeps: remembering past the end drops the oldest entry.
     static constexpr std::size_t kMaxEntries = 10;
 
-    /// Fired after what a surface shows may have changed: an entry was remembered, the list was cleared, or an opener
-    /// was registered (an entry's reopen action changed).
+    /// Fired after what a surface shows may have changed: an entry was remembered, the list was cleared, or a document
+    /// type or a format of one was registered (an entry's reopen action changed).
     Event<RecentDocuments, EventArgs> changed;
 
   public:
@@ -175,39 +157,18 @@ class VN_APPFW_API RecentDocuments {
 
   public:
     /**
-     * @brief Registers the command that reopens a document of a type.
+     * @brief Answers what a recent entry reopens: its type and source, when the type can be opened.
      *
      * @details
-     * - ONE OPENER PER TYPE: a second registration for a type is refused - a product states how its type is reopened
-     *   once, and a second answer could silently replace the first.
-     * - The command is NOT looked up here: a type may be registered before its command, and a surface binding an
-     *   unknown command gets the command manager's own answer.
-     * - Fires changed(), because what a recent entry of this type reopens to changed.
-     *
-     * @param type_id  Document type id the opener belongs to (Document::typeId()).
-     * @param command  Command name the click dispatches.
-     * @param argument Declared parameter of that command that receives the source address.
-     * @return true when the opener was registered; false when a name is empty or the type already has one.
-     */
-    bool registerOpener(const String& type_id, const String& command, const String& argument);
-
-    /**
-     * @brief Returns the opener registered for a document type.
-     *
-     * @param type_id Document type id to look up.
-     * @return The opener, borrowed; nullptr when no opener was registered for the type.
-     */
-    const RecentOpener* openerFor(const String& type_id) const;
-
-    /**
-     * @brief Builds the command invocation that reopens one entry.
-     *
-     * @details
-     * - The invocation is the opener registered for the entry's type, carrying the entry's source address as the
-     *   opener's declared argument - what a command item binds (RibbonAction::setCommand(name, arguments)).
+     * - Returns `{type_id, source}` when the entry's source is valid and its type is registered with `can_open` (some
+     *   format of the type is readable). Whether the source itself resolves to a readable format is the shell's file
+     *   flow's question (`DocumentFileFlow::readerForSource()`), not this service's: a type may open other schemes
+     *   than `file`.
+     * - An entry whose source is invalid, whose type is not registered or whose type has no readable format answers
+     *   std::nullopt.
      *
      * @param entry Entry to reopen.
-     * @return The command and its values; std::nullopt when the entry's type has no registered opener.
+     * @return The type id and the source, or std::nullopt.
      */
     std::optional<RecentReopen> reopenFor(const RecentDocument& entry) const;
 

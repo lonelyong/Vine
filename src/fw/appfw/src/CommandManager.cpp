@@ -26,6 +26,7 @@
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandInputRequest.hpp>
 #include <vine/appfw/ConfigManager.hpp>
+#include <vine/appfw/Document.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/UserIO.hpp>
 
@@ -255,6 +256,12 @@ bool convertToken(const String& token, const CommandParameter& parameter, Comman
         }
         value = CommandValue(token);
         return true;
+    case CommandParameterKind::Source:
+        if (!sourceFromText(token).has_value()) {
+            return false;
+        }
+        value = CommandValue(token);
+        return true;
     case CommandParameterKind::Integer: {
         int parsed = 0;
         if (!parseIntegerToken(token, parsed)) {
@@ -311,6 +318,9 @@ String shapeDeclarationProblem(const CommandShape& shape, const String& place)
     case CommandShape::Kind::Leaf:
         if (shape.leaf_kind == CommandParameterKind::Choice) {
             return place + u8" cannot be a choice: an output has no list to choose from";
+        }
+        if (shape.leaf_kind == CommandParameterKind::Source) {
+            return place + u8" cannot be a source: a source is a parameter kind, not an output";
         }
         return {};
     case CommandShape::Kind::List:
@@ -387,7 +397,8 @@ bool valueFitsKind(const CommandValue& value, CommandParameterKind kind) noexcep
     case CommandParameterKind::String:
     case CommandParameterKind::File:
     case CommandParameterKind::Directory:
-    case CommandParameterKind::Choice: return value.stringValue() != nullptr;
+    case CommandParameterKind::Choice:
+    case CommandParameterKind::Source: return value.stringValue() != nullptr;
     case CommandParameterKind::Integer: return value.integerValue() != nullptr;
     case CommandParameterKind::Double: return value.doubleValue() != nullptr;
     case CommandParameterKind::Point3d: return value.pointValue() != nullptr;

@@ -7,20 +7,22 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/Document.hpp>
 #include <vine/async/Task.hpp>
 
 namespace meshstudio
 {
 
 /**
- * @brief Opens the files this process was launched with, one `open_mesh` command per file, in order.
+ * @brief Opens the files this process was launched with, one `open_document_source` command per file, in order.
  *
  * @details
- * - The files are opened by the product's ONE open command, not by a second reading path: the boot dispatches
- *   `open_mesh` with its declared `input`, so a file launched from a file manager gets the same worker read, the same
- *   two-stage progress bar, the same cancel button, the same history entry and the same failure sentence a click in
- *   the shell's Open page gets (`G1`, `meshstudio.md` 2.17). This function is only the LOOP that turns N paths into N
- *   sequential top-level executions; the command owns what a file becomes.
+ * - The files are opened by the shell's ONE open flow, not by a product command of its own: the boot dispatches
+ *   `open_document_source` with `type = model` and the file's `input`, so a file launched from a file manager gets
+ *   the same worker read, the same two-stage progress bar, the same cancel button, the same history entry and the
+ *   same failure sentence a click in the shell's Open page gets (`G1`, `meshstudio.md` 2.17, 3.17). This function is
+ *   only the LOOP that turns N paths into N sequential top-level executions; the shell command owns what a file
+ *   becomes.
  * - Sequential, in command-line order, each one awaited: the command raises the current document itself, so the last
  *   one that opened stays on screen, and two files never race for "which one is current".
  * - A failed file does not stop the rest: its answer is shown through `presentCommandResult()` - the framework's one
@@ -39,14 +41,15 @@ inline vn::async::Task<void> openLaunchedFiles(vn::appfw::Application& app, std:
 
     for (const std::filesystem::path& file : files)
     {
-        // The path travels as UTF-8 text, the same spelling the command reads it back with: `open_mesh` takes the
-        // String's bytes as a UTF-8 path (a local-8-bit spelling would lose characters on another code page).
-        const vn::String text(file.u8string());
-        const vn::appfw::CommandArguments arguments =
-            vn::appfw::CommandArguments::fromValues({ { vn::String(u8"input"), vn::appfw::CommandValue(text) } });
+        // The command's declared input is a Source: the canonical `scheme:address` text of the file source, the one
+        // spelling the open flow parses back (the address is the path's UTF-8 text).
+        const vn::String source_text = vn::appfw::sourceText(vn::appfw::fileSource(file));
+        const vn::appfw::CommandArguments arguments = vn::appfw::CommandArguments::fromValues(
+          { { vn::String(u8"type"), vn::appfw::CommandValue(vn::String(u8"model")) },
+            { vn::String(u8"input"), vn::appfw::CommandValue(source_text) } });
 
-        const vn::appfw::CommandResult result =
-            co_await commands->executeCommandAsync(vn::String(u8"open_mesh"), arguments, vn::appfw::CommandTarget{});
+        const vn::appfw::CommandResult result = co_await commands->executeCommandAsync(
+          vn::String(u8"open_document_source"), arguments, vn::appfw::CommandTarget{});
 
         vn::appfw::presentCommandResult(result);
 

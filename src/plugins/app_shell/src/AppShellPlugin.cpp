@@ -23,6 +23,7 @@
 
 #include "AppShellUi.hpp"
 #include "ConsoleLogRouter.hpp"
+#include "FilePages.hpp"
 #include "NavigationPreference.hpp"
 #include "RecentPage.hpp"
 
@@ -129,6 +130,10 @@ vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context
     buildAppShellBackstage(wnd, app->commandPolicy());
     recent_page_ = std::make_unique<RecentPage>();
     recent_page_->install(*wnd, app->commandPolicy());
+    if (auto* documents = app->documentManager(); documents != nullptr) {
+        file_pages_ = std::make_unique<FilePages>();
+        file_pages_->install(*wnd, app->commandPolicy(), *documents);
+    }
 
     reportPhase(vn::appfw::translate("app_shell", "Preparing the panels"));
     auto* console_panel = installAppShellConsole(wnd);
@@ -188,6 +193,7 @@ void AppShellPlugin::unload(vn::appfw::PluginLoadContext* context)
 
     // The Backstage pages hold this plugin's ribbon actions: withdraw them with the plugin, so a reload adds
     // its own instead of finding pages that point at actions it no longer owns.
+    file_pages_.reset();
     recent_page_.reset();
     if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
         if (auto* backstage = wnd->backstage(); backstage != nullptr) {

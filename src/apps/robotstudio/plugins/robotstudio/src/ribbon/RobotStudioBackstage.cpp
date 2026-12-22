@@ -5,10 +5,10 @@
 #include <vector>
 
 #include <vine/String.hpp>
+#include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
-#include <vine/appfw/gui/CommandItems.hpp>
 #include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
@@ -96,48 +96,6 @@ RobotStudioBackstage installRobotStudioBackstage(vn::appfw::gui::MainWindow& win
         pages.new_page = std::move(new_page);
     }
 
-    auto open_page = std::make_unique<vn::appfw::gui::BackstagePage>();
-    open_page->setId(u8"robotstudio.backstage.open");
-    open_page->setTitle(vn::appfw::translate("robotstudio", "Open"));
-    open_page->setRole(vn::appfw::gui::BackstagePageRole::Open);
-    open_page->setProvider(vn::String(kProvider));
-    open_page->setIcon(vn::appfw::gui::Icon(u8":/robotstudio/icons/open.svg"));
-
-    pages.device_item.reset(vn::appfw::gui::addBackstageCommand(*open_page, vn::appfw::translate("robotstudio", "Device"),
-                                                                u8":/robotstudio/icons/device.svg", u8"open_device",
-                                                                policy));
-    pages.scene_item.reset(vn::appfw::gui::addBackstageCommand(*open_page, vn::appfw::translate("robotstudio", "Workcell"),
-                                                               u8":/robotstudio/icons/workcell.svg", u8"open_scene",
-                                                               policy));
-
-    if (pages.device_item != nullptr || pages.scene_item != nullptr) {
-        pages.open = std::move(open_page);
-        backstage->addPage(pages.open.get());
-    }
-
-    // THE WRITE HALF OF THE LIFETIME: the commands are the shell's (`save_document` / `save_document_as` act on
-    // whatever document the dispatch resolved), but the PROMISE "this document can be written" belongs to this
-    // product - only its types declare a save format - so its own Backstage is where a write is offered (`2.32`).
-    // The role puts the page after Open without stating a position, so the file surface reads New -> Open -> Save
-    // next to the shell's Plugins / Help pages whatever the load order is (`appfw-backstage.md` 2.9).
-    auto save_page = std::make_unique<vn::appfw::gui::BackstagePage>();
-    save_page->setId(u8"robotstudio.backstage.save");
-    save_page->setTitle(vn::appfw::translate("robotstudio", "Save"));
-    save_page->setRole(vn::appfw::gui::BackstagePageRole::Save);
-    save_page->setProvider(vn::String(kProvider));
-    save_page->setIcon(vn::appfw::gui::Icon(u8":/robotstudio/icons/save.svg"));
-    const vn::String save_text    = vn::appfw::translate("robotstudio", "Save");
-    const vn::String save_as_text = vn::appfw::translate("robotstudio", "Save as…");
-    pages.save_item.reset(vn::appfw::gui::addBackstageCommand(*save_page, save_text, u8":/robotstudio/icons/save.svg",
-                                                              u8"save_document", policy));
-    pages.save_as_item.reset(vn::appfw::gui::addBackstageCommand(*save_page, save_as_text,
-                                                                 u8":/robotstudio/icons/save_as.svg",
-                                                                 u8"save_document_as", policy));
-    if (pages.save_item != nullptr || pages.save_as_item != nullptr) {
-        pages.save = std::move(save_page);
-        backstage->addPage(pages.save.get());
-    }
-
     return pages;
 }
 
@@ -148,12 +106,6 @@ void removeRobotStudioBackstage(vn::appfw::gui::MainWindow& window, RobotStudioB
     }
     pages.new_page.reset();
     pages.new_items.clear();
-    pages.open.reset();
-    pages.device_item.reset();
-    pages.scene_item.reset();
-    pages.save.reset();
-    pages.save_item.reset();
-    pages.save_as_item.reset();
 }
 
 } // namespace robotstudio

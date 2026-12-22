@@ -204,6 +204,16 @@ class ModelDocument : public vn::appfw::ContentDocument {
     }
 
     /**
+     * @brief 文档模型的共享句柄：类型的 `content` 回调造内容载荷时用它（DocumentTypeRegistration::content）。
+     *
+     * @return 共享的模型；空文档时是空句柄。
+     */
+    vn::sptr<vn::models::Model> sharedModel() const
+    {
+        return model_;
+    }
+
+    /**
      * @brief 就地改完模型后调用：重算规模、标脏、发 changed()。
      *
      * @details

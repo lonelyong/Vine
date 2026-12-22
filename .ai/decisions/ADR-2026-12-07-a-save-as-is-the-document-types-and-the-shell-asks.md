@@ -1,6 +1,6 @@
 # ADR-2026-12-07: A save-as belongs to the document type, and the host asks
 
-- Status: accepted (landed with the Robot tab's Document group and both products' `saveAs()`)
+- Status: accepted (partly superseded by `ADR-2026-12-22-the-storage-medium-is-apart-from-the-type.md` for the save capability / file suffix split, and by `ADR-2026-12-22-a-document-format-is-a-registered-codec.md` for the codec that writes a save; the save-as decision stands)
 - Date: 2026-12-07
 - Related: `../design/appfw-document-model.md` 2.6 / `F8`, `../design/robotstudio.md` 2.7 / `F22`,
   `../decisions/ADR-2026-12-07-a-document-type-declares-its-creation-parameters.md`
@@ -85,3 +85,27 @@ The decision is unchanged; the scene suffix was renamed after the object it stor
 scene as `.rscell` (`../design/robotstudio.md` 2.7). The zip container and the kit's two extension lists did not change
 shape, so no signature, layout or ABI changed; a saved `.rspkg` file migrates by renaming it. The rest of the record is
 unaffected.
+
+## Amendment (2026-12-22)
+
+The decision is unchanged; `save_extensions` no longer states the capability. `DocumentTypeRegistration::can_save`
+states whether a type can be saved at all, and `save_extensions` is only the FILE-medium suffix hint for a local file
+picker (non-empty requires `can_save`, and it may be empty while `can_save` is true). An empty list therefore no
+longer means "this document cannot be written to a new place" - `can_save` (and a document that refuses `saveAs()`) is
+that fact. `Document::saveExtensions()` still answers the hint list, and `save_document_as` is still the file-medium
+flow. The storage-medium axis and the source-facts refactor are `ADR-2026-12-22-the-storage-medium-is-apart-from-the-type.md`.
+
+## Amendment (2026-12-22, document formats)
+
+The save-as decision stands; the verb and the format facts moved. `DocumentManager::saveAs(document, source, format)`
+writes through a registered document format's `write` and records source + format on success; the suffix hints and
+the save capability derive from the formats (`DocumentTypeInfo.save_extensions` / `can_save`), and
+`Document::saveAs()` / `saveExtensions()` are no longer type virtuals; `save_document_as` still asks through `UserIO`
+and resolves the chosen path's suffix with `DocumentManager::formatForExtension()`. The format registry is
+`ADR-2026-12-22-a-document-format-is-a-registered-codec.md` (implemented 2026-12-22, plugin ABI 47u).
+
+The same amendment adds the format question: `save_document_as` passes the type's writable formats to the file dialog
+as named filters (`FileFilter`, `FileReadOptions.filters` - the dialog's type list, the recorded format first), and the
+picked path's suffix is the one selector: it resolves the format through `DocumentManager::formatForExtension()` and
+must name a writable format of the type (`appfw-document-model.md` 2.6 / F8, `appfw-userio.md` F3). The rest of the
+record is unaffected.

@@ -164,8 +164,16 @@ src/apps/<id>/
 - **What**: `GuiApplication` builds the main window and the default document host; `app_shell` contributes the shell's
   Render/Plugins/Help tabs, the Backstage, the console dock and the open/save/close document commands. A product
   declares `app_shell` as a plugin dependency and contributes:
-  a ribbon tab placed after `vine.tab.render`, and Backstage pages with a role (`Open`, `Export`) and a provider name so
-  `removePages(provider)` withdraws exactly its own pages.
+  a ribbon tab placed after `vine.tab.render`, and Backstage pages of its own with a role (such as `New` or `Export`)
+  and a provider name so `removePages(provider)` withdraws exactly its own pages. The standard `Open` and `Save`
+  pages belong to the shell (`app_shell::FilePages`): the Open page lists the types with a file open flow (a readable format
+  that has a file suffix), each row binding the framework's open flow `open_document_source` with the type (which
+  asks the source with `openFilters()` as named filters, resolves the `file` source through `readerForSource()` and
+  reads through the format), and the Save
+  page exists from the save facts derived from the registered formats (`can_save` + `save_extensions`,
+  `appfw-document-model.md` 2.12); `save_document_as` passes the type's writable formats as the dialog's named
+  filters. A product states those facts by registering its document type (with its optional `content` callback)
+  and its formats instead of contributing those pages.
 - **Why**: the shell is the frame every product shares; copying it would fork the menu, the document host and the
   command UI. Placement by id/role means a product never depends on load order, and a page's provider is the identity a
   reload uses to withdraw it (`appfw-backstage.md` §2.9 / F13).
@@ -188,12 +196,14 @@ src/apps/<id>/
 ### 2.8 The document session is a product mechanism (G1, G4)
 
 - **What**: the document type owns the session: content, its own `changed` signal, `isDirty()`, `commitChange()` after
-  a successful in-memory change, a `DocumentSource` naming where it was opened, `save()` back to that source, an undo
-  stack of shallow models (shared meshes, O(#entries)), and a `canClose()` that refuses while dirty. The framework
-  supplies the half every editable type repeats - `appfw::ContentDocument` holds the dirty flag, the `changed` signal
-  and the `commitChange` / `adoptContent` / `markClean` verbs (`appfw-document-model.md` 2.4) - while the content, the
-  source, `save()`, undo and the close policy stay the type's. The shell's `save`
-  and `close_document` commands act on whatever `Document` the dispatch resolved; they add no policy of their own.
+  a successful in-memory change, a `DocumentSource` naming where it was opened, an undo stack of shallow models
+  (shared meshes, O(#entries)), and a `canClose()` that refuses while dirty. The framework supplies the half every
+  editable type repeats - `appfw::ContentDocument` holds the dirty flag, the `changed` signal, the `commitChange` /
+  `adoptContent` verbs and the `markSaved()` override (`appfw-document-model.md` 2.4) - while the content, the undo
+  stack and the close policy stay the type's; the source and the format are the manager's record, and the manager's
+  `save()` writes through the type's `content` callback and a registered format's `write` (`appfw-document-model.md`
+  2.6). The shell's `save` and `close_document` commands act on whatever `Document` the dispatch resolved; they add no
+  policy of their own.
 - **Why**: the framework owns identity, lifetime and the open set; the type owns content, saving and undo. Putting the
   session in the shell would make every document type adapt to one editor policy, and putting it in a command would
   duplicate the document's state (`appfw-document-model.md` §2.1).

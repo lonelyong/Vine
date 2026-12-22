@@ -354,43 +354,7 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
     }
 
     /**
-     * @brief Writes this document's content through its own format, back to the source it was opened from.
-     *
-     * @return true when the package was written; false when there is no source or the write failed.
-     */
-    bool save() final
-    {
-        // One write path: writing to the recorded source is a save-as to the source it already has.
-        return saveAs(source());
-    }
-
-    /**
-     * @brief Writes the content at `source` through the document's format and records it on success.
-     *
-     * @details
-     * - THE RECORDING IS THE SHARED HALF: the format writes (`writeSource`), and only a write that succeeded becomes
-     *   the source and clears dirty. A refused write leaves both alone, which is what lets the user answer the same
-     *   save-as question again (`C25`).
-     * - The format rule is the document's (`writeSource`), so a third document type states how it writes instead of
-     *   copying this recording.
-     *
-     * @param source The file to write; an invalid source is refused.
-     * @return true when the package was written and recorded; false otherwise.
-     */
-    bool saveAs(const vn::appfw::DocumentSource& source) final;
-
-    /**
-     * @brief The extensions a save of this document writes, as the kit's save list states them.
-     *
-     * @return The extensions, without the dot; the same list the writer and a save-as picker read.
-     */
-    std::vector<vn::String> saveExtensions() const final
-    {
-        return saveFormat();
-    }
-
-    /**
-     * @brief Re-reads this document's source through its own format and adopts the content: the inverse of `save()`.
+     * @brief Re-reads this document's source through its own format and adopts the content: the inverse of a save.
      *
      * @details
      * - RELOAD IS THE FORMAT'S RULE, NOT A COMMAND'S: reading a device package and reading a workcell package differ
@@ -423,24 +387,6 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
      * @param type_id The type the document registers under (its class's `kTypeId`).
      */
     RoboticsDocument(vn::String name, vn::appfw::DocumentSource source, const char8_t* type_id);
-
-    /**
-     * @brief Writes the content as this document's format writes it.
-     *
-     * @details
-     * - A refusal is the format's: the override logs its own sentence and answers false; the base records nothing.
-     *
-     * @param path The file to write; already checked to name a save format by the caller.
-     * @return true when the format wrote the file.
-     */
-    [[nodiscard]] virtual bool writeSource(const std::filesystem::path& path) = 0;
-
-    /**
-     * @brief The extension list a save of this document writes.
-     *
-     * @return `kit::deviceSaveExtensions()` / `kit::workcellSaveExtensions()`; never the read-only loose form.
-     */
-    virtual std::vector<vn::String> saveFormat() const = 0;
 
   protected:
     /// Poses the scene; one per document, set up on the document's own root frame (2.3).

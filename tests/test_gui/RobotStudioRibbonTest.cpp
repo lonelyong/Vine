@@ -53,6 +53,7 @@
 #include "commands/ReloadRoboticsDocumentCommand.hpp"
 #include "RobotStudioBackstage.hpp"
 #include "RobotStudioRibbon.hpp"
+#include "FilePages.hpp"
 
 namespace guifw = vn::appfw::gui;
 
@@ -417,7 +418,6 @@ TEST(RobotStudioBackstageTest, EveryEntryOnTheNewPageCarriesAnIcon)
 
     const auto pages = robotstudio::installRobotStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
     ASSERT_NE(pages.new_page, nullptr);
-    ASSERT_NE(pages.open, nullptr);
     EXPECT_EQ(pages.new_page->role(), guifw::BackstagePageRole::New);
     EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::New), pages.new_page.get());
     EXPECT_EQ(pages.new_page->provider(), vn::String(u8"robotstudio"));
@@ -437,53 +437,77 @@ TEST(RobotStudioBackstageTest, EveryEntryOnTheNewPageCarriesAnIcon)
     EXPECT_EQ(pages.new_items.back()->command(), vn::String(u8"create_scene"));
 }
 
-TEST(RobotStudioBackstageTest, EveryEntryOnTheOpenPageCarriesAnIcon)
+TEST(RobotStudioBackstageTest, TheShellOpenPageListsTheTypesWithTheirOwnIcons)
 {
     auto  wnd       = std::make_unique<guifw::MainWindow>();
     auto* backstage = new guifw::Backstage(wnd.get());
     wnd->setBackstage(backstage);
 
-    const auto pages = robotstudio::installRobotStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
-    ASSERT_NE(pages.open, nullptr);
-    ASSERT_NE(pages.device_item, nullptr);
-    ASSERT_NE(pages.scene_item, nullptr);
+    vn::appfw::DocumentManager documents;
+    robotstudio::installRobotStudioDocumentTypes(documents);
+    vn::app_shell::FilePages file_pages;
+    file_pages.install(*wnd, vn::appfw::CommandPolicy{}, documents);
 
-    EXPECT_FALSE(pages.open->icon().isNull()) << "the page states an icon like the entries it holds";
-    ASSERT_FALSE(pages.device_item->icon().isNull());
-    ASSERT_FALSE(pages.scene_item->icon().isNull());
+    guifw::BackstagePage* open = backstage->findPage(u8"vine.backstage.open");
+    ASSERT_NE(open, nullptr);
+    EXPECT_EQ(open->role(), guifw::BackstagePageRole::Open);
+    EXPECT_EQ(open->provider(), vn::String(u8"app_shell.files"));
+    EXPECT_FALSE(open->icon().isNull()) << "the page states an icon like the entries it holds";
+    ASSERT_EQ(open->numItems(), 2);
+
+    // The shell page binds the framework's open flow with each type's id; the labels and icons are the types' own.
+    guifw::RibbonAction* device_item = open->itemAt(0);
+    guifw::RibbonAction* scene_item  = open->itemAt(1);
+    ASSERT_NE(device_item, nullptr);
+    ASSERT_NE(scene_item, nullptr);
+    EXPECT_EQ(device_item->text(), vn::appfw::translate(u8"robotstudio", u8"Device"));
+    EXPECT_EQ(device_item->command(), vn::String(u8"open_document_source"));
+    ASSERT_TRUE(device_item->arguments().value<vn::String>(u8"type").has_value());
+    EXPECT_EQ(*device_item->arguments().value<vn::String>(u8"type"), vn::String(u8"device"));
+    EXPECT_EQ(scene_item->text(), vn::appfw::translate(u8"robotstudio", u8"Scene"));
+    EXPECT_EQ(scene_item->command(), vn::String(u8"open_document_source"));
+    ASSERT_TRUE(scene_item->arguments().value<vn::String>(u8"type").has_value());
+    EXPECT_EQ(*scene_item->arguments().value<vn::String>(u8"type"), vn::String(u8"scene"));
+    EXPECT_FALSE(device_item->icon().isNull());
+    EXPECT_FALSE(scene_item->icon().isNull());
     // A device and a workcell are two different things to open, so the entries are not one picture twice.
-    EXPECT_NE(pages.device_item->icon().value().pixmap(24).toImage(),
-              pages.scene_item->icon().value().pixmap(24).toImage());
+    EXPECT_NE(device_item->icon().value().pixmap(24).toImage(),
+              scene_item->icon().value().pixmap(24).toImage());
 }
 
-TEST(RobotStudioBackstageTest, TheSavePageStatesTheWriteHalfAfterOpen)
+TEST(RobotStudioBackstageTest, TheShellSavePageStatesTheWriteHalfAfterOpen)
 {
     auto  wnd       = std::make_unique<guifw::MainWindow>();
     auto* backstage = new guifw::Backstage(wnd.get());
     wnd->setBackstage(backstage);
 
-    const auto pages = robotstudio::installRobotStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
-    ASSERT_NE(pages.save, nullptr);
-    ASSERT_NE(pages.save_item, nullptr);
-    ASSERT_NE(pages.save_as_item, nullptr);
+    vn::appfw::DocumentManager documents;
+    robotstudio::installRobotStudioDocumentTypes(documents);
 
-    EXPECT_EQ(pages.save->id(), vn::String(u8"robotstudio.backstage.save"));
-    EXPECT_EQ(pages.save->role(), guifw::BackstagePageRole::Save);
-    EXPECT_EQ(backstage->findPage(guifw::BackstagePageRole::Save), pages.save.get());
-    EXPECT_EQ(pages.save->provider(), vn::String(u8"robotstudio"));
+    // The product's New page and the shell's file pages share one Backstage: role order places New -> Open -> Save.
+    const auto product_pages = robotstudio::installRobotStudioBackstage(*wnd, vn::appfw::CommandPolicy{});
+    ASSERT_NE(product_pages.new_page, nullptr);
+    vn::app_shell::FilePages file_pages;
+    file_pages.install(*wnd, vn::appfw::CommandPolicy{}, documents);
 
-    // The commands are the shell's - they act on whatever document the dispatch resolved - but the promise "this
-    // document can be written" is the product's, so the product's Backstage is where the write is offered (2.32).
-    EXPECT_EQ(pages.save_item->command(), vn::String(u8"save_document"));
-    EXPECT_EQ(pages.save_as_item->command(), vn::String(u8"save_document_as"));
-    EXPECT_FALSE(pages.save->icon().isNull()) << "the page states an icon like the entries it holds";
-    ASSERT_FALSE(pages.save_item->icon().isNull());
-    ASSERT_FALSE(pages.save_as_item->icon().isNull());
-    EXPECT_NE(pages.save_item->icon().value().pixmap(24).toImage(),
-              pages.save_as_item->icon().value().pixmap(24).toImage())
+    guifw::BackstagePage* open = backstage->findPage(u8"vine.backstage.open");
+    guifw::BackstagePage* save = backstage->findPage(u8"vine.backstage.save");
+    ASSERT_NE(open, nullptr);
+    ASSERT_NE(save, nullptr);
+    EXPECT_EQ(save->role(), guifw::BackstagePageRole::Save);
+    EXPECT_EQ(save->provider(), vn::String(u8"app_shell.files"));
+    ASSERT_EQ(save->numItems(), 2);
+    guifw::RibbonAction* save_item    = save->itemAt(0);
+    guifw::RibbonAction* save_as_item = save->itemAt(1);
+    EXPECT_EQ(save_item->command(), vn::String(u8"save_document"));
+    EXPECT_EQ(save_as_item->command(), vn::String(u8"save_document_as"));
+    EXPECT_FALSE(save->icon().isNull());
+    ASSERT_FALSE(save_item->icon().isNull());
+    ASSERT_FALSE(save_as_item->icon().isNull());
+    EXPECT_NE(save_item->icon().value().pixmap(24).toImage(),
+              save_as_item->icon().value().pixmap(24).toImage())
       << "writing back and writing elsewhere are two entries, not one picture twice";
 
-    // New -> Open -> Save is the ROLE order, not the order the pages were added in.
     auto index_of = [backstage](const guifw::BackstagePage* page) {
         for (int index = 0; index < backstage->numPages(); ++index) {
             if (backstage->pageAt(index) == page) {
@@ -492,9 +516,9 @@ TEST(RobotStudioBackstageTest, TheSavePageStatesTheWriteHalfAfterOpen)
         }
         return -1;
     };
-    const int new_index  = index_of(pages.new_page.get());
-    const int open_index = index_of(pages.open.get());
-    const int save_index = index_of(pages.save.get());
+    const int new_index  = index_of(product_pages.new_page.get());
+    const int open_index = index_of(open);
+    const int save_index = index_of(save);
     ASSERT_GE(new_index, 0);
     ASSERT_GE(open_index, 0);
     ASSERT_GE(save_index, 0);
@@ -508,14 +532,17 @@ TEST(RobotStudioBackstageTest, AHiddenWriteCommandLeavesNoSavePage)
     auto* backstage = new guifw::Backstage(wnd.get());
     wnd->setBackstage(backstage);
 
-    // The page follows its entries, like every generated container: a product that keeps saving off its surface gets
-    // no navigation row whose entries are all gone.
+    vn::appfw::DocumentManager documents;
+    robotstudio::installRobotStudioDocumentTypes(documents);
+
     vn::appfw::CommandPolicy policy;
     policy.hidden = { vn::String(u8"save_document"), vn::String(u8"save_document_as") };
 
-    const auto pages = robotstudio::installRobotStudioBackstage(*wnd, policy);
-    EXPECT_EQ(pages.save, nullptr);
-    EXPECT_EQ(backstage->findPage(u8"robotstudio.backstage.save"), nullptr);
+    vn::app_shell::FilePages file_pages;
+    file_pages.install(*wnd, policy, documents);
+    EXPECT_EQ(backstage->findPage(u8"vine.backstage.save"), nullptr);
+    EXPECT_NE(backstage->findPage(u8"vine.backstage.open"), nullptr)
+      << "the save commands are what is hidden; opening still has rows";
 }
 
 // A CONTROL CONFIGURED BEFORE ITS PANEL NEVER GETS SHOWN AS A WINDOW: the wrappers are built detached - a command button

@@ -1,6 +1,11 @@
 ﻿#include <vine/appfw/gui/Icon.hpp>
 
 #include <QIcon>
+#include <QImage>
+#include <QPainter>
+#include <QPixmap>
+#include <QRectF>
+#include <QSvgRenderer>
 
 #include "TextConversion.hpp"
 
@@ -24,6 +29,28 @@ Icon::Icon(const String& path)
   : d(new Impl())
 {
     d->qicon = QIcon(vn::appfw::detail::toQString(path));
+}
+
+Icon Icon::fromSvg(const String& svg)
+{
+    if (svg.empty()) {
+        return Icon();
+    }
+
+    // One rendered size for every inline-SVG icon: QIcon scales the pixmap to the button or list row that shows it.
+    constexpr int kSvgIconSize = 64;
+    QSvgRenderer  renderer(vn::appfw::detail::toQByteArray(svg));
+    if (!renderer.isValid()) {
+        return Icon();
+    }
+
+    QImage image(kSvgIconSize, kSvgIconSize, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    {
+        QPainter painter(&image);
+        renderer.render(&painter, QRectF(0, 0, kSvgIconSize, kSvgIconSize));
+    }
+    return Icon(QIcon(QPixmap::fromImage(image)));
 }
 
 Icon::Icon(const Icon& other)

@@ -109,7 +109,7 @@ add_test(NAME meshstudio_cli_convert
 
 # F2/T6: a successful open names the document it created in the result (`document`, `type` outputs), which is the
 # CLI's answer to "what did the open produce" - the command declares it, the CLI only renders it.
-add_test(NAME meshstudio_cli_open_mesh_reports_the_document
+add_test(NAME meshstudio_cli_open_document_source_reports_the_document
     COMMAND ${CMAKE_COMMAND}
         -DCLI=$<TARGET_FILE:MeshStudioCli>
         -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_open_in.obj

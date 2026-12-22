@@ -82,6 +82,8 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp
             # Its icons, addressed by resource path (see AUTORCC above).
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/res/res.qrc
+            # The app_shell icons its default file pages name by resource path.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/res/res.qrc
             # The robotstudio icons: likewise addressed by resource path (the qrc is named distinctly so its
             # generated source cannot collide with meshstudio's).
             ${CMAKE_SOURCE_DIR}/src/apps/robotstudio/plugins/robotstudio/res/robotstudio.qrc
@@ -112,6 +114,16 @@ target_sources(${TEST_NAME}
             # The Backstage "Recent" page: built from the recent-documents list and rebuilt when it changes, so the
             # cases drive the same class the plugin's load() installs.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/RecentPage.cpp
+            # The shell's standard Open/Save pages: built from the registered document types and rebuilt when the
+            # registry changes.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/FilePages.cpp
+            # The shell's file flow (openFilters / readerForSource / saveFilters): the one reader of the file scheme
+            # the pages and commands ask.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/DocumentFileFlow.cpp
+            # The shell's one open flow command: the flow every type with a readable file format is opened through.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/OpenDocumentSourceCommand.cpp
+            # The shell's save-as command: its format filters and suffix selection are driven against the console prompt.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/SaveDocumentAsCommand.cpp
             # The navigation preference's vocabulary (`turntable` / `trackball` / `first_person`) is what the
             # View page's combo and the configuration item both name, so the cases need it here as well.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/NavigationPreference.cpp)

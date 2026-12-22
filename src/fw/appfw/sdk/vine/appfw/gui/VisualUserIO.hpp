@@ -144,6 +144,9 @@ class VN_APPFW_API VisualUserIO : public UserIO {
     virtual vn::async::Task<std::optional<vn::appfw::CommandArguments>> readInputAsync(const vn::appfw::CommandInputRequest& request) override;
 
   private:
+    /// The picker's filter string for a file read: named groups when `filters` is non-empty, else the flat rule.
+    static String pickerFilterText(const FileReadOptions& options);
+
     struct Impl;
     std::unique_ptr<Impl> d;
 };

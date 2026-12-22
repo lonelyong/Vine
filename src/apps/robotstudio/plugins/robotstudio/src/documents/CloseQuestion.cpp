@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,6 +12,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QString>
+#include <QStringList>
 #include <QWidget>
 
 #include <vine/String.hpp>
@@ -78,62 +80,124 @@ vn::appfw::CloseAnswer refuseSave(const vn::appfw::Document& document)
 }
 
 /**
+ * @brief The writable formats of the document's type that have a file suffix, the recorded format first.
+ *
+ * @param documents Manager whose format registry is read.
+ * @param document  Document whose type and recorded format decide the candidates.
+ * @return The candidates in the order the dialog offers them; empty when the type has no writable file format.
+ */
+std::vector<vn::appfw::DocumentFormatInfo> writableFileFormats(vn::appfw::DocumentManager& documents,
+                                                              const vn::appfw::Document& document)
+{
+    std::vector<vn::appfw::DocumentFormatInfo> candidates;
+    for (const vn::appfw::DocumentFormatInfo& format : documents.formats(document.typeId())) {
+        if (format.can_write && !format.extensions.empty()) {
+            candidates.push_back(format);
+        }
+    }
+    const auto recorded = std::find_if(candidates.begin(), candidates.end(),
+                                       [&document](const vn::appfw::DocumentFormatInfo& format) {
+                                           return format.name == document.format();
+                                       });
+    if (recorded != candidates.end() && recorded != candidates.begin()) {
+        std::rotate(candidates.begin(), recorded, recorded + 1);
+    }
+    return candidates;
+}
+
+/**
+ * @brief Reports whether the document can be written at all: a save in place or a save-as to a file format.
+ *
+ * @param document Document to test.
+ * @return true when the close question offers Save.
+ */
+bool canWriteDocument(const vn::appfw::Document& document)
+{
+    auto* app       = vn::appfw::Application::current();
+    auto* documents = app != nullptr ? app->documentManager() : nullptr;
+    if (documents == nullptr) {
+        return false;
+    }
+    return documents->canSave(document) || !writableFileFormats(*documents, document).empty();
+}
+
+/**
  * @brief Writes a document that has never been saved: the type's own formats, and a file the user picks.
  *
  * @details
  * - THE PICKER IS THE PRODUCT'S, because this runs inside a synchronous close (a click, not a frame), where the
  *   framework's asynchronous file read cannot be awaited (`appfw-close-and-quit.md` 2.9).
- * - The suggestion and the name filter are `Document` facts - the title and `saveExtensions()` - so this picker and
- *   the shell's save-as command build the same question from the same answer (`G1`, `G6`).
+ * - THE CANDIDATES ARE THE FORMAT REGISTRY'S: the type's writable formats with a file suffix, the recorded format
+ *   first; the picked path's suffix names the format the manager writes through (`appfw-document-model.md` 2.12).
  *
  * @param document The document to write.
  * @return The write's answer: allowed, refused with its sentence, or cancelled when the user named no file.
  */
 vn::appfw::CloseAnswer saveNewDocument(vn::appfw::Document& document)
 {
-    const std::vector<vn::String> extensions = document.saveExtensions();
-    if (extensions.empty()) {
+    vn::appfw::Application* const app       = vn::appfw::Application::current();
+    vn::appfw::DocumentManager*   documents = app != nullptr ? app->documentManager() : nullptr;
+    if (documents == nullptr) {
         return vn::appfw::CloseAnswer::refuse(
           vn::appfw::translate(u8"robotstudio", u8"This document cannot be saved to a file."));
     }
 
-    QString patterns;
-    for (const vn::String& extension : extensions) {
-        if (!patterns.isEmpty()) {
-            patterns += QStringLiteral(" ");
+    const std::vector<vn::appfw::DocumentFormatInfo> candidates = writableFileFormats(*documents, document);
+    if (candidates.empty()) {
+        return vn::appfw::CloseAnswer::refuse(
+          vn::appfw::translate(u8"robotstudio", u8"This document cannot be saved to a file."));
+    }
+
+    QStringList name_filters;
+    for (const vn::appfw::DocumentFormatInfo& format : candidates) {
+        QString patterns;
+        for (const vn::String& extension : format.extensions) {
+            if (!patterns.isEmpty()) {
+                patterns += QStringLiteral(" ");
+            }
+            patterns += QStringLiteral("*.") + productText(extension);
         }
-        patterns += QStringLiteral("*.") + productText(extension);
+        name_filters << QStringLiteral("%1 (%2)").arg(productText(format.name), patterns);
     }
 
     // The picker starts where the product's dialogs last were, with the suggested name filled in: the same rule the
     // framework's own pickers follow (RecentDirectories::startPath()), asked of the same service.
-    vn::appfw::Application* const app        = vn::appfw::Application::current();
-    std::filesystem::path         start_path = vn::appfw::suggestedFileName(document.title(), extensions);
-    if (auto* recents = app != nullptr ? app->recentDirectories() : nullptr; recents != nullptr) {
+    std::filesystem::path start_path = vn::appfw::suggestedFileName(document.title(), candidates.front().extensions);
+    if (auto* recents = app->recentDirectories(); recents != nullptr) {
         start_path = recents->startPath(start_path);
     }
     const QString chosen = QFileDialog::getSaveFileName(
       dialogOwner(), productText(vn::appfw::translate(u8"robotstudio", u8"Save the document as")),
-      productText(vn::String(start_path.u8string())), patterns);
+      productText(vn::String(start_path.u8string())), name_filters.join(QStringLiteral(";;")));
     if (chosen.isEmpty()) {
         // No file named is not a failed write: nothing changed, and nothing has to be said about it.
         return vn::appfw::CloseAnswer::cancel();
     }
 
     const std::filesystem::path chosen_path(commandText(chosen).as_std_u8str());
-    if (auto* recents = app != nullptr ? app->recentDirectories() : nullptr; recents != nullptr) {
+    if (auto* recents = app->recentDirectories(); recents != nullptr) {
         recents->remember(chosen_path);
     }
 
-    if (document.saveAs(vn::appfw::fileSource(chosen_path))) {
-        // The document now has a source: the recent list records it here, because no manager event announces a source
-        // that appeared under a live document.
-        if (auto* recent = app != nullptr ? app->recentDocuments() : nullptr; recent != nullptr) {
-            recent->remember(document);
-        }
-        return vn::appfw::CloseAnswer::allow();
+    // The picked path's suffix is the one selector: it must name a writable format of the type.
+    const std::u8string suffix = chosen_path.extension().u8string();
+    const std::optional<vn::appfw::DocumentFormatInfo> format =
+      suffix.empty() ? std::nullopt
+                     : documents->formatForExtension(document.typeId(), vn::String(suffix.data(), suffix.size()));
+    if (!format.has_value() || !format->can_write) {
+        return vn::appfw::CloseAnswer::refuse(
+          vn::appfw::translate(u8"robotstudio", u8"No writable format matches the chosen file name."));
     }
-    return refuseSave(document);
+
+    if (!documents->saveAs(document, vn::appfw::fileSource(chosen_path), format->name)) {
+        return refuseSave(document);
+    }
+    // The document now has a source: the recent list records it here, because no manager event announces a source
+    // that appeared under a live document.
+    if (auto* recent = app->recentDocuments(); recent != nullptr) {
+        recent->remember(document);
+    }
+    return vn::appfw::CloseAnswer::allow();
 }
 
 /**
@@ -144,8 +208,10 @@ vn::appfw::CloseAnswer saveNewDocument(vn::appfw::Document& document)
  */
 vn::appfw::CloseAnswer saveDocument(vn::appfw::Document& document)
 {
-    if (document.source().valid()) {
-        return document.save() ? vn::appfw::CloseAnswer::allow() : refuseSave(document);
+    vn::appfw::Application* const app       = vn::appfw::Application::current();
+    vn::appfw::DocumentManager*   documents = app != nullptr ? app->documentManager() : nullptr;
+    if (documents != nullptr && documents->canSave(document)) {
+        return documents->save(document) ? vn::appfw::CloseAnswer::allow() : refuseSave(document);
     }
     return saveNewDocument(document);
 }
@@ -175,14 +241,16 @@ KeepChangesAnswer askInDialog(const vn::appfw::Document& document)
     box.setText(productText(vn::appfw::translate(u8"robotstudio", u8"\"%1\" has unsaved changes.")).arg(productText(document.title())));
     box.setInformativeText(productText(vn::appfw::translate(u8"robotstudio", u8"Do you want to save them before closing?")));
 
-    auto* const save    = box.addButton(productText(vn::appfw::translate(u8"robotstudio", u8"Save")), QMessageBox::AcceptRole);
-    auto* const discard = box.addButton(productText(vn::appfw::translate(u8"robotstudio", u8"Discard")), QMessageBox::DestructiveRole);
-    auto* const cancel  = box.addButton(productText(vn::appfw::translate(u8"robotstudio", u8"Cancel")), QMessageBox::RejectRole);
-    box.setDefaultButton(save);
+    // A document with no way to be written (no source, no writable format) is offered Discard and Cancel only.
+    const bool   can_save = canWriteDocument(document);
+    QPushButton* save     = can_save ? box.addButton(productText(vn::appfw::translate(u8"robotstudio", u8"Save")), QMessageBox::AcceptRole) : nullptr;
+    auto* const  discard  = box.addButton(productText(vn::appfw::translate(u8"robotstudio", u8"Discard")), QMessageBox::DestructiveRole);
+    auto* const  cancel   = box.addButton(productText(vn::appfw::translate(u8"robotstudio", u8"Cancel")), QMessageBox::RejectRole);
+    box.setDefaultButton(can_save ? save : cancel);
     box.setEscapeButton(cancel);
     box.exec();
 
-    if (box.clickedButton() == save) {
+    if (save != nullptr && box.clickedButton() == save) {
         return KeepChangesAnswer::Save;
     }
     if (box.clickedButton() == discard) {

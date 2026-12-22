@@ -72,6 +72,16 @@ class DeviceDocument final : public RoboticsDocument {
     }
 
     /**
+     * @brief Returns the shared owner of the device: what the type's content payload carries.
+     *
+     * @return The device the document owns; null for an empty document.
+     */
+    std::shared_ptr<vn::robotics::workcell::Device> sharedDevice() const
+    {
+        return device_;
+    }
+
+    /**
      * @brief This document IS one definition, so the builder's surfaces may name its device (`2.17`).
      *
      * @return The device; null for an empty document.
@@ -301,11 +311,6 @@ class DeviceDocument final : public RoboticsDocument {
      * @param device The device the source just produced; null is an empty document.
      */
     void adoptSourceDevice(std::shared_ptr<vn::robotics::workcell::Device> device);
-
-  protected:
-    [[nodiscard]] bool writeSource(const std::filesystem::path& path) override;
-
-    std::vector<vn::String> saveFormat() const override;
 
   private:
     std::shared_ptr<vn::robotics::workcell::Device> device_;

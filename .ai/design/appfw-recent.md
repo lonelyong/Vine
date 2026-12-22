@@ -1,7 +1,7 @@
 # Recent documents and the last directory
 
 > **Status**: current
-> **Last verified**: 2026-12-21
+> **Last verified**: 2026-12-22
 > **Scope**: the two "recent" services an `Application` owns - `RecentDocuments` (a product's recently opened documents and how each type is reopened) and `RecentDirectories` (the directory a product's file pickers open at) - the shell's Backstage "Recent" page built from the list, and the framework file pickers that resolve their start path through the service.
 > **Sources**: `RecentDocuments.hpp`, `RecentDirectories.hpp`, `FileDialogDirectory.hpp`, `RecentPage.hpp`, `tests/test_appfw/RecentTest.cpp`, `tests/test_gui/RecentPageTest.cpp`.
 > **Backlog**: none
@@ -17,17 +17,17 @@ because every product of this tree uses `AppConfig::name = "Vine"` (`ProductIden
 one `Vine.json` serve them all.
 
 Two framework facts meet here. A document records its source as a value (`DocumentSource`: scheme + address), so a list
-can outlive the documents it names. Opening a file, however, is product vocabulary: `DocumentManager` opens payloads, and
-a path becomes a document only through the product's own command (`open_mesh`, `open_device`, `open_scene`), as
-`ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md` decided. A recent entry therefore has to lead to the
-command that reopens it, or it is a row that can do nothing.
+can outlive the documents it names. Opening a source from the framework's open flow is the document-format registry's
+doing (`appfw-document-model.md` 2.12; the shell's `open_document_source` performs it,
+`ADR-2026-12-22-a-document-format-is-a-registered-codec.md`), and it needs the entry's type and its whole
+source, scheme included (`appfw-document-model.md` 2.7 / 2.9), or the row can do nothing.
 
 ### 1.2 Goals
 
 - One service `RecentDocuments`: the product's recent documents, most recent first, deduplicated by source, bounded,
   persisted through `ConfigManager` and announced through `changed`.
 - Recording is automatic (`DocumentManager::opened`) and complete (a successful save-as states the same document).
-- Reopening is the command the product registered for the document type, carrying the source address as its argument.
+- Reopening is the type's open flow: the entry's type id and canonical source (`scheme:address`) - with the document-format registry the shell's `open_document_source` receives them as `{type, input}`.
 - One service `RecentDirectories`: the directory the user last picked a file in - the one rule every framework file
   picker uses, and available to a product's own dialog.
 - The shell (`app_shell`) contributes the Backstage "Recent" page; no product builds one.
@@ -41,11 +41,13 @@ command that reopens it, or it is a row that can do nothing.
 
 ### 1.4 One-paragraph conclusion
 
-**The framework owns the mechanism, the shell owns the page and the product owns the reopen command**: `RecentDocuments`
+**The framework owns the mechanism, the shell owns the page and the type's formats are the open door**: `RecentDocuments`
 stores the sources it observes through `DocumentManager::opened` and the save-as success path, keeps them per product in
-the shared configuration, and turns an entry into a command call through the opener the product registered;
-`RecentDirectories` is the one place every file dialog starts from; and `app_shell` shows the list as ordinary command
-items in a Backstage page that is rebuilt whenever the list changes.
+the shared configuration, and turns an entry into `RecentReopen { type_id, source }` when the type is registered and
+openable (`DocumentTypeInfo.can_open`); `RecentDirectories` is the one place every file dialog starts from; and `app_shell` shows the
+list as ordinary command items in a Backstage page that is rebuilt whenever the list changes, dispatching
+`open_document_source` with the entry's type and `sourceText(entry.source)` - a row is listed only when the
+shell's file flow resolves the entry's source (`readerForSource()`).
 
 ## 2. Design Points
 
@@ -58,23 +60,30 @@ items in a Backstage page that is rebuilt whenever the list changes.
 - Boundary: both are built by `Application::initialize()` after the configuration file is loaded and before any plugin
   load, and are reached through `Application::recentDocuments()` / `Application::recentDirectories()`.
 
-### 2.2 The mechanism is the framework's; the reopen command is the product's (G2, G5, G7)
+### 2.2 The mechanism is the framework's; the open door is the type's formats (G2, G5, G7)
 
-- What: a product states, once per document type, which command reopens it:
-  `RecentDocuments::registerOpener(type_id, command, argument)`; `reopenFor(entry)` answers a `RecentReopen` - the
-  command name plus the `CommandArguments` carrying the entry's source address under the opener's argument name.
-- Why: the framework cannot build a document from a path (`DocumentManager` opens payloads through the type's openers),
-  and the shell cannot name `open_mesh` - that is product vocabulary (`appfw-app-hosts.md` 2.17). Between the two, the
-  service turns an entry into exactly what a command item binds (`RibbonAction::setCommand(name, arguments)`).
-- Boundary: one opener per type (a second registration is refused); the command is not looked up at registration (a
-  type may be registered before its command, and a surface binding an unknown command gets the command manager's answer).
+- What: `reopenFor(entry)` reads the entry's type through `DocumentManager::typeInfo()` and, when the type exists and
+  has a readable format (`can_open`), answers a `RecentReopen { type_id, source }` - the type id and the whole source
+  (`scheme:address`). The shell's `RecentPage` lists the row only when the shell's file flow resolves the source to a
+  readable format (`readerForSource()`, `appfw-document-model.md` 2.12), and dispatches the framework's open flow,
+  `open_document_source`, with `{type: type_id, input: sourceText(source)}`.
+- Why: the open door of a document type is its readable formats, so the service turns an entry into the two facts
+  the framework's open flow takes - the type and its canonical source text (`appfw-document-model.md` 2.9); no
+  product command is named by the type registration or by the shell. The source is spelled with the one canonical
+  text rule, so the scheme is never dropped; the page offers a row only when the file flow can open the source (a
+  `file` source with a readable suffix) - a second medium's entries become reopenable when its provider owns that
+  resolution (`appfw-document-model.md` 9.2).
+- Boundary: a type with no readable format has no open door and its entries answer nothing; a type's entry whose
+  source the file flow cannot resolve is answered by the service and not listed by the page; the command name
+  (`open_document_source`) is the shell's (`app_shell`), not this service's; a surface that applies a
+  `CommandPolicy` hides the whole Recent list when that command is hidden.
 
 ### 2.3 Recording comes from the manager's event (G1, G5)
 
 - What: the service listens to `DocumentManager::opened` and records every document that carries a valid source
   (`RecentDocuments::remember(Document)` - source, type id, title; a document without a source is ignored).
-- Why: every opener (`open_mesh`, `open_device`, `open_scene` and a future one) enters the open set through the same
-  manager event, so no open command carries a "record me" line and no product can forget it.
+- Why: every path into the open set (the open flow, a payload opener) enters through the same manager event, so no
+  command carries a "record me" line and no product can forget it.
 - Boundary: no manager event announces a source changing under a live document, so the save-as success paths state the
   document again - `app_shell`'s `SaveDocumentAsCommand` and robotstudio's close-time save (`CloseQuestion.cpp`).
 
@@ -100,14 +109,16 @@ items in a Backstage page that is rebuilt whenever the list changes.
 - Why: an item bound to a command is the Backstage's one item vocabulary - its enabled state and tooltip follow the
   command manager, and choosing it closes the Backstage before the command runs (`appfw-backstage.md` 2.10). The shell
   owns the standard UI and the standard document vocabulary (`appfw-app-hosts.md` 2.17), so the page is the shell's.
-- Boundary: an entry whose type has no opener, or whose command the product's `CommandPolicy` does not show, is not
-  offered - a row that reopens nothing is not an entry; a page left with no row is never added.
+- Boundary: an entry whose type is not registered, has no readable format, or whose source the shell's file flow
+  cannot resolve (`readerForSource()`), or the product's `CommandPolicy` hides `open_document_source`, is not offered
+  - a row that reopens nothing is not an entry; a page left with no row is never added.
 
 ### 2.6 The page is rebuilt when the list changes (G1, G7)
 
-- What: `RecentPage` connects to `RecentDocuments::changed`; remembering an entry, clearing the list and registering an
-  opener all fire it, and the page is withdrawn by its provider and rebuilt from the list as it is now.
-- Why: the persisted list is loaded before a product plugin registers its openers (the shell loads before the products),
+- What: `RecentPage` connects to `RecentDocuments::changed`; remembering an entry, clearing the list and registering a
+  document type or a readable format for it all fire it (`RecentDocuments` follows `DocumentManager::types_changed`
+  for the last), and the page is withdrawn by its provider and rebuilt from the list as it is now.
+- Why: the persisted list is loaded before a product plugin registers its types (the shell loads before the products),
   and documents are opened while the application runs - the page's rows are a projection of the list at one moment.
 - Boundary: the withdrawal is `Backstage::removePages(provider)` with the page's own provider, so a rebuild touches no
   other shell page; the page's items are owned by `RecentPage` (the page never owns an item) and are released with it.
@@ -133,7 +144,7 @@ items in a Backstage page that is rebuilt whenever the list changes.
 |---|---|---|---|
 | F1 | The list | `RecentDocuments` keeps entries most recent first, one row per source, at most `kMaxEntries`, and fires `changed` only when something changed | landed |
 | F2 | Automatic recording | a document opened with a valid source enters the list; save-as states the document again | landed |
-| F3 | Reopeners | a product registers the command that reopens each document type; `reopenFor` builds the command call | landed |
+| F3 | Reopeners | the type's readable formats are its open door; `reopenFor` answers `{type_id, source}` (the canonical source text) for a type with `can_open`, and the Recent page lists a row only when the file flow resolves the source | landed |
 | F4 | Persistence | the list and the last directory are stored per product in the shared configuration | landed |
 | F5 | The last directory | `RecentDirectories::startPath` / `remember` / `lastDirectory` | landed |
 | F6 | The Backstage Recent page | `app_shell`'s `RecentPage`: command items from the list, rebuilt on change, absent when empty | landed |
@@ -166,15 +177,21 @@ items in a Backstage page that is rebuilt whenever the list changes.
 
 ### 3.1.3 F3 Reopeners
 
-- **Behaviour**: `registerOpener(type_id, command, argument)` registers how a type is reopened (one per type, no empty
-  name) and fires `changed`; `openerFor(type_id)` answers the registration; `reopenFor(entry)` answers
-  `RecentReopen{command, CommandArguments{ argument = source.address }}`, or nothing when the type has no opener.
-- **Constraints** (C3): an opener is a command name plus one parameter name; no command is looked up here.
-- **Requirements** (R3): a second registration for the same type is refused; the reopened command receives the address
-  text as its declared argument.
-- **Acceptance** (T3): `RecentDocumentsTest.ReopeningIsTheRegisteredOpener`.
-- **Caveat** (N3): the command's own declaration checks the argument at dispatch; a command whose parameter is not named
-  as the opener states is refused there, not here.
+- **Behaviour**: `reopenFor(entry)` reads the entry's type through `DocumentManager::typeInfo()` and, when the type
+  exists and has a readable format (`DocumentTypeInfo.can_open`), answers `RecentReopen{ type_id = entry.type_id,
+  source = entry.source }`; nothing when the type is unknown, has no readable format, or has no valid source. The
+  shell's `RecentPage` lists the row only when the shell's file flow resolves the source (`readerForSource()`), and
+  dispatches `open_document_source` with `{type: type_id, input: sourceText(source)}`, so the scheme is preserved.
+- **Constraints** (C3): the service names no command; reopenability is `DocumentTypeInfo.can_open` (a type fact
+  derived from its readable formats), and whether the page offers the entry is a (type, source) fact the shell's file
+  flow answers (`readerForSource()`, `appfw-document-model.md` 2.12); the source text is the canonical `scheme:address`.
+- **Requirements** (R3): a reopened entry carries `type_id` and `sourceText(source)` (the whole source), never the
+  address alone.
+- **Acceptance** (T3): `RecentDocumentsTest.ReopeningIsTheTypesRegisteredOpenCommand`;
+  `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage` (an entry whose source the file flow cannot resolve
+  is not listed).
+- **Caveat** (N3): the open flow's own resolution (suffix -> format) and its prompt belong to the shell's file flow
+  (`app_shell`'s `DocumentFileFlow`); this service names only the type and the source.
 
 ### 3.1.4 F4 Persistence
 
@@ -201,10 +218,13 @@ items in a Backstage page that is rebuilt whenever the list changes.
 ### 3.1.6 F6 The Backstage Recent page
 
 - **Behaviour**: `RecentPage::install(window, policy)` builds the page from the list (`vine.backstage.recent`, provider
-  `app_shell.recent`), one item per reopenable entry (title as text, command and arguments from `reopenFor`), placed
+  `app_shell.recent`), one item per reopenable entry (title as text; `open_document_source` with the type and the
+  source text from `reopenFor`, listed only when the shell's file flow resolves the entry's source through
+  `readerForSource()`), placed
   after the page with role `Open`; a change to the list withdraws and rebuilds the page; a list with nothing reopenable
   leaves no page; `uninstall()` (and the destructor) withdraws it.
-- **Constraints** (C6): the shell no longer knows any product command; the policy hides a command's rows.
+- **Constraints** (C6): the shell names only the framework's open command; the policy hides the list when that
+  command is hidden.
 - **Requirements** (R6): the newest entry is the first row; the page is not added when it would be empty; a rebuild
   withdraws only this page (its provider).
 - **Acceptance** (T6): `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage`.
@@ -230,14 +250,13 @@ items in a Backstage page that is rebuilt whenever the list changes.
 | Interface | Contract | Note |
 |---|---|---|
 | `RecentDocuments::kMaxEntries` | how many entries the list keeps | 10 |
-| `RecentDocuments::changed` | fired after an entry was remembered, the list was cleared or an opener was registered | `Event<RecentDocuments, EventArgs>` |
+| `RecentDocuments::changed` | fired after an entry was remembered, the list was cleared or a type / format that makes an entry reopenable was registered | `Event<RecentDocuments, EventArgs>` |
 | `RecentDocuments::entries` | the entries, most recent first | borrowed until the next change |
 | `RecentDocuments::empty` | whether the list holds no entry | |
 | `RecentDocuments::remember` | records an entry, or a document the application holds | ignores a missing source |
 | `RecentDocuments::clear` | empties the list | fires `changed` once, only when it was non-empty |
-| `RecentDocuments::registerOpener` | registers how a type is reopened | one per type; fires `changed` |
-| `RecentDocuments::openerFor` | the registration for a type | borrowed; nullptr when none |
-| `RecentDocuments::reopenFor` | the command and arguments that reopen an entry | `std::nullopt` without an opener |
+| `RecentDocuments::reopenFor` | the type id and source that reopen an entry | `std::nullopt` when the entry's type is not openable (no readable format); the shell's Recent page lists the row only when `readerForSource()` answers a reader for its source | <!-- drift-ok --> |
+| `RecentReopen` | `{ type_id, source }`: what reopens one entry | the shell dispatches `open_document_source` with them | <!-- drift-ok --> |
 | `RecentDocuments::configKey` | the configuration key of a product's list | `files.recent.<product_id>` |
 
 ### 4.2 RecentDirectories
@@ -264,13 +283,13 @@ items in a Backstage page that is rebuilt whenever the list changes.
 
 - C1: the recent services are application-thread objects, like the document manager and the configuration they read.
 - C2: an entry holds a value (`DocumentSource`, type id, title), never a pointer to a document.
-- C3: one opener per document type; a reopen is a command call and nothing else.
+- C3: reopenability is `can_open` (a readable format exists); a reopen is the framework's open flow with the entry's type id and canonical source text (`scheme:address`) and nothing else; the page lists a row only when the shell's file flow resolves the source (`readerForSource()`).
 - C4: the list and the directory are stored per `product_id`; an unscoped key is used only by a host with an empty id.
 - C5: an entry without a valid source is never recorded; a document without a source is never recorded.
 - R1: the list is bounded by `kMaxEntries`, deduplicated by source and ordered most recent first.
-- R2: a change to the list (remember, clear, opener registered) is announced once through `changed`; an equal state is
-  not announced.
-- R3: a surface never copies the list: the shell reads `entries()` and `reopenFor()` when it builds the page.
+- R2: a change to the list (remember, clear, a document type registered) is announced once through `changed`; an
+  equal state is not announced.
+- R3: a surface never copies the list: the shell reads `entries()` and `reopenFor()` when it builds the page; a reopen carries `type_id` and `sourceText(entry.source)`, never the address alone.
 - N1: the stored list is skipped, entry by entry, when it does not read back; nothing throws.
 - N2: a directory the user deleted answers empty from `lastDirectory()`.
 
@@ -284,12 +303,13 @@ items in a Backstage page that is rebuilt whenever the list changes.
 - How to prevent it: every save-as success path calls `RecentDocuments::remember(Document)`; today
   `SaveDocumentAsCommand` and robotstudio's `CloseQuestion.cpp`.
 
-### 6.2 An opener registered after the page was built
+### 6.2 An open entry registered after the page was built
 
-- How it fails: persisted entries exist, the shell builds the page before a product registers its opener, every entry is
-  skipped and the page never appears.
+- How it fails: persisted entries exist, the shell builds the page before a product registers its document type, every
+  entry is skipped and the page never appears.
 - How to detect it: a list with entries shows no Recent page.
-- How to prevent it: `registerOpener` fires `changed`, and `RecentPage` rebuilds on it (2.6).
+- How to prevent it: registering a document type or a readable format for it fires `DocumentManager::types_changed`;
+  `RecentDocuments` re-announces `changed`, and `RecentPage` rebuilds on it (2.6).
 
 ### 6.3 A rebuild moves the selected page
 
@@ -312,6 +332,7 @@ items in a Backstage page that is rebuilt whenever the list changes.
 | D6 | A recent-directories list and a per-dialog-kind split | no consumer; one directory answers where the dialog opens (G8) | — |
 | D7 | Store the list as a `ConfigItem` (visible in the `ConfigWindow`) | the list is state, not a setting a user edits by hand (G1) | — |
 | D8 | A body page widget listing the files | the Backstage's item vocabulary is a command-bound `RibbonAction`; a second list widget repeats it (`appfw-backstage.md` F7, G1) | — |
+| D9 | `open_entry` as the reopen target beside the readable formats | the open door would be declared twice and a plugin format would reopen only if the registered command followed a recipe; the formats are the door (`appfw-document-model.md` 2.7) | `../decisions/ADR-2026-12-22-a-document-format-is-a-registered-codec.md` |
 
 ## 8. Tests and Acceptance
 
@@ -319,7 +340,7 @@ items in a Backstage page that is rebuilt whenever the list changes.
 |---|---|---|
 | T1 | remember moves to front, deduplicates by source, bounds the list, fires `changed` only on change | `RecentDocumentsTest.RememberingMovesToFrontDeduplicatesAndBounds`, `RecentDocumentsTest.ChangedFiresOnlyWhenTheListChanged` |
 | T2 | an opened document with a source is recorded; one without a source is not; `remember(Document)` records a saved document | `RecentDocumentsTest.AnOpenedDocumentWithASourceIsRecorded`, `RecentDocumentsTest.RememberingADocumentRecordsItsSourceTypeAndTitle` |
-| T3 | one opener per type; `reopenFor` answers the command and the address as its argument | `RecentDocumentsTest.ReopeningIsTheRegisteredOpener` |
+| T3 | `reopenFor` answers the type id and `sourceText(entry.source)` (scheme included) for a type with `can_open`; the page lists a row only when the file flow resolves the source | `RecentDocumentsTest.ReopeningIsTheTypesRegisteredOpenCommand` |
 | T4 | the list and the directory are per product, persisted, and a malformed entry is skipped | `RecentDocumentsTest.TheListIsPersistedPerProduct`, `RecentDirectoriesTest.TheDirectoryIsProductScopedAndPersisted` |
 | T5 | the start path rule and the stored directory's existence check | `RecentDirectoriesTest.TheStartPathPrefersTheSuggestionThenTheLastDirectory` |
 | T6 | the shell's Recent page: one item per reopenable entry, newest first, after the Open page, policy-filtered, absent when empty | `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage` |
@@ -328,10 +349,12 @@ items in a Backstage page that is rebuilt whenever the list changes.
 
 ### 9.1 Current status
 
-F1-F7 are landed: `RecentDocuments` and `RecentDirectories` are built by `Application::initialize()`; meshstudio
-registers `open_mesh` for `model`, robotstudio `open_device` for `device` and `open_scene` for `scene`; the shell's
+F1-F7 are landed: `RecentDocuments` and `RecentDirectories` are built by `Application::initialize()`; the products
+register their formats (meshstudio the meshio formats for `model`, robotstudio `.rsdev` / `.rscell`); the shell's
 `RecentPage` sits in `app_shell`; the framework's pickers (`CommandParameterDialog`, `ConsoleInputPicker`) and
-robotstudio's two own dialogs use the last directory.
+robotstudio's two own dialogs use the last directory. `reopenFor()` answers `{type_id, source}` - reopenable is
+`can_open` - and the shell's Recent page lists a row only when the shell's file flow resolves its source and
+dispatches `open_document_source` with `{type, input: sourceText(source)}`.
 
 ### 9.2 Known gaps / backlog
 
@@ -343,6 +366,9 @@ robotstudio's two own dialogs use the last directory.
 
 - `Application` gains `recentDocuments()` / `recentDirectories()`; additive, no layout change of existing SDK types.
 - The configuration keys `files.recent.<product_id>` and `files.last_directory.<product_id>` are new; no migration.
+- The document-format registry landed 2026-12-22 (plugin ABI 47u): `RecentReopen` is `{type_id, source}` and
+  `DocumentTypeRegistration::open_entry` is removed (`appfw-document-model.md` 9.3); the Recent page lists a row only
+  when `app_shell`'s `DocumentFileFlow` resolves the source (`readerForSource()`).
 
 ## 10. References
 
@@ -357,9 +383,10 @@ robotstudio's two own dialogs use the last directory.
 ### 10.2 Documents and ADRs
 
 - `appfw-backstage.md` (F8)
-- `appfw-document-model.md` (`DocumentSource`)
+- `appfw-document-model.md` (`DocumentSource`, 2.7 / 2.9)
 - `appfw-config.md`
 - `ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md`
+- `ADR-2026-12-22-the-storage-medium-is-apart-from-the-type.md`
 
 ### 10.3 External material
 

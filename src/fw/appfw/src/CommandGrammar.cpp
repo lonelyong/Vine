@@ -7,6 +7,7 @@
 #include <utility>
 
 #include <vine/Format.hpp>
+#include <vine/appfw/Document.hpp>
 
 #include "CommandLineToken.hpp"
 #include "TextConstraint.hpp"
@@ -92,6 +93,7 @@ String kindLabel(CommandParameterKind kind)
     case CommandParameterKind::File: return String(u8"file");
     case CommandParameterKind::Directory: return String(u8"directory");
     case CommandParameterKind::Choice: return String(u8"choice");
+    case CommandParameterKind::Source: return String(u8"source (scheme:address)");
     }
     return String(u8"value");
 }
@@ -305,6 +307,13 @@ bool convertTypedValue(const CommandValue& input, const CommandParameter& parame
         // text is a value in its own right, which is why only the path kinds refuse it here; a text that must not be
         // empty says so in its constraint (`min_length = 1`).
         if (const String* text = input.stringValue(); text != nullptr && !text->empty()) {
+            value = CommandValue(*text);
+            return true;
+        }
+        return false;
+    case CommandParameterKind::Source:
+        // A source text has the canonical `scheme:address` form and nothing else (sourceFromText() is the one rule).
+        if (const String* text = input.stringValue(); text != nullptr && sourceFromText(*text).has_value()) {
             value = CommandValue(*text);
             return true;
         }

@@ -111,8 +111,7 @@
 #include "commands/AddRigidObjectCommand.hpp"
 #include "commands/AssignVisualMaterialCommand.hpp"
 #include "commands/MountObjectCommand.hpp"
-#include "commands/OpenDeviceCommand.hpp"
-#include "commands/OpenSceneCommand.hpp"
+#include "commands/OpenDocumentSourceCommand.hpp"
 #include "commands/ReloadRoboticsDocumentCommand.hpp"
 #include "commands/RemoveLinkCommand.hpp"
 #include "commands/RemoveCollisionCommand.hpp"
@@ -172,8 +171,8 @@ bool registerRobotTypes(vn::appfw::DocumentManager& documents)
 bool registerDocumentOpeners(vn::appfw::DocumentManager& documents)
 {
     robotstudio::installRobotStudioOpeners(documents);
-    for (const vn::appfw::DocumentTypeInfo& type : documents.types()) {
-        if (type.type_id == vn::String(kDeviceType) && !type.payload_types.empty()) {
+    for (const vn::appfw::DocumentOpenerInfo& opener : documents.openers()) {
+        if (opener.type_id == vn::String(kDeviceType)) {
             return true;
         }
     }
@@ -381,17 +380,10 @@ robotstudio::DeviceDocument* openFixtureDevice(vn::appfw::DocumentManager& docum
     const std::filesystem::path package = std::filesystem::temp_directory_path() / temp_name;
     std::filesystem::copy_file(asset, package, std::filesystem::copy_options::overwrite_existing);
 
-    auto read = robotstudio::kit::readDeviceFile(package);
-    if (read.device == nullptr) {
-        ADD_FAILURE() << read.reason.as_std_str();
-        return nullptr;
-    }
-
-    robotstudio::LoadedDevicePayload payload;
-    payload.display_name = vn::String(u8"robot");
-    payload.source       = { vn::String(u8"file"), vn::String::fromLocal8Bit(package.string().c_str()) };
-    payload.device       = std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device));
-    return dynamic_cast<robotstudio::DeviceDocument*>(documents.open(&payload));
+    // The product's rsdev format is the one door: it reads the package into the LoadedDevicePayload opener, and the
+    // manager records the source and the format on the document.
+    return dynamic_cast<robotstudio::DeviceDocument*>(
+      documents.openFormat(robotstudio::DeviceDocument::kTypeId, u8"rsdev", vn::appfw::fileSource(package)));
 }
 
 /// A new scanner definition from the kit's catalogue, with one camera mount (a link on a fixed joint).
@@ -1560,14 +1552,16 @@ TEST(RobotStudioTest, ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource)
     ASSERT_NE(nullptr, document);
     ASSERT_FALSE(document->source().valid()) << "a new document has nowhere to be written back to";
 
-    // The type states its own package - the only format a save writes.
-    const std::vector<vn::String> extensions = document->saveExtensions();
-    ASSERT_EQ(1u, extensions.size());
-    EXPECT_TRUE(vn::String(u8"rsdev") == extensions.front()) << "a device is saved as its .rsdev package";
+    // The type states its own package - the only writable format, whose suffix hints derive the save facts.
+    const std::optional<vn::appfw::DocumentTypeInfo> info = documents->typeInfo(kDeviceType);
+    ASSERT_TRUE(info.has_value());
+    ASSERT_EQ(1u, info->save_extensions.size());
+    EXPECT_TRUE(vn::String(u8"rsdev") == info->save_extensions.front()) << "a device is saved as its .rsdev package";
 
     const std::filesystem::path loose = std::filesystem::temp_directory_path() / "robotstudio-loose-save.vdev";
     std::filesystem::remove(loose);
-    EXPECT_FALSE(document->saveAs(vn::appfw::fileSource(loose))) << "a loose .vdev is not a save target";
+    EXPECT_FALSE(documents->saveAs(*document, vn::appfw::fileSource(loose), u8"rsdev"))
+      << "the writer refuses a loose .vdev path";
     EXPECT_FALSE(document->source().valid()) << "a refused save-as records nothing";
     EXPECT_FALSE(std::filesystem::exists(loose));
 
@@ -1577,13 +1571,15 @@ TEST(RobotStudioTest, ADocumentSavesAsAPackageAndKeepsThatFileAsItsSource)
     std::filesystem::remove(package);
     document->commitChange();
     EXPECT_TRUE(document->isDirty());
-    ASSERT_TRUE(document->saveAs(vn::appfw::fileSource(package)));
+    ASSERT_TRUE(documents->saveAs(*document, vn::appfw::fileSource(package), u8"rsdev"));
     EXPECT_TRUE(std::filesystem::exists(package));
     EXPECT_TRUE(document->source() == vn::appfw::fileSource(package));
+    EXPECT_EQ(document->format(), vn::String(u8"rsdev"));
     EXPECT_FALSE(document->isDirty());
 
     document->commitChange();
-    EXPECT_TRUE(document->save());
+    EXPECT_TRUE(documents->canSave(*document));
+    EXPECT_TRUE(documents->save(*document));
     EXPECT_FALSE(document->isDirty()) << "save() writes back through the source the save-as recorded";
     std::filesystem::remove(package);
 }
@@ -1681,8 +1677,8 @@ TEST(RobotStudioTest, TheSaveAnswerIsTheWritesOwnOutcome)
     ASSERT_TRUE(registerRobotTypes(documents));
     ASSERT_TRUE(registerDocumentOpeners(documents));
 
-    // A document with a source: the write half is the type's own save(), and a successful write is what lets the close
-    // happen - which is the whole point of asking before the content goes.
+    // A document with a source: the write half is the manager's save verb through the type's rsdev format, and a
+    // successful write is what lets the close happen - which is the whole point of asking before the content goes.
     auto* saved = openFixtureDevice(documents, "robotstudio-close-save.rsdev");
     ASSERT_NE(nullptr, saved);
     saved->commitChange();
@@ -1692,9 +1688,10 @@ TEST(RobotStudioTest, TheSaveAnswerIsTheWritesOwnOutcome)
         const InstalledCloseQuestion question{
           documents, robotstudio::CloseQuestion{
                        [](const vn::appfw::Document&) { return robotstudio::KeepChangesAnswer::Save; },
-                       [](vn::appfw::Document& document) {
-                           return document.save() ? vn::appfw::CloseAnswer::allow()
-                                                  : vn::appfw::CloseAnswer::refuse(vn::String(u8"could not be written"));
+                       [&documents](vn::appfw::Document& document) {
+                           return documents.save(document)
+                                    ? vn::appfw::CloseAnswer::allow()
+                                    : vn::appfw::CloseAnswer::refuse(vn::String(u8"could not be written"));
                        }}};
         EXPECT_TRUE(documents.close(saved).isClosed()) << "the answered save settled the refusal the document raised";
     }
@@ -1924,7 +1921,8 @@ TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
 
     auto* commands = vn::appfw::Application::current()->commandManager();
     ASSERT_NE(nullptr, commands);
-    (void)commands->registerCommand<robotstudio::OpenDeviceCommand>(vn::String(u8"open_device"));
+    (void)commands->unregisterCommand(vn::String(u8"open_document_source"));
+    (void)commands->registerCommand<vn::app_shell::OpenDocumentSourceCommand>(vn::String(u8"open_document_source"));
 
     const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
     const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-device.rsdev";
@@ -1933,9 +1931,10 @@ TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
     vn::appfw::CommandTarget target;
     // The read hops to a worker, so the task is driven by the dispatcher's pump (a plain `.result()` would deadlock).
     const auto opened = vn::appfw::MainThreadDispatcher::runToCompletion(commands->executeCommandAsync(
-      vn::String(u8"open_device"),
+      vn::String(u8"open_document_source"),
       vn::appfw::CommandArguments::fromValues(
-        { { vn::String(u8"input"), vn::appfw::CommandValue(vn::String::fromLocal8Bit(package.string().c_str())) } }),
+        { { vn::String(u8"type"), vn::appfw::CommandValue(vn::String(u8"device")) },
+          { vn::String(u8"input"), vn::appfw::CommandValue(vn::appfw::sourceText(vn::appfw::fileSource(package))) } }),
       target));
     ASSERT_EQ(vn::appfw::CommandStatus::Success, opened.status()) << opened.message().as_std_str();
 
@@ -1962,7 +1961,8 @@ TEST(RobotStudioTest, OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt)
 
     auto* commands = vn::appfw::Application::current()->commandManager();
     ASSERT_NE(nullptr, commands);
-    (void)commands->registerCommand<robotstudio::OpenSceneCommand>(vn::String(u8"open_scene"));
+    (void)commands->unregisterCommand(vn::String(u8"open_document_source"));
+    (void)commands->registerCommand<vn::app_shell::OpenDocumentSourceCommand>(vn::String(u8"open_document_source"));
 
     const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-scene.rscell";
     const auto                  saved   = robotstudio::kit::saveWorkcellFile(*cellWithOnePart(u8"part"), package);
@@ -1970,9 +1970,10 @@ TEST(RobotStudioTest, OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt)
 
     vn::appfw::CommandTarget target;
     const auto opened = vn::appfw::MainThreadDispatcher::runToCompletion(commands->executeCommandAsync(
-      vn::String(u8"open_scene"),
+      vn::String(u8"open_document_source"),
       vn::appfw::CommandArguments::fromValues(
-        { { vn::String(u8"input"), vn::appfw::CommandValue(vn::String::fromLocal8Bit(package.string().c_str())) } }),
+        { { vn::String(u8"type"), vn::appfw::CommandValue(vn::String(u8"scene")) },
+          { vn::String(u8"input"), vn::appfw::CommandValue(vn::appfw::sourceText(vn::appfw::fileSource(package))) } }),
       target));
     ASSERT_EQ(vn::appfw::CommandStatus::Success, opened.status()) << opened.message().as_std_str();
 

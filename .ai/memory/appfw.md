@@ -308,8 +308,9 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   slot, not "replay `open(payload)`".
 - A location is **`Vfs` + a virtual path**, not a bare `path`; core does not know `Vfs` (appfw does not link
   iobase).
-- `DocumentSource` is a value type and is not derived; "no source" = an empty value; parameterless `save()`
-  writes back to the source and the base class refuses by default.
+- `DocumentSource` is a value type and is not derived; "no source" = an empty value. Saving goes through the
+  registered document format: `DocumentManager::canSave` / `save` / `saveAs` run the type's `content` callback and a
+  format's `write`; `Document::format()` names the format; the `Document` save virtuals are gone (F10, 2026-12-22).
 - Three contracts: the `Vfs` is borrowed and must outlive the document; the `Vfs` is lock-free (one instance
   must not be touched by two threads); the payload is valid only during `open()`.
 - The view layer exists only in `GuiApplication`: `DocumentView` + `DocumentViewRegistry` +
@@ -1028,14 +1029,64 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 
 - **`RecentDocuments`** (`RecentDocuments.hpp`): the product's recent documents - `entries()` most recent first,
   `remember(RecentDocument)` / `remember(Document)` (the same source moves to the front, capped at `kMaxEntries` = 10,
-  persisted, fires `changed`), `clear()`, `registerOpener(type_id, command, argument)` (one per type, fires `changed`),
-  `openerFor`, `reopenFor(entry)` -> `RecentReopen{command, arguments}` with the source address as the declared
-  argument. Key `files.recent.<product_id>` (`configKey`): a String array of compact JSON objects.
+  persisted, fires `changed`), `clear()`, `reopenFor(entry)` -> `RecentReopen{type_id, source}` when the entry's type
+  can open (`DocumentTypeInfo.can_open`; the shell's Recent page lists only a row the shell's file-flow resolver opens
+  and dispatches `open_document_source` with `{type, input: sourceText}`). It follows
+  `DocumentManager::types_changed` and re-fires `changed` when a type or a format is registered. Key
+  `files.recent.<product_id>` (`configKey`): a String array of compact JSON objects (ADR-2026-12-22,
+  `appfw-document-model.md` 2.7 / 2.9).
 - **Recording is automatic**: the service connects `DocumentManager::opened` and calls `remember(Document)` (source +
   type id + title; a document without a source is ignored). Save-as has no manager event: `SaveDocumentAsCommand` and
   robotstudio's `CloseQuestion.cpp` call `remember(document)` on success.
-- **Products register reopeners** in their load: meshstudio `model -> open_mesh/input`; robotstudio
-  `device -> open_device/input`, `scene -> open_scene/input`.
+- **Document types declare a content callback; the formats derive the open/save facts (F10, landed 2026-12-22 ABI 47u)**:
+  `DocumentTypeRegistration` carries `type_id / display_name / description / icon / creation / create / content`;
+  `DocumentTypeInfo` derives `can_open` / `can_save` / `save_extensions` from `formats(type_id)` (`typeInfo()` builds
+  the record on demand); `DocumentManager::openers()` returns `DocumentOpenerInfo`; `types_changed` fires after
+  `registerType()` and `registerFormat()`. Source helpers: `sourceText()` / `sourceFromText()` (`Document.hpp`),
+  `CommandParameterKind::Source`, `UserIO::askSourceAsync()` (base implementation = local file picker returning
+  `fileSource(path)`), and `open_document_source` declares `type` + optional `input` as `Source`, parses via
+  `sourceFromText()` and accepts the `file` scheme only (the product open commands are retired).
+- **Document-format registry (landed 2026-12-22, plugin ABI 47u)**:
+  `DocumentManager::registerFormat(DocumentFormatRegistration { type_id, name, extensions, read, write })`; a format
+  is readable when `read` is set, writable when `write` is set. `read(source, range)` is WORKER-SAFE and returns a
+  payload (Object) the type's opener accepts (NEVER a Document; it decides the schemes it accepts);
+  `write(const Object& content, source)` runs on the APPLICATION THREAD (no progress range: the manager runs it between
+  the type's `content` callback and `Document::markSaved()`) and receives the type's content payload (`DocumentTypeRegistration::content`, the document -> payload inverse of the opener; a `write` format whose
+  type has no `content` callback is refused). `formats(type_id)` -> `DocumentFormatInfo { type_id, name, extensions,
+  owner, can_read, can_write }` (no callbacks); `findFormat(type_id, name)` / `formatForExtension(type_id, ext)` (ASCII
+  case-insensitive, leading '.' ok); `readerForFormat` / `readerForExtension` -> `DocumentFormatReader { type_id, name,
+  read }` (the worker value); `openFormat(type_id, format, source, progress)` (whole flow) / `openFormatPayload(type_id,
+  format, source, payload)` (app-thread install half); `canSave(document)` (= recorded format writable + source valid),
+  `save(document)`, `saveAs(document, source, format)`; `Document::format()` beside `source()`, `Document::markSaved()`
+  the protected virtual hook (the manager records source + format on openFormat/openFormatPayload before `opened` and
+  after a successful saveAs; `ContentDocument` overrides it, and its `markClean()` is gone). `DocumentTypeRegistration` loses `can_save` / `save_extensions` / `open_entry` and gains `content`;
+  `DocumentTypeInfo` derives `can_open` / `can_save` / `save_extensions` from the formats (and `open_entry` is
+  removed, as is `DocumentOpenEntry`); `Document::save()` / `saveAs()` / `saveExtensions()` virtuals are removed;
+  `types_changed` also fires on `registerFormat()`; `meshio` stays a built-in library. Open flow (ONE command, the
+  formats are the door): the shell's file flow (`app_shell`'s `DocumentFileFlow`, one module reading `formats(type_id)`
+  at call time: `openFilters()` = readable formats with a file suffix, `readerForSource()` = a `file` source's path
+  suffix -> `readerForExtension()`, `saveFilters()` = writable formats with a file suffix, recorded format first).
+  `open_document_source` (`type` required, `input` optional Source) asks through `UserIO::askSourceAsync()` with
+  `SourceReadOptions.filters = openFilters()` (`FileFilter { label, extensions }`), resolves a `file` source through
+  `readerForSource()` (a non-`file` scheme / an unknown suffix -> a sentence naming the scheme / the readable
+  suffixes), runs `read` on a worker (`runOnWorker` inside `workerStage`), then `openFormatPayload()` + `setCurrent()`
+  in `installStage`, outputs `document`/`type`; product open commands (`open_mesh`, `open_device`, `open_scene`)
+  retired; `FilePages` lists the types with a file open flow and binds `open_document_source` with `type=<id>`;
+  `RecentDocuments::reopenFor()` -> `{type_id, source}` and the Recent page lists only a row `readerForSource()` opens
+  and dispatches `open_document_source`.
+  Save-as: `FileReadOptions.filters` = the writable formats with a suffix (recorded format first; no askChoiceAsync);
+  the picked path's suffix must name a writable format (`formatForExtension()`), otherwise refused listing the
+  writable suffixes; `save_document` gate = `canSave()`. `UserIO` gains `FileFilter` + `filters` on `FileReadOptions` /
+  `SourceReadOptions` (no new virtual). ADR-2026-12-22-a-document-format-is-a-registered-codec.md,
+  `appfw-document-model.md` 2.12 / F10.
+- **The shell's standard pages**: `app_shell::FilePages` (provider `app_shell.files`) builds the Backstage
+  `vine.backstage.open` and `vine.backstage.save` pages from the registry, rebuilt on `types_changed`; a page
+  exists only when at least one shown entry does. Products contribute only product-specific pages (meshstudio
+  `Export`, robotstudio `New`); the Open page lists the types with a file open flow (a readable format
+  with a file suffix) and binds the shell's `open_document_source` with the type id.
+  `gui::buildBackstageCommandPage()` in `CommandItems.hpp` is the filtered page-builder
+  used by `FilePages`. Trap: `CommandArguments::empty()` reports tokens only - typed `fromValues()` arguments have
+  empty()==true, so check `values().empty()` too when deciding "entry states no arguments".
 - **`RecentDirectories`** (`RecentDirectories.hpp`): `lastDirectory()` (empty when the stored directory is gone),
   `startPath(suggested)` (a suggestion with a parent stands; a bare name joins the last directory; empty -> platform
   default), `remember(picked)` (a directory is stored, a file contributes its parent). Key
@@ -1046,7 +1097,8 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - **The shell's `RecentPage`** (app_shell): page `vine.backstage.recent`, provider `app_shell.recent`, placed after role
   `Open`, rebuilt on `changed`, absent when nothing is reopenable (no opener for the type, or the command hidden by
   `CommandPolicy`).
-- Traps: the page is built before product plugins register openers (which is why `registerOpener` fires `changed`); the
-  configuration is shared across products (`Vine.json`), so every key is product-scoped.
+- Traps: the page is built before product plugins register document types (a type carrying an open command fires
+  `DocumentManager::types_changed`, which `RecentDocuments` re-announces as `changed`); the configuration is shared
+  across products (`Vine.json`), so every key is product-scoped.
 - Witnesses: `RecentDocumentsTest.*`, `RecentDirectoriesTest.*` (test_appfw),
   `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage` (test_gui).

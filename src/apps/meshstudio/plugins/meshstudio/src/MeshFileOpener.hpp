@@ -2,6 +2,7 @@
 
 #include <memory>
 
+#include <meshstudio/kit/ModelDocumentPayload.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/logging/Log.hpp>
@@ -114,6 +115,31 @@ inline std::unique_ptr<vn::appfw::Document> openLoadedModelPayload(const LoadedM
         return detail::rejectModel(vn::String(u8"the loaded model ") + *rejection);
     }
     return std::make_unique<ModelDocument>(payload.display_name, payload.source, payload.model);
+}
+
+/**
+ * @brief Turns the kit's content payload into a model document (the public creation entry, `meshstudio.md` 2.20).
+ *
+ * @details
+ * - The opener is the one door a `model` document is built through: a plugin that fills a
+ *   `kit::ModelDocumentPayload` (or a format's `read` returning one) gets the ordinary `model` document with the
+ *   type's acceptance rule applied (`prepareModelForViewer()`).
+ * - The payload states no source, so the document records none: `reload_document` refuses it and a save-as names a
+ *   writable format (`N15`). A format-opened document gets its source from DocumentManager::openFormat().
+ * - A null model, or a model the viewer refuses, answers nullptr (the reason is logged).
+ *
+ * @param payload The model and its display name; borrowed for the call.
+ * @return The new document (the caller owns it), or an empty pointer.
+ */
+inline std::unique_ptr<vn::appfw::Document> openModelDocumentPayload(const kit::ModelDocumentPayload& payload)
+{
+    if (payload.model == nullptr) {
+        return nullptr;
+    }
+    if (const auto rejection = prepareModelForViewer(*payload.model)) {
+        return detail::rejectModel(vn::String(u8"the loaded model ") + *rejection);
+    }
+    return std::make_unique<ModelDocument>(payload.display_name, payload.model);
 }
 
 } // namespace meshstudio

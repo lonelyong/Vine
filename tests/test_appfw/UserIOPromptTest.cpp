@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <deque>
+#include <filesystem>
 #include <optional>
 #include <span>
 #include <vector>
@@ -15,6 +16,7 @@
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/CommandInputRequest.hpp>
+#include <vine/appfw/Document.hpp>
 #include <vine/appfw/UserIO.hpp>
 #include <vine/async/Task.hpp>
 
@@ -40,12 +42,14 @@ class ScriptedUserIO : public vn::appfw::UserIO {
     VN_OBJECT_META_DECL;
 
   public:
-    std::deque<String>  strings;
-    std::deque<int>     ints;
-    std::deque<double>  doubles;
-    std::deque<vn::math::Point3d> points;
+    std::deque<String>               strings;
+    std::deque<int>                  ints;
+    std::deque<double>               doubles;
+    std::deque<vn::math::Point3d>    points;
+    std::deque<std::filesystem::path> files;
 
-    std::vector<String> prompts;
+    std::vector<String>                        prompts;
+    vn::appfw::UserIO::FileReadOptions         last_file_options;
 
     void putString(const String&) override
     {}
@@ -91,6 +95,19 @@ class ScriptedUserIO : public vn::appfw::UserIO {
         }
         const vn::math::Point3d answer = points.front();
         points.pop_front();
+        co_return answer;
+    }
+
+    vn::async::Task<std::optional<std::filesystem::path>> askFileAsync(const String& prompt,
+                                                                        const vn::appfw::UserIO::FileReadOptions& options) override
+    {
+        prompts.push_back(prompt);
+        last_file_options = options;
+        if (files.empty()) {
+            co_return std::nullopt;
+        }
+        std::filesystem::path answer = std::move(files.front());
+        files.pop_front();
         co_return answer;
     }
 
@@ -245,6 +262,35 @@ TEST(UserIOPromptTest, TheBaseCollectorPromptsInDeclarationOrder)
 
     expectTokens(*answer, { String(u8"--alpha"), String(u8"first"), String(u8"--count"), String(u8"3"), String(u8"--ratio"),
                             String(u8"0.5") });
+}
+
+/**
+ * @brief Pins a Source parameter's prompt: it goes through askSourceAsync() and the canonical text is the value.
+ */
+TEST(UserIOPromptTest, ASourceParameterPromptsThroughAskSourceAsync)
+{
+    ScriptedUserIO              io;
+    const std::filesystem::path path(u8"/data/cube.stl");
+    io.files = { path };
+
+    CommandParameter source = parameter(u8"input", CommandParameterKind::Source);
+    source.extensions       = { String(u8"stl") };
+    source.require_existing = false;
+
+    CommandParameterSet set;
+    set.is_default = true;
+    set.parameters = { source };
+
+    const auto answer = io.readInputAsync(u8"probe", u8"Probe", std::vector<CommandParameterSet>{ set }).result();
+    ASSERT_TRUE(answer.has_value());
+
+    const String canonical = vn::appfw::sourceText(vn::appfw::fileSource(path));
+    expectTokens(*answer, { String(u8"--input"), canonical });
+    ASSERT_EQ(io.prompts.size(), 1u);
+    EXPECT_EQ(io.prompts[0], String(u8"--input: "));
+    ASSERT_EQ(io.last_file_options.extensions.size(), 1u);
+    EXPECT_EQ(io.last_file_options.extensions.front(), String(u8"stl"));
+    EXPECT_FALSE(io.last_file_options.require_existing) << "the picker options travel with the source read";
 }
 
 /**

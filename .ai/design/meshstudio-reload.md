@@ -3,11 +3,11 @@
 > **Status**: implemented
 > **Last verified**: 2026-12-05
 > **Scope**: how the product discards a document's edits by reading its source again: the source record the
-> document needs, the one reading rule reload shares with `open_mesh`, what a successful and a failed reload do to
+> document needs, the one reading rule reload shares with the shell's open flow, what a successful and a failed reload do to
 > the document, and where the action lives in the GUI. It excludes save and undo (`M5`), a prompt before a
 > destructive action, file watching, and importing another document (`M12`).
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `ModelDocument.hpp`, `ModelRead.hpp`, `MeshFileOpener.hpp`,
-> `OpenMeshPathCommand.cpp`, `ReloadDocumentCommand.cpp`, `appfw/CommandProgress.hpp`, `MeshStudioRibbon.cpp`,
+> `ReloadDocumentCommand.cpp`, `appfw/CommandProgress.hpp`, `MeshStudioRibbon.cpp`,
 > `MeshStudioBackstage.cpp`, `ModelRenderView.hpp`, `Command.hpp`,
 > `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
 > **Backlog**: `../backlog/meshstudio.md` (`M5` shares the source record).
@@ -125,10 +125,10 @@ original.**
   other way content arrives. A reload is not an edit: no history entry, and once `M5` has a history, reload clears
   it.
 - **Why**: `G1`, `G4` - "content now equals the source" is one fact and is announced as one; `replaceModel()` +
-  `markClean()` would publish a `changed` whose content is new while `isDirty()` still says true. The verb names
+  `markSaved()` would publish a `changed` whose content is new while `isDirty()` still says true. The verb names
   the ORIGIN of the content rather than the action, because origin is what the flag records.
-- **Boundary**: `save` (`M5`) clears dirty WITHOUT changing content - the reverse operation - so it gets its own
-  verb; the two are not one function with a parameter.
+- **Boundary**: `save` (`M5`) clears dirty WITHOUT changing content - the reverse operation - through the manager's
+  `markSaved()` hook (`appfw-document-model.md` `2.6`); the two are not one function with a parameter.
 
 ### 2.6 The action is a command, and the Edit tab's Document group binds it
 
@@ -144,17 +144,18 @@ original.**
   because `Mesh` names mesh algorithms, and it is the tab's FIRST group because it is the way back out of an edit
   whose result is not wanted - a user reaching for it is not reading through the algorithms to find it. The label
   is the verb alone: the source is stated by the command's description ("the file it was opened from"), which is
-  what the tooltip shows. The Backstage keeps the two pages whose entries choose a file (`Open`, `Export`).
+  what the tooltip shows. The Backstage keeps the file pages whose entries choose a file: the shell's `Open` page
+  (built from the model type's registered open command) and the product's `Export` page.
 - **Boundary**: the GUI entry carries no logic. The refusal reasons (no document, no readable source) are the
   command's and reach the user through the binding and the result.
 
 ### 2.7 The read runs on a worker, so the bar reports and Cancel works (G3, G10)
 
-- **What**: `reload_document` declares `CommandFlags::LongRunning`, like `open_mesh`. `execute()` copies the
-  source path on the application thread, hands the READ to `readAndInstallModelFile()` (`ModelFileStage.hpp`, the
-  command shape it shares with `open_mesh`), which runs `readModelFile()` on a worker with the command's stop and a
-  stage label naming the file, and installs the model through `adoptSourceModel()` after
-  `MainThreadDispatcher::resumeOnMainThread()`. The run is ONE scale in two stages: the read reports into the worker
+- **What**: `reload_document` declares `CommandFlags::LongRunning`. `execute()` copies the source path on the
+  application thread, resolves the readable format from the source's path suffix through
+  `DocumentManager::readerForExtension()` (the same resolver the shell's open flow uses), runs that format's `read` on
+  a worker with the command's stop and a stage label naming the file, and installs the model through
+  `adoptSourceModel()` after `MainThreadDispatcher::resumeOnMainThread()`. The run is ONE scale in two stages: the read reports into the worker
   stage and the install - `adoptSourceModel()`, whose `changed` makes the view rebuild its scene and draw - into the
   install stage, so the bar reaches 100 % with the picture rather than at the end of the parse (`meshstudio.md` 2.17,
   `N12`). The fractions `readModelFile()` already reports reach the command's ambient `ProgressHost`, so the status
@@ -198,10 +199,10 @@ original.**
 
 - **Behaviour**: `ModelDocument` takes a `DocumentSource` when it is built from a file and passes it to
   `Document::setSource()`. The address is the UTF-8 spelling of the path (`path.u8string()`), unnormalized, so
-  the same bytes turn back into the path. A document built from a memory payload has no source, and its opener's
-  registration therefore declares no `source_scheme`: that field states the scheme the opener puts in
-  `DocumentSource::scheme` (`DocumentManager.hpp`). The title stays the file name the opener chose; `export`
-  never changes the source.
+  the same bytes turn back into the path. A document built from a memory payload has no source; the source is a
+  runtime value of the document (`DocumentSource {scheme, address}`), not a declaration on the opener or the type
+  (`appfw-document-model.md` 2.7-2.8). The title stays the file name the opener chose; `export` never changes the
+  source.
 - **Constraints**: `C4`, `C5`.
 - **Requirements**: `R5`.
 - **Acceptance**: `T7`.
@@ -231,7 +232,7 @@ original.**
 | `ModelDocument` | the content owner: `model()`, `commitChange()`, `replaceModel()`, `adoptSourceModel()`, `changed` | records the source at construction; `adoptSourceModel()` is the one "content from the source" verb |
 | `MeshFilePayload` | a file path; the opener reads it | the payload of the only file door |
 | `openMeshFilePayload` | payload to document, or null | the opener's rule; reload calls the same reader |
-| `MeshStudioBackstage` | the product's Backstage pages (`Open`, `Export`) | each page holds the command that chooses a file |
+| `MeshStudioBackstage` | the product's Backstage page (`Export`); the shell's `FilePages` builds `Open` | the Export page holds the command that chooses a file |
 | `installMeshStudioRibbon` | the product's Edit tab (`Mesh` and `Document` groups) | the `Document` group carries the reload entry |
 | `addBackstageCommand` | one command-bound entry unless the policy hides the command | the entry owns no logic |
 
@@ -262,8 +263,8 @@ ModelFileReadResult readModelFile(const std::filesystem::path& path);
 - `C2` Reload reads through `readModelFile()`; it does not call `MeshLoader` itself.
 - `C3` A failed read leaves the model, the dirty flag and the source unchanged, and answers `Failed` with the
   reader's reason.
-- `C4` The source is set once, by the opener that built the document; `export` never changes it; a
-  registration's `source_scheme` states only what its opener actually puts in `DocumentSource::scheme`.
+- `C4` The source is set once, by the opener that built the document; `export` never changes it; the source is a
+  runtime `DocumentSource` value, not a registration declaration.
 - `C5` Recording a source does not change `canClose()` while `save` does not exist.
 - `C6` `adoptSourceModel()` is the only "content from the source" entry: one recount, clean, one `changed`
   trigger; a reload creates no history entry and clears an existing one (`M5`).
@@ -281,8 +282,8 @@ ModelFileReadResult readModelFile(const std::filesystem::path& path);
 - `R3` A successful reload leaves the document clean.
 - `R4` A failed reload answers `Failed`, and the document still holds the model it held before the call.
 - `R5` A file-opened document's `source()` reports scheme `file` and an address that round-trips to the path the
-  opener read; a memory-opened document's source is invalid, and the type's listed `source_schemes` holds `file`
-  only.
+  opener read; a memory-opened document's source is invalid; `sourceText()` answers `file:<path>` for the former and
+  empty for the latter.
 - `R6` The read's fraction reaches the status bar; with no fraction reported the bar is the indeterminate form
   rather than nothing (the application thread is not blocked either way).
 - `R7` A stop request the read observes answers `Cancelled` and leaves the document's model, dirty flag and source
@@ -386,7 +387,7 @@ ModelFileReadResult readModelFile(const std::filesystem::path& path);
 | T3 | A failed reload answers `Failed` and leaves the model and the dirty flag unchanged | `MeshStudioTest.AFailedReloadLeavesTheDocumentAsItWas` |
 | T4 | A document without a source answers `NotApplicable` with a reason | `MeshStudioTest.ReloadWithoutASourceIsNotApplicable` |
 | T5 | Reload after `export` to another path still reads the opened path | `MeshStudioTest.ExportDoesNotMoveTheSource` |
-| T6 | The Edit tab's `Document` group carries the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a model document), and the Backstage Open page holds `open_mesh` only | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.AddsRoleOrderedPagesWithCommandBoundEntries` |
+| T6 | The Edit tab's `Document` group carries the reload entry bound to `reload_document` (whose document-type declaration is what greys it out without a model document), and the product's Backstage Export page holds `export` only (Open is the shell's FilePages over the type's registered open command) | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `MeshStudioRibbonTest.ACommandTheProductHidesGetsNoButtonAndAnEmptyGroupDropsTheTab`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry` |
 | T7 | The file opener records `file` + the path; the memory opener records nothing, and the type lists `file` only | `MeshStudioTest.AFileDocumentRecordsItsSource` |
 | T8 | Reload is `LongRunning` and its read leaves the application thread (the tests drive it through the dispatcher pump, which only completes if the worker's resumption is delivered) | the flags assertion plus `reloadDocument()` in `MeshStudioTest.AReloadedDocumentMatchesTheFileItWasOpenedFrom` (and the other reload cases, which use the same driver) |
 | T9 | A command's scale keeps its install stage below the worker stage, so 100 % is not reported while the application thread is still working | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` (`meshstudio.md` `T28`) |
@@ -423,8 +424,9 @@ Everything here is in-tree product code, and `meshstudio::Kit` states no compati
 unchanged); its callers are the opener and the suites. `readModelFile()` and the acceptance rule it applies
 (`prepareModelForViewer()`) live in `ModelRead.hpp`, and `reload_document` is a new command. No framework type
 changes; no plugin ABI change. One observable
-metadata change: the model type's listed `source_schemes` became `file` only, because the memory opener builds a
-document with no source and `source_scheme` states what the opener puts in `DocumentSource::scheme`.
+metadata no longer lists a source scheme: the opener registration's `source_scheme` and `DocumentTypeInfo`'s
+`source_schemes` are removed with the source-facts refactor (`appfw-document-model.md` 2.7-2.8), because a document's
+scheme is the runtime `DocumentSource::scheme`.
 
 `reload_document` now declares `CommandFlags::LongRunning`, which is also an admission change: a reload holds the
 foreground slot and makes its target document busy, so a second document-target command is refused while it runs
@@ -440,7 +442,6 @@ and the document cannot be closed under the read (the same rule `open_mesh` foll
 - `src/apps/meshstudio/plugins/meshstudio/src/ModelRead.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshFileOpener.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/ReloadDocumentCommand.cpp`
-- `src/apps/meshstudio/plugins/meshstudio/src/commands/OpenMeshPathCommand.cpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`
 

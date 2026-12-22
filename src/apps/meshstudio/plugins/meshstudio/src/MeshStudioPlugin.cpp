@@ -1,14 +1,17 @@
 #include "MeshStudioPlugin.hpp"
 
 #include <filesystem>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include <QFile>
+
+#include <meshstudio/kit/ModelDocumentPayload.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginLoadContext.hpp>
-#include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
@@ -19,7 +22,9 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/async/DetachedTask.hpp>
+#include <vine/io/IoError.hpp>
 #include <vine/logging/Log.hpp>
+#include <vine/meshio/MeshFormat.hpp>
 
 #include "MeshFileOpener.hpp"
 #include "MeshStudioBackstage.hpp"
@@ -33,6 +38,27 @@
 
 namespace meshstudio
 {
+
+namespace
+{
+
+/**
+ * @brief The text of one of this product's resource SVG files (a document type's inline-SVG icon).
+ *
+ * @param path Qt resource path.
+ * @return The SVG text, or an empty string when the resource is missing.
+ */
+vn::String resourceSvg(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QByteArray bytes = file.readAll();
+    return vn::String::fromUtf8(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+}
+
+} // namespace
 
 /// Dock-panel identities are looked up by `DockPanelManager::findPanel()` and are the slot a persisted layout would
 /// key on, so they carry the product id like the ribbon tab and the Backstage provider: two products' panels cannot
@@ -89,9 +115,7 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
     }
     else {
         // No window left to withdraw from: the wrapper owners still have to go.
-        backstage_pages_.open.reset();
         backstage_pages_.export_page.reset();
-        backstage_pages_.open_item.reset();
         backstage_pages_.export_item.reset();
     }
 }
@@ -108,8 +132,8 @@ void MeshStudioPlugin::subscribeLaunchedFiles(vn::appfw::Application& app)
         }
 
         // Detached on purpose: this handler runs from the boot driver, the application is already serving, and the
-        // files are opened by their own coroutine (one `open_mesh` per file, with the command's progress and cancel)
-        // rather than by holding the boot open.
+        // files are opened by their own coroutine (one `open_document_source` per file, with the command's progress
+        // and cancel) rather than by holding the boot open.
         [](vn::appfw::Application& app, std::vector<std::filesystem::path> files) -> vn::async::DetachedTask {
             co_await openLaunchedFiles(app, files);
         }(started_app, std::move(invocation.files));
@@ -148,6 +172,19 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     registration.display_name = vn::appfw::translate("meshstudio", "Model");
     registration.description  = vn::appfw::translate("meshstudio", "Mesh Studio document: a parsed mesh");
     // 没有 create 工厂是**合法**的：模型只能从载荷打开（can_create == false，面板会如实说"否（只能打开）"）。
+    registration.icon         = resourceSvg(QStringLiteral(":/meshstudio/icons/open.svg"));
+    // The type's content payload: a format's write receives this (never the ModelDocument). The kit's payload is the
+    // one value both directions share (`meshstudio.md` 2.20).
+    registration.content      = [](const vn::appfw::Document& document) -> std::unique_ptr<vn::Object> {
+        const auto* model_document = dynamic_cast<const ModelDocument*>(&document);
+        if (model_document == nullptr || model_document->model() == nullptr) {
+            return nullptr;
+        }
+        auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
+        payload->display_name = model_document->title();
+        payload->model        = model_document->sharedModel();
+        return payload;
+    };
     documents->registerType(registration);
 
     documents->registerOpener<MeshPayload>({
@@ -156,9 +193,8 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
           // 怎么读、补不补法线，都在这里（header-only，所以用例可以直接拿同一段代码验）。
           return openMeshPayload(payload);
       },
-      // No `source_scheme`: a memory payload is not a location, so the document it builds records no source and
-      // cannot be reloaded (`meshstudio-reload.md` 3.3). The field states what THIS opener puts in
-      // DocumentSource::scheme, and this one puts nothing.
+      // A memory payload is not a location, so the document it builds records no source and cannot be reloaded
+      // (`meshstudio-reload.md` 3.3).
     });
 
     documents->registerOpener<MeshFilePayload>({
@@ -167,24 +203,69 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
           // 怎么读、用什么选项读，都在这里（header-only，所以用例可以直接拿同一段代码验）。
           return openMeshFilePayload(payload);
       },
-      .source_scheme = u8"file",
     });
 
     documents->registerOpener<LoadedModelPayload>({
       .type_id = ModelDocument::kTypeId,
       .open    = [](const LoadedModelPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          // The half that reads already happened on a worker (`open_mesh`, readModelFile); this opener only turns the
-          // result into a document, so the document door stays one door.
+          // The half that reads already happened on a worker; this opener only turns the result into a document, so
+          // the document door stays one door.
           return openLoadedModelPayload(payload);
       },
-      // The payload carries whatever source its producer read from, so this opener declares none: an empty scheme
-      // means "no location" (`MeshPayload`), a `file` scheme is copied from the payload's own DocumentSource.
+      // The payload carries whatever source its producer read from; this opener copies it into the document.
     });
 
-    // THE RECENT LIST REOPENS A MODEL THROUGH THE PRODUCT'S OWN OPEN DOOR: the framework cannot build a document from
-    // a path (ADR-2026-12-10), so the product states which command opens its type and which parameter takes the path.
-    if (auto* recent = app.recentDocuments(); recent != nullptr) {
-        recent->registerOpener(ModelDocument::kTypeId, u8"open_mesh", u8"input");
+    // The kit's payload is the public creation entry and the type's content payload: a plugin opens a Model through
+    // it, and a format's read returns it.
+    documents->registerOpener<meshstudio::kit::ModelDocumentPayload>({
+      .type_id = ModelDocument::kTypeId,
+      .open    = [](const meshstudio::kit::ModelDocumentPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return openModelDocumentPayload(payload);
+      },
+    });
+
+    // The meshio formats, registered through the one format registry: read -> readModelFile() -> ModelDocumentPayload;
+    // write -> kit::exportModel() over the content payload. A format the registry holds reaches the shell's open
+    // flow, the Open/Save pages and the save-as flow without a product command (`appfw-document-model.md` 2.12).
+    for (const vn::meshio::MeshFormat mesh_format : vn::meshio::allFormats()) {
+        const vn::meshio::MeshFormatInfo& info = vn::meshio::formatInfo(mesh_format);
+        const std::string_view            extension(info.extension);
+        vn::appfw::DocumentFormatRegistration format;
+        format.type_id = ModelDocument::kTypeId;
+        format.name    = vn::String::fromUtf8(vn::meshio::formatName(mesh_format));
+        if (extension.size() > 1 && extension.front() == '.') {
+            format.extensions.push_back(vn::String::fromUtf8(extension.substr(1)));
+        }
+        format.read = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
+            if (source.scheme != u8"file") {
+                VN_LOGW("meshstudio: a model format reads file: sources only");
+                return nullptr;
+            }
+            ModelFileReadResult read = readModelFile(vn::appfw::fileSourcePath(source), std::move(progress));
+            if (read.model == nullptr) {
+                VN_LOGW("meshstudio: {}", read.reason.as_std_str());
+                return nullptr;
+            }
+            auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
+            payload->display_name = std::move(read.display_name);
+            payload->model        = std::move(read.model);
+            return payload;
+        };
+        format.write = [mesh_format](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {
+            const auto* payload = vn::obj_cast<meshstudio::kit::ModelDocumentPayload>(&content);
+            if (payload == nullptr || payload->model == nullptr || source.scheme != u8"file") {
+                return false;
+            }
+            const vn::io::IoError error = kit::exportModel(*payload->model, vn::appfw::fileSourcePath(source), mesh_format, false);
+            if (error != vn::io::IoError::Ok) {
+                VN_LOGW("meshstudio: writing {} failed: {}", vn::meshio::formatName(mesh_format), vn::io::ioErrorName(error));
+                return false;
+            }
+            return true;
+        };
+        if (!documents->registerFormat(format)) {
+            VN_LOGW("meshstudio: the '{}' format for 'model' was not registered", format.name.as_std_str());
+        }
     }
 }
 

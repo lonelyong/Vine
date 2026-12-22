@@ -13,17 +13,19 @@ namespace vn::app_shell
  * @details
  * - It acts on the target the dispatch resolved (`CommandRequirements::needs_document`), exactly like save_document: a command
  *   that awaits the user's answer must not save a document the user has meanwhile switched away from.
- * - THE DOCUMENT TYPE STATES THE FORMAT: the picker's filter and the suggested name come from
- *   Document::saveExtensions() and Document::title(), so this command carries no extension of its own and a product
- *   with a new document type gets a correct save-as without touching the shell (`G1`, `G7`).
- * - A type that states no save format is answered NotApplicable before anything is asked: "there is nothing to save
- *   this as" is a context answer, not a failure, and asking a question with no possible answer would be worse.
- * - The question itself is one UserIO read (UserIO::askFileAsync with `require_existing = false`, the "save as" half
- *   of FileReadOptions), so the console prompts, a visual host opens a save dialog, and neither needs anything else
- *   from this command. Choosing nothing is Cancelled, not Failed: no file was written and nothing went wrong.
- * - What "write there" means stays the type's (Document::saveAs()); this command only decides what is asked and what
- *   the user is told. Saving is not "save a copy": the document's source becomes the chosen file, and the next
- *   save_document writes there.
+ * - THE FORMAT REGISTRY STATES THE CANDIDATES: the picker's named filters come from
+ *   `DocumentFileFlow::saveFilters()` - the type's writable formats with a file suffix, the document's recorded format
+ *   first (`appfw-document-model.md` 2.6, C16). This command carries no extension of its own, and a plugin-registered
+ *   format is offered without touching the shell (`G1`, `G7`, `G9`).
+ * - A type with no writable format having a file suffix is answered NotApplicable before anything is asked: "there is
+ *   nothing to save this as" is a context answer, not a failure.
+ * - The question is one UserIO read (`UserIO::askFileAsync` with `filters`, `require_existing = false` and the
+ *   suggested name from the first filter's preferred suffix). Choosing nothing is Cancelled, not Failed.
+ * - THE PICKED PATH'S SUFFIX IS THE ONE SELECTOR: it resolves through `DocumentManager::formatForExtension()` and
+ *   must name a writable format of the type; otherwise the command fails naming the writable suffixes before
+ *   anything is written. The resolved format's name goes to `DocumentManager::saveAs()`, which records source +
+ *   format and clears dirty only on a successful write. A success is recorded in the recent list
+ *   (`RecentDocuments::remember()`), because no manager event announces a source that moved under a live document.
  */
 class SaveDocumentAsCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -53,11 +55,13 @@ class SaveDocumentAsCommand : public vn::appfw::Command {
     }
 
     /**
-     * @brief Asks for a file, then writes the dispatch target there through Document::saveAs().
+     * @brief Asks for a file, resolves its suffix to a writable format, then writes the dispatch target there.
      *
-     * @param context Execution context; its application supplies the UserIO, its target the document.
+     * @param context Execution context; its application supplies the document manager, UserIO and recent list, its
+     *                target the document.
      * @return Success when the chosen file holds the document's state; NotApplicable when there is no target or the
-     *         document states no save format; Cancelled when no file was chosen; Failed when the write itself failed.
+     *         type has no writable file format; Cancelled when no file was chosen; Failed when the suffix names no
+     *         writable format or the write itself failed.
      */
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };

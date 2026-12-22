@@ -46,12 +46,12 @@ namespace robotstudio
  * - The builder panels state edits as commands (the link list's context actions, the link information form, the
  *   structure tree's scene menu, the material list's form); no panel mutates a definition, a workcell or a document's
  *   flags (`C8`).
- * - The command set is the product's vocabulary: `open_device` / `open_scene` / `reload_document`, the creation
- *   verbs `create_device` / `create_scene`, the builder's
- *   `add_link` / `rename_link` / `remove_link` / `set_link_parent` / `set_joint`, the material library's `add_material` /
- *   `set_material_color` / `remove_material` / `assign_visual_material`, and the scene's `add_rigid_object` /
- *   `rename_object` / `mount_object` / `remove_object`. Each is registered by its own `VN_DECLARE_COMMAND`, so the
- *   module's queue is the one list.
+ * - The command set is the product's vocabulary: `reload_document`, the creation verbs `create_device` / `create_scene`,
+ *   the builder's `add_link` / `rename_link` / `remove_link` / `set_link_parent` / `set_joint`, the material library's
+ *   `add_material` / `set_material_color` / `remove_material` / `assign_visual_material`, and the scene's
+ *   `add_rigid_object` / `rename_object` / `mount_object` / `remove_object`. Each is registered by its own
+ *   `VN_DECLARE_COMMAND`, so the module's queue is the one list. Opening a document is the shell's open flow and the
+ *   type's registered `.rsdev` / `.rscell` formats (`appfw-document-model.md` 2.12).
  */
 class RobotStudioPlugin : public vn::appfw::Plugin {
   public:

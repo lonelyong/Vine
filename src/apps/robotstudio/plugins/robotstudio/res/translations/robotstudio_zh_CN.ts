@@ -44,8 +44,12 @@
         <translation>新文档无法切换为当前文档</translation>
     </message>
     <message>
-        <source>open_device needs an input path</source>
-        <translation>open_device 需要一个输入路径</translation>
+        <source>open_device needs an input source</source>
+        <translation>open_device 需要输入来源</translation>
+    </message>
+    <message>
+        <source>open_device needs a file: source</source>
+        <translation>open_device 需要 file: 来源</translation>
     </message>
     <message>
         <source>Opening the device</source>
@@ -128,8 +132,12 @@
         <translation>工作单元包或散装工作单元文件</translation>
     </message>
     <message>
-        <source>open_scene needs an input path</source>
-        <translation>open_scene 需要一个输入路径</translation>
+        <source>open_scene needs an input source</source>
+        <translation>open_scene 需要输入来源</translation>
+    </message>
+    <message>
+        <source>open_scene needs a file: source</source>
+        <translation>open_scene 需要 file: 来源</translation>
     </message>
     <message>
         <source>Opening the workcell</source>
@@ -166,10 +174,6 @@
     <message>
         <source>This document type cannot be reloaded</source>
         <translation>此文档类型无法重新加载</translation>
-    </message>
-    <message>
-        <source>Open</source>
-        <translation>打开</translation>
     </message>
     <message>
         <source>Workcell</source>
@@ -242,10 +246,6 @@
     <message>
         <source>&quot;%1&quot; is still running; wait for it to finish before quitting.</source>
         <translation>“%1”仍在执行；请等它完成后再退出。</translation>
-    </message>
-    <message>
-        <source>Save as…</source>
-        <translation>另存为…</translation>
     </message>
     <message>
         <source>Object</source>

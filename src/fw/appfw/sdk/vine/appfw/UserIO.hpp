@@ -11,6 +11,7 @@
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/appfw/CommandInputRequest.hpp>
+#include <vine/appfw/Document.hpp>
 #include <vine/async/Task.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/Ptr.hpp>
@@ -21,6 +22,21 @@ class CommandManager;
 
 namespace detail
 {
+
+/**
+ * @brief One named suffix group of a file / source prompt: an entry of the picker's type list.
+ *
+ * @details
+ * - `extensions` holds at least one suffix; a format with no file suffix contributes no filter.
+ * - When a read's `filters` is non-empty the prompt presents them in order (the first is the default) and the union
+ *   of their extensions is the accepted suffix set - replacing the flat `extensions` field (`appfw-userio.md` F3).
+ */
+struct VN_APPFW_API FileFilter {
+    /// Name shown for the group (e.g. the format's name).
+    String label;
+    /// Accepted extensions for this group (`stl`, not `.stl`); at least one.
+    std::vector<String> extensions;
+};
 
 /**
  * @brief What a file read accepts.
@@ -43,6 +59,9 @@ struct VN_APPFW_API FileReadOptions {
     /// Path to start from: a visual implementation pre-fills its input line with it, a headless one only mentions it.
     /// A path (like what these reads return), not pre-formatted text - it is shown, not parsed.
     std::filesystem::path suggested_path;
+    /// Named suffix groups the prompt presents as its type list (first = default). When non-empty the union of their
+    /// extensions is the accepted suffix set instead of `extensions`.
+    std::vector<FileFilter> filters;
 };
 
 /**
@@ -56,6 +75,25 @@ struct VN_APPFW_API DirectoryReadOptions {
     bool require_existing{ true };
     /// Path to start from, with the same meaning as FileReadOptions::suggested_path.
     std::filesystem::path suggested_path;
+};
+
+/**
+ * @brief What a source read accepts: the file medium's picker hints.
+ *
+ * @details
+ * - A source read is medium-neutral: a host with a medium chooser overrides askSourceAsync() and may ignore these
+ *   fields; the base implementation (the local file picker) honours them, and `extensions` filters the dialog while
+ *   `require_existing = false` shows the save polarity.
+ * - There is no `suggested_path`: a suggestion is a path, and a path is a fact of the file medium only.
+ */
+struct VN_APPFW_API SourceReadOptions {
+    /// Accepted extensions for the local file picker; empty = no restriction.
+    std::vector<String> extensions;
+    /// Whether the named file has to exist already; false is the "save as" case.
+    bool require_existing{ true };
+    /// Named suffix groups the prompt presents as its type list (first = default). When non-empty the union of their
+    /// extensions is the accepted suffix set instead of `extensions`.
+    std::vector<FileFilter> filters;
 };
 
 } // namespace detail
@@ -108,6 +146,21 @@ class VN_APPFW_API UserIO : public Object {
      * A sibling of FileReadOptions, defined in detail for the same reason; see detail::DirectoryReadOptions for the fields.
      */
     using DirectoryReadOptions = detail::DirectoryReadOptions;
+
+    /**
+     * @brief What a source read accepts; the type of the `options` parameter of askSourceAsync().
+     *
+     * A sibling of FileReadOptions holding only the picker hints the base (file-medium) implementation reads; see
+     * detail::SourceReadOptions for the fields.
+     */
+    using SourceReadOptions = detail::SourceReadOptions;
+
+    /**
+     * @brief One named suffix group of a file / source prompt; the element type of `FileReadOptions::filters`.
+     *
+     * See detail::FileFilter for the fields and the contract.
+     */
+    using FileFilter = detail::FileFilter;
 
   public:
     /**
@@ -352,6 +405,26 @@ class VN_APPFW_API UserIO : public Object {
     virtual vn::async::Task<std::optional<CommandArguments>> readInputAsync(const CommandInputRequest& request);
 
     /**
+     * @brief Asynchronously requests a document source from the user.
+     *
+     * @details
+     * - MEDIUM-NEUTRAL: the base implementation delegates to the local file picker (`askFileAsync()` with the same
+     *   `extensions` / `require_existing`) and answers `fileSource(chosen)` (a `file:` source). A host with a medium
+     *   chooser overrides this to offer other schemes; every caller still receives one `DocumentSource`.
+     * - The `Source` command parameter kind prompts through this entry with the parameter's picker hints, and an
+     *   answer is handed to a command as `sourceText(source)`.
+     *
+     * @param prompt  Prompt text shown to the user.
+     * @param options Picker hints the base (file-medium) implementation honours.
+     * @return A task yielding the source, or std::nullopt if cancelled or if the implementation has no way to ask.
+     *
+     * @note Declared after every earlier virtual on purpose: appending a virtual keeps the slot indices of
+     *       implementations compiled against an older header (see the plugin ABI note).
+     */
+    virtual vn::async::Task<std::optional<DocumentSource>> askSourceAsync(const String& prompt = {},
+                                                                          const SourceReadOptions& options = {});
+
+    /**
      * @brief Returns the bound command manager.
      *
      * @return The command manager, or nullptr if unbound.
@@ -426,6 +499,32 @@ class VN_APPFW_API UserIO : public Object {
      * @return The paths in order and an empty message, or a reason the user is shown.
      */
     static PathLineCheckResult checkPathLine(const String& text, const DirectoryReadOptions& options);
+
+    /**
+     * @brief The accepted extensions of a file / source read: the union of the `filters`' extensions when `filters`
+     *        is non-empty, otherwise the flat `extensions`.
+     *
+     * @details
+     * - The one rule both the answer check and the prompt summary read (`appfw-userio.md` R7). A non-empty `filters`
+     *   replaces the flat list rather than adding to it.
+     *
+     * @param filters    Named suffix groups of the read; may be empty.
+     * @param extensions Flat accepted extensions; used when `filters` is empty.
+     * @return The extensions to compare an answer against and summarize in a prompt.
+     */
+    static std::vector<String> acceptedExtensions(const std::vector<FileFilter>& filters, const std::vector<String>& extensions);
+
+    /**
+     * @brief The Qt-style name filter one named group states: `"label (*.stl *.obj)"` (label omitted when empty).
+     *
+     * @details
+     * - The group half of a picker's type list; the visual backend joins the non-empty answers with `;;` and appends
+     *   the "All files" group (`appfw-userio.md` F3).
+     *
+     * @param filter Named group whose label and extensions are rendered.
+     * @return The name filter, or an empty string when the group has no usable suffix.
+     */
+    static String filterGroupText(const FileFilter& filter);
 
     /**
      * @brief Turns the accepted extensions into Qt-style patterns.

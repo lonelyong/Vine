@@ -15,14 +15,4 @@ RoboticsDocument::RoboticsDocument(vn::String name, vn::appfw::DocumentSource so
     setSource(std::move(source));
 }
 
-bool RoboticsDocument::saveAs(const vn::appfw::DocumentSource& source)
-{
-    if (!source.valid() || !writeSource(vn::appfw::fileSourcePath(source))) {
-        return false;
-    }
-    setSource(source);
-    markClean();
-    return true;
-}
-
 } // namespace robotstudio

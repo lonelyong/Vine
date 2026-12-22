@@ -32,22 +32,6 @@ MeshStudioBackstage installMeshStudioBackstage(vn::appfw::gui::MainWindow& windo
     // is never added, for the same reason the ribbon builds no button for them (appfw-command-binding.md §2.8). The
     // entries are RibbonActions for the same reason a ribbon button is: the command name is the identity, and the
     // registry answers enablement, tooltip and click.
-    auto open_page = std::make_unique<vn::appfw::gui::BackstagePage>();
-    open_page->setId(u8"meshstudio.backstage.open");
-    open_page->setTitle(vn::appfw::translate("meshstudio", "Open"));
-    open_page->setRole(vn::appfw::gui::BackstagePageRole::Open);
-    open_page->setProvider(vn::String(kProvider));
-    open_page->setIcon(vn::appfw::gui::Icon(u8":/meshstudio/icons/open.svg"));
-    // The READ side of the file pair: opening a file. Choosing a file is what the Backstage is for; the action that
-    // resets THIS document's content (`reload_document`) lives on the Edit tab, beside the edits it undoes
-    // (meshstudio-reload.md 2.6).
-    pages.open_item.reset(vn::appfw::gui::addBackstageCommand(*open_page, vn::appfw::translate("meshstudio", "Open"),
-                                                              u8":/meshstudio/icons/open.svg", u8"open_mesh", policy));
-    if (pages.open_item != nullptr) {
-        pages.open = std::move(open_page);
-        backstage->addPage(pages.open.get());
-    }
-
     auto export_page = std::make_unique<vn::appfw::gui::BackstagePage>();
     export_page->setId(u8"meshstudio.backstage.export");
     export_page->setTitle(vn::appfw::translate("meshstudio", "Export"));
@@ -70,9 +54,7 @@ void removeMeshStudioBackstage(vn::appfw::gui::MainWindow& window, MeshStudioBac
         static_cast<void>(backstage->removePages(vn::String(kProvider)));
     }
     // Pages first: their widgets may still refer to the actions; the actions go once the widgets are gone.
-    pages.open.reset();
     pages.export_page.reset();
-    pages.open_item.reset();
     pages.export_item.reset();
 }
 

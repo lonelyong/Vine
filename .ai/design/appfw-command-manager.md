@@ -244,7 +244,7 @@ The system in one table - the four questions a command name can answer, and who 
   alternatives: `../decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
 - **Boundary**: domain *workflow* composition (load -> process -> write) belongs to the library
   (`kit::runOperations`), while host orchestration (stages, cancellation, the thread hop, opening and selecting a
-  document, prompting) stays in the command (`OpenRobotFile.hpp`). A second "action" or "use case" layer above
+  document, prompting) stays in the command (`app_shell`'s `OpenDocumentSourceCommand.cpp`). A second "action" or "use case" layer above
   `Command` is not introduced: it would duplicate dispatch, validation, help, prompts and exit codes
   (`ADR-2026-12-01`, option D). The library's own boundary is the test of the split: it links no `vn::Appfw` and no
   `vn::Graphics`, and a suite drives it with no document and no window (`test_meshstudio`, `test_robotstudio`); if

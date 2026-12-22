@@ -48,6 +48,7 @@ QJsonValue valueJson(const CommandValue& value, CommandParameterKind kind)
     case CommandParameterKind::File:
     case CommandParameterKind::Directory:
     case CommandParameterKind::Choice:
+    case CommandParameterKind::Source:
         if (const String* text = value.stringValue()) {
             return toQString(*text);
         }

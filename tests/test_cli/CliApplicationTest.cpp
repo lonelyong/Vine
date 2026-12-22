@@ -18,6 +18,7 @@
 
 #include <vine/String.hpp>
 
+#include <vine/Object.hpp>
 #include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
@@ -202,20 +203,23 @@ std::string readFile(const std::filesystem::path& file)
 }
 
 /**
- * @brief A document a test can save: the source is optional, the write outcome selectable and the calls counted.
+ * @brief The payload the test document's format reads and its opener accepts.
+ */
+struct TestDocumentPayload : public vn::Object {
+    VN_OBJECT_META_DECL;
+};
+
+VN_OBJECT_META_IMPL(TestDocumentPayload, vn::Object)
+
+/**
+ * @brief A document a test can save: its format's write decides the outcome and counts the calls.
  */
 class TestDocument final : public fw::Document
 {
   public:
-    TestDocument(bool has_source, bool save_succeeds, bool dirty, int* save_calls)
-      : save_succeeds_(save_succeeds)
-      , dirty_(dirty)
-      , save_calls_(save_calls)
-    {
-        if (has_source) {
-            setSource(fw::DocumentSource{ u8"test", u8"memory" });
-        }
-    }
+    explicit TestDocument(bool dirty)
+      : dirty_(dirty)
+    {}
 
     String typeId() const override
     {
@@ -232,19 +236,8 @@ class TestDocument final : public fw::Document
         return dirty_;
     }
 
-    bool save() override
-    {
-        if (save_calls_ != nullptr) {
-            ++*save_calls_;
-        }
-        dirty_ = false;
-        return save_succeeds_;
-    }
-
   private:
-    bool save_succeeds_;
-    bool dirty_;
-    int* save_calls_;
+    bool dirty_ = false;
 };
 
 /**
@@ -252,36 +245,58 @@ class TestDocument final : public fw::Document
  *
  * @param app           Host to install into.
  * @param has_source    Whether the document is backed by a source a save could write to.
- * @param save_succeeds Whether the write reports success.
+ * @param save_succeeds Whether the format's write reports success.
  * @param dirty         Whether the document starts with unsaved changes.
- * @param save_calls    Counts Document::save() calls; must outlive the application.
+ * @param save_calls    Counts the format's write calls; must outlive the application.
  * @return true when the type was registered and a document was created and selected.
  */
 bool installTestDocument(fw::Application& app, bool has_source, bool save_succeeds, bool dirty, int& save_calls)
 {
+    fw::DocumentManager* const  documents = app.documentManager();
     fw::DocumentTypeRegistration registration;
     registration.type_id = u8"test_document";
-    registration.create  = [has_source, save_succeeds, dirty, &save_calls](const vn::appfw::CommandArguments&) {
-        return std::make_unique<TestDocument>(has_source, save_succeeds, dirty, &save_calls);
+    registration.create  = [dirty](const vn::appfw::CommandArguments&) { return std::make_unique<TestDocument>(dirty); };
+    registration.content = [](const fw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<TestDocumentPayload>();
     };
-    if (!app.documentManager()->registerType(registration)) {
+    if (!documents->registerType(registration)) {
         return false;
     }
-    fw::Document* const document = app.documentManager()->create(u8"test_document");
-    return document != nullptr && app.documentManager()->setCurrent(document);
+    documents->registerOpener<TestDocumentPayload>({
+      .type_id = u8"test_document",
+      .open    = [dirty](const TestDocumentPayload&) -> std::unique_ptr<fw::Document> {
+          return std::make_unique<TestDocument>(dirty);
+      },
+    });
+
+    // One readable and writable format: a document opened through it has a recorded source and a writable format.
+    fw::DocumentFormatRegistration format;
+    format.type_id    = u8"test_document";
+    format.name       = u8"test";
+    format.extensions = { vn::String(u8"tdoc") };
+    format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<TestDocumentPayload>();
+    };
+    format.write = [save_succeeds, &save_calls](const vn::Object&, const vn::appfw::DocumentSource&) {
+        ++save_calls;
+        return save_succeeds;
+    };
+    if (!documents->registerFormat(format)) {
+        return false;
+    }
+
+    fw::Document* const document =
+      has_source ? documents->openFormat(u8"test_document", u8"test", fw::DocumentSource{ u8"test", u8"memory" })
+                 : documents->create(u8"test_document");
+    return document != nullptr && documents->setCurrent(document);
 }
 
 /**
- * @brief 一个声明了保存格式、能数出 saveAs() 次数的类型：钉 save_document_as 的命令层。
+ * @brief A document whose type declares the writable file formats given to installSaveAsDocument.
  */
 class SaveAsDocument final : public fw::Document
 {
   public:
-    SaveAsDocument(std::vector<vn::String> extensions, int* save_as_calls)
-      : extensions_(std::move(extensions))
-      , save_as_calls_(save_as_calls)
-    {}
-
     String typeId() const override
     {
         return u8"save_as_document";
@@ -296,49 +311,54 @@ class SaveAsDocument final : public fw::Document
     {
         return true;
     }
-
-    bool saveAs(const fw::DocumentSource& source) override
-    {
-        if (save_as_calls_ != nullptr) {
-            ++*save_as_calls_;
-        }
-        if (!source.valid()) {
-            return false;
-        }
-        setSource(source);
-        return true;
-    }
-
-    std::vector<vn::String> saveExtensions() const override
-    {
-        return extensions_;
-    }
-
-  private:
-    std::vector<vn::String> extensions_;
-    int*                    save_as_calls_;
 };
 
 /**
- * @brief 注册并选中一个只声明 `extensions_` 这些保存格式的文档（空 = 写不到任何地方）。
+ * @brief The payload the save-as document type hands to its writes.
+ */
+struct SaveAsPayload : public vn::Object {
+    VN_OBJECT_META_DECL;
+};
+
+VN_OBJECT_META_IMPL(SaveAsPayload, vn::Object)
+
+/**
+ * @brief Registers and selects a document whose type has the given writable file formats (empty = no writable format).
  *
  * @param app           Host to install into.
- * @param extensions    The save suffixes the type states.
- * @param save_as_calls Counts Document::saveAs() calls; must outlive the application.
+ * @param extensions    The save suffixes the type's format declares.
+ * @param save_as_calls Counts the format's write calls; must outlive the application.
  * @return true when the type was registered and a document was created and selected.
  */
 bool installSaveAsDocument(fw::Application& app, const std::vector<vn::String>& extensions, int& save_as_calls)
 {
+    fw::DocumentManager* const  documents = app.documentManager();
     fw::DocumentTypeRegistration registration;
     registration.type_id = u8"save_as_document";
-    registration.create  = [extensions, &save_as_calls](const vn::appfw::CommandArguments&) {
-        return std::make_unique<SaveAsDocument>(extensions, &save_as_calls);
+    registration.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<SaveAsDocument>(); };
+    registration.content = [](const fw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<SaveAsPayload>();
     };
-    if (!app.documentManager()->registerType(registration)) {
+    if (!documents->registerType(registration)) {
         return false;
     }
-    fw::Document* const document = app.documentManager()->create(u8"save_as_document");
-    return document != nullptr && app.documentManager()->setCurrent(document);
+
+    if (!extensions.empty()) {
+        fw::DocumentFormatRegistration format;
+        format.type_id    = u8"save_as_document";
+        format.name       = u8"package";
+        format.extensions = extensions;
+        format.write      = [&save_as_calls](const vn::Object&, const vn::appfw::DocumentSource&) {
+            ++save_as_calls;
+            return true;
+        };
+        if (!documents->registerFormat(format)) {
+            return false;
+        }
+    }
+
+    fw::Document* const document = documents->create(u8"save_as_document");
+    return document != nullptr && documents->setCurrent(document);
 }
 
 } // namespace

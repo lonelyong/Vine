@@ -1,9 +1,9 @@
-// Opening the files this GUI process was launched with: one `open_mesh` command per file, in order.
+// Opening the files this GUI process was launched with: one `open_document_source` command per file, in order.
 //
-// The LOOP is what is under test here - the command owns what a file becomes (the opener/command cases cover that),
-// so the probe stands in for `open_mesh` and records the invocations it receives. The product code the cases call is
-// the same `openLaunchedFiles()` the plugin's bootFinished handler starts (LaunchedFiles.hpp, header-only for exactly
-// that reason).
+// The LOOP is what is under test here - the command owns what a file becomes (the shell's open flow and the product's
+// format cover that), so the probe stands in for `open_document_source` and records the invocations it receives. The
+// product code the cases call is the same `openLaunchedFiles()` the plugin's bootFinished handler starts
+// (LaunchedFiles.hpp, header-only for exactly that reason).
 
 #include <gtest/gtest.h>
 
@@ -14,6 +14,7 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/Document.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/async/Task.hpp>
 
@@ -23,20 +24,20 @@ namespace
 {
 
 /**
- * @brief Stands in for `open_mesh`: declares the same `input`, records every invocation, and answers on request.
+ * @brief Stands in for `open_document_source`: declares `type` + `input`, records every invocation, and answers on request.
  *
  * @details
- * - It declares the parameter because dispatch validates a typed call against the command's declaration; without one
- *   the call is refused as "this command takes no parameters" before the probe runs.
+ * - It declares the parameters because dispatch validates a typed call against the command's declaration; without
+ *   them the call is refused as "this command takes no parameters" before the probe runs.
  * - `s_cancel_at` cancels the run with that 1-based ordinal; `s_fail_input` fails the run whose `input` equals it.
  */
-class OpenMeshProbe : public vn::appfw::Command {
+class OpenDocumentSourceProbe : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
 
   public:
     vn::String name() const override
     {
-        return u8"open_mesh";
+        return u8"open_document_source";
     }
 
     vn::String group() const override
@@ -51,19 +52,26 @@ class OpenMeshProbe : public vn::appfw::Command {
 
     std::vector<vn::appfw::CommandParameterSet> parameterSets() const override
     {
+        vn::appfw::CommandParameter type;
+        type.name     = u8"type";
+        type.kind     = vn::appfw::CommandParameterKind::String;
+        type.required = true;
+
         vn::appfw::CommandParameter input;
         input.name     = u8"input";
-        input.kind     = vn::appfw::CommandParameterKind::File;
-        input.required = true;
+        input.kind     = vn::appfw::CommandParameterKind::Source;
+        input.required = false;
 
         vn::appfw::CommandParameterSet set;
-        set.parameters = { input };
+        set.parameters = { type, input };
         return { set };
     }
 
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
     {
+        const vn::String type  = context->arguments().value<vn::String>(u8"type").value_or(vn::String{});
         const vn::String input = context->arguments().value<vn::String>(u8"input").value_or(vn::String{});
+        s_types.push_back(type);
         s_inputs.push_back(input);
 
         if (s_cancel_at != 0 && s_inputs.size() == s_cancel_at) {
@@ -75,6 +83,9 @@ class OpenMeshProbe : public vn::appfw::Command {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
     }
 
+    /// The `type` of every run, in order.
+    inline static std::vector<vn::String> s_types;
+
     /// The `input` of every run, in order.
     inline static std::vector<vn::String> s_inputs;
 
@@ -85,7 +96,7 @@ class OpenMeshProbe : public vn::appfw::Command {
     inline static vn::String s_fail_input;
 };
 
-VN_OBJECT_META_IMPL(OpenMeshProbe, vn::appfw::Command)
+VN_OBJECT_META_IMPL(OpenDocumentSourceProbe, vn::appfw::Command)
 
 /**
  * @brief Builds the expected path from UTF-8 text, the spelling `openLaunchedFiles()` hands the command.
@@ -98,10 +109,21 @@ std::filesystem::path pathOf(const char8_t* text)
     return std::filesystem::path(std::u8string(text));
 }
 
+/**
+ * @brief The source text `openLaunchedFiles()` hands the command for one path.
+ *
+ * @param text Path text.
+ * @return Its canonical `file:` source text.
+ */
+vn::String sourceOf(const char8_t* text)
+{
+    return vn::appfw::sourceText(vn::appfw::fileSource(pathOf(text)));
+}
+
 } // namespace
 
 /**
- * @brief Installs the `open_mesh` probe for one case and takes it back afterwards, whatever the case asserted.
+ * @brief Installs the `open_document_source` probe for one case and takes it back afterwards, whatever the case asserted.
  *
  * @details
  * - SetUp/TearDown instead of a helper each case calls at its end: a failing ASSERT returns from the test body, and a
@@ -117,19 +139,20 @@ class MeshStudioLaunchedFilesTest : public ::testing::Test {
         commands_ = app->commandManager();
         ASSERT_NE(commands_, nullptr);
 
-        static_cast<void>(commands_->unregisterCommand(u8"open_mesh"));
-        ASSERT_TRUE(commands_->registerCommand<OpenMeshProbe>(u8"open_mesh"));
+        static_cast<void>(commands_->unregisterCommand(u8"open_document_source"));
+        ASSERT_TRUE(commands_->registerCommand<OpenDocumentSourceProbe>(u8"open_document_source"));
 
-        OpenMeshProbe::s_inputs.clear();
-        OpenMeshProbe::s_cancel_at  = 0;
-        OpenMeshProbe::s_fail_input = {};
+        OpenDocumentSourceProbe::s_types.clear();
+        OpenDocumentSourceProbe::s_inputs.clear();
+        OpenDocumentSourceProbe::s_cancel_at  = 0;
+        OpenDocumentSourceProbe::s_fail_input = {};
     }
 
     void TearDown() override
     {
         // gtest calls this even when SetUp stopped early, so the manager may never have been reached.
         if (commands_ != nullptr) {
-            static_cast<void>(commands_->unregisterCommand(u8"open_mesh"));
+            static_cast<void>(commands_->unregisterCommand(u8"open_document_source"));
         }
     }
 
@@ -152,26 +175,28 @@ TEST_F(MeshStudioLaunchedFilesTest, EachFileBecomesOneOpenCommandInCommandLineOr
 {
     openFiles({ pathOf(u8"b.obj"), pathOf(u8"a.stl") });
 
-    ASSERT_EQ(OpenMeshProbe::s_inputs.size(), 2u);
-    EXPECT_EQ(OpenMeshProbe::s_inputs[0], vn::String(u8"b.obj")) << "argument order decides which document wins";
-    EXPECT_EQ(OpenMeshProbe::s_inputs[1], vn::String(u8"a.stl"));
+    ASSERT_EQ(OpenDocumentSourceProbe::s_inputs.size(), 2u);
+    EXPECT_EQ(OpenDocumentSourceProbe::s_types[0], vn::String(u8"model"));
+    EXPECT_EQ(OpenDocumentSourceProbe::s_types[1], vn::String(u8"model"));
+    EXPECT_EQ(OpenDocumentSourceProbe::s_inputs[0], sourceOf(u8"b.obj")) << "argument order decides which document wins";
+    EXPECT_EQ(OpenDocumentSourceProbe::s_inputs[1], sourceOf(u8"a.stl"));
 }
 
 TEST_F(MeshStudioLaunchedFilesTest, AFailedFileDoesNotStopTheRest)
 {
-    OpenMeshProbe::s_fail_input = vn::String(u8"missing.stl");
+    OpenDocumentSourceProbe::s_fail_input = sourceOf(u8"missing.stl");
 
     openFiles({ pathOf(u8"missing.stl"), pathOf(u8"a.stl") });
 
-    ASSERT_EQ(OpenMeshProbe::s_inputs.size(), 2u) << "one unreadable file must not hide the others the user launched";
-    EXPECT_EQ(OpenMeshProbe::s_inputs[1], vn::String(u8"a.stl"));
+    ASSERT_EQ(OpenDocumentSourceProbe::s_inputs.size(), 2u) << "one unreadable file must not hide the others the user launched";
+    EXPECT_EQ(OpenDocumentSourceProbe::s_inputs[1], sourceOf(u8"a.stl"));
 }
 
 TEST_F(MeshStudioLaunchedFilesTest, ACancelledRunStopsTheRemainingFiles)
 {
-    OpenMeshProbe::s_cancel_at = 1;
+    OpenDocumentSourceProbe::s_cancel_at = 1;
 
     openFiles({ pathOf(u8"b.obj"), pathOf(u8"a.stl") });
 
-    ASSERT_EQ(OpenMeshProbe::s_inputs.size(), 1u) << "Cancel ends the sequence; it does not move to the next file";
+    ASSERT_EQ(OpenDocumentSourceProbe::s_inputs.size(), 1u) << "Cancel ends the sequence; it does not move to the next file";
 }

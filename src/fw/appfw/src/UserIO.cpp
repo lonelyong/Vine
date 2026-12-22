@@ -126,6 +126,16 @@ vn::async::Task<std::optional<CommandValue>> promptParameter(UserIO& io, const C
         const std::u8string text = answer->u8string();
         co_return CommandValue(String(text.data(), text.size()));
     }
+    case CommandParameterKind::Source: {
+        UserIO::SourceReadOptions options;
+        options.require_existing = parameter.require_existing;
+        options.extensions       = parameter.extensions;
+        const auto answer = co_await io.askSourceAsync(prompt, options);
+        if (!answer) {
+            co_return std::nullopt;
+        }
+        co_return CommandValue(sourceText(*answer));
+    }
     }
     co_return std::nullopt;
 }
@@ -300,6 +310,19 @@ vn::async::Task<std::optional<UserIO::PathList>> UserIO::askDirectoriesAsync(con
     co_return std::nullopt;
 }
 
+vn::async::Task<std::optional<DocumentSource>> UserIO::askSourceAsync(const String& prompt, const SourceReadOptions& options)
+{
+    FileReadOptions file_options;
+    file_options.extensions       = options.extensions;
+    file_options.filters          = options.filters;
+    file_options.require_existing = options.require_existing;
+    const std::optional<std::filesystem::path> chosen = co_await askFileAsync(prompt, file_options);
+    if (!chosen.has_value()) {
+        co_return std::nullopt;
+    }
+    co_return fileSource(*chosen);
+}
+
 vn::async::Task<std::optional<CommandArguments>>
 UserIO::readInputAsync(const String& command, const String& title, std::span<const CommandParameterSet> sets)
 {
@@ -383,7 +406,8 @@ vn::async::Task<std::optional<CommandArguments>> UserIO::readInputAsync(const Co
 
 UserIO::PathCheckResult UserIO::checkPath(const String& text, const FileReadOptions& options)
 {
-    const CheckedPath check = checkOnePath(text, PathRule{ /*directory=*/false, options.require_existing, options.extensions });
+    const std::vector<String> extensions = acceptedExtensions(options.filters, options.extensions);
+    const CheckedPath         check      = checkOnePath(text, PathRule{ /*directory=*/false, options.require_existing, extensions });
     return PathCheckResult{ check.path, check.message };
 }
 
@@ -395,7 +419,8 @@ UserIO::PathCheckResult UserIO::checkPath(const String& text, const DirectoryRea
 
 UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const FileReadOptions& options)
 {
-    const CheckedPathLine check = checkPathList(text, PathRule{ /*directory=*/false, options.require_existing, options.extensions });
+    const std::vector<String> extensions = acceptedExtensions(options.filters, options.extensions);
+    const CheckedPathLine     check      = checkPathList(text, PathRule{ /*directory=*/false, options.require_existing, extensions });
     return PathLineCheckResult{ check.paths, check.message };
 }
 
@@ -405,11 +430,25 @@ UserIO::PathLineCheckResult UserIO::checkPathLine(const String& text, const Dire
     return PathLineCheckResult{ check.paths, check.message };
 }
 
+std::vector<String> UserIO::acceptedExtensions(const std::vector<FileFilter>& filters, const std::vector<String>& extensions)
+{
+    if (filters.empty()) {
+        return extensions;
+    }
+
+    std::vector<String> accepted;
+    for (const FileFilter& filter : filters) {
+        accepted.insert(accepted.end(), filter.extensions.begin(), filter.extensions.end());
+    }
+    return accepted;
+}
+
 std::vector<String> UserIO::filterPatterns(const FileReadOptions& options)
 {
-    std::vector<String> patterns;
-    patterns.reserve(options.extensions.size());
-    for (const String& extension : options.extensions) {
+    const std::vector<String> extensions = acceptedExtensions(options.filters, options.extensions);
+    std::vector<String>       patterns;
+    patterns.reserve(extensions.size());
+    for (const String& extension : extensions) {
         const String normalized = normalizeExtension(extension);
         if (normalized.empty()) {
             continue;
@@ -417,6 +456,28 @@ std::vector<String> UserIO::filterPatterns(const FileReadOptions& options)
         patterns.push_back(String(u8"*.") + normalized);
     }
     return patterns;
+}
+
+String UserIO::filterGroupText(const FileFilter& filter)
+{
+    String patterns;
+    for (const String& extension : filter.extensions) {
+        const String normalized = normalizeExtension(extension);
+        if (normalized.empty()) {
+            continue;
+        }
+        if (!patterns.empty()) {
+            patterns += u8" ";
+        }
+        patterns += String(u8"*.") + normalized;
+    }
+    if (patterns.empty()) {
+        return {};
+    }
+    if (filter.label.empty()) {
+        return patterns;
+    }
+    return filter.label + String(u8" (") + patterns + u8")";
 }
 
 String UserIO::requirementSummary(const std::vector<String>& extensions, bool multiple)

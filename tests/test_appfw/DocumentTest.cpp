@@ -65,6 +65,14 @@ class TestDocument : public vn::appfw::Document {
         dirty_ = dirty;
     }
 
+    /**
+     * @brief 真实类型的打开器会调 setSource()（protected）；用例用它模拟那一步。
+     */
+    void adoptSource(vn::appfw::DocumentSource source)
+    {
+        setSource(std::move(source));
+    }
+
   private:
     vn::String type_id_;
     bool       dirty_     = false;
@@ -169,83 +177,6 @@ struct CountedPayload : public vn::Object {
 };
 
 VN_OBJECT_META_IMPL(CountedPayload, vn::Object)
-
-/**
- * @brief 一个会记下来源、并且真的能 save() 的类型：钉住 source()/save() 这条线。
- */
-class SavingDocument : public TestDocument {
-  public:
-    SavingDocument(vn::String type_id, int* saves)
-      : TestDocument(type_id, false, nullptr)
-      , saves_(saves)
-    {}
-
-    bool save() override
-    {
-        if (!source().valid()) {
-            return false; // 没有来源：写不到任何地方。
-        }
-        ++*saves_;
-        return true;
-    }
-
-    /**
-     * @brief 真实类型在自己的 open 工厂里调 setSource()（protected）；用例用它模拟那一步。
-     */
-    void adoptSource(vn::appfw::DocumentSource source)
-    {
-        setSource(std::move(source));
-    }
-
-  private:
-    int* saves_ = nullptr;
-};
-
-/**
- * @brief 一个会记录新来源的类型：钉住 saveAs() 这条线（写成功才记来源，写失败什么都不改）。
- */
-class WritableDocument final : public TestDocument {
-  public:
-    explicit WritableDocument(bool refuses)
-      : TestDocument(kType, false, nullptr)
-      , refuses_(refuses)
-    {}
-
-    bool save() override
-    {
-        // 与产品文档同一条写法：写回自己的来源，就是“存到它已有的来源”。
-        return saveAs(source());
-    }
-
-    bool saveAs(const vn::appfw::DocumentSource& source) override
-    {
-        if (!source.valid() || refuses_) {
-            return false;
-        }
-        ++writes_;
-        setSource(source);
-        return true;
-    }
-
-    std::vector<vn::String> saveExtensions() const override
-    {
-        return { vn::String(u8"vdevpkg") };
-    }
-
-    void adoptSource(vn::appfw::DocumentSource source)
-    {
-        setSource(std::move(source));
-    }
-
-    int writes() const
-    {
-        return writes_;
-    }
-
-  private:
-    bool refuses_ = false;
-    int  writes_  = 0;
-};
 
 /**
  * @brief 一个注册项：id + 显示名 + 一个造 TestDocument 的工厂（dirty / 析构计数器可配）。
@@ -564,18 +495,17 @@ TEST(DocumentTest, RegisteringATypeRecordsWhatAManagerPanelNeeds)
     registration.create       = [](const vn::appfw::CommandArguments&) { return std::make_unique<TestDocument>(kType, false, nullptr); };
     ASSERT_TRUE(manager.registerType(registration));
 
-    // 打开器带来的是"这个类型能从什么造出来"——这也是面板要显示的东西（谁注册的、吃什么载荷、产什么来源方案）。
+    // Opener registrations are listed apart from the type's own facts: what it can be built from is the registry's
+    // fact, not a projection on DocumentTypeInfo.
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
-      .type_id       = kType,
-      .priority      = 3,
-      .open          = [](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return nullptr; },
-      .source_scheme = u8"file",
+      .type_id  = kType,
+      .priority = 3,
+      .open     = [](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return nullptr; },
     }));
     ASSERT_TRUE(manager.registerOpener<OtherPayload>({
-      .type_id       = kType,
-      .priority      = 1,
-      .open          = [](const OtherPayload&) -> std::unique_ptr<vn::appfw::Document> { return nullptr; },
-      .source_scheme = u8"clipboard",
+      .type_id  = kType,
+      .priority = 1,
+      .open     = [](const OtherPayload&) -> std::unique_ptr<vn::appfw::Document> { return nullptr; },
     }));
 
     const std::vector<vn::appfw::DocumentTypeInfo> types = manager.types();
@@ -587,14 +517,17 @@ TEST(DocumentTest, RegisteringATypeRecordsWhatAManagerPanelNeeds)
     EXPECT_TRUE(types[0].can_create);
     EXPECT_TRUE(types[0].owner.empty()) << "独立管理器没有 Application，owner 只能是空";
 
-    ASSERT_EQ(types[0].payload_types.size(), 2u);
-    EXPECT_EQ(types[0].payload_types[0], TestPayload::desc()->fullName()) << "载荷名来自载荷自己的元数据，不是登记时另给的名字（两者不会各说一套）";
-    EXPECT_NE(types[0].payload_types[0].find(u8"TestPayload"), vn::String::npos);
-    EXPECT_EQ(types[0].payload_types[1], OtherPayload::desc()->fullName()) << "按登记顺序列出";
+    EXPECT_FALSE(types[0].can_open) << "没有可读格式就没有打开入口，要如实说";
+    EXPECT_FALSE(types[0].can_save);
 
-    ASSERT_EQ(types[0].source_schemes.size(), 2u);
-    EXPECT_EQ(types[0].source_schemes[0], u8"file");
-    EXPECT_EQ(types[0].source_schemes[1], u8"clipboard");
+    const std::vector<vn::appfw::DocumentOpenerInfo> openers = manager.openers();
+    ASSERT_EQ(openers.size(), 2u);
+    EXPECT_EQ(openers[0].type_id, kType);
+    EXPECT_EQ(openers[0].payload_type, TestPayload::desc()->fullName()) << "载荷名来自载荷自己的元数据，不是登记时另给的名字（两者不会各说一套）";
+    EXPECT_NE(openers[0].payload_type.find(u8"TestPayload"), vn::String::npos);
+    EXPECT_EQ(openers[0].priority, 3);
+    EXPECT_EQ(openers[1].payload_type, OtherPayload::desc()->fullName()) << "按登记顺序列出";
+    EXPECT_EQ(openers[1].priority, 1);
 }
 
 TEST(DocumentTest, ATypeWithoutACreateFactoryCanOnlyBeOpened)
@@ -626,16 +559,14 @@ TEST(DocumentTest, AnOpenerBuildsADocumentFromAPayloadAndDecidesItsSource)
     vn::appfw::DocumentManager manager;
     ASSERT_TRUE(registerTestType(manager, false, nullptr));
 
-    int saves = 0;
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
       .type_id = kType,
-      .open    = [&saves](const TestPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          auto document = std::make_unique<SavingDocument>(kType, &saves);
+      .open    = [](const TestPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          auto document = std::make_unique<TestDocument>(kType, false, nullptr);
           // 来源由**打开器**给出：只有它知道调用方带来的 locator 是什么（框架从不解释它）。
           document->adoptSource(vn::appfw::DocumentSource{ u8"file", payload.locator });
           return document;
       },
-      .source_scheme = u8"file",
     }));
 
     int opened = 0;
@@ -655,72 +586,145 @@ TEST(DocumentTest, AnOpenerBuildsADocumentFromAPayloadAndDecidesItsSource)
 
     EXPECT_EQ(manager.documents().size(), 1u) << "事件发在入集合之后";
     EXPECT_EQ(opened, 1);
-
-    EXPECT_TRUE(document->save());
-    EXPECT_EQ(saves, 1) << "save() 写回它自己的来源（怎么解释是类型的事）";
 }
 
-TEST(DocumentTest, TheDefaultSaveRefusesAndASourceLessDocumentCannotBeSaved)
+TEST(DocumentTest, ADocumentWithoutAFormatCannotBeSaved)
 {
     vn::appfw::DocumentManager manager;
     ASSERT_TRUE(registerTestType(manager, false, nullptr));
 
-    // 基类默认：不支持写回（一个"哪里都不写"的类型是合法的，框架不能假装它存过了）。
+    // Neither a format nor a source: the manager has nothing to write with or to.
     vn::appfw::Document* plain = manager.create(kType);
     ASSERT_NE(plain, nullptr);
     EXPECT_FALSE(plain->source().valid()) << "新建的文档没有来源";
-    EXPECT_FALSE(plain->save());
+    EXPECT_TRUE(plain->format().empty()) << "a created document has no format";
+    EXPECT_FALSE(manager.canSave(*plain));
+    EXPECT_FALSE(manager.save(*plain));
 
-    // 会 save() 的类型，但这次没有来源：它自己判断写不到任何地方。
-    int saves = 0;
+    // A source alone is not enough: without a recorded writable format the manager still cannot save.
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
       .type_id = kType,
-      .open    = [&saves](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<SavingDocument>(kType, &saves); },
+      .open    = [](const TestPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          auto document = std::make_unique<TestDocument>(kType, false, nullptr);
+          document->adoptSource(vn::appfw::DocumentSource{ u8"file", payload.locator });
+          return document;
+      },
     }));
-    TestPayload          no_source_payload = makePayload(0);
-    vn::appfw::Document* sourceless        = manager.open(&no_source_payload);
-    ASSERT_NE(sourceless, nullptr);
-    EXPECT_FALSE(sourceless->source().valid());
-    EXPECT_FALSE(sourceless->save());
-    EXPECT_EQ(saves, 0) << "没来源那次不该计数";
+    TestPayload          no_format_payload = makePayload(0, u8"/tmp/cell.vcell");
+    vn::appfw::Document* sourced           = manager.open(&no_format_payload);
+    ASSERT_NE(sourced, nullptr);
+    EXPECT_TRUE(sourced->source().valid());
+    EXPECT_FALSE(manager.canSave(*sourced)) << "没有可写格式的文档存不了";
+    EXPECT_FALSE(manager.save(*sourced));
 }
+
+namespace
+{
+
+/**
+ * @brief Registers a created type with a content callback and one writable format whose writes are counted.
+ *
+ * @param manager  Manager to install into.
+ * @param writes   Receives the successful writes.
+ */
+void installWritableType(vn::appfw::DocumentManager& manager, int& writes)
+{
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = kType;
+    registration.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<TestDocument>(kType, false, nullptr); };
+    registration.content = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<TestPayload>(); // the writer ignores the payload's fields; it only counts
+    };
+    ASSERT_TRUE(manager.registerType(registration));
+
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id    = kType;
+    format.name       = u8"vdevpkg";
+    format.extensions = { vn::String(u8"vdevpkg") };
+    format.write      = [&writes](const vn::Object&, const vn::appfw::DocumentSource&) {
+        ++writes;
+        return true;
+    };
+    ASSERT_TRUE(manager.registerFormat(format));
+}
+
+} // namespace
 
 TEST(DocumentTest, ASaveAsRecordsTheNewSourceAndThenSaveWritesThere)
 {
-    WritableDocument                 document(/*refuses=*/false);
+    vn::appfw::DocumentManager manager;
+    int                         writes = 0;
+    installWritableType(manager, writes);
+
+    vn::appfw::Document* document = manager.create(kType);
+    ASSERT_NE(document, nullptr);
+    EXPECT_FALSE(manager.canSave(*document)) << "a created document has neither a format nor a source";
+
     const vn::appfw::DocumentSource file{ u8"file", u8"/tmp/robot.vdevpkg" };
+    EXPECT_TRUE(manager.saveAs(*document, file, u8"vdevpkg"));
+    EXPECT_TRUE(document->source() == file) << "写成功才记下新来源";
+    EXPECT_EQ(document->format(), vn::String(u8"vdevpkg")) << "写成功才记下格式";
+    EXPECT_EQ(writes, 1);
 
-    EXPECT_TRUE(document.saveAs(file));
-    EXPECT_TRUE(document.source() == file) << "写成功才记下新来源";
-    EXPECT_EQ(document.writes(), 1);
-
-    EXPECT_TRUE(document.save()) << "save() 写回 saveAs() 记下的来源";
-    EXPECT_EQ(document.writes(), 2);
-    EXPECT_TRUE(document.source() == file);
+    EXPECT_TRUE(manager.canSave(*document));
+    EXPECT_TRUE(manager.save(*document)) << "save() 写回 saveAs() 记下的来源";
+    EXPECT_EQ(writes, 2);
+    EXPECT_TRUE(document->source() == file);
 }
 
 TEST(DocumentTest, AFailedSaveAsKeepsTheSourceItAlreadyHad)
 {
-    WritableDocument                document(/*refuses=*/true);
-    const vn::appfw::DocumentSource old_source{ u8"file", u8"/tmp/old.vdevpkg" };
-    document.adoptSource(old_source);
+    vn::appfw::DocumentManager manager;
+    int                         writes = 0;
+    bool                        refuse = false;
 
-    EXPECT_FALSE(document.saveAs({ u8"file", u8"/tmp/new.vdevpkg" }));
-    EXPECT_TRUE(document.source() == old_source) << "写失败不换来源，用户才能把同一个问题再答一次";
-    EXPECT_EQ(document.writes(), 0);
-    EXPECT_FALSE(document.saveAs({})) << "无效来源不写任何地方";
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = kType;
+    registration.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<TestDocument>(kType, false, nullptr); };
+    registration.content = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<TestPayload>();
+    };
+    ASSERT_TRUE(manager.registerType(registration));
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id    = kType;
+    format.name       = u8"vdevpkg";
+    format.extensions = { vn::String(u8"vdevpkg") };
+    format.write      = [&writes, &refuse](const vn::Object&, const vn::appfw::DocumentSource&) {
+        if (refuse) {
+            return false;
+        }
+        ++writes;
+        return true;
+    };
+    ASSERT_TRUE(manager.registerFormat(format));
+
+    vn::appfw::Document* document = manager.create(kType);
+    ASSERT_NE(document, nullptr);
+    const vn::appfw::DocumentSource old_source{ u8"file", u8"/tmp/old.vdevpkg" };
+    ASSERT_TRUE(manager.saveAs(*document, old_source, u8"vdevpkg"));
+    EXPECT_EQ(writes, 1);
+
+    refuse = true;
+    EXPECT_FALSE(manager.saveAs(*document, { u8"file", u8"/tmp/new.vdevpkg" }, u8"vdevpkg"));
+    EXPECT_TRUE(document->source() == old_source) << "写失败不换来源，用户才能把同一个问题再答一次";
+    EXPECT_EQ(document->format(), vn::String(u8"vdevpkg"));
+    EXPECT_EQ(writes, 1);
+    EXPECT_FALSE(manager.saveAs(*document, {}, u8"vdevpkg")) << "无效来源不写任何地方";
 }
 
 TEST(DocumentTest, ATypeWithNoSaveFormatOffersNothingToSaveAs)
 {
-    TestDocument plain(kType, false, nullptr);
-    EXPECT_TRUE(plain.saveExtensions().empty()) << "哪里都不写的类型：没有可提供的保存格式";
-    EXPECT_FALSE(plain.saveAs({ u8"file", u8"/tmp/robot.vdevpkg" }));
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(registerTestType(manager, false, nullptr));
+    vn::appfw::Document* document = manager.create(kType);
+    ASSERT_NE(document, nullptr);
 
-    WritableDocument              writable(/*refuses=*/false);
-    const std::vector<vn::String> extensions = writable.saveExtensions();
-    ASSERT_EQ(extensions.size(), 1u);
-    EXPECT_TRUE(extensions.front() == vn::String(u8"vdevpkg"));
+    const std::optional<vn::appfw::DocumentTypeInfo> info = manager.typeInfo(kType);
+    ASSERT_TRUE(info.has_value());
+    EXPECT_FALSE(info->can_save);
+    EXPECT_TRUE(info->save_extensions.empty()) << "哪里都不写的类型：没有可提供的保存格式";
+    EXPECT_FALSE(manager.canSave(*document));
+    EXPECT_FALSE(manager.saveAs(*document, { u8"file", u8"/tmp/robot.vdevpkg" }, u8"vdevpkg"));
 }
 
 TEST(DocumentTest, AFileSourceRoundTripsThePathsUtf8Text)
@@ -835,7 +839,7 @@ TEST(DocumentTest, ARegistrationWithoutAnOpenCallbackIsRefused)
     ASSERT_TRUE(registerTestType(manager, false, nullptr));
 
     EXPECT_FALSE(manager.registerOpener<TestPayload>({ .type_id = kType })) << "没有 open 就没有“能造出什么”";
-    EXPECT_TRUE(manager.types()[0].payload_types.empty()) << "被拒的登记不该出现在面板里";
+    EXPECT_TRUE(manager.openers().empty()) << "被拒的登记不该出现在打开器表里";
 }
 
 TEST(DocumentTest, ANewDocumentHasNoSourceAndSourcesCompareByValue)
@@ -855,6 +859,44 @@ TEST(DocumentTest, ANewDocumentHasNoSourceAndSourcesCompareByValue)
     EXPECT_FALSE(file == (vn::appfw::DocumentSource{ u8"file", u8"/tmp/b.vcell" }));
     EXPECT_FALSE(file == (vn::appfw::DocumentSource{ u8"package", u8"/tmp/a.vcell" }));
     EXPECT_FALSE(file == none) << "宿主靠这个判断“同一个来源开了两个文档吗”";
+    EXPECT_FALSE((vn::appfw::DocumentSource{ u8"file", u8"" }).valid()) << "空地址没有指名任何位置";
+    EXPECT_FALSE((vn::appfw::DocumentSource{ u8"a:b", u8"/tmp/a.vcell" }).valid()) << "scheme 不能带冒号";
+}
+
+TEST(DocumentTest, ASourceHasOneCanonicalTextSpelling)
+{
+    const vn::appfw::DocumentSource file = vn::appfw::fileSource(std::filesystem::path(u8"C:\\dir\\a.stl"));
+    EXPECT_TRUE(file.valid());
+    EXPECT_EQ(vn::appfw::sourceText(file), vn::String(u8"file:C:\\dir\\a.stl"));
+
+    // The address keeps every later colon (the drive letter is the first one).
+    const std::optional<vn::appfw::DocumentSource> parsed = vn::appfw::sourceFromText(u8"file:C:\\dir\\a:b.stl");
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->scheme, vn::String(u8"file"));
+    EXPECT_EQ(parsed->address, vn::String(u8"C:\\dir\\a:b.stl"));
+    EXPECT_EQ(vn::appfw::sourceText(*parsed), vn::String(u8"file:C:\\dir\\a:b.stl"));
+
+    // A non-file scheme round-trips too.
+    const std::optional<vn::appfw::DocumentSource> remote = vn::appfw::sourceFromText(u8"ftp:server/cube.stl");
+    ASSERT_TRUE(remote.has_value());
+    EXPECT_EQ(remote->scheme, vn::String(u8"ftp"));
+    EXPECT_EQ(remote->address, vn::String(u8"server/cube.stl"));
+    EXPECT_EQ(vn::appfw::sourceText(*remote), vn::String(u8"ftp:server/cube.stl"));
+
+    // No text, no source; an invalid source has no canonical text.
+    EXPECT_FALSE(vn::appfw::sourceFromText(u8"").has_value());
+    EXPECT_FALSE(vn::appfw::sourceFromText(u8"/tmp/a.stl").has_value()) << "no colon: no scheme";
+    EXPECT_FALSE(vn::appfw::sourceFromText(u8":address").has_value()) << "empty scheme";
+    EXPECT_FALSE(vn::appfw::sourceFromText(u8"file:").has_value()) << "empty address";
+    EXPECT_TRUE(vn::appfw::sourceText(vn::appfw::DocumentSource{}).empty());
+    EXPECT_TRUE(vn::appfw::sourceText(vn::appfw::DocumentSource{ u8"file", u8"" }).empty());
+    EXPECT_TRUE(vn::appfw::sourceText(vn::appfw::DocumentSource{ u8"a:b", u8"/tmp/a.stl" }).empty());
+
+    // A Windows path is not a source: it parses as scheme "C" (the drive separator is the first colon).
+    const std::optional<vn::appfw::DocumentSource> windows_path = vn::appfw::sourceFromText(u8"C:\\dir\\a.stl");
+    ASSERT_TRUE(windows_path.has_value());
+    EXPECT_EQ(windows_path->scheme, vn::String(u8"C"));
+    EXPECT_EQ(windows_path->address, vn::String(u8"\\dir\\a.stl"));
 }
 
 // 处理函数在 opened 里就把文档关了（“打开之后发现不对”）：契约是“要么给一个能用的文档，要么给空”，
@@ -884,10 +926,9 @@ TEST(DocumentTest, AnOpenerRegisteredWhileMatchingDoesNotJoinThatCall)
     const auto open_document   = [](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<TestDocument>(kType, false, nullptr); };
 
     ASSERT_TRUE(manager.registerOpener<TestPayload>({
-      .type_id       = kType,
-      .priority      = 1,
-      .open          = open_document,
-      .source_scheme = u8"file",
+      .type_id  = kType,
+      .priority = 1,
+      .open     = open_document,
       .refine =
           [&](const TestPayload&) {
               // 这个 refine 还在跑的时候就把表撑大：扩容会搬走正在执行的那个 std::function。
@@ -1197,3 +1238,20 @@ TEST(DocumentTest, TheNoValueCreateFormRefusesARequiredCreation)
     ASSERT_TRUE(registerTestType(plain, false, nullptr));
     ASSERT_NE(plain.create(kType), nullptr);
 }
+
+TEST(DocumentTest, TheTypeRegistryAnnouncesANewType)
+{
+    vn::appfw::DocumentManager manager;
+    int                          announcements = 0;
+    manager.types_changed.connect([&announcements](vn::appfw::DocumentManager&, vn::EventArgs&) { ++announcements; }).detach();
+
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = u8"announced";
+    ASSERT_TRUE(manager.registerType(registration));
+    EXPECT_EQ(announcements, 1);
+
+    // A refused registration changes nothing and fires nothing.
+    EXPECT_FALSE(manager.registerType(registration));
+    EXPECT_EQ(announcements, 1);
+}
+

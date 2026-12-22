@@ -148,7 +148,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 - **Behaviour**: `loadAll()` resolves dependencies; `load(name)` loads explicitly, does not hold a dependency back and logs a warning. A bare name is answered by discovery - the locations are walked into a local list (so the cached listing is untouched) and the name's winner is loaded, so an explicit load runs the copy `loadAll()` would run; a path argument is taken as given. An unknown name is logged and answers `nullptr`.
 - **Constraints** (C2): the hooks are `Task<void>` and every exit says `co_return;`; `load()` creates widgets, views and native windows and must run on the application thread.
-- **Requirements** (R2): a disabled or skipped plugin is never instantiated; a load failure is classified as `disabled dependency` / `skipped by the host` / `missing dependency`.
+- **Requirements** (R2): a disabled or skipped plugin is never instantiated; a load failure is classified as `disabled dependency` / `skipped by the host` / `missing dependency`
 - **Acceptance** (T2): `PluginLifecycleTest.DisabledDependencyBlocksDependents` and friends.
 - **Caveat** (N2): `loadAll()` refuses a cycle; an explicit `load()` can build one, and unloading then falls back to the caller's order.
 

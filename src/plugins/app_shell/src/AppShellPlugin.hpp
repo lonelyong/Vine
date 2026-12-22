@@ -10,6 +10,7 @@ namespace vn::app_shell
 
 class NavigationPreferenceLink;
 class RecentPage;
+class FilePages;
 
 /**
  * @brief The product's base application: the standard command catalogue, the standard UI and the startup beats.
@@ -72,6 +73,9 @@ class AppShellPlugin : public vn::appfw::Plugin {
 
     /// The Backstage "Recent" page: built from the recent-documents list and rebuilt whenever it changes.
     std::unique_ptr<RecentPage> recent_page_;
+
+    /// The Backstage "Open" and "Save" pages: built from the registered document types and rebuilt when one is added.
+    std::unique_ptr<FilePages> file_pages_;
 
     /// Connection from the status bar's background badge to this shell's task list command; dropped on unload.
     vn::Connection tasks_requested_;

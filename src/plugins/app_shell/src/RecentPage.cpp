@@ -5,6 +5,8 @@
 
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
@@ -13,6 +15,8 @@
 #include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
+
+#include "DocumentFileFlow.hpp"
 
 namespace vn::app_shell
 {
@@ -112,15 +116,27 @@ void RecentPage::rebuild()
     page->setIcon(vn::appfw::gui::Icon(kIcon));
 
     std::vector<std::unique_ptr<vn::appfw::gui::RibbonAction>> items;
+    auto*                                                      documents = app->documentManager();
     for (const vn::appfw::RecentDocument& entry : recent->entries()) {
         const std::optional<vn::appfw::RecentReopen> reopen = recent->reopenFor(entry);
-        if (!reopen.has_value() || !policy_.isShown(reopen->command)) {
+        if (!reopen.has_value() || documents == nullptr) {
+            continue;
+        }
+        // The page lists a row only when the shell's file flow resolves the source - the same resolver
+        // open_document_source asks, so the page never offers a click that would refuse.
+        if (!DocumentFileFlow::readerForSource(*documents, reopen->type_id, reopen->source).has_value()) {
+            continue;
+        }
+        if (!policy_.isShown(u8"open_document_source")) {
             continue;
         }
         auto item = std::make_unique<vn::appfw::gui::RibbonAction>();
         item->setText(entry.title.empty() ? entry.source.address : entry.title);
         item->setIcon(vn::appfw::gui::Icon(kIcon));
-        item->setCommand(reopen->command, reopen->arguments);
+        item->setCommand(u8"open_document_source",
+                         vn::appfw::CommandArguments::fromValues({ { vn::String(u8"type"), vn::appfw::CommandValue(reopen->type_id) },
+                                                                   { vn::String(u8"input"),
+                                                                     vn::appfw::CommandValue(vn::appfw::sourceText(reopen->source)) } }));
         page->addItem(item.get());
         items.push_back(std::move(item));
     }

@@ -121,8 +121,10 @@ QJsonObject parameterJson(const CommandParameter& parameter)
     object.insert(QStringLiteral("label"), toQString(parameter.label));
 
     // A picker fact belongs to the kind that has a picker: `require_existing = true` on a Choice would state that
-    // the value must name an existing file, which is not a fact of the declaration (G4).
-    if (parameter.kind == CommandParameterKind::File || parameter.kind == CommandParameterKind::Directory) {
+    // the value must name an existing file, which is not a fact of the declaration (G4). On a Source these are the
+    // file medium's picker hints (appfw-document-model.md 2.10).
+    if (parameter.kind == CommandParameterKind::File || parameter.kind == CommandParameterKind::Directory ||
+        parameter.kind == CommandParameterKind::Source) {
         QJsonArray extensions;
         for (const String& extension : parameter.extensions) {
             extensions.append(toQString(extension));

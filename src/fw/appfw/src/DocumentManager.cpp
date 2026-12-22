@@ -40,18 +40,104 @@ void fireEvent(Event<DocumentManager, DocumentEventArgs>& event, DocumentManager
     }
 }
 
+/// The EventArgs overload, for the manager's events that carry no document (types_changed).
+void fireEvent(Event<DocumentManager, EventArgs>& event, DocumentManager& owner, EventArgs& args)
+{
+    try {
+        event.trigger(owner, args);
+    }
+    catch (const std::exception& e) {
+        VN_LOGE("document event handler threw: {}", e.what());
+    }
+    catch (...) {
+        VN_LOGE("document event handler threw");
+    }
+}
+
 /**
- * @brief One registered type: what to show for it, who registered it, what a new one may be told and how to make one.
+ * @brief One registered type: what to show for it, who registered it, what a new one may be told, how to make one and
+ *   how its content becomes a payload.
  */
 struct DocumentType {
-    String      display_name;
-    String      description;
-    String      icon;
-    String      owner;
+    String              display_name;
+    String              description;
+    String              icon;
+    String              owner;
     CommandParameterSet creation; // What a new one may be told; empty for no choice.
 
-    std::function<std::unique_ptr<Document>(const CommandArguments&)> create; // May be empty: a type that can only be opened.
+    std::function<std::unique_ptr<Document>(const CommandArguments&)> create;  // May be empty: a type that can only be opened.
+    std::function<std::unique_ptr<vn::Object>(const Document&)>       content; // May be empty: no writable format.
 };
+
+/**
+ * @brief One registered format: its identity, suffix hints, owner and codec callbacks (DocumentFormatRegistration).
+ */
+struct Format {
+    String                                                                     type_id;
+    String                                                                     name;
+    std::vector<String>                                                        extensions;
+    String                                                                     owner;
+    std::function<std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)> read;
+    std::function<bool(const vn::Object&, const DocumentSource&)>              write;
+};
+
+/**
+ * @brief The ASCII-lowercased suffix with one leading dot removed: the form formatForExtension() compares in.
+ *
+ * @param extension Suffix as a caller spelled it (`stl`, `.STL`, `.stl`).
+ * @return The normalized suffix; empty for an empty input or a bare dot.
+ */
+String normalizeSuffix(const String& extension)
+{
+    String value = extension;
+    if (value.startsWith(u8'.')) {
+        value = value.substr(1);
+    }
+    for (String::size_type index = 0; index < value.size(); ++index) {
+        const char8_t c = value[index];
+        if (c >= u8'A' && c <= u8'Z') {
+            value[index] = static_cast<char8_t>(c - u8'A' + u8'a');
+        }
+    }
+    return value;
+}
+
+/**
+ * @brief Reports whether a registered suffix follows the grammar: non-empty and free of dot, white space and path
+ *        separators.
+ *
+ * @param suffix Suffix as registered (without the dot).
+ * @return true when the suffix is usable as a file-suffix hint.
+ */
+bool validFormatSuffix(const String& suffix)
+{
+    if (suffix.empty()) {
+        return false;
+    }
+    for (String::size_type index = 0; index < suffix.size(); ++index) {
+        const char8_t c = suffix[index];
+        if (c == u8'.' || c == u8'/' || c == u8'\\' || c == u8':' || c == u8' ' || c == u8'\t' || c == u8'\r' || c == u8'\n' ||
+            c == u8'\v' || c == u8'\f') {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief One format's metadata record as a listing reads it (DocumentFormatInfo).
+ */
+DocumentFormatInfo describeFormat(const Format& format)
+{
+    DocumentFormatInfo info;
+    info.type_id   = format.type_id;
+    info.name      = format.name;
+    info.extensions = format.extensions;
+    info.owner     = format.owner;
+    info.can_read  = (format.read != nullptr);
+    info.can_write = (format.write != nullptr);
+    return info;
+}
 
 /**
  * @brief How specific a registered payload type is: its depth in its own chain (Object::desc() is 0).
@@ -75,10 +161,37 @@ struct Opener {
     TypeId                                          payload_type;      // The key: the payload's own type metadata.
     std::size_t                                     payload_depth = 0; // How specific that key is (see addOpener()).
     int                                             priority      = 0;
-    String                                          source_scheme;
     std::function<std::unique_ptr<Document>(rptr<const Object>)> open;
     std::function<int(rptr<const Object>)>       refine; // May be empty: accept with score 1.
 };
+
+/**
+ * @brief One type's facts as a caller reads them: the declared facts plus the registry's facts, with can_open,
+ *   can_save and save_extensions derived from the type's formats.
+ */
+DocumentTypeInfo describeType(const String& type_id, const DocumentType& type, std::span<const Format> formats)
+{
+    DocumentTypeInfo info;
+    info.type_id      = type_id;
+    info.display_name = type.display_name;
+    info.description  = type.description;
+    info.icon         = type.icon;
+    info.owner        = type.owner;
+    info.can_create   = (type.create != nullptr);
+    info.can_open     = false;
+    info.can_save     = false;
+    for (const Format& format : formats) {
+        if (format.read) {
+            info.can_open = true;
+        }
+        if (format.write) {
+            info.can_save = true;
+            info.save_extensions.insert(info.save_extensions.end(), format.extensions.begin(), format.extensions.end());
+        }
+    }
+    info.creation = type.creation;
+    return info;
+}
 
 } // namespace
 
@@ -99,6 +212,43 @@ struct DocumentManager::Impl {
 
     /// Registered types by id; a map, so types() is ordered by id and does not depend on registration order.
     std::map<String, DocumentType> types;
+
+    /// Registered formats by type id, in registration order (an empty entry when a type has none).
+    std::map<String, std::vector<Format>> formats;
+
+    /// The formats registered for one type, in registration order; an empty list when none.
+    const std::vector<Format>& formatsOf(const String& type_id) const
+    {
+        static const std::vector<Format> none;
+        const auto                       found = formats.find(type_id);
+        return found != formats.end() ? found->second : none;
+    }
+
+    /// One registered format by name within a type, or nullptr.
+    const Format* findFormatRecord(const String& type_id, const String& name) const
+    {
+        const std::vector<Format>& registered = formatsOf(type_id);
+        const auto                 found      = std::find_if(registered.begin(), registered.end(),
+                                                             [&name](const Format& format) { return format.name == name; });
+        return found != registered.end() ? &*found : nullptr;
+    }
+
+    /// One registered format claiming a file suffix within a type, or nullptr.
+    const Format* findFormatBySuffix(const String& type_id, const String& extension) const
+    {
+        const String wanted = normalizeSuffix(extension);
+        if (wanted.empty()) {
+            return nullptr;
+        }
+        for (const Format& format : formatsOf(type_id)) {
+            for (const String& suffix : format.extensions) {
+                if (normalizeSuffix(suffix) == wanted) {
+                    return &format;
+                }
+            }
+        }
+        return nullptr;
+    }
 
     /// Registered openers, in registration order (a matching pass sorts a copy).
     std::vector<Opener> openers;
@@ -188,16 +338,20 @@ bool DocumentManager::registerType(const DocumentTypeRegistration& registration)
 
     d->types.emplace(registration.type_id,
                      DocumentType{ registration.display_name, registration.description, registration.icon, owner,
-                                   registration.creation, registration.create });
+                                   registration.creation, registration.create, registration.content });
+
+    // What a surface derives from the type registry (the shell's Open/Save pages, the Recent page's reopenability)
+    // re-reads it; fired after the type is stored, like `opened` fires after the document is in the set.
+    EventArgs args;
+    fireEvent(types_changed, *this, args);
     return true;
 }
 
-bool DocumentManager::addOpener(TypeId                                         payload_type,
-                                const String&                                  type_id,
-                                int                                            priority,
-                                String                                         source_scheme,
+bool DocumentManager::addOpener(TypeId                                                      payload_type,
+                                const String&                                               type_id,
+                                int                                                         priority,
                                 std::function<std::unique_ptr<Document>(rptr<const Object>)> open,
-                                std::function<int(rptr<const Object>)>      refine)
+                                std::function<int(rptr<const Object>)>                       refine)
 {
     if (type_id.empty() || !open || payload_type == nullptr) {
         return false;
@@ -208,7 +362,7 @@ bool DocumentManager::addOpener(TypeId                                         p
         return false;
     }
 
-    d->openers.push_back(Opener{ type_id, payload_type, payloadDepth(payload_type), priority, std::move(source_scheme), std::move(open), std::move(refine) });
+    d->openers.push_back(Opener{ type_id, payload_type, payloadDepth(payload_type), priority, std::move(open), std::move(refine) });
     return true;
 }
 
@@ -232,36 +386,146 @@ std::vector<DocumentTypeInfo> DocumentManager::types() const
     std::vector<DocumentTypeInfo> result;
     result.reserve(d->types.size());
     for (const auto& [type_id, type] : d->types) {
-        DocumentTypeInfo info;
-        info.type_id      = type_id;
-        info.display_name = type.display_name;
-        info.description  = type.description;
-        info.icon         = type.icon;
-        info.owner        = type.owner;
-        info.can_create   = (type.create != nullptr);
-        info.creation     = type.creation;
-
-        // What the type can be built FROM: filled from the openers, so a panel answers "can anything open this?"
-        // without the framework knowing a single payload type. The name is the payload's own (its metadata), not a
-        // second name supplied at registration, so the two cannot disagree.
-        for (const Opener& opener : d->openers) {
-            if (opener.type_id != type_id) {
-                continue;
-            }
-            info.payload_types.push_back(opener.payload_type->fullName());
-            if (!opener.source_scheme.empty() &&
-                std::find(info.source_schemes.begin(), info.source_schemes.end(), opener.source_scheme) == info.source_schemes.end())
-            {
-                info.source_schemes.push_back(opener.source_scheme);
-            }
-        }
-
-        result.push_back(std::move(info));
+        result.push_back(describeType(type_id, type, d->formatsOf(type_id)));
     }
     return result;
 }
 
-Document* DocumentManager::open(rptr<const Object> payload)
+std::optional<DocumentTypeInfo> DocumentManager::typeInfo(const String& type_id) const
+{
+    const auto type = d->types.find(type_id);
+    if (type == d->types.end()) {
+        return std::nullopt;
+    }
+    return describeType(type->first, type->second, d->formatsOf(type->first));
+}
+
+std::vector<DocumentOpenerInfo> DocumentManager::openers() const
+{
+    std::vector<DocumentOpenerInfo> result;
+    result.reserve(d->openers.size());
+    for (const Opener& opener : d->openers) {
+        result.push_back(DocumentOpenerInfo{ opener.type_id, opener.payload_type->fullName(), opener.priority });
+    }
+    return result;
+}
+
+bool DocumentManager::registerFormat(const DocumentFormatRegistration& registration)
+{
+    if (registration.type_id.empty()) {
+        VN_LOGW("a document format without a type id was refused");
+        return false;
+    }
+    const auto type = d->types.find(registration.type_id);
+    if (type == d->types.end()) {
+        VN_LOGW("a format for the unregistered document type '{}' was refused", toUtf8View(registration.type_id));
+        return false;
+    }
+    if (registration.name.empty()) {
+        VN_LOGW("a format of document type '{}' without a name was refused", toUtf8View(registration.type_id));
+        return false;
+    }
+    if (!registration.read && !registration.write) {
+        VN_LOGW("the format '{}' of document type '{}' has neither read nor write; refused", toUtf8View(registration.name),
+                toUtf8View(registration.type_id));
+        return false;
+    }
+    if (registration.write && !type->second.content) {
+        VN_LOGW("the writable format '{}' of document type '{}' was refused: the type registers no content callback",
+                toUtf8View(registration.name), toUtf8View(registration.type_id));
+        return false;
+    }
+
+    const std::vector<Format>& existing = d->formatsOf(registration.type_id);
+    if (std::any_of(existing.begin(), existing.end(), [&registration](const Format& format) { return format.name == registration.name; })) {
+        VN_LOGW("the format '{}' of document type '{}' is already registered; the second registration is ignored",
+                toUtf8View(registration.name), toUtf8View(registration.type_id));
+        return false;
+    }
+    for (const String& suffix : registration.extensions) {
+        if (!validFormatSuffix(suffix)) {
+            VN_LOGW("the format '{}' of document type '{}' declares an invalid suffix '{}'", toUtf8View(registration.name),
+                    toUtf8View(registration.type_id), toUtf8View(suffix));
+            return false;
+        }
+        const String wanted = normalizeSuffix(suffix);
+        for (const Format& format : existing) {
+            for (const String& claimed : format.extensions) {
+                if (normalizeSuffix(claimed) == wanted) {
+                    VN_LOGW("the format '{}' of document type '{}' declares the suffix '{}' already claimed by '{}'",
+                            toUtf8View(registration.name), toUtf8View(registration.type_id), toUtf8View(suffix),
+                            toUtf8View(format.name));
+                    return false;
+                }
+            }
+        }
+    }
+
+    Format format;
+    format.type_id    = registration.type_id;
+    format.name       = registration.name;
+    format.extensions = registration.extensions;
+    format.owner      = d->app != nullptr ? d->app->registrationOwner() : String();
+    format.read       = registration.read;
+    format.write      = registration.write;
+    d->formats[registration.type_id].push_back(std::move(format));
+
+    // The type's derived facts (can_open, can_save, save_extensions) may have changed: a surface showing them reads
+    // the registry again.
+    EventArgs args;
+    fireEvent(types_changed, *this, args);
+    return true;
+}
+
+std::vector<DocumentFormatInfo> DocumentManager::formats(const String& type_id) const
+{
+    const std::vector<Format>&     registered = d->formatsOf(type_id);
+    std::vector<DocumentFormatInfo> result;
+    result.reserve(registered.size());
+    for (const Format& format : registered) {
+        result.push_back(describeFormat(format));
+    }
+    return result;
+}
+
+std::optional<DocumentFormatInfo> DocumentManager::findFormat(const String& type_id, const String& name) const
+{
+    const Format* registered = d->findFormatRecord(type_id, name);
+    if (registered == nullptr) {
+        return std::nullopt;
+    }
+    return describeFormat(*registered);
+}
+
+std::optional<DocumentFormatInfo> DocumentManager::formatForExtension(const String& type_id, const String& extension) const
+{
+    const Format* registered = d->findFormatBySuffix(type_id, extension);
+    if (registered == nullptr) {
+        return std::nullopt;
+    }
+    return describeFormat(*registered);
+}
+
+std::optional<DocumentFormatReader> DocumentManager::readerForFormat(const String& type_id, const String& name) const
+{
+    const Format* registered = d->findFormatRecord(type_id, name);
+    if (registered == nullptr || !registered->read) {
+        return std::nullopt;
+    }
+    return DocumentFormatReader{ registered->type_id, registered->name, registered->read };
+}
+
+std::optional<DocumentFormatReader> DocumentManager::readerForExtension(const String& type_id, const String& extension) const
+{
+    const Format* registered = d->findFormatBySuffix(type_id, extension);
+    if (registered == nullptr || !registered->read) {
+        return std::nullopt;
+    }
+    return DocumentFormatReader{ registered->type_id, registered->name, registered->read };
+}
+
+Document* DocumentManager::openPayload(rptr<const Object> payload, const String* only_type, const DocumentSource* source,
+                                       const String* format)
 {
     if (payload == nullptr) {
         return nullptr; // "Nothing to open from" is not an error: no opener is asked and nothing is reported.
@@ -286,6 +550,11 @@ Document* DocumentManager::open(rptr<const Object> payload)
     const std::size_t      count = d->openers.size();
     std::vector<Candidate> candidates;
     for (std::size_t index = 0; index < count; ++index) {
+        // A format open only considers the type's openers: the payload is the type's content, and another type's
+        // opener must not steal it.
+        if (only_type != nullptr && d->openers[index].type_id != *only_type) {
+            continue;
+        }
         // Registering a type accepts it AND anything derived from it (the same "is a kind of" EventBus substitutes
         // on), so a payload hierarchy needs no support from the framework: the opener gets the type it registered for.
         if (!payload_type->isKindOf(d->openers[index].payload_type)) {
@@ -340,6 +609,14 @@ Document* DocumentManager::open(rptr<const Object> payload)
             continue; // The opener failed (it logged why); a later candidate may still build one.
         }
 
+        // The record is made BEFORE `opened` fires, so a handler sees the source and format the document has.
+        if (source != nullptr) {
+            document->setSource(*source);
+        }
+        if (format != nullptr) {
+            document->format_ = *format;
+        }
+
         DocumentEventArgs args(document);
         fireEvent(opened, *this, args);
 
@@ -352,6 +629,129 @@ Document* DocumentManager::open(rptr<const Object> payload)
         return document;
     }
     return nullptr;
+}
+
+Document* DocumentManager::open(rptr<const Object> payload)
+{
+    return openPayload(payload, nullptr, nullptr, nullptr);
+}
+
+Document* DocumentManager::openFormat(const String& type_id, const String& format, const DocumentSource& source,
+                                      vn::progress::ProgressRange progress)
+{
+    const Format* registered = d->findFormatRecord(type_id, format);
+    if (registered == nullptr || !registered->read) {
+        VN_LOGW("document type '{}' has no readable format '{}'", toUtf8View(type_id), toUtf8View(format));
+        return nullptr;
+    }
+
+    // Copied before the call: read is user code and may register a format, moving the vector it came from.
+    const std::function<std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)> read = registered->read;
+    std::unique_ptr<vn::Object> payload = read(source, std::move(progress));
+    if (payload == nullptr) {
+        VN_LOGW("the format '{}' of document type '{}' read no payload", toUtf8View(format), toUtf8View(type_id));
+        return nullptr;
+    }
+    return openFormatPayload(type_id, format, source, std::move(payload));
+}
+
+Document* DocumentManager::openFormatPayload(const String& type_id, const String& format, const DocumentSource& source,
+                                             std::unique_ptr<vn::Object> payload)
+{
+    const Format* registered = d->findFormatRecord(type_id, format);
+    if (registered == nullptr || !registered->read) {
+        VN_LOGW("document type '{}' has no readable format '{}'", toUtf8View(type_id), toUtf8View(format));
+        return nullptr;
+    }
+    if (payload == nullptr) {
+        VN_LOGW("no payload was given for the format '{}' of document type '{}'", toUtf8View(format), toUtf8View(type_id));
+        return nullptr;
+    }
+    return openPayload(payload.get(), &type_id, &source, &format);
+}
+
+bool DocumentManager::canSave(const Document& document) const
+{
+    if (!document.source().valid()) {
+        return false;
+    }
+    const String format_name = document.format();
+    if (format_name.empty()) {
+        return false;
+    }
+    const Format* format = d->findFormatRecord(document.typeId(), format_name);
+    return format != nullptr && format->write != nullptr;
+}
+
+bool DocumentManager::save(Document& document)
+{
+    if (!canSave(document)) {
+        return false;
+    }
+
+    const auto type = d->types.find(document.typeId());
+    if (type == d->types.end() || !type->second.content) {
+        VN_LOGW("the document '{}' cannot be saved: its type '{}' registers no content callback", toUtf8View(document.title()),
+                toUtf8View(document.typeId()));
+        return false;
+    }
+    const Format* format = d->findFormatRecord(document.typeId(), document.format());
+    if (format == nullptr || !format->write) {
+        return false;
+    }
+
+    // The content is the type owner's payload; write is run here, on the application thread, between the content
+    // callback and markSaved() - it is never handed out as a value (C14, N16).
+    const std::function<bool(const vn::Object&, const DocumentSource&)> write = format->write;
+    std::unique_ptr<vn::Object> content = type->second.content(document);
+    if (content == nullptr) {
+        VN_LOGW("the content callback of document type '{}' produced no payload for '{}'", toUtf8View(document.typeId()),
+                toUtf8View(document.title()));
+        return false;
+    }
+    if (!write(*content, document.source())) {
+        VN_LOGW("the format '{}' refused to write '{}'", toUtf8View(format->name), toUtf8View(document.title()));
+        return false;
+    }
+    document.markSaved();
+    return true;
+}
+
+bool DocumentManager::saveAs(Document& document, const DocumentSource& source, const String& format_name)
+{
+    if (!source.valid()) {
+        VN_LOGW("save-as refused: the source is invalid");
+        return false;
+    }
+    const auto type = d->types.find(document.typeId());
+    if (type == d->types.end() || !type->second.content) {
+        VN_LOGW("save-as refused: the document type '{}' registers no content callback", toUtf8View(document.typeId()));
+        return false;
+    }
+    const Format* format = d->findFormatRecord(document.typeId(), format_name);
+    if (format == nullptr || !format->write) {
+        VN_LOGW("save-as refused: document type '{}' has no writable format '{}'", toUtf8View(document.typeId()),
+                toUtf8View(format_name));
+        return false;
+    }
+
+    const std::function<bool(const vn::Object&, const DocumentSource&)> write = format->write;
+    std::unique_ptr<vn::Object> content = type->second.content(document);
+    if (content == nullptr) {
+        VN_LOGW("the content callback of document type '{}' produced no payload for '{}'", toUtf8View(document.typeId()),
+                toUtf8View(document.title()));
+        return false;
+    }
+    if (!write(*content, source)) {
+        VN_LOGW("the format '{}' refused to write '{}' to the chosen source", toUtf8View(format->name),
+                toUtf8View(document.title()));
+        return false;
+    }
+
+    document.setSource(source);
+    document.format_ = format->name;
+    document.markSaved();
+    return true;
 }
 
 CreationResult DocumentManager::create(const DocumentCreation& creation)

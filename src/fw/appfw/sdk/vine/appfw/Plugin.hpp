@@ -300,6 +300,34 @@
  * type), `di::Lifetime` states `std::uint8_t`, and `di::Container` no longer derives `vn::Object`. The
  * `di::Registration` layout and the `ServiceManager::service()` symbol changed, so every plugin is rebuilt.
  *
+ * 45u: a document type states its file surface. `DocumentTypeRegistration` gains `open_command`, `open_argument` and
+ * `save_extensions`; `DocumentTypeInfo` gains `can_open`, `open_command`, `open_argument`, `can_save` and
+ * `save_extensions`; `DocumentManager` gains `types_changed` and `typeInfo()`, and the manager copies a type's
+ * declared save formats onto a document it adopts (the default `Document::saveExtensions()`; drift-ok). `RecentDocuments` drops
+ * `RecentOpener`, `registerOpener()` and `openerFor()`: the reopen command is the type's `open_command`, which
+ * `reopenFor()` reads from the registry. The struct layouts and symbols changed, so every plugin is rebuilt.
+ *
+ * 46u: a document type is apart from the storage medium. `DocumentTypeRegistration` replaces `open_command` /
+ * `open_argument` with an optional `DocumentOpenEntry { command; argument; }` and gains `can_save`;
+ * `DocumentTypeInfo` carries the type's own facts (`open_entry`, `can_save`, `save_extensions`) without the derived
+ * `can_open` boolean or the opener projections; `DocumentOpenerInfo` and `DocumentManager::openers()` list openers
+ * separately, and the opener registration's source-scheme field is removed. `DocumentSource::valid()` names a location
+ * (both halves non-empty, the scheme without ':'), `sourceText()` / `sourceFromText()` give it one spelling, and
+ * `CommandParameterKind::Source` with `UserIO::askSourceAsync()` / `SourceReadOptions` ask for it. The struct
+ * layouts, the `CommandParameterKind` enum and the `UserIO` vtable grew, so every plugin is rebuilt.
+ *
+ * 47u: a document format is a registered codec of a document type (`appfw-document-model.md` 2.12, F10).
+ * `DocumentTypeRegistration` drops `open_entry`, `can_save` and `save_extensions` and gains `content` (document ->
+ * payload); `DocumentTypeInfo` drops `open_entry` and derives `can_open`, `can_save` and `save_extensions` from the
+ * formats; `DocumentOpenEntry` is removed. `DocumentFormatRegistration` / `DocumentFormatInfo` /
+ * `DocumentFormatReader` and the manager's `registerFormat()`, `formats()`, `findFormat()`,
+ * `formatForExtension()`, `readerForFormat()`, `readerForExtension()`, `openFormat()`, `openFormatPayload()`,
+ * `canSave()`, `save()` and `saveAs()` are added. `Document` loses its `save()` / `saveAs()` / `saveExtensions()`
+ * virtuals and gains `format()` and the protected `markSaved()` hook; `ContentDocument::markClean()` (drift-ok) gives way to its
+ * `markSaved()` override. `UserIO::FileFilter` and the `filters` field of `FileReadOptions` / `SourceReadOptions` are
+ * added; `RecentReopen` becomes `{ type_id, source }`. `Document`'s vtable and layout, the struct layouts and the
+ * `UserIO` option structs changed, so every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -309,7 +337,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 44u
+#define VN_APPFW_PLUGIN_ABI_VERSION 47u
 
 VN_APPFW_NS_BEGIN
 

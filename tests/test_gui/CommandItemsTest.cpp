@@ -4,14 +4,19 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <memory>
 
 #include <QAction>
+#include <QIcon>
+#include <QImage>
+#include <QPixmap>
 #include <QToolButton>
 #include <QWidget>
 
 #include <vine/String.hpp>
 #include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/CommandItems.hpp>
 #include <vine/appfw/gui/RibbonGroup.hpp>
@@ -122,4 +127,64 @@ TEST(CommandItemsTest, ABackstageEntryExistsOnlyWhenTheCommandIsShown)
 
     ASSERT_NE(guifw::addBackstageCommand(*page, u8"A", u8":/test/a.svg", u8"a", vn::appfw::CommandPolicy{}), nullptr);
     EXPECT_EQ(page->numItems(), 1);
+}
+
+TEST(CommandItemsTest, ABackstagePageExistsOnlyWhenAnEntryIsShown)
+{
+    vn::appfw::CommandPolicy policy;
+    policy.hidden = { vn::String(u8"b") };
+
+    const std::array<guifw::BackstageCommandEntry, 2> entries = {
+        guifw::BackstageCommandEntry{ u8"A", guifw::Icon(), u8"a", {} },
+        guifw::BackstageCommandEntry{ u8"B", guifw::Icon(), u8"b", {} },
+    };
+
+    guifw::BackstageCommandPage built = guifw::buildBackstageCommandPage(
+      u8"test.page", u8"Test", guifw::Icon(), guifw::BackstagePageRole::Open, u8"test.provider", entries, policy);
+    ASSERT_TRUE(built.page != nullptr);
+    EXPECT_EQ(built.page->id(), vn::String(u8"test.page"));
+    EXPECT_EQ(built.page->title(), vn::String(u8"Test"));
+    EXPECT_EQ(built.page->role(), guifw::BackstagePageRole::Open);
+    EXPECT_EQ(built.page->provider(), vn::String(u8"test.provider"));
+    ASSERT_EQ(built.page->numItems(), 1);
+    ASSERT_EQ(built.items.size(), 1u);
+    EXPECT_EQ(built.page->itemAt(0), built.items[0].get());
+    EXPECT_EQ(built.items[0]->text(), vn::String(u8"A"));
+    EXPECT_EQ(built.items[0]->command(), vn::String(u8"a"));
+    EXPECT_TRUE(built.items[0]->arguments().empty());
+
+    policy.hidden = { vn::String(u8"a"), vn::String(u8"b") };
+    guifw::BackstageCommandPage empty = guifw::buildBackstageCommandPage(
+      u8"test.page", u8"Test", guifw::Icon(), guifw::BackstagePageRole::Open, u8"test.provider", entries, policy);
+    EXPECT_EQ(empty.page, nullptr);
+    EXPECT_TRUE(empty.items.empty());
+    EXPECT_FALSE(static_cast<bool>(empty));
+}
+
+TEST(CommandItemsTest, ABuiltBackstagePageBindsTheFixedArgumentsAnEntryStates)
+{
+    const vn::appfw::CommandArguments arguments = vn::appfw::CommandArguments::fromValues(
+      { { vn::String(u8"kind"), vn::appfw::CommandValue(u8"round") } });
+    const std::array<guifw::BackstageCommandEntry, 1> entries = {
+        guifw::BackstageCommandEntry{ u8"New round", guifw::Icon(), u8"create_thing", arguments },
+    };
+
+    guifw::BackstageCommandPage built = guifw::buildBackstageCommandPage(
+      u8"test.new", u8"New", guifw::Icon(), guifw::BackstagePageRole::New, u8"test.provider", entries,
+      vn::appfw::CommandPolicy{});
+    ASSERT_TRUE(built.page != nullptr);
+    ASSERT_EQ(built.items.size(), 1u);
+    EXPECT_TRUE(built.items[0]->hasArguments());
+    ASSERT_TRUE(built.items[0]->arguments().value<vn::String>(u8"kind").has_value());
+    EXPECT_EQ(*built.items[0]->arguments().value<vn::String>(u8"kind"), vn::String(u8"round"));
+}
+
+TEST(CommandItemsTest, AnInlineSvgIconRendersOrAnswersNullWhenUnusable)
+{
+    const guifw::Icon rendered = guifw::Icon::fromSvg(vn::String(
+      u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>)SVG"));
+    EXPECT_FALSE(rendered.isNull());
+    EXPECT_FALSE(rendered.value().pixmap(24).isNull());
+    EXPECT_TRUE(guifw::Icon::fromSvg(vn::String()).isNull());
+    EXPECT_TRUE(guifw::Icon::fromSvg(vn::String(u8"not svg")).isNull());
 }

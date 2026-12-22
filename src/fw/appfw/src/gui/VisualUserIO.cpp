@@ -1126,11 +1126,45 @@ String pickerFilter(const std::vector<String>& patterns)
     return vn::appfw::translate("appfw", "Supported formats (") + joined + vn::appfw::translate("appfw", ");;All files (*)");
 }
 
+String pickerFilterFromGroups(const std::vector<String>& groups)
+{
+    if (groups.empty()) {
+        return {};
+    }
+
+    String joined;
+    for (const String& group : groups) {
+        if (!joined.empty()) {
+            joined += u8";;";
+        }
+        joined += group;
+    }
+    return joined + vn::appfw::translate("appfw", ";;All files (*)");
+}
+
 } // namespace
+
+String VisualUserIO::pickerFilterText(const FileReadOptions& options)
+{
+    if (options.filters.empty()) {
+        return pickerFilter(filterPatterns(options));
+    }
+
+    std::vector<String> groups;
+    groups.reserve(options.filters.size());
+    for (const FileFilter& filter : options.filters) {
+        const String group = filterGroupText(filter);
+        if (!group.empty()) {
+            groups.push_back(group);
+        }
+    }
+    return pickerFilterFromGroups(groups);
+}
 
 vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::askFileAsync(const String& prompt, const FileReadOptions& options)
 {
-    const String requirements = requirementSummary(options.extensions, /*multiple=*/false);
+    const std::vector<String> accepted     = acceptedExtensions(options.filters, options.extensions);
+    const String              requirements = requirementSummary(accepted, /*multiple=*/false);
 
     // The picker follows the same rule the answer is checked by: a path that need not exist yet is a SAVE, so the
     // dialog asks for a name instead of an existing file.
@@ -1140,16 +1174,17 @@ vn::async::Task<std::optional<std::filesystem::path>> VisualUserIO::askFileAsync
 
     return d->read<std::filesystem::path>(
       Impl::PendingRead::File,
-      Impl::pathReadUi(kind, promptWithRequirements(prompt, requirements), pickerFilter(filterPatterns(options)), tooltip, options));
+      Impl::pathReadUi(kind, promptWithRequirements(prompt, requirements), pickerFilterText(options), tooltip, options));
 }
 
 vn::async::Task<std::optional<UserIO::PathList>> VisualUserIO::askFilesAsync(const String& prompt, const FileReadOptions& options)
 {
-    const String requirements = requirementSummary(options.extensions, /*multiple=*/true);
+    const std::vector<String> accepted     = acceptedExtensions(options.filters, options.extensions);
+    const String              requirements = requirementSummary(accepted, /*multiple=*/true);
 
     return d->read<PathList>(Impl::PendingRead::Files,
                              Impl::pathReadUi(ConsoleInputKind::Files, promptWithRequirements(prompt, requirements),
-                                              pickerFilter(filterPatterns(options)),
+                                              pickerFilterText(options),
                                               vn::appfw::translate("appfw", "Choose a file…") + requirements, options));
 }
 
