@@ -11,6 +11,7 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandProgress.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentFileFlow.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/OperationProgress.hpp>
@@ -30,14 +31,10 @@ VN_OBJECT_META_IMPL(ReloadDocumentCommand, vn::appfw::Command)
 namespace
 {
 
-/// The one source scheme the model formats read (MeshStudioPlugin::registerDocumentSurface).
-constexpr const char8_t* kFileScheme = u8"file";
-
 /// The file name the read stage names; empty when the path has none.
 vn::String fileNameText(const std::filesystem::path& path)
 {
-    const std::u8string name = path.filename().u8string();
-    return vn::String(name.data(), name.size());
+    return vn::String(path.filename().u8string());
 }
 
 } // namespace
@@ -81,7 +78,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
             vn::appfw::CommandStatus::NotApplicable,
             vn::appfw::translate("meshstudio", "This document was not opened from a file, so there is nothing to reload"));
     }
-    if (source.scheme != kFileScheme) {
+    if (!vn::appfw::isFileSource(source)) {
         // "Can this reader open it" is the reading rule's answer, stated here once; a scheme this build does not read
         // is a request it understands but cannot serve (`R1`).
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
@@ -90,11 +87,10 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
     }
 
     // RELOAD IS THE FORMAT'S RULE: the readable format is resolved from the source's path suffix through the same
-    // resolver the shell's open flow uses, and its `read` is the one reading rule (`meshstudio.md` 2.20).
-    const std::filesystem::path path      = vn::appfw::fileSourcePath(source);
-    const std::u8string         extension = path.extension().u8string();
+    // file-flow resolver the open flow uses, and its `read` is the one reading rule (`meshstudio.md` 2.20).
+    const std::filesystem::path path = vn::appfw::fileSourcePath(source);
     const std::optional<vn::appfw::DocumentFormatReader> reader =
-      documents->readerForExtension(ModelDocument::kTypeId, extension.empty() ? vn::String() : vn::String(extension.data(), extension.size()));
+      vn::appfw::DocumentFileFlow::readerForSource(*documents, ModelDocument::kTypeId, source);
     if (!reader.has_value()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("meshstudio", "This document's source cannot be read: no readable format for the file name"));

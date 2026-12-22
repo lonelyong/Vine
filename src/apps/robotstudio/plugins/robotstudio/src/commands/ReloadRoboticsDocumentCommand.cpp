@@ -52,7 +52,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadRoboticsDocumentCommand::execute
     }
 
     const vn::appfw::DocumentSource source = robotics->source();
-    if (!source.valid() || source.scheme != vn::String(u8"file")) {
+    if (!vn::appfw::isFileSource(source)) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("robotstudio", "The document has no source to reload from"));
     }

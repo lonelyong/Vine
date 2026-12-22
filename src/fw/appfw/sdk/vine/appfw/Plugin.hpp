@@ -328,6 +328,15 @@
  * added; `RecentReopen` becomes `{ type_id, source }`. `Document`'s vtable and layout, the struct layouts and the
  * `UserIO` option structs changed, so every plugin is rebuilt.
  *
+ * 48u: the file flow is appfw's and the format install takes its reader (`appfw-document-model.md` 2.12, F10).
+ * `DocumentFileFlow` (`openFilters`, `saveFilters`, `readerForSource`, `writableFormatForPath`, `suffixOf`,
+ * `readableSuffixText`, `writableSuffixText`) moves from `app_shell` into the appfw SDK, and `isFileSource()` is
+ * added beside `fileSource()` / `fileSourcePath()`. `DocumentManager::openFormatPayload()` takes the
+ * `DocumentFormatReader` value the read ran from instead of a type id and format name; `openFormat()` and
+ * `openFormatPayload()` return `rptr<Document>`. `Document` records a manager-established source and format through
+ * one private `recordOrigin()` before `markSaved()` runs. The new public header and the changed
+ * `openFormatPayload()` symbol mean every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -337,7 +346,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 47u
+#define VN_APPFW_PLUGIN_ABI_VERSION 48u
 
 VN_APPFW_NS_BEGIN
 

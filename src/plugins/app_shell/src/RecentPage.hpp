@@ -21,8 +21,8 @@ namespace vn::app_shell
  *
  * @details
  * - THE PAGE BINDS THE FRAMEWORK OPEN FLOW: an entry's type and source come from `RecentDocuments::reopenFor()`;
- *   the shell's file flow (`DocumentFileFlow::readerForSource()`) resolves the source to a readable format, and the
- *   item binds `open_document_source` with `{type, input: sourceText(source)}`. The recent service names no command.
+ *   the file flow (`DocumentFileFlow::readerForSource()`) resolves the source to a readable format, and the item
+ *   binds `open_document_source` with `{type, input: sourceText(source)}`. The recent service names no command.
  * - ONE PAGE, REBUILT FROM THE LIST: the entries change while the application runs (an opened document, a save-as, a
  *   format registered at load), so the page is withdrawn and built again from the list whenever
  *   `RecentDocuments::changed` fires. An entry whose source the file flow cannot resolve, or whose command the

@@ -103,7 +103,7 @@ vn::appfw::DocumentFormatRegistration modelStlFormat()
     format.name       = u8"stl";
     format.extensions = { vn::String(u8"stl") };
     format.read       = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
-        if (source.scheme != u8"file") {
+        if (!vn::appfw::isFileSource(source)) {
             return nullptr;
         }
         meshstudio::ModelFileReadResult read = meshstudio::readModelFile(vn::appfw::fileSourcePath(source), std::move(progress));

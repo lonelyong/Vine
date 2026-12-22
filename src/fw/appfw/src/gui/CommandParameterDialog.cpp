@@ -272,7 +272,7 @@ void buildPathRow(QWidget* parent, const CommandParameter& parameter, QWidget*& 
                              // in its directory; any other text starts from the last remembered directory.
                              const std::optional<vn::appfw::DocumentSource> current =
                                vn::appfw::sourceFromText(Convert::fromQString(edit->text()));
-                             if (current.has_value() && current->scheme == u8"file") {
+                             if (current.has_value() && vn::appfw::isFileSource(*current)) {
                                  start = fileDialogPathStart(
                                    Convert::toQString(vn::String(vn::appfw::fileSourcePath(*current).u8string())));
                              }

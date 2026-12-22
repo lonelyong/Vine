@@ -5,6 +5,7 @@
 
 #include <vine/String.hpp>
 #include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/DocumentFileFlow.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
@@ -13,8 +14,6 @@
 #include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
-
-#include "DocumentFileFlow.hpp"
 
 namespace vn::app_shell
 {
@@ -103,7 +102,7 @@ void FilePages::rebuild()
     bool                                                any_save = false;
     for (const vn::appfw::DocumentTypeInfo& type : types) {
         // A type's open door is its readable formats with a file suffix; with none there is no Open row.
-        if (!DocumentFileFlow::openFilters(*documents_, type.type_id).empty()) {
+        if (!vn::appfw::DocumentFileFlow::openFilters(*documents_, type.type_id).empty()) {
             vn::appfw::gui::BackstageCommandEntry entry;
             entry.text    = type.display_name.empty() ? type.type_id : type.display_name;
             entry.icon    = type.icon.empty() ? vn::appfw::gui::Icon(kOpenIcon) : vn::appfw::gui::Icon::fromSvg(type.icon);

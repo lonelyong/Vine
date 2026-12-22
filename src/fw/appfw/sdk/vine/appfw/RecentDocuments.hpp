@@ -50,9 +50,9 @@ struct VN_APPFW_API RecentDocument {
  * @brief One click on a recent entry: the type the entry belongs to and the source it came from.
  *
  * @details
- * - The shell's file flow resolves `{type_id, source}` through its open resolver and dispatches the open flow's
- *   values (`type`, `input: sourceText(source)`); the recent service names no command (`appfw-document-model.md` 2.12,
- *   `appfw-recent.md` F3).
+ * - The file flow (`DocumentFileFlow`) resolves `{type_id, source}` through its open resolver and dispatches the
+ *   open flow's values (`type`, `input: sourceText(source)`); the recent service names no command
+ *   (`appfw-document-model.md` 2.12, `appfw-recent.md` F3).
  */
 struct VN_APPFW_API RecentReopen {
     /// Id of the document type the entry belongs to (a type with `can_open`).
@@ -72,8 +72,8 @@ struct VN_APPFW_API RecentReopen {
  *   a valid source; a host that writes a document to a new file states it again through remember(Document), which is
  *   what covers the save-as half (no manager event exists for a source that changes under a live document).
  * - REOPENING IS A TYPE FACT: reopenFor() answers the entry's `{type_id, source}` when the entry's type is registered
- *   and can be opened (a readable format exists); the shell's file flow resolves the source and dispatches the open
- *   flow (`appfw-document-model.md` 2.12).
+ *   and can be opened (a readable format exists); the file flow resolves the source and dispatches the open flow
+ *   (`appfw-document-model.md` 2.12).
  * - BOUNDED, MOVED TO THE FRONT, DEDUPLICATED BY SOURCE: at most kMaxEntries entries; remembering an existing source
  *   moves it to the front instead of adding a second row.
  * - FOLLOWS THE TYPE REGISTRY TOO: registering a type or a format of one fires changed(), because what a recent entry
@@ -161,9 +161,9 @@ class VN_APPFW_API RecentDocuments {
      *
      * @details
      * - Returns `{type_id, source}` when the entry's source is valid and its type is registered with `can_open` (some
-     *   format of the type is readable). Whether the source itself resolves to a readable format is the shell's file
-     *   flow's question (`DocumentFileFlow::readerForSource()`), not this service's: a type may open other schemes
-     *   than `file`.
+     *   format of the type is readable). Whether the source itself resolves to a readable format is the file flow's
+     *   question (`DocumentFileFlow::readerForSource()`), not this service's: a type may open other schemes than
+     *   `file`.
      * - An entry whose source is invalid, whose type is not registered or whose type has no readable format answers
      *   std::nullopt.
      *

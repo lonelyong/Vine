@@ -10,6 +10,7 @@
 #include <meshstudio/kit/ModelDocumentPayload.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginLoadContext.hpp>
 #include <vine/appfw/StartupProgress.hpp>
@@ -237,7 +238,7 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
             format.extensions.push_back(vn::String::fromUtf8(extension.substr(1)));
         }
         format.read = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
-            if (source.scheme != u8"file") {
+            if (!vn::appfw::isFileSource(source)) {
                 VN_LOGW("meshstudio: a model format reads file: sources only");
                 return nullptr;
             }
@@ -253,7 +254,7 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
         };
         format.write = [mesh_format](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {
             const auto* payload = vn::obj_cast<meshstudio::kit::ModelDocumentPayload>(&content);
-            if (payload == nullptr || payload->model == nullptr || source.scheme != u8"file") {
+            if (payload == nullptr || payload->model == nullptr || !vn::appfw::isFileSource(source)) {
                 return false;
             }
             const vn::io::IoError error = kit::exportModel(*payload->model, vn::appfw::fileSourcePath(source), mesh_format, false);

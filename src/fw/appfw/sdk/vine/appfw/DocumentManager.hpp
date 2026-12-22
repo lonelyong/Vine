@@ -143,7 +143,7 @@ struct DocumentTypeRegistration {
  *   readerForFormat() / readerForExtension(); it is worker-safe (a value source, a payload result, no manager or
  *   document state). A null payload is a refusal; the callback states why in a log line.
  * - `write` runs on the application thread and receives the type's content payload (DocumentTypeRegistration::content),
- *   never a Document; `false` is a refusal. The manager runs it between the content callback and
+ *   never a Document; `false` is a refusal. The manager runs it between the content callback and the origin record +
  *   Document::markSaved(), and never hands it out as a value (N16).
  * - `extensions` are file-suffix hints without the dot (`stl`, not `.stl`), most preferred first: a suffix that is
  *   empty or carries a dot, `:`, white space or a path separator, that appears twice, or that another format of the
@@ -194,8 +194,8 @@ struct DocumentFormatInfo {
  *
  * @details
  * - Returned by readerForFormat() / readerForExtension(); std::nullopt for an unknown or non-readable format. The
- *   caller runs `read` on a worker (worker-safe) and hands the payload to openFormatPayload() on the application
- *   thread.
+ *   caller runs `read` on a worker (worker-safe) and hands this value with the payload to openFormatPayload() on the
+ *   application thread.
  */
 struct DocumentFormatReader {
     /// Id of the document type the format belongs to.
@@ -575,8 +575,8 @@ class VN_APPFW_API DocumentManager {
      * - Refuses (nullptr, logged) an unknown or unreadable format of the type, a read that answered null, and a
      *   payload no registered opener of the type accepts. Does NOT touch current() and fires nothing on a refusal.
      * - The document's source and format are recorded BEFORE `opened` fires, so a handler sees them. The caller is
-     *   the application thread; a UI path takes readerForFormat() / readerForExtension() to a worker and calls
-     *   openFormatPayload() back here (`appfw-document-model.md` 2.12).
+     *   the application thread; a UI path takes a DocumentFormatReader from readerForFormat() / readerForExtension()
+     *   to a worker and calls openFormatPayload() with that same value back here (`appfw-document-model.md` 2.12).
      *
      * @param type_id  Id of the registered type.
      * @param format   Name of a readable format of that type.
@@ -584,25 +584,27 @@ class VN_APPFW_API DocumentManager {
      * @param progress Portion of the caller's scale the read reports into; empty = unobserved.
      * @return The new document, borrowed (this manager owns it), or nullptr.
      */
-    Document* openFormat(const String& type_id, const String& format, const DocumentSource& source,
-                         vn::progress::ProgressRange progress = {});
+    rptr<Document> openFormat(const String& type_id, const String& format, const DocumentSource& source,
+                              vn::progress::ProgressRange progress = {});
 
     /**
      * @brief The application-thread install half of a format read that ran on a worker (see openFormat()).
      *
      * @details
-     * - Refuses (nullptr, logged) an unknown or unreadable format of the type, a null payload and a payload no
-     *   registered opener of the type accepts. Records `source` and `format` on the document before `opened` fires;
-     *   does not touch current().
+     * - `reader` is the codec value the read ran from: its type and format name are recorded on the document and
+     *   restrict the openers to that type. Passing the same value the worker used keeps the payload and the
+     *   recorded format tied to one identity (`G4`).
+     * - Refuses (nullptr, logged) a reader whose type/name names no registered readable format, a null payload and a
+     *   payload no registered opener of the type accepts. Records `source` and the reader's format before `opened`
+     *   fires; does not touch current().
      *
-     * @param type_id Id of the registered type.
-     * @param format  Name of the readable format the payload was read with.
+     * @param reader  The readable codec value the payload was read with.
      * @param source  The source the payload was read from.
      * @param payload The payload the format's read answered; null refuses.
      * @return The new document, borrowed, or nullptr.
      */
-    Document* openFormatPayload(const String& type_id, const String& format, const DocumentSource& source,
-                                std::unique_ptr<vn::Object> payload);
+    rptr<Document> openFormatPayload(const DocumentFormatReader& reader, const DocumentSource& source,
+                                     std::unique_ptr<vn::Object> payload);
 
   public:
     /**
@@ -634,8 +636,8 @@ class VN_APPFW_API DocumentManager {
      * @details
      * - `format` must name a writable format of the document's type and `source` must be valid; the type's `content`
      *   callback produces the payload the format's `write(content, source)` writes. On success the document records
-     *   `source` and `format` and Document::markSaved() is called; on failure source, format and dirty stay as they
-     *   were (`appfw-document-model.md` 2.6).
+     *   `source` and `format` and then Document::markSaved() is called; on failure source, format and dirty stay as
+     *   they were (`appfw-document-model.md` 2.6).
      *
      * @param document Document to write.
      * @param source   Destination source; an invalid source is refused.
@@ -882,12 +884,12 @@ class VN_APPFW_API DocumentManager {
      *
      * @param payload   Borrowed payload to open from; nullptr answers nullptr.
      * @param only_type When non-null, only openers of this type id are considered.
-     * @param source    When non-null, recorded on the document before `opened` fires.
-     * @param format    When non-null, recorded on the document before `opened` fires.
+     * @param source    When non-null, recorded with @p format through Document::recordOrigin() before `opened` fires.
+     * @param format    When non-null, recorded with @p source through Document::recordOrigin() before `opened` fires.
      * @return The new document, borrowed (this manager owns it), or nullptr.
      */
-    Document* openPayload(rptr<const Object> payload, const String* only_type, const DocumentSource* source,
-                          const String* format);
+    rptr<Document> openPayload(rptr<const Object> payload, const String* only_type, const DocumentSource* source,
+                               const String* format);
 
     /**
      * @brief The shared write half of save() and saveAs(): runs the type's content callback and one format's `write`.

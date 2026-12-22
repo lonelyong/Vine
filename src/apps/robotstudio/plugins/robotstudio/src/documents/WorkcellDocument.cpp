@@ -29,11 +29,9 @@ WorkcellDocument::WorkcellDocument(vn::String name, vn::appfw::DocumentSource so
 kit::EditResult WorkcellDocument::reload()
 {
     const vn::appfw::DocumentSource source = this->source();
-    if (!source.valid()) {
-        return { false, false, vn::String(u8"the document has no source to reload from") };
-    }
-    if (source.scheme != u8"file") {
-        return { false, false, vn::String(u8"the document's source cannot be read") };
+    if (!vn::appfw::isFileSource(source)) {
+        return { false, false, source.valid() ? vn::String(u8"the document's source cannot be read")
+                                              : vn::String(u8"the document has no source to reload from") };
     }
     robotstudio::kit::WorkcellReadResult read = robotstudio::kit::readWorkcellFile(vn::appfw::fileSourcePath(source));
     if (read.workcell == nullptr) {

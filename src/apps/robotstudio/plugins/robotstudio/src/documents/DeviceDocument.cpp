@@ -33,11 +33,9 @@ DeviceDocument::DeviceDocument(vn::String name, vn::appfw::DocumentSource source
 kit::EditResult DeviceDocument::reload()
 {
     const vn::appfw::DocumentSource source = this->source();
-    if (!source.valid()) {
-        return { false, false, vn::String(u8"the document has no source to reload from") };
-    }
-    if (source.scheme != u8"file") {
-        return { false, false, vn::String(u8"the document's source cannot be read") };
+    if (!vn::appfw::isFileSource(source)) {
+        return { false, false, source.valid() ? vn::String(u8"the document's source cannot be read")
+                                              : vn::String(u8"the document has no source to reload from") };
     }
     robotstudio::kit::DeviceReadResult read = robotstudio::kit::readDeviceFile(vn::appfw::fileSourcePath(source));
     if (read.device == nullptr) {

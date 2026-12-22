@@ -31,6 +31,11 @@ std::filesystem::path fileSourcePath(const DocumentSource& source)
     return std::filesystem::path(source.address.as_std_u8str());
 }
 
+bool isFileSource(const DocumentSource& source)
+{
+    return source.valid() && source.scheme == u8"file";
+}
+
 String sourceText(const DocumentSource& source)
 {
     if (!source.valid()) {
@@ -75,6 +80,12 @@ String Document::format() const noexcept
 void Document::setSource(DocumentSource source)
 {
     source_ = std::move(source);
+}
+
+void Document::recordOrigin(DocumentSource source, String format)
+{
+    source_ = std::move(source);
+    format_ = std::move(format);
 }
 
 void Document::markSaved()

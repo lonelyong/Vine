@@ -55,6 +55,17 @@ class FormatDocument final : public vn::appfw::ContentDocument {
 
     /// Makes the type's content callback answer null (the "no payload to write" refusal).
     bool refuse_content = false;
+    /// What source() and format() held when the manager's save hook ran.
+    vn::appfw::DocumentSource saved_source;
+    vn::String                saved_format;
+
+  protected:
+    void markSaved() override
+    {
+        saved_source = source();
+        saved_format = format();
+        vn::appfw::ContentDocument::markSaved();
+    }
 
   private:
     vn::String type_id_;
@@ -332,10 +343,18 @@ TEST(DocumentFormatTest, OpeningAFormatRecordsItsSourceAndFormat)
     };
     ASSERT_TRUE(manager.registerFormat(failing));
 
+    const std::optional<vn::appfw::DocumentFormatReader> reader = manager.readerForFormat(u8"openable", u8"f");
+    ASSERT_TRUE(reader.has_value());
+
     const vn::appfw::DocumentSource source{ u8"file", u8"/tmp/cube.f" };
     EXPECT_EQ(manager.openFormat(u8"openable", u8"failing", source), nullptr);
     EXPECT_EQ(manager.openFormat(u8"openable", u8"absent", source), nullptr);
-    EXPECT_EQ(manager.openFormatPayload(u8"openable", u8"f", source, nullptr), nullptr);
+    EXPECT_EQ(manager.openFormatPayload(*reader, source, nullptr), nullptr);
+    {
+        const vn::appfw::DocumentFormatReader unknown{ u8"openable", u8"absent", {} };
+        EXPECT_EQ(manager.openFormatPayload(unknown, source, std::make_unique<FormatPayload>()), nullptr)
+          << "a reader naming no registered readable format is refused";
+    }
     EXPECT_EQ(manager.current(), nullptr) << "openFormat never selects the document";
 
     vn::appfw::DocumentSource observed_source;
@@ -361,7 +380,7 @@ TEST(DocumentFormatTest, OpeningAFormatRecordsItsSourceAndFormat)
     auto payload  = std::make_unique<FormatPayload>();
     payload->title = u8"from a payload";
     vn::appfw::Document* installed =
-      manager.openFormatPayload(u8"openable", u8"f", vn::appfw::DocumentSource{ u8"file", u8"/tmp/other.f" }, std::move(payload));
+      manager.openFormatPayload(*reader, vn::appfw::DocumentSource{ u8"file", u8"/tmp/other.f" }, std::move(payload));
     ASSERT_NE(installed, nullptr);
     EXPECT_EQ(installed->title(), vn::String(u8"from a payload"));
     EXPECT_EQ(installed->format(), vn::String(u8"f"));
@@ -420,6 +439,8 @@ TEST(DocumentFormatTest, SavingThroughAFormatRecordsAndCleans)
     EXPECT_EQ(calls.last_written_title, vn::String(u8"doc"));
     EXPECT_TRUE(document->source() == file);
     EXPECT_EQ(document->format(), vn::String(u8"w"));
+    EXPECT_TRUE(document->saved_source == file) << "save-as records the new source before markSaved() runs";
+    EXPECT_EQ(document->saved_format, vn::String(u8"w")) << "save-as records the new format before markSaved() runs";
     EXPECT_FALSE(document->isDirty()) << "markSaved() runs after a successful write";
 
     // Now canSave() answers true and save() writes back through the recorded format and source.

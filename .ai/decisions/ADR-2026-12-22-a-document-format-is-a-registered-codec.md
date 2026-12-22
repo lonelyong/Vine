@@ -183,3 +183,13 @@ Adopt **A**.
   registration decision (superseded, its ADR deleted); and options G-M of this record (`write` on the `Document`,
   callback-carrying listings, static suffix lists, suffix-only save-as, `open_entry` + a dispatching shell command, an
   `askChoiceAsync` prompt, and a format prompt for a suffix-less source).
+
+## Amendment (2026-12-22, file flow and reader install)
+
+The format registry, one open flow and named filters stand. The file scheme's resolution moved from `app_shell`'s
+`DocumentFileFlow` into the appfw SDK (`DocumentFileFlow` beside `fileSource()` / `fileSourcePath()` /
+`isFileSource()`), so the shell and a product's close question share one implementation (`saveFilters()`,
+`writableFormatForPath()`, `readableSuffixText()` / `writableSuffixText()`); `DocumentManager::openFormatPayload()`
+now takes the `DocumentFormatReader` value the read ran from instead of `type_id` + `format`, and `Document` records
+a manager-established origin through one private `recordOrigin()` before `markSaved()` runs. Plugin ABI 48u
+(`appfw-document-model.md` 2.12, 9.3).

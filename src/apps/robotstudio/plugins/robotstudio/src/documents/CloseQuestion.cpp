@@ -19,6 +19,7 @@
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentFileFlow.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/RecentDirectories.hpp>
 #include <vine/appfw/RecentDocuments.hpp>
@@ -80,32 +81,6 @@ vn::appfw::CloseAnswer refuseSave(const vn::appfw::Document& document)
 }
 
 /**
- * @brief The writable formats of the document's type that have a file suffix, the recorded format first.
- *
- * @param documents Manager whose format registry is read.
- * @param document  Document whose type and recorded format decide the candidates.
- * @return The candidates in the order the dialog offers them; empty when the type has no writable file format.
- */
-std::vector<vn::appfw::DocumentFormatInfo> writableFileFormats(vn::appfw::DocumentManager& documents,
-                                                              const vn::appfw::Document& document)
-{
-    std::vector<vn::appfw::DocumentFormatInfo> candidates;
-    for (const vn::appfw::DocumentFormatInfo& format : documents.formats(document.typeId())) {
-        if (format.can_write && !format.extensions.empty()) {
-            candidates.push_back(format);
-        }
-    }
-    const auto recorded = std::find_if(candidates.begin(), candidates.end(),
-                                       [&document](const vn::appfw::DocumentFormatInfo& format) {
-                                           return format.name == document.format();
-                                       });
-    if (recorded != candidates.end() && recorded != candidates.begin()) {
-        std::rotate(candidates.begin(), recorded, recorded + 1);
-    }
-    return candidates;
-}
-
-/**
  * @brief Reports whether the document can be written at all: a save in place or a save-as to a file format.
  *
  * @param document Document to test.
@@ -118,7 +93,8 @@ bool canWriteDocument(const vn::appfw::Document& document)
     if (documents == nullptr) {
         return false;
     }
-    return documents->canSave(document) || !writableFileFormats(*documents, document).empty();
+    return documents->canSave(document) ||
+           !vn::appfw::DocumentFileFlow::saveFilters(*documents, document.typeId(), document.format()).empty();
 }
 
 /**
@@ -142,27 +118,28 @@ vn::appfw::CloseAnswer saveNewDocument(vn::appfw::Document& document)
           vn::appfw::translate(u8"robotstudio", u8"This document cannot be saved to a file."));
     }
 
-    const std::vector<vn::appfw::DocumentFormatInfo> candidates = writableFileFormats(*documents, document);
-    if (candidates.empty()) {
+    const std::vector<vn::appfw::UserIO::FileFilter> filters =
+      vn::appfw::DocumentFileFlow::saveFilters(*documents, document.typeId(), document.format());
+    if (filters.empty()) {
         return vn::appfw::CloseAnswer::refuse(
           vn::appfw::translate(u8"robotstudio", u8"This document cannot be saved to a file."));
     }
 
     QStringList name_filters;
-    for (const vn::appfw::DocumentFormatInfo& format : candidates) {
+    for (const vn::appfw::UserIO::FileFilter& filter : filters) {
         QString patterns;
-        for (const vn::String& extension : format.extensions) {
+        for (const vn::String& extension : filter.extensions) {
             if (!patterns.isEmpty()) {
                 patterns += QStringLiteral(" ");
             }
             patterns += QStringLiteral("*.") + productText(extension);
         }
-        name_filters << QStringLiteral("%1 (%2)").arg(productText(format.name), patterns);
+        name_filters << QStringLiteral("%1 (%2)").arg(productText(filter.label), patterns);
     }
 
     // The picker starts where the product's dialogs last were, with the suggested name filled in: the same rule the
     // framework's own pickers follow (RecentDirectories::startPath()), asked of the same service.
-    std::filesystem::path start_path = vn::appfw::suggestedFileName(document.title(), candidates.front().extensions);
+    std::filesystem::path start_path = vn::appfw::suggestedFileName(document.title(), filters.front().extensions);
     if (auto* recents = app->recentDirectories(); recents != nullptr) {
         start_path = recents->startPath(start_path);
     }
@@ -180,13 +157,12 @@ vn::appfw::CloseAnswer saveNewDocument(vn::appfw::Document& document)
     }
 
     // The picked path's suffix is the one selector: it must name a writable format of the type.
-    const std::u8string suffix = chosen_path.extension().u8string();
     const std::optional<vn::appfw::DocumentFormatInfo> format =
-      suffix.empty() ? std::nullopt
-                     : documents->formatForExtension(document.typeId(), vn::String(suffix.data(), suffix.size()));
-    if (!format.has_value() || !format->can_write) {
+      vn::appfw::DocumentFileFlow::writableFormatForPath(*documents, document.typeId(), chosen_path);
+    if (!format.has_value()) {
+        const vn::String writable = vn::appfw::DocumentFileFlow::writableSuffixText(*documents, document.typeId());
         return vn::appfw::CloseAnswer::refuse(
-          vn::appfw::translate(u8"robotstudio", u8"No writable format matches the chosen file name."));
+          vn::appfw::translate(u8"robotstudio", u8"No writable format for the chosen file name (writable: ") + writable + u8")");
     }
 
     if (!documents->saveAs(document, vn::appfw::fileSource(chosen_path), format->name)) {

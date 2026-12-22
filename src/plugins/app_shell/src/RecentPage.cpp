@@ -6,6 +6,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/DocumentFileFlow.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/Translation.hpp>
@@ -15,8 +16,6 @@
 #include <vine/appfw/gui/Icon.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
-
-#include "DocumentFileFlow.hpp"
 
 namespace vn::app_shell
 {
@@ -122,9 +121,9 @@ void RecentPage::rebuild()
         if (!reopen.has_value() || documents == nullptr) {
             continue;
         }
-        // The page lists a row only when the shell's file flow resolves the source - the same resolver
+        // The page lists a row only when the file flow resolves the source - the same resolver
         // open_document_source asks, so the page never offers a click that would refuse.
-        if (!DocumentFileFlow::readerForSource(*documents, reopen->type_id, reopen->source).has_value()) {
+        if (!vn::appfw::DocumentFileFlow::readerForSource(*documents, reopen->type_id, reopen->source).has_value()) {
             continue;
         }
         if (!policy_.isShown(u8"open_document_source")) {

@@ -88,7 +88,7 @@
   "back to the application thread" step deadlocks.
 - A hook returns `Task<void>` and **every exit needs `co_return;`**; without it the function is not a
   coroutine, returns an empty `Task`, and `co_await` hits `ud2`.
-- `VN_APPFW_PLUGIN_ABI_VERSION` = **47u** (47u: document formats as registered codecs - types register `content`, formats derive `can_open` / `can_save` / `save_extensions`, `Document` gains `format()` / `markSaved()`, `UserIO` gains `FileFilter` + `filters`; 46u: a document type is apart from the storage medium - `CommandParameterKind::Source`, `UserIO::askSourceAsync()`, `RecentReopen` and the `DocumentTypeRegistration` / `DocumentTypeInfo` layouts changed; 45u: a document type states its file surface; 44u: `ServiceManager::service()` is non-const and rejects a null type, `di::Container` no longer derives `vn::Object`, `di::Lifetime` is `std::uint8_t`, `di::Registration::impl()` requires a strict subtype, `di::Registration::hasProvider()` is added and a factory result is checked against the resolution target - the `di::Registration` layout and the `ServiceManager::service()` symbol changed, so every plugin is rebuilt. 39u: every public enum states its underlying type - GUI vocabulary (flag masks `uint32`; style/status enums `uint8`), `Theme`, `SurfaceState`, `ConsoleMessageType`, `ConsoleInputKind`, `InputBox::Kind`, `ConfigItemType`, `StandardCategory`/`StandardGroup`, `PluginScope`; `PluginEntry::scope` shrinks, so every plugin is rebuilt. 38u: `ConfigRegistry::getOrAddCategory` / `ConfigCategory::getOrAddGroup` became `ensureCategory` / `ensureGroup` (ensure-exists commands, not accessors), and `PluginManager::count` / `names` / `plugins` became `loadedCount` / `loadedNames` / `loadedPlugins` (the loaded set beside `pluginEntries()`'s discovered set); the symbols changed, so every plugin is rebuilt. 37u: `installPlugin()` returns `PluginInstallResult` (`id()`, `refusal()`, `reason()`, `isInstalled()`) and `uninstallPlugin()` returns `PluginUninstallResult` (`refusal()`, `reason()`, `isRemoved()`), so a caller distinguishes "no writable root" (`RootNotWritable`), "bundle still mapped" (`BundleBusy`), "not one plugin" and a write failure instead of guessing; the return types cross by value, so every plugin is rebuilt. 36u: `UserIO`'s `get*Async` prompts became `ask*Async` (and `DirReadOptions` → `DirectoryReadOptions`), because a member that asks the user is a command; the virtual names changed, so every plugin is rebuilt. 35u: a command declaration has one spelling - `CommandFlags` lost `NeedsDocument` / `NeedsView` and gained `TopLevelOnly`, `CommandRequirements` lost `top_level_only`, `effectiveRequirements()` is gone; flag values and the requirements layout changed, so every plugin is rebuilt. 34u: the document writer is named for what it does - `ICommandOutputFormatter` → `ICommandOutputSerializer` (`format()` → `serialize()`), `CommandOutputSerializerInfo`, manager `registerCommandOutputSerializer()` / `unregisterCommandOutputSerializer()` / `commandOutputSerializer()` / `commandOutputSerializers()`, `PluginLoadContext::registerCommandOutputSerializer()`; the format name (`json`) and document are unchanged, no alias kept. 33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
+- `VN_APPFW_PLUGIN_ABI_VERSION` = **48u** (48u: the file flow moves to appfw (`DocumentFileFlow` + `isFileSource()`), `openFormatPayload(reader, ...)` takes the `DocumentFormatReader`, `Document::recordOrigin()` records source + format through one manager call; 47u: document formats as registered codecs - types register `content`, formats derive `can_open` / `can_save` / `save_extensions`, `Document` gains `format()` / `markSaved()`, `UserIO` gains `FileFilter` + `filters`; 46u: a document type is apart from the storage medium - `CommandParameterKind::Source`, `UserIO::askSourceAsync()`, `RecentReopen` and the `DocumentTypeRegistration` / `DocumentTypeInfo` layouts changed; 45u: a document type states its file surface; 44u: `ServiceManager::service()` is non-const and rejects a null type, `di::Container` no longer derives `vn::Object`, `di::Lifetime` is `std::uint8_t`, `di::Registration::impl()` requires a strict subtype, `di::Registration::hasProvider()` is added and a factory result is checked against the resolution target - the `di::Registration` layout and the `ServiceManager::service()` symbol changed, so every plugin is rebuilt. 39u: every public enum states its underlying type - GUI vocabulary (flag masks `uint32`; style/status enums `uint8`), `Theme`, `SurfaceState`, `ConsoleMessageType`, `ConsoleInputKind`, `InputBox::Kind`, `ConfigItemType`, `StandardCategory`/`StandardGroup`, `PluginScope`; `PluginEntry::scope` shrinks, so every plugin is rebuilt. 38u: `ConfigRegistry::getOrAddCategory` / `ConfigCategory::getOrAddGroup` became `ensureCategory` / `ensureGroup` (ensure-exists commands, not accessors), and `PluginManager::count` / `names` / `plugins` became `loadedCount` / `loadedNames` / `loadedPlugins` (the loaded set beside `pluginEntries()`'s discovered set); the symbols changed, so every plugin is rebuilt. 37u: `installPlugin()` returns `PluginInstallResult` (`id()`, `refusal()`, `reason()`, `isInstalled()`) and `uninstallPlugin()` returns `PluginUninstallResult` (`refusal()`, `reason()`, `isRemoved()`), so a caller distinguishes "no writable root" (`RootNotWritable`), "bundle still mapped" (`BundleBusy`), "not one plugin" and a write failure instead of guessing; the return types cross by value, so every plugin is rebuilt. 36u: `UserIO`'s `get*Async` prompts became `ask*Async` (and `DirReadOptions` → `DirectoryReadOptions`), because a member that asks the user is a command; the virtual names changed, so every plugin is rebuilt. 35u: a command declaration has one spelling - `CommandFlags` lost `NeedsDocument` / `NeedsView` and gained `TopLevelOnly`, `CommandRequirements` lost `top_level_only`, `effectiveRequirements()` is gone; flag values and the requirements layout changed, so every plugin is rebuilt. 34u: the document writer is named for what it does - `ICommandOutputFormatter` → `ICommandOutputSerializer` (`format()` → `serialize()`), `CommandOutputSerializerInfo`, manager `registerCommandOutputSerializer()` / `unregisterCommandOutputSerializer()` / `commandOutputSerializer()` / `commandOutputSerializers()`, `PluginLoadContext::registerCommandOutputSerializer()`; the format name (`json`) and document are unchanged, no alias kept. 33u: a declared output states a `CommandShape` (leaf / record / list) and `CommandValue` gained one sequence alternative; 22u: `CommandContext` → `CommandAvailabilityContext` (exported),
   `CommandExecutionContext::context()` → `admission()` returning the admission value the gate evaluated,
   `CommandContext::documentType()` → `documentTypeId()`, `makeCommandContext()` → `makeCommandAvailabilityContext()`;
   21u: `CommandExecutionContext::progress()` returns the execution's `OperationProgress` surface, so a background task
@@ -1030,7 +1030,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - **`RecentDocuments`** (`RecentDocuments.hpp`): the product's recent documents - `entries()` most recent first,
   `remember(RecentDocument)` / `remember(Document)` (the same source moves to the front, capped at `kMaxEntries` = 10,
   persisted, fires `changed`), `clear()`, `reopenFor(entry)` -> `RecentReopen{type_id, source}` when the entry's type
-  can open (`DocumentTypeInfo.can_open`; the shell's Recent page lists only a row the shell's file-flow resolver opens
+  can open (`DocumentTypeInfo.can_open`; the shell's Recent page lists only a row the file-flow resolver opens
   and dispatches `open_document_source` with `{type, input: sourceText}`). It follows
   `DocumentManager::types_changed` and re-fires `changed` when a type or a format is registered. Key
   `files.recent.<product_id>` (`configKey`): a String array of compact JSON objects (ADR-2026-12-22,
@@ -1038,7 +1038,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - **Recording is automatic**: the service connects `DocumentManager::opened` and calls `remember(Document)` (source +
   type id + title; a document without a source is ignored). Save-as has no manager event: `SaveDocumentAsCommand` and
   robotstudio's `CloseQuestion.cpp` call `remember(document)` on success.
-- **Document types declare a content callback; the formats derive the open/save facts (F10, landed 2026-12-22 ABI 47u)**:
+- **Document types declare a content callback; the formats derive the open/save facts (F10, landed 2026-12-22 ABI 47u; file flow + reader install revised 48u)**:
   `DocumentTypeRegistration` carries `type_id / display_name / description / icon / creation / create / content`;
   `DocumentTypeInfo` derives `can_open` / `can_save` / `save_extensions` from `formats(type_id)` (`typeInfo()` builds
   the record on demand); `DocumentManager::openers()` returns `DocumentOpenerInfo`; `types_changed` fires after
@@ -1046,36 +1046,40 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `CommandParameterKind::Source`, `UserIO::askSourceAsync()` (base implementation = local file picker returning
   `fileSource(path)`), and `open_document_source` declares `type` + optional `input` as `Source`, parses via
   `sourceFromText()` and accepts the `file` scheme only (the product open commands are retired).
-- **Document-format registry (landed 2026-12-22, plugin ABI 47u)**:
+- **Document-format registry (landed 2026-12-22, plugin ABI 47u; file flow + reader install 48u)**:
   `DocumentManager::registerFormat(DocumentFormatRegistration { type_id, name, extensions, read, write })`; a format
   is readable when `read` is set, writable when `write` is set. `read(source, range)` is WORKER-SAFE and returns a
   payload (Object) the type's opener accepts (NEVER a Document; it decides the schemes it accepts);
   `write(const Object& content, source)` runs on the APPLICATION THREAD (no progress range: the manager runs it between
-  the type's `content` callback and `Document::markSaved()`) and receives the type's content payload (`DocumentTypeRegistration::content`, the document -> payload inverse of the opener; a `write` format whose
+  the type's `content` callback and the origin record + `Document::markSaved()`) and receives the type's content payload (`DocumentTypeRegistration::content`, the document -> payload inverse of the opener; a `write` format whose
   type has no `content` callback is refused). `formats(type_id)` -> `DocumentFormatInfo { type_id, name, extensions,
   owner, can_read, can_write }` (no callbacks); `findFormat(type_id, name)` / `formatForExtension(type_id, ext)` (ASCII
   case-insensitive, leading '.' ok); `readerForFormat` / `readerForExtension` -> `DocumentFormatReader { type_id, name,
-  read }` (the worker value); `openFormat(type_id, format, source, progress)` (whole flow) / `openFormatPayload(type_id,
-  format, source, payload)` (app-thread install half); `canSave(document)` (= recorded format writable + source valid),
+  read }` (the worker value); `openFormat(type_id, format, source, progress)` (whole flow) / `openFormatPayload(reader,
+  source, payload)` (app-thread install half, taking the `DocumentFormatReader` the read ran from, so the payload and
+  recorded format stay one identity - `reader.type_id` / `reader.name`); `canSave(document)` (= recorded format writable + source valid),
   `save(document)`, `saveAs(document, source, format)`; `Document::format()` beside `source()`, `Document::markSaved()`
-  the protected virtual hook (the manager records source + format on openFormat/openFormatPayload before `opened` and
-  after a successful saveAs; `ContentDocument` overrides it, and its `markClean()` is gone). `DocumentTypeRegistration` loses `can_save` / `save_extensions` / `open_entry` and gains `content`;
+  the protected virtual hook (the manager records source + format through the private `Document::recordOrigin()` on
+  `openFormat` / `openFormatPayload` before `opened` and after a successful `saveAs`; `markSaved()` runs once the
+  write succeeded, after that origin record on save-as; `ContentDocument` overrides it, and its `markClean()` is gone). `DocumentTypeRegistration` loses `can_save` / `save_extensions` / `open_entry` and gains `content`;
   `DocumentTypeInfo` derives `can_open` / `can_save` / `save_extensions` from the formats (and `open_entry` is
   removed, as is `DocumentOpenEntry`); `Document::save()` / `saveAs()` / `saveExtensions()` virtuals are removed;
   `types_changed` also fires on `registerFormat()`; `meshio` stays a built-in library. Open flow (ONE command, the
-  formats are the door): the shell's file flow (`app_shell`'s `DocumentFileFlow`, one module reading `formats(type_id)`
-  at call time: `openFilters()` = readable formats with a file suffix, `readerForSource()` = a `file` source's path
-  suffix -> `readerForExtension()`, `saveFilters()` = writable formats with a file suffix, recorded format first).
+  formats are the door): the file flow (`DocumentFileFlow`, in appfw beside `fileSource()` / `fileSourcePath()` /
+  `isFileSource()`, one module reading `formats(type_id)` at call time: `openFilters()` = readable formats with a file
+  suffix, `readerForSource()` = a `file` source's path suffix -> `readerForExtension()`, `saveFilters()` = writable
+  formats with a file suffix, recorded format first, `writableFormatForPath()` = a picked path's suffix -> a writable
+  format, `readableSuffixText()` / `writableSuffixText()` for refusal sentences).
   `open_document_source` (`type` required, `input` optional Source) asks through `UserIO::askSourceAsync()` with
   `SourceReadOptions.filters = openFilters()` (`FileFilter { label, extensions }`), resolves a `file` source through
   `readerForSource()` (a non-`file` scheme / an unknown suffix -> a sentence naming the scheme / the readable
-  suffixes), runs `read` on a worker (`runOnWorker` inside `workerStage`), then `openFormatPayload()` + `setCurrent()`
-  in `installStage`, outputs `document`/`type`; product open commands (`open_mesh`, `open_device`, `open_scene`)
+  suffixes), runs `read` on a worker (`runOnWorker` inside `workerStage`), then `openFormatPayload(reader, ...)` +
+  `setCurrent()` in `installStage`, outputs `document`/`type`; product open commands (`open_mesh`, `open_device`, `open_scene`)
   retired; `FilePages` lists the types with a file open flow and binds `open_document_source` with `type=<id>`;
   `RecentDocuments::reopenFor()` -> `{type_id, source}` and the Recent page lists only a row `readerForSource()` opens
   and dispatches `open_document_source`.
   Save-as: `FileReadOptions.filters` = the writable formats with a suffix (recorded format first; no askChoiceAsync);
-  the picked path's suffix must name a writable format (`formatForExtension()`), otherwise refused listing the
+  the picked path resolves through `writableFormatForPath()` to a writable format, otherwise refused listing the
   writable suffixes; `save_document` gate = `canSave()`. `UserIO` gains `FileFilter` + `filters` on `FileReadOptions` /
   `SourceReadOptions` (no new virtual). ADR-2026-12-22-a-document-format-is-a-registered-codec.md,
   `appfw-document-model.md` 2.12 / F10.

@@ -19,8 +19,9 @@ class DocumentManager;
  * A VALUE on purpose - two strings, nothing more - so a host can compare two documents' sources (is this one already
  * open?), remember the last one, and rebuild a "recent documents" list from a config file. The framework NEVER
  * interprets either string: the SCHEME names who does ("file", "package", "device", ...) and the ADDRESS is whatever
- * that party put there. Today a format's read/write and the shell's file flow resolve the scheme (fileSourcePath()
- * is the `file` scheme's helper); a medium provider is the deferred seam (appfw-document-model.md 2.8).
+ * that party put there. Today a format's read/write and the file flow (`DocumentFileFlow`) resolve the scheme
+ * (`isFileSource()` / `fileSourcePath()` are the `file` scheme's helpers); a medium provider is the deferred seam
+ * (appfw-document-model.md 2.8).
  *
  * THE EMPTY SOURCE (see valid()) means "this document is not backed by anything": a new document, or one that came
  * from a place there is no writing back to (the clipboard, a generated document). A save in place cannot succeed for
@@ -78,6 +79,20 @@ VN_APPFW_API DocumentSource fileSource(const std::filesystem::path& path);
  * @return The path the address spells; empty when the address is empty.
  */
 VN_APPFW_API std::filesystem::path fileSourcePath(const DocumentSource& source);
+
+/**
+ * @brief Reports whether a source names a file: a valid source whose scheme is `file`.
+ *
+ * @details
+ * - THE `file` SCHEME'S TEST, beside its two conversions: a format codec or the file flow asks this instead of
+ *   comparing `scheme` to a literal at every call site (`G1`, `G6`). A source whose scheme is not `file`, or an
+ *   invalid source (see DocumentSource::valid()), is not a file source.
+ * - It decides the scheme only: whether the address is a resolvable path is still the reader's or writer's question.
+ *
+ * @param source Source to test.
+ * @return true when `source` is valid and its scheme is `file`.
+ */
+VN_APPFW_API bool isFileSource(const DocumentSource& source);
 
 /**
  * @brief The canonical text of a source: `scheme:address`, or empty when the source is invalid.
@@ -238,10 +253,12 @@ class VN_APPFW_API Document : public Object {
 
   protected:
     /**
-     * @brief Records where this document came from, or clears it.
+     * @brief Records a source the document type itself knows, or clears it.
      *
-     * Called by the manager when a format opens the document and after a successful save-as, and by an opener whose
-     * payload states an origin. The framework only reads it (Document::source()).
+     * @details
+     * - A document type calls this when its content arrives with a location (a payload carrying a source, a
+     *   constructor building from one). The manager records source AND format together through its private
+     *   recordOrigin() when a format opens the document or a save-as succeeds (`G1`).
      *
      * @param source The source to record; an invalid one (see DocumentSource::valid()) clears it.
      */
@@ -252,15 +269,30 @@ class VN_APPFW_API Document : public Object {
      *
      * @details
      * - A save changes no content, so there is nothing to announce by default. ContentDocument overrides this to
-     *   clear its dirty flag without firing a signal; a type that follows its source in its title updates it here
-     *   (`appfw-document-model.md` 2.6).
+     *   clear its dirty flag without firing a signal.
+     * - On a save-as the manager records source() and format() BEFORE calling this, so a type that follows its
+     *   source in its title reads the new values here (`appfw-document-model.md` 2.6).
      *
-     * @note The manager calls this from DocumentManager::save() / saveAs() only, between the type's `content`
-     *       callback and the source/format record - never a product command.
+     * @note The manager calls this from DocumentManager::save() / saveAs() only, after the format's write succeeded
+     *       and the origin is recorded - never a product command.
      */
     virtual void markSaved();
 
   private:
+    /**
+     * @brief Records the origin the manager established: the source and the format name, together.
+     *
+     * @details
+     * - THE MANAGER'S ONE RECORDING CALL: a document opened through a format or saved through save-as receives
+     *   both halves at once, so source() and format() cannot disagree about the location and codec (`G1`, `G4`).
+     * - A document type records a source of its own through setSource(); a format name belongs to the manager's
+     *   format registry, never to the type (`appfw-document-model.md` 2.12).
+     *
+     * @param source The source the document was opened from or written to.
+     * @param format Name of the registered format the bytes are in.
+     */
+    void recordOrigin(DocumentSource source, String format);
+
     /// Where this document came from; invalid when it is backed by nothing.
     DocumentSource source_;
 

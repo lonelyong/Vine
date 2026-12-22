@@ -47,7 +47,7 @@ the shared configuration, and turns an entry into `RecentReopen { type_id, sourc
 openable (`DocumentTypeInfo.can_open`); `RecentDirectories` is the one place every file dialog starts from; and `app_shell` shows the
 list as ordinary command items in a Backstage page that is rebuilt whenever the list changes, dispatching
 `open_document_source` with the entry's type and `sourceText(entry.source)` - a row is listed only when the
-shell's file flow resolves the entry's source (`readerForSource()`).
+file flow resolves the entry's source (`readerForSource()`).
 
 ## 2. Design Points
 
@@ -64,7 +64,7 @@ shell's file flow resolves the entry's source (`readerForSource()`).
 
 - What: `reopenFor(entry)` reads the entry's type through `DocumentManager::typeInfo()` and, when the type exists and
   has a readable format (`can_open`), answers a `RecentReopen { type_id, source }` - the type id and the whole source
-  (`scheme:address`). The shell's `RecentPage` lists the row only when the shell's file flow resolves the source to a
+  (`scheme:address`). The shell's `RecentPage` lists the row only when the file flow resolves the source to a
   readable format (`readerForSource()`, `appfw-document-model.md` 2.12), and dispatches the framework's open flow,
   `open_document_source`, with `{type: type_id, input: sourceText(source)}`.
 - Why: the open door of a document type is its readable formats, so the service turns an entry into the two facts
@@ -109,7 +109,7 @@ shell's file flow resolves the entry's source (`readerForSource()`).
 - Why: an item bound to a command is the Backstage's one item vocabulary - its enabled state and tooltip follow the
   command manager, and choosing it closes the Backstage before the command runs (`appfw-backstage.md` 2.10). The shell
   owns the standard UI and the standard document vocabulary (`appfw-app-hosts.md` 2.17), so the page is the shell's.
-- Boundary: an entry whose type is not registered, has no readable format, or whose source the shell's file flow
+- Boundary: an entry whose type is not registered, has no readable format, or whose source the file flow
   cannot resolve (`readerForSource()`), or the product's `CommandPolicy` hides `open_document_source`, is not offered
   - a row that reopens nothing is not an entry; a page left with no row is never added.
 
@@ -180,7 +180,7 @@ shell's file flow resolves the entry's source (`readerForSource()`).
 - **Behaviour**: `reopenFor(entry)` reads the entry's type through `DocumentManager::typeInfo()` and, when the type
   exists and has a readable format (`DocumentTypeInfo.can_open`), answers `RecentReopen{ type_id = entry.type_id,
   source = entry.source }`; nothing when the type is unknown, has no readable format, or has no valid source. The
-  shell's `RecentPage` lists the row only when the shell's file flow resolves the source (`readerForSource()`), and
+  shell's `RecentPage` lists the row only when the file flow resolves the source (`readerForSource()`), and
   dispatches `open_document_source` with `{type: type_id, input: sourceText(source)}`, so the scheme is preserved.
 - **Constraints** (C3): the service names no command; reopenability is `DocumentTypeInfo.can_open` (a type fact
   derived from its readable formats), and whether the page offers the entry is a (type, source) fact the shell's file
@@ -190,8 +190,8 @@ shell's file flow resolves the entry's source (`readerForSource()`).
 - **Acceptance** (T3): `RecentDocumentsTest.ReopeningIsTheTypesRegisteredOpenCommand`;
   `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage` (an entry whose source the file flow cannot resolve
   is not listed).
-- **Caveat** (N3): the open flow's own resolution (suffix -> format) and its prompt belong to the shell's file flow
-  (`app_shell`'s `DocumentFileFlow`); this service names only the type and the source.
+- **Caveat** (N3): the open flow's own resolution (suffix -> format) and its prompt belong to the file flow
+  (`DocumentFileFlow`, in appfw); this service names only the type and the source.
 
 ### 3.1.4 F4 Persistence
 
@@ -219,7 +219,7 @@ shell's file flow resolves the entry's source (`readerForSource()`).
 
 - **Behaviour**: `RecentPage::install(window, policy)` builds the page from the list (`vine.backstage.recent`, provider
   `app_shell.recent`), one item per reopenable entry (title as text; `open_document_source` with the type and the
-  source text from `reopenFor`, listed only when the shell's file flow resolves the entry's source through
+  source text from `reopenFor`, listed only when the file flow resolves the entry's source through
   `readerForSource()`), placed
   after the page with role `Open`; a change to the list withdraws and rebuilds the page; a list with nothing reopenable
   leaves no page; `uninstall()` (and the destructor) withdraws it.
@@ -283,7 +283,7 @@ shell's file flow resolves the entry's source (`readerForSource()`).
 
 - C1: the recent services are application-thread objects, like the document manager and the configuration they read.
 - C2: an entry holds a value (`DocumentSource`, type id, title), never a pointer to a document.
-- C3: reopenability is `can_open` (a readable format exists); a reopen is the framework's open flow with the entry's type id and canonical source text (`scheme:address`) and nothing else; the page lists a row only when the shell's file flow resolves the source (`readerForSource()`).
+- C3: reopenability is `can_open` (a readable format exists); a reopen is the framework's open flow with the entry's type id and canonical source text (`scheme:address`) and nothing else; the page lists a row only when the file flow resolves the source (`readerForSource()`).
 - C4: the list and the directory are stored per `product_id`; an unscoped key is used only by a host with an empty id.
 - C5: an entry without a valid source is never recorded; a document without a source is never recorded.
 - R1: the list is bounded by `kMaxEntries`, deduplicated by source and ordered most recent first.
@@ -353,7 +353,7 @@ F1-F7 are landed: `RecentDocuments` and `RecentDirectories` are built by `Applic
 register their formats (meshstudio the meshio formats for `model`, robotstudio `.rsdev` / `.rscell`); the shell's
 `RecentPage` sits in `app_shell`; the framework's pickers (`CommandParameterDialog`, `ConsoleInputPicker`) and
 robotstudio's two own dialogs use the last directory. `reopenFor()` answers `{type_id, source}` - reopenable is
-`can_open` - and the shell's Recent page lists a row only when the shell's file flow resolves its source and
+`can_open` - and the shell's Recent page lists a row only when the file flow resolves its source and
 dispatches `open_document_source` with `{type, input: sourceText(source)}`.
 
 ### 9.2 Known gaps / backlog
@@ -368,7 +368,7 @@ dispatches `open_document_source` with `{type, input: sourceText(source)}`.
 - The configuration keys `files.recent.<product_id>` and `files.last_directory.<product_id>` are new; no migration.
 - The document-format registry landed 2026-12-22 (plugin ABI 47u): `RecentReopen` is `{type_id, source}` and
   `DocumentTypeRegistration::open_entry` is removed (`appfw-document-model.md` 9.3); the Recent page lists a row only
-  when `app_shell`'s `DocumentFileFlow` resolves the source (`readerForSource()`).
+  when `DocumentFileFlow` (appfw) resolves the source (`readerForSource()`).
 
 ## 10. References
 

@@ -1,0 +1,137 @@
+#include <vine/appfw/DocumentFileFlow.hpp>
+
+#include <algorithm>
+
+VN_APPFW_NS_BEGIN
+
+namespace
+{
+
+/**
+ * @brief One format's named filter: its name is the label and its extensions are the suffix list.
+ */
+UserIO::FileFilter toFilter(const DocumentFormatInfo& format)
+{
+    UserIO::FileFilter filter;
+    filter.label      = format.name;
+    filter.extensions = format.extensions;
+    return filter;
+}
+
+/**
+ * @brief The formats of one type that carry a file suffix and satisfy @p include, in registration order.
+ */
+template <typename Include>
+std::vector<DocumentFormatInfo> fileFormats(const DocumentManager& documents, const String& type_id, Include include)
+{
+    std::vector<DocumentFormatInfo> formats;
+    for (const DocumentFormatInfo& format : documents.formats(type_id)) {
+        if (!format.extensions.empty() && include(format)) {
+            formats.push_back(format);
+        }
+    }
+    return formats;
+}
+
+/**
+ * @brief Maps the formats of one file-flow query to the prompt's named filters.
+ */
+std::vector<UserIO::FileFilter> toFilters(const std::vector<DocumentFormatInfo>& formats)
+{
+    std::vector<UserIO::FileFilter> filters;
+    filters.reserve(formats.size());
+    for (const DocumentFormatInfo& format : formats) {
+        filters.push_back(toFilter(format));
+    }
+    return filters;
+}
+
+/**
+ * @brief Joins the extensions of the formats that satisfy @p include, each spelled with its dot.
+ */
+template <typename Include>
+String joinSuffixText(const DocumentManager& documents, const String& type_id, Include include)
+{
+    String text;
+    for (const DocumentFormatInfo& format : fileFormats(documents, type_id, include)) {
+        for (const String& extension : format.extensions) {
+            if (!text.empty()) {
+                text += u8", ";
+            }
+            text += String(u8".") + extension;
+        }
+    }
+    return text;
+}
+
+} // namespace
+
+std::vector<UserIO::FileFilter> DocumentFileFlow::openFilters(const DocumentManager& documents, const String& type_id)
+{
+    return toFilters(fileFormats(documents, type_id, [](const DocumentFormatInfo& format) { return format.can_read; }));
+}
+
+std::vector<UserIO::FileFilter> DocumentFileFlow::saveFilters(const DocumentManager& documents, const String& type_id,
+                                                              const String& recorded_format)
+{
+    std::vector<DocumentFormatInfo> formats =
+      fileFormats(documents, type_id, [](const DocumentFormatInfo& format) { return format.can_write; });
+
+    // The document's recorded format comes first, so the dialog's default type is the one the file already is.
+    const auto recorded = std::find_if(formats.begin(), formats.end(), [&recorded_format](const DocumentFormatInfo& format) {
+        return format.name == recorded_format;
+    });
+    if (recorded != formats.end() && recorded != formats.begin()) {
+        std::rotate(formats.begin(), recorded, recorded + 1);
+    }
+    return toFilters(formats);
+}
+
+std::optional<DocumentFormatReader> DocumentFileFlow::readerForSource(const DocumentManager& documents,
+                                                                      const String& type_id, const DocumentSource& source)
+{
+    if (!isFileSource(source)) {
+        return std::nullopt;
+    }
+    const String suffix = suffixOf(fileSourcePath(source));
+    if (suffix.empty()) {
+        return std::nullopt;
+    }
+    return documents.readerForExtension(type_id, suffix);
+}
+
+std::optional<DocumentFormatInfo> DocumentFileFlow::writableFormatForPath(const DocumentManager& documents,
+                                                                          const String& type_id,
+                                                                          const std::filesystem::path& path)
+{
+    const String suffix = suffixOf(path);
+    if (suffix.empty()) {
+        return std::nullopt;
+    }
+    const std::optional<DocumentFormatInfo> format = documents.formatForExtension(type_id, suffix);
+    if (!format.has_value() || !format->can_write) {
+        return std::nullopt;
+    }
+    return format;
+}
+
+String DocumentFileFlow::suffixOf(const std::filesystem::path& path)
+{
+    const std::u8string suffix = path.extension().u8string();
+    if (suffix.empty() || suffix == u8".") {
+        return {};
+    }
+    return String(suffix);
+}
+
+String DocumentFileFlow::readableSuffixText(const DocumentManager& documents, const String& type_id)
+{
+    return joinSuffixText(documents, type_id, [](const DocumentFormatInfo& format) { return format.can_read; });
+}
+
+String DocumentFileFlow::writableSuffixText(const DocumentManager& documents, const String& type_id)
+{
+    return joinSuffixText(documents, type_id, [](const DocumentFormatInfo& format) { return format.can_write; });
+}
+
+VN_APPFW_NS_END

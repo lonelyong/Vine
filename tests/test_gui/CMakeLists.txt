@@ -117,9 +117,6 @@ target_sources(${TEST_NAME}
             # The shell's standard Open/Save pages: built from the registered document types and rebuilt when the
             # registry changes.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/FilePages.cpp
-            # The shell's file flow (openFilters / readerForSource / saveFilters): the one reader of the file scheme
-            # the pages and commands ask.
-            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/DocumentFileFlow.cpp
             # The shell's one open flow command: the flow every type with a readable file format is opened through.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/OpenDocumentSourceCommand.cpp
             # The shell's save-as command: its format filters and suffix selection are driven against the console prompt.

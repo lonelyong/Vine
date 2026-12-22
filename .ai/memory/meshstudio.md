@@ -22,9 +22,10 @@
   than a partial model. A stopped read answers the new `IoError::Cancelled` and caches nothing. Current design:
   `../design/meshstudio.md` 2.16 / 2.17.
 - The open flow's COMMAND half is the shell's `open_document_source`: it resolves the source's readable format
-  (`DocumentFileFlow::readerForSource()`), runs that format's `read` on a worker and installs the payload through
-  `openFormatPayload()` + `setCurrent()`; `reload_document` resolves the same reader by suffix and runs the same
-  `read` + `adoptSourceModel()` (`meshstudio.md` 2.17).
+  through the appfw file flow (`DocumentFileFlow::readerForSource()`), runs that format's `read` on a worker and
+  installs the payload through `openFormatPayload(reader, ...)` + `setCurrent()`; `reload_document` resolves the same
+  reader through `DocumentFileFlow::readerForSource()` and runs the same `read` + `adoptSourceModel()`
+  (`meshstudio.md` 2.17).
 - An in-place edit's ANSWER has one home: `commitModelEdit()` (`commands/ModelCommandSupport.hpp`) reads
   `kit::OperationResult` as the command result (not implemented -> `NotApplicable`, refusal -> `Failed`, `ok` with
   nothing done -> `Success` carrying the kit's message, changed -> `Success` after ONE announcement); the

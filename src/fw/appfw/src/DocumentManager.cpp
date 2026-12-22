@@ -63,22 +63,26 @@ struct DocumentType {
     String              description;
     String              icon;
     String              owner;
-    CommandParameterSet creation; // What a new one may be told; empty for no choice.
+    CommandParameterSet creation; ///< What a new one may be told; empty for no choice.
 
-    std::function<std::unique_ptr<Document>(const CommandArguments&)> create;  // May be empty: a type that can only be opened.
-    std::function<std::unique_ptr<vn::Object>(const Document&)>       content; // May be empty: no writable format.
+    /// Creates a new document; empty for a type that can only be opened.
+    std::function<std::unique_ptr<Document>(const CommandArguments&)> create;
+
+    /// Turns a document into the type's content payload; empty means no writable format.
+    std::function<std::unique_ptr<vn::Object>(const Document&)> content;
 };
 
 /**
  * @brief One registered format: its identity, suffix hints, owner and codec callbacks (DocumentFormatRegistration).
  */
 struct Format {
-    String                                                                     type_id;
-    String                                                                     name;
-    std::vector<String>                                                        extensions;
-    String                                                                     owner;
+    String              type_id;
+    String              name;
+    std::vector<String> extensions;            ///< Suffix hints as registered (spelling kept for listings).
+    std::vector<String> normalized_extensions; ///< ASCII-lowercased, no leading dot, parallel to extensions; the lookup key.
+    String              owner;
     std::function<std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)> read;
-    std::function<bool(const vn::Object&, const DocumentSource&)>              write;
+    std::function<bool(const vn::Object&, const DocumentSource&)>                                  write;
 };
 
 /**
@@ -197,11 +201,11 @@ DocumentTypeInfo describeType(const String& type_id, const DocumentType& type, s
 
 VN_OBJECT_META_IMPL(DocumentEventArgs, EventArgs)
 
-DocumentEventArgs::DocumentEventArgs(Document* document)
+DocumentEventArgs::DocumentEventArgs(rptr<Document> document)
   : document_(document)
 {}
 
-Document* DocumentEventArgs::document() const
+rptr<Document> DocumentEventArgs::document() const
 {
     return document_;
 }
@@ -241,10 +245,9 @@ struct DocumentManager::Impl {
             return nullptr;
         }
         for (const Format& format : formatsOf(type_id)) {
-            for (const String& suffix : format.extensions) {
-                if (normalizeSuffix(suffix) == wanted) {
-                    return &format;
-                }
+            if (std::find(format.normalized_extensions.begin(), format.normalized_extensions.end(), wanted) !=
+                format.normalized_extensions.end()) {
+                return &format;
             }
         }
         return nullptr;
@@ -456,26 +459,27 @@ bool DocumentManager::registerFormat(const DocumentFormatRegistration& registrat
                     toUtf8View(registration.type_id), toUtf8View(suffix));
             return false;
         }
-        claimed_here.push_back(wanted);
-        for (const Format& format : existing) {
-            for (const String& claimed : format.extensions) {
-                if (normalizeSuffix(claimed) == wanted) {
-                    VN_LOGW("the format '{}' of document type '{}' declares the suffix '{}' already claimed by '{}'",
-                            toUtf8View(registration.name), toUtf8View(registration.type_id), toUtf8View(suffix),
-                            toUtf8View(format.name));
-                    return false;
-                }
-            }
+        const auto claiming = std::find_if(existing.begin(), existing.end(), [&wanted](const Format& format) {
+            return std::find(format.normalized_extensions.begin(), format.normalized_extensions.end(), wanted) !=
+                   format.normalized_extensions.end();
+        });
+        if (claiming != existing.end()) {
+            VN_LOGW("the format '{}' of document type '{}' declares the suffix '{}' already claimed by '{}'",
+                    toUtf8View(registration.name), toUtf8View(registration.type_id), toUtf8View(suffix),
+                    toUtf8View(claiming->name));
+            return false;
         }
+        claimed_here.push_back(wanted);
     }
 
     Format format;
-    format.type_id    = registration.type_id;
-    format.name       = registration.name;
-    format.extensions = registration.extensions;
-    format.owner      = d->app != nullptr ? d->app->registrationOwner() : String();
-    format.read       = registration.read;
-    format.write      = registration.write;
+    format.type_id               = registration.type_id;
+    format.name                  = registration.name;
+    format.extensions            = registration.extensions;
+    format.normalized_extensions = std::move(claimed_here);
+    format.owner                 = d->app != nullptr ? d->app->registrationOwner() : String();
+    format.read                  = registration.read;
+    format.write                 = registration.write;
     d->formats[registration.type_id].push_back(std::move(format));
 
     // The type's derived facts (can_open, can_save, save_extensions) may have changed: a surface showing them reads
@@ -532,8 +536,8 @@ std::optional<DocumentFormatReader> DocumentManager::readerForExtension(const St
     return DocumentFormatReader{ registered->type_id, registered->name, registered->read };
 }
 
-Document* DocumentManager::openPayload(rptr<const Object> payload, const String* only_type, const DocumentSource* source,
-                                       const String* format)
+rptr<Document> DocumentManager::openPayload(rptr<const Object> payload, const String* only_type,
+                                             const DocumentSource* source, const String* format)
 {
     if (payload == nullptr) {
         return nullptr; // "Nothing to open from" is not an error: no opener is asked and nothing is reported.
@@ -617,12 +621,9 @@ Document* DocumentManager::openPayload(rptr<const Object> payload, const String*
             continue; // The opener failed (it logged why); a later candidate may still build one.
         }
 
-        // The record is made BEFORE `opened` fires, so a handler sees the source and format the document has.
-        if (source != nullptr) {
-            document->setSource(*source);
-        }
-        if (format != nullptr) {
-            document->format_ = *format;
+        // The origin is recorded BEFORE `opened` fires, so a handler sees the source and format the document has.
+        if (source != nullptr && format != nullptr) {
+            document->recordOrigin(*source, *format);
         }
 
         DocumentEventArgs args(document);
@@ -639,43 +640,43 @@ Document* DocumentManager::openPayload(rptr<const Object> payload, const String*
     return nullptr;
 }
 
-Document* DocumentManager::open(rptr<const Object> payload)
+rptr<Document> DocumentManager::open(rptr<const Object> payload)
 {
     return openPayload(payload, nullptr, nullptr, nullptr);
 }
 
-Document* DocumentManager::openFormat(const String& type_id, const String& format, const DocumentSource& source,
-                                      vn::progress::ProgressRange progress)
+rptr<Document> DocumentManager::openFormat(const String& type_id, const String& format, const DocumentSource& source,
+                                           vn::progress::ProgressRange progress)
 {
-    const Format* registered = d->findFormatRecord(type_id, format);
-    if (registered == nullptr || !registered->read) {
+    const std::optional<DocumentFormatReader> reader = readerForFormat(type_id, format);
+    if (!reader.has_value()) {
         VN_LOGW("document type '{}' has no readable format '{}'", toUtf8View(type_id), toUtf8View(format));
         return nullptr;
     }
 
-    // Copied before the call: read is user code and may register a format, moving the vector it came from.
-    const std::function<std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)> read = registered->read;
-    std::unique_ptr<vn::Object> payload = read(source, std::move(progress));
+    std::unique_ptr<vn::Object> payload = reader->read(source, std::move(progress));
     if (payload == nullptr) {
         VN_LOGW("the format '{}' of document type '{}' read no payload", toUtf8View(format), toUtf8View(type_id));
         return nullptr;
     }
-    return openFormatPayload(type_id, format, source, std::move(payload));
+    return openFormatPayload(*reader, source, std::move(payload));
 }
 
-Document* DocumentManager::openFormatPayload(const String& type_id, const String& format, const DocumentSource& source,
-                                             std::unique_ptr<vn::Object> payload)
+rptr<Document> DocumentManager::openFormatPayload(const DocumentFormatReader& reader, const DocumentSource& source,
+                                                  std::unique_ptr<vn::Object> payload)
 {
-    const Format* registered = d->findFormatRecord(type_id, format);
+    const Format* registered = d->findFormatRecord(reader.type_id, reader.name);
     if (registered == nullptr || !registered->read) {
-        VN_LOGW("document type '{}' has no readable format '{}'", toUtf8View(type_id), toUtf8View(format));
+        VN_LOGW("document type '{}' has no readable format '{}'", toUtf8View(reader.type_id),
+                toUtf8View(reader.name));
         return nullptr;
     }
     if (payload == nullptr) {
-        VN_LOGW("no payload was given for the format '{}' of document type '{}'", toUtf8View(format), toUtf8View(type_id));
+        VN_LOGW("no payload was given for the format '{}' of document type '{}'", toUtf8View(reader.name),
+                toUtf8View(reader.type_id));
         return nullptr;
     }
-    return openPayload(payload.get(), &type_id, &source, &format);
+    return openPayload(payload.get(), &reader.type_id, &source, &reader.name);
 }
 
 bool DocumentManager::canSave(const Document& document) const
@@ -747,8 +748,7 @@ bool DocumentManager::saveAs(Document& document, const DocumentSource& source, c
     if (!writeThrough(document, format_name, source)) {
         return false;
     }
-    document.setSource(source);
-    document.format_ = format_name;
+    document.recordOrigin(source, format_name);
     document.markSaved();
     return true;
 }

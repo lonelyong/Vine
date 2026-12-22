@@ -129,7 +129,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     device_format.name       = u8"rsdev";
     device_format.extensions = kit::deviceExtensions();
     device_format.read       = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
-        if (!source.valid() || source.scheme != u8"file") {
+        if (!vn::appfw::isFileSource(source)) {
             VN_LOGW("robotstudio: the device format reads file: sources only");
             return nullptr;
         }
@@ -147,7 +147,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     };
     device_format.write = [](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {
         const auto* payload = vn::obj_cast<LoadedDevicePayload>(&content);
-        if (payload == nullptr || payload->device == nullptr || !source.valid() || source.scheme != u8"file") {
+        if (payload == nullptr || payload->device == nullptr || !vn::appfw::isFileSource(source)) {
             return false;
         }
         const robotstudio::kit::SaveResult result = robotstudio::kit::saveDeviceFile(*payload->device, vn::appfw::fileSourcePath(source));
@@ -166,7 +166,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     scene_format.name       = u8"rscell";
     scene_format.extensions = kit::workcellExtensions();
     scene_format.read       = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
-        if (!source.valid() || source.scheme != u8"file") {
+        if (!vn::appfw::isFileSource(source)) {
             VN_LOGW("robotstudio: the workcell format reads file: sources only");
             return nullptr;
         }
@@ -184,7 +184,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     };
     scene_format.write = [](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {
         const auto* payload = vn::obj_cast<LoadedWorkcellPayload>(&content);
-        if (payload == nullptr || payload->workcell == nullptr || !source.valid() || source.scheme != u8"file") {
+        if (payload == nullptr || payload->workcell == nullptr || !vn::appfw::isFileSource(source)) {
             return false;
         }
         const robotstudio::kit::SaveResult result = robotstudio::kit::saveWorkcellFile(*payload->workcell, vn::appfw::fileSourcePath(source));

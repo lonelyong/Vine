@@ -196,6 +196,10 @@
         <translation>此文档无法保存到文件。</translation>
     </message>
     <message>
+        <source>No writable format for the chosen file name (writable: </source>
+        <translation>所选文件名没有可写入的格式（可写入：</translation>
+    </message>
+    <message>
         <source>Save the document as</source>
         <translation>将文档另存为</translation>
     </message>

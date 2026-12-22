@@ -735,6 +735,9 @@ TEST(DocumentTest, AFileSourceRoundTripsThePathsUtf8Text)
     EXPECT_TRUE(source.scheme == vn::String(u8"file"));
     EXPECT_TRUE(source.address == vn::String(path.u8string()));
     EXPECT_TRUE(vn::appfw::fileSourcePath(source) == path) << "非 ASCII 文件名往返一次仍是同一个路径";
+    EXPECT_TRUE(vn::appfw::isFileSource(source)) << "a file source is recognised by the one file-scheme test";
+    EXPECT_FALSE(vn::appfw::isFileSource({})) << "an empty source is no file source";
+    EXPECT_FALSE(vn::appfw::isFileSource({ u8"ftp", u8"server/file" })) << "another scheme is no file source";
 }
 
 TEST(DocumentTest, ASaveSuggestsTheTitleUnderThePreferredSuffix)

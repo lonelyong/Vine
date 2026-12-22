@@ -10,6 +10,7 @@
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandProgress.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentFileFlow.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/OperationProgress.hpp>
@@ -17,8 +18,6 @@
 #include <vine/logging/Log.hpp>
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
-
-#include "DocumentFileFlow.hpp"
 
 namespace vn::app_shell
 {
@@ -29,8 +28,7 @@ namespace
 /// The file name a stage label names; empty when the path has none.
 String fileNameText(const std::filesystem::path& path)
 {
-    const std::u8string name = path.filename().u8string();
-    return String(name.data(), name.size());
+    return String(path.filename().u8string());
 }
 
 } // namespace
@@ -99,7 +97,8 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentSourceCommand::execute(vn:
     }
 
     // The type's open door is its readable formats that have a file suffix: with none there is no file open flow.
-    const std::vector<vn::appfw::UserIO::FileFilter> filters = DocumentFileFlow::openFilters(*documents, type_id);
+    const std::vector<vn::appfw::UserIO::FileFilter> filters =
+      vn::appfw::DocumentFileFlow::openFilters(*documents, type_id);
     if (filters.empty()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "The '") + type_id
@@ -131,14 +130,15 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentSourceCommand::execute(vn:
         }
     }
 
-    if (source->scheme != u8"file") {
+    if (!vn::appfw::isFileSource(*source)) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "The open flow opens file sources, not '") + source->scheme + u8"'");
     }
 
-    const std::optional<vn::appfw::DocumentFormatReader> reader = DocumentFileFlow::readerForSource(*documents, type_id, *source);
+    const std::optional<vn::appfw::DocumentFormatReader> reader =
+      vn::appfw::DocumentFileFlow::readerForSource(*documents, type_id, *source);
     if (!reader.has_value()) {
-        const String suffix = DocumentFileFlow::suffixOf(vn::appfw::fileSourcePath(*source));
+        const String suffix = vn::appfw::DocumentFileFlow::suffixOf(vn::appfw::fileSourcePath(*source));
         String       message;
         if (suffix.empty()) {
             message = vn::appfw::translate("app_shell", "The file name has no suffix");
@@ -146,12 +146,12 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentSourceCommand::execute(vn:
         else {
             message = vn::appfw::translate("app_shell", "No readable format for '") + suffix + u8"'";
         }
-        message += vn::appfw::translate("app_shell", " (readable: ") + DocumentFileFlow::readableSuffixes(*documents, type_id) + u8")";
+        message += vn::appfw::translate("app_shell", " (readable: ")
+                   + vn::appfw::DocumentFileFlow::readableSuffixText(*documents, type_id) + u8")";
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(message));
     }
 
     const std::filesystem::path path        = vn::appfw::fileSourcePath(*source);
-    const String                format_name = reader->name;
     const String                stage_label = vn::appfw::translate("app_shell", "Opening") + u8" " + fileNameText(path);
 
     vn::appfw::OperationProgress progress = context->progress();
@@ -189,7 +189,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentSourceCommand::execute(vn:
     vn::progress::ProgressScope installing =
       vn::appfw::installStage(progress, root, vn::appfw::translate("app_shell", "Building the document"));
 
-    vn::appfw::Document* const document = documents->openFormatPayload(type_id, format_name, *source, std::move(payload));
+    vn::appfw::Document* const document = documents->openFormatPayload(*reader, *source, std::move(payload));
     if (document == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "The document could not be opened"));

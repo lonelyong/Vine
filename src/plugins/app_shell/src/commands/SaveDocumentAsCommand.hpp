@@ -21,8 +21,8 @@ namespace vn::app_shell
  *   nothing to save this as" is a context answer, not a failure.
  * - The question is one UserIO read (`UserIO::askFileAsync` with `filters`, `require_existing = false` and the
  *   suggested name from the first filter's preferred suffix). Choosing nothing is Cancelled, not Failed.
- * - THE PICKED PATH'S SUFFIX IS THE ONE SELECTOR: it resolves through `DocumentManager::formatForExtension()` and
- *   must name a writable format of the type; otherwise the command fails naming the writable suffixes before
+ * - THE PICKED PATH'S SUFFIX IS THE ONE SELECTOR: it resolves through `DocumentFileFlow::writableFormatForPath()`
+ *   and must name a writable format of the type; otherwise the command fails naming the writable suffixes before
  *   anything is written. The resolved format's name goes to `DocumentManager::saveAs()`, which records source +
  *   format and clears dirty only on a successful write. A success is recorded in the recent list
  *   (`RecentDocuments::remember()`), because no manager event announces a source that moved under a live document.

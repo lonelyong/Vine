@@ -6,11 +6,10 @@
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentFileFlow.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/UserIO.hpp>
-
-#include "DocumentFileFlow.hpp"
 
 namespace vn::app_shell
 {
@@ -36,7 +35,7 @@ vn::async::Task<vn::appfw::CommandResult> SaveDocumentAsCommand::execute(vn::app
     // Candidates: the type's writable formats that have a file suffix, the recorded format first. With none there is
     // no question worth asking (a suffix-less writable format is not offered by a file picker).
     const std::vector<vn::appfw::UserIO::FileFilter> filters =
-      DocumentFileFlow::saveFilters(*documents, document->typeId(), document->format());
+      vn::appfw::DocumentFileFlow::saveFilters(*documents, document->typeId(), document->format());
     if (filters.empty()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("app_shell", "This document cannot be saved to a file"));
@@ -62,11 +61,10 @@ vn::async::Task<vn::appfw::CommandResult> SaveDocumentAsCommand::execute(vn::app
     }
 
     // The picked path's suffix is the one selector: it must name a writable format of the type.
-    const String suffix = DocumentFileFlow::suffixOf(*chosen);
     const std::optional<vn::appfw::DocumentFormatInfo> format =
-      suffix.empty() ? std::nullopt : documents->formatForExtension(document->typeId(), suffix);
-    if (!format.has_value() || !format->can_write) {
-        const String writable = DocumentFileFlow::writableSuffixes(*documents, document->typeId());
+      vn::appfw::DocumentFileFlow::writableFormatForPath(*documents, document->typeId(), *chosen);
+    if (!format.has_value()) {
+        const String writable = vn::appfw::DocumentFileFlow::writableSuffixText(*documents, document->typeId());
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "No writable format for the chosen file name (writable: ")
                                                + writable + u8")");
