@@ -16,7 +16,10 @@ VN_APPFWGUI_NS_BEGIN
  * appears automatically once an operation has been running past a short threshold, and hides
  * shortly after all operations end, so operations do not need to write any presentation code. A
  * foreground operation that reports no progress is shown as an indeterminate (busy) bar; the
- * cancel button stops the foreground operation.
+ * cancel button stops the foreground operation. After a stop request the cancel control is
+ * disabled and the message reads "Cancelling…" until the host unwinds (stage in the tooltip);
+ * a host waiting for the user (`Snapshot::waiting`) hides the bar and the cancel control and
+ * restarts the show delay when work resumes.
  *
  * Nothing is polled: a change in the registry redraws the bar, and the two delays (appearing and
  * hiding) are the only timer the presenter arms - an idle window holds none at all. The

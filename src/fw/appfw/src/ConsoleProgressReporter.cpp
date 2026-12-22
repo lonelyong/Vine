@@ -140,6 +140,12 @@ struct ConsoleProgressReporter::Impl : public std::enable_shared_from_this<Conso
     {
         const auto current = ProgressHost::currentSnapshot();
 
+        if (current.has_value() && current->waiting) {
+            // Waiting for the user is not progress: say nothing while the prompt is up. The reporter state is kept so
+            // the same operation resumes reporting afterwards, and ending a wait prints no "finished" line.
+            return Refresh{};
+        }
+
         if (!current) {
             if (shown_) {
                 // The operation ended (or was cancelled): close its reporting with one line.

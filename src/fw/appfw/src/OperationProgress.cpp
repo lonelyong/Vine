@@ -1,8 +1,42 @@
 #include <vine/appfw/OperationProgress.hpp>
 
+#include <utility>
+
 #include <vine/appfw/ProgressHost.hpp>
 
 VN_APPFW_NS_BEGIN
+
+ProgressWait::ProgressWait(rptr<ProgressHost> host) noexcept
+  : host_(host)
+{
+    host_->beginWaiting();
+}
+
+ProgressWait::ProgressWait(ProgressWait&& other) noexcept
+  : host_(std::exchange(other.host_, nullptr))
+{}
+
+ProgressWait& ProgressWait::operator=(ProgressWait&& other) noexcept
+{
+    if (this != &other) {
+        end();
+        host_ = std::exchange(other.host_, nullptr);
+    }
+    return *this;
+}
+
+ProgressWait::~ProgressWait()
+{
+    end();
+}
+
+void ProgressWait::end() noexcept
+{
+    if (host_ != nullptr) {
+        host_->endWaiting();
+        host_ = nullptr;
+    }
+}
 
 progress::ProgressRange OperationProgress::range() const
 {
@@ -40,6 +74,14 @@ void OperationProgress::setLabel(const String& label) const
     if (host_ != nullptr) {
         host_->setLabel(label);
     }
+}
+
+ProgressWait OperationProgress::waiting() const
+{
+    if (host_ == nullptr) {
+        return {};
+    }
+    return ProgressWait(host_);
 }
 
 VN_APPFW_NS_END

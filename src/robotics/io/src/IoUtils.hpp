@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <span>
 #include <sstream>
+#include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -490,16 +492,37 @@ class ArraySink final : public vn::io::DataSink {
 };
 
 /**
+ * @brief Throws when the caller asked the operation to stop.
+ *
+ * @details
+ * - A parse reports cancellation by throwing `std::runtime_error`, the same channel every other load failure uses; the
+ *   kit that handed the token in checks its own token to tell a cancelled read from a damaged file.
+ *
+ * @param stop Cancellation token to observe; an empty token never requests a stop.
+ * @throws std::runtime_error when @p stop has a stop requested.
+ */
+inline void throwIfCancelled(const std::stop_token& stop)
+{
+    if (stop.stop_requested()) {
+        throw std::runtime_error("the operation was cancelled");
+    }
+}
+
+/**
  * @brief Reads exactly as many bytes as the span holds.
  *
  * @param source The entry being read.
- * @param out Receives the bytes.
- * @return true when they all arrived, false when the entry ended first.
+ * @param out    Receives the bytes.
+ * @param stop   Cancellation observed between chunks; a requested stop ends the read early.
+ * @return true when they all arrived, false when the entry ended first or the read was cancelled.
  */
-inline bool readExact(vn::io::VfsEntrySource& source, std::span<std::byte> out)
+inline bool readExact(vn::io::VfsEntrySource& source, std::span<std::byte> out, const std::stop_token& stop = {})
 {
     std::size_t done = 0;
     while (done < out.size()) {
+        if (stop.stop_requested()) {
+            return false;
+        }
         const std::size_t got = source.read(out.subspan(done));
         if (got == 0) {
             return false; // the entry ended before the bytes it said it holds
@@ -514,18 +537,22 @@ inline bool readExact(vn::io::VfsEntrySource& source, std::span<std::byte> out)
  *
  * @tparam T The array's element type.
  * @param source The entry being read.
- * @param count Elements to read.
- * @param out Receives the array; it is cleared first.
+ * @param count  Elements to read.
+ * @param out    Receives the array; it is cleared first.
+ * @param stop   Cancellation observed between chunks; a requested stop ends the read early.
  * @return true when the bytes arrived and ended on an element boundary.
  */
 template <typename T>
-bool readBlock(vn::io::VfsEntrySource& source, std::uint64_t count, std::vector<T>& out)
+bool readBlock(vn::io::VfsEntrySource& source, std::uint64_t count, std::vector<T>& out, const std::stop_token& stop = {})
 {
     ArraySink<T>                       sink(out);
     std::uint64_t                      bytes = count * sizeof(T);
     std::uint64_t                      done  = 0;
     std::array<std::byte, 64U * 1024U> chunk{};
     while (done < bytes) {
+        if (stop.stop_requested()) {
+            return false;
+        }
         const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(chunk.size(), bytes - done));
         const std::size_t got  = source.read(std::span<std::byte>(chunk.data(), want));
         if (got == 0) {

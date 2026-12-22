@@ -110,6 +110,7 @@
 
 #include "fixtures/TestGuiApplication.hpp"
 
+#include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/ProgressHost.hpp>
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
@@ -6589,6 +6590,56 @@ TEST(ProgressPresenterTest, CancelButtonRequestsStop)
 
     EXPECT_TRUE(host.cancelSource().stop_requested());
     EXPECT_TRUE(host.indicator().isCancelled());
+}
+
+// 取消请求必须立刻可见：取消控件变灰、提示行显示 "Cancelling…"；状态取自共享的 stop 状态，不需要轮询。
+TEST(ProgressPresenterTest, CancelRequestShowsCancellingAndDisablesTheControl)
+{
+    guifw::ProgressPresenter presenter;
+    vn::appfw::ProgressHost  host(std::stop_source{}, u8"Opening");
+    host.setForeground(true);
+    host.setLabel(u8"Opening big.rscell");
+
+    auto* cancel = presenter.impl<QWidget>()->findChild<QPushButton*>(QStringLiteral("progressCancel"));
+    auto* label  = presenter.impl<QWidget>()->findChild<QLabel*>(QStringLiteral("progressLabel"));
+    ASSERT_NE(cancel, nullptr);
+    ASSERT_NE(label, nullptr);
+
+    pumpEventsFor(500);
+    ASSERT_TRUE(cancel->isVisible());
+    EXPECT_TRUE(cancel->isEnabled());
+    EXPECT_EQ(label->text(), QStringLiteral("Opening big.rscell"));
+
+    cancel->click();
+    pumpEventsFor(50);
+
+    EXPECT_TRUE(host.cancelSource().stop_requested());
+    EXPECT_FALSE(cancel->isEnabled()) << "the cancel control goes inert once the stop was requested";
+    EXPECT_EQ(label->text(), QString::fromUtf8(vn::appfw::translate("appfw", "Cancelling…").as_std_str().c_str()));
+    EXPECT_TRUE(label->toolTip().contains(QStringLiteral("Opening big.rscell"))) << "the stage stays readable in the tooltip";
+}
+
+// 等用户不是进度：宿主进入等待态时隐藏进度条，恢复后重新等显示延迟，不会立刻闪一下。
+TEST(ProgressPresenterTest, WaitingHostDoesNotShowTheBarAndResumesAfterTheDelay)
+{
+    guifw::ProgressPresenter presenter;
+    vn::appfw::ProgressHost  host(std::stop_source{}, u8"Opening");
+    host.setForeground(true);
+
+    auto* bar = presenter.impl<QWidget>()->findChild<QProgressBar*>(QStringLiteral("progressBar"));
+    ASSERT_NE(bar, nullptr);
+
+    const vn::appfw::OperationProgress progress(&host);
+    {
+        const auto waiting = progress.waiting();
+        pumpEventsFor(500);
+        EXPECT_FALSE(bar->isVisible()) << "an operation waiting for the user is not drawn as running work";
+    }
+
+    pumpEventsFor(100);
+    EXPECT_FALSE(bar->isVisible()) << "the show delay starts again when the work resumes";
+    pumpEventsFor(400);
+    EXPECT_TRUE(bar->isVisible());
 }
 
 // The background badge is the task list's contextual entry: the presenter reports the click and names no command, and

@@ -42,6 +42,9 @@ vn::async::Task<vn::appfw::CommandResult> ListTasksCommand::execute(vn::appfw::C
     const std::vector<vn::appfw::ProgressHost::Snapshot> foreground = vn::appfw::ProgressHost::foregroundSnapshots();
     std::vector<vn::appfw::CommandValue>                  rows;
     for (const vn::appfw::ProgressHost::Snapshot& snapshot : active) {
+        if (snapshot.waiting) {
+            continue; // waiting for the user (a prompt/picker) is not running work; it has no row in the task list
+        }
         if (!detail::matchesFilter(filter, { snapshot.title, snapshot.label })) {
             continue;
         }

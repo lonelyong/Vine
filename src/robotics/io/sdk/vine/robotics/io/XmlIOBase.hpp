@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -89,6 +90,8 @@ class VN_ROBOTICS_IO_API XmlIOBase {
     struct ParseOptions {
         /// Length-unit scale applied to parsed lengths.
         double len_unit_scaling = 1.0;
+        /// Cancellation observed at the parse checkpoints; empty = never cancelled.
+        std::stop_token stop{};
     };
 
     /**
@@ -110,6 +113,16 @@ class VN_ROBOTICS_IO_API XmlIOBase {
         explicit ParseContext(ParseOptions& opts)
           : options(opts)
         {}
+
+        /**
+         * @brief Reports whether the caller asked this parse to stop.
+         *
+         * @return true when the parse's stop token has a stop requested.
+         */
+        bool cancelled() const noexcept
+        {
+            return options.stop.stop_requested();
+        }
     };
 
   public:

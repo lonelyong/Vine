@@ -105,6 +105,10 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentSourceCommand::execute(vn:
                                                + vn::appfw::translate("app_shell", "' type has no file format"));
     }
 
+    // The execution's progress surface is taken before the prompt: while the user is choosing a source the operation
+    // is WAITING, not working, so presenters hide its bar and cancel control for the prompt's duration.
+    vn::appfw::OperationProgress progress = context->progress();
+
     std::optional<vn::appfw::DocumentSource> source;
     if (const std::optional<String> input = context->arguments().value<String>(u8"input"); input.has_value()) {
         source = vn::appfw::sourceFromText(*input);
@@ -122,12 +126,17 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentSourceCommand::execute(vn:
         vn::appfw::UserIO::SourceReadOptions options;
         options.filters          = filters;
         options.require_existing = true;
+        const vn::appfw::ProgressWait waiting = progress.waiting();
         source = co_await io->askSourceAsync(vn::appfw::translate("app_shell", "Open a document"), options);
         if (!source.has_value()) {
             // No answer is not a failure: nobody named a source, so nothing was opened and nothing changed.
             co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled,
                                                vn::appfw::translate("app_shell", "Nothing was opened: no source was chosen"));
         }
+    }
+
+    if (context->isCancelled()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
     }
 
     if (!vn::appfw::isFileSource(*source)) {
@@ -154,8 +163,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentSourceCommand::execute(vn:
     const std::filesystem::path path        = vn::appfw::fileSourcePath(*source);
     const String                stage_label = vn::appfw::translate("app_shell", "Opening") + u8" " + fileNameText(path);
 
-    vn::appfw::OperationProgress progress = context->progress();
-    vn::progress::ProgressScope  root     = vn::appfw::beginOperationProgress(progress, stage_label);
+    vn::progress::ProgressScope root = vn::appfw::beginOperationProgress(progress, stage_label);
     vn::progress::ProgressRange  read_stage = vn::appfw::workerStage(root);
 
     std::unique_ptr<vn::Object> payload;

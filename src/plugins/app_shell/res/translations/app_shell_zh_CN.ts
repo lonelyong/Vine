@@ -468,6 +468,10 @@
         <translation>取消操作</translation>
     </message>
     <message>
+        <source>Cancelling…</source>
+        <translation>正在取消…</translation>
+    </message>
+    <message>
         <source>Foreground</source>
         <translation>前台</translation>
     </message>

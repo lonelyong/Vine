@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <stop_token>
 
 #include <vine/String.hpp>
 #include <vine/io/Vfs.hpp>
@@ -65,23 +66,26 @@ class VN_ROBOTICS_IO_API DeviceIO : public XmlIOBase {
      * it is opened in memory, never extracted to disk.
      *
      * @param pkg_path The .rsdev file path.
-     * @param options Load options.
+     * @param options  Load options.
+     * @param stop     Cancellation observed at the parse checkpoints (materials, links, meshes); a requested stop aborts
+     *                 with `std::runtime_error` instead of loading to the end.
      * @return The device, owned by the caller.
-     * @throws std::runtime_error on failure.
+     * @throws std::runtime_error on failure or cancellation.
      */
-    std::unique_ptr<workcell::Device> loadPkg(const std::filesystem::path& pkg_path, const LoadOptions& options = {});
+    std::unique_ptr<workcell::Device> loadPkg(const std::filesystem::path& pkg_path, const LoadOptions& options = {}, std::stop_token stop = {});
 
     /**
      * @brief Loads a device from a device package held in a VFS.
      *
      * Reads device.xml (and its geoms bins) from the VFS root.
      *
-     * @param vfs The virtual file system holding the device resources.
+     * @param vfs     The virtual file system holding the device resources.
      * @param options Load options.
+     * @param stop    Cancellation observed at the parse checkpoints (see loadPkg(path)).
      * @return The device, owned by the caller.
-     * @throws std::runtime_error on failure.
+     * @throws std::runtime_error on failure or cancellation.
      */
-    std::unique_ptr<workcell::Device> loadPkg(vn::io::Vfs& vfs, const LoadOptions& options = {});
+    std::unique_ptr<workcell::Device> loadPkg(vn::io::Vfs& vfs, const LoadOptions& options = {}, std::stop_token stop = {});
 
     /**
      * @brief Parses a device's XML and its geoms bins from a VFS.
@@ -90,12 +94,15 @@ class VN_ROBOTICS_IO_API DeviceIO : public XmlIOBase {
      * reads a device XML entry from a workcell folder/package tree. It is not
      * one of the file/pkg serialization entry points.
      *
-     * @param vfs The virtual file system.
+     * @param vfs      The virtual file system.
      * @param vfs_path The virtual path of the device.xml entry.
-     * @param options Load options.
+     * @param options  Load options.
+     * @param stop     Cancellation observed at the parse checkpoints (see loadPkg(path)).
      * @return The device, owned by the caller.
+     * @throws std::runtime_error on failure or cancellation.
      */
-    std::unique_ptr<workcell::Device> parseDeviceXml(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, const LoadOptions& options = {});
+    std::unique_ptr<workcell::Device> parseDeviceXml(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, const LoadOptions& options = {},
+                                                     std::stop_token stop = {});
 
     /**
      * @brief Exports a device as a device package (.rsdev).

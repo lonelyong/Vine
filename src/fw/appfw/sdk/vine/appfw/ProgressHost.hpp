@@ -2,6 +2,7 @@
 
 #include "appfw_global.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -18,6 +19,8 @@
 #include <vine/progress/ProgressScope.hpp>
 
 VN_APPFW_NS_BEGIN
+
+class ProgressWait;
 
 /**
  * @brief Ambient per-operation progress host (RAII).
@@ -82,7 +85,15 @@ class VN_APPFW_API ProgressHost {
         String title;
         /// Stage label at the time of the snapshot; empty when unset.
         String label;
+        /// True while the operation is WAITING for something outside its own work (the user, a prompt or a picker).
+        ///
+        /// @note The host still holds its slot and stays registered; presenters do not draw it as running work while
+        ///       this is set (`OperationProgress::waiting()`).
+        bool waiting{ false };
         /// Shared cancellation state: it stays valid (and request_stop() stays meaningful) after the host is gone.
+        ///
+        /// @note `stop_requested()` is the cancel-requested fact every presenter draws from: a requested stop fires
+        ///       `changed()`, so the "Cancelling…" state needs no polling and no second flag.
         std::stop_source cancelSource;
     };
 
@@ -254,11 +265,12 @@ class VN_APPFW_API ProgressHost {
      * @brief Returns the signal fired whenever the observable state changes.
      *
      * Fired when a host registers or unregisters, when a host is pushed on or
-     * removed from the foreground stack, when a stage label is set, and when an
-     * indicator's position crosses a percent step (or reaches its end, or is reset
-     * by a new run). Position changes are coalesced at the source for exactly that
-     * reason - reporting one item at a time must not cost one notification per
-     * item.
+     * removed from the foreground stack, when a stage label is set, when a host
+     * enters or leaves a waiting scope, when a stop is requested through any copy
+     * of the host's shared cancel state, and when an indicator's position crosses
+     * a percent step (or reaches its end, or is reset by a new run). Position
+     * changes are coalesced at the source for exactly that reason - reporting one
+     * item at a time must not cost one notification per item.
      *
      * The signal carries no payload on purpose: the unregister notification is
      * fired while that host is still being destroyed, so naming it would hand
@@ -412,6 +424,23 @@ class VN_APPFW_API ProgressHost {
     String label() const;
 
   private:
+    friend class ProgressWait;
+
+    /**
+     * @brief Marks the start of a waiting scope; the host stays registered and on its stack.
+     *
+     * @details
+     * - Reached only through `OperationProgress::waiting()` / `ProgressWait`: a presenter reads the state from
+     *   `Snapshot::waiting`, never from this pair.
+     * - Counted, so nested scopes release in any order; `changed()` fires when the state flips.
+     */
+    void beginWaiting();
+
+    /**
+     * @brief Marks the end of one waiting scope; `changed()` fires when the last scope ends.
+     */
+    void endWaiting();
+
     /**
      * @brief Stores the stage label without publishing the change; true when the stored value changed.
      *
@@ -435,12 +464,18 @@ class VN_APPFW_API ProgressHost {
      */
     Snapshot snapshotLocked() const;
 
-    // stop_source_ is declared first so the indicator can bind to its token.
+    // stop_source_ is declared first so the indicator and the observer can bind to its token.
     std::stop_source            stop_source_;
     progress::ProgressIndicator indicator_;
+    /// Publishes a stop request as a state change: any copy of the shared stop state (a snapshot's cancel button,
+    /// cancelCurrent(), cancelAll()) requests it, and presenters redraw to "Cancelling…" without polling.
+    std::stop_callback<void (*)()> cancel_observer_;
 
     /// Identity of this host instance; a snapshot names the host by it without pointing at it.
     const std::uint64_t id_;
+
+    /// Open waiting scopes (OperationProgress::waiting()); a snapshot reports `waiting` while it is non-zero.
+    std::atomic<std::uint32_t> waiting_count_{ 0 };
 
     /// What this operation is, fixed at construction and read by the snapshots.
     const String title_;

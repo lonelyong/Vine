@@ -339,7 +339,10 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   - One shell command, `open_document_source` (`type` required, `input` optional), is the open door of every type
     with a file open flow. With no `input` it asks through `UserIO::askSourceAsync(prompt, SourceReadOptions{
     filters = openFilters(type_id), require_existing = true })` (`appfw-userio.md` F3); with `input` it uses that
-    source. A type with no readable format having a file suffix is refused ("the 'model' type has no file format").
+    source. While the prompt waits the command marks its progress surface waiting (`OperationProgress::waiting()`),
+    so the status bar shows no bar or cancel for the prompt; the read phase after it runs with the normal two-stage
+    scale and observes cancellation at the reader's checkpoints. A type with no readable format having a file suffix
+    is refused ("the 'model' type has no file format").
   - The source's format is `readerForSource(type_id, source)`: a `file` source opens as the readable format of its
     path's suffix, and there is no format prompt - one source maps to one format. A source that does not resolve is
     refused with a sentence: a non-`file` scheme names the scheme ("the open flow opens file sources, not 'ftp'"),

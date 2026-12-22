@@ -132,17 +132,22 @@ String attr(const tinyxml2::XMLElement* xe, const char* name)
 
 } // namespace
 
-std::unique_ptr<workcell::Device> DeviceIO::parseDeviceXml(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, const LoadOptions& options)
+std::unique_ptr<workcell::Device> DeviceIO::parseDeviceXml(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, const LoadOptions& options,
+                                                            std::stop_token stop)
 {
     (void)options;
+    detail::throwIfCancelled(stop);
     ParseOptions opts;
+    opts.stop = stop;
     ParseContext ctx(opts);
     ctx.vfs        = &vfs;
     const auto xml = detail::readText(vfs, vfs_path);
+    detail::throwIfCancelled(stop);
     if (!xml) {
         throw std::runtime_error("DeviceIO::parseDeviceXml, failed to read vfs file: " + vfs_path.generic_string());
     }
     auto device = parseDoc(xml.value(), ctx);
+    detail::throwIfCancelled(stop);
     detail::flushWarnings(ctx.msgs);
     return device;
 }
@@ -163,6 +168,7 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDoc(const String& xml_str, Pars
 
 std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ctx, tinyxml2::XMLElement* xe_device)
 {
+    detail::throwIfCancelled(ctx.options.stop);
     // ---- version ----
     uint16_t major = 0, minor = 0;
     parseVersion(ctx, major, minor, xe_device);
@@ -206,6 +212,7 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
     std::vector<workcell::DeviceMaterial> materials;
     if (auto* const xe_materials = xe_device->FirstChildElement("materials")) {
         for (auto* xe_mat = xe_materials->FirstChildElement("material"); xe_mat; xe_mat = xe_mat->NextSiblingElement("material")) {
+            detail::throwIfCancelled(ctx.options.stop);
             const String mat_name = attr(xe_mat, "name");
             if (mat_name.empty()) {
                 continue;
@@ -222,11 +229,13 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
     std::vector<std::unique_ptr<workcell::Link>> links;
     std::map<String, rptr<workcell::Link>>    link_by_name;
     for (auto* xe_link = xe_device->FirstChildElement("link"); xe_link; xe_link = xe_link->NextSiblingElement("link")) {
+        detail::throwIfCancelled(ctx.options.stop);
         auto link = std::make_unique<workcell::Link>(String());
         parseLink(ctx, *link, xe_link);
         link_by_name[link->name()] = link.get();
         links.push_back(std::move(link));
     }
+    detail::throwIfCancelled(ctx.options.stop);
     if (links.empty()) {
         throw std::runtime_error("DeviceIO::parseDeviceInternal, no <link> elements found.");
     }
@@ -234,6 +243,7 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
     // ---- joints ----
     std::vector<std::unique_ptr<workcell::Joint>> joints;
     for (auto* xe_joint = xe_device->FirstChildElement("joint"); xe_joint; xe_joint = xe_joint->NextSiblingElement("joint")) {
+        detail::throwIfCancelled(ctx.options.stop);
         joints.push_back(parseJoint(ctx, xe_joint, link_by_name));
     }
 
@@ -294,21 +304,22 @@ std::unique_ptr<tinyxml2::XMLDocument> DeviceIO::buildDoc(const workcell::Device
     return doc;
 }
 
-std::unique_ptr<workcell::Device> DeviceIO::loadPkg(const std::filesystem::path& pkg_path, const LoadOptions& options)
+std::unique_ptr<workcell::Device> DeviceIO::loadPkg(const std::filesystem::path& pkg_path, const LoadOptions& options, std::stop_token stop)
 {
+    detail::throwIfCancelled(stop);
     // Only the archive index is read up front; entries decompress on demand.
     auto pkg = vn::io::ZipArchive::open(pkg_path, vn::io::ZipArchive::OpenMode::ReadOnly);
     if (!pkg) {
         throw std::runtime_error("DeviceIO::loadPkg, not a valid device package: " + pkg_path.string());
     }
-    auto dev = loadPkg(*pkg, options);
+    auto dev = loadPkg(*pkg, options, stop);
     dev->setFilePath(pkg_path);
     return dev;
 }
 
-std::unique_ptr<workcell::Device> DeviceIO::loadPkg(vn::io::Vfs& vfs, const LoadOptions& options)
+std::unique_ptr<workcell::Device> DeviceIO::loadPkg(vn::io::Vfs& vfs, const LoadOptions& options, std::stop_token stop)
 {
-    return parseDeviceXml(vfs, std::filesystem::path(u8"device.xml"), options);
+    return parseDeviceXml(vfs, std::filesystem::path(u8"device.xml"), options, stop);
 }
 
 void DeviceIO::savePkg(const workcell::Device& dev, const std::filesystem::path& pkg_path, const SaveOptions& options)

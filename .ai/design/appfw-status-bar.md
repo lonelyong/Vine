@@ -87,6 +87,9 @@ bar precedes its message.**
   label (the live stage, or the task title when no stage is named; the breadcrumb while a nested chain is deeper than
   one), elided to 260 px with the full text as its tooltip. The bar's own text is `%p%` only - the message is never
   repeated inside it.
+- After a stop request the `×` becomes disabled and the message reads the translated "Cancelling…" until the host
+  unwinds (the stage stays in the tooltip); a host waiting for the user (`Snapshot::waiting`) hides the bar and the
+  cancel control instead of offering a cancellation that cannot reach a prompt.
 - Why: only the message changes width, so it sits AFTER every control and nothing moves when a stage name grows or
   shrinks - a cancel button that shifts under the pointer is a defect, not a layout detail. Controls first also keeps
   them beside the bar they act on; eliding bounds the cluster instead of letting one long file name stretch it across

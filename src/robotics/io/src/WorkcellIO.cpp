@@ -51,24 +51,27 @@ String attr(const tinyxml2::XMLElement* xe, const char* name)
 
 } // namespace
 
-std::unique_ptr<workcell::Workcell> WorkcellIO::loadXml(const std::filesystem::path& file_path)
+std::unique_ptr<workcell::Workcell> WorkcellIO::loadXml(const std::filesystem::path& file_path, std::stop_token stop)
 {
     std::filesystem::path dir = file_path.parent_path();
     if (dir.empty()) {
         dir = std::filesystem::path(".");
     }
     vn::io::DirectoryVfs vfs(dir);
-    return loadVfs(vfs, detail::pathLeafName(file_path));
+    return loadVfs(vfs, detail::pathLeafName(file_path), stop);
 }
 
-std::unique_ptr<workcell::Workcell> WorkcellIO::loadVfs(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path)
+std::unique_ptr<workcell::Workcell> WorkcellIO::loadVfs(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, std::stop_token stop)
 {
+    detail::throwIfCancelled(stop);
     const auto xml = detail::readText(vfs, vfs_path);
+    detail::throwIfCancelled(stop);
     if (!xml) {
         throw std::runtime_error("WorkcellIO::loadVfs, failed to read vfs file: " + vfs_path.generic_string());
     }
 
     ParseOptions opts;
+    opts.stop = stop;
     ParseContext ctx(opts);
     ctx.vfs = &vfs;
     tinyxml2::XMLDocument doc;
@@ -94,6 +97,7 @@ std::unique_ptr<workcell::Workcell> WorkcellIO::loadVfs(vn::io::Vfs& vfs, const 
     ctx.cell = cell.get();
 
     for (auto* xe_obj = xe_cell->FirstChildElement("obj"); xe_obj; xe_obj = xe_obj->NextSiblingElement("obj")) {
+        detail::throwIfCancelled(stop);
         parseObject(ctx, nullptr, xe_obj);
     }
     detail::flushWarnings(ctx.msgs);
@@ -137,19 +141,20 @@ void WorkcellIO::savePkg(const workcell::Workcell& cell, vn::io::Vfs& vfs, const
     exportToVfs(cell, vfs, std::filesystem::path(u8"workcell.xml"));
 }
 
-std::unique_ptr<workcell::Workcell> WorkcellIO::loadPkg(const std::filesystem::path& pkg_path)
+std::unique_ptr<workcell::Workcell> WorkcellIO::loadPkg(const std::filesystem::path& pkg_path, std::stop_token stop)
 {
+    detail::throwIfCancelled(stop);
     // Only the archive index is read up front; entries decompress on demand.
     auto pkg = vn::io::ZipArchive::open(pkg_path, vn::io::ZipArchive::OpenMode::ReadOnly);
     if (!pkg) {
         throw std::runtime_error("WorkcellIO::loadPkg, not a valid workcell package: " + pkg_path.string());
     }
-    return loadPkg(*pkg);
+    return loadPkg(*pkg, stop);
 }
 
-std::unique_ptr<workcell::Workcell> WorkcellIO::loadPkg(vn::io::Vfs& vfs)
+std::unique_ptr<workcell::Workcell> WorkcellIO::loadPkg(vn::io::Vfs& vfs, std::stop_token stop)
 {
-    return loadVfs(vfs, std::filesystem::path(u8"workcell.xml"));
+    return loadVfs(vfs, std::filesystem::path(u8"workcell.xml"), stop);
 }
 
 void WorkcellIO::savePkg(const workcell::Workcell& cell, const std::filesystem::path& pkg_path, const SaveOptions& options)
@@ -278,6 +283,7 @@ void WorkcellIO::exportRigidObject(ExportContext& ctx, const workcell::RigidObje
 
 void WorkcellIO::parseObject(ParseContext& ctx, rptr<workcell::SceneObject> parent, tinyxml2::XMLElement* xe)
 {
+    detail::throwIfCancelled(ctx.options.stop);
     const String type = attr(xe, "type");
     const String name = attr(xe, "name");
     if (type.empty() || name.empty()) {
@@ -287,6 +293,7 @@ void WorkcellIO::parseObject(ParseContext& ctx, rptr<workcell::SceneObject> pare
     std::unique_ptr<workcell::SceneObject> object;
     if (type == u8"device") {
         object = parseDevice(ctx, xe);
+        detail::throwIfCancelled(ctx.options.stop);
         object->setName(name);
     }
     else if (type == u8"rigid_object") {
@@ -357,6 +364,7 @@ void WorkcellIO::parseObjectCommon(ParseContext& ctx, workcell::SceneObject& obj
 
 std::unique_ptr<workcell::SceneObject> WorkcellIO::parseDevice(ParseContext& ctx, tinyxml2::XMLElement* xe)
 {
+    detail::throwIfCancelled(ctx.options.stop);
     const String file = attr(xe, "file");
     if (file.empty()) {
         throw std::runtime_error("WorkcellIO::parseDevice, device <obj> requires a file attribute.");
@@ -366,6 +374,7 @@ std::unique_ptr<workcell::SceneObject> WorkcellIO::parseDevice(ParseContext& ctx
     std::unique_ptr<workcell::Device> dev;
     if (detail::endsWith(file, ".rsdev")) {
         auto bytes = ctx.vfs->read(dev_path);
+        detail::throwIfCancelled(ctx.options.stop);
         if (!bytes) {
             throw std::runtime_error("WorkcellIO::parseDevice, failed to read device package: " + dev_path.generic_string());
         }
@@ -375,11 +384,12 @@ std::unique_ptr<workcell::SceneObject> WorkcellIO::parseDevice(ParseContext& ctx
         if (!pkg) {
             throw std::runtime_error("WorkcellIO::parseDevice, invalid device package: " + dev_path.generic_string());
         }
-        dev = device_io.loadPkg(*pkg);
+        dev = device_io.loadPkg(*pkg, DeviceIO::LoadOptions{}, ctx.options.stop);
     }
     else {
-        dev = device_io.parseDeviceXml(*ctx.vfs, dev_path);
+        dev = device_io.parseDeviceXml(*ctx.vfs, dev_path, DeviceIO::LoadOptions{}, ctx.options.stop);
     }
+    detail::throwIfCancelled(ctx.options.stop);
 
     if (auto* const motion = dynamic_cast<workcell::MotionDevice*>(dev.get())) {
         const String home = attr(xe, "home");
@@ -404,11 +414,13 @@ void WorkcellIO::parseRigidObject(ParseContext& ctx, workcell::RigidObject& obj,
 {
     auto& body = obj;
     for (const auto* xe_visual = xe->FirstChildElement("visual"); xe_visual; xe_visual = xe_visual->NextSiblingElement("visual")) {
+        detail::throwIfCancelled(ctx.options.stop);
         workcell::Visual visual;
         parseVisual(ctx, visual, xe_visual);
         body.visuals().push_back(std::move(visual));
     }
     for (const auto* xe_collision = xe->FirstChildElement("collision"); xe_collision; xe_collision = xe_collision->NextSiblingElement("collision")) {
+        detail::throwIfCancelled(ctx.options.stop);
         workcell::Collision collision;
         parseCollision(ctx, collision, xe_collision);
         body.collisions().push_back(std::move(collision));

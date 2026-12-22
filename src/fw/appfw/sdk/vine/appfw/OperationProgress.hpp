@@ -12,6 +12,62 @@ VN_APPFW_NS_BEGIN
 class ProgressHost;
 
 /**
+ * @brief RAII scope marking an operation as WAITING for the user (a prompt, a picker) rather than working.
+ *
+ * @details
+ * - Created by `OperationProgress::waiting()`; an unobserved surface yields an inert scope. While it lives the host
+ *   stays registered and holds its slot (the command gate is unchanged), but presenters do not draw it as running
+ *   work: the status bar hides its bar and cancel, the task list omits its row, the console prints nothing. The state
+ *   is `ProgressHost::Snapshot::waiting`.
+ * - Move-only; dropping it ends the wait. The host outlives the scope, because the execution frame ends before its
+ *   host does.
+ */
+class VN_APPFW_API ProgressWait {
+  public:
+    /// Creates an inert scope: no host is marked.
+    ProgressWait() noexcept = default;
+
+    /**
+     * @brief Takes over a waiting scope; the source becomes inert.
+     *
+     * @param other Scope to take over.
+     */
+    ProgressWait(ProgressWait&& other) noexcept;
+
+    /**
+     * @brief Ends the current wait if any, then takes over another scope.
+     *
+     * @param other Scope to take over; the source becomes inert.
+     * @return Reference to this scope.
+     */
+    ProgressWait& operator=(ProgressWait&& other) noexcept;
+
+    ProgressWait(const ProgressWait&) = delete;
+    ProgressWait& operator=(const ProgressWait&) = delete;
+
+    /**
+     * @brief Ends the wait if this scope still holds one.
+     */
+    ~ProgressWait();
+
+  private:
+    friend class OperationProgress;
+
+    /**
+     * @brief Enters the wait on @p host; the host must outlive this scope.
+     *
+     * @param host Host to mark waiting; never null.
+     */
+    explicit ProgressWait(rptr<ProgressHost> host) noexcept;
+
+    /// Ends the wait, leaving the scope inert.
+    void end() noexcept;
+
+    /// Host this scope marks waiting; null when inert.
+    rptr<ProgressHost> host_{ nullptr };
+};
+
+/**
  * @brief The progress-reporting surface of ONE command execution.
  *
  * @details
@@ -118,6 +174,19 @@ class VN_APPFW_API OperationProgress {
      * @param label Stage label, may be empty.
      */
     void setLabel(const String& label) const;
+
+    /**
+     * @brief Marks the operation as WAITING for the user while the returned scope lives.
+     *
+     * @details
+     * - Use it around a prompt or a picker await: waiting for the user is not progress, and presenters must not draw a
+     *   bar with a cancel button that cannot answer the prompt. The host stays registered and keeps its slot, so the
+     *   command gate is unaffected; only presentation skips it (`ProgressHost::Snapshot::waiting`).
+     * - An unobserved execution (or a stage without an owner) replies with an inert scope.
+     *
+     * @return The RAII scope; inert when the execution is not observed.
+     */
+    [[nodiscard]] ProgressWait waiting() const;
 
   private:
     rptr<ProgressHost>    host_{ nullptr };

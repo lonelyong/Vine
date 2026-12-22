@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <memory>
 #include <span>
+#include <stop_token>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -1114,4 +1116,29 @@ TEST(PkgIOTest, StlEntryNamedInCapitalsIsReadAsStl)
     ASSERT_NE(t, nullptr);
     ASSERT_EQ(t->visuals().size(), 1u);
     EXPECT_NE(t->visuals()[0].shape(), nullptr);
+}
+
+// A requested stop aborts a package read instead of loading it to the end; the kit that handed the token in reports
+// the cancelled sentence rather than a file error.
+TEST(PkgIOTest, ACancelledLoadStopsBeforeReading)
+{
+    const TempDir temp;
+    const auto    file = temp.path() / "cell.rscell";
+
+    auto cell = std::make_unique<Workcell>();
+    cell->setName(u8"demo");
+    cell->addObject(makeTableWithMesh());
+
+    WorkcellIO io;
+    io.savePkg(*cell, file);
+
+    std::stop_source source;
+    source.request_stop();
+    EXPECT_THROW(io.loadPkg(file, source.get_token()), std::runtime_error);
+
+    const auto device_file = temp.path() / "robot.rsdev";
+    DeviceIO   device_io;
+    auto       robot = makeRobot();
+    device_io.savePkg(*robot, device_file);
+    EXPECT_THROW(device_io.loadPkg(device_file, DeviceIO::LoadOptions{}, source.get_token()), std::runtime_error);
 }

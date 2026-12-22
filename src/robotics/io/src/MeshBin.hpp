@@ -827,13 +827,18 @@ struct MeshBinData {
  * as far as it happens to go. The indices are checked against the vertex count too: a mesh whose indices step outside its
  * vertices is one nothing downstream can read safely.
  *
- * @param vfs The tree to read from.
+ * @param vfs  The tree to read from.
  * @param path The virtual path of the mesh file.
- * @param out Receives the arrays.
- * @return true when the file was read in full, false when it is not a mesh file this build reads or is damaged.
+ * @param out  Receives the arrays.
+ * @param stop Cancellation observed between chunks; a requested stop ends the read early.
+ * @return true when the file was read in full, false when it is not a mesh file this build reads, is damaged or the
+ *         read was cancelled.
  */
-inline bool readMeshBin(vn::io::Vfs& vfs, const std::filesystem::path& path, MeshBinData& out)
+inline bool readMeshBin(vn::io::Vfs& vfs, const std::filesystem::path& path, MeshBinData& out, const std::stop_token& stop = {})
 {
+    if (stop.stop_requested()) {
+        return false;
+    }
     auto opened = vfs.openRead(path);
     if (!opened.ok()) {
         return false;
@@ -846,7 +851,7 @@ inline bool readMeshBin(vn::io::Vfs& vfs, const std::filesystem::path& path, Mes
     }
 
     std::array<std::byte, kMeshHeaderSize> bytes{};
-    if (!readExact(source, bytes)) {
+    if (!readExact(source, bytes, stop)) {
         return false;
     }
 
@@ -867,25 +872,28 @@ inline bool readMeshBin(vn::io::Vfs& vfs, const std::filesystem::path& path, Mes
         return false; // the file does not hold what its own header says
     }
 
-    if (!readBlock(source, header.vertex_count, out.positions)) {
+    if (!readBlock(source, header.vertex_count, out.positions, stop)) {
         return false;
     }
-    if (header.has(MeshFlag::Normals) && !readBlock(source, header.vertex_count, out.normals)) {
+    if (header.has(MeshFlag::Normals) && !readBlock(source, header.vertex_count, out.normals, stop)) {
         return false;
     }
-    if (header.has(MeshFlag::Texcoords) && !readBlock(source, header.vertex_count, out.texcoords)) {
+    if (header.has(MeshFlag::Texcoords) && !readBlock(source, header.vertex_count, out.texcoords, stop)) {
         return false;
     }
-    if (header.has(MeshFlag::Colours) && !readBlock(source, header.vertex_count, out.colors)) {
+    if (header.has(MeshFlag::Colours) && !readBlock(source, header.vertex_count, out.colors, stop)) {
         return false;
     }
-    if (header.has(MeshFlag::Indices) && !readBlock(source, header.indexCount(), out.indices)) {
+    if (header.has(MeshFlag::Indices) && !readBlock(source, header.indexCount(), out.indices, stop)) {
         return false;
     }
     // An index that names no vertex would be a mesh no consumer can read without stepping outside the vertices, so a file
     // that holds one is refused here: the header says these indices belong to these vertices, which is a claim worth
     // checking rather than passing on (the writer refuses to produce one, this is the other end of the same rule).
     for (const std::uint32_t index : out.indices) {
+        if (stop.stop_requested()) {
+            return false;
+        }
         if (index >= header.vertex_count) {
             return false;
         }
@@ -896,15 +904,16 @@ inline bool readMeshBin(vn::io::Vfs& vfs, const std::filesystem::path& path, Mes
 /**
  * @brief Reads a mesh file into a mesh of the kind the description names.
  *
- * @param vfs The tree to read from.
- * @param path The virtual path of the mesh file.
+ * @param vfs     The tree to read from.
+ * @param path    The virtual path of the mesh file.
  * @param indexed Whether the description says the mesh is an indexed one.
- * @return The mesh, or null when the file cannot be read.
+ * @param stop    Cancellation observed between chunks.
+ * @return The mesh, or null when the file cannot be read or the read was cancelled.
  */
-inline vn::sptr<vn::models::Mesh> meshFromBin(vn::io::Vfs& vfs, const std::filesystem::path& path, bool indexed)
+inline vn::sptr<vn::models::Mesh> meshFromBin(vn::io::Vfs& vfs, const std::filesystem::path& path, bool indexed, const std::stop_token& stop = {})
 {
     MeshBinData data;
-    if (!readMeshBin(vfs, path, data)) {
+    if (!readMeshBin(vfs, path, data, stop)) {
         return {};
     }
     if (indexed && data.indices.empty()) {
@@ -949,13 +958,18 @@ inline vn::sptr<vn::models::Mesh> meshFromBin(vn::io::Vfs& vfs, const std::files
  * soup: one `Vec3f` per vertex, a per-vertex normal that repeats the facet's, and no indices, since a facet normal is
  * all the file holds per triangle.
  *
- * @param vfs The tree to read from.
+ * @param vfs  The tree to read from.
  * @param path The virtual path of the STL file.
- * @param out Receives the arrays.
- * @return true when the file was read in full, false when it is not a binary STL file this build reads.
+ * @param out  Receives the arrays.
+ * @param stop Cancellation observed between chunks; a requested stop ends the read early.
+ * @return true when the file was read in full, false when it is not a binary STL file this build reads or the read was
+ *         cancelled.
  */
-inline bool readStl(vn::io::Vfs& vfs, const std::filesystem::path& path, MeshBinData& out)
+inline bool readStl(vn::io::Vfs& vfs, const std::filesystem::path& path, MeshBinData& out, const std::stop_token& stop = {})
 {
+    if (stop.stop_requested()) {
+        return false;
+    }
     auto opened = vfs.openRead(path);
     if (!opened.ok()) {
         return false;
@@ -968,7 +982,7 @@ inline bool readStl(vn::io::Vfs& vfs, const std::filesystem::path& path, MeshBin
     }
 
     std::array<std::byte, kStlPrefixSize> prefix{};
-    if (!readExact(source, prefix)) {
+    if (!readExact(source, prefix, stop)) {
         return false;
     }
 
@@ -995,6 +1009,9 @@ inline bool readStl(vn::io::Vfs& vfs, const std::filesystem::path& path, MeshBin
     std::size_t            have = 0;
     std::uint64_t          left = triangles;
     while (left != 0) {
+        if (stop.stop_requested()) {
+            return false;
+        }
         while (have < kStlTriangleSize) {
             const std::size_t got = source.read(std::span<std::byte>(chunk.data() + have, chunk.size() - have));
             if (got == 0) {
@@ -1030,14 +1047,15 @@ inline bool readStl(vn::io::Vfs& vfs, const std::filesystem::path& path, MeshBin
 /**
  * @brief Reads a binary STL file as a triangle soup.
  *
- * @param vfs The tree to read from.
+ * @param vfs  The tree to read from.
  * @param path The virtual path of the STL file.
- * @return The mesh, or null when the file cannot be read.
+ * @param stop Cancellation observed between chunks.
+ * @return The mesh, or null when the file cannot be read or the read was cancelled.
  */
-inline vn::sptr<vn::models::Mesh> meshFromStl(vn::io::Vfs& vfs, const std::filesystem::path& path)
+inline vn::sptr<vn::models::Mesh> meshFromStl(vn::io::Vfs& vfs, const std::filesystem::path& path, const std::stop_token& stop = {})
 {
     MeshBinData data;
-    if (!readStl(vfs, path, data)) {
+    if (!readStl(vfs, path, data, stop)) {
         return {};
     }
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
@@ -1052,20 +1070,22 @@ inline vn::sptr<vn::models::Mesh> meshFromStl(vn::io::Vfs& vfs, const std::files
  * The path says which form the file is in, and either reader refuses bytes that do not match that claim - so a file named
  * for the wrong form fails instead of being read as something it is not.
  *
- * @param vfs The tree to read from.
- * @param path The virtual path of the mesh file.
+ * @param vfs     The tree to read from.
+ * @param path    The virtual path of the mesh file.
  * @param indexed Whether the description says the mesh is an indexed one.
- * @return The mesh, or null when the file cannot be read or is not what the description promised.
+ * @param stop    Cancellation observed between chunks.
+ * @return The mesh, or null when the file cannot be read, is not what the description promised, or the read was
+ *         cancelled.
  */
-inline vn::sptr<vn::models::Mesh> meshFromFile(vn::io::Vfs& vfs, const std::filesystem::path& path, bool indexed)
+inline vn::sptr<vn::models::Mesh> meshFromFile(vn::io::Vfs& vfs, const std::filesystem::path& path, bool indexed, const std::stop_token& stop = {})
 {
     if (!isStlPath(path)) {
-        return meshFromBin(vfs, path, indexed);
+        return meshFromBin(vfs, path, indexed, stop);
     }
     if (indexed) {
         return {}; // an STL file holds a soup: a description that promises indices does not match it
     }
-    return meshFromStl(vfs, path);
+    return meshFromStl(vfs, path, stop);
 }
 
 } // namespace detail

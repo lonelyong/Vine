@@ -269,26 +269,31 @@ void ProgressPresenter::refresh()
     const bool          has_foreground = !chain.empty();
     const std::uint64_t foreground_id  = has_foreground ? chain.back().id : 0;
 
+    // An operation WAITING for the user (a prompt or a picker) is alive but not working: the bar, its cancel and the
+    // show delay belong to the presented work, so they stop while the host is waiting and start over when it resumes
+    // (appfw-progress.md 2.6). The host stays tracked, so the cancel source is in place when work resumes.
+    const bool presenting = has_foreground && !chain.back().waiting;
+
     // The show delay belongs to the foreground CHAIN, not to whichever host drives it right now: it starts when a
     // chain appears and keeps running while a nested child takes over. Restarting it per host would let a chain of
     // stages each shorter than 400 ms run without the bar ever appearing.
-    if (has_foreground && !data->had_foreground) {
+    if (presenting && !data->had_foreground) {
         data->host_seen_at = now;
     }
-    data->had_foreground = has_foreground;
+    data->had_foreground = presenting;
 
     if (foreground_id != data->foreground_id) {
         data->foreground_id     = foreground_id;
         data->foreground_cancel = has_foreground ? chain.back().cancelSource : std::stop_source{};
-        if (!has_foreground) {
-            data->bar_visible = false;
-        }
+    }
+    if (!presenting) {
+        data->bar_visible = false;
     }
 
-    if (!chain.empty() && !data->bar_visible && duration_cast<milliseconds>(now - data->host_seen_at).count() >= kShowDelayMs) {
+    if (presenting && !data->bar_visible && duration_cast<milliseconds>(now - data->host_seen_at).count() >= kShowDelayMs) {
         data->bar_visible = true;
     }
-    const bool bar_shown = data->bar_visible && !chain.empty();
+    const bool bar_shown = data->bar_visible && presenting;
 
     // APPLY THE WHOLE PRESENTATION, every refresh. Writing only the fields that "changed" is what lets a value from the
     // previous operation survive into this one (the bar showing the last 100 %, a message without its bar, a cancel
@@ -297,13 +302,20 @@ void ProgressPresenter::refresh()
     data->bar->setVisible(bar_shown);
     data->cancel->setVisible(bar_shown);
     data->stage_label->setVisible(bar_shown);
+    // A requested stop is visible at once: the cancel control goes inert and the line says "Cancelling…" until the
+    // operation unwinds. The fact is the shared stop state (`cancelSource.stop_requested()`), so the status bar
+    // agrees with the task list and with a cancel requested from anywhere else.
+    const bool cancelling = bar_shown && chain.back().cancelSource.stop_requested();
+    data->cancel->setEnabled(!cancelling);
     if (bar_shown) {
         const auto& fg = chain.back();
 
         // The message is the only element that may change width, and it sits after every control; eliding keeps the
-        // cluster compact, and the tooltip keeps the full text readable.
+        // cluster compact, and the tooltip keeps the full text readable. While cancelling, the line states that and
+        // the stage stays readable in the tooltip.
         const QString stage = stageText(chain);
-        const QString shown = QFontMetrics(data->stage_label->font()).elidedText(stage, Qt::ElideMiddle, kStageTextWidthPx);
+        const QString text  = cancelling ? translate("appfw", "Cancelling…") : stage;
+        const QString shown = QFontMetrics(data->stage_label->font()).elidedText(text, Qt::ElideMiddle, kStageTextWidthPx);
         data->stage_label->setText(shown);
         data->stage_label->setToolTip(shown == stage ? QString() : stage);
 
@@ -363,7 +375,7 @@ void ProgressPresenter::refresh()
     // Arm the one timer this presenter ever holds, for the deadline that is actually pending:
     // the bar appearing, or the bar hiding. With none pending there is no timer at all.
     std::optional<steady_clock::time_point> next_due;
-    if (!chain.empty() && !data->bar_visible) {
+    if (presenting && !data->bar_visible) {
         next_due = data->host_seen_at + milliseconds(kShowDelayMs);
     }
     if (data->hide_pending && (!next_due || data->hide_at < *next_due)) {

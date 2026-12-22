@@ -104,11 +104,12 @@ ROBOTSTUDIO_KIT_API std::vector<vn::String> workcellSaveExtensions();
  *
  * @details
  * - `.rsdev` is the only accepted extension; any other extension is refused with a sentence rather than guessed.
- * - The progress range is accepted for the command layer's uniform shape; the robotics reader has no finer seam yet,
- *   so the whole read is one step.
+ * - Cancellation travels into the reader's parse checkpoints (materials, links and mesh chunks), so a requested stop
+ *   ends the read with the "the operation was cancelled" reason instead of loading to the end. The read reports its
+ *   completion as one step of @p progress.
  *
  * @param path     The file to read.
- * @param progress Reporting range for this read; may be empty.
+ * @param progress Reporting and cancellation range for this read; may be empty.
  * @return The device, or the reason there is none.
  */
 ROBOTSTUDIO_KIT_API DeviceReadResult readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress = {});
@@ -116,8 +117,13 @@ ROBOTSTUDIO_KIT_API DeviceReadResult readDeviceFile(const std::filesystem::path&
 /**
  * @brief Reads a workcell from its `.rscell` package.
  *
+ * @details
+ * - Cancellation travels into the reader's parse checkpoints (objects, nested devices and mesh chunks), so a requested
+ *   stop ends the read with the "the operation was cancelled" reason instead of loading to the end. The read reports
+ *   its completion as one step of @p progress.
+ *
  * @param path     The file to read.
- * @param progress Reporting range for this read; may be empty.
+ * @param progress Reporting and cancellation range for this read; may be empty.
  * @return The workcell, or the reason there is none.
  */
 ROBOTSTUDIO_KIT_API WorkcellReadResult readWorkcellFile(const std::filesystem::path& path, vn::progress::ProgressRange progress = {});

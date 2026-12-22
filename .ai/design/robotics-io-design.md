@@ -84,6 +84,18 @@ the writer's branch for that kind adds no element. Every other type is described
 | `Coordinate` | `<obj type="coordinate">` plus `name` / `<origin>` / `parent_frame` only |
 | `Workcell::name` | `<workcell name>` |
 
+### 2.5 A load observes the caller's cancellation token (G4, G10)
+
+- What: every load entry (`DeviceIO::loadPkg` / `parseDeviceXml`, `WorkcellIO::loadXml` / `loadPkg`) takes an optional
+  `std::stop_token stop = {}`. The token travels in `ParseOptions`; the parse checks it at object, material, link,
+  visual and collision boundaries and between mesh chunks (`readMeshBin` / `readStl`), and a requested stop aborts the
+  load with `std::runtime_error` instead of returning a partial model.
+- Why: a large package read runs on a worker while the user can cancel; checking only at entry lets a cancel wait for
+  the whole load. The kit that handed the token in checks its own token to tell "cancelled" from "damaged" and
+  reports the cancelled sentence.
+- Boundary: this module knows `std::stop_token` only, not `vn::Progress`; reporting progress values and presenting the
+  cancel state stay with the kit and appfw.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -190,8 +202,8 @@ the writer's branch for that kind adds no element. Every other type is described
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `loadPkg(path, LoadOptions)` | loads a device from its `.rsdev` package | a failure throws `runtime_error` |
-| `parseDeviceXml(Vfs&, path, ...)` | parses `device.xml` inside a package | internal seam for `WorkcellIO`'s loose-workcell loader |
+| `loadPkg(path, LoadOptions, stop = {})` | loads a device from its `.rsdev` package | a failure or a requested stop throws `runtime_error` |
+| `parseDeviceXml(Vfs&, path, LoadOptions, stop = {})` | parses `device.xml` inside a package | internal seam for `WorkcellIO`'s loose-workcell loader |
 | `savePkg(...)` | exports a device | units follow `SaveOptions` |
 | `LoadOptions` | empty by design | the file's metadata `length_unit` is the source of truth; memory is mm |
 | `SaveOptions` | `target_len_unit` | the unit the numbers AND the metadata tag are written in; default mm |
@@ -200,9 +212,9 @@ the writer's branch for that kind adds no element. Every other type is described
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `loadXml(path|Vfs, ...)` | loads a loose workcell | a device reference is `.vdev`/`.rsdev` |
+| `loadXml(path, stop = {})` | loads a loose workcell | a device reference is `.vdev`/`.rsdev`; a requested stop throws |
 | `savePkg(...)` | exports a workcell | a device definition is written once |
-| `loadPkg(path)` / `savePkg(cell, Vfs&, options)` | packaging | zip, no temporary directory |
+| `loadPkg(path|Vfs, stop = {})` / `savePkg(cell, Vfs&, options)` | packaging | zip, no temporary directory; `stop` cancels the parse |
 
 ### 4.3 `XmlIOBase`
 
@@ -226,6 +238,7 @@ the writer's branch for that kind adds no element. Every other type is described
 | C5 | a mesh bin is native binary; the counts match the bin. |
 | C6 | an unimplemented `<brep>` is reported as unsupported. |
 | C7 | every item of a `.vbtp` is validated; any mismatch degrades to “no cache” without affecting the mesh load. |
+| C8 | a requested stop aborts a load with `runtime_error`; no partial model is returned, and the token is optional (empty = never cancelled). |
 
 ### 5.2 Requirements (R#)
 
@@ -300,6 +313,7 @@ the writer's branch for that kind adds no element. Every other type is described
 | T8 | a scanner's parts and measurement volume round-trip; an element written before the part tree still loads | `PkgIOTest.WorkcellPkgRoundTrip`, `WorkcellIOTest.AScannerWrittenBeforeThePartTreeStillLoads` |
 | T9 | a device's misc parameters travel with its definition through a clone, a loose file and a package | `WorkcellTest.AdditionalParametersBelongToTheDefinition`, `WorkcellIOTest.LoadXmlFromFolder`, `PkgIOTest.WorkcellPkgRoundTrip` |
 | T10 | a non-fatal load problem reaches the framework log | `DeviceIOTest.ANonFatalLoadProblemReachesTheFrameworkLog` |
+| T11 | a requested stop aborts a workcell or device package load | `PkgIOTest.ACancelledLoadStopsBeforeReading` |
 
 ## 9. Status and Evolution
 

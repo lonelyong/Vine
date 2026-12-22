@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cassert>
 #include <cstdint>
 #include <utility>
 
@@ -99,6 +100,7 @@ ProgressHost::ProgressHost(std::stop_source source)
 ProgressHost::ProgressHost(std::stop_source source, String title)
   : stop_source_(std::move(source))
   , indicator_(stop_source_.get_token())
+  , cancel_observer_(stop_source_.get_token(), +[] { ProgressHost::changed().trigger(); })
   , id_(nextHostId())
   , title_(std::move(title))
 {
@@ -137,8 +139,24 @@ ProgressHost::Snapshot ProgressHost::snapshotLocked() const
     snapshot.position     = indicator_.position();
     snapshot.title        = title_;
     snapshot.label        = label();
+    snapshot.waiting      = waiting_count_.load(std::memory_order_acquire) > 0u;
     snapshot.cancelSource = stop_source_;
     return snapshot;
+}
+
+void ProgressHost::beginWaiting()
+{
+    if (waiting_count_.fetch_add(1, std::memory_order_acq_rel) == 0u) {
+        changed().trigger();
+    }
+}
+
+void ProgressHost::endWaiting()
+{
+    assert(waiting_count_.load(std::memory_order_acquire) > 0u);
+    if (waiting_count_.fetch_sub(1, std::memory_order_acq_rel) == 1u) {
+        changed().trigger();
+    }
 }
 
 rptr<ProgressHost> ProgressHost::foregroundHost()

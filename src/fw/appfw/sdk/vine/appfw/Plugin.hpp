@@ -337,6 +337,13 @@
  * one private `recordOrigin()` before `markSaved()` runs. The new public header and the changed
  * `openFormatPayload()` symbol mean every plugin is rebuilt.
  *
+ * 49u: a progress host says when it is WAITING for the user rather than working, and a stop request is a published
+ * state change. `ProgressHost::Snapshot` gains `waiting`; `OperationProgress` gains `waiting()` returning the RAII
+ * `ProgressWait` scope that marks a prompt/picker interval (`ProgressHost::beginWaiting()` / `endWaiting()` are
+ * private to it). `ProgressHost::changed()` also fires when a stop is requested through any copy of the host's shared
+ * cancel state, so presenters draw a `Cancelling…` state from `Snapshot::cancelSource.stop_requested()` without
+ * polling. The `Snapshot` layout and `ProgressHost`'s layout changed, so every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -346,7 +353,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 48u
+#define VN_APPFW_PLUGIN_ABI_VERSION 49u
 
 VN_APPFW_NS_BEGIN
 

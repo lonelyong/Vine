@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <stop_token>
 
 #include <vine/String.hpp>
 #include <vine/io/Vfs.hpp>
@@ -57,10 +58,12 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
      * packaging is involved: this is the loader for loose, unpacked resources.
      *
      * @param file_path The .vcell file path.
+     * @param stop      Cancellation observed at the parse checkpoints (objects, devices, meshes); a requested stop aborts
+     *                  with `std::runtime_error` instead of loading to the end.
      * @return The workcell, owned by the caller.
-     * @throws std::runtime_error on failure.
+     * @throws std::runtime_error on failure or cancellation.
      */
-    std::unique_ptr<workcell::Workcell> loadXml(const std::filesystem::path& file_path);
+    std::unique_ptr<workcell::Workcell> loadXml(const std::filesystem::path& file_path, std::stop_token stop = {});
 
     /**
      * @brief Loads a workcell from a workcell package (.rscell).
@@ -70,10 +73,11 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
      * disk.
      *
      * @param pkg_path The .rscell file path.
+     * @param stop     Cancellation observed at the parse checkpoints (see loadXml(file_path)).
      * @return The workcell, owned by the caller.
-     * @throws std::runtime_error on failure.
+     * @throws std::runtime_error on failure or cancellation.
      */
-    std::unique_ptr<workcell::Workcell> loadPkg(const std::filesystem::path& pkg_path);
+    std::unique_ptr<workcell::Workcell> loadPkg(const std::filesystem::path& pkg_path, std::stop_token stop = {});
 
     /**
      * @brief Loads a workcell from a workcell package held in a VFS.
@@ -81,11 +85,12 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
      * Reads workcell.xml from the VFS root, then the referenced device
      * packages (*.rsdev) and geoms bins from the same VFS.
      *
-     * @param vfs The virtual file system holding the workcell resources.
+     * @param vfs  The virtual file system holding the workcell resources.
+     * @param stop Cancellation observed at the parse checkpoints (see loadXml(file_path)).
      * @return The workcell, owned by the caller.
-     * @throws std::runtime_error on failure.
+     * @throws std::runtime_error on failure or cancellation.
      */
-    std::unique_ptr<workcell::Workcell> loadPkg(vn::io::Vfs& vfs);
+    std::unique_ptr<workcell::Workcell> loadPkg(vn::io::Vfs& vfs, std::stop_token stop = {});
 
     /**
      * @brief Exports a workcell as a workcell package (.rscell).
@@ -120,11 +125,12 @@ class VN_ROBOTICS_IO_API WorkcellIO : public XmlIOBase {
     /**
      * @brief Shared load body: reads workcell.xml and its referenced entries from a VFS.
      *
-     * @param vfs The virtual file system (a ZipArchive for packages).
+     * @param vfs      The virtual file system (a ZipArchive for packages).
      * @param vfs_path The virtual path of the workcell.xml entry.
+     * @param stop     Cancellation observed at the parse checkpoints.
      * @return The workcell, owned by the caller.
      */
-    std::unique_ptr<workcell::Workcell> loadVfs(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path);
+    std::unique_ptr<workcell::Workcell> loadVfs(vn::io::Vfs& vfs, const std::filesystem::path& vfs_path, std::stop_token stop);
 
     /**
      * @brief Shared export body: writes workcell.xml and the device files into a VFS.

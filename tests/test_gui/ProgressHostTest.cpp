@@ -7,6 +7,7 @@
 #include <thread>
 #include <utility>
 
+#include <vine/appfw/OperationProgress.hpp>
 #include <vine/appfw/ProgressHost.hpp>
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
@@ -507,6 +508,51 @@ TEST(ProgressHostTest, ChangedIsSilentAfterTheHandleIsGone)
     // 句柄析构即取消订阅：之后的变更不再打扰它。
     ProgressHost other;
     EXPECT_EQ(events, 2);
+}
+
+// 任何一份共享取消状态上的 request_stop()（状态栏的取消按钮拿的是快照里的副本）都是一次可观察的状态变化：
+// 呈现者收到通知后显示 "Cancelling…"，不需要轮询，也不靠第二个标志位。
+TEST(ProgressHostTest, CancelRequestFiresChangedAndIsVisibleInTheSnapshot)
+{
+    ProgressHost host(std::stop_source{}, u8"Opening");
+    host.setForeground(true);
+
+    int  events  = 0;
+    auto handler = ProgressHost::changed().connect([&events] { ++events; });
+
+    const auto snapshot = ProgressHost::currentSnapshot();
+    ASSERT_TRUE(snapshot.has_value());
+    EXPECT_FALSE(snapshot->cancelSource.stop_requested());
+    std::stop_source shared = snapshot->cancelSource;
+    shared.request_stop();
+
+    EXPECT_EQ(events, 1) << "a stop request is published like every other host state change";
+    const auto after = ProgressHost::currentSnapshot();
+    ASSERT_TRUE(after.has_value());
+    EXPECT_TRUE(after->cancelSource.stop_requested());
+}
+
+// 命令在等用户（提示、文件选择器）时不在工作：宿主仍在注册表里、仍占着槽位，但快照带 waiting，呈现者跳过它。
+TEST(ProgressHostTest, WaitingScopeIsVisibleInTheSnapshot)
+{
+    ProgressHost host;
+    host.setForeground(true);
+
+    const vn::appfw::OperationProgress progress(&host);
+    int                                events  = 0;
+    auto                               handler = ProgressHost::changed().connect([&events] { ++events; });
+
+    {
+        const auto waiting = progress.waiting();
+        const auto snapshot = ProgressHost::currentSnapshot();
+        ASSERT_TRUE(snapshot.has_value());
+        EXPECT_TRUE(snapshot->waiting);
+        EXPECT_TRUE(ProgressHost::hasForegroundHost()) << "waiting keeps its slot; only presentation skips it";
+        EXPECT_EQ(events, 1);
+    }
+    EXPECT_FALSE(ProgressHost::currentSnapshot()->waiting);
+    EXPECT_EQ(events, 2);
+    EXPECT_EQ(ProgressHost::activeHostCount(), 1u) << "waiting still holds the registration";
 }
 
 } // namespace
