@@ -79,11 +79,11 @@ struct FrameRecording {
     std::vector<const vn::graphics::RenderTarget*> lent_depths{};
     /// The layout records this frame moved on ANOTHER target, with the value each stated before (see MovedLayout).
     std::vector<MovedLayout> moved_layouts{};
-    /// The clock's sample buffer (see FrameTiming): resized per sampled frame, never rebuilt.
+    /// The timestamp sample buffer (see FrameTiming): resized per sampled frame, never rebuilt.
     std::vector<std::uint64_t> stamp_values{};
     /// Whether this frame's GPU time is sampled at all (see ensureTimestampQueries).
     bool per_pass_clock{ false };
-    /// The clock's queries for this frame: the frame's pair plus one boundary per pass.
+    /// The timestamp queries for this frame: the frame's pair plus one boundary per pass.
     std::uint32_t query_count{ 0 };
     /// Whether the frame's debug-utils region is open (and must be closed before the command buffer ends).
     bool frame_labelled{ false };

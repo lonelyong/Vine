@@ -5,7 +5,7 @@
 #include <functional>
 #include <vector>
 
-#include <vine/backend_vk/internal/DeviceClock.hpp>
+#include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/backend_vk_global.hpp>
 
 /**
@@ -22,14 +22,14 @@
  *   - destructive teardown (a session replaced, a target released): the object may be named by a command buffer that
  *     is in flight right now, so the device is idled and that idle is COUNTED. That path belongs to the owner's own
  *     tables, and the count is what keeps it honest - see deviceWaits().
- *   - replacement (a resize re-points a descriptor, a variant swaps a render pass): nothing is really gone, so idling
+ *   - replacement (a resize re-points a descriptor, a revision replaces an image view): nothing is really gone, so idling
  *     the device would be pure loss. The object is parked here instead, and released once the timeline says the slot
  *     that recorded it has been recycled.
  * - ORDER MATTERS AT BOTH ENDS. Park BEFORE the frame's advance (pushing an object that was already releasable would
- *   release it a frame early, which is how a render pass once died under a submitted command buffer), and advance as
+ *   release it a frame early, which is how an object once died under a submitted command buffer), and advance as
  *   the LAST step of a committed frame. Both rules are here as the documented contract of retire()/advance(); the
  *   frame's own order is the executor's to keep.
- * - DATED AGAINST THE SUBMISSION SEQUENCE, NOT A FRAME NUMBER (see DeviceClock): what a park waits for is "every
+ * - DATED AGAINST THE SUBMISSION SEQUENCE, NOT A FRAME NUMBER (see SubmissionTimeline): what a park waits for is "every
  *   submission that could name this object is complete", and a submission is numbered when the command buffer is
  *   handed to the queue rather than when its frame body started. The two are different on a device with several
  *   drivers, which is exactly where the older frame-number dating stalled.
@@ -42,16 +42,18 @@ VN_BACKEND_VK_NS_BEGIN
 class VN_BACKEND_VK_API RetirementQueue {
   public:
     /**
-     * @brief What the queue runs when a resource's turn comes: the release act, handed the clock it was reached at.
+     * @brief What the queue runs when a resource's turn comes: the release act, handed the submission timeline it was
+     *        reached at.
      *
      * @details
-     * - WHY THE CLOCK IS A PARAMETER: a release act may find that something still names the object (a frame body
-     *   that has not ended, a value a host holds) and ask for ANOTHER window. Re-parking needs the clock, and the
-     *   queue runs its callbacks under the caller's clock lock - so handing it in is what keeps that act lock-free.
+     * - WHY THE TIMELINE IS A PARAMETER: a release act may find that something still names the object (a frame body
+     *   that has not ended, a value a host holds) and ask for ANOTHER window. Re-parking needs the submission
+     *   timeline, and the queue runs its callbacks under the caller's timeline lock - so handing it in is what keeps
+     *   that act lock-free.
      * - NULL MEANS TEARDOWN: `releaseAll()` is emptying the queue because the device is going away; nothing may be
      *   parked again, so the act runs the release itself.
      */
-    using ReleaseFn = std::function<void(const DeviceClock*)>;
+    using ReleaseFn = std::function<void(const SubmissionTimeline*)>;
 
   public:
     /** @brief Creates a queue whose parking window is derived from @p slots.
@@ -67,13 +69,13 @@ class VN_BACKEND_VK_API RetirementQueue {
      * @details
      * - Call it during the frame that replaces the object, before advance() of that same frame.
      *
-     * @param clock   The device's submission clock the park is dated against.
+     * @param timeline The device's submission timeline the park is dated against.
      * @param release Release act, run later; empty is ignored.
      * @return true when the object was parked; false when parking is unavailable (see parkingAvailable()), in which
      *         case the caller must release it under a COUNTED device wait instead - the object has no safe window
      *         without the evidence.
      */
-    [[nodiscard]] bool retire(const DeviceClock& clock, ReleaseFn release);
+    [[nodiscard]] bool retire(const SubmissionTimeline& timeline, ReleaseFn release);
 
     /** @brief Sets the parking window, once the session learns how many frames may be in flight.
      *
@@ -103,9 +105,9 @@ class VN_BACKEND_VK_API RetirementQueue {
      * - The frame's last step. Releases run AFTER the queue was compacted, so a release callback that parks something
      *   new cannot invalidate the iteration it is running inside.
      *
-     * @param clock The device's submission clock, whose completed watermark decides what is due.
+     * @param timeline The device's submission timeline, whose completed watermark decides what is due.
      */
-    void advance(const DeviceClock& clock);
+    void advance(const SubmissionTimeline& timeline);
 
     /** @brief Runs every parked release NOW, whatever its turn was.
      *
@@ -130,10 +132,10 @@ class VN_BACKEND_VK_API RetirementQueue {
     /**
      * @brief Gets the submission a park made right now would be released at.
      *
-     * @param clock Device clock the release point is dated against.
+     * @param timeline Device submission timeline the release point is dated against.
      * @return The submission sequence at which a park made right now would be released.
      */
-    std::uint64_t retirePoint(const DeviceClock& clock) const noexcept;
+    std::uint64_t retirePoint(const SubmissionTimeline& timeline) const noexcept;
 
     /**
      * @brief Gets how many objects are parked.

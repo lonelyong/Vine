@@ -96,7 +96,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      * @param why      Receives the reason when the surface cannot be created, or null.
      * @return true when the surface exists and the device may be brought up for it.
      */
-    [[nodiscard]] bool createArea(VkInstance instance, vn::String* why);
+    [[nodiscard]] bool createSurface(VkInstance instance, vn::String* why);
 
     /**
      * @brief Gives the target the device objects it borrows, creates the surface and checks that the queue may present
@@ -172,12 +172,12 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      *   reset an attachment.
      *
      * @param commands The command buffer being recorded (outside any rendering instance).
-     * @param load     The pass' load policy and clear values (one colour attachment, one depth attachment).
+     * @param ops      The pass' per-attachment load/store ops and clear values (one colour attachment, one depth attachment).
      * @param tally    Receives what the pass' entry dependency cost (see `BarrierTally`), or null.
      *
      * @warning The caller acquired an image first (@ref acquire) and ends the pass with @ref endPass.
      */
-    void beginPass(VkCommandBuffer commands, const PassAttachmentOps& load, BarrierTally* tally = nullptr);
+    void beginPass(VkCommandBuffer commands, const PassAttachmentOps& ops, BarrierTally* tally = nullptr);
 
     /**
      * @brief Closes the rendering instance @ref beginPass opened.
@@ -308,11 +308,11 @@ vn::String surfaceRefusalSentence(SurfaceRefusal refusal);
  *   and that is a named refusal rather than a driver error whose sentence names nothing.
  */
 struct SurfaceSwapchain {
-    VkSurfaceFormatKHR          format{};      ///< The format pair to request; never `VK_FORMAT_UNDEFINED`.
-    VkExtent2D                  extent{};      ///< The image extent to request (the surface's own, or the announced size clamped into its range).
-    std::uint32_t               image_count{ 0U }; ///< At least the surface's minimum, at most its maximum (when it states one).
+    VkSurfaceFormatKHR          format{};                                      ///< The format pair to request; never `VK_FORMAT_UNDEFINED`.
+    VkExtent2D                  extent{};                                      ///< The image extent to request (the surface's own, or the announced size clamped into its range).
+    std::uint32_t               image_count{ 0U };                             ///< At least the surface's minimum, at most its maximum (when it states one).
     VkCompositeAlphaFlagBitsKHR composite_alpha{ VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR }; ///< A mode `supportedCompositeAlpha` states.
-    SurfaceRefusal              refusal{ SurfaceRefusal::None }; ///< `None` when every field above may be requested.
+    SurfaceRefusal              refusal{ SurfaceRefusal::None };               ///< `None` when every field above may be requested.
 
     /** @brief Answers whether the surface allows a swapchain at all, i.e. whether the fields above are usable. */
     bool ok() const noexcept
@@ -343,9 +343,9 @@ struct SurfaceSwapchain {
  * @param wanted_height The announced height for a free surface (0 takes the 64-pixel fallback).
  * @return The request, or the refusal that says why the surface allows none.
  */
-SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
-                                                std::span<const VkSurfaceFormatKHR> formats,
-                                                std::uint32_t wanted_width,
-                                                std::uint32_t wanted_height) noexcept;
+SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR&     capabilities,
+                                  std::span<const VkSurfaceFormatKHR> formats,
+                                  std::uint32_t                       wanted_width,
+                                  std::uint32_t                       wanted_height) noexcept;
 
 VN_BACKEND_VK_NS_END

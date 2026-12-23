@@ -7,8 +7,8 @@
 #include <vector>
 
 #include <vine/backend_vk/internal/ContentGeometry.hpp>
-#include <vine/backend_vk/internal/DeviceClock.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
+#include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 

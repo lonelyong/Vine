@@ -78,7 +78,7 @@ inline FloorRefusal candidateRefusal(const DeviceOffer& offer) noexcept
 }
 
 /**
- * @brief Whether the session's queue family can write the timestamps the frame clock reads.
+ * @brief Whether the session's queue family can write the timestamps the frame timing reads.
  *
  * @details
  * - THE FAMILY ANSWERS, NOT THE DEVICE (review 30). `VkPhysicalDeviceLimits::timestampComputeAndGraphics` is a

@@ -541,9 +541,9 @@ struct ContentPrograms::Impl {
         VkPipelineMultisampleStateCreateInfo multisample{};
         multisample.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
         // THE SAMPLE COUNT COMES FROM THE TARGET'S SHAPE, not from this file: a pipeline's rasterisation sample count
-        // must equal the subpass' colour attachment count, and `compatibility` is the shape half of the key - so the
-        // same value the rendering instance states reaches the pipeline. The key compares it, which is why a
-        // single-sample and a multisampled target never share one compiled pipeline.
+        // must equal the sample count every attachment in the rendering instance uses, and `compatibility.samples` is
+        // the shape half of the key - so the same value the rendering instance states reaches the pipeline. The key
+        // compares it, which is why a single-sample and a multisampled target never share one compiled pipeline.
         multisample.rasterizationSamples = StateMapping::sampleCount(key.identity.compatibility.samples);
 
         // The depth items are dynamic too (see the dynamic list): the static state is neutral and ignored.

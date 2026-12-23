@@ -363,20 +363,20 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
     // and the two samplers are the same for every call of one frame, so they land on the HEAD, not on the plan.
     vn::String why;
     if (commands != VK_NULL_HANDLE) {
-        const ContentImages::FallbackViews fallbacks = images_.ensureFallback(commands, batch, held, &why, tally);
+        const ContentImages::StandInViews stand_ins = images_.ensureStandIns(commands, batch, held, &why, tally);
         // THE STAND-INS ARE SHARED CONSTANTS, BUT THE FRAME THAT CAN BIND THEM STILL KEEPS EACH ONE: a batch that
         // failed on another driver drops and rebuilds one (see batchAbandoned), and this frame's plan names either the
         // 2D or the cube view (`plan.variant.cube_texcoord` selects the latter).
-        admissions.borrow(fallbacks.two_d.owner);
-        admissions.borrow(fallbacks.cube.owner);
+        admissions.borrow(stand_ins.two_d.owner);
+        admissions.borrow(stand_ins.cube.owner);
     }
-    head.fallback_view              = images_.fallbackView(held);
-    head.fallback_cube_view         = images_.fallbackCubeView(held);
-    head.fallback_sampler           = images_.fallbackSampler(held);
-    const VkImageView base_fallback = plan.variant.cube_texcoord ? head.fallback_cube_view : head.fallback_view;
+    head.stand_in_view              = images_.standInView(held);
+    head.stand_in_cube_view         = images_.standInCubeView(held);
+    head.stand_in_sampler           = images_.standInSampler(held);
+    const VkImageView base_stand_in = plan.variant.cube_texcoord ? head.stand_in_cube_view : head.stand_in_view;
     for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
-        plan.slots[slot].view    = slot == kBaseColorSlot ? base_fallback : head.fallback_view;
-        plan.slots[slot].sampler = head.fallback_sampler;
+        plan.slots[slot].view    = slot == kBaseColorSlot ? base_stand_in : head.stand_in_view;
+        plan.slots[slot].sampler = head.stand_in_sampler;
     }
     vn::String shadow_why;
     head.shadow_sampler = images_.samplerFor(kShadowSampler, held, &shadow_why);
@@ -456,8 +456,8 @@ void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSou
         }
         FrameHead::SlotBinding& binding = plan.imports[plan.import_count];
         binding                         = FrameHead::SlotBinding{};
-        binding.view                    = head.fallback_view;
-        binding.sampler                 = head.fallback_sampler;
+        binding.view                    = head.stand_in_view;
+        binding.sampler                 = head.stand_in_sampler;
         // AN INCOMPLETE TEXTURE IS AN ABSENT SLOT (the material path's rule): not ready yet is not an error, and a
         // texture with no pixels has nothing to upload.
         if (input.texture->isComplete() && commands != VK_NULL_HANDLE) {

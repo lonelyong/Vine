@@ -43,7 +43,7 @@ namespace
     VkMemoryRequirements requirements{};
     table.vkGetImageMemoryRequirements(device, image, &requirements);
 
-    storage = allocator.allocate(requirements, MemoryUsage::DeviceLocal, MemoryKind::Optimal);
+    storage = allocator.allocate(requirements, MemoryPurpose::DeviceLocal, MemoryTiling::Optimal);
     if (!storage.valid()) {
         return false;
     }
@@ -403,9 +403,9 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
 
 void TargetObjects::beginPass(const VolkDeviceTable&     table,
                               const VkCommandBuffer      commands,
-                              const PassAttachmentOps&   load,
+                              const PassAttachmentOps&   ops,
                               const bool                 last_writer,
-                              BarrierTally* const      tally)
+                              BarrierTally* const        tally)
 {
     // TRANSCRIPTION, NOT DERIVATION: every layout below is the record of the image it names. The only decisions taken
     // here are which image plays which role, and those are shape facts (`isMultisampled`, `hasDepth`, `hasDepthResolve`)
@@ -441,7 +441,7 @@ void TargetObjects::beginPass(const VolkDeviceTable&     table,
     // result the lender still needs. The pass' own policy describes THIS set's attachments, so this is the one place
     // that overrides it (the shape rules already make a borrowing target single-sampled, so its own depth never exists
     // to be cleared).
-    PassAttachmentOps effective = load;
+    PassAttachmentOps effective = ops;
     if (depth_borrowed) {
         effective.depth.load  = vn::graphics::LoadOp::Load;
         effective.depth.store = vn::graphics::StoreOp::Store;

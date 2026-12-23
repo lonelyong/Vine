@@ -35,11 +35,11 @@ namespace
  * @return The diagnostic, ready to hand to the table's report callback.
  */
 vn::graphics::RenderDiagnostic targetDiagnostic(const vn::graphics::RenderTarget&            target,
-                                                             const vn::graphics::DiagnosticSeverity        severity,
-                                                             const vn::graphics::DiagnosticCategory        category,
-                                                             const char8_t*                                code,
-                                                             vn::String                                    message,
-                                                             std::optional<vn::graphics::DiagnosticLimit> limit = std::nullopt)
+                                                const vn::graphics::DiagnosticSeverity        severity,
+                                                const vn::graphics::DiagnosticCategory        category,
+                                                const char8_t*                                code,
+                                                vn::String                                    message,
+                                                std::optional<vn::graphics::DiagnosticLimit>  limit = std::nullopt)
 {
     vn::graphics::RenderDiagnostic diagnostic;
     diagnostic.severity = severity;
@@ -185,16 +185,8 @@ void TargetTable::open(const Device device, const Limits limits, Report report, 
     limits_ = limits;
     report_ = std::move(report);
     park_   = std::move(park);
-    // A NEW SESSION SAYS NOTHING IT SAID BEFORE: the nine refusals are episodes of THIS session's build.
-    size_unknown_report_.rearm();
-    extent_report_.rearm();
-    samples_report_.rearm();
-    samples_depth_report_.rearm();
-    borrow_samples_report_.rearm();
-    borrow_source_report_.rearm();
-    borrow_extent_report_.rearm();
-    too_many_colors_report_.rearm();
-    color_format_report_.rearm();
+    // A NEW SESSION SAYS NOTHING IT SAID BEFORE: every build refusal is an episode of THIS session.
+    episodes_.rearmAll();
 }
 
 void TargetTable::close() noexcept
@@ -243,16 +235,16 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     if (wanted.width > 0 && wanted.height > 0) {
         // A USABLE EXTENT EXISTS: the "unusable extent" episode is over (see ReportOnce). It is a different fact from
         // the sample-count refusals below, so it has an episode of its own.
-        size_unknown_report_.rearm();
+        episodes_.size_unknown.rearm();
         // A DECLARATION ABOVE THE DEVICE'S CEILING IS NOT A TARGET (`G4`; review 28): an attachment is an image, the
-        // pass states a framebuffer extent and a viewport, and the DEVICE's answer for all three is one number
+        // rendering instance covers an extent and a viewport, and the DEVICE's answer for all three is one number
         // (`Capabilities::limits.max_target_extent`, the smallest of them). A larger declaration is refused here,
         // once per episode, instead of reaching `vkCreateImage` as an invalid extent whose failure shape is the
         // driver's (and whose report would blame the memory).
         const std::uint32_t widest_extent =
             static_cast<std::uint32_t>(wanted.width > wanted.height ? wanted.width : wanted.height);
         if (widest_extent > limits_.max_target_extent) {
-            refuseTarget(extent_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::TargetBuildFailed,
+            refuseTarget(episodes_.extent, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::TargetBuildFailed,
                          u8"vk.target.extent_above_limit",
                          [&] {
                              return vn::String(u8"vk: a target asks for ") + vn::String::number(wanted.width) + u8"x" +
@@ -263,7 +255,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                          DiagnosticLimit{ widest_extent, limits_.max_target_extent });
             return nullptr;
         }
-        extent_report_.rearm(); // a declaration inside the limit: the episode is over
+        episodes_.extent.rearm(); // a declaration inside the limit: the episode is over
     }
     // A COUNT IS A COUNT (see ADR-2026-11-14-sample-count-refused-not-lowered): the target states the number of
     // samples it is drawn with, and `wanted.shape.samples` is that number - never another one. A count this device
@@ -278,7 +270,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
         // and a number that is not a sample count at all. Both carry the pair a host acts on (requested vs
         // offered) and their own code, so the two are distinguishable without reading the sentence.
         const bool above = requested_samples > largest_samples;
-        refuseTarget(samples_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
+        refuseTarget(episodes_.samples, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                      above ? u8"vk.target.samples_above_limit" : u8"vk.target.samples_not_a_count",
                      [&] {
                          const vn::String request =
@@ -291,7 +283,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                      DiagnosticLimit{ requested_samples, largest_samples });
         return nullptr;
     }
-    samples_report_.rearm(); // a target with a count this device builds: the episode is over
+    episodes_.samples.rearm(); // a target with a count this device builds: the episode is over
     wanted.shape.samples         = requested_samples;
     wanted.shape.render_pass_key = kSingleSubpassRenderPass;
     // A MULTISAMPLED DEPTH IS RESOLVED ONLY WHEN SOMEBODY READS IT, and a device whose modes cannot resolve it refuses
@@ -302,7 +294,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     // own answer (`supportedDepthResolveModes`); a device without that mode genuinely cannot serve the READABLE shape:
     // nothing is created, nothing is drawn, and `readColorImage` answers NotReady.
     if (requested_samples > 1U && wanted.sampled_depth && !limits_.depth_resolve_supported) {
-        refuseTarget(samples_depth_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
+        refuseTarget(episodes_.samples_depth, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                      u8"vk.target.multisampled_depth_unsupported",
                      [&] {
                          return vn::String(u8"vk: a target asks for ") + vn::String::number(requested_samples) +
@@ -314,7 +306,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                      DiagnosticLimit{ requested_samples, 1U });
         return nullptr;
     }
-    samples_depth_report_.rearm(); // a depth-attached target this device can resolve: the episode is over
+    episodes_.samples_depth.rearm(); // a depth-attached target this device can resolve: the episode is over
 
     // A BORROWED DEPTH (RenderTarget::shareDepth): this target draws against ANOTHER target's depth image instead of
     // owning one, which is what makes "the composite tests against the G-buffer's depth" a composition rather than
@@ -324,13 +316,13 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     //    single-sample picture for another (the SDK says every backend refuses that combination);
     //  - the LENDER is a target THIS device has built and that has a depth - the SDK's ordering rule (the lender
     //    renders earlier in the frame) is what makes that true, and a frame that breaks it is wiring, not a capability;
-    //  - both targets are EQUALLY SIZED: the lender's picture is bound into a framebuffer of the borrower's extent.
+    //  - both targets are EQUALLY SIZED: the lender's picture is attached as the borrower's depth at its extent.
     const vn::graphics::RenderTarget* lender        = target.depthSource();
     std::shared_ptr<TargetObjects>    lender_record{};
     VkImageView                       lender_view   = VK_NULL_HANDLE;
     if (lender != nullptr) {
         if (requested_samples > 1U) {
-            refuseTarget(borrow_samples_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
+            refuseTarget(episodes_.borrow_samples, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                          u8"vk.target.borrow_multisampled",
                          [&] {
                              return vn::String(u8"vk: a target asks for ") + vn::String::number(requested_samples) +
@@ -340,11 +332,11 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                          DiagnosticLimit{ requested_samples, 1U });
             return nullptr;
         }
-        borrow_samples_report_.rearm(); // a single-sample borrower: the episode is over
+        episodes_.borrow_samples.rearm(); // a single-sample borrower: the episode is over
         const auto source = targets_.find(lender);
         if (source == targets_.end() || !source->second->built() || !source->second->hasDepth()) {
             refuseTarget(
-                borrow_source_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
+                episodes_.borrow_source, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                 u8"vk.target.borrow_source_missing",
                 [] {
                     return vn::String(u8"vk: a target borrows its depth from a target this device has not built (or one with no "
@@ -353,14 +345,14 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                 });
             return nullptr;
         }
-        borrow_source_report_.rearm(); // the lender is built here: the episode is over
+        episodes_.borrow_source.rearm(); // the lender is built here: the episode is over
         // A LENDER HANDS OUT ITS DEPTH PICTURE, and a multisampled depth nobody declared readable has none: the image it
         // owns is a sample buffer, which cannot be a single-sample attachment for one pass while it is a multisample one
         // for another. The repair is the lender's declaration (or a full-screen copy instead of a borrow), so the
         // sentence names it rather than repeating the earlier "not built" reason.
         if (!source->second->hasDepthPicture()) {
             refuseTarget(
-                borrow_unreadable_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
+                episodes_.borrow_unreadable, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                 u8"vk.target.borrow_source_unreadable",
                 [] {
                     return vn::String(u8"vk: a target borrows the depth of a multisampled target that declares its depth "
@@ -369,9 +361,9 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                 });
             return nullptr;
         }
-        borrow_unreadable_report_.rearm(); // a lender with a picture: the episode is over
+        episodes_.borrow_unreadable.rearm(); // a lender with a picture: the episode is over
         if (lender->width() != target.width() || lender->height() != target.height()) {
-            refuseTarget(borrow_extent_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
+            refuseTarget(episodes_.borrow_extent, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                          u8"vk.target.borrow_extent_mismatch",
                          [&] {
                              return vn::String(u8"vk: a target borrows the depth of a differently sized target (") +
@@ -381,7 +373,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                          });
             return nullptr;
         }
-        borrow_extent_report_.rearm(); // equally sized: the episode is over
+        episodes_.borrow_extent.rearm(); // equally sized: the episode is over
         // THE LENDER'S RECORD IS WHAT THE BORROWER NAMES, not a copy of its handles: the picture, its view and the
         // layout that image is in all belong to that record (one image, one record), and sharing ownership is what keeps
         // the image alive while this target attaches it. `lender_view` is the snapshot `ensure` compares below.
@@ -402,7 +394,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     // half-target is built.
     const std::size_t color_ceiling = std::min<std::size_t>(limits_.max_color_attachments, kMaxColorAttachments);
     if (wanted.shape.device_color_formats.size() > color_ceiling) {
-        refuseTarget(too_many_colors_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::TargetBuildFailed,
+        refuseTarget(episodes_.too_many_colors, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::TargetBuildFailed,
                      u8"vk.target.too_many_colors",
                      [&] {
                          return vn::String(u8"vk: a target asks for ") +
@@ -414,7 +406,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                                       static_cast<std::uint64_t>(color_ceiling) });
         return nullptr;
     }
-    too_many_colors_report_.rearm(); // a shape inside the limit: the episode is over
+    episodes_.too_many_colors.rearm(); // a shape inside the limit: the episode is over
 
     // A COLOUR FORMAT THE DEVICE CANNOT BACK IS NOT A TARGET, and the answer is the DEVICE's (see
     // `buildableColorFormats`, read once at `open`). Every colour attachment is drawn into, sampled by a later pass and
@@ -427,7 +419,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
         if ((limits_.buildable_color_formats & (1U << static_cast<std::uint32_t>(format))) != 0U) {
             continue;
         }
-        refuseTarget(color_format_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
+        refuseTarget(episodes_.color_format, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                      u8"vk.target.color_format_unsupported",
                      [&] {
                          return vn::String(u8"vk: a target asks for a ") + vn::String::fromUtf8(colorFormatName(format)) +
@@ -436,7 +428,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
                      });
         return nullptr;
     }
-    color_format_report_.rearm(); // every colour format is one this device backs: the episode is over
+    episodes_.color_format.rearm(); // every colour format is one this device backs: the episode is over
 
     const auto [entry, inserted] = targets_.try_emplace(&target);
     (void)inserted;
@@ -453,7 +445,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     TargetDecision decision = planTarget(current, wanted);
     // THE BORROW EDGE IS PART OF WHAT WAS BUILT even though `planTarget` does not compare it: it is not a property of
     // the shape but a relationship to another record, so a target that started or stopped borrowing - or that borrows
-    // a lender whose depth picture was rebuilt - has a different framebuffer to bind. A target with no usable extent
+    // a lender whose depth picture was rebuilt - has a different attachment set to build. A target with no usable extent
     // still decides first, as always.
     const bool borrow_moved = images.built() && (images.borrowsDepth() != (lender != nullptr) ||
                                                  (lender != nullptr && (images.depth_lender.get() != lender_record.get() ||
@@ -466,13 +458,12 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
     case TargetAction::None: return entry->second;
     case TargetAction::Repair:
         if (decision.reason == RepairReason::SizeUnknown) {
-            refuseTarget(size_unknown_report_, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::TargetBuildFailed,
+            refuseTarget(episodes_.size_unknown, report_, target, DiagnosticSeverity::Warning, DiagnosticCategory::TargetBuildFailed,
                          u8"vk.target.size_unknown",
                          [] { return vn::String(u8"vk: a target with an unusable extent (0 in a dimension) was left unbuilt"); });
             return nullptr;
         }
-        // Bootstrap: the attachments exist and have the right shape; the colour attachments always CLEAR, so the first
-        // pass in does not need a second variant.
+        // Bootstrap: there is nothing to rebuild; the target's fresh flag makes its first pass clear.
         return entry->second;
     case TargetAction::ResizeInPlace:
         images.desc = wanted;
@@ -557,7 +548,7 @@ bool TargetTable::release(const Target target)
         if (park_) {
             park_(std::move(doomed));
         }
-        // NO PARK: the table has no clock to date the release against (a device being torn down drains first), so the
+        // NO PARK: the table has no submission timeline to date the release against (a device being torn down drains first), so the
         // record is simply forgotten - the same answer `destroyTarget` gives an empty record.
     }
     return true;

@@ -2315,7 +2315,7 @@ TEST(VkContentDrawTest, AShadowedFullFullscreenPassGetsTheEngineShadowBindings)
     }
 
     // The G-buffer stand-in: one colour attachment and one drawn frame - a full-screen draw samples a target the device
-    // has BUILT, and the bindings past its single attachment read the white fallback.
+    // has BUILT, and the bindings past its single attachment read the white stand-in.
     const sptr<RenderTarget>  source      = makeTarget();
     const sptr<RenderTarget>  destination = makeTarget();
     const sptr<ShaderProgram> scene       = makeProgram();

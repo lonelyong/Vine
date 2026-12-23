@@ -14,9 +14,9 @@ VN_BACKEND_VK_NS_BEGIN
  *
  * @details
  * - On `load()` it registers the "vk" factory into `RenderBackendRegistry`, so a host can create the backend by name
-   *   without a compile-time dependency on this plugin (`.ai/design/vk-backend.md` 2.1).
+ *   without a compile-time dependency on this plugin (`.ai/design/vk-backend.md` 2.1).
  * - `unload()` tears nothing down: the registry does not own the factory and the module stays mapped for the process
-   *   lifetime, which is `Plugin`'s contract.
+ *   lifetime, which is `Plugin`'s contract.
  */
 class VN_BACKEND_VK_API Plugin final : public vn::appfw::Plugin {
   public:
@@ -25,9 +25,15 @@ class VN_BACKEND_VK_API Plugin final : public vn::appfw::Plugin {
 
   public:
     /**
-     * @brief Registers the backend factory.
+     * @brief Registers the backend factory, with the plugin's data directory as the default cache directory.
      *
-     * @param context Load context (unused: registering a factory is a pointer store).
+     * @details
+     * - The directory comes from `PluginLoadContext::ensureDataDirectory()` and is handed to the factory as a DEFAULT
+     *   (a `DeviceDesc` that states its own keeps it).
+     * - Registration is the plugin shell's one hand-over: the registry keeps the factory for the process lifetime and
+     *   checks the render-backend ABI revision before it trusts it.
+     *
+     * @param context Load context whose data directory supplies the default cache directory.
      * @return A task that completes when the factory is registered.
      */
     vn::async::Task<void> load(vn::appfw::PluginLoadContext* context) override;

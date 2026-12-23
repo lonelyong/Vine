@@ -47,22 +47,22 @@ VkRenderingAttachmentInfo colorAttachmentInfo(const VkImageView            view,
 } // namespace
 
 PassAttachmentOps resolveAttachmentOps(const bool                                  preserve_previous,
-                                               const vn::graphics::AttachmentPolicy* const clear,
-                                               const std::span<ResolvedAttachment>         color_storage,
-                                               const std::size_t                           color_count) noexcept
+                                       const vn::graphics::AttachmentPolicy* const policy,
+                                       const std::span<ResolvedAttachment>         color_storage,
+                                       const std::size_t                           color_count) noexcept
 {
     // THE GROUP SPELLING IS THE DEFAULT, and a stated per-attachment op overrides it for its own attachment.
     // `AttachmentPolicy`'s two group dimensions stay independent (a HUD keeps the colour and owns the depth).
     // NO POLICY AT ALL MEANS NO CLEAR: `RenderPass::attachmentPolicy()` answers nullopt for a pass that clears nothing,
     // so a later pass into a set that already holds a picture must LOAD it - treating nullopt as "clear both" wiped
     // the deferred-lighting result in the demo and left only the last overlay on a black window.
-    const bool clear_color = clear != nullptr && clear->clear_color;
-    const bool clear_depth = clear != nullptr && clear->clear_depth;
+    const bool clear_color = policy != nullptr && policy->clear_color;
+    const bool clear_depth = policy != nullptr && policy->clear_depth;
 
-    PassAttachmentOps load{};
+    PassAttachmentOps ops{};
     const std::size_t filled = std::min(color_count, color_storage.size());
     for (std::size_t index = 0; index < filled; ++index) {
-        const vn::graphics::AttachmentOps* stated = clear != nullptr && index < clear->color_ops.size() ? &clear->color_ops[index] : nullptr;
+        const vn::graphics::AttachmentOps* stated = policy != nullptr && index < policy->color_ops.size() ? &policy->color_ops[index] : nullptr;
         ResolvedAttachment&                    slot   = color_storage[index];
         slot.load  = stated != nullptr ? stated->load : (preserve_previous && !clear_color ? vn::graphics::LoadOp::Load : vn::graphics::LoadOp::Clear);
         slot.store = stated != nullptr ? stated->store : vn::graphics::StoreOp::Store;
@@ -74,25 +74,25 @@ PassAttachmentOps resolveAttachmentOps(const bool                               
         // THE CLEAR VALUE, in output-location order: attachment 0 takes the policy's colour and 1..N-1 its extra
         // colours, an absent entry being transparent black; a value beside a Load or a DontCare is never read.
         const Colorf colour =
-            index == 0 ? (clear != nullptr ? clear->color : Colorf(0.0F, 0.0F, 0.0F, 1.0F))
-                       : (clear != nullptr && index - 1U < clear->extra_colors.size() ? clear->extra_colors[index - 1U] : Colorf(0.0F, 0.0F, 0.0F, 0.0F));
+            index == 0 ? (policy != nullptr ? policy->color : Colorf(0.0F, 0.0F, 0.0F, 1.0F))
+                       : (policy != nullptr && index - 1U < policy->extra_colors.size() ? policy->extra_colors[index - 1U] : Colorf(0.0F, 0.0F, 0.0F, 0.0F));
         slot.clear.color = {
             { colour.r, colour.g, colour.b, colour.a }
         };
     }
-    load.color = color_storage.first(filled);
+    ops.color = color_storage.first(filled);
 
-    load.depth              = ResolvedAttachment{};
-    const bool depth_stated = clear != nullptr && clear->depth_op.has_value();
-    load.depth.load =
-        depth_stated ? clear->depth_op->load : (preserve_previous && !clear_depth ? vn::graphics::LoadOp::Load : vn::graphics::LoadOp::Clear);
-    load.depth.store = depth_stated ? clear->depth_op->store : vn::graphics::StoreOp::Store;
-    if (load.depth.load == vn::graphics::LoadOp::Load && !preserve_previous) {
-        load.depth.load = vn::graphics::LoadOp::Clear;
+    ops.depth               = ResolvedAttachment{};
+    const bool depth_stated = policy != nullptr && policy->depth_op.has_value();
+    ops.depth.load =
+        depth_stated ? policy->depth_op->load : (preserve_previous && !clear_depth ? vn::graphics::LoadOp::Load : vn::graphics::LoadOp::Clear);
+    ops.depth.store = depth_stated ? policy->depth_op->store : vn::graphics::StoreOp::Store;
+    if (ops.depth.load == vn::graphics::LoadOp::Load && !preserve_previous) {
+        ops.depth.load = vn::graphics::LoadOp::Clear;
     }
     // Reverse-Z: this camera convention's far plane is 0, and the policy states WHETHER, never to what.
-    load.depth.clear.depthStencil = { 0.0F, 0U };
-    return load;
+    ops.depth.clear.depthStencil = { 0.0F, 0U };
+    return ops;
 }
 
 VkAttachmentLoadOp loadOpOf(const vn::graphics::LoadOp op) noexcept
@@ -117,7 +117,7 @@ VkAttachmentStoreOp storeOpOf(const vn::graphics::StoreOp op) noexcept
 void beginRendering(const VolkDeviceTable&       table,
                     const VkCommandBuffer        commands,
                     const PassAttachmentSet&     attachments,
-                    const PassAttachmentOps& load,
+                    const PassAttachmentOps& ops,
                     BarrierTally* const          tally)
 {
     // THE TRANSITIONS FIRST, ONE DEPENDENCY FOR THE WHOLE PASS (see the header). The destination is always the rendering
@@ -163,7 +163,7 @@ void beginRendering(const VolkDeviceTable&       table,
         // ONE ENTRY PER ATTACHMENT (see PassAttachmentOps): the index names the image, its view and its own op. A caller that
         // states fewer entries than the set has attachments falls back to the defaults rather than reading past the
         // span - the recorder never trusts a count it did not take from the same owner.
-        const ResolvedAttachment& op = index < load.color.size() ? load.color[index] : fallback;
+        const ResolvedAttachment& op = index < ops.color.size() ? ops.color[index] : fallback;
         colors[index]                = colorAttachmentInfo(attachments.color.views[index],
                                                            attachments.picture.viewAt(index),
                                                            loadOpOf(op.load),
@@ -184,9 +184,9 @@ void beginRendering(const VolkDeviceTable&       table,
         depth.resolveImageView   = attachments.depth_picture.view;
         depth.resolveImageLayout = attachments.depth_picture.view != VK_NULL_HANDLE ? depth.imageLayout
                                                                                      : stateOf(ImageLayout::Undefined).layout;
-        depth.loadOp             = loadOpOf(load.depth.load);
-        depth.storeOp            = storeOpOf(depth_resolved ? vn::graphics::StoreOp::DontCare : load.depth.store);
-        depth.clearValue         = load.depth.clear;
+        depth.loadOp             = loadOpOf(ops.depth.load);
+        depth.storeOp            = storeOpOf(depth_resolved ? vn::graphics::StoreOp::DontCare : ops.depth.store);
+        depth.clearValue         = ops.depth.clear;
     }
 
     VkRenderingInfo rendering{};

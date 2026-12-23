@@ -66,7 +66,7 @@ class DeviceCore;
  *          driver's `FrameGate` first (a second call from the same thread is refused; another thread waits for that
  *          DRIVER), and then take the device's body gate SHARED: two drivers' frames record and submit at the same
  *          time (S6c-2). What a frame touches is its own (scratch, command pool, fence, upload batch) or under its own
- *          lock (the caches at the frame head, the allocator, the target map, the device clock). A frame that
+ *          lock (the caches at the frame head, the allocator, the target map, the submission timeline). A frame that
  *          PRESENTS is the exception - the swapchain and its semaphores are one device resource - so a window frame
  *          takes the gate EXCLUSIVELY. THE RELEASE VERBS DO NOT TAKE IT (R6): `releaseContent` (all five) and
  *          `releaseRenderTarget` remove what the host named and PARK it against the completion watermark, so they may
@@ -80,10 +80,10 @@ class DeviceCore;
  *          message queue / display connection.
  *
  * @note A FRAME CONSULTS THE CACHES ONCE (S6c-1). The frame head resolves every program, stream, pipeline and texture
- *       upload under one cache hold and keeps the answers as values (`FrameHead`); the recording path
- *       then takes no cache lock and names no cache entry. Texture uploads and the images a revision replaced belong to
- *   the DRIVER's batch (`ContentBatchId`), and a replaced image is parked against the watermark, so the
- *       frame that ends first cannot free an object the frame still recording names.
+ *       upload under one cache hold and keeps the answers as values (`FrameHead`); the recording path then takes no
+ *       cache lock and names no cache entry. Texture uploads and the images a revision replaced belong to the DRIVER's
+ *       batch (`ContentBatchId`), and a replaced image is parked against the watermark, so the frame that ends first
+ *       cannot free an object the frame still recording names.
  */
 class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
   public:
@@ -138,7 +138,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *   brought up yet). Releasing it before then simply drops the object.
      * - WHAT THE DEVICE PROMISES TODAY: every driver owns its frame machinery and its scratch, and TWO DRIVERS'
      *   FRAMES MAY RUN AT THE SAME TIME (S6c-2): the caches are consulted once per frame head under one lock, the
-     *   allocator, the target map and the device clock each have their own, and a window frame is serialised with
+     *   allocator, the target map and the submission timeline each have their own, and a window frame is serialised with
      *   every other frame because the swapchain is one device resource (see `.ai/design/graphics-sessions.md`).
      *
      * @return The new driver, or null when the device is lost.
@@ -219,7 +219,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * - A VALID HANDLE ON A `Probe` DEVICE IS REFUSED unless it is the window that device created: `Probe` is the
      *   mode where the DEVICE owns the window, and a host that brings one states `Handle` (`DevicePresentation`).
      * - The handle is TAGGED with the API that may interpret it (`windowing::NativeWindowHandle`); an API this
-     *   backend does not serve is refused by name (`WindowSystem::createArea`), never guessed.
+     *   backend does not serve is refused by name (`WindowSystem::createSurface`), never guessed.
      * - `DevicePresentation::None` answers `NoPresentation` silently.
      * - The target is BORROWED and the device owns it (it lives until `shutdown()`); a target created before
      *   `initialize()` is attached when the device comes up, which is the shape the SDK's contract describes.
@@ -411,9 +411,9 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      * @details
      * - `counters` and `uploads` describe the frame that just ENDED; `retention` and `progress` are cumulative. The
      *   residency ledger is composed HERE, where the stream table, the image cache and the pipeline map are all
-     *   reachable, and it reports the three kinds this backend retains (streams, images, compiled halves) with their
-     *   live counts and bytes - material blocks and descriptor sets are per-frame objects here, so no row claims
-     *   them.
+     *   reachable, and it reports every residency kind this backend accounts for (streams, images, compiled halves,
+     *   and the materials row as a measured zero) with their live counts and bytes - material blocks and descriptor
+     *   sets are per-frame objects here, so no row claims them.
      * - `uploads` stays DISENGAGED until a frame has run: an unmeasured frame must not read like an empty one.
      *
      * @return The report, with the parts this device keeps engaged.
@@ -601,7 +601,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
      *   device exists - no physical device, no suitable queue family, a refused `vkCreateDevice` - is a property of
      *   the machine or driver that a test cannot produce, while the teardown that failure owes (a surface is a child
      *   of the instance it was created on, and the instance's entry points die with it - see `shutdown()`) is a real
-     *   contract. This door stops the bring-up exactly between those two objects: after `createArea` made the
+     *   contract. This door stops the bring-up exactly between those two objects: after `createSurface` made the
      *   surfaces and after the debug-utils entry points were resolved, before any device was chosen.
      * - It is consumed by the one initialize() call that reaches the door (a call answered true because a session is
      *   already up returns before it) and is cleared when the door fires.
@@ -624,6 +624,20 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
     void limitSamplerCountForTest(std::uint32_t max_samplers) noexcept;
 
   private:
+    /**
+     * @brief Releases the streams uploaded from the buffer at @p buffer, the one body behind both element-type
+     *        overloads.
+     *
+     * @details
+     * - The element type is the caller's way of saying WHICH stream; the residency keys on the buffer's ADDRESS, so
+     *   both public overloads share this rule and one body. A release does not take the body gate (R6): the cache
+     *   lock and the park make it safe while another driver's frame records.
+     *
+     * @param buffer The buffer's address.
+     * @return true when the device is up; false when it is not.
+     */
+    bool releaseStreams(const void* buffer);
+
     /**
      * @brief Copies one image of a built target into @p staging, leaving the image in the layout it was found in.
      *
@@ -650,7 +664,7 @@ class VN_BACKEND_VK_API Device final : public vn::graphics::RenderBackend {
 
     /**
      * @brief The device's shared core (see DeviceCore): the Vulkan session, the memory pool, the caches, the tables,
-     *        the clock and the frame drivers the device owns.
+     *        the submission timeline and the frame drivers the device owns.
      */
     std::unique_ptr<DeviceCore> impl;
 };

@@ -5449,3 +5449,62 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Formatting**: continuation columns of `resolveAttachmentOps`, `PipelineCacheFile::decode` / `read` and
   `DrawScope::forPass` aligned; `ContentDraw::record`'s `lights  = nullptr` spacing.
 - **Verified**: build clean, `test_vk` pass, static gates green.
+
+## 2026-12-23 — review 51: vk backend code structure / main body / clarity / framework level
+
+- **Page**: `.ai/research/graphics-2026-12-23-review-51-code-structure-main-body-clarity-framework.md`. All eight
+  findings fixed; no public SDK API or ABI change; `test_vk` 320 cases / 49 suites (319 pass, 1 skip), 18 static
+  gates green.
+- **F1** P2 bug: `TargetTable::open()` re-armed nine of ten refusal episodes and omitted `borrow_unreadable_report_`;
+  counts said eight (header) / nine (cpp) / seven (design). Episodes moved into `TargetTable::Episodes` with one
+  `rearmAll()` (including `borrow_unreadable`); docs name the aggregate; new regression
+  `VkContentTargetTest.ATargetRefusalEpisodeRearmsInTheNextSession`.
+- **F2** `DeviceCore::noteMemoryRefusal`: eight copies of episode gate + report + sentence became one file-local
+  `reportMemoryEpisode` helper (and `CODE_BUILDER_NAMES` in `scripts/check_diagnostic_formats.py` gained its name);
+  switch states episode/severity/category/code only.
+- **F3** `FrameDriver`: three claim-conflict report blocks -> private `reportClaimConflict(target, recording,
+  sentence)`; three packet/recorder refusal report blocks -> private `reportContentRefusal(refusal)`.
+- **F4** `FrameHead`: `Packet` / `Pass` duplicated retained slot storage (spans, grow-or-resize + clear, fields) ->
+  private `SlotStorage<T>` template; storage and `storageGrows()` witness unchanged.
+- **F5** framework shell: metadata in `BackendFactory::info()` and `Plugin.cpp` called `vk` a learning / non-production
+  backend -> `vk (直连 Vulkan)` / `直接调用 Vulkan 的渲染后端`; `Plugin.hpp::load` doc now says it consumes
+  `PluginLoadContext::ensureDataDirectory()`; removed the duplicate static `Registrar` from `BackendFactory.cpp`
+  (now `Plugin::load` is the one registration; `tests/test_vk/BackendTest.cpp` registers its own); design §4.2 says
+  `load` registers and `unload` tears nothing down.
+- **F6** `Device::releaseContent(Buffer<float>/Buffer<uint32_t>)` duplicate bodies -> one private
+  `releaseStreams(const void*)`.
+- **F7** removed dead `ContentCaches::imageProgress()`; corrected `DeviceWindows::Reports`' nonexistent `rearmFrames`
+  reference, `FrameDriver.cpp`'s retired reference-backend wording and the "three kinds" residency note (four rows).
+- **F8** sorted the `<vine/...>` include block of `FrameDriver.cpp` / `DeviceLifecycle.cpp` / `DeviceReadback.cpp`
+  and realigned continuation columns in `ContentPlanner.hpp`, `WindowTarget.hpp`, `FrameScratch.hpp`,
+  `ContentImages.hpp`, `TargetTable.cpp`, `FrameScratch.cpp`, `Device.hpp`, `BackendFactory.hpp`.
+
+## 2026-12-23 — review 52: vk backend naming, concepts, code structure against 3D conventions
+
+- **Page**: `.ai/research/graphics-2026-12-23-review-52-naming-concepts-code-structure-3d-conventions.md`. All eight
+  findings fixed; no public SDK API or ABI change; `test_vk` 322 cases / 49 suites (320 pass, 2 environment skips),
+  18 static gates green.
+- **F1** P2 diagnostic: `memoryRefusalSentence` printed "host-visible memory" for `MemoryPurpose::Stream` (a
+  device-local policy); added exhaustive `memoryPurposeClause(MemoryPurpose)` (`device-local memory`,
+  `host-visible memory`, `device-local stream memory`) and `VkMemoryAllocatorTest.EveryMemoryPurposeHasItsOwnClauseAndStreamNamesDeviceLocalMemory` (walks clauses and drives `DeviceCore`).
+- **F2** naming: `DeviceClock` -> `SubmissionTimeline` (`SubmissionTimeline.hpp/.cpp`), `clock` -> `timeline`,
+  `clock_mutex` -> `timeline_mutex`, `clock_window_` -> `driver_id_`, `clock_window_live_` -> `driver_id_live_`;
+  removed unused `timeline()`; `RetirementQueue` signatures/params take `SubmissionTimeline`; `CoreDeviceClockTest`
+  -> `CoreSubmissionTimelineTest`; `VkDeviceClockTest` kept for GPU timestamps; living design pages updated.
+- **F3** concept/structure: `DynamicState` now faithful (`DepthState depth`, no `compare` duplicate, no topology) and
+  is the sole input to `ContentDraw::recordCallState`; `resolveDynamicState` copies the SDK state whole; full-screen
+  zeroes polygon offset; `PipelineKey` keeps exact topology; audit table/docs corrected; new
+  `CoreKeysTest.TheDynamicSnapshotCarriesEveryCommandStateAndNoTopology`.
+- **F4** naming: `WindowSystem::createArea` / `WindowTarget::createArea` -> `createSurface` (`createXcbSurface` /
+  `createXlibSurface`), `DeviceWindows::surfaces_` -> `targets_` with loop variables `target`.
+- **F5** naming: `MemoryUsage` -> `MemoryPurpose`, `MemoryKind` -> `MemoryTiling`; `MemoryRefusalReport::usage` /
+  `kind` -> `purpose` / `tiling`; allocator and `HostBuffer` params/docs/tests/design updated.
+- **F6** naming: `PassAttachmentOps` param `load` -> `ops` (`beginRendering`, `beginPass` x2, `PassTarget::begin`,
+  `FrameDriver` local) and `AttachmentPolicy` param `clear` -> `policy` (`resolveAttachmentOps`).
+- **F7** naming: stand-in vocabulary unified (`FallbackViews` -> `StandInViews`, `ensureFallback` -> `ensureStandIns`,
+  `fallback{View,CubeView,Sampler}` -> `standIn*`, `FrameHead::fallback_*` -> `stand_in_*`, internal
+  `fallback_sampler`, error strings), frozen `vk.content.stand_in_missing` unchanged.
+- **F8** clarity: corrected stale framebuffer/render-pass comments in `TargetPlan`, `TargetTable`, `TargetObjects`,
+  `RetirementQueue`, `ContentPrograms` (sample count = attachment sample count, not subpass colour count), the
+  `planTarget` fresh/Bootstrap note, `DeviceLifecycle`'s "six episodes", `ContentCaches`' "three clocks", design
+  upload-before-render-pass wording, and the allocator's malformed lock comment.

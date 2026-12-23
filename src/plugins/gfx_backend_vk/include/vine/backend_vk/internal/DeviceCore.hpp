@@ -16,7 +16,6 @@
 
 #include <vine/String.hpp>
 #include <vine/backend_vk/internal/ContentCaches.hpp>
-#include <vine/backend_vk/internal/DeviceClock.hpp>
 #include <vine/backend_vk/internal/DeviceReports.hpp>
 #include <vine/backend_vk/internal/DeviceWindows.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
@@ -25,6 +24,7 @@
 #include <vine/backend_vk/internal/PipelineCacheFile.hpp>
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
 #include <vine/backend_vk/internal/RetirementQueue.hpp>
+#include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/graphics/Capabilities.hpp>
@@ -81,12 +81,12 @@ deviceDiagnostic(const vn::graphics::DiagnosticSeverity severity, const vn::grap
 
 /**
  * @brief WHAT THE DEVICE SHARES BETWEEN ITS DRIVERS AND ITS HOST VERBS: the Vulkan handles, the memory pool, the
- *        content caches, the target table, the `DeviceWindows` window half, the clock and the locks.
+ *        content caches, the target table, the `DeviceWindows` window half, the submission timeline and the locks.
  *
  * @details
  * - WHY IT IS ONE OBJECT (`G1`, `.ai/design/vk-backend.md` §2.11). The device is a pool of frame drivers, and
  *   the state that outlives any one driver - the `VkInstance` / `VkDevice` / queue, the memory allocator, the content
- *   caches, the target table, the `DeviceWindows` window half, the device clock and the retirement queue, the host
+ *   caches, the target table, the `DeviceWindows` window half, the submission timeline and the retirement queue, the host
  *   verb gate and the diagnostic episodes - is shared by all of them. This type owns and protects that shared state,
  *   so a `Device` verb and a `FrameDriver` frame both act on one owner instead of reaching into a `Device`'s private
  *   members.
@@ -95,11 +95,11 @@ deviceDiagnostic(const vn::graphics::DiagnosticSeverity severity, const vn::grap
  *   (its own `session` and the `extra_sessions` lent through `createFrameDriver()`), and it prepares and destroys
  *   their objects - it does not run a frame.
  * - LOCK ORDER. The locks here are local to one question and never nest on the hot path: the `body_gate` admits frame
- *   bodies (SHARED) and serialises host verbs (EXCLUSIVE); `clock_mutex` protects the clock and the retirement queue;
+ *   bodies (SHARED) and serialises host verbs (EXCLUSIVE); `timeline_mutex` protects the submission timeline and the retirement queue;
  *   `queue_submit_` protects the Vulkan queue's external synchronization; `report_mutex` protects the host's diagnostic
  *   sink; `reentry_mutex` protects the host-reentry episode's flag. The target table and the content caches own their
  *   own locks. A release (`releaseLater`) runs with no frame body and no cache lock held, so a parked act can take
- *   the clock or the pool's own lock without inverting an order.
+ *   the timeline or the pool's own lock without inverting an order.
  * - THE DEVICE'S TWO DIAGNOSTIC FACTS. `report()` forwards a built diagnostic to the host through the sink the
  *   `Device` installs; `noteDeviceLost()` and `noteMemoryRefusal()` are the device's ONE classification points for a
  *   driver result and an allocation outcome.
@@ -173,7 +173,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *   refusal sentence (see submitAndWait).
      */
     struct SubmissionOutcome {
-        std::uint64_t submission{ 0 };      ///< Device-clock number; 0 = never numbered (the door was armed).
+        std::uint64_t submission{ 0 };      ///< Submission sequence number; 0 = never numbered (the door was armed).
         VkResult      submit{ VK_SUCCESS }; ///< `vkQueueSubmit2`'s answer (or the door's refusal).
         VkResult      wait{ VK_SUCCESS };   ///< `vkWaitForFences`'s answer (`submission`'s submit result when not submitted).
         bool          submitted{ false };   ///< The queue accepted the command buffer.
@@ -307,76 +307,76 @@ class VN_BACKEND_VK_API DeviceCore final {
     void noteMemoryRefusal(const MemoryRefusalReport& account);
 
     /**
-     * @brief Registers a new frame driver with the device clock and answers its id (see DeviceClock::addDriver).
+     * @brief Registers a new frame driver in the submission timeline and answers its id (see SubmissionTimeline::addDriver).
      *
      * @return The driver's id, for every table that keys by `FrameDriverId`.
      */
     [[nodiscard]] FrameDriverId addFrameDriver() noexcept
     {
-        const std::lock_guard<std::mutex> clock_held(clock_mutex);
-        return clock.addDriver();
+        const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
+        return timeline.addDriver();
     }
 
     /**
-     * @brief Unregisters a frame driver from the device clock (see DeviceClock::removeDriver).
+     * @brief Unregisters a frame driver from the submission timeline (see SubmissionTimeline::removeDriver).
      *
      * @param driver The id @ref addFrameDriver answered.
      */
     void removeFrameDriver(FrameDriverId driver) noexcept
     {
-        const std::lock_guard<std::mutex> clock_held(clock_mutex);
-        clock.removeDriver(driver);
+        const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
+        timeline.removeDriver(driver);
     }
 
     /**
-     * @brief Opens a frame token on the device clock (see DeviceClock::begin), under the clock lock.
+     * @brief Opens a frame token in the frame-token timeline (see SubmissionTimeline::begin), under the timeline lock.
      *
      * @return The frame token the frame's guard spends on every exit.
      */
     [[nodiscard]] FrameToken beginFrame() noexcept
     {
-        const std::lock_guard<std::mutex> clock_held(clock_mutex);
-        return clock.begin();
+        const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
+        return timeline.begin();
     }
 
     /**
-     * @brief Spends the frame token on every exit and lets the park queue run (see DeviceClock and RetirementQueue).
+     * @brief Spends the frame token on every exit and lets the park queue run (see SubmissionTimeline and RetirementQueue).
      *
      * @param token     The token @ref beginFrame returned.
      * @param submitted Whether the frame's commands reached the queue (submitted) or not (abandoned).
      */
     void finishFrame(FrameToken token, bool submitted) noexcept
     {
-        const std::lock_guard<std::mutex> clock_held(clock_mutex);
+        const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
         if (submitted) {
-            clock.submitted(token);
+            timeline.submitted(token);
         }
         else {
-            clock.abandoned(token);
+            timeline.abandoned(token);
         }
-        retirement.advance(clock);
+        retirement.advance(timeline);
     }
 
     /**
-     * @brief Numbers a queue submission (see DeviceClock::noteSubmission), under the clock lock.
+     * @brief Numbers a queue submission (see SubmissionTimeline::noteSubmission), under the timeline lock.
      *
      * @return The submission's sequence number.
      */
     [[nodiscard]] std::uint64_t noteSubmission() noexcept
     {
-        const std::lock_guard<std::mutex> clock_held(clock_mutex);
-        return clock.noteSubmission();
+        const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
+        return timeline.noteSubmission();
     }
 
     /**
-     * @brief Reports a submission as complete (see DeviceClock::noteCompletion), under the clock lock.
+     * @brief Reports a submission as complete (see SubmissionTimeline::noteCompletion), under the timeline lock.
      *
      * @param submission The number @ref noteSubmission answered.
      */
     void noteCompletion(std::uint64_t submission) noexcept
     {
-        const std::lock_guard<std::mutex> clock_held(clock_mutex);
-        clock.noteCompletion(submission);
+        const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
+        timeline.noteCompletion(submission);
     }
 
     /**
@@ -427,22 +427,22 @@ class VN_BACKEND_VK_API DeviceCore final {
     StagingRunResult runStaging(ReadbackStaging& staging) noexcept;
 
     /**
-     * @brief Counts one destructive device idle (see RetirementQueue::noteDeviceWait), under the clock lock.
+     * @brief Counts one destructive device idle (see RetirementQueue::noteDeviceWait), under the timeline lock.
      */
     void noteDeviceWait() noexcept
     {
-        const std::lock_guard<std::mutex> clock_held(clock_mutex);
+        const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
         retirement.noteDeviceWait();
     }
 
     /**
-     * @brief Reads the retirement queue's numbers, under the clock lock.
+     * @brief Reads the retirement queue's numbers, under the timeline lock.
      *
      * @return The numbers at this moment.
      */
     RetirementNumbers retirementNumbers() const noexcept
     {
-        const std::lock_guard<std::mutex> clock_held(clock_mutex);
+        const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
         RetirementNumbers                 numbers;
         numbers.pending      = retirement.pending();
         numbers.released     = retirement.released();
@@ -603,14 +603,14 @@ class VN_BACKEND_VK_API DeviceCore final {
     mutable std::mutex queue_submit_{};
 
     /**
-     * @brief Parks @p destroy behind both windows (see releaseLater); called with the clock lock held.
+     * @brief Parks @p destroy behind both windows (see releaseLater); called with the timeline lock held.
      *
      * @param named    A weak view of the object, or empty.
      * @param destroy  The release act (keeps the object alive while it is parked).
-     * @param when     The device clock this window is dated against.
+     * @param when     The submission timeline this window is dated against.
      * @return true when the act was parked; false when the queue cannot park at all (see parkingAvailable).
      */
-    [[nodiscard]] bool parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const DeviceClock& when);
+    [[nodiscard]] bool parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const SubmissionTimeline& when);
 
   public:
     /// The sink a built diagnostic is handed to: the `Device` installs its `RenderDiagnostic` route here.
@@ -628,11 +628,11 @@ class VN_BACKEND_VK_API DeviceCore final {
     ///   readback, a target release, a teardown, the diagnostic readers. A host verb called from a frame body's thread
     ///   gets an EMPTY lease and answers a refusal (see `reportHostReentry`) instead of deadlocking.
     ///   `releaseContent` deliberately does not take it: its objects are parked against the watermark (R6).
-    /// - `clock_mutex` serialises the device's completion clock and park queue (P4). Both are single-threaded value
-    ///   types (see DeviceClock / RetirementQueue); a device with two drivers is their lock, and every use of
-    ///   `clock.timeline()` happens inside it - the reference never escapes.
+    /// - `timeline_mutex` serialises the device's submission timeline and park queue (P4). Both are single-threaded
+    ///   value types (see SubmissionTimeline / RetirementQueue); a device with two drivers is their lock, and every
+    ///   use of the timeline happens inside it - the reference never escapes.
     mutable FrameGate body_gate{};
-    mutable std::mutex              clock_mutex{};
+    mutable std::mutex              timeline_mutex{};
     /// One report at a time at the host's sink: frames on two threads both report, and the sink is the host's.
     /// RECURSIVE because the sink itself may call back into the device (a host verb from a diagnostic sink is exactly
     /// the re-entry case `reportHostReentry` answers): that call reports on the same thread, and a plain mutex would
@@ -735,7 +735,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *
      * @details
      * - THIS FAMILY, NOT THE DEVICE: `timestampComputeAndGraphics` is the device-wide floor ("all graphics and compute
-     *   queues support at least 36 bits"), and reading the floor's absence as "this queue cannot" left the frame clock
+     *   queues support at least 36 bits"), and reading the floor's absence as "this queue cannot" left the frame timing
      *   off on devices whose chosen graphics family does support timestamps. Vulkan defines the family's value as 0
      *   (no support) or 36..64, and `queueWritesTimestamps` is the one place the pair (bits, period) becomes a decision.
      * - IT NEVER CHANGES for the session: the family is chosen once in `initialize`, and the one queue every frame
@@ -752,20 +752,20 @@ class VN_BACKEND_VK_API DeviceCore final {
     DeviceWindows windows{ *this };
 
     /**
-     * @brief The device's submission clock and its park queue: WHEN an object a host released may really be destroyed.
+     * @brief The device's submission timeline and its park queue: WHEN an object a host released may really be destroyed.
      *
      * @details
-     * - ONE CLOCK, ONE PARK QUEUE: whether a buffer or an image may be destroyed is a question about the WHOLE
+     * - ONE TIMELINE, ONE PARK QUEUE: whether a buffer or an image may be destroyed is a question about the WHOLE
      *   device, because every frame reads the same objects - so the answer cannot live in a session.
-     * - THE CLOCK IS THE DEVICE'S, NOT A SESSION'S: every submit takes the next number from it (inside the queue's
+     * - THE TIMELINE IS THE DEVICE'S, NOT A SESSION'S: every submit takes the next number from it (inside the queue's
      *   external-synchronization lock, so the numbers follow the queue's own order) and reports that number's proof
-     *   after the fence. Nothing here is per-driver, which is what makes an idle driver harmless (see DeviceClock).
+     *   after the fence. Nothing here is per-driver, which is what makes an idle driver harmless (see SubmissionTimeline).
      * - Frames in flight on this device today: one, because `executeFrame` submits and waits inside the call. The
      *   park's window is derived from that number (see `retirement.setSlots`).
      * - `releaseAll()` at shutdown is what makes the parked releases run at all: parking exists to wait for evidence,
      *   and a device being torn down has produced it by idling.
      */
-    DeviceClock     clock{};
+    SubmissionTimeline timeline{};
     RetirementQueue retirement{ 0 };
     ///
     /// THE DEVICE'S OFF-SCREEN TARGETS, one object (see TargetTable): the map from a host target to the images it

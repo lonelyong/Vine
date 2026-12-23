@@ -336,7 +336,7 @@ bool Device::releaseContent(vn::rptr<const vn::Object> content)
     return false;
 }
 
-bool Device::releaseContent(const vn::Buffer<float>& buffer)
+bool Device::releaseStreams(const void* const buffer)
 {
     // NO BODY GATE (R6, S6c-2b): a release does not wait for the frames in flight. What makes it safe is the cache
     // lock (a frame head resolves under it, so the tables are never read mid-erase) plus the park (a frame that
@@ -345,29 +345,21 @@ bool Device::releaseContent(const vn::Buffer<float>& buffer)
     if (!initialized()) {
         return false;
     }
-    // The element type is the caller's way of saying WHICH stream; the residency keys on the buffer's ADDRESS (see
-    // ContentCaches::releaseStreams), so the two overloads share one rule and one body would.
-    const std::size_t dropped = impl->caches.releaseStreams(&buffer);
+    const std::size_t dropped = impl->caches.releaseStreams(buffer);
     if (dropped > 0U) {
         ++impl->released_nodes;
     }
     return true;
 }
 
+bool Device::releaseContent(const vn::Buffer<float>& buffer)
+{
+    return releaseStreams(&buffer);
+}
+
 bool Device::releaseContent(const vn::Buffer<std::uint32_t>& buffer)
 {
-    // NO BODY GATE (R6, S6c-2b): a release does not wait for the frames in flight. What makes it safe is the cache
-    // lock (a frame head resolves under it, so the tables are never read mid-erase) plus the park (a frame that
-    // already resolved these objects keeps them alive until the watermark). It waits at most for ONE cache
-    // operation, never for a whole frame.
-    if (!initialized()) {
-        return false;
-    }
-    const std::size_t dropped = impl->caches.releaseStreams(&buffer);
-    if (dropped > 0U) {
-        ++impl->released_nodes;
-    }
-    return true;
+    return releaseStreams(&buffer);
 }
 
 vn::graphics::PrepareReport Device::prepareFrame(const FrameDescription& frame, PresentTarget* present_to)

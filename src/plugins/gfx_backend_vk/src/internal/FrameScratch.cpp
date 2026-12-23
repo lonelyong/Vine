@@ -305,7 +305,7 @@ struct FrameScratch::Impl {
      *   set is cached by the IMAGES it names - so a pass that samples the same source and map reuses one set across
      *   draws and frames.
      *
-     * @param slots          One image info per source binding (absent ones carry the fallback), in binding order.
+     * @param slots          One image info per source binding (absent ones carry the stand-in), in binding order.
      * @param shadow_view    The map this pass resolved, or the white stand-in.
      * @param shadow_sampler The map's sampler.
      * @return The set, or `VK_NULL_HANDLE`.
@@ -552,13 +552,13 @@ bool FrameScratch::create(const VolkDeviceTable&      table,
         return false;
     }
 
-    impl->table              = &table;
-    impl->device             = device;
-    impl->allocator          = &allocator;
-    impl->uniform_alignment  = uniform_alignment != 0U ? uniform_alignment : detail::kDefaultUniformAlignment;
-    impl->content_set_layout = content_set_layout;
-    impl->draw_set_layout    = draw_set_layout;
-    impl->fullscreen_set_layout = fullscreen_set_layout;
+    impl->table                  = &table;
+    impl->device                 = device;
+    impl->allocator              = &allocator;
+    impl->uniform_alignment      = uniform_alignment != 0U ? uniform_alignment : detail::kDefaultUniformAlignment;
+    impl->content_set_layout     = content_set_layout;
+    impl->draw_set_layout        = draw_set_layout;
+    impl->fullscreen_set_layout  = fullscreen_set_layout;
 
     // ONE POOL FOR THE SET CACHE (see Impl::sets): a set is a BINDING OF RESOURCES, so the pool holds one per
     // (texture set, shadow map) instead of one per draw - and it is freed PER ENTRY (FREE_DESCRIPTOR_SET) rather than

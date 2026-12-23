@@ -94,7 +94,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *   caller may simply refuse to come up. The descriptor pool and the uniform ring are NOT created here: they are
      *   the frame's (`FrameScratch::create`), which is what lets a second driver exist without a second asset cache.
      * - The units are created in order - programs (layouts, pipeline cache, full-screen vertex stage), geometry
-     *   (residency and stream table), images (sampler cache and fallback sampler) - and a failure tears all three
+     *   (residency and stream table), images (sampler cache and stand-in sampler) - and a failure tears all three
      *   down again.
      *
      * @param table               The device's entry points (volk table).
@@ -131,7 +131,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *   entry leaves its table immediately, while the Vulkan objects behind it live until the device's watermark has
      *   passed the frame that could still name them.
      * - ONE SEAM FOR ALL THREE UNITS, so a released texture, stream and pipeline are dated against the same evidence
-     *   rather than three clocks that could disagree.
+     *   rather than three retirement schedules that could disagree.
      * - Pass an empty function during teardown: a device that is going away has idled its queue and must destroy,
      *   not park.
      *
@@ -188,9 +188,6 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @return The blob (`vkGetPipelineCacheData`'s bytes), or empty when the cache could not be created or is empty.
      */
     std::vector<std::byte> pipelineCacheBytes() const;
-
-    /** @brief Gets the sampled-image cache's numbers (see ContentImages::Progress). */
-    ContentImages::Progress imageProgress() const;
 
     /**
      * @brief Gets the three units' numbers under one acquisition (see @ref Numbers).

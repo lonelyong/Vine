@@ -7,7 +7,7 @@
 #include <unordered_map>
 
 #include <vine/graphics/ContentId.hpp>
-#include <vine/backend_vk/internal/DeviceClock.hpp>
+#include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 

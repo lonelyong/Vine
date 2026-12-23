@@ -41,16 +41,16 @@ bool PassTarget::holdsPicture() const noexcept
     return !images_->fresh.load(std::memory_order_relaxed);
 }
 
-void PassTarget::begin(const VolkDeviceTable& table, const VkCommandBuffer commands, const PassAttachmentOps& load, BarrierTally* const tally) const
+void PassTarget::begin(const VolkDeviceTable& table, const VkCommandBuffer commands, const PassAttachmentOps& ops, BarrierTally* const tally) const
 {
     if (images_ != nullptr) {
         // THE RESOLVE IS THE FRAME'S ANSWER (see markLaterWriter): the last pass into this set is the one whose samples
         // nothing reads again, so it is the one that resolves them.
-        images_->beginPass(table, commands, load, !has_later_writer_, tally);
+        images_->beginPass(table, commands, ops, !has_later_writer_, tally);
         return;
     }
     if (window_ != nullptr) {
-        window_->beginPass(commands, load, tally);
+        window_->beginPass(commands, ops, tally);
     }
 }
 

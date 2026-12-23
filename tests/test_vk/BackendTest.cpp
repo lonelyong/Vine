@@ -27,9 +27,16 @@ using vn::backend_vk::Device;
 using vn::backend_vk::Handles;
 
 // This test compiles the backend's sources into its own module rather than loading the plugin, so it states its build
-// identity exactly as the plugin does (see VN_RENDER_BACKEND_ABI_VERSION): the factory's static registration reports
-// the revision of THIS binary, and the registry checks it like any other module's.
+// identity exactly as the plugin does (see VN_RENDER_BACKEND_ABI_VERSION) and registers the factory with a Registrar
+// (the plugin's own registration is Plugin::load; the registry checks the revision like any other module's).
 VN_DECLARE_RENDER_BACKEND_ABI()
+
+namespace
+{
+
+const vn::graphics::RenderBackendRegistry::Registrar<vn::backend_vk::BackendFactory> s_test_vk_registrar;
+
+} // namespace
 
 TEST(VkBackendTest, TheFactoryRegistersItselfByName)
 {

@@ -242,15 +242,15 @@ struct PassAttachmentOps {
  *   frame's LAST writer of the target (see resolvesSampleBuffers).
  *
  * @param preserve_previous Whether an earlier pass (or frame) put a picture in these attachments that may be kept.
- * @param clear             The pass' policy, or null when the pass announced none (nothing is cleared; a fresh set
- *                          still falls back to `Clear`).
+ * @param policy            The pass' attachment policy, or null when the pass announced none (nothing is cleared; a
+ *                          fresh set still falls back to `Clear`).
  * @param color_storage     Storage for one entry per colour attachment (the caller's array; untouched past
  *                          @p color_count).
  * @param color_count       How many colour attachments the set has (see `PassTarget::colorCount`).
  * @return The pass' per-attachment policy, with @p color_storage filled and `color` naming its prefix.
  */
 PassAttachmentOps resolveAttachmentOps(bool                                  preserve_previous,
-                                       const vn::graphics::AttachmentPolicy* clear,
+                                       const vn::graphics::AttachmentPolicy* policy,
                                        std::span<ResolvedAttachment>         color_storage,
                                        std::size_t                           color_count) noexcept;
 
@@ -309,13 +309,13 @@ VkAttachmentStoreOp storeOpOf(vn::graphics::StoreOp op) noexcept;
  * @param table       The device's entry points (volk table).
  * @param commands    The command buffer being recorded (outside any rendering instance).
  * @param attachments The attachment set, as roles (borrowed for the call; a role's spans are its own images' records).
- * @param load        The pass' load policy and clear values.
+ * @param ops         The pass' per-attachment load/store ops and clear values.
  * @param tally       Receives what the entry's dependency cost (see `BarrierTally`), or null.
  */
 void beginRendering(const VolkDeviceTable&       table,
                     VkCommandBuffer              commands,
                     const PassAttachmentSet&     attachments,
-                    const PassAttachmentOps& load,
+                    const PassAttachmentOps& ops,
                     BarrierTally*              tally = nullptr);
 
 /**

@@ -95,14 +95,14 @@ class VN_BACKEND_VK_API ContentPlanner final {
     [[nodiscard]] bool planCommand(const vn::graphics::DrawItem&                                 command,
                                    const vn::graphics::PassDraw&                                 pass,
                                    const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
-                                   const RenderPassCompatibility&                  compatibility,
+                                   const RenderPassCompatibility&                                compatibility,
                                    FrameHead::DrawPlan&                                          plan,
                                    ContentRefusal&                                               refusal,
                                    const ContentLock::Lock&                                      held,
                                    FrameAdmissions&                                              admissions,
                                    VkCommandBuffer                                               commands,
                                    ContentBatchId                                                batch,
-                                   BarrierTally*                                               tally = nullptr);
+                                   BarrierTally*                                                 tally = nullptr);
 
     /**
      * @brief Resolves ONE FULL-SCREEN DRAW into @p plan: its fragment program, pipeline and resolved state.
@@ -188,14 +188,14 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param tally      Receives the barriers the uploads recorded, or null.
      */
     void resolveImports(std::span<const vn::graphics::ImageSource> inputs,
-                        VkCommandBuffer                            commands,
-                        FrameHead&                                 head,
-                        FrameHead::DrawPlan&                       plan,
-                        ContentRefusal&                            refusal,
-                        const ContentLock::Lock&                   held,
-                        ContentBatchId                             batch,
-                        FrameAdmissions&                           admissions,
-                        BarrierTally*                            tally = nullptr);
+                        VkCommandBuffer                              commands,
+                        FrameHead&                                   head,
+                        FrameHead::DrawPlan&                         plan,
+                        ContentRefusal&                              refusal,
+                        const ContentLock::Lock&                     held,
+                        ContentBatchId                               batch,
+                        FrameAdmissions&                             admissions,
+                        BarrierTally*                                tally = nullptr);
 
   private:
     ContentPrograms& programs_;

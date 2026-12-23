@@ -160,12 +160,6 @@ std::vector<std::byte> ContentCaches::pipelineCacheBytes() const
     return programs_.pipelineCacheBytes(held);
 }
 
-ContentImages::Progress ContentCaches::imageProgress() const
-{
-    const ContentLock::Lock held = lock();
-    return images_.progress(held);
-}
-
 ContentCaches::Numbers ContentCaches::numbers() const
 {
     const ContentLock::Lock held = lock();

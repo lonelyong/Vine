@@ -91,7 +91,7 @@ vn::String memoryRefusalSentence(const char8_t* what, const MemoryRefusalReport&
     vn::String sentence     = vn::String(u8"vk: ") + vn::String(what);
     if (report.requested_bytes > 0U) {
         sentence += vn::String(u8": ") + bytesText(report.requested_bytes) +
-                    (buffer_limit ? u8"" : (report.usage == MemoryUsage::DeviceLocal ? u8" of device-local memory" : u8" of host-visible memory"));
+                    (buffer_limit ? u8"" : vn::String(u8" of ") + vn::String(memoryPurposeClause(report.purpose)));
         if (report.type_index != kNoMemoryType) {
             sentence += vn::String(u8" (type ") + vn::String::number(report.type_index) + u8")";
         }
@@ -121,6 +121,32 @@ vn::String memoryRefusalSentence(const char8_t* what, const MemoryRefusalReport&
         sentence += vn::String(u8" and ") + bytesText(report.stats.free_bytes) + u8" free (largest run " + bytesText(report.stats.largest_free_run) + u8")";
     }
     return sentence;
+}
+
+/**
+ * @brief Reports one memory-refusal class through its episode, severity, category and stable code.
+ *
+ * @details
+ * - THE ONE EPISODE-RULE BODY for every `MemoryRefusal` class after `Ok` and `DeviceLost`: the episode gate and the
+ *   sentence builder are here, so a class in `noteMemoryRefusal` states only the facts that differ (`G1` / `G6`).
+ *
+ * @param core     The device whose report sink receives the diagnostic.
+ * @param account  The pool's account of the failed allocation.
+ * @param episode  The class's ReportOnce episode.
+ * @param severity How bad the condition is.
+ * @param category The coarse class.
+ * @param code     The stable identifier of the cause (registered in `scripts/diagnostic_codes.txt`).
+ */
+void reportMemoryEpisode(const DeviceCore&                    core,
+                         const MemoryRefusalReport&           account,
+                         vn::graphics::ReportOnce&            episode,
+                         const vn::graphics::DiagnosticSeverity severity,
+                         const vn::graphics::DiagnosticCategory category,
+                         const char8_t* const                 code)
+{
+    if (episode.shouldReport()) {
+        core.report(deviceDiagnostic(severity, category, code, memoryRefusalSentence(memoryRefusalClause(account.refusal), account)));
+    }
 }
 
 /**
@@ -225,7 +251,8 @@ void DeviceCore::noteMemoryRefusal(const MemoryRefusalReport& account)
 
     // ONE CASE PER CLASS, because each has a different repair - and because an episode that covered two classes would
     // swallow the second. Each carries its own STABLE CODE (`vk.memory.*`), which is what a host or a test matches on;
-    // the category is the coarse class beside it.
+    // the category is the coarse class beside it. `reportMemoryEpisode` owns the episode gate and the sentence, so every
+    // class is stated only by its episode, severity, category and code.
     switch (account.refusal) {
     case MemoryRefusal::Ok: return; // handled above; kept so the switch stays exhaustive without a default
     case MemoryRefusal::DeviceLost:
@@ -234,76 +261,44 @@ void DeviceCore::noteMemoryRefusal(const MemoryRefusalReport& account)
         (void)noteDeviceLost(account.driver_result, "vkAllocateMemory");
         return;
     case MemoryRefusal::OutOfMemory:
-        if (memory_reports.out_of_memory.shouldReport()) {
-            report(deviceDiagnostic(vn::graphics::DiagnosticSeverity::Warning,
-                                    vn::graphics::DiagnosticCategory::ResourcePressure,
-                                    u8"vk.memory.out_of_memory",
-                                    memoryRefusalSentence(memoryRefusalClause(account.refusal), account)));
-        }
+        reportMemoryEpisode(*this, account, memory_reports.out_of_memory, vn::graphics::DiagnosticSeverity::Warning,
+                            vn::graphics::DiagnosticCategory::ResourcePressure, u8"vk.memory.out_of_memory");
         return;
     case MemoryRefusal::BeyondAllocationLimit:
-        if (memory_reports.beyond_allocation_limit.shouldReport()) {
-            // AN UNSUPPORTED REQUEST, NOT PRESSURE: no released content makes a resource shorter, so this is answered
-            // like `NoType` - the content cannot exist on this device as it is stated, and the sentence carries the
-            // ceiling so a host can compare its resource against a number instead of an adjective.
-            report(deviceDiagnostic(vn::graphics::DiagnosticSeverity::Warning,
-                                    vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                    u8"vk.memory.beyond_allocation_limit",
-                                    memoryRefusalSentence(memoryRefusalClause(account.refusal), account)));
-        }
+        // AN UNSUPPORTED REQUEST, NOT PRESSURE: no released content makes a resource shorter, so this is answered like
+        // `NoType` - the content cannot exist on this device as it is stated, and the sentence carries the ceiling so a
+        // host can compare its resource against a number instead of an adjective.
+        reportMemoryEpisode(*this, account, memory_reports.beyond_allocation_limit, vn::graphics::DiagnosticSeverity::Warning,
+                            vn::graphics::DiagnosticCategory::UnsupportedRequest, u8"vk.memory.beyond_allocation_limit");
         return;
     case MemoryRefusal::BeyondBufferLimit:
-        if (memory_reports.beyond_buffer_limit.shouldReport()) {
-            // THE SAME REPAIR AS THE ALLOCATION CEILING - the resource must shrink - and the same class for the same
-            // reason; only the ceiling it names differs (and no allocation was ever asked for: the refusal happened at
-            // `vkCreateBuffer`'s doorstep, see MemoryAllocator::acceptsBufferSize).
-            report(deviceDiagnostic(vn::graphics::DiagnosticSeverity::Warning,
-                                    vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                    u8"vk.memory.beyond_buffer_limit",
-                                    memoryRefusalSentence(memoryRefusalClause(account.refusal), account)));
-        }
+        // THE SAME REPAIR AS THE ALLOCATION CEILING - the resource must shrink - and the same class for the same reason;
+        // only the ceiling it names differs (and no allocation was ever asked for: the refusal happened at
+        // `vkCreateBuffer`'s doorstep, see MemoryAllocator::acceptsBufferSize).
+        reportMemoryEpisode(*this, account, memory_reports.beyond_buffer_limit, vn::graphics::DiagnosticSeverity::Warning,
+                            vn::graphics::DiagnosticCategory::UnsupportedRequest, u8"vk.memory.beyond_buffer_limit");
         return;
     case MemoryRefusal::DriverRefused:
-        if (memory_reports.driver_refused.shouldReport()) {
-            // AN ERROR, NOT A PRESSURE: nothing a host releases changes a device limit or a driver bug, so this is a
-            // fact to escalate rather than a capacity to relieve.
-            report(deviceDiagnostic(vn::graphics::DiagnosticSeverity::Error,
-                                    vn::graphics::DiagnosticCategory::ResourcePressure,
-                                    u8"vk.memory.driver_refused",
-                                    memoryRefusalSentence(memoryRefusalClause(account.refusal), account)));
-        }
+        // AN ERROR, NOT A PRESSURE: nothing a host releases changes a device limit or a driver bug, so this is a fact
+        // to escalate rather than a capacity to relieve.
+        reportMemoryEpisode(*this, account, memory_reports.driver_refused, vn::graphics::DiagnosticSeverity::Error,
+                            vn::graphics::DiagnosticCategory::ResourcePressure, u8"vk.memory.driver_refused");
         return;
     case MemoryRefusal::NoType:
-        if (memory_reports.no_type.shouldReport()) {
-            report(deviceDiagnostic(vn::graphics::DiagnosticSeverity::Warning,
-                                    vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                    u8"vk.memory.no_type",
-                                    memoryRefusalSentence(memoryRefusalClause(account.refusal), account)));
-        }
+        reportMemoryEpisode(*this, account, memory_reports.no_type, vn::graphics::DiagnosticSeverity::Warning,
+                            vn::graphics::DiagnosticCategory::UnsupportedRequest, u8"vk.memory.no_type");
         return;
     case MemoryRefusal::InvalidRequest:
-        if (memory_reports.invalid_request.shouldReport()) {
-            report(deviceDiagnostic(vn::graphics::DiagnosticSeverity::Error,
-                                    vn::graphics::DiagnosticCategory::ContentSkipped,
-                                    u8"vk.memory.invalid_request",
-                                    memoryRefusalSentence(memoryRefusalClause(account.refusal), account)));
-        }
+        reportMemoryEpisode(*this, account, memory_reports.invalid_request, vn::graphics::DiagnosticSeverity::Error,
+                            vn::graphics::DiagnosticCategory::ContentSkipped, u8"vk.memory.invalid_request");
         return;
     case MemoryRefusal::NotOpen:
-        if (memory_reports.not_open.shouldReport()) {
-            report(deviceDiagnostic(vn::graphics::DiagnosticSeverity::Error,
-                                    vn::graphics::DiagnosticCategory::InitFailed,
-                                    u8"vk.memory.not_open",
-                                    memoryRefusalSentence(memoryRefusalClause(account.refusal), account)));
-        }
+        reportMemoryEpisode(*this, account, memory_reports.not_open, vn::graphics::DiagnosticSeverity::Error,
+                            vn::graphics::DiagnosticCategory::InitFailed, u8"vk.memory.not_open");
         return;
     case MemoryRefusal::Internal:
-        if (memory_reports.internal.shouldReport()) {
-            report(deviceDiagnostic(vn::graphics::DiagnosticSeverity::Error,
-                                    vn::graphics::DiagnosticCategory::InitFailed,
-                                    u8"vk.memory.internal",
-                                    memoryRefusalSentence(memoryRefusalClause(account.refusal), account)));
-        }
+        reportMemoryEpisode(*this, account, memory_reports.internal, vn::graphics::DiagnosticSeverity::Error,
+                            vn::graphics::DiagnosticCategory::InitFailed, u8"vk.memory.internal");
         return;
     }
 }
@@ -355,7 +350,7 @@ DeviceCore::SubmissionOutcome DeviceCore::submitAndWait(const VkCommandBuffer co
         if (takeSubmitRefusal()) {
             return VK_ERROR_OUT_OF_HOST_MEMORY; // the test door (see Device::refuseNextSubmit): a failure, not a loss
         }
-        // THE SUBMISSION'S NUMBER, taken where the queue is handed the buffer (see DeviceClock): inside this lock the
+        // THE SUBMISSION'S NUMBER, taken where the queue is handed the buffer (see SubmissionTimeline): inside this lock the
         // numbers follow the order the queue sees, which is what makes "every submission up to N is complete" true.
         outcome.submission = noteSubmission();
         return device_table.vkQueueSubmit2(queue, 1U, &submit, fence);
@@ -372,7 +367,7 @@ DeviceCore::SubmissionOutcome DeviceCore::submitAndWait(const VkCommandBuffer co
     if (outcome.submission != 0 && (outcome.completed || !outcome.submitted)) {
         // THE COMPLETION EVIDENCE THE PARK QUEUE WAITS FOR (see releaseLater): this submission's GPU work is provably
         // done, so every object a release handed over while it was in flight may now go - once every earlier submission
-        // is proven too, which is what the device's watermark folds (see DeviceClock).
+        // is proven too, which is what the device's watermark folds (see SubmissionTimeline).
         noteCompletion(outcome.submission);
     }
     if (outcome.completed) {
@@ -398,7 +393,7 @@ StagingRunResult DeviceCore::runStaging(ReadbackStaging& staging) noexcept
 void DeviceCore::releaseAllParked()
 {
     caches.setRetirement({});
-    const std::lock_guard<std::mutex> clock_held(clock_mutex);
+    const std::lock_guard<std::mutex> timeline_held(timeline_mutex);
     retirement.releaseAll();
 }
 
@@ -410,11 +405,11 @@ void DeviceCore::releaseLater(std::function<void()> destroy)
 void DeviceCore::releaseLater(std::weak_ptr<const void> named, std::function<void()> destroy)
 {
     // THE QUEUE IS THE EVIDENCE: armed (a known slot count) means it can date a park, and it needs no driver to
-    // exist - an idle device still proves its own last submission (see DeviceClock). The act is handed over BY
+    // exist - an idle device still proves its own last submission (see SubmissionTimeline). The act is handed over BY
     // COPY, because a queue that cannot park must not consume what the fallback below still has to run.
     if (retirement.parkingAvailable()) {
-        const std::lock_guard<std::mutex> held(clock_mutex);
-        if (parkRelease(named, destroy, clock)) {
+        const std::lock_guard<std::mutex> held(timeline_mutex);
+        if (parkRelease(named, destroy, timeline)) {
             return;
         }
     }
@@ -432,15 +427,15 @@ void DeviceCore::releaseLater(std::weak_ptr<const void> named, std::function<voi
         (void)device_table.vkDeviceWaitIdle(device);
     }
     {
-        const std::lock_guard<std::mutex> held(clock_mutex);
+        const std::lock_guard<std::mutex> held(timeline_mutex);
         retirement.noteDeviceWait();
     }
     destroy();
 }
 
-bool DeviceCore::parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const DeviceClock& when)
+bool DeviceCore::parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const SubmissionTimeline& when)
 {
-    return retirement.retire(when, [this, named, destroy](const DeviceClock* at) mutable {
+    return retirement.retire(when, [this, named, destroy](const SubmissionTimeline* at) mutable {
         if (at != nullptr && named.use_count() > 1) {
             // STILL NAMED BY A VALUE THIS DEVICE LENT (a pass handle, a frame's read, an entry a frame resolved,
             // a host verb's share): another turn. The park keeps its own share, so the object cannot die before

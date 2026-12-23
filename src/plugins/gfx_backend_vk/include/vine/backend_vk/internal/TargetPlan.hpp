@@ -16,13 +16,13 @@
  * - WHY A FUNCTION AND NOT A CODE PATH. "The target changed" hides three different events whose costs
  *   differ by two orders of magnitude, and only one of them may lose anything:
  *   - the SHAPE changed (attachment count / colour formats / depth format / samples / render pass
- *     structure): render pass compatibility really changed, so the pass graph, the framebuffer and the
- *     pipelines that were compiled against it must be rebuilt;
+ *     structure): the compatibility class really changed, so the images and views are rebuilt and every
+ *     pipeline compiled against the old shape is simply never asked for again;
  *   - the EXTENT changed: the only thing that actually has to be replaced is the images and the views,
- *     plus whatever names those views (framebuffers, descriptor sets) - the render pass, the pass
- *     graph, the content slots and the full-screen program slots must NOT be rebuilt, because a
- *     viewport is dynamic state and every full-screen fragment stage samples by uv. Rebuilding them is
- *     what a resize used to cost (measured: ~26 ms per program slot, ~133 ms for a maximize);
+ *     plus the per-frame descriptors that name those views - the pipelines, the content slots and the
+ *     full-screen program slots must NOT be rebuilt, because a viewport is dynamic state and every
+ *     full-screen fragment stage samples by uv. Rebuilding them is what a resize used to cost (measured:
+ *     ~26 ms per program slot, ~133 ms for a maximize);
  *   - nothing usable arrived yet (a target laid out at 0x0, or a target whose attachments were
  *     invalidated): it must not be drawn into, and the condition must be distinguishable from "the
  *     target is gone".
@@ -42,12 +42,12 @@ VN_BACKEND_VK_NS_BEGIN
 enum class TargetAction : std::uint8_t
 {
     None,          // Usable as it is.
-    Repair,        // Nothing may be drawn into it yet (see RepairReason); no GPU object changes.
-    ResizeInPlace, // Same shape, new extent: replace images/views/framebuffers and re-point descriptors.
-    Rebuild,       // The shape changed: rebuild the pass graph, the framebuffer and the pipelines.
+    Repair,        // No GPU object changes: a zero extent is refused; a fresh/invalidated set's first pass clears.
+    ResizeInPlace, // Same shape, new extent: replace images/views and let the per-frame descriptors re-point.
+    Rebuild,       // The shape changed: rebuild images/views; pipelines for the old shape are never asked for again.
 };
 
-/** @brief Why a target has to be repaired before it can be used. */
+/** @brief Why no GPU object has to change (see TargetDecision). */
 enum class RepairReason : std::uint8_t
 {
     None,        // Not a repair.
@@ -63,10 +63,10 @@ enum class RepairReason : std::uint8_t
  * - What a resize may NOT be allowed to hide here is an extent: pixel size is a runtime resource, not
  *   an identity. What it MUST contain is everything a rebuild really depends on - which is exactly
  *   `RenderPassCompatibility` (attachment formats, the depth format or its absence, the sample count
- *   and the render pass' structure), the same value a pipeline key's compatibility half is built from.
+ *   and the render-pass structure), the same value a pipeline key's compatibility half is built from.
  *   One type, so a target and a pipeline cannot describe different compatibility classes for one pass.
  * - The device formats travel beside the engine's spelling because only the device layer can fill them,
- *   and only they tell two render passes apart that the engine's vocabulary calls the same thing (an
+ *   and only they tell two compatibility classes apart that the engine's vocabulary calls the same thing (an
  *   sRGB surface and a linear RGBA8 image are both "RGBA8"; see RenderPassCompatibility).
  */
 struct VN_BACKEND_VK_API TargetDesc {
@@ -100,8 +100,8 @@ struct TargetDecision {
  * - Precedence is deliberate: an unusable extent decides before a shape change (there is nothing to
  *   rebuild for a 0x0 target), a shape change decides before a resize (compatibility wins over extent),
  *   and a shape change also decides before the load-op repairs - "the first pass in clears" is an
- *   instruction about attachments, and a rebuild replaces the pass those attachments belong to (its
- *   fresh attachments answer Bootstrap on the next plan).
+ *   instruction about attachments, and a rebuild replaces the attachments it describes (the rebuilt
+ *   set carries `fresh`, so its first pass clears without a repair action).
  *
  * @param current What the backend has now.
  * @param wanted What this frame wants.

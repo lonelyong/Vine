@@ -61,7 +61,7 @@ struct BarrierTally;
  *   view whose copy had not even been submitted. A competitor that wants the texture meanwhile copies it for itself,
  *   exactly as it does for a geometry (`FrameAdmissions`).
  * - WHAT "ABSENT" MEANS. A slot whose texture is null, empty or incomplete is not uploaded; the caller binds
- *   @ref fallbackView (or @ref fallbackCubeView for a cube-sampled BaseColor slot) with @ref fallbackSampler and
+ *   @ref standInView (or @ref standInCubeView for a cube-sampled BaseColor slot) with @ref standInSampler and
  *   clears the material's slot bit, so the shader never reads a binding nobody wrote (the slot bits are the
  *   shading's own switch - see ShaderAbi.hpp).
  * - A texture that cannot be represented (a depth format, say) is reported once through @p why and treated as absent;
@@ -93,7 +93,7 @@ class VN_BACKEND_VK_API ContentImages final {
      *   that binds the 2D stand-in, so one answer carries both instead of leaving the cube entry unborrowed while
      *   another batch's abandonment may park it (see `ContentPlanner::resolveTextures`).
      */
-    struct FallbackViews {
+    struct StandInViews {
         TextureView two_d{}; ///< The 1x1 white 2D image (every absent 2D slot).
         TextureView cube{};  ///< The 1x1 white cube image (a cube-sampled BaseColor slot).
     };
@@ -123,13 +123,13 @@ class VN_BACKEND_VK_API ContentImages final {
 
   public:
     /**
-     * @brief Creates the sampler cache and the fallback sampler.
+     * @brief Creates the sampler cache and the stand-in sampler.
      *
      * @param table     The device's entry points (volk table).
      * @param device    The logical device.
      * @param allocator The device's memory pool (every image and staging buffer asks it for a slice).
      * @param held      The content lock proof (the caller holds the caches' lock).
-     * @return true when the fallback sampler exists; on failure nothing is left behind (see @ref destroy).
+     * @return true when the stand-in sampler exists; on failure nothing is left behind (see @ref destroy).
      */
     [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, MemoryAllocator& allocator, const ContentLock::Lock& held);
 
@@ -190,7 +190,7 @@ class VN_BACKEND_VK_API ContentImages final {
     void setMaxTextureExtent(std::uint32_t max_extent, const ContentLock::Lock& held) noexcept;
 
     /**
-     * @brief Hands this cache the device's park queue and completion clock, so a released image can be deferred.
+     * @brief Hands this cache the device's park queue and submission timeline, so a released image can be deferred.
      *
      * @details
      * - THE SAME SEAM `ContentCaches::setRetirement` STATES, for the images that cache owns: a released texture leaves the
@@ -385,7 +385,7 @@ class VN_BACKEND_VK_API ContentImages final {
                                       BatchId                                      batch,
                                       const ContentLock::Lock&                     held,
                                       vn::String*                                  why,
-                                      BarrierTally*                              tally = nullptr);
+                                      BarrierTally*                                tally = nullptr);
 
     /**
      * @brief Gets (or creates) the sampler for @p sampler.
@@ -406,7 +406,7 @@ class VN_BACKEND_VK_API ContentImages final {
     [[nodiscard]] VkSampler samplerFor(const vn::graphics::Sampler& sampler, const ContentLock::Lock& held, vn::String* why = nullptr);
 
     /**
-     * @brief Creates and uploads the 1x1 white 2D and cube fallback images on first use.
+     * @brief Creates and uploads the 1x1 white 2D and cube stand-in images on first use.
      *
      * @details
      * - The 2D stand-in serves every absent 2D slot; the cube stand-in serves a cube-sampled BaseColor
@@ -423,11 +423,14 @@ class VN_BACKEND_VK_API ContentImages final {
      * @note The cube stand-in is built only when the 2D one is usable; a failure there leaves `two_d` usable and
      *       answers a null `cube.view` without overwriting @p why.
      */
-    [[nodiscard]] FallbackViews
-    ensureFallback(VkCommandBuffer commands, BatchId batch, const ContentLock::Lock& held, vn::String* why, BarrierTally* tally = nullptr);
+    [[nodiscard]] StandInViews ensureStandIns(VkCommandBuffer            commands,
+                                               BatchId                    batch,
+                                               const ContentLock::Lock&   held,
+                                               vn::String*                why,
+                                               BarrierTally*              tally = nullptr);
 
     /**
-     * @brief Gets the 1x1 white 2D view every absent 2D slot is bound to (null until @ref ensureFallback succeeded).
+     * @brief Gets the 1x1 white 2D view every absent 2D slot is bound to (null until @ref ensureStandIns succeeded).
      *
      * @note
      * - THE STAND-IN IS A SHARED CONSTANT, NOT AN ASSET: it is the same one pixel for every pass of every driver, so a
@@ -436,25 +439,25 @@ class VN_BACKEND_VK_API ContentImages final {
      *   (see @ref batchAbandoned), which is what keeps a black stand-in from outliving the frame that failed to fill it.
      *
      * @param held The content lock proof (the caller holds the caches' lock).
-     * @return The 2D stand-in's view, or `VK_NULL_HANDLE` before the fallback was built.
+     * @return The 2D stand-in's view, or `VK_NULL_HANDLE` before the stand-in was built.
      */
-    VkImageView fallbackView(const ContentLock::Lock& held) const noexcept;
+    VkImageView standInView(const ContentLock::Lock& held) const noexcept;
 
     /**
      * @brief Gets the 1x1x6 cube stand-in a cube-sampled BaseColor slot binds when its map is absent.
      *
      * @param held The content lock proof (the caller holds the caches' lock).
-     * @return The cube view, or `VK_NULL_HANDLE` before the fallback was built.
+     * @return The cube view, or `VK_NULL_HANDLE` before the stand-in was built.
      */
-    VkImageView fallbackCubeView(const ContentLock::Lock& held) const noexcept;
+    VkImageView standInCubeView(const ContentLock::Lock& held) const noexcept;
 
     /**
-     * @brief Gets the sampler the fallback and absent slots are read with.
+     * @brief Gets the sampler the stand-in and absent slots are read with.
      *
      * @param held The content lock proof (the caller holds the caches' lock).
-     * @return The fallback sampler, or `VK_NULL_HANDLE` before @ref create.
+     * @return The stand-in sampler, or `VK_NULL_HANDLE` before @ref create.
      */
-    VkSampler fallbackSampler(const ContentLock::Lock& held) const noexcept;
+    VkSampler standInSampler(const ContentLock::Lock& held) const noexcept;
 
   private:
     struct Impl;

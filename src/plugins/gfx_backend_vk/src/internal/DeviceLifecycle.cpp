@@ -16,17 +16,17 @@
 #include <vine/backend_vk/internal/ContentCaches.hpp>
 #include <vine/backend_vk/internal/DeviceChoice.hpp>
 #include <vine/backend_vk/internal/FrameDriver.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/PipelineCacheFile.hpp>
+#include <vine/backend_vk/internal/RetirementQueue.hpp>
 #include <vine/backend_vk/internal/SampleCounts.hpp>
+#include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/backend_vk/internal/WindowSystem.hpp>
 #include <vine/graphics/Capabilities.hpp>
-#include <vine/backend_vk/internal/DeviceClock.hpp>
-#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/RenderDiagnostic.hpp>
 #include <vine/graphics/ReportOnce.hpp>
-#include <vine/backend_vk/internal/RetirementQueue.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -224,7 +224,7 @@ bool SessionOpen::probeLoader()
     // THE WINDOW API THIS BUILD SERVES needs its instance extensions: on X11 both are named (xcb for a Qt host, Xlib
     // for the window `windowing::createWindow()` creates). EVERY ONE THE LOADER OFFERS IS ENABLED, and an API whose
     // extension the loader does not offer is absent from the instance: a handle that needs it is refused by
-    // `createArea` with that API's own sentence. Requiring the whole pair here would refuse a window the other half
+    // `createSurface` with that API's own sentence. Requiring the whole pair here would refuse a window the other half
     // can serve (review F6: one rule at the session, the precise answer at the handle).
     const std::span<const char* const> platform_extensions = WindowSystem::instanceExtensions();
     if (vkEnumerateInstanceExtensionProperties(nullptr, &extension_count, nullptr) == VK_SUCCESS && extension_count > 0U) {
@@ -251,7 +251,7 @@ bool SessionOpen::probeLoader()
 bool SessionOpen::openPresentation()
 {
     // AT LEAST ONE SURFACE API HAS TO EXIST: with none, no window can present and the session runs off-screen. A
-    // missing half is not fatal - the handle that needs it is refused where it is named (see `createArea`).
+    // missing half is not fatal - the handle that needs it is refused where it is named (see `createSurface`).
     const bool has_platform_extensions = !served_platform_extensions_.empty();
 
     // THE WINDOW HALF: its early refusals, the Probe own window and the creation-input Handle target live in
@@ -651,8 +651,8 @@ bool SessionOpen::createDevice()
 bool SessionOpen::createSessionDriver()
 {
     // THE FRAME DRIVER: a session owns the command machinery a frame needs, and this device drives its frames through
-    // it (see FrameDriver). Its clock window is registered here too, which is what arms the park queue.
-    core_.clock = DeviceClock{};
+    // it (see FrameDriver). Its submission timeline is reset here too, which is what arms the park queue.
+    core_.timeline = SubmissionTimeline{};
     switch (core_.session->create()) {
     case FrameDriver::CreateRefusal::Ok: break;
     case FrameDriver::CreateRefusal::CommandPool:
@@ -758,7 +758,7 @@ void SessionOpen::probeCapabilities()
     // `timestampValidBits` beside the period - one rule, the same one `GpuTimings` below advertises.
     core_.timestamp_period = properties.limits.timestampPeriod;
     if (queueWritesTimestamps(core_.timestamp_valid_bits, core_.timestamp_period)) {
-        // A pool that came up engages the driver's frame clock (see FrameDriver::ensureTimestampQueries).
+        // A pool that came up engages the driver's timestamp clock (see FrameDriver::ensureTimestampQueries).
         (void)core_.session->ensureTimestampQueries(2U);
     }
 
@@ -775,7 +775,7 @@ void SessionOpen::probeCapabilities()
     if (wanted_features_.samplerAnisotropy == VK_TRUE && properties.limits.maxSamplerAnisotropy > 1.0F) {
         caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::AnisotropicFiltering);
     }
-    // GPU TIMINGS ANSWERS FOR THE QUEUE THIS BACKEND RUNS ON (review 30): the same `queueWritesTimestamps` the clock
+    // GPU TIMINGS ANSWERS FOR THE QUEUE THIS BACKEND RUNS ON (review 30): the same `queueWritesTimestamps` the frame timing
     // above engages, so the advertised feature and the report that carries the timings can never disagree.
     if (queueWritesTimestamps(core_.timestamp_valid_bits, core_.timestamp_period)) {
         caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::GpuTimings);
@@ -811,7 +811,7 @@ void SessionOpen::probeCapabilities()
     // and the cache refuses the state that would be the (N+1)th instead of creating it (see 2.27).
     caps.limits.max_sampler_count     = properties.limits.maxSamplerAllocationCount;
     // THE EXTENT A TARGET MAY DECLARE IS THE SMALLEST OF FIVE ANSWERS (review 28): an attachment is an image
-    // (`maxImageDimension2D`), the pass states a framebuffer extent (`maxFramebufferWidth` / `maxFramebufferHeight`)
+    // (`maxImageDimension2D`), the rendering instance covers an extent (`maxFramebufferWidth` / `maxFramebufferHeight`)
     // and a viewport (`maxViewportDimensions`), and one target must fit all of them - so the ceiling is their minimum,
     // read once here and refused by the table that builds the target, never handed to `vkCreateImage` as an extent
     // whose failure shape is the driver's. Vulkan guarantees 4096 for each, so a conformant device answers at least
@@ -916,10 +916,10 @@ void SessionOpen::armRetirement()
 {
     // THE PARK QUEUE'S WINDOW: a parked object must outlive the slot that could still name it, so the queue needs the
     // number of frames this device may have in flight. No driver has to exist for that - the watermark counts the
-    // device's own submissions (see DeviceClock).
+    // device's own submissions (see SubmissionTimeline).
     core_.retirement.setSlots(DeviceCore::kFramesInFlight);
     // THE PARK SEAM, not the queue itself: the caches ask the DEVICE "when may this go?", and the device answers with
-    // its clock and its queue (see DeviceCore::releaseLater). That is what lets two drivers share one clock safely.
+    // its timeline and its queue (see DeviceCore::releaseLater). That is what lets two drivers share one timeline safely.
     core_.caches.setRetirement(
         [core = &core_](std::weak_ptr<const void> named, std::function<void()> destroy) { core->releaseLater(std::move(named), std::move(destroy)); });
 }
@@ -1068,7 +1068,7 @@ void DeviceCore::close()
     publishCapabilities(Capabilities{});
     // THE NEXT SESSION STARTS WITH NOTHING REPORTED: these episodes are about one session's wiring and one session's
     // answers, so the rebuild a lost device needs must be able to tell its own story (see ReportOnce). The target
-    // table's six episodes are re-armed by its own `open()`.
+    // table's build-refusal episodes are re-armed by its own `open()`.
     prepare_target_report.rearm();
     depth_resolve_supported = false;
     device_lost             = false;

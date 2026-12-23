@@ -39,6 +39,7 @@
 #include <vine/math/Matrix4x4.hpp>
 
 #include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/DeviceCore.hpp>
 #include <vine/backend_vk/internal/HostBuffer.hpp>
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
 
@@ -488,8 +489,8 @@ TEST(VkMemoryAllocatorTest, FreeNeighboursMergeSoThePoolIsReused)
     std::array<vn::backend_vk::MemorySlice, 4> quarters{};
     for (vn::backend_vk::MemorySlice& slice : quarters) {
         slice = fixture.allocator.allocate(AllocationDevice::requirement(kQuarter, 256U),
-                                           vn::backend_vk::MemoryUsage::DeviceLocal,
-                                           vn::backend_vk::MemoryKind::Linear);
+                                           vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                           vn::backend_vk::MemoryTiling::Linear);
         ASSERT_TRUE(slice.valid()) << "a quarter of the block did not fit an empty block";
     }
     EXPECT_EQ(fixture.allocator.stats().blocks, 1U) << "four quarters of a block needed more than one block";
@@ -499,8 +500,8 @@ TEST(VkMemoryAllocatorTest, FreeNeighboursMergeSoThePoolIsReused)
     EXPECT_FALSE(quarters[0].valid()) << "release did not clear the slice it took";
 
     vn::backend_vk::MemorySlice half = fixture.allocator.allocate(AllocationDevice::requirement(kQuarter * 2U, 256U),
-                                                                 vn::backend_vk::MemoryUsage::DeviceLocal,
-                                                                 vn::backend_vk::MemoryKind::Linear);
+                                                                 vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                 vn::backend_vk::MemoryTiling::Linear);
     ASSERT_TRUE(half.valid()) << "the two released quarters did not merge back into one range";
     EXPECT_EQ(fixture.allocator.stats().blocks, 1U) << "a merged range still needed a new block";
     EXPECT_EQ(half.offset, 0U) << "the merged range was not the one the first two quarters gave back";
@@ -544,8 +545,8 @@ TEST(VkMemoryAllocatorTest, AStreamLandsInTheLargestDeviceLocalHeapAndIsWritable
         host_writable = host_writable || ((flags & kLocal) == kLocal && (flags & kCoherent) == kCoherent && heap_size(type) == largest_local);
     }
     vn::backend_vk::MemorySlice stream = fixture.allocator.allocate(AllocationDevice::requirement(4096U, 256U),
-                                                                    vn::backend_vk::MemoryUsage::Stream,
-                                                                    vn::backend_vk::MemoryKind::Linear);
+                                                                    vn::backend_vk::MemoryPurpose::Stream,
+                                                                    vn::backend_vk::MemoryTiling::Linear);
     ASSERT_TRUE(stream.valid()) << "a stream allocation did not resolve to device-local memory";
     EXPECT_EQ(fixture.allocator.hostVisible(stream), host_writable)
         << "a stream is host-writable exactly when its device-local heap offers a coherent host-visible type (T67)";
@@ -566,14 +567,14 @@ TEST(VkMemoryAllocatorTest, LinearAndOptimalDoNotShareAGranularityPage)
     }
 
     vn::backend_vk::MemorySlice linear = fixture.allocator.allocate(AllocationDevice::requirement(1000U, 256U),
-                                                                          vn::backend_vk::MemoryUsage::DeviceLocal,
-                                                                          vn::backend_vk::MemoryKind::Linear);
+                                                                          vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                          vn::backend_vk::MemoryTiling::Linear);
     ASSERT_TRUE(linear.valid());
     EXPECT_EQ(linear.offset, 0U) << "the first allocation did not start at the block's beginning";
 
     vn::backend_vk::MemorySlice optimal = fixture.allocator.allocate(AllocationDevice::requirement(1000U, 256U),
-                                                                           vn::backend_vk::MemoryUsage::DeviceLocal,
-                                                                           vn::backend_vk::MemoryKind::Optimal);
+                                                                           vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                           vn::backend_vk::MemoryTiling::Optimal);
     ASSERT_TRUE(optimal.valid());
     EXPECT_GE(optimal.offset, AllocationDevice::kGranularity)
         << "an optimally tiled image was placed in the page a buffer occupies";
@@ -581,8 +582,8 @@ TEST(VkMemoryAllocatorTest, LinearAndOptimalDoNotShareAGranularityPage)
     // ... AND A BUFFER AFTER IT MAY REUSE THE GAP the rule left BELOW the image: the rule constrains pages, not
     // ordering, so what must hold is that no page holds one of each kind - not that the buffer sits after the image.
     vn::backend_vk::MemorySlice buffer = fixture.allocator.allocate(AllocationDevice::requirement(1000U, 256U),
-                                                                    vn::backend_vk::MemoryUsage::DeviceLocal,
-                                                                    vn::backend_vk::MemoryKind::Linear);
+                                                                    vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                    vn::backend_vk::MemoryTiling::Linear);
     ASSERT_TRUE(buffer.valid());
     const VkDeviceSize granularity = AllocationDevice::kGranularity;
     const auto         round_up    = [granularity](const VkDeviceSize value) { return ((value + granularity - 1U) / granularity) * granularity; };
@@ -615,8 +616,8 @@ TEST(VkMemoryAllocatorTest, ARefusedBlockSaysWhichKindOfFailureItIs)
     };
     const auto ask = [&fixture](vn::backend_vk::MemoryRefusal& refusal) {
         return fixture.allocator.allocate(AllocationDevice::requirement(4096U, 256U),
-                                          vn::backend_vk::MemoryUsage::DeviceLocal,
-                                          vn::backend_vk::MemoryKind::Linear,
+                                          vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                          vn::backend_vk::MemoryTiling::Linear,
                                           &refusal);
     };
 
@@ -670,8 +671,8 @@ TEST(VkMemoryAllocatorTest, ARefusalSaysHowMuchRoomThePoolStillHas)
     std::array<vn::backend_vk::MemorySlice, 8> slices{};
     for (vn::backend_vk::MemorySlice& slice : slices) {
         slice = fixture.allocator.allocate(AllocationDevice::requirement(kSlice, 256U),
-                                           vn::backend_vk::MemoryUsage::DeviceLocal,
-                                           vn::backend_vk::MemoryKind::Linear);
+                                           vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                           vn::backend_vk::MemoryTiling::Linear);
         ASSERT_TRUE(slice.valid()) << "the fixture's block did not hold eight slices";
     }
     fixture.allocator.release(slices[1]);
@@ -688,8 +689,8 @@ TEST(VkMemoryAllocatorTest, ARefusalSaysHowMuchRoomThePoolStillHas)
     vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
     const vn::backend_vk::MemorySlice refused =
         fixture.allocator.allocate(AllocationDevice::requirement(200U * 1024U, 256U),
-                                   vn::backend_vk::MemoryUsage::DeviceLocal,
-                                   vn::backend_vk::MemoryKind::Linear,
+                                   vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                   vn::backend_vk::MemoryTiling::Linear,
                                    &refusal);
     EXPECT_FALSE(refused.valid());
     EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::OutOfMemory);
@@ -725,8 +726,8 @@ TEST(VkMemoryAllocatorTest, AResourceLargerThanItsHeapIsRefusedWithoutAskingTheD
     vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
     const vn::backend_vk::MemorySlice slice =
         pool.allocator.allocate(AllocationDevice::requirement(kHeap * 2U, 256U),
-                                vn::backend_vk::MemoryUsage::DeviceLocal,
-                                vn::backend_vk::MemoryKind::Linear,
+                                vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                vn::backend_vk::MemoryTiling::Linear,
                                 &refusal);
 
     EXPECT_FALSE(slice.valid());
@@ -761,8 +762,8 @@ TEST(VkMemoryAllocatorTest, AResourceLargerThanTheDevicesAllocationCeilingIsRefu
     vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
     const vn::backend_vk::MemorySlice slice =
         pool.allocator.allocate(AllocationDevice::requirement(kCeiling + 1U, 256U),
-                                vn::backend_vk::MemoryUsage::DeviceLocal,
-                                vn::backend_vk::MemoryKind::Linear,
+                                vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                vn::backend_vk::MemoryTiling::Linear,
                                 &refusal);
 
     EXPECT_FALSE(slice.valid());
@@ -790,8 +791,8 @@ TEST(VkMemoryAllocatorTest, ARequestAtTheCeilingIsNotRefusedByIt)
     vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
     const vn::backend_vk::MemorySlice slice =
         pool.allocator.allocate(AllocationDevice::requirement(kHeap, 256U),
-                                vn::backend_vk::MemoryUsage::DeviceLocal,
-                                vn::backend_vk::MemoryKind::Linear,
+                                vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                vn::backend_vk::MemoryTiling::Linear,
                                 &refusal);
 
     EXPECT_FALSE(slice.valid());
@@ -818,8 +819,8 @@ TEST(VkMemoryAllocatorTest, ABlockRoundedUpTo64KiBStaysInsideTheCeiling)
     vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
     const vn::backend_vk::MemorySlice slice =
         pool.allocator.allocate(AllocationDevice::requirement(kHeap - 31U * 1024U, 256U),
-                                vn::backend_vk::MemoryUsage::DeviceLocal,
-                                vn::backend_vk::MemoryKind::Linear,
+                                vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                vn::backend_vk::MemoryTiling::Linear,
                                 &refusal);
 
     EXPECT_FALSE(slice.valid());
@@ -847,8 +848,8 @@ TEST(VkMemoryAllocatorTest, AnUnstatedCeilingRefusesNothing)
     vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
     const vn::backend_vk::MemorySlice slice =
         pool.allocator.allocate(AllocationDevice::requirement(4096U, 256U),
-                                vn::backend_vk::MemoryUsage::DeviceLocal,
-                                vn::backend_vk::MemoryKind::Linear,
+                                vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                vn::backend_vk::MemoryTiling::Linear,
                                 &refusal);
 
     EXPECT_FALSE(slice.valid());
@@ -930,7 +931,7 @@ TEST(VkMemoryAllocatorTest, AnUnstatedBufferCeilingRefusesNothing)
     // refuse every buffer this backend makes. A closed pool states nothing, so no device is needed to ask.
     vn::backend_vk::MemoryAllocator allocator;
     vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::OutOfMemory;
-    EXPECT_TRUE(allocator.acceptsBufferSize(4ULL * 1024ULL * 1024ULL * 1024ULL, vn::backend_vk::MemoryUsage::HostVisible, &refusal));
+    EXPECT_TRUE(allocator.acceptsBufferSize(4ULL * 1024ULL * 1024ULL * 1024ULL, vn::backend_vk::MemoryPurpose::HostVisible, &refusal));
     EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::Ok) << "an unstated buffer ceiling was read as a ceiling of zero";
 }
 
@@ -950,7 +951,7 @@ TEST(VkMemoryAllocatorTest, TheBufferCeilingRefusalReachesTheSinkWithItsNumbers)
     std::vector<vn::backend_vk::MemoryRefusalReport> reported;
     allocator.setFailureSink([&reported](const vn::backend_vk::MemoryRefusalReport& report) { reported.push_back(report); });
 
-    EXPECT_FALSE(allocator.acceptsBufferSize(kFabricatedBufferCeiling + 4096U, vn::backend_vk::MemoryUsage::HostVisible));
+    EXPECT_FALSE(allocator.acceptsBufferSize(kFabricatedBufferCeiling + 4096U, vn::backend_vk::MemoryPurpose::HostVisible));
     ASSERT_EQ(reported.size(), 1U);
     EXPECT_EQ(reported.front().refusal, vn::backend_vk::MemoryRefusal::BeyondBufferLimit);
     EXPECT_EQ(reported.front().requested_bytes, kFabricatedBufferCeiling + 4096U);
@@ -1006,6 +1007,42 @@ TEST(VkMemoryAllocatorTest, EveryRefusalHasItsOwnClauseAndOkHasNone)
     }
 }
 
+TEST(VkMemoryAllocatorTest, EveryMemoryPurposeHasItsOwnClauseAndStreamNamesDeviceLocalMemory)
+{
+    // THE SENTENCE'S MEMORY WORDS ARE A VALUE TOO (see memoryPurposeClause): a stream is DEVICE-LOCAL memory, so a
+    // refusal must not call it host-visible; the walk pins one distinct phrase per purpose and the DeviceCore report
+    // below pins that the sentence actually reads the purpose's phrase.
+    using vn::backend_vk::MemoryPurpose;
+    constexpr MemoryPurpose kPurposes[] = { MemoryPurpose::DeviceLocal, MemoryPurpose::HostVisible, MemoryPurpose::Stream };
+    for (const MemoryPurpose purpose : kPurposes) {
+        const char8_t* const clause = vn::backend_vk::memoryPurposeClause(purpose);
+        ASSERT_NE(clause, nullptr);
+        EXPECT_GT(std::u8string_view(clause).size(), 0U);
+    }
+    for (std::size_t left = 0; left < std::size(kPurposes); ++left) {
+        for (std::size_t right = left + 1U; right < std::size(kPurposes); ++right) {
+            EXPECT_NE(std::u8string_view(vn::backend_vk::memoryPurposeClause(kPurposes[left])),
+                      std::u8string_view(vn::backend_vk::memoryPurposeClause(kPurposes[right])))
+                << "two purposes share one memory clause";
+        }
+    }
+
+    vn::backend_vk::DeviceCore core;
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    core.report_sink = [&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); };
+    vn::backend_vk::MemoryRefusalReport report;
+    report.refusal         = vn::backend_vk::MemoryRefusal::OutOfMemory;
+    report.driver_result   = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    report.purpose         = MemoryPurpose::Stream;
+    report.requested_bytes = 4096U;
+    report.type_index      = 0U;
+    core.noteMemoryRefusal(report);
+    ASSERT_EQ(reported.size(), 1U);
+    const std::u8string_view text = reported.front().message.std_u8str_view();
+    EXPECT_NE(text.find(u8"device-local stream memory"), std::u8string_view::npos);
+    EXPECT_EQ(text.find(u8"host-visible"), std::u8string_view::npos) << "a stream was reported as host-visible memory";
+}
+
 TEST(VkMemoryAllocatorTest, AllocationBeforeOpenIsAWiringDefectNotOutOfMemory)
 {
     // A CLOSED POOL IS A BUG IN THIS BACKEND, NOT A FULL DEVICE. Saying "out of memory" here sends a host looking for
@@ -1020,8 +1057,8 @@ TEST(VkMemoryAllocatorTest, AllocationBeforeOpenIsAWiringDefectNotOutOfMemory)
 
     vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
     const vn::backend_vk::MemorySlice slice = allocator.allocate(requirements,
-                                                                 vn::backend_vk::MemoryUsage::DeviceLocal,
-                                                                 vn::backend_vk::MemoryKind::Linear,
+                                                                 vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                 vn::backend_vk::MemoryTiling::Linear,
                                                                  &refusal);
     EXPECT_FALSE(slice.valid());
     EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::NotOpen);

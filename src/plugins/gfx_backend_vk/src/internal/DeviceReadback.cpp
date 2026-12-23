@@ -13,12 +13,12 @@
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
 #include <vine/backend_vk/internal/DeviceCore.hpp>
+#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/ImageLayout.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
-#include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/graphics/Readback.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 

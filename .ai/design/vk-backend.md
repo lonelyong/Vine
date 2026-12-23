@@ -292,13 +292,13 @@ and every cache has a witness a test can read.**
 ### 2.11 One `Device` object = one session pool (`G1` / `G8`)
 
 - **What it is**: this plugin's `Device` is both the **device pool** and **its own session**: one `VkInstance` / `VkPhysicalDevice` / `VkDevice` / graphics queue, one
-  device-level content cache and target table, one `DeviceClock` + `RetirementQueue`; `createFrameDriver()` lends an additional `FrameDriver`.
+  device-level content cache and target table, one `SubmissionTimeline` + `RetirementQueue`; `createFrameDriver()` lends an additional `FrameDriver`.
   `RenderDevice::executor()` answers the device's own driver.
-- **The frame machinery** lives in the driver — command pool / fence / timestamp pool / frame books / `FrameGate` / clock window; the device owns it and destroys it in
+- **The frame machinery** lives in the driver — command pool / fence / timestamp pool / frame books / `FrameGate` / driver id; the device owns it and destroys it in
   `DeviceCore::close()`; the frame body (`executeFrame` / `prepareFrame` / `frameReport`) is in the driver too, and `Device` keeps three one-line forwards.
   The shared device state lives in `DeviceCore` (`include/vine/backend_vk/internal/DeviceCore.hpp`), which owns the session's life as well — `open()` (the ordered
   bring-up, defined in `src/internal/DeviceLifecycle.cpp`) and `close()` (the ordered shut-down): the Vulkan handles, the memory pool, the content caches, the
-  target table, the clock + park queue, the locks and the device-level report episodes. `DeviceWindows`
+  target table (with its build-refusal episodes, re-armed by `open()`), the submission timeline + park queue, the locks and the device-level report episodes. `DeviceWindows`
   (`include/vine/backend_vk/internal/DeviceWindows.hpp`, `src/internal/DeviceWindows.cpp`) is the window half it holds: the window system, the Probe own window,
   the presented targets and the one presentation state `capabilities().presentation` answers from. `FrameDriver`
   (`include/vine/backend_vk/internal/FrameDriver.hpp`, `src/internal/FrameDriver.cpp`) is the first-class per-driver unit that borrows the core. `Device.cpp` keeps
@@ -312,7 +312,7 @@ and every cache has a witness a test can read.**
   (they may wait for a frame, they do not race it); `DeviceCore::close()` takes EXCLUSIVE too. **A host verb called from a frame-body thread gets an empty lease**: it answers its own
   refusal value (a read answers `Failed`, a target creation answers `UnsupportedSurface`, a counter answers 0) and reports **one** `vk.device.reentry` (`G4`: a refusal
   must be heard rather than silently continuing). The report sink's lock is **recursive**, because a sink may itself call back (a second report from the same thread is
-  that `vk.device.reentry`). Around it sits a set of small locks: `clock_mutex` (`DeviceClock` + `RetirementQueue`, both this module's types, documented as not
+  that `vk.device.reentry`). Around it sits a set of small locks: `timeline_mutex` (`SubmissionTimeline` + `RetirementQueue`, both this module's types, documented as not
   thread-safe with the device supplying their lock, `P4`), one for the allocator, one for the target map, one for the report sink, one for the published capabilities
   (`DeviceCore::publishCapabilities` / `capabilities`: a whole value any thread reads, N6), one for each session's default program and its books. The window half takes
   no lock of its own: a frame or host verb that reaches `DeviceWindows` holds `body_gate` (its bring-up is `initialize()`'s, before any frame), and `capabilities().presentation` reads `DeviceWindows::presenting()`. `presenting_` is a relaxed atomic because that read is askable from any thread (`graphics-sessions.md` N6) while a frame thread pumps the window or a host verb ends it. `FrameTimeline` supports several open frames (a number is minted when a frame opens). Texture staging and replaced images belong to
@@ -322,7 +322,7 @@ and every cache has a witness a test can read.**
 - **Release**: `releaseContent` (five overloads: `Object`, `Material`, `MaterialInstance`, the two `Buffer`s) and `releaseRenderTarget` do not take the body gate: they wait for one cache operation only (the lock the frame head's
   resolution holds), and safety comes from the cache lock + park + the watermark's open-frame rule. An entry in `targets` is a `shared_ptr<TargetObjects>` (a release hands
   the reference to the park, and a frame that already resolved it still holds a valid pointer), `released_nodes` is atomic, and the queue's readers
-  (`retirementNumbers` / `frameReport`) take `clock_mutex` too.
+  (`retirementNumbers` / `frameReport`) take `timeline_mutex` too.
 - **Three pieces of frame scratch**: `ContentDraw` is not one object that holds everything but three: `ContentCaches` (**the device**: its one `ContentLock` over the
   three units `ContentPrograms` / `ContentGeometry` / `ContentImages`, with the layouts / pipeline cache those units own), `FrameScratch` (**the driver**: the constant
   ring + the descriptor pool + the set tables + `frame_index`), and `ContentDraw` itself (**the recorder**: it borrows the first two and has `beginFrame` /
@@ -427,7 +427,7 @@ and every cache has a witness a test can read.**
 
 - **What it is**: `releaseContent` / `releaseRenderTarget` **forget the cache entry on the spot** (the residency count drops immediately and the next frame uploads again),
   while the Vulkan object behind it goes to `RetirementQueue.hpp` and is destroyed only once the device's completion watermark has passed that
-  submission. The evidence is `DeviceClock.hpp`'s SUBMISSION SEQUENCE (`ADR-2026-11-24-completion-belongs-to-the-submission`): every
+  submission. The evidence is `SubmissionTimeline.hpp`'s submission sequence (`ADR-2026-11-24-completion-belongs-to-the-submission`): every
   `vkQueueSubmit2` takes the next number inside the queue's lock and reports that number's proof after its fence, and the watermark is the oldest
   unproven submission minus one. Driver registration (`addDriver` / `removeDriver`) is identity only - the watermark never consults it, which is what
   keeps an idle engine from freezing every parked release.
@@ -468,7 +468,7 @@ and every cache has a witness a test can read.**
 - **Lock and frame-head snapshot**: `ContentCaches` owns **one lock** (`ContentLock`, non-reentrant; its `ContentLock::Lock` guard is default-private, so only `lock()` can
   make one) and a frame takes it **once, at the frame head**: `ContentPlanner::planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports` write what each draw
   call needs (pipeline, vertex / index / instance buffer handles, material, texture view / sampler, shadow sampler) **by value** into `FrameHead::DrawPlan` (the frame-level
-  texture / sampler facts hang off `FrameHead`), and texture uploads are recorded into the frame's own command buffer at the frame head (outside a render pass, the only
+  texture / sampler facts hang off `FrameHead`), and texture uploads are recorded into the frame's own command buffer at the frame head (outside any rendering instance, the only
   legal place). **The recording path afterwards takes no lock and touches no cache entry**; when an entry is replaced or released the old object **parks to the watermark**
   through `ContentParkFn`, so "the values resolved at the frame head" stay valid for the whole frame (`G10`). The `ContentLock::Lock&` parameter turns "I hold the lock" into
   compile-time evidence (`G4`).
@@ -519,7 +519,7 @@ and every cache has a witness a test can read.**
 
 ### 2.18 The target table: objects, shapes and one holder per frame (`G1` / `G6` / `G7`)
 - **What it is**: the device holds one `TargetTable` — from the host's `RenderTarget*` to the `TargetObjects` it becomes (map + shape cache + build / rebuild / repair), the
-  seven target-refusal episodes, and the per-frame claims (`RenderTarget* → FrameDriverId`) **are three questions of one table**; `claim(driver)` issues a frame-scoped
+  one episode per target-refusal cause (collected in `TargetTable::Episodes`, re-armed by `open()`), and the per-frame claims (`RenderTarget* → FrameDriverId`) **are three questions of one table**; `claim(driver)` issues a frame-scoped
   `Claims` (mutual exclusion, so neither a liveness probe (`wptr`) nor a lock, `C5`);
   `executeFrame` and `prepareFrame` `claim` each pass' targets **before `ensure`**. On a conflict that pass **is skipped** (the frame's other passes still run) and  `vk.target.claim_conflict` is reported — **one per (target, episode)**, the episode ending after a frame or a preparation without a conflict.
 - **Why per pass rather than per frame**: one local conflict must not be amplified into "the frame failed"; the conflict takes the existing "this device cannot build this
@@ -543,7 +543,7 @@ and every cache has a witness a test can read.**
   picture; with `borrow` made a no-op the pool loses the streams and the picture is black),
   `VkMultiSessionTest.AReleaseRacingAFramesContentNeverLeavesACommandBufferNamingAFreedBuffer` (the interleaving is not
   forced; every interleaving must have a legal answer), `CoreRetirementQueueTest.AReleaseCallbackMayParkSomethingNew`
-  (a release act is handed the clock, which is what lets it ask for another window without the lock it runs under).
+  (a release act is handed the submission timeline, which is what lets it ask for another window without the lock it runs under).
 - **Why `ensure` answers the record, not a boolean**: the borrowed pointer a pass keeps must be the record the build left behind, taken under the same map lock. A release
   does **not** wait for the frames in flight (`R6`), so it can erase the entry at any moment — a boolean answer resolved by a second `lookup` was one lock late, and that
   call answered null for exactly that release (`G4`: one call, one answer; `G10`: the window was a lifetime the caller had to re-prove). The answer is a `shared_ptr`, so a
@@ -623,7 +623,7 @@ and every cache has a witness a test can read.**
   (`resolveFrameHead`), so the warm-up's separate texture path is gone and a prepared texture is found resident by the
   frame that samples it (§2.21).
 - **The frame's own state has an owner** (`FrameRecording`, the driver's): what it claimed, the depths it lends, the
-  records it moved, the clock's sample buffer, its counters and its labels. Those were a dozen locals in one long
+  records it moved, the timestamp sample buffer, its counters and its labels. Those were a dozen locals in one long
   function and, in part, stack containers rebuilt per frame; they are one value the frame's phases read and write,
   `clear()`ed per frame with its capacity kept.
 - **A PASS ALSO OWNS WHAT IT READS** (`FrameHead::Pass::sources` / `shadow_map`, review 9 `K7`): the walk already
@@ -649,7 +649,7 @@ and every cache has a witness a test can read.**
   machinery is listed in one object). Three indexings over one list is exactly the shape that lets a report name the
   wrong pass, and a per-frame allocate/free pair is the frame machinery's own cost paid outside the machine.
 - **Boundary**: the PASS VALUE is a structure change with no behaviour - the 197 `test_vk` cases did not move,
-  `FrameHead::storageGrows` still answers what it did, and the clock's per-pass spans are what F13 says they are. The
+  `FrameHead::storageGrows` still answers what it did, and the timestamp clock's per-pass spans are what F13 says they are. The
   read-set half is the one behaviour change here: it is stated as `N10` and pinned by its own case, and the rest of the
   suite was unchanged by it.
 
@@ -677,7 +677,7 @@ and every cache has a witness a test can read.**
 - **Boundary**: the 1x1 stand-ins (a 2D view and a 6-face cube view, each matching the sampler kind that binds it)
   are SHARED CONSTANTS, not assets (§6.19 P19): a frame that finds one mid-fill binds it rather than dropping every
   draw that needs it, and the one thing not shared is its failure - a batch that never ran drops it, so the next frame
-  makes a fresh one. A frame that resolves the stand-ins borrows BOTH entries for its life (`FallbackViews`), because a
+  makes a fresh one. A frame that resolves the stand-ins borrows BOTH entries for its life (`StandInViews`), because a
   batch that never ran parks a stand-in while the frame that bound the other may still be recording.
   `ContentImages::Progress::pending` / `pending_bytes` say what is
   recorded and not yet proven, and they are deliberately NOT part of `live`.
@@ -720,7 +720,7 @@ and every cache has a witness a test can read.**
   staging buffer was created inside the copy loop, so the first faces were already recorded when a later allocation
   failed - and the failure path then ran `destroyEntry`, an immediate `vkDestroyImage`, while the caller's command buffer
   held the barrier into `TRANSFER_DST` and the copies of the faces built so far. The frame went on to submit that
-  command buffer, which names a destroyed image (review 19 `Z15`). `ensureFallback` had the same shape one step further
+  command buffer, which names a destroyed image (review 19 `Z15`). `ensureStandIns` had the same shape one step further
   along: its `vkCreateImageView` ran AFTER the barrier and the copy, so a refused view destroyed the image those
   commands named.
 - **What it is**: two halves with different contracts. The **prepare** half builds every object the copy names - the
@@ -879,7 +879,7 @@ and every cache has a witness a test can read.**
   The census is a GATE, not a sentence: `scripts/check_vk_limits.py` (ctest `check_vk_limits`) fails when
   `properties.limits.` appears outside `DeviceLifecycle.cpp` - measured 2026-12-03 (review 42 F2), the sentence stood
   while two fields were consumed and never read.
-- **Why ONE number for the extent**: an attachment is an image (`maxImageDimension2D`), the pass states a framebuffer
+- **Why ONE number for the extent**: an attachment is an image (`maxImageDimension2D`), the rendering instance covers an
   extent (`maxFramebufferWidth` / `maxFramebufferHeight`) and a viewport (`maxViewportDimensions`), and one target must
   fit all of them - so `Capabilities::limits.max_target_extent` is their MINIMUM, read once. A declaration above it is
   refused by `TargetTable::ensure` (`vk.target.extent_above_limit`, one episode, `DiagnosticLimit{ requested, supported }`)
@@ -1013,7 +1013,7 @@ and every cache has a witness a test can read.**
 
 ### 2.30 Content streams live in device-local memory (`G1` / `G6` / `G10`)
 
-- **What it is**: `MemoryUsage::Stream` resolves a content stream to a type in the device's LARGEST device-local
+- **What it is**: `MemoryPurpose::Stream` resolves a content stream to a type in the device's LARGEST device-local
   heap (`MemoryAllocator`) - a small BAR-exposed host-visible window beside a much larger VRAM heap (GeForce RTX 3050:
   224 MiB beside 8 GiB) is never preferred - and within that heap a `HOST_VISIBLE | HOST_COHERENT` type is preferred
   (integrated / unified memory). `ContentGeometry::upload` writes the bytes through the pool's persistent mapping when `map()` answers
@@ -1052,7 +1052,7 @@ and every cache has a witness a test can read.**
 | F7 | Textures and samplers | revision cache, the 1×1 2D/cube stand-ins, uploads before the rendering instance | landed |
 | F8 | The constant ring | one persistently mapped buffer per frame, slices + dynamic offsets | landed |
 | F9 | Descriptor-set cache | cached by (the view set, the shadow map); released entry by entry, swept periodically | landed |
-| F10 | Device memory pool | blocks + slices, usage / kind, granularity, whole-block mapping | landed |
+| F10 | Device memory pool | blocks + slices, purpose / tiling, granularity, whole-block mapping | landed |
 | F11 | Readback | colour (RGBA8) and depth (D32); its own pool and fence; one counted wait per readback | landed |
 | F12 | Pipeline cache | a session `VkPipelineCache` + a device-keyed cross-session file | landed |
 | F13 | Device clock | `FrameTiming` (sampled every 30 frames; engaged from the chosen family's timestamp bits, §2.29) | landed |
@@ -1119,7 +1119,7 @@ and every cache has a witness a test can read.**
 - **Behaviour**: `TargetObjects` holds the colour / sample buffer / depth / depth-resolve images and views, and the layout each
   one is in; a pass opens a **dynamic-rendering instance** over them (`beginPass` / `endPass`, and `DynamicRendering`), stating
   ONE load/store answer PER ATTACHMENT (`AttachmentPolicy::color_ops` / `depth_op`; a stated op overrides the group spelling) - so the HUD case (keep the picture, own the depth inside its rectangle) is two fields of one
-  `VkRenderingAttachmentInfo` instead of a fourth render pass. The WINDOW owns the same pair (`WindowTarget::beginPass`), with
+  `VkRenderingAttachmentInfo` instead of a fourth load-op variant. The WINDOW owns the same pair (`WindowTarget::beginPass`), with
   a PER-IMAGE layout record: a swapchain image is `UNDEFINED` on its first use, `PRESENT_SRC_KHR` after it was presented, and
   the colour layout between two passes of one frame. A PRESENTED COLOUR ATTACHMENT IS ALWAYS `Store`d: `beginPass` overrides a
   stated `DontCare` (the compositor reads that image), while the depth is not forced, because it is not presented. An MSAA target draws into the sample buffers and resolves colour with
@@ -1149,7 +1149,7 @@ and every cache has a witness a test can read.**
 
 - **Behaviour**: `ShaderProgramDescription` → glslang → SPIR-V → `VkShaderModule`; the pipeline key is the
   this module's `PipelineKey` and NOTHING ELSE (kind, program identity + revision, the vertex layout slots,
-  attachment-set compatibility, variant, topology class - see `ContentPipelineKey`); one `DrawItem` = one
+  attachment-set compatibility, variant, primitive topology (one pipeline per enum value) - see `ContentPipelineKey`); one `DrawItem` = one
   `vkCmdDrawIndexed`. Instance streams are cached by buffer address + revision, and the entry holds that buffer (§2.5). The pipeline states NO render pass: it carries
   the attachment FORMATS through `VkPipelineRenderingCreateInfo`, so its blend-array length and the rendering instance's colour
   count are the same number derived from one value.
@@ -1190,7 +1190,7 @@ and every cache has a witness a test can read.**
 ### 3.1.7 F7 Textures and samplers
 
 - **Behaviour**: `ContentImages` caches the image / view by `Texture::ref()` (`TextureId` + revision, §2.5); samplers are cached by `Sampler` value; a missing slot binds the 1×1 white
-  stand-in and clears the material's slot; an upload (barrier + `vkCmdCopyBufferToImage`) may only be recorded **before** the render pass.
+  stand-in and clears the material's slot; an upload (barrier + `vkCmdCopyBufferToImage`) may only be recorded **before** any rendering instance.
   Every `VkBufferImageCopy::bufferOffset` is rounded to the format's texel block size (`bytesPerPixel`: 1, 2, 3, 4, 8 or 16),
   not a universal four-byte boundary, and the staging size uses the same walk (`VUID-vkCmdCopyBufferToImage-dstImage-07975`).
   One resident row per texture id: a newer revision replaces the row it supersedes (an older copy completing later is
@@ -1225,7 +1225,7 @@ and every cache has a witness a test can read.**
 ### 3.1.10 F10 Device memory pool
 
 - **Behaviour**: `MemoryAllocator` creates `VkDeviceMemory` blocks per memory type, resources hold a `MemorySlice{memory, offset, size, block}` and bind by offset;
-  `MemoryUsage` decides the type (host-visible forces coherent), `MemoryKind` carries `bufferImageGranularity`; a release merges with the adjacent free run; a wholly
+  `MemoryPurpose` decides the type (host-visible forces coherent), `MemoryTiling` carries `bufferImageGranularity`; a release merges with the adjacent free run; a wholly
   empty block is destroyed when another block of the same kind exists; a host-visible block is mapped once as a whole. Every block is at most the smaller of the type's
   heap and the device's `maxMemoryAllocationSize`, and a request above either is `BeyondAllocationLimit` - refused before the driver is asked (§2.12). The pool also
   answers a buffer's CREATION ceiling (`maxBufferSize`) and the zero-size rule through `acceptsBufferSize`, which the one buffer factory asks before
@@ -1341,23 +1341,23 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 |---|---|---|
 | `BackendFactory::create(desc)` | builds the device (lazily); an empty `desc.cache_directory` takes the default directory | §2.9 |
 | `BackendFactory::setDefaultCacheDirectory` | set by `Plugin::load` from `PluginLoadContext::ensureDataDirectory` | §2.9 |
-| `Plugin::load` / `unload` | registers / unregisters the factory; loading takes the plugin's data directory | `shell/Plugin.cpp` |
+| `Plugin::load` / `unload` | `load` registers the factory in `RenderBackendRegistry` (the registry keeps it for the process lifetime, checking the render-backend ABI revision first) and takes the plugin's data directory from `PluginLoadContext::ensureDataDirectory()` as the default cache directory; `unload` tears nothing down | `shell/Plugin.cpp` |
 
 ### 4.3 The internal units
 
 | Unit | Responsibility | Key contract |
 |---|---|---|
 | `Device` | the `RenderBackend` facade: lifecycle (`initialize()` / `shutdown()` keep only the two SDK rules and the single failure exit), host verbs, surface targets, content release, readbacks and diagnostic/test accessors; forwards frame verbs to its own driver | §2.2 / 4.1 above |
-| `DeviceCore` (`DeviceLifecycle.cpp`) | the device-level state shared by every driver and host verb: Vulkan handles, memory pool, content caches, target table, `DeviceWindows` window half, clock + park queue, locks, report episodes, the driver pool; owns `open()` / `close()` (the session bring-up and shut-down order, in `DeviceLifecycle.cpp`), `submitAndWait()`, `runStaging()`, `reportDriverMessage()`, `windowDevice()`, the clock/queue/retirement verbs and the one memory/loss classification points | §2.2 / §2.11 / §2.12 |
+| `DeviceCore` (`DeviceLifecycle.cpp`) | the device-level state shared by every driver and host verb: Vulkan handles, memory pool, content caches, target table, `DeviceWindows` window half, submission timeline + park queue, locks, report episodes, the driver pool; owns `open()` / `close()` (the session bring-up and shut-down order, in `DeviceLifecycle.cpp`), `submitAndWait()`, `runStaging()`, `reportDriverMessage()`, `windowDevice()`, the timeline/queue/retirement verbs and the one memory/loss classification points | §2.2 / §2.11 / §2.12 |
 | `FrameDriver` | one frame driver, a first-class unit borrowing `DeviceCore`: command pool / fence / query pool (with its boundary stages `kPassClockBoundaryStage` / `kFrameClockStartStage`), `FrameScratch`, `ContentDraw`, `ContentPlanner`, `FrameHead`, `FrameRecording`, `FrameBooks`, `FrameAdmissions`, per-driver gate and report episodes; implements `executeFrame` / `prepareFrame` / `frameReport` | F2 / §2.11 / §2.20 / §2.21 |
 | `FrameGate` | the frame gate: frame bodies share it, host verbs own it, a re-entrant caller gets an empty lease | `graphics-threading.md` C21 / §2.11 |
-| `DeviceClock` / `FrameTimeline` | the submission/completion watermark and the frame tokens: the driver id namespace and the device's completion evidence | F13 / §2.11 / §2.15 |
+| `SubmissionTimeline` / `FrameTimeline` | the submission/completion watermark and the frame tokens: the driver id namespace and the device's completion evidence | §2.11 / §2.15 |
 | `RetirementQueue` | the park queue for deferred destruction, dated against the submission watermark | §2.15 |
 | `TargetPlan` | the target rebuild/resize/repair decision functions (`planTarget` / `depthPlan` / `TargetDesc`) | F4 / §2.6 |
 | `DiagnosticDraft` | the refusal accumulator (one shape, first reason wins) behind `ContentRefusal` | §2.14 |
 | `DrawState` | the pipeline-key identity vocabulary (`PipelineKey`, `DynamicState`, the compatibility types) and its audit table | §2.7 / `Topology.hpp` |
 | `DeviceWindows` | the window half, borrowing `DeviceCore`: the `WindowSystem`, the Probe own window, the `WindowTarget` list, the presentation state (the one source of `capabilities().presentation`) and the window report episodes; `prepare` / `createSurfaces` / `attachSurfaces` / `createTarget` / `presenter` / `pump` / `close` | §2.11 / §2.28 |
-| `FrameRecording` | one frame's mutable recording state (window hold and promise, moved layouts, lent depths, clock sample buffer, counters), cleared per frame with its capacity kept | §2.20 / §2.21 |
+| `FrameRecording` | one frame's mutable recording state (window hold and promise, moved layouts, lent depths, timestamp sample buffer, counters), cleared per frame with its capacity kept | §2.20 / §2.21 |
 | `ContentCaches` | the device coordinator: one `ContentLock` (with its acquisition / wait counters), the three units `ContentPrograms` / `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment; forwards release, `endFrame` (batch outcome then the three sweeps) and the numbers | §2.16 |
 | `ContentLock` / `ContentPark.hpp` (`ContentParkFn`) | the caches' one non-recursive lock with its `Lock` proof guard and atomic counters; the park seam every cache hands released objects through | §2.15 / §2.16 |
 | `ContentPrograms` | compiled programs (revision × variant), pipelines (shared handles), the content / draw / fullscreen set layouts and two pipeline layouts, the pipeline cache, the full-screen vertex stage; `ensureProgram` / `ensureContentPipeline` / `ensureFullscreenPipeline` / `releaseProgram` / `sweepUnheldPrograms` | §2.16 / §2.22 |
@@ -1394,7 +1394,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **C3 The plan does not change during recording**: `applyPlan` refuses while a frame is recording (the SDK's `PlanResult::Busy`); this backend caches no "this will change next frame" state.
 - **C4 Boundary**: `Vk*` never appears in `shell/`; `internal/` is not depended on back by `support/`; the frame path does not use `vkHandles()`.
 - **C5 Growth happens between frames**: the ring, pool blocks and pipeline-cache object are replaced or grown only while no command buffer references them.
-- **C6 Binding offsets**: every `vkBind*Memory` offset satisfies the resource's alignment, and slices of different `MemoryKind`s do not share one
+- **C6 Binding offsets**: every `vkBind*Memory` offset satisfies the resource's alignment, and slices of different `MemoryTiling`s do not share one
   `bufferImageGranularity` page.
 - **C7 Capability = actual**: every bit of `capabilities()` comes from a feature / limit actually enabled, not from "the device may support it".
 - **C8 Two trees**: Debug and Release both build and both run `test_vk`; Release's device cases are the same set as Debug's.
@@ -1875,7 +1875,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   residency at the next frame end (§2.5), where it previously stayed for the session. Nothing about the API changed, and a host that
   keeps the buffer and calls `releaseContent` sees exactly what it saw before.
 - **Cache file**: format version `1`; a mismatched version is refused (no migration, no guessing).
-- **Texture uploads are internal**: `ContentImages::viewFor` / `ensureFallback` and `ContentPlanner::resolveTextures` take
+- **Texture uploads are internal**: `ContentImages::viewFor` / `ensureStandIns` and `ContentPlanner::resolveTextures` take
   an optional `BarrierTally*` so a refused upload is observable as a number (§2.23). The headers are `internal/`, which
   promises no stability; nothing a host sees changed, and the sentence a refused staging reports is the one it reported
   before.

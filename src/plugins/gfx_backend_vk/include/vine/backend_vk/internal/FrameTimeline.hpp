@@ -6,12 +6,12 @@
 #include <vine/backend_vk/backend_vk_global.hpp>
 
 /**
- * @brief The frame clock: the number one frame body carries, for every deferred action in the backend.
+ * @brief The frame-token timeline: the number one frame body carries, for every deferred action in the backend.
  *
  * @details
  * - WHAT IT IS, AND WHAT IT IS NOT. It mints ONE NUMBER PER FRAME BODY, strictly increasing and never reused, and it
  *   remembers which numbers are still open (opened and not yet submitted or abandoned). It says NOTHING about what the
- *   GPU has finished - that is a fact about the QUEUE, and it lives in `DeviceClock`'s submission sequence. Keeping
+ *   GPU has finished - that is a fact about the QUEUE, and it lives in `SubmissionTimeline`'s submission sequence. Keeping
  *   the two apart is the whole point (`G1`): a frame number is minted when a body STARTS, while completion belongs to
  *   the submission that body becomes, and a device may have several bodies open before either submits.
  * - WHY ONE TIMELINE. Three different things in a backend are deferred to a later frame: a replaced GPU object is
@@ -19,7 +19,7 @@
  *   frame has its view detached, and the load-op variant a bootstrap left behind is swapped back. Each of them, given
  *   its own countdown, can drift from the others - and a frame of drift is exactly the width of the bug class this
  *   design exists to remove ("destroyed an object a submitted command buffer still named", "cleared a target that was
- *   still being read"). So they all read one clock.
+ *   still being read"). So they all read one frame-token timeline.
  * - SEVERAL FRAMES MAY BE OPEN AT ONCE (one per driver). A device that hands out more than one frame driver opens one
  *   frame per driver, and the numbers are MINTED AT OPENING so two open frames never share a number.
  *   `submitted` / `abandoned` close the token they name.
@@ -44,7 +44,7 @@ struct FrameToken {
 };
 
 /**
- * @brief The frame clock (see the file note for what it is shared by, and for the completion rule).
+ * @brief The frame-token timeline (see the file note for what it is shared by, and for the completion rule).
  */
 class VN_BACKEND_VK_API FrameTimeline {
   public:
@@ -55,7 +55,7 @@ class VN_BACKEND_VK_API FrameTimeline {
      * - EVERY CALL MINTS A NEW NUMBER, so two drivers that open a frame at the same time get two tokens rather than
      *   one. Numbers are strictly increasing, never reused, and independent of how many frames were submitted.
      * - A caller that opens a frame and never submits or abandons it keeps it OPEN, which is exactly what holds the
-     *   completion watermark back (see DeviceClock): a frame that is still being built may still name parked objects.
+     *   completion watermark back (see SubmissionTimeline): a frame that is still being built may still name parked objects.
      *
      * @return The token of the frame now open. It stays open until `submitted` or `abandoned` closes it.
      */
@@ -68,7 +68,7 @@ class VN_BACKEND_VK_API FrameTimeline {
      * - ONE TOKEN PER OPEN FRAME (see `begin`): committing one driver's frame leaves another driver's open frame open,
      *   and only a token this timeline opened is accepted - a stale or foreign one is ignored.
      * - THIS DOES NOT RECORD COMPLETION (see the file note): a frame that reached the queue becomes a SUBMISSION, and
-     *   the queue's evidence is `DeviceClock::noteSubmission` / `noteCompletion`.
+     *   the queue's evidence is `SubmissionTimeline::noteSubmission` / `noteCompletion`.
      *
      * @param token Token returned by begin() (a stale one is ignored).
      */

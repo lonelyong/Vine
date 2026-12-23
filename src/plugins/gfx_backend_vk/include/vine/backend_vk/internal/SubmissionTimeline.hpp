@@ -8,7 +8,8 @@
 #include <vine/backend_vk/backend_vk_global.hpp>
 
 /**
- * @brief The completion evidence of a DEVICE: one submission sequence, and the watermark every submission's proof folds into.
+ * @brief A device's submission timeline: one submission sequence, the watermark every submission's proof folds into,
+ *        the frame-driver id namespace and the frame-token timeline.
  *
  * @details
  * - WHY IT EXISTS. A resource is shared: a buffer, an image or a pipeline a host released may still be named by work
@@ -32,34 +33,34 @@
  *   completed handlers and Filament's `Driver::destroyDeferred` do: ONE submission watermark per device, not one per
  *   surface. See `.ai/design/graphics-sessions.md` 2.6 and `ADR-2026-11-24-completion-belongs-to-the-submission.md`.
  *
- * NOT thread-safe: the device guards it with its clock lock (see `Impl::clock_mutex` in the backend).
+ * NOT thread-safe: the device guards it with its timeline lock (`DeviceCore::timeline_mutex`).
  */
 VN_BACKEND_VK_NS_BEGIN
 
 /**
- * @brief The identity of ONE frame driver on a device: what `DeviceClock` mints and what every id-carrying seam type
- *        takes.
+ * @brief The identity of ONE frame driver on a device: what `SubmissionTimeline` mints and what every id-carrying seam
+ *        type takes.
  *
  * @details
- * - MINTED BY THE CLOCK, never by the caller: `DeviceClock::addDriver()` answers one, and it stays valid until that
- *   clock removes it.
- * - NEVER REUSED within one clock: a removed driver's id is not handed out again, so an id that outlived its driver
- *   answers "unknown" rather than naming another driver's tables.
- * - ONE SPELLING: `DeviceClock`'s verbs take this type, and so does every seam a backend keys by driver - a backend's
- *   own tables (which driver may build a key, which driver holds a target for a frame) answer with THIS id rather than
- *   minting their own. It used to be spelled `WindowId` / `SessionId`, in three widths (`D-01`).
+ * - MINTED BY THE TIMELINE, never by the caller: `SubmissionTimeline::addDriver()` answers one, and it stays valid
+ *   until that timeline removes it.
+ * - NEVER REUSED within one timeline: a removed driver's id is not handed out again, so an id that outlived its
+ *   driver answers "unknown" rather than naming another driver's tables.
+ * - ONE SPELLING: `SubmissionTimeline`'s verbs take this type, and so does every seam a backend keys by driver - a
+ *   backend's own tables (which driver may build a key, which driver holds a target for a frame) answer with THIS id
+ *   rather than minting their own. It used to be spelled `WindowId` / `SessionId`, in three widths (`D-01`).
  * - WHY u32: a device hands out a handful of drivers in its lifetime, so the width is a namespace, not a count.
  *
- * @note An id means something WITHIN the clock that minted it: two devices both start at 0, so it is not a
+ * @note An id means something WITHIN the timeline that minted it: two devices both start at 0, so it is not a
  *       process-wide key.
  */
 using FrameDriverId = std::uint32_t;
 
 /**
- * @brief One device's submission clock: the frame numbers, the driver ids, and the completion watermark (see the file
- *        note).
+ * @brief One device's submission timeline: the submission sequence and completion watermark, the frame-driver ids and
+ *        the frame-token timeline (see the file note).
  */
-class VN_BACKEND_VK_API DeviceClock {
+class VN_BACKEND_VK_API SubmissionTimeline {
   public:
     /** @brief Registers a frame driver and answers its id.
      *
@@ -86,7 +87,7 @@ class VN_BACKEND_VK_API DeviceClock {
     std::size_t drivers() const noexcept;
 
     /**
-     * @brief Opens a frame on the device's clock (see FrameTimeline::begin).
+     * @brief Opens a frame in the frame-token timeline (see FrameTimeline::begin).
      *
      * @return The frame token this opened (see FrameTimeline::begin).
      */
@@ -94,29 +95,15 @@ class VN_BACKEND_VK_API DeviceClock {
 
     /** @brief Spends the frame @p token names as submitted (see FrameTimeline::submitted).
      *
-     * @param token Token the device's clock returned from @ref begin.
+     * @param token Token the timeline returned from @ref begin.
      */
     void submitted(FrameToken token) noexcept;
 
     /** @brief Marks the open frame as over without a submission (see FrameTimeline::abandoned).
      *
-     * @param token Token the device's clock returned from @ref begin.
+     * @param token Token the timeline returned from @ref begin.
      */
     void abandoned(FrameToken token) noexcept;
-
-    /**
-     * @brief Gets the device's frame clock (what a frame body mints its token from).
-     *
-     * @return The device's frame clock (what a frame body mints its token from).
-     */
-    FrameTimeline& timeline() noexcept;
-
-    /**
-     * @brief Gets the device's frame clock (const).
-     *
-     * @return The device's frame clock.
-     */
-    const FrameTimeline& timeline() const noexcept;
 
     /** @brief Numbers a submission: something was just handed to the queue, and this is its sequence number.
      *
@@ -162,7 +149,7 @@ class VN_BACKEND_VK_API DeviceClock {
      */
     void updateWatermark() noexcept;
 
-    FrameTimeline              timeline_;
+    FrameTimeline              frames_{};
     std::uint32_t              next_driver_{ 0 }; // The next id addDriver hands out (never reused).
     std::vector<bool>          drivers_{};        // live flag per id.
     std::uint64_t              submissions_{ 0 }; // Submissions handed to the queue.

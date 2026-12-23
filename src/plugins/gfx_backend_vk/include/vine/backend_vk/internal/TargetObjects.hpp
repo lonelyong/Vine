@@ -42,7 +42,7 @@ inline constexpr RenderPassKey kSingleSubpassRenderPass{ 1U };
  * - NO RENDER PASS, NO FRAMEBUFFER. Dynamic rendering (Vulkan 1.3) states the attachments on the command buffer, so
  *   the set is exactly its images plus the layout each one holds (see @ref beginPass, and `DynamicRendering`). A load
  *   op is no longer a structure variant at all: it is one field of the pass' `VkRenderingAttachmentInfo`, which is
- *   what lets a HUD pass keep the picture and clear its own depth without a fourth render pass.
+ *   what lets a HUD pass keep the picture and clear its own depth without a fourth load-op variant.
  * - SHAPE VS EXTENT. The ATTACHMENT SET (colour formats, depth format, sample count) decides what a pipeline is
  *   compatible with; the EXTENT decides only the images. That split is what lets a resize keep every pipeline
  *   compiled for the shape alive (`TargetAction::ResizeInPlace`, see `planTarget`).
@@ -436,11 +436,11 @@ struct TargetObjects {
      *
      * @param table       The device's entry points (volk table).
      * @param commands    The command buffer being recorded (outside any rendering instance).
-     * @param load        The pass' load policy - one answer per attachment (see AttachmentPolicy).
+     * @param ops         The pass' per-attachment load/store ops and clear values (see PassAttachmentOps).
      * @param last_writer Whether no later pass of this frame writes this target (see `resolvesSampleBuffers`).
      * @param tally       Receives what the pass' entry dependency cost (see `BarrierTally`), or null.
      */
-    void beginPass(const VolkDeviceTable& table, VkCommandBuffer commands, const PassAttachmentOps& load, bool last_writer, BarrierTally* tally = nullptr);
+    void beginPass(const VolkDeviceTable& table, VkCommandBuffer commands, const PassAttachmentOps& ops, bool last_writer, BarrierTally* tally = nullptr);
 
     /**
      * @brief Closes the rendering instance @ref beginPass opened (see `DynamicRendering::endRendering`).

@@ -352,7 +352,7 @@ There is exactly one answer to "when does this copy expire": the publication val
   (§2.18). Both are the same shape as `releaseContent` (which parks instead of waiting): a verb whose answer is "this is the value from now on" mutates
   nothing a frame is walking. Every device-facing verb that changes STRUCTURE is the gate's (see above).
 - **The device's locks, and the one order between them** (`G10` / `G11`): each shared piece has its own lock, and exactly one pair nests - `queue_submit`
-  before `clock_mutex` (`DeviceCore::submitAndWait()` takes them in that order through `noteSubmission()`, and nothing takes `clock_mutex` and then `queue_submit`; the fence wait,
+  before `timeline_mutex` (`DeviceCore::submitAndWait()` takes them in that order through `noteSubmission()`, and nothing takes `timeline_mutex` and then `queue_submit`; the fence wait,
   where the time goes, happens outside both). `TargetTable`'s `map_mutex_` and `claims_mutex_` are never held together (each verb takes one; `drain()`
   takes them in two scopes), `report_mutex` is recursive (a sink may report again) and `reentry_mutex` is a leaf taken for the ask-and-set and dropped
   before the report, and `program_mutex` / `books_mutex` / `loss_mutex`, the content cache's lock (taken only at the frame head) and the allocator's and

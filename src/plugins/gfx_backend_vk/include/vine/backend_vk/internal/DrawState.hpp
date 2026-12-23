@@ -26,13 +26,17 @@
  *     vertex layout, render-pass compatibility, the draw kind and whether a depth texture or a shadow map
  *     is bound. It must NOT contain an extent, a viewport, a matrix, an opacity, a material value or a
  *     data fact.
- *   - DYNAMIC STATE (DynamicState): delivered per draw with a set command. Cheap by construction, and
- *     this is why a host's state change costs a command instead of a pipeline.
+ *   - DYNAMIC STATE (DynamicState): the state delivered per draw with a `vkCmdSet*` command - depth
+ *     test/write/compare, cull, polygon mode, polygon offset, line width and blend. Cheap by construction:
+ *     a host's state change costs a command, not a pipeline.
  *   - DATA (InstanceRecord): per-frame values written into a buffer, plus the material reference.
- * - WHICH ITEMS REACH IDENTITY IS THE DEVICE'S ANSWER, AND THE HEADER SAYS SO. `DynamicState` is the state
- *   the ENGINE can move off identity; whether an item really travels as a command depends on the API floor of the
- *   backend that serves the device. The contract is therefore: a backend MUST move every item its device can move off
- *   identity, and MUST state which ones it bakes (a key extension that carries them is where it states it).
+ * - PRIMITIVE TOPOLOGY IS IDENTITY, NOT DYNAMIC STATE: Vulkan lets a dynamic topology move only inside the
+ *   pipeline's topology class, and this engine keeps one pipeline per topology enum value (`Topology.hpp`), so
+ *   `PipelineKey::topology` carries it.
+ * - WHICH ITEMS REACH IDENTITY IS THE DEVICE'S ANSWER, AND THE HEADER SAYS SO. The seam's resolved state is the
+ *   maximum the engine can move off identity; `DynamicState` is this backend's snapshot of the items it delivers
+ *   with commands. The contract is therefore: a backend MUST move every item its device can move off identity, and
+ *   MUST state which ones it bakes (a key extension that carries them is where it states it).
  * - Both historical failure families are the same mistake in two directions: a host state change that
  *   recompiled a pipeline (something dynamic had leaked into the identity key), and a resize that rebuilt
  *   every full-screen program slot (an extent had leaked into one). Splitting the layers is not tidiness; it
@@ -215,9 +219,8 @@ struct VN_BACKEND_VK_API PipelineKey {
     /// state, and the API is why: with `VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY` declared, the value a draw
     /// sets may only be of the SAME TOPOLOGY CLASS as the pipeline's create-info value (unless the
     /// implementation reports `dynamicPrimitiveTopologyUnrestricted`), so a point cloud drawn through a
-    /// triangle-baked pipeline is undefined behaviour rather than a picture - and the previous
-    /// implementation shipped exactly that. One pipeline per class is therefore the only sound shape,
-    /// and the engine's enumeration has one value per class, so the value itself is the honest key.
+    /// triangle-baked pipeline is undefined behaviour rather than a picture. The engine keeps one pipeline
+    /// per topology enum value (`Topology.hpp`), so the exact value is the honest key.
     vn::graphics::Topology topology{ vn::graphics::Topology::Triangles };
 
     /** @brief Compares the whole key. */
@@ -239,18 +242,16 @@ struct VN_BACKEND_VK_API PipelineKeyHash {
 
 /** @brief Per-draw state delivered with set commands: changing it must never recompile anything. */
 struct VN_BACKEND_VK_API DynamicState {
-    vn::graphics::DepthPolicy depth{ vn::graphics::DepthPolicy::TestAndWrite };      // Depth test/write policy.
-    vn::graphics::CompareOp compare{ vn::graphics::CompareOp::Less };            // Distance-semantic compare op; the
-                                                                                 // reverse-Z inversion happens at the
-                                                                                 // Vulkan boundary.
+    /// Depth test/write/compare as the command resolved them. `compare` keeps its distance-semantic value; the
+    /// reverse-Z inversion happens at the Vulkan boundary (`StateMapping::compareOp`).
+    vn::graphics::DepthState    depth{};
     vn::graphics::CullMode      cull_mode{ vn::graphics::CullMode::None };       // Face culling.
     vn::graphics::PolygonMode   polygon_mode{ vn::graphics::PolygonMode::Fill }; // Rasterisation mode.
     vn::graphics::PolygonOffset polygon_offset{};                                // Depth bias (coplanar surfaces).
-    vn::graphics::Topology      topology{ vn::graphics::Topology::Triangles };   // Primitive assembly.
     /// Width of rasterised LINE primitives, in framebuffer pixels (see RenderState::lineWidth). It is dynamic
     /// state of its own (`vkCmdSetLineWidth`), so it belongs here rather than in a pipeline key.
     float                    line_width{ 1.0F };
-    vn::graphics::BlendState blend; // Blend state.
+    vn::graphics::BlendState blend{}; // Blend state.
 
     /** @brief Compares the whole state. */
     bool operator==(const DynamicState& other) const noexcept;
@@ -263,15 +264,15 @@ struct VN_BACKEND_VK_API DynamicState {
  * - A pure mapping, deliberately: the two depth intents (what the content authored and what the pass
  *   pipes in) were already weighed by the ONE resolution function -
  *   `resolveRenderState(command.authored_state, pass.state(), topology)` in StateResolution.hpp -
- *   so what arrives here is the answer, not two claims to compare. The compare op is distance-semantic
- *   ("closer wins") and travels unchanged; the reverse-Z inversion happens at the Vulkan boundary
- *   (`StateMapping::compareOp`), so the default Less maps to GREATER and a scene without
- *   StateNodes stays on the pipeline it was on before.
- * - It reads the whole resolved COMMAND because the assembly is a data fact that travels beside the state
- *   (see ResolvedCommandState), while the set commands that write it are state.
+ *   so what arrives here is the answer, not two claims to compare. The depth test/write/compare state is
+ *   carried whole (the SDK's `DepthState`), so a test-off/write-on state survives; the compare op is
+ *   distance-semantic ("closer wins") and travels unchanged, with the reverse-Z inversion at the Vulkan
+ *   boundary (`StateMapping::compareOp`).
+ * - Topology is not part of this value: it is identity (`PipelineKey::topology`), and the engine keeps one
+ *   pipeline per topology enum value.
  *
- * @param command The command's resolved state, origins and topology.
- * @return The state to deliver with a set command (never part of an identity - see the file note).
+ * @param command The command's resolved state (the topology is read by the pipeline key, not here).
+ * @return The state to deliver with set commands (never part of an identity - see the file note).
  */
 VN_BACKEND_VK_API DynamicState resolveDynamicState(const vn::graphics::ResolvedCommandState& command) noexcept;
 

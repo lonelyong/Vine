@@ -5,7 +5,7 @@
 > **Scope**: the **implementation shape** of what is shared, who owns a frame, how frames run concurrently and how retirement works when one `RenderDevice` is borrowed by
 > several engines; the contract's **why** and its landing record are in the ADR, and the threading model's **present** is in `graphics-threading.md`.
 > **Sources**: `RenderDevice.hpp` / `RenderFrameExecutor.hpp` / `RenderBackend.hpp` (the contract),
-> `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/FrameGate.hpp` / `DeviceClock.hpp` /
+> `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/FrameGate.hpp` / `SubmissionTimeline.hpp` /
 > `RetirementQueue.hpp` (this backend's mechanisms; ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md),
 > `src/plugins/gfx_backend_vk/src/internal/FrameDriver.cpp` / `DeviceCore.cpp` / `DeviceLifecycle.cpp` / `DeviceWindows.cpp` and `ContentDraw.cpp` (the per-driver frame machinery, the shared state and session lifecycle, the window half, and the recorder)
 > carry every session rule this page states; the retired reference backend's half is a record, not a comparison
@@ -136,20 +136,20 @@ recording path); what the wiring decides is "who may build and who copies".
 - **Rebuild and claims**: a target's rebuild (resize / repair) **may only be done by the session holding the claim**; the other session sees "this frame skips it", not "an image
   half rebuilt".
 
-### 2.6 Cross-session retirement: reuse `DeviceClock` + `RetirementQueue`, invent nothing (`G6` / `G9`)
+### 2.6 Cross-session retirement: reuse `SubmissionTimeline` + `RetirementQueue`, invent nothing (`G6` / `G9`)
 
 - **What it is**: vk today waits inside `executeFrame`, so "everything before the next frame can be destroyed at once" and `releaseContent` may only be called between
   frames. With two sessions "between frames" is no longer one instant, and a **device watermark** is needed.
-- **What is reused**: the module's `DeviceClock.hpp` is "a device numbers its submissions and proves them in order, and that sequence is the watermark", and
+- **What is reused**: the module's `SubmissionTimeline.hpp` is "a device numbers its submissions and proves them in order, and that sequence is the watermark", and
   `RetirementQueue.hpp` is "park + release when due". The device adopts both, so a session's completion has one evidence type (`G6`) instead of a second counter grown
   beside them (`G7`). The evidence is the DEVICE'S (`ADR-2026-11-24-completion-belongs-to-the-submission`): a driver is not a witness, because a driver that stops framing
   knows nothing about another driver's submission - and a minimum over drivers freezes every release as soon as one engine idles (`G1`).
 - **What release means**: `releaseContent` / `releaseRenderTarget` record **the device's current submission number** at the time of the call, and the object is destroyed
   only once the completed watermark passes it *and* no value the device lent still names it (`ADR-2026-11-24-residency-borrowing`); so those two verbs **may be called while another session is framing**. The contract text at `RenderDevice.hpp:302`–`308` already says exactly
   this ("a device that retires asynchronously parks the free until every session is past it") — this page only makes vk such a device.
-- **Threads**: `DeviceClock` and `RetirementQueue` are contracted as "the caller serialises; a multi-threaded device supplies its own lock" (`P4`). The lock lives on the
-  **device** (`DeviceCore::clock_mutex`), not inside the two mechanism values: a single-session device supplies none, and a lock inside the values would be a mechanism with no
-  consumer (`G8`). Every place that takes a `clock.timeline()` reference is inside the lock, and the reference does not leave the critical section.
+- **Threads**: `SubmissionTimeline` and `RetirementQueue` are contracted as "the caller serialises; a multi-threaded device supplies its own lock" (`P4`). The lock lives on the
+  **device** (`DeviceCore::timeline_mutex`), not inside the two mechanism values: a single-session device supplies none, and a lock inside the values would be a mechanism with no
+  consumer (`G8`). Every place that takes a `SubmissionTimeline` reference is inside the lock, and the reference does not leave the critical section.
 - **Several open frames**: `FrameTimeline` is "one per driver", not "one open frame slot": `begin()` mints a new number each time and `submitted` / `abandoned` close it by token.
   Otherwise the second driver would get the first one's token and the two frames would collapse into one in the watermark comparison.
 - **Release is two things**: the cache table **forgets the entry at once** (the residency account's `progress().streams_live` drops immediately and the next frame uploads
@@ -197,7 +197,7 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
   frame books), the frame scratch (ring / descriptor pools / set tables), the frame head (`FrameHead`) and its own default content program; it overrides `createFrameDriver()` /
   `releaseFrameDriver()` and nothing else.
 - **What it inherits unchanged**: the device owns the content caches, the targets and the body gate, the frame head resolves the caches into the driver's values, completion is
-  `DeviceClock` + `RetirementQueue`, and a release parks to the watermark. These are this backend's implementation of promises the SDK states in its headers and report
+  `SubmissionTimeline` + `RetirementQueue`, and a release parks to the watermark. These are this backend's implementation of promises the SDK states in its headers and report
   values (`graphics-architecture.md` 2.9); a second backend keeps the same host-visible answers through that contract, not by sharing this body.
 - **Boundary**: a backend that drives one session overrides neither method and keeps `&executor()` (§2.8); window duties (swap chain, presentation, `createSurfaceTarget`) are
   not part of a session's cost (`C9`). This is the session half of `graphics-architecture.md` 2.11's "a backend" row.
@@ -213,7 +213,7 @@ virtual void setDefaultContentProgram(sptr<const ShaderProgram> program);  // de
 | F3 | Device caches + frame-head snapshot | the caches are read once at the frame head; the recording path takes no lock | landed: `ContentCaches` (one lock over `ContentPrograms` / `ContentGeometry` / `ContentImages`) / `ContentPlanner` / `FrameScratch` are separate; plans go by value; the observation point is `contentCacheCounters().cache_lock_acquisitions` (a constant 4 per frame) |
 | F4 | Residency's three states | `Absent → Uploading → Resident`, publish or withdraw, a race means a copy | landed: the state machine + `ensureGeometry` asking the table (`Use`/`Build`/`Copy`); `FrameAdmissions` publishes when the frame completes, a racing frame builds a temporary copy, and failure and release each have an owner (see §3.1.4) |
 | F5 | Target claims | one claim per frame; a conflict skips only that pass | landed: the `TargetTable` claim set + the frame/preparation wiring; a conflict between two sessions really happens (that pass alone is skipped, reported as `vk.target.claim_conflict`) |
-| F6 | Cross-session retirement | vk adopts `DeviceClock` + `RetirementQueue`; a release may be called while another session frames | landed: the clock / the park queue / the watermark / the open-frame rule are all in the tree; release does not wait for a frame (R6) |
+| F6 | Cross-session retirement | vk adopts `SubmissionTimeline` + `RetirementQueue`; a release may be called while another session frames | landed: the submission timeline / the park queue / the watermark / the open-frame rule are all in the tree; release does not wait for a frame (R6) |
 | F7 | Device-level readback | its own pool and fence, waits for the device watermark before copying, counted in `deviceWaits()` | landed: `ReadbackStaging` carries its own command pool and fence; the wait is the body gate's "between frames", and each readback counts one `deviceWaits()`; a call from inside a frame body answers `Failed` (see §3.1.7) |
 | F8 | The default content program belongs to the session | settable on a session; the device level serves direct callers only; single-session backends behave unchanged | landed: the declaration is on `RenderFrameExecutor`; each of vk's `FrameDriver`s holds its own, and two drivers each draw with their own (the T8 case) |
 | F9 | A backend's session type and the device's lock table | the session owns the frame machinery, the scratch and its default program; the device owns the caches, the targets and the body gate; the frame head resolves, recording takes no device lock, submission takes the queue lock | landed: `FrameDriver` (vk) is the shipped instance; §3.1.9 states every lock, when it is taken and by whom |
@@ -287,13 +287,13 @@ when the frame or preparation finishes without a conflict. A window target is no
 
 ### 3.1.6 F6 Cross-session retirement
 
-- **Behaviour**: vk adopts `DeviceClock` (a session = a clock window) + `RetirementQueue` (device level); a release records an epoch, and destruction happens once the
+- **Behaviour**: vk adopts `SubmissionTimeline` (a session = a submission timeline) + `RetirementQueue` (device level); a release records an epoch, and destruction happens once the
   watermark passes it.
 - **Constraints** (C6): destruction may only happen after the device watermark; `vkDeviceWaitIdle` must not be traded for correctness (`G10`: that moves the cost from the
   design to every frame).
 - **Requirements** (R6): `releaseContent` called while another session is framing is **safe and does not block until that frame ends** (it only parks).
 - **Acceptance** (T6): a release overlapping an in-flight frame ⇒ nothing is destroyed before the copy completes (a counter + one case); `deviceWaits()` does not rise.
-- **Caveat** (P4): `DeviceClock` / `RetirementQueue` each need a small lock, taken only at the frame head / frame tail.
+- **Caveat** (P4): `SubmissionTimeline` / `RetirementQueue` each need a small lock, taken only at the frame head / frame tail.
 
 ### 3.1.7 F7 Device-level readback
 
@@ -349,15 +349,15 @@ must **wait**, then read that frame's pixels and count +1; a read from inside a 
 | the caches' `ContentLock` | the frame head (`ContentPlanner::planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports`) | once per frame, once more per miss | the cache tables and the residency table; recording reads only the values in the plans (`C3`) |
 | `graphics::FrameGate body_gate` | every frame body — **shared** for an offscreen frame, **exclusive** for a window frame; every host verb — **exclusive** | the whole frame body / the whole host verb | that a window frame is alone on the device while offscreen frames of different drivers overlap; a host verb called from a frame-body thread gets an empty lease and is refused (`vk.device.reentry`, readback `InsideFrame`) instead of waiting for itself |
 | `queue_submit` | `DeviceCore::submitAndWait` (frames and warm-up) and `releaseLater`'s idle | the driver call only | Vulkan's external synchronisation on the queue: two drivers may submit from two threads |
-| `clock_mutex` | the `DeviceClock` / `RetirementQueue` calls at the frame head and tail | one call | the watermark and the park queue (`P4`) |
+| `timeline_mutex` | the `SubmissionTimeline` / `RetirementQueue` calls at the frame head and tail | one call | the watermark and the park queue (`P4`) |
 | `program_mutex` | `setDefaultContentProgram` and the frame head's read of the default program | a pointer swap | a program announced while another driver frames (`VkMultiSessionTest.TheDefaultProgramMayChangeWhileAnotherDriverFrames`) |
 
 **The phase order a frame body walks** (C3's mechanism): `FrameDriver::executeFrame()` composes the named phases — `Run`
 (which opens the frame token → books → builds → head / recording → target claims and releases them in reverse) →
 `claimPasses` (one walker; `claimWindowPass` / `claimTargetPass`) → `recordFrame` (`scratch_.beginFrame()`, `recorder_.beginFrame()`,
 `resolveFrameHead` under one cache lock, then `transitionSampleSources` + `recordPass` per pass with **no device lock**) →
-`submitFrame` (`DeviceCore::submitAndWait()`, which takes the private `queue_submit` for the driver call only, then the
-clock) → `presentFrame`. `prepareFrame` records and submits its transfer-only batch through `submitWarmupBatch`. A head is a value and owns what it names: an object a release or a replacement removes
+`submitFrame` (`DeviceCore::submitAndWait()`, which takes the private `queue_submit` for the driver call only, then reports
+completion to the submission timeline) → `presentFrame`. `prepareFrame` records and submits its transfer-only batch through `submitWarmupBatch`. A head is a value and owns what it names: an object a release or a replacement removes
 while the frame records is parked to the device watermark (§2.6), so another driver's frame head cannot invalidate this frame's plan.
 
 ### 3.1.10 F10 Closing out the contract and the docs
@@ -391,9 +391,9 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 | Type | Responsibility | Notes |
 |---|---|---|
 | `Device` | the `RenderBackend` facade: `initialize()` / `shutdown()` (the two SDK rules and the single failure exit over `DeviceCore::open()` / `close()`), host verbs, readbacks, reports and test doors | `Device.cpp` / `DeviceReadback.cpp` / `DeviceReport.cpp` |
-| `DeviceCore` | the shared device state: Vulkan handles, memory pool, content caches, target table, `DeviceWindows`, clock + park queue, locks, report episodes, the driver pool; owns the session lifecycle `open()` / `close()` (`DeviceLifecycle.cpp`), `submitAndWait()`, `runStaging()`, `reportDriverMessage()`, `windowDevice()` | `DeviceCore.cpp` / `DeviceLifecycle.cpp` |
+| `DeviceCore` | the shared device state: Vulkan handles, memory pool, content caches, target table, `DeviceWindows`, submission timeline + park queue, locks, report episodes, the driver pool; owns the session lifecycle `open()` / `close()` (`DeviceLifecycle.cpp`), `submitAndWait()`, `runStaging()`, `reportDriverMessage()`, `windowDevice()` | `DeviceCore.cpp` / `DeviceLifecycle.cpp` |
 | `DeviceWindows` | the window half: the `WindowSystem`, the Probe own window, the window targets, the presentation state (the one source of `capabilities().presentation`) and the window reports | `DeviceWindows.cpp` |
-| `FrameDriver` | frame machinery + frame scratch + frame gate + frame books + the claim set; the frame body as named phases (`executeFrame`: `Run` → `claimPasses` → `recordFrame` → `submitFrame` → `presentFrame`; `prepareFrame`: `submitWarmupBatch`) | state private; the device reads witness getters (`uploadBatch`, `frameHeadStorageGrows`, `recordingNumbers`, `scratchNumbers`); its identity is a `graphics::FrameDriverId` (issued by `DeviceClock`) |
+| `FrameDriver` | frame machinery + frame scratch + frame gate + frame books + the claim set; the frame body as named phases (`executeFrame`: `Run` → `claimPasses` → `recordFrame` → `submitFrame` → `presentFrame`; `prepareFrame`: `submitWarmupBatch`) | state private; the device reads witness getters (`uploadBatch`, `frameHeadStorageGrows`, `recordingNumbers`, `scratchNumbers`); its identity is a `graphics::FrameDriverId` (issued by `SubmissionTimeline`) |
 | `ContentCaches` | the device coordinator: one exclusive `ContentLock` + `ContentPrograms` / `ContentGeometry` / `ContentImages` + device settings | split out of `ContentDraw` |
 | `ContentPrograms` / `ContentGeometry` / `ContentImages` | compiled programs/pipelines/layouts; geometries/streams/residency; textures/samplers/stand-ins; `ContentImages` mints the upload batch ids (`openBatch()` / `closeBatch()`) | one owner per concept (`G1`) |
 | `ContentPlanner` | frame-head resolver over the three units (writes `FrameHead::DrawPlan` values) | borrowed by the driver beside `ContentDraw` |
@@ -469,7 +469,7 @@ while the frame records is parked to the device watermark (§2.6), so another dr
 
 ### 6.4 P4 Two threads touching the watermark and the park queue
 
-- How it fails: `DeviceClock::noteSubmission` / `noteCompletion` and `RetirementQueue::retire/advance` are documented as "single-threaded" (the device supplies the lock);
+- How it fails: `SubmissionTimeline::noteSubmission` / `noteCompletion` and `RetirementQueue::retire/advance` are documented as "single-threaded" (the device supplies the lock);
   with two sessions two threads call them at
   once ⇒ a data race (visible to TSan, or worse: an early release).
 - How to detect it: TSan; or `pending()` rising again after a release.
@@ -557,7 +557,7 @@ points, §3's features, §4's interfaces and §5's constraints.
 
 ### 9.2 Known gaps / backlog
 
-- `DeviceClock`'s verbs are `addDriver` / `removeDriver` (the identity type is `FrameDriverId`), and the completion
+- `SubmissionTimeline`'s verbs are `addDriver` / `removeDriver` (the identity type is `FrameDriverId`), and the completion
   watermark is the device's own SUBMISSION sequence (`ADR-2026-11-24-completion-belongs-to-the-submission`); a driver's
   own evidence no longer constrains it, so an idle driver stalls nothing.
 - **How to read T3 correctly**: a whole frame takes a fixed 4 acquisitions (1 at the frame head + 2 for the books + 1 at the frame tail), and the case is `VkFrameHeadTest`;
@@ -575,7 +575,7 @@ on the design side: release is two things (§2.6), and readback waits for the de
 ### 10.1 Code
 
 - the contract: `src/viz/graphics/sdk/vine/graphics/RenderDevice.hpp`, `RenderFrameExecutor.hpp`, `RenderBackend.hpp`
-- the mechanisms (this module's): `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/FrameGate.hpp`, `DeviceClock.hpp`, `RetirementQueue.hpp`, `FrameTimeline.hpp`
+- the mechanisms (this module's): `src/plugins/gfx_backend_vk/include/vine/backend_vk/internal/FrameGate.hpp`, `SubmissionTimeline.hpp`, `RetirementQueue.hpp`, `FrameTimeline.hpp`
 - vk's present shape: `src/plugins/gfx_backend_vk/src/internal/FrameDriver.cpp` (`FrameDriver`'s frame machinery), `DeviceCore.cpp` (shared device state), `DeviceLifecycle.cpp` (`DeviceCore::open()` / `close()`), `DeviceWindows.cpp` (the window half), `Device.cpp` (the `RenderBackend` facade),
   `src/plugins/gfx_backend_vk/src/internal/ContentDraw.cpp` (the recorder and the cache wiring)
 - the engine side: `src/viz/graphics/src/RenderEngine.cpp` (`setDevice` / `frame`), `src/viz/graphics/src/RenderPass.cpp` (the single-pass driver)

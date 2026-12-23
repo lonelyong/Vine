@@ -13,11 +13,11 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/graphics/Diagnostics.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/ReportOnce.hpp>
-#include <vine/backend_vk/internal/DeviceClock.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -31,11 +31,11 @@ VN_BACKEND_VK_NS_BEGIN
  *   may build / change / release this target" could not be answered without reading all three. Here the table IS the
  *   answer: one lock for the map, one set of claim books, one release path - and `Device` only forwards.
  * - WHAT IT OWNS. The map from the host's `RenderTarget` (its address is the identity a frame names) to the
- *   `TargetObjects` the device built for it, the CJK-shaped claim books (`claimed` / `refused` / `released` / `live`),
- *   and the eight refusal episodes a build can speak through (`ensure`).
+ *   `TargetObjects` the device built for it, the claim books (`claimed` / `refused` / `released` / `live`), and the
+ *   refusal episodes a build can speak through (`ensure`).
  * - WHAT IT DOES NOT OWN. The Vulkan device, queue and memory pool (borrowed through `open`), and the park queue a
  *   released record goes to (borrowed as `Park`): whether an image may really be destroyed is dated against the
- *   device's completion watermark, which is the device's clock, not the table's. `release` removes the entry and hands
+ *   device's completion watermark, which is the device's submission timeline, not the table's. `release` removes the entry and hands
  *   the record to `Park` in one call, so "the target is gone" and "the image is parked" cannot be done apart.
  * - THE CLAIM IS NOT A LEASE (`C5`). `claim(driver)` hands out a `Claims`, and `Claims::claim(target)` answers false
  *   when another driver holds it, so the caller SKIPS that pass (`T5`). Nobody waits: a conflict is a local per-pass
@@ -220,7 +220,7 @@ class VN_BACKEND_VK_API TargetTable final {
      * @param device The Vulkan device, its entry points and the memory pool (borrowed).
      * @param limits The device facts a build compares against.
      * @param report Where a refusal is spoken (empty means "say nothing" - the tests' claim-only use).
-     * @param park   Where a released record goes (empty means "destroy at release", for a table with no clock).
+     * @param park   Where a released record goes (empty means "destroy at release", for a table with no submission timeline).
      */
     void open(Device device, Limits limits, Report report, Park park);
 
@@ -325,16 +325,54 @@ class VN_BACKEND_VK_API TargetTable final {
     Report report_{};
     Park   park_{};
 
-    vn::graphics::ReportOnce size_unknown_report_{};
-    vn::graphics::ReportOnce extent_report_{};
-    vn::graphics::ReportOnce samples_report_{};
-    vn::graphics::ReportOnce samples_depth_report_{};
-    vn::graphics::ReportOnce borrow_samples_report_{};
-    vn::graphics::ReportOnce borrow_source_report_{};
-    vn::graphics::ReportOnce borrow_unreadable_report_{};
-    vn::graphics::ReportOnce borrow_extent_report_{};
-    vn::graphics::ReportOnce too_many_colors_report_{};
-    vn::graphics::ReportOnce color_format_report_{};
+    /**
+     * @brief The refusal episodes one build can speak through, one per condition (see ReportOnce).
+     *
+     * @details
+     * - ONE EPISODE PER CONDITION, NOT ONE FOR "the target was refused": each cause has a different repair, so sharing
+     *   a flag would let the first refusal silence the next one.
+     * - `rearmAll` is the session boundary: a new `open` starts with nothing reported, while `ensure` ends each
+     *   episode at the place its condition stops being true.
+     */
+    struct Episodes {
+        /// A target with an unusable extent (0 in a dimension) was left unbuilt.
+        vn::graphics::ReportOnce size_unknown;
+        /// A target's extent is above the device's target ceiling.
+        vn::graphics::ReportOnce extent;
+        /// A target asked for a sample count this device does not offer.
+        vn::graphics::ReportOnce samples;
+        /// A multisampled target declared its depth readable on a device without a depth resolve mode.
+        vn::graphics::ReportOnce samples_depth;
+        /// A multisampled target tried to borrow its depth.
+        vn::graphics::ReportOnce borrow_samples;
+        /// A borrower named a lender this device has not built (or one with no depth).
+        vn::graphics::ReportOnce borrow_source;
+        /// A borrower named a lender whose multisampled depth has no single-sample picture.
+        vn::graphics::ReportOnce borrow_unreadable;
+        /// A borrower's extent differs from its lender's.
+        vn::graphics::ReportOnce borrow_extent;
+        /// A target asked for more colour attachments than the device (or the API) allows.
+        vn::graphics::ReportOnce too_many_colors;
+        /// A target asked for a colour format this device cannot serve as a target.
+        vn::graphics::ReportOnce color_format;
+
+        /** @brief Ends every build refusal episode: a new session says nothing it said before. */
+        void rearmAll() noexcept
+        {
+            size_unknown.rearm();
+            extent.rearm();
+            samples.rearm();
+            samples_depth.rearm();
+            borrow_samples.rearm();
+            borrow_source.rearm();
+            borrow_unreadable.rearm();
+            borrow_extent.rearm();
+            too_many_colors.rearm();
+            color_format.rearm();
+        }
+    };
+
+    Episodes episodes_{};
 };
 
 VN_BACKEND_VK_NS_END

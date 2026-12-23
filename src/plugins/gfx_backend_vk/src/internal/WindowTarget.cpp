@@ -276,7 +276,7 @@ struct WindowTarget::Impl {
 
         VkMemoryRequirements requirements{};
         device.table->vkGetImageMemoryRequirements(device.device, depth, &requirements);
-        depth_memory = device.allocator->allocate(requirements, MemoryUsage::DeviceLocal, MemoryKind::Optimal);
+        depth_memory = device.allocator->allocate(requirements, MemoryPurpose::DeviceLocal, MemoryTiling::Optimal);
         if (!depth_memory.valid()) {
             if (why != nullptr) {
                 *why = vn::String(u8"vk: the pool could not serve the window's depth image");
@@ -523,7 +523,7 @@ WindowTarget::~WindowTarget()
     }
 }
 
-bool WindowTarget::createArea(const VkInstance instance, vn::String* why)
+bool WindowTarget::createSurface(const VkInstance instance, vn::String* why)
 {
     if (impl->surface != VK_NULL_HANDLE) {
         return true;
@@ -541,7 +541,7 @@ bool WindowTarget::createArea(const VkInstance instance, vn::String* why)
         }
         return false;
     }
-    if (!impl->window_system->createArea(instance, impl->handle, impl->surface, why)) {
+    if (!impl->window_system->createSurface(instance, impl->handle, impl->surface, why)) {
         return false;
     }
     return true;
@@ -552,7 +552,7 @@ bool WindowTarget::attach(const WindowDevice& device, vn::String* why)
     impl->device      = device;
     impl->attached    = true;
     impl->device_lost = false; // a fresh device: the previous session's loss says nothing about this one
-    if (!createArea(device.instance, why)) {
+    if (!createSurface(device.instance, why)) {
         impl->attached = false;
         return false;
     }
@@ -687,7 +687,7 @@ bool WindowTarget::acquire(vn::String* why)
     return false;
 }
 
-void WindowTarget::beginPass(const VkCommandBuffer commands, const PassAttachmentOps& load, BarrierTally* const tally)
+void WindowTarget::beginPass(const VkCommandBuffer commands, const PassAttachmentOps& ops, BarrierTally* const tally)
 {
     if (impl == nullptr || !impl->image_acquired || impl->image_index >= impl->images.size()) {
         return; // nothing acquired: the caller never reaches here (see acquire), and a pass with no image is nothing
@@ -713,10 +713,10 @@ void WindowTarget::beginPass(const VkCommandBuffer commands, const PassAttachmen
     // is about to hand to the compositor, so the window's one colour attachment takes `Store` whatever the pass
     // stated. The DEPTH is not forced: it is not presented, and a pass may discard it (a later pass that loads it is
     // the author's to order - the same rule every off-screen attachment follows).
-    ResolvedAttachment window_colour = load.color.empty() ? ResolvedAttachment{} : load.color.front();
+    ResolvedAttachment window_colour = ops.color.empty() ? ResolvedAttachment{} : ops.color.front();
     window_colour.store              = vn::graphics::StoreOp::Store;
     const std::array<ResolvedAttachment, 1U> window_colour_ops{ window_colour };
-    PassAttachmentOps                    effective = load;
+    PassAttachmentOps                    effective = ops;
     effective.color                                    = std::span<const ResolvedAttachment>(window_colour_ops);
 
     // `beginRendering` records the barriers before the instance: every window pass announces its own, because the
@@ -884,7 +884,7 @@ void WindowTarget::setWindowHandle(const vn::windowing::NativeWindowHandle nativ
     // the rule a failed rebuild already follows (see WindowTarget::acquire) - so a surface that was created here is
     // not built on eagerly, and the acquire reports whatever the surface refuses with its own sentence.
     vn::String why;
-    if (createArea(impl->instance, &why)) {
+    if (createSurface(impl->instance, &why)) {
         impl->needs_recreate = true;
         return;
     }

@@ -77,6 +77,66 @@ struct ShadowSource {
  * @see `ContentPlanner::planCommand` / `planFullscreen` (what fills a plan), `ContentDraw` (the recorder that reads it).
  */
 class FrameHead final {
+  private:
+    /**
+     * @brief Reusable fixed-capacity slot storage for one level of the head (plans inside a packet, packets inside a
+     *        pass): `begin` clears the live entries in place and keeps their capacity.
+     *
+     * @details
+     * - ONE MECHANISM, TWO LEVELS (`G1` / `G6`): a plan's stream-binding vector and a packet's plan array follow the
+     *   same retained-storage rule, so the two carriers cannot disagree about when storage grows or when an entry is
+     *   cleared. `begin` answers whether the storage GREW, which is what `FrameHead::storageGrows` counts.
+     *
+     * @tparam T An entry with a `clear()` that resets it in place while keeping its nested capacity.
+     */
+    template <typename T>
+    class SlotStorage final {
+      public:
+        /** @brief Gets the live slots (the storage's span up to the live count). */
+        std::span<T> items() noexcept
+        {
+            return std::span<T>(slots_.data(), count_);
+        }
+
+        /** @brief Gets the live slots for a const reader. */
+        std::span<const T> items() const noexcept
+        {
+            return std::span<const T>(slots_.data(), count_);
+        }
+
+        /**
+         * @brief Opens @p count slots, clearing what an earlier frame left in them; the storage is kept.
+         *
+         * @param count Live slots this level states.
+         * @return true when the slot storage had to GROW (see FrameHead::storageGrows).
+         */
+        bool begin(const std::size_t count)
+        {
+            const bool grew = count > slots_.size();
+            if (grew) {
+                slots_.resize(count);
+            }
+            for (std::size_t index = 0; index < count; ++index) {
+                slots_[index].clear();
+            }
+            count_ = count;
+            return grew;
+        }
+
+        /** @brief Releases the live entries in place, keeping the slot storage for the next frame. */
+        void clear() noexcept
+        {
+            for (std::size_t index = 0; index < count_; ++index) {
+                slots_[index].clear();
+            }
+            count_ = 0;
+        }
+
+      private:
+        std::vector<T> slots_{}; ///< Retained slot storage (see begin).
+        std::size_t    count_{ 0 }; ///< Live entries of slots_ (see items).
+    };
+
   public:
     /**
      * @brief One texture slot as the head resolved it: the view and the sampler it is read with.
@@ -177,13 +237,13 @@ class FrameHead final {
         /** @brief Gets the packet's plans, one per command of the draw packet it describes. */
         std::span<DrawPlan> plans() noexcept
         {
-            return std::span<DrawPlan>(plan_slots_.data(), plan_count_);
+            return plan_slots_.items();
         }
 
         /** @brief Gets the packet's plans for a const reader (see the mutable overload). */
         std::span<const DrawPlan> plans() const noexcept
         {
-            return std::span<const DrawPlan>(plan_slots_.data(), plan_count_);
+            return plan_slots_.items();
         }
 
         /**
@@ -194,30 +254,18 @@ class FrameHead final {
          */
         bool beginPlans(const std::size_t count)
         {
-            const bool grew = count > plan_slots_.size();
-            if (grew) {
-                plan_slots_.resize(count);
-            }
-            for (std::size_t index = 0; index < count; ++index) {
-                plan_slots_[index].clear();
-            }
-            plan_count_ = count;
-            return grew;
+            return plan_slots_.begin(count);
         }
 
         /** @brief Releases what the live plans name and the refusal; the plan storage keeps its capacity. */
         void clear() noexcept
         {
-            for (std::size_t index = 0; index < plan_count_; ++index) {
-                plan_slots_[index].clear();
-            }
-            plan_count_ = 0;
+            plan_slots_.clear();
             refusal.clear();
         }
 
       private:
-        std::vector<DrawPlan> plan_slots_{}; ///< Reused plan storage (see beginPlans).
-        std::size_t           plan_count_{ 0 }; ///< Live entries of plan_slots_ (see plans).
+        SlotStorage<DrawPlan> plan_slots_{}; ///< Reused plan storage (see beginPlans).
     };
 
     /**
@@ -249,13 +297,13 @@ class FrameHead final {
         /** @brief Gets the draw packets, in the order the pass states them, one plan per command inside each. */
         std::span<Packet> packets() noexcept
         {
-            return std::span<Packet>(packet_slots_.data(), packet_count_);
+            return packet_slots_.items();
         }
 
         /** @brief Gets the draw packets for a const reader (see the mutable overload). */
         std::span<const Packet> packets() const noexcept
         {
-            return std::span<const Packet>(packet_slots_.data(), packet_count_);
+            return packet_slots_.items();
         }
 
         /**
@@ -266,27 +314,16 @@ class FrameHead final {
          */
         bool beginPackets(const std::size_t count)
         {
-            const bool grew = count > packet_slots_.size();
-            if (grew) {
-                packet_slots_.resize(count);
-            }
-            for (std::size_t index = 0; index < count; ++index) {
-                packet_slots_[index].clear();
-            }
-            packet_count_ = count;
-            return grew;
+            return packet_slots_.begin(count);
         }
 
         /** @brief Releases every draw packet and the pass' facts; the storage keeps its capacity. */
         void clear() noexcept
         {
-            for (std::size_t index = 0; index < packet_count_; ++index) {
-                packet_slots_[index].clear();
-            }
-            packet_count_ = 0;
-            entry         = nullptr;
-            draw          = nullptr;
-            target        = PassTarget{};
+            packet_slots_.clear();
+            entry  = nullptr;
+            draw   = nullptr;
+            target = PassTarget{};
             sources.clear();
             shadow_map.reset();
             shadow = ShadowSource{};
@@ -295,8 +332,7 @@ class FrameHead final {
       private:
         /// Slots, reused across frames (see beginPackets): one plan per command inside each (see Packet).
         /// Index-parallel to `draw->packets`, so slot `i` is the same packet described there and resolved here.
-        std::vector<Packet> packet_slots_{};
-        std::size_t         packet_count_{ 0 }; ///< Live entries of packet_slots_ (see packets).
+        SlotStorage<Packet> packet_slots_{};
     };
 
   public:
@@ -409,21 +445,21 @@ class FrameHead final {
             slot.clear();
         }
         used_               = 0;
-        fallback_view       = VK_NULL_HANDLE;
-        fallback_cube_view  = VK_NULL_HANDLE;
-        fallback_sampler    = VK_NULL_HANDLE;
+        stand_in_view       = VK_NULL_HANDLE;
+        stand_in_cube_view  = VK_NULL_HANDLE;
+        stand_in_sampler    = VK_NULL_HANDLE;
         shadow_sampler      = VK_NULL_HANDLE;
     }
 
   public:
     /// The 1x1 white stand-in an absent 2D texture slot binds (see ContentPlanner::resolveTextures); null when it
     /// could not be made, which is the one condition under which a call must not record.
-    VkImageView fallback_view{ VK_NULL_HANDLE };
+    VkImageView stand_in_view{ VK_NULL_HANDLE };
     /// The 1x1x6 white cube stand-in a cube-sampled BaseColor slot binds when its map is absent; paired with
-    /// fallback_view (both are built together).
-    VkImageView fallback_cube_view{ VK_NULL_HANDLE };
+    /// stand_in_view (both are built together).
+    VkImageView stand_in_cube_view{ VK_NULL_HANDLE };
     /// The sampler the stand-in is read with (it also serves a full-screen packet's source attachments).
-    VkSampler fallback_sampler{ VK_NULL_HANDLE };
+    VkSampler stand_in_sampler{ VK_NULL_HANDLE };
     /// The sampler a shadow map is read with; null when the image cache has none (the recorder falls back to the
     /// pair above).
     VkSampler shadow_sampler{ VK_NULL_HANDLE };

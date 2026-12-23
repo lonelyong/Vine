@@ -159,10 +159,10 @@ class VN_BACKEND_VK_API PassTarget final {
      *
      * @param table    The device's entry points (the off-screen half records barriers through them).
      * @param commands The command buffer being recorded (outside any rendering instance).
-     * @param load     The pass' load policy and clear values.
+     * @param ops      The pass' per-attachment load/store ops and clear values (see PassAttachmentOps).
      * @param tally    Receives what the entry dependency cost (see `BarrierTally`), or null.
      */
-    void begin(const VolkDeviceTable& table, VkCommandBuffer commands, const PassAttachmentOps& load, BarrierTally* tally = nullptr) const;
+    void begin(const VolkDeviceTable& table, VkCommandBuffer commands, const PassAttachmentOps& ops, BarrierTally* tally = nullptr) const;
 
     /** @brief Closes the rendering instance @ref begin opened (a no-op when it opened none). */
     void end(const VolkDeviceTable& table, VkCommandBuffer commands) const noexcept;

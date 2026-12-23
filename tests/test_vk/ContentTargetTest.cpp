@@ -1045,6 +1045,52 @@ TEST(VkContentTargetTest, ATargetAboveTheReportedColourAttachmentLimitIsRefusedN
     backend->shutdown();
 }
 
+TEST(VkContentTargetTest, ATargetRefusalEpisodeRearmsInTheNextSession)
+{
+    // A NEW SESSION STARTS WITH NOTHING REPORTED (see TargetTable::Episodes::rearmAll). The borrow-unreadable episode
+    // is the one a target table can leave open across shutdown/initialize when its session-reset list drifts from its
+    // episode set: the second session's first refusal would be swallowed.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    if (backend->capabilities().limits.max_samples < 4U) {
+        backend->shutdown();
+        GTEST_SKIP() << "this device does not offer the four samples this case needs";
+    }
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+    const auto count_borrow_unreadable = [&reported] {
+        return std::count_if(reported.begin(), reported.end(), [](const vn::graphics::RenderDiagnostic& diagnostic) {
+            return diagnostic.code == vn::String(u8"vk.target.borrow_source_unreadable");
+        });
+    };
+
+    const sptr<RenderTarget> lender = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F, 4U);
+    lender->setDepthPromotion(false); // multisampled depth declared UNREAD: no single-sample picture exists
+    const sptr<RenderTarget> borrower = makeTarget(1, 16, 16);
+    borrower->shareDepth(depthViewOf(lender));
+
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(borrower.get());
+    EXPECT_EQ(count_borrow_unreadable(), 1) << "the first session's borrow refusal was not reported";
+    backend->setRenderTarget(borrower.get());
+    EXPECT_EQ(count_borrow_unreadable(), 1) << "a repeated refusal in the same session is the same episode";
+
+    backend->shutdown();
+    ASSERT_TRUE(backend->initialize()) << "the device did not come back up for the second session";
+    reported.clear();
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(borrower.get());
+    EXPECT_EQ(count_borrow_unreadable(), 1) << "the new session's first refusal was swallowed by the previous episode";
+
+    backend->setDiagnosticSink({});
+    backend->shutdown();
+}
+
 TEST(VkContentTargetTest, ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn)
 {
     // THE EXTENT CEILING IS THE DEVICE'S ANSWER (review 28): `Capabilities::limits.max_target_extent` is the largest

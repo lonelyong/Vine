@@ -32,7 +32,7 @@ class DeviceCore;
  *   state (`presenting_`, the ONE source `Device::capabilities()` answers from), and the window report episodes.
  *   `DeviceCore` holds it as `windows`, and the window policy of `Device::initialize()` / `createSurfaceTarget()` lives
  *   here instead of in the facade (`G1`).
- * - LIFETIME ORDER IS STRUCTURAL. `window_system_` is declared before `surfaces_`, and `own_window_` before them both,
+ * - LIFETIME ORDER IS STRUCTURAL. `window_system_` is declared before `targets_`, and `own_window_` before them both,
  *   so a target's surface is destroyed before the connection it was created on and before the window it names
  *   (`WindowSystem`'s and `Window`'s own warnings); `close()` states the order explicitly too.
  * - WHAT IT BORROWS. `DeviceCore& owner_` only to report through `owner_.report(...)`: a window refusal is one episode
@@ -51,8 +51,8 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * @details
      * - ONE EPISODE PER CONDITION, NOT ONE FLAG: "this device has no window of its own", "this window's surface could not be
      *   created" and "the frame's image could not be acquired" are different facts with different repairs.
-     * - THE EPISODE ENDS WHEN THE HALF WORKS: `rearmCreation` once a window target is handed out, `rearmFrames` once a
-     *   window pass has acquired its image.
+     * - THE EPISODE ENDS WHEN THE HALF WORKS: `rearmCreation` once a window target is handed out, while the frame
+     *   episodes (`presenter`, `not_ready`, `acquire`) are re-armed at the sites where their conditions end.
      */
     struct Reports {
         /// A Handle device has no valid native window handle (its creation input at bring-up or a target ask).
@@ -173,7 +173,7 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * @brief Borrows this session's window-system services, creating the object on first use.
      *
      * @details
-     * - The object opens no connection itself: `WindowSystem::createArea` opens the one a handle's API needs (see
+     * - The object opens no connection itself: `WindowSystem::createSurface` opens the one a handle's API needs (see
      *   WindowSystem), so a Win32 session - or a device that never presents - holds none, and an X11 session holds only
      *   the APIs its windows use. One per session; @ref close closes and drops it.
      *
@@ -229,7 +229,7 @@ class VN_BACKEND_VK_API DeviceWindows final {
      * @brief Creates each target's surface on @p instance (no-op when the session presents nothing).
      *
      * @details
-     * - `createArea` per target, warning `vk.window.surface_failed` and `stopPresenting()` on the first failure.
+     * - `createSurface` per target, warning `vk.window.surface_failed` and `stopPresenting()` on the first failure.
      *
      * @param instance The instance the surfaces belong to.
      */
@@ -348,7 +348,7 @@ class VN_BACKEND_VK_API DeviceWindows final {
     bool own_window_close_requested_{ false };
 
     /// The windows this device presents through (one per host handle; owned here, borrowed by the host).
-    std::vector<std::unique_ptr<WindowTarget>> surfaces_;
+    std::vector<std::unique_ptr<WindowTarget>> targets_;
     /// The window half's refusals, one episode each (see Reports).
     Reports reports_{};
 };

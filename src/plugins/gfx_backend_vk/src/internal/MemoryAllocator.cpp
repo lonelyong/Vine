@@ -34,22 +34,22 @@ constexpr VkDeviceSize alignedUp(const VkDeviceSize value, const VkDeviceSize al
 }
 
 /**
- * @brief Finds a memory type that both the resource allows and the usage needs.
+ * @brief Finds a memory type that both the resource allows and the purpose needs.
  *
  * @details
- * - THE USAGE IS THE WHOLE SEARCH (see MemoryUsage): `DeviceLocal` needs `DEVICE_LOCAL`, `HostVisible` needs
+ * - THE PURPOSE IS THE WHOLE SEARCH (see MemoryPurpose): `DeviceLocal` needs `DEVICE_LOCAL`, `HostVisible` needs
  *   `HOST_VISIBLE|HOST_COHERENT` - this backend never flushes, so a type that would need it is not a candidate.
  * - The first match wins: the memory type order is the device's own preference, and re-ranking it here would be a
  *   policy nobody asked for.
  *
- * @param memory The device's memory properties.
- * @param bits   The type bits the resource reports.
- * @param usage  What the memory is for.
+ * @param memory  The device's memory properties.
+ * @param bits    The type bits the resource reports.
+ * @param purpose What the memory is for.
  * @return The type index, or nullopt when the device has none.
  */
 std::optional<std::uint32_t> findMemoryType(const VkPhysicalDeviceMemoryProperties& memory,
-                                                          const std::uint32_t                     bits,
-                                                          const MemoryUsage                        usage) noexcept
+                                            const std::uint32_t                     bits,
+                                            const MemoryPurpose                     purpose) noexcept
 {
     constexpr VkMemoryPropertyFlags kDeviceLocal = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     constexpr VkMemoryPropertyFlags kHostVisible =
@@ -62,7 +62,7 @@ std::optional<std::uint32_t> findMemoryType(const VkPhysicalDeviceMemoryProperti
         }
         return std::nullopt;
     };
-    if (usage == MemoryUsage::Stream) {
+    if (purpose == MemoryPurpose::Stream) {
         // A STREAM IS READ BY THE GPU EVERY DRAW, so its home is the device-local heap (a host-visible type on a discrete
         // device is system memory the vertex fetch crosses PCIe to read - backlog T67). THE LARGEST device-local heap
         // wins: a device that exposes a small BAR window as a device-local, host-visible type (an RTX 3050 exposes a
@@ -87,7 +87,7 @@ std::optional<std::uint32_t> findMemoryType(const VkPhysicalDeviceMemoryProperti
         }
         return best;
     }
-    const VkMemoryPropertyFlags wanted = usage == MemoryUsage::DeviceLocal ? kDeviceLocal : kHostVisible;
+    const VkMemoryPropertyFlags wanted = purpose == MemoryPurpose::DeviceLocal ? kDeviceLocal : kHostVisible;
     return firstWith(wanted);
 }
 
@@ -156,8 +156,22 @@ const char8_t* memoryRefusalClause(const MemoryRefusal refusal) noexcept
     return nullptr;
 }
 
+const char8_t* memoryPurposeClause(const MemoryPurpose purpose) noexcept
+{
+    // ONE PHRASE PER PURPOSE, with no `default`: a purpose added to the enum without its words fails to compile
+    // (VN_COMPILE_OPTIONS turns an unhandled enumerator into an error), and the phrase names the memory a host can act
+    // on - `Stream` lives in device-local memory, never in host-visible memory only.
+    switch (purpose) {
+    case MemoryPurpose::DeviceLocal: return u8"device-local memory";
+    case MemoryPurpose::HostVisible: return u8"host-visible memory";
+    case MemoryPurpose::Stream: return u8"device-local stream memory";
+    }
+    return nullptr;
+}
+
 struct MemoryAllocator::Impl {
-    ///\n    /// THE POOL'S LOCK. Every session draws its resources from this one pool, and two frame drivers grow their
+    ///
+    /// THE POOL'S LOCK. Every session draws its resources from this one pool, and two frame drivers grow their
     /// rings and build their targets on two threads (S6c-2): a block list mutated by one while the other walks it is
     /// the coarsest possible race. It is never held across a frame, only across one allocation or release.
     mutable std::mutex lock{};
@@ -169,12 +183,12 @@ struct MemoryAllocator::Impl {
      * - A BLOCK KEEPS EVERY RANGE, LIVE AND FREE, in one list sorted by offset - and therefore ALTERNATING: two free
      *   neighbours are always merged into one, so a live range is only ever between two free ones (or the block's
      *   ends). That is what makes a release local: it looks at its two neighbours and merges, no search.
-     * - `kind` is the granularity class of a LIVE range (see MemoryKind); a free range's is unused.
+     * - `tiling` is the granularity class of a LIVE range (see MemoryTiling); a free range's is unused.
      */
     struct Range {
         VkDeviceSize offset{ 0 };
         VkDeviceSize size{ 0 };
-        MemoryKind   kind{ MemoryKind::Optimal };
+        MemoryTiling tiling{ MemoryTiling::Optimal };
         bool         live{ false };
 
         /** @brief Gets the first byte past this range. */
@@ -284,7 +298,7 @@ struct MemoryAllocator::Impl {
      *
      * @details
      * - TWO CONSTRAINTS, BOTH ABOUT THE RANGE'S NEIGHBOURS: the resource's alignment, and - only against a neighbour of
-     *   the OTHER MemoryKind - `bufferImageGranularity`, because a linear and a non-linear resource may not share one
+     *   the OTHER MemoryTiling - `bufferImageGranularity`, because a linear and a non-linear resource may not share one
      *   granularity-sized page of the same memory. Granularity is applied by starting at the page after the previous
      *   range and ending the page before the next one, and alignment is re-applied afterwards (a driver is free to
      *   make one a multiple of the other, not obliged to).
@@ -295,18 +309,18 @@ struct MemoryAllocator::Impl {
      * @param index     The free range's index in `block.ranges`.
      * @param size      Bytes wanted.
      * @param alignment The resource's alignment.
-     * @param kind      The resource's kind (see MemoryKind).
+     * @param tiling      The resource's tiling (see MemoryTiling).
      * @return The offset the resource would start at, or nullopt when the range cannot hold it.
      */
     std::optional<VkDeviceSize> placeAt(const Block&     block,
-                                                      const std::size_t index,
-                                                      const VkDeviceSize size,
-                                                      const VkDeviceSize alignment,
-                                                      const MemoryKind  kind) const noexcept
+                                       const std::size_t index,
+                                       const VkDeviceSize size,
+                                       const VkDeviceSize alignment,
+                                       const MemoryTiling tiling) const noexcept
     {
         const Range&       free = block.ranges[index];
-        const bool         after_other = index > 0 && block.ranges[index - 1U].kind != kind;
-        const bool         before_other = index + 1U < block.ranges.size() && block.ranges[index + 1U].kind != kind;
+        const bool         after_other = index > 0 && block.ranges[index - 1U].tiling != tiling;
+        const bool         before_other = index + 1U < block.ranges.size() && block.ranges[index + 1U].tiling != tiling;
         const VkDeviceSize after_limit = after_other ? alignedUp(block.ranges[index - 1U].end(), granularity) : 0U;
 
         VkDeviceSize offset = alignedUp(std::max(free.offset, after_limit), alignment);
@@ -333,42 +347,42 @@ struct MemoryAllocator::Impl {
      * @param index  The free range's index.
      * @param offset The placement `placeAt` answered.
      * @param size   Bytes taken.
-     * @param kind   The resource's kind.
+     * @param tiling   The resource's tiling.
      */
-    static void takeAt(Block& block, const std::size_t index, const VkDeviceSize offset, const VkDeviceSize size, const MemoryKind kind)
+    static void takeAt(Block& block, const std::size_t index, const VkDeviceSize offset, const VkDeviceSize size, const MemoryTiling tiling)
     {
         const Range free = block.ranges[index];
-        const Range live{ offset, size, kind, true };
+        const Range live{ offset, size, tiling, true };
 
         std::vector<Range> replacement;
         if (offset > free.offset) {
-            replacement.push_back(Range{ free.offset, offset - free.offset, kind, false });
+            replacement.push_back(Range{ free.offset, offset - free.offset, tiling, false });
         }
         replacement.push_back(live);
         if (live.end() < free.end()) {
-            replacement.push_back(Range{ live.end(), free.end() - live.end(), kind, false });
+            replacement.push_back(Range{ live.end(), free.end() - live.end(), tiling, false });
         }
         block.ranges.erase(block.ranges.begin() + static_cast<std::ptrdiff_t>(index));
         block.ranges.insert(block.ranges.begin() + static_cast<std::ptrdiff_t>(index), replacement.begin(), replacement.end());
     }
 
     /**
-     * @brief Creates a block of @p type and @p usage that can hold @p size bytes, and records it.
+     * @brief Creates a block of @p type and @p purpose that can hold @p size bytes, and records it.
      *
      * @param type     The memory type index.
-     * @param usage    What the block is for.
+     * @param purpose    What the block is for.
      * @param size     The smallest useful block (a request larger than the base policy).
      * @param refusal  Receives the class of answer when no block could be created.
      * @param driver_result Receives `vkAllocateMemory`'s own answer (or the creator's).
      * @return The new block, or null.
      */
     [[nodiscard]] Block* createBlock(const std::uint32_t type,
-                                     const MemoryUsage   usage,
+                                     const MemoryPurpose   purpose,
                                      const VkDeviceSize  size,
                                      MemoryRefusal&      refusal,
                                      VkResult&           driver_result)
     {
-        const VkDeviceSize base = usage == MemoryUsage::HostVisible ? block_sizes.host_visible : block_sizes.device_local;
+        const VkDeviceSize base = purpose == MemoryPurpose::HostVisible ? block_sizes.host_visible : block_sizes.device_local;
         const VkDeviceSize heap = heapBytesOf(memory, type);
         // THE BASE IS CAPPED AT AN EIGHTH OF THE HEAP: a device with 128 MiB of device-local memory must not see this
         // pool reserve 64 MiB of it for the first small image. A request larger than the cap still gets its block.
@@ -391,7 +405,7 @@ struct MemoryAllocator::Impl {
         block->id        = next_block_id++;
         block->type_index = type;
         block->size       = wanted;
-        block->ranges.push_back(Range{ 0U, wanted, MemoryKind::Optimal, false });
+        block->ranges.push_back(Range{ 0U, wanted, MemoryTiling::Optimal, false });
 
         // THE ONE DEVICE CALL THIS UNIT MAKES, AND THE ONLY PLACE IT CAN FAIL: through the injectable creator when a test
         // installed one (see MemoryBlockCreator), through the device table otherwise. Its answer is CLASSIFIED, not
@@ -486,7 +500,7 @@ bool MemoryAllocator::supportsHostVisible() const noexcept
     // under the same lock every other accessor uses. No allocation, no device call: this is the answer a readback needs
     // BEFORE it stops the device.
     const std::lock_guard<std::mutex> held(impl->lock);
-    return impl->openedLocked() && findMemoryType(impl->memory, ~0U, MemoryUsage::HostVisible).has_value();
+    return impl->openedLocked() && findMemoryType(impl->memory, ~0U, MemoryPurpose::HostVisible).has_value();
 }
 
 bool MemoryAllocator::hostVisible(const MemorySlice& slice) const noexcept
@@ -506,14 +520,14 @@ bool MemoryAllocator::hostVisible(const MemorySlice& slice) const noexcept
            (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 }
 
-bool MemoryAllocator::acceptsBufferSize(const VkDeviceSize bytes, const MemoryUsage usage, MemoryRefusal* refusal) noexcept
+bool MemoryAllocator::acceptsBufferSize(const VkDeviceSize bytes, const MemoryPurpose purpose, MemoryRefusal* refusal) noexcept
 {
     const std::lock_guard<std::mutex> held(impl->lock);
     // THE REPORT A REFUSAL CARRIES is built like `allocate`'s (see MemoryRefusalReport): the buffer's size is a linear
     // resource's, and the memory TYPE is not resolved yet - creation precedes the memory-requirements query.
     MemoryRefusalReport report;
-    report.usage           = usage;
-    report.kind            = MemoryKind::Linear;
+    report.purpose         = purpose;
+    report.tiling          = MemoryTiling::Linear;
     report.requested_bytes = bytes;
     const auto refuse = [this, &report, refusal](const MemoryRefusal answer) {
         report.refusal = answer;
@@ -554,8 +568,8 @@ void MemoryAllocator::setBlockCreator(MemoryBlockCreator creator)
 }
 
 MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
-                                      const MemoryUsage           usage,
-                                      const MemoryKind            kind,
+                                      const MemoryPurpose           purpose,
+                                      const MemoryTiling            tiling,
                                       MemoryRefusal*              refusal_out)
 {
     const std::lock_guard<std::mutex> held(impl->lock);
@@ -563,8 +577,8 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
     // asked, which memory type served it, and the pool's numbers at this moment. It is a stack value - nothing is
     // allocated to report - and nothing is reported unless a sink is installed.
     MemoryRefusalReport report;
-    report.usage           = usage;
-    report.kind            = kind;
+    report.purpose         = purpose;
+    report.tiling          = tiling;
     report.requested_bytes = requirements.size;
 
     const auto report_and = [this, &report, refusal_out](const MemoryRefusal refusal, const VkResult driver_result) {
@@ -598,7 +612,7 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
         return refuse(MemoryRefusal::InvalidRequest, VK_SUCCESS);
     }
 
-    const std::optional<std::uint32_t> type = findMemoryType(impl->memory, requirements.memoryTypeBits, usage);
+    const std::optional<std::uint32_t> type = findMemoryType(impl->memory, requirements.memoryTypeBits, purpose);
     if (!type.has_value()) {
         return refuse(MemoryRefusal::NoType, VK_SUCCESS);
     }
@@ -623,11 +637,11 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
             if (candidate->ranges[index].live) {
                 continue;
             }
-            const std::optional<VkDeviceSize> offset = impl->placeAt(*candidate, index, requirements.size, requirements.alignment, kind);
+            const std::optional<VkDeviceSize> offset = impl->placeAt(*candidate, index, requirements.size, requirements.alignment, tiling);
             if (!offset.has_value()) {
                 continue;
             }
-            Impl::takeAt(*candidate, index, *offset, requirements.size, kind);
+            Impl::takeAt(*candidate, index, *offset, requirements.size, tiling);
             ++impl->numbers.allocations;
             impl->numbers.used_bytes += requirements.size;
             impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
@@ -637,18 +651,18 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
 
     MemoryRefusal refusal       = MemoryRefusal::Ok;
     VkResult      driver_result = VK_SUCCESS;
-    Impl::Block*  block         = impl->createBlock(*type, usage, requirements.size, refusal, driver_result);
+    Impl::Block*  block         = impl->createBlock(*type, purpose, requirements.size, refusal, driver_result);
     if (block == nullptr) {
         return refuse(refusal, driver_result);
     }
 
     // A FRESH BLOCK HOLDS EXACTLY ONE FREE RANGE, so the search has to succeed unless the allocator contradicts itself:
     // a placement at offset 0 satisfies every alignment, and there is no neighbour to share a page with.
-    const std::optional<VkDeviceSize> offset = impl->placeAt(*block, 0U, requirements.size, requirements.alignment, kind);
+    const std::optional<VkDeviceSize> offset = impl->placeAt(*block, 0U, requirements.size, requirements.alignment, tiling);
     if (!offset.has_value()) {
         return refuse(MemoryRefusal::Internal, VK_SUCCESS);
     }
-    Impl::takeAt(*block, 0U, *offset, requirements.size, kind);
+    Impl::takeAt(*block, 0U, *offset, requirements.size, tiling);
     ++impl->numbers.allocations;
     impl->numbers.used_bytes += requirements.size;
     impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
@@ -733,7 +747,7 @@ void* MemoryAllocator::map(const MemorySlice& slice) noexcept
     if (block == nullptr) {
         return nullptr;
     }
-    // THE COHERENCE RULE (see MemoryUsage): a block is mapped once and NEVER flushed, so only a type that is
+    // THE COHERENCE RULE (see MemoryPurpose): a block is mapped once and NEVER flushed, so only a type that is
     // HOST_VISIBLE | HOST_COHERENT may be handed out here. A device-local type that is host-visible but needs a flush
     // answers null, which is what makes a `Stream` allocation take the staged-copy path instead of writing through a
     // mapping nobody would flush (T67).

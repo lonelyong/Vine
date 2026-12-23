@@ -203,7 +203,7 @@ struct ContentGeometry::Impl {
      *        (integrated / ReBAR), otherwise through a host-visible staging buffer and a copy RECORDED on @p commands.
      *
      * @details
-     * - THE MEMORY IS `MemoryUsage::Stream` (DEVICE_LOCAL, host-writable where the device offers one type that is
+     * - THE MEMORY IS `MemoryPurpose::Stream` (DEVICE_LOCAL, host-writable where the device offers one type that is
      *   both): on a discrete GPU a host-visible stream is system memory the vertex fetch crosses PCIe for on every draw
      *   (`T67`). The direct write is tried first because on an integrated device the mapped type IS the device-local
      *   one, so no copy is owed at all.
@@ -232,7 +232,7 @@ struct ContentGeometry::Impl {
         if (bytes.empty()) {
             return UploadState::Failed;
         }
-        if (!detail::createBuffer(*table, device, *allocator, static_cast<VkDeviceSize>(bytes.size()), usage, MemoryUsage::Stream, buffer, memory)) {
+        if (!detail::createBuffer(*table, device, *allocator, static_cast<VkDeviceSize>(bytes.size()), usage, MemoryPurpose::Stream, buffer, memory)) {
             return UploadState::Failed;
         }
         // A HOST-WRITABLE STREAM IS THE WHOLE UPLOAD: the mapping IS the device-local memory on an integrated or ReBAR

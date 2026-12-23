@@ -1,5 +1,5 @@
 /**
- * @brief The vk backend's device-free mechanism facts: frame gate, device clock, frame timeline, retirement
+ * @brief The vk backend's device-free mechanism facts: frame gate, submission timeline, frame timeline, retirement
  *        queue, target plan and the pipeline-key audit table.
  *
  * These units moved into `gfx_backend_vk/internal` (`ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md`):
@@ -19,15 +19,16 @@
 #include <thread>
 #include <vector>
 
-#include <vine/backend_vk/internal/DeviceClock.hpp>
 #include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameTimeline.hpp>
 #include <vine/backend_vk/internal/RetirementQueue.hpp>
+#include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetPlan.hpp>
+#include <vine/graphics/RenderState.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 
-using vn::backend_vk::DeviceClock;
+using vn::backend_vk::SubmissionTimeline;
 using vn::backend_vk::FrameGate;
 using vn::backend_vk::FrameTimeline;
 using vn::backend_vk::FrameToken;
@@ -189,18 +190,18 @@ TEST(CoreTargetPlanTest, DepthPromotionBorrowingAndPreservationAreOneDecision)
 
 TEST(CoreRetirementQueueTest, NothingIsReleasedBeforeTheEvidenceArrives)
 {
-    DeviceClock     clock;
+    SubmissionTimeline submission_timeline;
     RetirementQueue queue(3);
     int             releases = 0;
 
-    const std::uint64_t first = clock.noteSubmission(); // submission 1 -> retire at 1 + 3 + 1 = 5
-    ASSERT_TRUE(queue.retire(clock, [&releases](const DeviceClock*) { ++releases; }));
+    const std::uint64_t first = submission_timeline.noteSubmission(); // submission 1 -> retire at 1 + 3 + 1 = 5
+    ASSERT_TRUE(queue.retire(submission_timeline, [&releases](const SubmissionTimeline*) { ++releases; }));
 
-    EXPECT_EQ(queue.retirePoint(clock), 5U);
+    EXPECT_EQ(queue.retirePoint(submission_timeline), 5U);
     EXPECT_EQ(queue.pending(), 1U);
 
-    clock.noteCompletion(first);
-    queue.advance(clock);
+    submission_timeline.noteCompletion(first);
+    queue.advance(submission_timeline);
     EXPECT_EQ(releases, 0) << "the slot that recorded it may still be in flight";
     EXPECT_EQ(queue.pending(), 1U);
 
@@ -208,17 +209,17 @@ TEST(CoreRetirementQueueTest, NothingIsReleasedBeforeTheEvidenceArrives)
     // the watermark is only the oldest unproven submission minus one, so proving a later number claims nothing.
     std::array<std::uint64_t, 4> later{};
     for (std::uint64_t& submission : later) {
-        submission = clock.noteSubmission();
+        submission = submission_timeline.noteSubmission();
     }
     for (auto it = later.rbegin(); it != later.rend(); ++it) {
-        clock.noteCompletion(*it);
-        queue.advance(clock);
+        submission_timeline.noteCompletion(*it);
+        queue.advance(submission_timeline);
         if (std::next(it) != later.rend()) {
-            EXPECT_EQ(clock.completedSubmission(), 1U) << "a later submission completing claimed an earlier one";
+            EXPECT_EQ(submission_timeline.completedSubmission(), 1U) << "a later submission completing claimed an earlier one";
             EXPECT_EQ(releases, 0);
         }
     }
-    EXPECT_EQ(clock.completedSubmission(), 5U) << "the oldest unproven submission was the last to be proven";
+    EXPECT_EQ(submission_timeline.completedSubmission(), 5U) << "the oldest unproven submission was the last to be proven";
     EXPECT_EQ(releases, 1);
     EXPECT_EQ(queue.pending(), 0U);
     EXPECT_EQ(queue.released(), 1U);
@@ -229,25 +230,25 @@ TEST(CoreRetirementQueueTest, NothingIsReleasedBeforeTheEvidenceArrives)
 
 TEST(CoreRetirementQueueTest, AReleaseCallbackMayParkSomethingNew)
 {
-    DeviceClock     clock;
+    SubmissionTimeline submission_timeline;
     RetirementQueue queue(1);
     int             releases = 0;
 
-    const std::uint64_t first = clock.noteSubmission();
-    ASSERT_TRUE(queue.retire(clock, [&](const DeviceClock* at) {
+    const std::uint64_t first = submission_timeline.noteSubmission();
+    ASSERT_TRUE(queue.retire(submission_timeline, [&](const SubmissionTimeline* at) {
         ++releases;
         // Re-entrant park: the queue compacts before it releases, so this must not corrupt it - and the act is handed
-        // the clock precisely so it can ask for another window without taking a lock the caller already holds.
+        // the submission timeline precisely so it can ask for another window without taking a lock the caller already holds.
         ASSERT_NE(at, nullptr);
-        EXPECT_TRUE(queue.retire(*at, [&releases](const DeviceClock*) { ++releases; }));
+        EXPECT_TRUE(queue.retire(*at, [&releases](const SubmissionTimeline*) { ++releases; }));
     }));
 
-    const std::uint64_t second = clock.noteSubmission();
-    const std::uint64_t third  = clock.noteSubmission();
-    clock.noteCompletion(first);
-    clock.noteCompletion(second);
-    clock.noteCompletion(third); // the watermark is 3, which is the first park's point (1 + 1 + 1)
-    queue.advance(clock);
+    const std::uint64_t second = submission_timeline.noteSubmission();
+    const std::uint64_t third  = submission_timeline.noteSubmission();
+    submission_timeline.noteCompletion(first);
+    submission_timeline.noteCompletion(second);
+    submission_timeline.noteCompletion(third); // the watermark is 3, which is the first park's point (1 + 1 + 1)
+    queue.advance(submission_timeline);
 
     EXPECT_EQ(releases, 1);
     EXPECT_EQ(queue.pending(), 1u); // the new park is dated against the submissions handed over so far
@@ -260,17 +261,17 @@ TEST(CoreRetirementQueueTest, ATeardownRunsEverythingParkedInOrder)
     // frame can still name the object, and a device being torn down has produced that evidence by idling its queue.
     // Without this call every parked object would leak with the session - so the case pins both halves: everything
     // runs, and it runs in the order it was parked (a release may name an object another one is nested inside).
-    DeviceClock      clock;
+    SubmissionTimeline submission_timeline;
     RetirementQueue queue(1);
     std::vector<int> order;
 
-    (void)clock.noteSubmission(); // submission 1; nothing is proven, so advance() would release nothing
+    (void)submission_timeline.noteSubmission(); // submission 1; nothing is proven, so advance() would release nothing
 
-    ASSERT_TRUE(queue.retire(clock, [&order](const DeviceClock*) { order.push_back(1); }));
-    ASSERT_TRUE(queue.retire(clock, [&order](const DeviceClock*) { order.push_back(2); }));
+    ASSERT_TRUE(queue.retire(submission_timeline, [&order](const SubmissionTimeline*) { order.push_back(1); }));
+    ASSERT_TRUE(queue.retire(submission_timeline, [&order](const SubmissionTimeline*) { order.push_back(2); }));
     EXPECT_EQ(queue.pending(), 2u);
 
-    queue.advance(clock);
+    queue.advance(submission_timeline);
     EXPECT_TRUE(order.empty()) << "advance() released something the device has not proven yet";
 
     queue.releaseAll();
@@ -341,37 +342,68 @@ TEST(CoreKeysTest, TheAuditTableNamesEveryKeyAndKeepsExtentsOutOfIdentity)
     }
 }
 
+TEST(CoreKeysTest, TheDynamicSnapshotCarriesEveryCommandStateAndNoTopology)
+{
+    // `DynamicState` IS THE VALUE `recordCallState` CONSUMES, so it must carry the resolved state faithfully: a
+    // test-off / write-on depth state survives (the old DepthPolicy projection lost it), and topology is NOT here -
+    // it is identity in `PipelineKey`, and no command writes it.
+    vn::graphics::ResolvedCommandState resolved;
+    resolved.state.depth         = vn::graphics::DepthState{ false, true, vn::graphics::CompareOp::LessEqual };
+    resolved.state.cullMode      = vn::graphics::CullMode::Back;
+    resolved.state.polygonMode   = vn::graphics::PolygonMode::Line;
+    resolved.state.polygonOffset = vn::graphics::PolygonOffset{ 0.25F, 2.0F };
+    resolved.state.lineWidth     = 2.5F;
+    resolved.state.blend = vn::graphics::BlendState{ true, vn::graphics::BlendFactor::SrcAlpha, vn::graphics::BlendFactor::OneMinusSrcAlpha };
+    resolved.topology    = vn::graphics::Topology::Points;
+
+    const vn::backend_vk::DynamicState dynamic = vn::backend_vk::resolveDynamicState(resolved);
+    EXPECT_FALSE(dynamic.depth.test);
+    EXPECT_TRUE(dynamic.depth.write);
+    EXPECT_EQ(dynamic.depth.compare, vn::graphics::CompareOp::LessEqual);
+    EXPECT_EQ(dynamic.cull_mode, vn::graphics::CullMode::Back);
+    EXPECT_EQ(dynamic.polygon_mode, vn::graphics::PolygonMode::Line);
+    EXPECT_FLOAT_EQ(dynamic.polygon_offset.factor, 0.25F);
+    EXPECT_FLOAT_EQ(dynamic.polygon_offset.units, 2.0F);
+    EXPECT_FLOAT_EQ(dynamic.line_width, 2.5F);
+    EXPECT_TRUE(dynamic.blend.enabled);
+
+    const auto audit = vn::backend_vk::detail::keyAuditTable();
+    EXPECT_NE(std::string(audit[2].allowed).find("TOPOLOGY"), std::string::npos) << "PipelineKey must name topology";
+    EXPECT_EQ(std::string(audit[3].allowed).find("topology"), std::string::npos)
+        << "DynamicState must not claim topology: no command writes it";
+}
+
 /**
  * @brief The device's completion watermark is the OLDEST UNPROVEN SUBMISSION, and nothing else.
  *
- * This is the rule every deferred destruction on one device rests on (see graphics::DeviceClock): a buffer or a
+ * This is the rule every deferred destruction on one device rests on (see SubmissionTimeline): a buffer or a
  * pipeline the host replaced may still be named by a submission from ANY driver, so "may it be destroyed" is answered
  * by the queue's own sequence - the same shape D3D12's completed fence value and WebGPU's submission index have.
  */
-TEST(CoreDeviceClockTest, TheWatermarkIsTheOldestUnprovenSubmission)
+TEST(CoreSubmissionTimelineTest, TheWatermarkIsTheOldestUnprovenSubmission)
 {
-    DeviceClock clock;
-    EXPECT_EQ(clock.completedSubmission(), 0U);
+    SubmissionTimeline submission_timeline;
+    EXPECT_EQ(submission_timeline.completedSubmission(), 0U);
 
-    const auto first  = clock.noteSubmission();
-    const auto second = clock.noteSubmission();
-    const auto third  = clock.noteSubmission();
-    EXPECT_EQ(clock.submissions(), 3U);
-    EXPECT_EQ(clock.completedSubmission(), 0U);
+    const auto first  = submission_timeline.noteSubmission();
+    const auto second = submission_timeline.noteSubmission();
+    const auto third  = submission_timeline.noteSubmission();
+    EXPECT_EQ(submission_timeline.submissions(), 3U);
+    EXPECT_EQ(submission_timeline.completedSubmission(), 0U);
 
-    clock.noteCompletion(third);
-    EXPECT_EQ(clock.completedSubmission(), 0U) << "a later submission completing says nothing about the first two";
+    submission_timeline.noteCompletion(third);
+    EXPECT_EQ(submission_timeline.completedSubmission(), 0U) << "a later submission completing says nothing about the first two";
 
-    clock.noteCompletion(first);
-    EXPECT_EQ(clock.completedSubmission(), 1U) << "the second is still unproven";
+    submission_timeline.noteCompletion(first);
+    EXPECT_EQ(submission_timeline.completedSubmission(), 1U) << "the second is still unproven";
 
-    clock.noteCompletion(second);
-    EXPECT_EQ(clock.completedSubmission(), 3U) << "nothing unproven is left, so every number handed out is complete";
+    submission_timeline.noteCompletion(second);
+    EXPECT_EQ(submission_timeline.completedSubmission(), 3U) << "nothing unproven is left, so every number handed out is complete";
 
     // Completion is a fact about the past: a second report - or one for a number nobody handed out - changes nothing.
-    clock.noteCompletion(first);
-    clock.noteCompletion(99U);
-    EXPECT_EQ(clock.completedSubmission(), 3U);
+    submission_timeline.noteCompletion(first);
+    submission_timeline.noteCompletion(99U);
+    EXPECT_EQ(submission_timeline.completedSubmission(), 3U);
 }
 
 /**
@@ -381,34 +413,34 @@ TEST(CoreDeviceClockTest, TheWatermarkIsTheOldestUnprovenSubmission)
  * that stopped framing kept contributing its last proven frame and no parked release ever ran on a device whose second
  * engine idled. A driver is not a witness of work it never submitted, which is why registration is identity only.
  */
-TEST(CoreDeviceClockTest, AnIdleDriverHoldsNothingBack)
+TEST(CoreSubmissionTimelineTest, AnIdleDriverHoldsNothingBack)
 {
-    DeviceClock clock;
-    const auto  busy = clock.addDriver();
-    const auto  idle = clock.addDriver();
-    EXPECT_EQ(clock.drivers(), 2U);
+    SubmissionTimeline submission_timeline;
+    const auto  busy = submission_timeline.addDriver();
+    const auto  idle = submission_timeline.addDriver();
+    EXPECT_EQ(submission_timeline.drivers(), 2U);
 
-    const auto first  = clock.noteSubmission();
-    const auto second = clock.noteSubmission();
-    clock.noteCompletion(first);
-    clock.noteCompletion(second);
-    EXPECT_EQ(clock.completedSubmission(), 2U) << "a registered driver that framed nothing held the watermark back";
+    const auto first  = submission_timeline.noteSubmission();
+    const auto second = submission_timeline.noteSubmission();
+    submission_timeline.noteCompletion(first);
+    submission_timeline.noteCompletion(second);
+    EXPECT_EQ(submission_timeline.completedSubmission(), 2U) << "a registered driver that framed nothing held the watermark back";
 
     // The busy driver keeps submitting while the idle one never does; the watermark follows the queue alone.
-    const auto third = clock.noteSubmission();
-    clock.noteCompletion(third);
-    EXPECT_EQ(clock.completedSubmission(), 3U);
-    EXPECT_EQ(clock.drivers(), 2U) << "a driver that is still registered but idle is still registered";
+    const auto third = submission_timeline.noteSubmission();
+    submission_timeline.noteCompletion(third);
+    EXPECT_EQ(submission_timeline.completedSubmission(), 3U);
+    EXPECT_EQ(submission_timeline.drivers(), 2U) << "a driver that is still registered but idle is still registered";
 
     // Identity: an id is never reused, and removing a driver twice changes nothing.
-    clock.removeDriver(idle);
-    EXPECT_EQ(clock.drivers(), 1U);
-    const auto joined = clock.addDriver();
+    submission_timeline.removeDriver(idle);
+    EXPECT_EQ(submission_timeline.drivers(), 1U);
+    const auto joined = submission_timeline.addDriver();
     EXPECT_GT(joined, idle) << "a removed driver's id was handed out again";
-    clock.removeDriver(busy);
-    clock.removeDriver(idle);
-    clock.removeDriver(idle);
-    EXPECT_EQ(clock.drivers(), 1U);
+    submission_timeline.removeDriver(busy);
+    submission_timeline.removeDriver(idle);
+    submission_timeline.removeDriver(idle);
+    EXPECT_EQ(submission_timeline.drivers(), 1U);
 }
 
 TEST(FrameGateTest, TheOwningThreadIsRefusedInsteadOfWaitingForItself)
@@ -630,11 +662,11 @@ TEST(CoreTimelineTest, TheParkWindowIsOneMoreThanTheSlotCount)
 {
     // Derived, not magic: the slot that could still reference a parked object has been re-recorded - and a re-record
     // waits that slot's fence - by the time the watermark passes the last slot plus one.
-    DeviceClock clock;
-    (void)clock.noteSubmission(); // one submission handed to the queue
+    SubmissionTimeline submission_timeline;
+    (void)submission_timeline.noteSubmission(); // one submission handed to the queue
 
     const RetirementQueue single(1);
-    EXPECT_EQ(single.retirePoint(clock), 3U);
+    EXPECT_EQ(single.retirePoint(submission_timeline), 3U);
     const RetirementQueue triple(3);
-    EXPECT_EQ(triple.retirePoint(clock), 5U);
+    EXPECT_EQ(triple.retirePoint(submission_timeline), 5U);
 }

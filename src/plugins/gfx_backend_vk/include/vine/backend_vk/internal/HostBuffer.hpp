@@ -31,7 +31,7 @@ VN_BACKEND_VK_NS_BEGIN
 namespace detail {
 
 /**
- * @brief Creates a buffer and binds a slice of @p allocator of the memory TYPE @p memory_usage asks for: THE ONE PLACE
+ * @brief Creates a buffer and binds a slice of @p allocator of the memory TYPE @p purpose asks for: THE ONE PLACE
  *        A `VkBuffer` IS CREATED in this backend.
  *
  * @details
@@ -39,7 +39,7 @@ namespace detail {
  *   `maxBufferSize` and a size of zero are both INVALID `vkCreateBuffer` calls (`VUID-VkBufferCreateInfo-size-06409`
  *   / `-00912`), not failed ones, so the pool refuses them first - and reports the refusal through its one sink, where
  *   it carries the ceiling, so a host can tell "shrink it" from "the device is full".
- * - THE MEMORY TYPE IS THE CALLER'S PURPOSE (see MemoryUsage): `HostVisible` for a staging buffer or host-written
+ * - THE MEMORY TYPE IS THE CALLER'S PURPOSE (see MemoryPurpose): `HostVisible` for a staging buffer or host-written
  *   ring, `Stream` for vertex/index bytes (device-local, host-writable where the device offers one type that is both).
  *   A host-visible block's mapping is PERSISTENT (see MemoryAllocator::map): coherent memory needs no flush, so a
  *   caller writes through the address the pool answers instead of mapping and unmapping around one memcpy.
@@ -50,7 +50,7 @@ namespace detail {
  * @param allocator    The memory pool the slice comes from.
  * @param size         Bytes to allocate; must be > 0 (a zero is refused here, not by the driver).
  * @param usage        Buffer usage flags.
- * @param memory_usage What the buffer is FOR (decides the memory type; see MemoryUsage).
+ * @param purpose      What the buffer is FOR (decides the memory type; see MemoryPurpose).
  * @param buffer       Receives the buffer.
  * @param memory       Receives the pool range the buffer is bound into.
  * @param refusal      Receives the pool's answer when IT refused (`BeyondBufferLimit` / `InvalidRequest`); stays `Ok`
@@ -62,14 +62,14 @@ namespace detail {
                                        MemoryAllocator&       allocator,
                                        const VkDeviceSize     size,
                                        const VkBufferUsageFlags usage,
-                                       const MemoryUsage      memory_usage,
+                                       const MemoryPurpose    purpose,
                                        VkBuffer&              buffer,
                                        MemorySlice&           memory,
                                        MemoryRefusal*         refusal = nullptr)
 {
     buffer = VK_NULL_HANDLE;
     memory = MemorySlice{};
-    if (!allocator.acceptsBufferSize(size, memory_usage, refusal)) {
+    if (!allocator.acceptsBufferSize(size, purpose, refusal)) {
         return false;
     }
     VkBufferCreateInfo info{};
@@ -85,7 +85,7 @@ namespace detail {
     VkMemoryRequirements requirements{};
     table.vkGetBufferMemoryRequirements(device, buffer, &requirements);
 
-    memory = allocator.allocate(requirements, memory_usage, MemoryKind::Linear);
+    memory = allocator.allocate(requirements, purpose, MemoryTiling::Linear);
     if (!memory.valid()) {
         table.vkDestroyBuffer(device, buffer, nullptr);
         buffer = VK_NULL_HANDLE;
@@ -123,7 +123,7 @@ namespace detail {
                                            MemorySlice&           memory,
                                            MemoryRefusal*         refusal = nullptr)
 {
-    return createBuffer(table, device, allocator, size, usage, MemoryUsage::HostVisible, buffer, memory, refusal);
+    return createBuffer(table, device, allocator, size, usage, MemoryPurpose::HostVisible, buffer, memory, refusal);
 }
 
 /**

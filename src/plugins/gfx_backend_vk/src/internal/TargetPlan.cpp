@@ -18,12 +18,12 @@ TargetDecision planTarget(const TargetInstance& current, const TargetDesc& wante
         return { TargetAction::Repair, RepairReason::SizeUnknown };
     }
 
-    // 2. Compatibility changed: render pass, framebuffers and every pipeline compiled against them are
-    //    no longer valid. This OUTRANKS the load-op repairs below, because those repairs are instructions
-    //    about attachments: "no GPU object changes, the first pass in clears" is a lie once the pass
-    //    itself has to be rebuilt - and the rebuild's fresh attachments answer Repair(Bootstrap) on the
-    //    very next plan anyway, so nothing is lost by deciding it first. Rebuild also wins over a
-    //    simultaneous extent change.
+    // 2. Compatibility changed: the attachment set's shape and every pipeline compiled against it are
+    //    no longer the same class. This OUTRANKS the load-op repairs below, because those repairs are
+    //    instructions about attachment contents: "no GPU object changes, the first pass in clears" is a
+    //    lie once the attachment set itself has to be rebuilt - and the rebuilt set carries `fresh`, so
+    //    its first pass clears without a Repair action anyway. Rebuild also wins over a simultaneous
+    //    extent change.
     if (!(current.desc.shape == wanted.shape)) {
         return { TargetAction::Rebuild, RepairReason::None };
     }
@@ -34,8 +34,8 @@ TargetDecision planTarget(const TargetInstance& current, const TargetDesc& wante
         return { TargetAction::Repair, RepairReason::Bootstrap };
     }
 
-    // 4. Same shape, new extent: replace the images and views, re-point what names them, and keep the
-    //    render pass, the pass graph, the content slots and the full-screen program slots.
+    // 4. Same shape, new extent: replace the images and views, re-point the per-frame descriptors that
+    //    name them, and keep every pipeline, the content slots and the full-screen program slots.
     if (current.desc.width != wanted.width || current.desc.height != wanted.height) {
         return { TargetAction::ResizeInPlace, RepairReason::None };
     }

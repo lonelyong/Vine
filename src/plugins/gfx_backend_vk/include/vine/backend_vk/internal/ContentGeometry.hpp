@@ -44,7 +44,7 @@ struct BarrierTally;
  * - THE TABLE AGREES WITH `geometries` AT ALL TIMES: an entry exists there while its key is `Resident`, and a
  *   key leaves the table when its entry does (`releaseGeometry` forgets, `destroy` clears). The map stays the
  *   TRUTH - a table that names a key this map does not hold is repaired, never trusted (see `ensureGeometry`).
- * - MEMORY MODEL (`T67`). Streams live in DEVICE-LOCAL memory (`MemoryUsage::Stream`): on a discrete GPU a
+ * - MEMORY MODEL (`T67`). Streams live in DEVICE-LOCAL memory (`MemoryPurpose::Stream`): on a discrete GPU a
  *   host-visible type is system memory the vertex fetch would cross PCIe for on EVERY draw, which is the measured
  *   bottleneck a 2.1M-triangle STL hit in MeshStudio. Where the device's device-local type is also host-visible
  *   (integrated, ReBAR) the host writes the stream through `map()` directly; otherwise the bytes go through a

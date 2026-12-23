@@ -17,13 +17,13 @@
 #include <vine/backend_vk/internal/ContentDraw.hpp>
 #include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentPlanner.hpp>
-#include <vine/backend_vk/internal/DeviceClock.hpp>
 #include <vine/backend_vk/internal/DeviceReports.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameHead.hpp>
 #include <vine/backend_vk/internal/FrameRecording.hpp>
 #include <vine/backend_vk/internal/FrameScratch.hpp>
+#include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/FrameReport.hpp>
@@ -60,7 +60,7 @@ struct FrameBooks {
 };
 
 /**
- * @brief The stage a PASS' clock boundary is written at: `ALL_COMMANDS`, because a timestamp answers "when did
+ * @brief The stage a pass' timestamp boundary is written at: `ALL_COMMANDS`, because a timestamp answers "when did
  *        everything before it finish".
  *
  * @details
@@ -75,7 +75,7 @@ struct FrameBooks {
  */
 inline constexpr VkPipelineStageFlags2 kPassClockBoundaryStage = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 
-/** @brief The stage a frame's clock STARTS at: no wait, because nothing before it is part of the frame. */
+/** @brief The stage a frame's timestamp window STARTS at: no wait, because nothing before it is part of the frame. */
 inline constexpr VkPipelineStageFlags2 kFrameClockStartStage = VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
 
 /**
@@ -87,9 +87,9 @@ inline constexpr VkPipelineStageFlags2 kFrameClockStartStage = VK_PIPELINE_STAGE
  *   `FrameGate` that turns "one frame at a time" from a sentence into a check. Every one of those is written WHILE A
  *   FRAME RUNS and means nothing between frames - the definition of per-session state (see
  *   `.ai/design/graphics-sessions.md`).
- * - WHAT IT DOES NOT OWN: the Vulkan device and queue, the memory pool, the content caches, the targets, the clock and
- *   the park queue. Those belong to the device (`DeviceCore`) and are shared by every session it will ever hand out;
- *   this type borrows the core through `owner_`.
+ * - WHAT IT DOES NOT OWN: the Vulkan device and queue, the memory pool, the content caches, the targets, the
+ *   submission timeline and the park queue. Those belong to the device (`DeviceCore`) and are shared by every
+ *   session it will ever hand out; this type borrows the core through `owner_`.
  * - THE FRAME VERBS ARE HERE: `executeFrame` / `prepareFrame` / `frameReport` run a frame of THIS driver, and the
  *   device's `executor()` is its own driver. A host that asks for another driver gets another `FrameDriver`, so two
  *   engines' frames may record and submit at the same time - each over its own machinery and the device's shared
@@ -172,7 +172,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @brief Records the whole frame into `commands_` - the first half of `executeFrame` after its claims are taken.
      *
      * @details
-     * - Begins the command buffer, opens the frame label and the device clock, resolves the frame head, runs the pass
+     * - Begins the command buffer, opens the frame label and the submission timeline, resolves the frame head, runs the pass
      *   loop (`transitionSampleSources` + `recordPass` per pass), re-arms the content and light episodes, writes the
      *   present transition and the frame-end timestamp, and ends the command buffer.
      * - FALSE MEANS NOTHING WAS SUBMITTED: the begin or end failure has already reported itself and rewound the
@@ -228,7 +228,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @brief Reads the frame's sampled timestamp pair and per-pass segments (see FrameTiming / PassTiming).
      *
      * @details
-     * - Engages only when the frame sampled the clock (`recording_.per_pass_clock`); the query pool is read once, and
+     * - Engages only when the frame sampled the timestamps (`recording_.per_pass_clock`); the query pool is read once, and
      *   a failed read or a non-advancing pair answers nullopt rather than a made-up number.
      *
      * @param pass_count How many pass boundaries the frame recorded (2 + pass_count queries).
@@ -332,6 +332,31 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     bool claimPassSamples(TargetTable::Claims& claims, FrameRecording& recording, const vn::graphics::PassDraw& draw, const vn::graphics::FrameDescription::Pass& entry);
 
     /**
+     * @brief Reports that a pass lost a target claim: said once per (target, episode) and marks the pass refused.
+     *
+     * @details
+     * - ONE RULE FOR THE THREE CONFLICT SITES (a drawn target, a sampled target, a depth lender): the episode set
+     *   deduplicates by target, and both flags (`claim_refused` / `refused_pass`) say the same thing to the frame end
+     *   that closes the episode when a frame completes without one.
+     *
+     * @param target    The target whose claim was lost.
+     * @param recording The frame's state (the refusal is marked on it).
+     * @param sentence  The conflict sentence for this pathway.
+     */
+    void reportClaimConflict(const vn::graphics::RenderTarget* target, FrameRecording& recording, const char8_t* sentence);
+
+    /**
+     * @brief Reports one packet refusal through this driver's content episode and opens it for the frame end.
+     *
+     * @details
+     * - Shared by the recorded frame and the warm-up: the refusal value carries its own code and category, and the
+     *   episode is the driver's (a frame whose draws all resolve closes it at the end).
+     *
+     * @param refusal The packet's refusal (must be refused).
+     */
+    void reportContentRefusal(const ContentRefusal& refusal);
+
+    /**
      * @brief Reports why one of this device's window presenters cannot take a pass (see WindowTarget::presentationState).
      *
      * @param target The presenter whose state to report.
@@ -363,7 +388,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *
      * @details
      * - A SEPARATE STEP, because the scratch borrows the three descriptor-set layouts and those belong to
-     *   `Device::initialize`'s content step: `create()` runs first (command pool, fence, clock window), the caches are
+     *   `Device::initialize`'s content step: `create()` runs first (command pool, fence, driver id), the caches are
      *   built next, and this is called immediately after them.
      * - IT ALSO OPENS THIS DRIVER'S UPLOAD BATCH (`ContentImages::openBatch`): once this returns true, `uploadBatch()`
      *   holds the id the image cache keys this driver's staging by.
@@ -428,7 +453,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     ScratchNumbers scratchNumbers() const noexcept;
 
     /**
-     * @brief Makes the clock's query pool hold at least @p needed queries, recreating it when it does not.
+     * @brief Makes the timestamp query pool hold at least @p needed queries, recreating it when it does not.
      *
      * @details
      * - GROWING IS A BETWEEN-FRAMES ACT: this driver submits and waits inside `executeFrame`, so when this runs no
@@ -551,14 +576,14 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// failure branch a host could do nothing about.
     VkCommandBuffer commands_{ VK_NULL_HANDLE };
     VkFence         completion_{ VK_NULL_HANDLE };
-    /// The GPU clock's query pool for THIS driver's frames (see ensureTimestampQueries).
+    /// The GPU timestamp query pool for THIS driver's frames (see ensureTimestampQueries).
     VkQueryPool   timestamp_pool_{ VK_NULL_HANDLE };
     bool          timestamps_{ false };
     std::uint64_t clock_frames_{ 0 }; ///< Frames this driver has begun (the sampling counter).
     std::uint32_t timestamp_queries_{ 0 };
     ///
     /// THE BOOKS THIS FRAME IS WRITING, owned by the thread that runs the frame (see FrameBooks): the frame body
-    /// increments them as it goes - a submit, a fence, a present, a clock read - and `closeFrameBooks` publishes the
+    /// increments them as it goes - a submit, a fence, a present, a timestamp read - and `closeFrameBooks` publishes the
     /// whole value as the frame's answer. A host never reads this field.
     FrameBooks books_{};
     ///
@@ -596,9 +621,9 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// The targets whose claim conflict was already reported in this episode (see TargetTable): a pass that
     /// lost its target says so ONCE, and a frame/prepare that completes without a conflict ends the episode.
     std::unordered_set<const vn::graphics::RenderTarget*> claim_conflicts_{};
-    /// This driver's clock window: the id its completion evidence is reported under (see DeviceClock).
-    FrameDriverId clock_window_{ 0 };
-    bool                        clock_window_live_{ false };
+    /// This driver's id in the submission timeline (see SubmissionTimeline).
+    FrameDriverId driver_id_{ 0 };
+    bool          driver_id_live_{ false };
     /// This driver's texture-upload batch (see `uploadBatch()`): minted by `createScratch()`, 0 when no scratch exists.
     ContentBatchId              upload_batch_{ 0 };
 
@@ -624,7 +649,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     FrameHead frame_head_{};
     ///
     /// WHAT THIS FRAME TRACKS ABOUT ITS OWN RECORDING (see FrameRecording): what it claimed, what it moved, what it
-    /// lends and the clock's sample buffer - cleared per frame, kept in capacity.
+    /// lends and the timestamp query buffer - cleared per frame, kept in capacity.
     FrameRecording recording_{};
     ///
     /// WHAT THE RECORDING PATH SPENT, cumulative: the dependencies it stated and the barriers inside them (see

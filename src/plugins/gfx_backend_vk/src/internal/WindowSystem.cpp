@@ -114,10 +114,10 @@ struct WindowSystem::Impl {
     void closeXlib() noexcept;
 
     /** @brief Creates a `VkSurfaceKHR` from an xcb window on the session's xcb connection. */
-    [[nodiscard]] bool createXcbArea(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why);
+    [[nodiscard]] bool createXcbSurface(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why);
 
     /** @brief Creates a `VkSurfaceKHR` from an Xlib window on the session's Xlib display. */
-    [[nodiscard]] bool createXlibArea(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why);
+    [[nodiscard]] bool createXlibSurface(VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why);
 #endif
 };
 
@@ -156,13 +156,13 @@ void WindowSystem::close() noexcept
 bool WindowSystem::Impl::openXcb(vn::String* why)
 {
     if (connection != nullptr && has_error != nullptr && has_error(connection) == 0) {
-        return true; // opened once per session, by the first xcb handle that needs it (see createXcbArea)
+        return true; // opened once per session, by the first xcb handle that needs it (see createXcbSurface)
     }
     if (connection != nullptr) {
         // THE CONNECTION DIED (the X server restarted, a socket was severed): drop what is left and open a new one.
         // A surface created on the dead connection cannot present, and reusing it silently is the failure
         // `xcb_connection_has_error` exists to answer - a host that recreated its window after the restart can be
-        // served again once `createArea` is asked for the new handle.
+        // served again once `createSurface` is asked for the new handle.
         closeXcb();
     }
     library = dlopen("libxcb.so.1", RTLD_NOW | RTLD_LOCAL);
@@ -200,7 +200,7 @@ bool WindowSystem::Impl::openXcb(vn::String* why)
 bool WindowSystem::Impl::openXlib(vn::String* why)
 {
     if (display != nullptr) {
-        return true; // opened once per session, by the first Xlib handle that needs it (see createXlibArea)
+        return true; // opened once per session, by the first Xlib handle that needs it (see createXlibSurface)
     }
     display_library = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
     if (display_library == nullptr) {
@@ -262,7 +262,7 @@ void WindowSystem::Impl::closeXlib() noexcept
 }
 #endif
 
-bool WindowSystem::createArea(const VkInstance instance, const vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why)
+bool WindowSystem::createSurface(const VkInstance instance, const vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why)
 {
     surface = VK_NULL_HANDLE;
     if (instance == VK_NULL_HANDLE || !window.isValid()) {
@@ -320,9 +320,9 @@ bool WindowSystem::createArea(const VkInstance instance, const vn::windowing::Na
 #else
     switch (window.api) {
     case vn::windowing::NativeApi::Xcb:
-        return impl->createXcbArea(instance, window.value, surface, why);
+        return impl->createXcbSurface(instance, window.value, surface, why);
     case vn::windowing::NativeApi::Xlib:
-        return impl->createXlibArea(instance, window.value, surface, why);
+        return impl->createXlibSurface(instance, window.value, surface, why);
     default:
         if (why != nullptr) {
             *why = vn::String(u8"vk: this build serves X11 windows only (NativeApi::Xcb or NativeApi::Xlib); that window belongs to another platform API");
@@ -333,7 +333,7 @@ bool WindowSystem::createArea(const VkInstance instance, const vn::windowing::Na
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)
-bool WindowSystem::Impl::createXcbArea(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why)
+bool WindowSystem::Impl::createXcbSurface(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why)
 {
     if (connection == nullptr && !openXcb(why)) {
         return false;
@@ -359,7 +359,7 @@ bool WindowSystem::Impl::createXcbArea(const VkInstance instance, const void* wi
     return true;
 }
 
-bool WindowSystem::Impl::createXlibArea(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why)
+bool WindowSystem::Impl::createXlibSurface(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why)
 {
     if (display == nullptr && !openXlib(why)) {
         return false;

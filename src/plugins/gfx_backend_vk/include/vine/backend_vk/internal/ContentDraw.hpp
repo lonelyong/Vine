@@ -201,7 +201,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      *   compiles nothing (`T54`); the topology does select it, and the point size travels in the draw block. A
      *   multi-attachment target never blends (its attachments hold data, not a surface - see BlendState).
      * - Each command's material values are packed into the material block; the resolved slots bind their uploaded
-     *   views, and an absent one binds the 1x1 white fallback with its slot bit clear. The draw's announced lights are
+     *   views, and an absent one binds the 1x1 white stand-in with its slot bit clear. The draw's announced lights are
      *   packed into the light block in view space (see LightBlock.hpp).
      * - THE SHADOW MAP, when @p shadow names one: its depth view is bound at the content set's shadow binding and the
      *   `VineShadowBlock` is packed per call from the map's own statement (see ShadowSource) - the block's switch is
@@ -231,7 +231,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @details
      * - The vertex stage is the engine's `BuiltinShaders::fullscreenVertexProgram()`; the fragment stage is the draw's
      *   own program description, compiled against the full-screen ABI (`vn_uv` at location 0). The source's colour
-     *   attachments are bound at set 0 bindings 0..N-1 with the fallback sampler, and the draw's lights at binding 6
+     *   attachments are bound at set 0 bindings 0..N-1 with the stand-in sampler, and the draw's lights at binding 6
      *   (the full-screen deferred program reads them there).
      * - SET 0 ALSO OFFERS THE ENGINE'S SHADOW PAIR (binding 7 the map, 8 `VineShadowBlock`), because the engine's
      *   shadowed deferred-lighting program declares both unconditionally. When the pass resolved a readable map (see
@@ -322,25 +322,19 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @param commands          The command buffer being recorded.
      * @param viewport          The pass' rectangle (or the whole target).
      * @param scissor           The same rectangle as a scissor.
-     * @param resolved          The command's resolved state (cull, polygon, depth, blend, dynamic half).
-     * @param dynamic           The dynamic half of @p resolved, already resolved by the caller (its line width is read
-     *                          here and the caller's own polygon offset travels separately).
+     * @param dynamic           The command's resolved dynamic state snapshot: every state item is read from here
+     *                          (a full-screen caller hands in zero polygon offset).
      * @param color_attachments How many colour attachments the pass writes (0 = depth-only: no blend).
-     * @param depth_bias_units  The depth bias this call states (`DynamicState`'s, or zero for a full-screen draw).
-     * @param depth_bias_factor The factor that goes with it.
      * @param reverses_winding  Whether the draw's placement reverses the authored winding (`DrawItem::reversesWinding`),
      *                          which states the other front face for this draw. A full-screen draw has no placement:
      *                          its rectangle is authored in clip space, so a caller passes false.
      */
-    void recordCallState(VkCommandBuffer                           commands,
-                         const VkViewport&                         viewport,
-                         const VkRect2D&                           scissor,
-                         const vn::graphics::ResolvedCommandState& resolved,
-                         const DynamicState&                       dynamic,
-                         std::uint32_t                             color_attachments,
-                         float                                     depth_bias_units,
-                         float                                     depth_bias_factor,
-                         bool                                      reverses_winding) noexcept;
+    void recordCallState(VkCommandBuffer   commands,
+                         const VkViewport& viewport,
+                         const VkRect2D&   scissor,
+                         const DynamicState& dynamic,
+                         std::uint32_t     color_attachments,
+                         bool              reverses_winding) noexcept;
 
   private:
     /**

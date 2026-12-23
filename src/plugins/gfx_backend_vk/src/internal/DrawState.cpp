@@ -55,21 +55,18 @@ bool PipelineKey::operator==(const PipelineKey& other) const noexcept
 
 bool DynamicState::operator==(const DynamicState& other) const noexcept
 {
-    return depth == other.depth && compare == other.compare && cull_mode == other.cull_mode && polygon_mode == other.polygon_mode &&
-           polygon_offset == other.polygon_offset && topology == other.topology && line_width == other.line_width && blend == other.blend;
+    return depth == other.depth && cull_mode == other.cull_mode && polygon_mode == other.polygon_mode &&
+           polygon_offset == other.polygon_offset && line_width == other.line_width && blend == other.blend;
 }
 
 DynamicState resolveDynamicState(const vn::graphics::ResolvedCommandState& command) noexcept
 {
     const vn::graphics::ResolvedRenderState& state = command.state;
     DynamicState                             resolved;
-    resolved.depth =
-        state.depth.test ? (state.depth.write ? vn::graphics::DepthPolicy::TestAndWrite : vn::graphics::DepthPolicy::TestOnly) : vn::graphics::DepthPolicy::Disabled;
-    resolved.compare        = state.depth.compare;
+    resolved.depth          = state.depth;
     resolved.cull_mode      = state.cullMode;
     resolved.polygon_mode   = state.polygonMode;
     resolved.polygon_offset = state.polygonOffset;
-    resolved.topology       = command.topology;
     resolved.line_width     = state.lineWidth;
     resolved.blend          = state.blend;
     return resolved;
@@ -122,11 +119,11 @@ std::span<const KeyAuditEntry> keyAuditTable() noexcept
             "program IDENTITY + revision + draw kind (content or full-screen) + vertex layout + compatibility + depth "
             "sampleability + sampled colour attachment count + sampled DEPTH count + the program VARIANT (the "
             "defines that change what its text means - the built-in shaders' `#pragma import_defines` line) + the "
-            "topology CLASS (a static "
-            "topology may only be changed dynamically within its own class, so it is compiled in)" },
+            "primitive TOPOLOGY (a Vulkan dynamic topology may move only within the pipeline's topology class, "
+            "and this engine keeps one pipeline per enum value, so the exact value is compiled in)" },
          { "DynamicState",
-            "depth policy + compare + cull + polygon + topology + blend - delivered per draw with set commands (the "
-            "topology within the class its pipeline was compiled for, see PipelineKey)" },
+            "depth test/write/compare + cull + polygon mode + polygon offset + line width + blend - delivered per "
+            "draw with set commands" },
          { "InstanceRecord", "model matrix + opacity + material identity + revision - per frame data" },
          { "TargetDesc.shape",
             "attachment formats (the engine's spelling AND the device's opaque codes) + depth format + samples + "

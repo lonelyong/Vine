@@ -98,9 +98,9 @@ void DeviceWindows::releaseOwnWindow() noexcept
     // window exists, so the targets detach before it goes. A target is left Detached - the next frame that names it
     // answers the window's own state instead of touching a dead surface.
     const vn::windowing::NativeWindowHandle own_handle = own_window_->nativeHandle();
-    for (const auto& surface : surfaces_) {
-        if (surface != nullptr && surface->nativeHandle() == own_handle) {
-            surface->setWindowHandle({});
+    for (const auto& target : targets_) {
+        if (target != nullptr && target->nativeHandle() == own_handle) {
+            target->setWindowHandle({});
         }
     }
     own_window_.reset();
@@ -130,7 +130,7 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
         }
         stopPresenting();
     }
-    if (presenting() && ownsWindow() && surfaces_.empty()) {
+    if (presenting() && ownsWindow() && targets_.empty()) {
         vn::String why;
         if (!ensureOwnWindow(&why)) {
             // A PROBE DEVICE PROMISED A WINDOW (it is what the creation input says), so not having one is a failed
@@ -141,9 +141,9 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
                                           why.empty() ? vn::String(u8"vk: the device-owned (Probe) window could not be brought up") : std::move(why)));
             return false;
         }
-        surfaces_.push_back(std::make_unique<WindowTarget>(system(), own_window_->nativeHandle()));
+        targets_.push_back(std::make_unique<WindowTarget>(system(), own_window_->nativeHandle()));
     }
-    if (presenting() && mode_ == DevicePresentation::Handle && !handle.isValid() && surfaces_.empty()) {
+    if (presenting() && mode_ == DevicePresentation::Handle && !handle.isValid() && targets_.empty()) {
         // ONE CODE, ONE EPISODE, ONE SEVERITY (review 47 F6): the same `reports_.handle_missing` episode createTarget
         // reads, and a Warning like the other off-screen degradations (the session keeps running; a Probe promise is
         // what fails the session, see present_unsupported above).
@@ -155,10 +155,10 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
         }
         stopPresenting();
     }
-    if (presenting() && mode_ == DevicePresentation::Handle && surfaces_.empty()) {
+    if (presenting() && mode_ == DevicePresentation::Handle && targets_.empty()) {
         // The SDK's Handle form names the window as a CREATION input; the target object exists before the instance so
         // the surface can be created as soon as it does.
-        surfaces_.push_back(std::make_unique<WindowTarget>(system(), handle));
+        targets_.push_back(std::make_unique<WindowTarget>(system(), handle));
     }
     return true;
 }
@@ -170,9 +170,9 @@ void DeviceWindows::createSurfaces(const VkInstance instance)
     }
     // THE SURFACES, while the instance is the newest object: a Vulkan surface is created on the instance and is what
     // the physical device is judged against, which is why it exists before the device is picked.
-    for (const auto& surface : surfaces_) {
+    for (const auto& target : targets_) {
         vn::String why;
-        if (!surface->createArea(instance, &why)) {
+        if (!target->createSurface(instance, &why)) {
             owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.window.surface_failed",
@@ -192,9 +192,9 @@ void DeviceWindows::attachSurfaces(const WindowDevice& device)
     // can be created and checked against the queue. THE FIRST CHAIN IS OWED TO THE FIRST FRAME (see WindowTarget), so
     // a window that is temporarily unpresentable does not fail the session here. A target whose surface cannot be
     // created stays not-attached: the host still holds the object it was given, and every later call answers the truth.
-    for (const auto& surface : surfaces_) {
+    for (const auto& target : targets_) {
         vn::String why;
-        if (!surface->attach(device, &why)) {
+        if (!target->attach(device, &why)) {
             // ONE CODE, ONE EPISODE (review 48 F3): the same `reports_.attach` createTarget reads, so the bring-up
             // refusal and a later target ask cannot report the same condition twice.
             if (reports_.attach.shouldReport()) {
@@ -257,8 +257,8 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
             return SurfaceTargetResult(SurfaceTargetStatus::UnsupportedSurface, nullptr);
         }
     }
-    for (const auto& surface : surfaces_) {
-        if (surface->nativeHandle() == window_handle) {
+    for (const auto& target : targets_) {
+        if (target->nativeHandle() == window_handle) {
             // THE ASK IS REFUSED, and the host already holds the target the first ask answered (see RenderDevice):
             // one window carries one live swapchain, so a second target would be a second owner of the same surface.
             // AND THE HOST HAS TO HEAR IT: createSurfaceTarget promises that the two refusals which are not "this
@@ -294,7 +294,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
     // Before initialize(): the target only remembers the handle; the surface and swapchain are created when the
     // instance and the device exist (see Device::initialize).
     WindowTarget* raw = target.get();
-    surfaces_.push_back(std::move(target));
+    targets_.push_back(std::move(target));
     // A TARGET IS BEING HANDED OUT: every creation episode is over, so the next refusal is a new one (see
     // Reports).
     reports_.rearmCreation();
@@ -307,9 +307,9 @@ WindowTarget* DeviceWindows::presenter(const PresentTarget* const present_to) co
         return nullptr;
     }
     const auto* const candidate = dynamic_cast<const WindowTarget*>(present_to);
-    for (const auto& surface : surfaces_) {
-        if (surface.get() == candidate) {
-            return surface.get();
+    for (const auto& target : targets_) {
+        if (target.get() == candidate) {
+            return target.get();
         }
     }
     return nullptr;
@@ -317,12 +317,12 @@ WindowTarget* DeviceWindows::presenter(const PresentTarget* const present_to) co
 
 VkSurfaceKHR DeviceWindows::presentationSurface() const noexcept
 {
-    return presenting() && !surfaces_.empty() ? surfaces_.front()->surfaceHandle() : VK_NULL_HANDLE;
+    return presenting() && !targets_.empty() ? targets_.front()->surfaceHandle() : VK_NULL_HANDLE;
 }
 
 void DeviceWindows::releaseTargets() noexcept
 {
-    surfaces_.clear();
+    targets_.clear();
     stopPresenting();
 }
 

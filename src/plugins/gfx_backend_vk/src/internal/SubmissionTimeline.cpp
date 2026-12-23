@@ -1,10 +1,10 @@
-#include <vine/backend_vk/internal/DeviceClock.hpp>
+#include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 
 #include <algorithm>
 
 VN_BACKEND_VK_NS_BEGIN
 
-FrameDriverId DeviceClock::addDriver() noexcept
+FrameDriverId SubmissionTimeline::addDriver() noexcept
 {
     // IDENTITY ONLY (see the header): the number is never reused, so an id that outlived its driver answers "unknown"
     // instead of naming another driver's tables - which is why the vector only ever grows.
@@ -13,44 +13,34 @@ FrameDriverId DeviceClock::addDriver() noexcept
     return id;
 }
 
-void DeviceClock::removeDriver(const FrameDriverId driver) noexcept
+void SubmissionTimeline::removeDriver(const FrameDriverId driver) noexcept
 {
     if (driver < drivers_.size()) {
         drivers_[driver] = false;
     }
 }
 
-std::size_t DeviceClock::drivers() const noexcept
+std::size_t SubmissionTimeline::drivers() const noexcept
 {
     return static_cast<std::size_t>(std::count(drivers_.begin(), drivers_.end(), true));
 }
 
-FrameToken DeviceClock::begin() noexcept
+FrameToken SubmissionTimeline::begin() noexcept
 {
-    return timeline_.begin();
+    return frames_.begin();
 }
 
-void DeviceClock::submitted(FrameToken token) noexcept
+void SubmissionTimeline::submitted(FrameToken token) noexcept
 {
-    timeline_.submitted(token);
+    frames_.submitted(token);
 }
 
-void DeviceClock::abandoned(FrameToken token) noexcept
+void SubmissionTimeline::abandoned(FrameToken token) noexcept
 {
-    timeline_.abandoned(token);
+    frames_.abandoned(token);
 }
 
-FrameTimeline& DeviceClock::timeline() noexcept
-{
-    return timeline_;
-}
-
-const FrameTimeline& DeviceClock::timeline() const noexcept
-{
-    return timeline_;
-}
-
-std::uint64_t DeviceClock::noteSubmission() noexcept
+std::uint64_t SubmissionTimeline::noteSubmission() noexcept
 {
     // ASCENDING BY CONSTRUCTION: the caller holds the queue's external-synchronization lock, so these numbers are the
     // order the queue receives the submissions (see the header).
@@ -59,7 +49,7 @@ std::uint64_t DeviceClock::noteSubmission() noexcept
     return submissions_;
 }
 
-void DeviceClock::noteCompletion(const std::uint64_t submission) noexcept
+void SubmissionTimeline::noteCompletion(const std::uint64_t submission) noexcept
 {
     const auto found = std::find(unproven_.begin(), unproven_.end(), submission);
     if (found == unproven_.end()) {
@@ -71,17 +61,17 @@ void DeviceClock::noteCompletion(const std::uint64_t submission) noexcept
     updateWatermark();
 }
 
-std::uint64_t DeviceClock::submissions() const noexcept
+std::uint64_t SubmissionTimeline::submissions() const noexcept
 {
     return submissions_;
 }
 
-std::uint64_t DeviceClock::completedSubmission() const noexcept
+std::uint64_t SubmissionTimeline::completedSubmission() const noexcept
 {
     return completed_;
 }
 
-void DeviceClock::updateWatermark() noexcept
+void SubmissionTimeline::updateWatermark() noexcept
 {
     // THE OLDEST UNPROVEN SUBMISSION DECIDES: every number below it is complete (the queue proved each one or it would
     // still be in the list), and the ones above it prove nothing about it. With nothing unproven, every number handed

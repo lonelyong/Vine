@@ -237,7 +237,7 @@ struct ContentImages::Impl {
     /// BaseColor slot is absent; a 2D view bound to a cube sampler is a descriptor mismatch even when the slot's
     /// presence bit is clear. Each is an ENTRY like any other, so a frame keeps the view it bound (see TextureView).
     std::array<StandIn, 2U> stand_ins{};
-    VkSampler               fallback_sampler{ VK_NULL_HANDLE };
+    VkSampler               stand_in_sampler{ VK_NULL_HANDLE };
 
     /// The numbers a report reads (see Progress): cumulative builds/copies/releases, plus the status counts.
     std::uint64_t built{ 0 };
@@ -405,7 +405,7 @@ struct ContentImages::Impl {
         VkMemoryRequirements requirements{};
         table->vkGetImageMemoryRequirements(device, entry.image, &requirements);
 
-        entry.memory = allocator->allocate(requirements, MemoryUsage::DeviceLocal, MemoryKind::Optimal);
+        entry.memory = allocator->allocate(requirements, MemoryPurpose::DeviceLocal, MemoryTiling::Optimal);
         if (!entry.memory.valid()) {
             destroyEntry(entry);
             if (why != nullptr) {
@@ -674,7 +674,7 @@ struct ContentImages::Impl {
      *   so a copy path or a failure message stated twice is how they would come to disagree (`G1` / `G6`).
      * - PENDING UNTIL THIS BATCH COMPLETES (see the class note): the copy is recorded, not proven, and a batch that
      *   completes publishes it while one that never ran drops it (see `batchAbandoned`).
-     * - A SHARED CONSTANT (see `fallbackView`): a frame that finds it mid-fill binds it anyway, because dropping every
+     * - A SHARED CONSTANT (see `standInView`): a frame that finds it mid-fill binds it anyway, because dropping every
      *   draw that needs a stand-in is worse than reading one pixel whose copy is one submission away.
      *
      * @param kind     Which stand-in to ensure (2D or cube).
@@ -698,7 +698,7 @@ struct ContentImages::Impl {
             return TextureView{ stand_in.entry->view, stand_in.entry };
         }
         const bool     cube = kind == StandInKind::Cube;
-        const char8_t* what = cube ? u8"the 1x1 cube fallback image" : u8"the 1x1 fallback image";
+        const char8_t* what = cube ? u8"the 1x1 cube stand-in" : u8"the 1x1 stand-in";
         if (commands == VK_NULL_HANDLE) {
             if (why != nullptr) {
                 *why = vn::String(u8"vk: ") + what + u8" was not prepared before the rendering instance began";
@@ -774,10 +774,10 @@ bool ContentImages::create(const VolkDeviceTable& table, const VkDevice device, 
     impl->table     = &table;
     impl->device    = device;
     impl->allocator = &allocator;
-    // The fallback sampler reads the 1x1 white stand-in; it is also what an absent slot is sampled with.
-    impl->fallback_sampler = samplerFor(vn::graphics::Sampler{}, held);
-    if (impl->fallback_sampler == VK_NULL_HANDLE) {
-        destroy(); // a refused fallback leaves no half-built cache behind (see the header)
+    // The stand-in sampler reads the 1x1 white stand-in; it is also what an absent slot is sampled with.
+    impl->stand_in_sampler = samplerFor(vn::graphics::Sampler{}, held);
+    if (impl->stand_in_sampler == VK_NULL_HANDLE) {
+        destroy(); // a refused stand-in sampler leaves no half-built cache behind (see the header)
         return false;
     }
     return true;
@@ -855,8 +855,8 @@ void ContentImages::destroy() noexcept
             stand_in = Impl::StandIn{};
         }
     }
-    // The fallback sampler is one of `samplers` (created through samplerFor), so it was destroyed with them.
-    impl->fallback_sampler     = VK_NULL_HANDLE;
+    // The stand-in sampler is one of `samplers` (created through samplerFor), so it was destroyed with them.
+    impl->stand_in_sampler     = VK_NULL_HANDLE;
     impl->table                = nullptr;
     impl->device               = VK_NULL_HANDLE;
     impl->allocator            = nullptr;
@@ -1272,36 +1272,36 @@ VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, const 
     return handle;
 }
 
-ContentImages::FallbackViews
-ContentImages::ensureFallback(const VkCommandBuffer commands, const BatchId batch, const ContentLock::Lock& held, vn::String* why, BarrierTally* tally)
+ContentImages::StandInViews
+ContentImages::ensureStandIns(const VkCommandBuffer commands, const BatchId batch, const ContentLock::Lock& held, vn::String* why, BarrierTally* tally)
 {
     (void)held;
-    FallbackViews views;
+    StandInViews views;
     views.two_d = impl->ensureStandIn(Impl::StandInKind::D2, commands, batch, why, tally);
     if (views.two_d.view != VK_NULL_HANDLE) {
-        // The cube stand-in is paired with the 2D one (see fallbackCubeView): a failure there leaves the 2D view usable
+        // The cube stand-in is paired with the 2D one (see standInCubeView): a failure there leaves the 2D view usable
         // and shows as a null cube view rather than in this call's `why`.
         views.cube = impl->ensureStandIn(Impl::StandInKind::Cube, commands, batch, nullptr, tally);
     }
     return views;
 }
 
-VkImageView ContentImages::fallbackView(const ContentLock::Lock& held) const noexcept
+VkImageView ContentImages::standInView(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
     return impl->standInView(Impl::StandInKind::D2);
 }
 
-VkImageView ContentImages::fallbackCubeView(const ContentLock::Lock& held) const noexcept
+VkImageView ContentImages::standInCubeView(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
     return impl->standInView(Impl::StandInKind::Cube);
 }
 
-VkSampler ContentImages::fallbackSampler(const ContentLock::Lock& held) const noexcept
+VkSampler ContentImages::standInSampler(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
-    return impl->fallback_sampler;
+    return impl->stand_in_sampler;
 }
 
 VN_BACKEND_VK_NS_END

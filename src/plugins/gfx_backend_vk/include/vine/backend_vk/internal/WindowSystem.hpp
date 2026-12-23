@@ -27,7 +27,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   `NativeApi::Win32` and needs no connection object. A platform this build does not serve answers false with a reason
  *   rather than pretending - the same honesty `SurfaceTargetStatus::UnsupportedSurface` carries; a handle whose API this
  *   build does not serve is refused BY NAME, not reinterpreted (`windowing-design.md` 2.7 / 6.4).
- * - A CONNECTION IS OPENED ON FIRST USE, by the surface that needs it (see @ref createArea): a session that serves only
+ * - A CONNECTION IS OPENED ON FIRST USE, by the surface that needs it (see @ref createSurface): a session that serves only
  *   a Qt host's xcb window never opens an Xlib display, and a Win32 session holds no connection at all. One rule for
  *   the whole seam - "the handle's API names the library, and the library is opened where the surface is created" - so
  *   there is no session-wide "can this machine present" answer that a later handle could contradict. An XCB
@@ -87,7 +87,7 @@ class VN_BACKEND_VK_API WindowSystem final {
      * @param why      Receives the reason when it cannot be created, or null.
      * @return true when @p surface exists.
      */
-    [[nodiscard]] bool createArea(VkInstance instance, vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why);
+    [[nodiscard]] bool createSurface(VkInstance instance, vn::windowing::NativeWindowHandle window, VkSurfaceKHR& surface, vn::String* why);
 
   private:
     struct Impl;

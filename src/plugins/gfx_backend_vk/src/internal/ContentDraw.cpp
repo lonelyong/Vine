@@ -253,15 +253,12 @@ void ContentDraw::bindPipeline(const VkCommandBuffer commands, const VkPipeline 
     recorded_.pipeline = pipeline;
 }
 
-void ContentDraw::recordCallState(const VkCommandBuffer                     commands,
-                                  const VkViewport&                         viewport,
-                                  const VkRect2D&                           scissor,
-                                  const vn::graphics::ResolvedCommandState& resolved,
-                                  const DynamicState&                       dynamic,
-                                  const std::uint32_t                       color_attachments,
-                                  const float                               depth_bias_units,
-                                  const float                               depth_bias_factor,
-                                  const bool                                reverses_winding) noexcept
+void ContentDraw::recordCallState(const VkCommandBuffer commands,
+                                  const VkViewport&     viewport,
+                                  const VkRect2D&       scissor,
+                                  const DynamicState&   dynamic,
+                                  const std::uint32_t   color_attachments,
+                                  const bool            reverses_winding) noexcept
 {
     const VolkDeviceTable& table = caches_.table();
 
@@ -280,8 +277,8 @@ void ContentDraw::recordCallState(const VkCommandBuffer                     comm
         ++state_commands_;
     }
 
-    // THE DYNAMIC HALF IS THE SEAM'S VALUE (`DynamicState`), resolved once by the caller; the device's range is this
-    // layer's clamp (a width above it is an invalid command).
+    // THE STATE SNAPSHOT IS `DynamicState`, resolved once by the caller; the device's range is this layer's clamp
+    // (a width above it is an invalid command).
     const float line_width = std::clamp(dynamic.line_width, 1.0F, caches_.lineWidthLimit());
     if (!recorded_.line_width_set || recorded_.line_width != line_width) {
         table.vkCmdSetLineWidth(commands, line_width);
@@ -289,23 +286,24 @@ void ContentDraw::recordCallState(const VkCommandBuffer                     comm
         recorded_.line_width_set = true;
         ++state_commands_;
     }
-    if (!recorded_.depth_bias_set || recorded_.depth_bias_units != depth_bias_units || recorded_.depth_bias_factor != depth_bias_factor) {
-        table.vkCmdSetDepthBias(commands, depth_bias_units, 0.0F, depth_bias_factor);
-        recorded_.depth_bias_units  = depth_bias_units;
-        recorded_.depth_bias_factor = depth_bias_factor;
+    if (!recorded_.depth_bias_set || recorded_.depth_bias_units != dynamic.polygon_offset.units ||
+        recorded_.depth_bias_factor != dynamic.polygon_offset.factor) {
+        table.vkCmdSetDepthBias(commands, dynamic.polygon_offset.units, 0.0F, dynamic.polygon_offset.factor);
+        recorded_.depth_bias_units  = dynamic.polygon_offset.units;
+        recorded_.depth_bias_factor = dynamic.polygon_offset.factor;
         recorded_.depth_bias_set    = true;
         ++state_commands_;
     }
 
-    // THE RASTER HALF: cull, polygon mode, depth test/write/compare and blend - commands since `T54`, and each stated only
+    // THE RASTER HALF: cull, polygon mode, depth test/write/compare and blend - commands since `T54`, each stated only
     // when it differs from what the buffer already holds.
-    const VkPolygonMode polygon = StateMapping::polygonMode(resolved.state.polygonMode);
+    const VkPolygonMode polygon = StateMapping::polygonMode(dynamic.polygon_mode);
     if (!recorded_.raster_set || recorded_.polygon != polygon) {
         table.vkCmdSetPolygonModeEXT(commands, polygon);
         recorded_.polygon = polygon;
         ++state_commands_;
     }
-    const VkCullModeFlags cull = StateMapping::cullMode(resolved.state.cullMode);
+    const VkCullModeFlags cull = StateMapping::cullMode(dynamic.cull_mode);
     if (!recorded_.raster_set || recorded_.cull != cull) {
         table.vkCmdSetCullMode(commands, cull);
         recorded_.cull = cull;
@@ -321,19 +319,19 @@ void ContentDraw::recordCallState(const VkCommandBuffer                     comm
         recorded_.front_face = front_face;
         ++state_commands_;
     }
-    const VkBool32 depth_test = resolved.state.depth.test ? VK_TRUE : VK_FALSE;
+    const VkBool32 depth_test = dynamic.depth.test ? VK_TRUE : VK_FALSE;
     if (!recorded_.raster_set || recorded_.depth_test != depth_test) {
         table.vkCmdSetDepthTestEnable(commands, depth_test);
         recorded_.depth_test = depth_test;
         ++state_commands_;
     }
-    const VkBool32 depth_write = resolved.state.depth.write ? VK_TRUE : VK_FALSE;
+    const VkBool32 depth_write = dynamic.depth.write ? VK_TRUE : VK_FALSE;
     if (!recorded_.raster_set || recorded_.depth_write != depth_write) {
         table.vkCmdSetDepthWriteEnable(commands, depth_write);
         recorded_.depth_write = depth_write;
         ++state_commands_;
     }
-    const VkCompareOp depth_compare = StateMapping::compareOp(resolved.state.depth.compare);
+    const VkCompareOp depth_compare = StateMapping::compareOp(dynamic.depth.compare);
     if (!recorded_.raster_set || recorded_.depth_compare != depth_compare) {
         table.vkCmdSetDepthCompareOp(commands, depth_compare);
         recorded_.depth_compare = depth_compare;
@@ -346,9 +344,9 @@ void ContentDraw::recordCallState(const VkCommandBuffer                     comm
     if (color_attachments == 0U) {
         return;
     }
-    const VkBool32      blend_enabled = color_attachments == 1U && resolved.state.blend.enabled ? VK_TRUE : VK_FALSE;
-    const VkBlendFactor blend_src     = StateMapping::blendFactor(resolved.state.blend.src);
-    const VkBlendFactor blend_dst     = StateMapping::blendFactor(resolved.state.blend.dst);
+    const VkBool32      blend_enabled = color_attachments == 1U && dynamic.blend.enabled ? VK_TRUE : VK_FALSE;
+    const VkBlendFactor blend_src     = StateMapping::blendFactor(dynamic.blend.src);
+    const VkBlendFactor blend_dst     = StateMapping::blendFactor(dynamic.blend.dst);
     if (recorded_.blend_set && recorded_.blend_enabled == blend_enabled && recorded_.blend_src == blend_src && recorded_.blend_dst == blend_dst &&
         recorded_.blend_attachments == color_attachments) {
         return;
@@ -477,7 +475,7 @@ void ContentDraw::record(const DrawScope&                         scope,
     if (draw.commands->empty()) {
         return; // nothing named, nothing drawn (not a refusal: the call is simply empty)
     }
-    if (scope.head->fallback_view == VK_NULL_HANDLE) {
+    if (scope.head->stand_in_view == VK_NULL_HANDLE) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::StandInMissing),
                    vn::String(u8"vk: the 1x1 stand-in every absent texture slot binds could not be made"));
@@ -500,8 +498,8 @@ void ContentDraw::record(const DrawScope&                         scope,
     // command of the same packet. The layout is the table's SAMPLED ROW, taken once: every slot of every draw is in
     // the same usage (see BarrierPlan).
     const VkImageLayout sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
-    const VkImageView   shadow_view    = shadow.view != VK_NULL_HANDLE ? shadow.view : head.fallback_view;
-    const VkSampler     shadow_sampler = head.shadow_sampler != VK_NULL_HANDLE ? head.shadow_sampler : head.fallback_sampler;
+    const VkImageView   shadow_view    = shadow.view != VK_NULL_HANDLE ? shadow.view : head.stand_in_view;
+    const VkSampler     shadow_sampler = head.shadow_sampler != VK_NULL_HANDLE ? head.shadow_sampler : head.stand_in_sampler;
     // THE LIGHTS: the draw's announcement, packed in view space (see LightAbi.hpp's packLightBlock). No announcement
     // and an empty one both mean the backend default, an ambient-lit scene. The counts travel out so a light the block
     // leaves out is REPORTED by the device rather than dropped silently (kMaxLights' note).
@@ -524,7 +522,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         }
         // THE BASE COLOR SLOT IS THE ONLY ONE A CUBE BINDING CAN USE (see graphics-material.md §2.9): when its binding
         // is the stand-in rather than an uploaded cube, the cube stand-in must exist.
-        if (plan.variant.cube_texcoord && !plan.slots[kBaseColorSlot].present && head.fallback_cube_view == VK_NULL_HANDLE) {
+        if (plan.variant.cube_texcoord && !plan.slots[kBaseColorSlot].present && head.stand_in_cube_view == VK_NULL_HANDLE) {
             out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                        contentRefusalCode(ContentRefusalCause::StandInMissing),
                        vn::String(u8"vk: the 1x1 cube stand-in a cube-sampled BaseColor slot binds could not be made"));
@@ -590,15 +588,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         // each stated when they differ from what this command buffer already holds - so a pass with N draws that share a
         // state states it once, and a pass whose draws differ pays exactly for the differences.
         const DynamicState dynamic = resolveDynamicState(resolved);
-        recordCallState(commands,
-                        viewport,
-                        scissor,
-                        resolved,
-                        dynamic,
-                        plan.color_attachments,
-                        dynamic.polygon_offset.units,
-                        dynamic.polygon_offset.factor,
-                        command.reversesWinding());
+        recordCallState(commands, viewport, scissor, dynamic, plan.color_attachments, command.reversesWinding());
         const VkDescriptorSet sets[2]{ content_set, draw_set };
         // THE SLICE REACHES THE SHADERS AS A DYNAMIC OFFSET, in binding order across both sets - the order the table in
         // ContentAbi names: the material, the lights and the shadow block of set 0, then the draw block of set 1.
@@ -691,7 +681,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
                    vn::String(u8"vk: a full-screen draw named no source target, so there is nothing to sample"));
         return;
     }
-    if (scope.head->fallback_view == VK_NULL_HANDLE) {
+    if (scope.head->stand_in_view == VK_NULL_HANDLE) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::StandInMissing),
                    vn::String(u8"vk: the 1x1 stand-in every absent texture slot binds could not be made"));
@@ -715,7 +705,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     // THE SLOTS, IN ONE DECLARED ORDER (see FullscreenSource, kFullscreenSamplerBindings and the pass' declared
     // imports): binding N is the source's colour attachment N, the source's DEPTH picture follows them at C, and the
     // pass' IMPORTED textures take the bindings after that picture set, in declaration order (resolved by the frame
-    // head into plan.imports). A binding past all three reads the fallback. The layout is the same SAMPLED ROW the
+    // head into plan.imports). A binding past all three reads the stand-in. The layout is the same SAMPLED ROW the
     // source's entry moves name, taken once (see BarrierPlan).
     const VkImageLayout sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
     const std::uint32_t color_count    = static_cast<std::uint32_t>(source.views.size());
@@ -749,11 +739,11 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
         }
         if (slot_index < color_count) {
             slots[slot_index].imageView = source.views[slot_index];
-            slots[slot_index].sampler   = head.fallback_sampler;
+            slots[slot_index].sampler   = head.stand_in_sampler;
         }
         else if (slot_index == depth_slot && depth_bound) {
             slots[slot_index].imageView = source.depth_view;
-            slots[slot_index].sampler   = head.fallback_sampler;
+            slots[slot_index].sampler   = head.stand_in_sampler;
         }
         else if (import != nullptr && import->present) {
             // THE DECLARATION'S OWN SAMPLER when it named one (resolved where the view was), else the input sampler.
@@ -761,8 +751,8 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
             slots[slot_index].sampler   = import->sampler;
         }
         else {
-            slots[slot_index].imageView = head.fallback_view;
-            slots[slot_index].sampler   = head.fallback_sampler;
+            slots[slot_index].imageView = head.stand_in_view;
+            slots[slot_index].sampler   = head.stand_in_sampler;
         }
         slots[slot_index].imageLayout = sampled_layout;
     }
@@ -791,8 +781,8 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     }
     writeSlice(slice, vn::graphics::VineMaterialBlock{}, lights_block, vn::graphics::VineDrawBlock{}, shadow_block);
 
-    const VkImageView shadow_view    = shadow.view != VK_NULL_HANDLE ? shadow.view : head.fallback_view;
-    const VkSampler   shadow_sampler = head.shadow_sampler != VK_NULL_HANDLE ? head.shadow_sampler : head.fallback_sampler;
+    const VkImageView shadow_view    = shadow.view != VK_NULL_HANDLE ? shadow.view : head.stand_in_view;
+    const VkSampler   shadow_sampler = head.shadow_sampler != VK_NULL_HANDLE ? head.shadow_sampler : head.stand_in_sampler;
     const VkDescriptorSet set            = scratch_.fullscreenSetFor(slots, shadow_view, shadow_sampler);
     if (set == VK_NULL_HANDLE) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
@@ -805,8 +795,9 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     // THE SAME STATE PATH AS THE CONTENT DRAW (see recordCallState), except the bias: this draw is the canonical triangle
     // at the far plane, so it states zero rather than the pass' polygon offset. It also states the SDK's front face
     // (false): a full-screen rectangle is generated in clip space and carries no placement to mirror.
-    const DynamicState dynamic = resolveDynamicState(resolved);
-    recordCallState(commands, viewport, scissor, resolved, dynamic, plan.color_attachments, 0.0F, 0.0F, false);
+    DynamicState dynamic = resolveDynamicState(resolved);
+    dynamic.polygon_offset = {}; // the canonical full-screen triangle states no depth bias
+    recordCallState(commands, viewport, scissor, dynamic, plan.color_attachments, false);
     // The full-screen set's dynamic bindings are the lights and the shadow block, in binding order (see ContentAbi).
     const std::uint32_t offsets[2]{ static_cast<std::uint32_t>(slice + scratch_.lightsOffset()),
                                      static_cast<std::uint32_t>(slice + scratch_.shadowOffset()) };

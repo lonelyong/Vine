@@ -23,7 +23,7 @@ VN_BACKEND_VK_NS_BEGIN
  * - `HostVisible` additionally REQUIRES `HOST_COHERENT`: this backend never flushes or invalidates a range, so a
  *   memory type that needs either is not a type it can use (the search says so instead of silently picking one).
  */
-enum class MemoryUsage : std::uint8_t
+enum class MemoryPurpose : std::uint8_t
 {
     DeviceLocal, ///< Read and written by the GPU: render-target attachments, texture images, uniform buffers.
     HostVisible, ///< Also written (or read) by the host: staging buffers, the uniform ring, a readback's bytes.
@@ -32,17 +32,17 @@ enum class MemoryUsage : std::uint8_t
 };
 
 /**
- * @brief What KIND of resource a slice holds.
+ * @brief Whether a resource a slice holds is linearly or optimally tiled.
  *
  * @details
  * - THIS EXISTS FOR ONE RULE. Vulkan's `bufferImageGranularity` forbids a LINEAR resource (a buffer) and a NON-LINEAR
  *   one (an optimally tiled image) from sharing a granularity-sized page of the same `VkDeviceMemory`, so an allocator
- *   that packs both kinds into one block has to know which is which (see MemoryAllocator::allocate). It is the whole
- *   of what the allocator needs to know about a resource beyond its `VkMemoryRequirements`.
+ *   that packs both tilings into one block has to know which is which (see MemoryAllocator::allocate). It is the
+ *   whole of what the allocator needs to know about a resource beyond its `VkMemoryRequirements`.
  * - `Linear` is also the right spelling for a linearly tiled image. This backend creates none today; a future one
  *   states `Linear`, which is what the rule asks about.
  */
-enum class MemoryKind : std::uint8_t
+enum class MemoryTiling : std::uint8_t
 {
     Linear,  ///< A buffer (or a linearly tiled image).
     Optimal, ///< A resource with an implementation-defined layout: every image this backend creates is optimal-tiled.
@@ -52,7 +52,7 @@ enum class MemoryKind : std::uint8_t
 enum class MemoryRefusal : std::uint8_t
 {
     Ok,                    ///< The slice exists / the size may be created.
-    NoType,                ///< No memory type the resource allows serves the requested usage - this device cannot host it.
+    NoType,                ///< No memory type the resource allows serves the requested purpose - this device cannot host it.
     DeviceLost,            ///< `VK_ERROR_DEVICE_LOST`: the session is over (the device's ONE classification point handles it).
     OutOfMemory,           ///< `VK_ERROR_OUT_OF_DEVICE_MEMORY` / `VK_ERROR_OUT_OF_HOST_MEMORY`: releasing content may help.
     BeyondAllocationLimit, ///< Larger than any single allocation this device creates (its heap, or `maxMemoryAllocationSize`): the resource must shrink; releasing cannot help.
@@ -77,6 +77,19 @@ enum class MemoryRefusal : std::uint8_t
  * @return The clause, or null for `Ok`.
  */
 const char8_t* memoryRefusalClause(MemoryRefusal refusal) noexcept;
+
+/**
+ * @brief Gets the phrase that names @p purpose in a refusal sentence: what the range was asked to hold.
+ *
+ * @details
+ * - ONE PHRASE PER PURPOSE, so a refusal cannot name `Stream` (which is device-local) as host-visible memory: the
+ *   sentence carries the same words the device-independent vocabulary test walks, and a purpose added without a
+ *   phrase fails that walk.
+ *
+ * @param purpose The purpose the caller stated.
+ * @return The phrase, never null.
+ */
+const char8_t* memoryPurposeClause(MemoryPurpose purpose) noexcept;
 
 /** @brief The memory type a request resolved to when it resolved to none (see MemoryRefusalReport). */
 inline constexpr std::uint32_t kNoMemoryType = ~0U;
@@ -158,14 +171,14 @@ struct MemoryStats
  */
 struct MemoryRefusalReport
 {
-    MemoryRefusal refusal{ MemoryRefusal::Ok };      ///< What kind of answer this is.
-    VkResult      driver_result{ VK_SUCCESS };       ///< `vkAllocateMemory`'s own answer when a block was attempted.
-    MemoryUsage   usage{ MemoryUsage::DeviceLocal }; ///< The purpose the caller stated.
-    MemoryKind    kind{ MemoryKind::Optimal };       ///< The kind the caller stated.
-    VkDeviceSize  requested_bytes{ 0 };              ///< The resource's `VkMemoryRequirements::size` (or the buffer's `VkBufferCreateInfo::size`).
-    VkDeviceSize  limit_bytes{ 0 };                  ///< The ceiling a `BeyondAllocationLimit` / `BeyondBufferLimit` refusal applied; 0 means no ceiling refused it.
-    std::uint32_t type_index{ kNoMemoryType };       ///< The memory type it resolved to, or `kNoMemoryType`.
-    MemoryStats   stats{};                           ///< The pool's numbers AT this refusal (see MemoryStats).
+    MemoryRefusal refusal{ MemoryRefusal::Ok };          ///< What kind of answer this is.
+    VkResult      driver_result{ VK_SUCCESS };           ///< `vkAllocateMemory`'s own answer when a block was attempted.
+    MemoryPurpose purpose{ MemoryPurpose::DeviceLocal }; ///< The purpose the caller stated.
+    MemoryTiling  tiling{ MemoryTiling::Optimal };       ///< The tiling the caller stated.
+    VkDeviceSize  requested_bytes{ 0 };                  ///< The resource's `VkMemoryRequirements::size` (or the buffer's `VkBufferCreateInfo::size`).
+    VkDeviceSize  limit_bytes{ 0 };                      ///< The ceiling a `BeyondAllocationLimit` / `BeyondBufferLimit` refusal applied; 0 means no ceiling refused it.
+    std::uint32_t type_index{ kNoMemoryType };           ///< The memory type it resolved to, or `kNoMemoryType`.
+    MemoryStats   stats{};                               ///< The pool's numbers AT this refusal (see MemoryStats).
 };
 
 /** @brief Receives every allocation's outcome: the ONE place a refusal becomes a sentence (see MemoryAllocator). */
@@ -185,14 +198,14 @@ using MemoryFailureSink = std::function<void(const MemoryRefusalReport&)>;
 using MemoryBlockCreator = std::function<VkResult(VkDevice, const VkMemoryAllocateInfo&, VkDeviceMemory*)>;
 
 /**
- * @brief The starting size of a block, per usage.
+ * @brief The starting size of a block, per purpose.
  *
  * @details
  * - A BLOCK IS A CACHE, and these are its first-fill amounts: large enough that a scene of hundreds of small
  *   resources reaches the pool a handful of times, small enough that an idle session does not reserve memory it
  *   never uses. `open` caps each at an eighth of the heap the memory type belongs to.
  * - A request larger than its base gets a block sized to the request, so a 256 MiB target does not force every
- *   later block of that usage to be 256 MiB.
+ *   later block of that purpose to be 256 MiB.
  */
 struct MemoryBlockSizes
 {
@@ -209,17 +222,17 @@ struct MemoryBlockSizes
  *   is 4096, and the failure a renderer meets when it reaches that number is `VK_ERROR_OUT_OF_DEVICE_MEMORY` - which
  *   reads as "the GPU is full" while the GPU may be nearly empty. A resource per allocation makes the count scale
  *   with the SCENE (the exact thing a scene is allowed to grow); a block per pool makes it scale with the number of
- *   (memory type, usage) combinations a session actually uses, which is a handful.
+ *   (memory type, purpose) combinations a session actually uses, which is a handful.
  * - WHAT IT OWNS. Every `VkDeviceMemory` it created, the free ranges inside each block, and the mappings of the
  *   host-visible blocks. What a caller owns is a MemorySlice: `release` gives the range back to the pool, `close`
  *   destroys the memory itself.
  * - PLACEMENT IS A RULE, NOT A SEARCH TUNED FOR SPEED. Blocks keep one sorted list of ranges (live and free, always
  *   alternating), so a release merges with its free neighbours and an allocation is a first fit that respects two
- *   constraints: the resource's own `alignment`, and - between ranges of different MemoryKind - the device's
+ *   constraints: the resource's own `alignment`, and - between ranges of different MemoryTiling - the device's
  *   `bufferImageGranularity` (a linear and a non-linear resource may not share one granularity-sized page). That is
  *   the whole algorithm; it is deterministic, and a test can predict every offset it produces.
- * - HOST-VISIBLE MEMORY IS MAPPED ONCE PER BLOCK, not once per slice (see @ref map): the blocks of that usage must be
- *   `HOST_COHERENT` (see MemoryUsage), so a mapping needs no flush and no invalidation, and the one mapping is the
+ * - HOST-VISIBLE MEMORY IS MAPPED ONCE PER BLOCK, not once per slice (see @ref map): the blocks of that purpose must be
+ *   `HOST_COHERENT` (see MemoryPurpose), so a mapping needs no flush and no invalidation, and the one mapping is the
  *   pointer every slice of that block is reached through.
  * - BLOCK SIZES ARE A POLICY, not a rule. A block is the larger of the caller's stated `BlockSizes` entry and what
  *   the request needs (a single request larger than the base gets a block of its own), rounded to 64 KiB; the base is
@@ -262,7 +275,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *
      * @details
      * - THE DEVICE FACTS IT KEEPS are the entry points, the handle, the memory properties (to answer which type serves
-     *   a usage, and how large that type's heap is), the device's largest single allocation and
+     *   a purpose, and how large that type's heap is), the device's largest single allocation and
      *   `bufferImageGranularity` (the placement rule). None of them is owned: the allocator must be closed before the
      *   device is destroyed.
      * - A SECOND `open` WITHOUT `close` is refused (it would orphan the blocks of the first).
@@ -281,7 +294,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
      * @param max_buffer_bytes    `VkPhysicalDeviceMaintenance4Properties::maxBufferSize`; 0 means the answer was not
      *                            read (see @ref acceptsBufferSize).
      * @param granularity         `VkPhysicalDeviceLimits::bufferImageGranularity`; 0 is read as 1.
-     * @param block_sizes         The first-fill sizes per usage (see MemoryBlockSizes).
+     * @param block_sizes         The first-fill sizes per purpose (see MemoryBlockSizes).
      * @return true when the allocator is open; false when it already was, or the device is null.
      */
     [[nodiscard]] bool open(const VolkDeviceTable&                  table,
@@ -321,7 +334,7 @@ class VN_BACKEND_VK_API MemoryAllocator final
      * @brief Answers whether @p slice's memory type is `HOST_VISIBLE | HOST_COHERENT`, i.e. whether @ref map can write it.
      *
      * @details
-     * - THE QUESTION A `Stream` ALLOCATION ASKS (see MemoryUsage): a type that is both device-local and host-visible
+     * - THE QUESTION A `Stream` ALLOCATION ASKS (see MemoryPurpose): a type that is both device-local and host-visible
      *   (integrated, ReBAR) lets the host write the stream directly; any other host-visible type is a staging buffer for
      *   a copy; a plain device-local type is the copy's destination and cannot be mapped.
      * - A slice the allocator does not own, or one it cannot answer for, is `false`: a caller reading `true` may map,
@@ -347,30 +360,30 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *   follows a successful creation reports its own `Ok`.
      *
      * @param bytes The `VkBufferCreateInfo::size` the caller intends to state.
-     * @param usage What the buffer will hold (recorded in a refusal's report; the creation ceiling does not depend on
-     *              it).
+     * @param purpose What the buffer will hold (recorded in a refusal's report; the creation ceiling does not depend on
+     *                it).
      * @param refusal Receives the answer when it is not `Ok`, or null when the caller does not branch on it.
      * @return true when the size may be handed to `vkCreateBuffer`.
      */
-    bool acceptsBufferSize(VkDeviceSize bytes, MemoryUsage usage, MemoryRefusal* refusal = nullptr) noexcept;
+    bool acceptsBufferSize(VkDeviceSize bytes, MemoryPurpose purpose, MemoryRefusal* refusal = nullptr) noexcept;
 
     /**
      * @brief Carves a range that satisfies @p requirements out of a block, creating a block when none fits.
      *
      * @details
-     * - THE SEARCH, IN ORDER: a block of the memory type the usage resolves to that has a free range the request fits
+     * - THE SEARCH, IN ORDER: a block of the memory type the purpose resolves to that has a free range the request fits
      *   in (first fit, honouring alignment and - between different kinds - `bufferImageGranularity`); otherwise a new
      *   block, which is then guaranteed to fit. A block that fits is always preferred, because creating one is a
      *   device call and reaching into one is not.
-     * - A request larger than the usage's base size gets a block sized to the request, so one huge resource does not
+     * - A request larger than the purpose's base size gets a block sized to the request, so one huge resource does not
      *   change the policy for the next small one.
      * - THE DEVICE'S CEILING IS CHECKED FIRST (see `BeyondAllocationLimit`): a resource larger than any block this
      *   device can ever create is refused before a driver call, and the report carries the ceiling it broke. The
      *   second check in `createBlock` keeps a 64 KiB rounding from pushing an otherwise valid block past it.
      *
      * @param requirements What Vulkan said the resource needs (size, alignment, allowed type bits).
-     * @param usage        What the memory is for (decides the memory type).
-     * @param kind         Whether the resource is linear or optimally tiled (decides the granularity rule).
+     * @param purpose      What the memory is for (decides the memory type).
+     * @param tiling       Whether the resource is linear or optimally tiled (decides the granularity rule).
      * @param refusal      Receives why the answer is empty, or null when the caller does not branch on the reason.
      * @return The slice, or an invalid one (`valid()` is false).
      *
@@ -379,9 +392,9 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *   caller that passes @p refusal branches on it; a caller that does not still cannot lose it.
      */
     [[nodiscard]] MemorySlice allocate(const VkMemoryRequirements& requirements,
-                                       MemoryUsage                 usage,
-                                       MemoryKind                  kind,
-                                       MemoryRefusal*              refusal = nullptr);
+                                       MemoryPurpose                 purpose,
+                                       MemoryTiling                  tiling,
+                                       MemoryRefusal*                refusal = nullptr);
 
     /**
      * @brief Returns @p slice to its block, merging it with free neighbours; clears the slice (idempotent).

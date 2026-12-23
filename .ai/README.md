@@ -41,7 +41,7 @@ related documents**.
 - `vsg-pitfalls.md` — **record (retired 2026-11-23)**: the reference backend's P1–P82 pitfall table, grouped by nine risk domains; the traps that outlived it are in `vk-backend.md` §6.
 - `graphics-shader-params.md` — the shading-parameter ABI: five blocks, one declaring owner each, GLSL deduplicated, names only at wiring time.
 - `graphics-material.md` — material: metallic-roughness PBR, texture sets, asset/instance, both paths agree.
-- `graphics-sessions.md` — the implementation design of device and session: a session is a frame driver (not a window); the frame-head snapshot keeps the record path lock-free; residency has three states (publish or withdraw, a race copies); targets are claimed per frame; cross-session retirement reuses `DeviceClock` + `RetirementQueue`; §3.1.9 is the device's lock table. The implementation of backlog `T48`.
+- `graphics-sessions.md` — the implementation design of device and session: a session is a frame driver (not a window); the frame-head snapshot keeps the record path lock-free; residency has three states (publish or withdraw, a race copies); targets are claimed per frame; cross-session retirement reuses `SubmissionTimeline` + `RetirementQueue`; §3.1.9 is the device's lock table. The implementation of backlog `T48`.
 - `graphics-threading.md` — the threading model (**living**): the content side publishes one immutable snapshot with `publish()` and the engine half only reads it; each of the two threads has one writer, the only payloads that cross the boundary are "the published value" and "the completion report", and the bytes are polled through two atomic revisions; the surface belongs to the content thread and the swapchain to the engine thread, and parallelism lives only in the pure values of the derive layer.
 - `vk-backend.md` — **the normative design of `gfx_backend_vk` (direct Vulkan)**: session / one frame / targets / content / memory pool / pipeline cache, `F1–F15` / `C1–C9` / `R1–R6` / `N1–N7` / `P1–P15` / `D1–D6` / `T1–T9`; §9.2 is its gap list.
 
@@ -965,6 +965,39 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   on pure queries / one sibling release verb were removed; F6 the dead `recordFrame` / `presentFrame` parameters, the
   `FrameScratch::uniformSize()` doc (1232 bytes vs a 1280-byte slice), a malformed `Device.hpp` brief line and "three
   numbers" (five) were corrected. No public API or ABI change; `test_vk` 319 cases, 18 gates green.
+- `graphics-2026-12-23-review-51-code-structure-main-body-clarity-framework.md` — the fifty-first pass, a code
+  structure / main-body / clarity / framework-level pass over the same backend: F1 `TargetTable::open()` re-armed
+  only nine of ten refusal episodes (the missing `borrow_unreadable_report_` swallowed the next session's refusal;
+  counts said eight / nine / seven), now one `TargetTable::Episodes` aggregate with `rearmAll()` and a regression case
+  `VkContentTargetTest.ATargetRefusalEpisodeRearmsInTheNextSession`; F2 `DeviceCore::noteMemoryRefusal`'s eight
+  repeated episode-report blocks became one local helper; F3 `FrameDriver`'s three claim-conflict report blocks and
+  three packet-refusal report blocks became `reportClaimConflict` / `reportContentRefusal`; F4 `FrameHead`'s
+  retained-storage mechanism stated twice became one private `SlotStorage<T>` template; F5 the plugin metadata called
+  the shipped backend a learning / non-production one, `Plugin.hpp::load` called `context` unused while consuming
+  `ensureDataDirectory()`, `BackendFactory.cpp` and `Plugin::load` registered two `vk` factories, and the design
+  said `unload` unregisters — metadata, docs and the single `Plugin::load` registration corrected (tests install their
+  own `Registrar`), design §4.2 updated; F6 the two `Device::releaseContent(Buffer<...>)` overloads share one private
+  `releaseStreams(const void*)`; F7 removed dead `ContentCaches::imageProgress()`, fixed `rearmFrames` / reference-
+  recorder / three-residency-kinds statements; F8 sorted three include lists and realigned touched declarations. All
+  fixed; no public SDK API or ABI change; `test_vk` 320 cases, 18 gates green.
+- `graphics-2026-12-23-review-52-naming-concepts-code-structure-3d-conventions.md` — the fifty-second pass, a naming /
+  concept / code-structure pass against Vulkan 1.3 and 3D conventions: F1 P2 `memoryRefusalSentence` reported a
+  `MemoryPurpose::Stream` refusal as host-visible memory although `Stream` resolves to the largest device-local
+  heap, now one exhaustive `memoryPurposeClause` per purpose plus a `DeviceCore` sentence regression case; F2
+  `DeviceClock` (the submission watermark) collided with the GPU timestamp "device clock" / "frame clock" -> renamed
+  `SubmissionTimeline` (file, member, mutex, includes, tests and living pages; unused `timeline()` accessor removed),
+  with `FrameTimeline` prose no longer claiming "frame clock"; F3 `DynamicState` duplicated the resolved state, lost
+  test-off/write-on depth in a `DepthPolicy` projection and claimed a dynamic topology no command writes -> faithful
+  `DepthState` snapshot consumed only by `recordCallState`, topology identity in `PipelineKey`, new
+  `CoreKeysTest.TheDynamicSnapshotCarriesEveryCommandStateAndNoTopology`; F4 `createArea` -> `createSurface`
+  (`createXcbSurface` / `createXlibSurface`) and `DeviceWindows::surfaces_` -> `targets_`; F5 `MemoryUsage` /
+  `MemoryKind` -> `MemoryPurpose` / `MemoryTiling` (`usage` / `kind` fields and parameters -> `purpose` / `tiling`);
+  F6 `PassAttachmentOps` parameter `load` -> `ops` and `AttachmentPolicy` parameter `clear` -> `policy`; F7 one
+  1x1 image named "stand-in" in prose/code and "fallback" in the API -> `StandInViews` / `ensureStandIns` /
+  `standInView` / `standInCubeView` / `standInSampler` and head fields, frozen `vk.content.stand_in_missing` kept;
+  F8 stale render-pass/framebuffer comments, the wrong subpass-attachment sample-count comment, `planTarget`'s
+  fresh-set `Bootstrap` note, "six episodes", "three clocks" and the design's upload-before-render-pass wording
+  corrected. All fixed; no public SDK API or ABI change; `test_vk` 322 cases, 18 gates green (2 environment skips).
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -
