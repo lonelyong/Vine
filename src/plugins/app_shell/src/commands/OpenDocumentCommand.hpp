@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/command_export.hpp>
@@ -8,16 +10,20 @@ namespace vn::app_shell
 {
 
 /**
- * @brief Creates a document of a registered type and makes it current.
+ * @brief The one open flow of every document type that has a file open flow: takes or asks for a source and opens it
+ *        through the type's registered format.
  *
  * @details
- * - This is the console shape of the GUI's `--open <type-id>`: the type's own create factory decides whether a
- *   document can start from nothing, and a type that only has openers is refused with that reason instead of being
- *   silently skipped.
- * - Naming the type as a declared parameter means the REPL prompts for it when it is missing, and a one-shot run
- *   refuses it as InvalidArguments instead of asking a terminal nobody watches.
- * - Selecting the new document is the host policy every "open" action in this product applies (`--open`, `open_demo`):
- *   creating and selecting are two DocumentManager calls, and this command is the place that makes both.
+ * - Declares `type` (required String) and `input` (optional Source). With no `input` it asks through
+ *   `UserIO::askSourceAsync()` with the type's readable formats as named filters (`DocumentFileFlow::openFilters()`);
+ *   with `input` it uses that source as it is.
+ * - The source's format is `DocumentFileFlow::readerForSource()`: a `file` source opens as the readable format of its
+ *   path's suffix, with no format prompt. A type with no readable format having a file suffix, a non-`file` scheme, a
+ *   file name with no suffix and a suffix no readable format claims are each refused with a sentence
+ *   (`appfw-document-model.md` 2.12, C16).
+ * - LongRunning: the format's `read` runs on a worker (the reader value answers a payload), and `openFormatPayload()`
+ *   plus `setCurrent()` run back on the application thread. A cancelled run leaves the open set unchanged.
+ * - Outputs `document` (the title) and `type` (the type id), like the product open commands it replaces.
  */
 class OpenDocumentCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -31,27 +37,35 @@ class OpenDocumentCommand : public vn::appfw::Command {
 
     String description() const override
     {
-        return vn::appfw::translate("app_shell", "Create a document of the given type and make it current");
+        return vn::appfw::translate("app_shell", "Open a document of the given type from a source");
     }
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::None;
+        return vn::appfw::CommandFlags::LongRunning;
     }
 
     /**
-     * @brief Declares the document type to create.
+     * @brief Declares the document type and the optional source.
      *
-     * @return One default parameter set with the required `type` parameter.
+     * @return One default parameter set with `type` (required String) and `input` (optional Source).
      */
     std::vector<vn::appfw::CommandParameterSet> parameterSets() const override;
 
     /**
-     * @brief Creates the document through DocumentManager::create() and selects it.
+     * @brief Declares the document's title and type id as the command's outputs.
      *
-     * @param context Execution context; its arguments carry the type id, its application the document manager.
-     * @return Success when the document was created and is current; Failed when the type is unknown, cannot be
-     *         created from nothing, refused by its factory, or could not be selected.
+     * @return The `document` and `type` String outputs.
+     */
+    std::vector<vn::appfw::CommandOutput> outputs() const override;
+
+    /**
+     * @brief Resolves the source, reads it on a worker through the type's format and installs the document.
+     *
+     * @param context Execution context; its arguments carry the type and optional input, its application the document
+     *                manager and UserIO, its progress the two-stage scale.
+     * @return Success with the `document` / `type` outputs; Cancelled when no source was given or the run was stopped;
+     *         Failed with the refusal sentence otherwise.
      */
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };

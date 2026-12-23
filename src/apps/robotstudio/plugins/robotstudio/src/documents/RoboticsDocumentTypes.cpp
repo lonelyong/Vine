@@ -61,7 +61,7 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     device.description   = vn::appfw::translate(u8"robotstudio", u8"One robot device definition");
     device.icon          = resourceSvg(QStringLiteral(":/robotstudio/icons/device.svg"));
     // A NEW device definition states its KIND, and the kit's catalogue is the one table that says which kinds exist
-    // and how each one is built. The declaration travels with the type, so the shell's `open_document`, the product's
+    // and how each one is built. The declaration travels with the type, so the shell's `create_document`, the product's
     // `create_device` and a script are checked by one rule (2.23).
     device.creation = detail::deviceCreationParameters();
     device.create   = [](const vn::appfw::CommandArguments& values) -> std::unique_ptr<vn::appfw::Document> {

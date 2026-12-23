@@ -111,7 +111,7 @@
 #include "commands/AddRigidObjectCommand.hpp"
 #include "commands/AssignVisualMaterialCommand.hpp"
 #include "commands/MountObjectCommand.hpp"
-#include "commands/OpenDocumentSourceCommand.hpp"
+#include "commands/OpenDocumentCommand.hpp"
 #include "commands/ReloadRoboticsDocumentCommand.hpp"
 #include "commands/RemoveLinkCommand.hpp"
 #include "commands/RemoveCollisionCommand.hpp"
@@ -1921,8 +1921,8 @@ TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
 
     auto* commands = vn::appfw::Application::current()->commandManager();
     ASSERT_NE(nullptr, commands);
-    (void)commands->unregisterCommand(vn::String(u8"open_document_source"));
-    (void)commands->registerCommand<vn::app_shell::OpenDocumentSourceCommand>(vn::String(u8"open_document_source"));
+    (void)commands->unregisterCommand(vn::String(u8"open_document"));
+    (void)commands->registerCommand<vn::app_shell::OpenDocumentCommand>(vn::String(u8"open_document"));
 
     const std::filesystem::path asset   = std::filesystem::path(VN_TEST_DATA_DIR) / "robots" / "irb_1600_10_145.rsdev";
     const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-device.rsdev";
@@ -1931,7 +1931,7 @@ TEST(RobotStudioTest, OpeningADeviceThroughTheCommandReadsTheFileAndSelectsIt)
     vn::appfw::CommandTarget target;
     // The read hops to a worker, so the task is driven by the dispatcher's pump (a plain `.result()` would deadlock).
     const auto opened = vn::appfw::MainThreadDispatcher::runToCompletion(commands->executeCommandAsync(
-      vn::String(u8"open_document_source"),
+      vn::String(u8"open_document"),
       vn::appfw::CommandArguments::fromValues(
         { { vn::String(u8"type"), vn::appfw::CommandValue(vn::String(u8"device")) },
           { vn::String(u8"input"), vn::appfw::CommandValue(vn::appfw::sourceText(vn::appfw::fileSource(package))) } }),
@@ -1961,8 +1961,8 @@ TEST(RobotStudioTest, OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt)
 
     auto* commands = vn::appfw::Application::current()->commandManager();
     ASSERT_NE(nullptr, commands);
-    (void)commands->unregisterCommand(vn::String(u8"open_document_source"));
-    (void)commands->registerCommand<vn::app_shell::OpenDocumentSourceCommand>(vn::String(u8"open_document_source"));
+    (void)commands->unregisterCommand(vn::String(u8"open_document"));
+    (void)commands->registerCommand<vn::app_shell::OpenDocumentCommand>(vn::String(u8"open_document"));
 
     const std::filesystem::path package = std::filesystem::temp_directory_path() / "robotstudio-open-scene.rscell";
     const auto                  saved   = robotstudio::kit::saveWorkcellFile(*cellWithOnePart(u8"part"), package);
@@ -1970,7 +1970,7 @@ TEST(RobotStudioTest, OpeningASceneThroughTheCommandReadsTheFileAndSelectsIt)
 
     vn::appfw::CommandTarget target;
     const auto opened = vn::appfw::MainThreadDispatcher::runToCompletion(commands->executeCommandAsync(
-      vn::String(u8"open_document_source"),
+      vn::String(u8"open_document"),
       vn::appfw::CommandArguments::fromValues(
         { { vn::String(u8"type"), vn::appfw::CommandValue(vn::String(u8"scene")) },
           { vn::String(u8"input"), vn::appfw::CommandValue(vn::appfw::sourceText(vn::appfw::fileSource(package))) } }),

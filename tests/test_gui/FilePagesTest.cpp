@@ -128,7 +128,7 @@ TEST(FilePagesTest, OpenAndSavePagesAreBuiltFromTheTypeRegistry)
     guifw::RibbonAction* item = open->itemAt(0);
     ASSERT_NE(item, nullptr);
     EXPECT_EQ(item->text(), vn::String(u8"Open only"));
-    EXPECT_EQ(item->command(), vn::String(u8"open_document_source"));
+    EXPECT_EQ(item->command(), vn::String(u8"open_document"));
     ASSERT_TRUE(item->arguments().value<vn::String>(u8"type").has_value());
     EXPECT_EQ(*item->arguments().value<vn::String>(u8"type"), vn::String(u8"file_pages_open_only"))
       << "the row binds the framework's open flow with the type id";
@@ -142,9 +142,9 @@ TEST(FilePagesTest, OpenAndSavePagesAreBuiltFromTheTypeRegistry)
     open = window.backstage().findPage(kOpenPageId);
     ASSERT_NE(open, nullptr);
     ASSERT_EQ(open->numItems(), 2);
-    EXPECT_EQ(open->itemAt(0)->command(), vn::String(u8"open_document_source"));
+    EXPECT_EQ(open->itemAt(0)->command(), vn::String(u8"open_document"));
     EXPECT_EQ(open->itemAt(1)->text(), vn::String(u8"Saveable"));
-    EXPECT_EQ(open->itemAt(1)->command(), vn::String(u8"open_document_source"));
+    EXPECT_EQ(open->itemAt(1)->command(), vn::String(u8"open_document"));
     ASSERT_TRUE(open->itemAt(1)->arguments().value<vn::String>(u8"type").has_value());
     EXPECT_EQ(*open->itemAt(1)->arguments().value<vn::String>(u8"type"), vn::String(u8"file_pages_saveable"));
     EXPECT_NE(open->itemAt(0)->icon().value().pixmap(24).toImage(),
@@ -203,11 +203,11 @@ TEST(FilePagesTest, HiddenCommandsLeaveNoRowAndAPageWithNoRowIsNotAdded)
     guifw::BackstagePage* open = window.backstage().findPage(kOpenPageId);
     ASSERT_NE(open, nullptr);
     EXPECT_EQ(open->numItems(), 1);
-    EXPECT_EQ(open->itemAt(0)->command(), vn::String(u8"open_document_source"));
+    EXPECT_EQ(open->itemAt(0)->command(), vn::String(u8"open_document"));
     EXPECT_EQ(window.backstage().findPage(kSavePageId), nullptr) << "both save entries hidden: no Save page";
 
     // Hiding the open flow as well leaves no Open page either.
-    policy.hidden.push_back(vn::String(u8"open_document_source"));
+    policy.hidden.push_back(vn::String(u8"open_document"));
     pages.install(*window.window, policy, documents);
     EXPECT_EQ(window.backstage().findPage(kOpenPageId), nullptr);
     EXPECT_EQ(window.backstage().findPage(kSavePageId), nullptr);

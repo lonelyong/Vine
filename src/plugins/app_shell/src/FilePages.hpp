@@ -29,7 +29,7 @@ namespace vn::app_shell
  * @details
  * - THE PAGES ARE BUILT FROM THE FORMAT REGISTRY, NOT PRODUCT CODE: the Open page lists every document type with a
  *   file open flow (`DocumentFileFlow::openFilters()`), with the type's display name and inline-SVG icon, and binds
- *   the framework's open flow `open_document_source` with the type id; the Save page exists when at least one
+ *   the framework's open flow `open_document` with the type id; the Save page exists when at least one
  *   registered type derives `can_save` from a writable format. The shell never names a product command.
  * - REBUILT WHEN THE TYPE REGISTRY CHANGES: a type or a format is registered while the application runs (after the
  *   shell loaded), so the pages follow `DocumentManager::types_changed` and are withdrawn and rebuilt from the

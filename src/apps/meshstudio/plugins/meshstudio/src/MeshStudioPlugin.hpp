@@ -124,7 +124,7 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
      *
      * @details
      * - The boot is over where a top-level command is first admitted (`Application::bootFinished()`), and a launched
-     *   file is opened by dispatching the shell's `open_document_source` command with the `model` type id - so the
+     *   file is opened by dispatching the shell's `open_document` command with the `model` type id - so the
      *   launch gets the command's progress bar, cancel button, history entry and failure sentence instead of a second
      *   reading path.
      * - The handler starts a detached coroutine that holds no plugin state (`openLaunchedFiles()`,

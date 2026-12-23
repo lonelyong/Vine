@@ -21,7 +21,7 @@
   and the rest do not), and the build checks it per mesh and per 64 Ki items of a channel, answering null rather
   than a partial model. A stopped read answers the new `IoError::Cancelled` and caches nothing. Current design:
   `../design/meshstudio.md` 2.16 / 2.17.
-- The open flow's COMMAND half is the shell's `open_document_source`: it resolves the source's readable format
+- The open flow's COMMAND half is the shell's `open_document`: it resolves the source's readable format
   through the appfw file flow (`DocumentFileFlow::readerForSource()`), runs that format's `read` on a worker and
   installs the payload through `openFormatPayload(reader, ...)` + `setCurrent()`; `reload_document` resolves the same
   reader through `DocumentFileFlow::readerForSource()` and runs the same `read` + `adoptSourceModel()`
@@ -33,16 +33,16 @@
   use it as-is; `simplify` (the install band opens BEFORE the commit) and `merge` (the produced node is selected
   AFTER the rebuild) pass their own `announce` instead of copying the mapping (`meshstudio.md` 2.5 / T29).
 
-- **A launched file is opened by `open_document_source`, after the boot**: `MeshStudioPlugin::subscribeLaunchedFiles()`
+- **A launched file is opened by `open_document`, after the boot**: `MeshStudioPlugin::subscribeLaunchedFiles()`
   connects to `Application::bootFinished()` (`load()` calls it only inside its `Widgets` branch and the helper does
   not re-ask that capability), and the handler starts
   `openLaunchedFiles()` (`LaunchedFiles.hpp`, header-only so `test_gui` drives it): one awaited
-  `executeCommandAsync("open_document_source", {type = "model", input = sourceText(fileSource(path))})` per path in
+  `executeCommandAsync("open_document", {type = "model", input = sourceText(fileSource(path))})` per path in
   command-line order, each answer shown through `presentCommandResult()`. A failed file continues, a `Cancelled`
   run stops the sequence, and the last file that opened is current. The point is the command's worker read,
   progress bar, cancel and history - there is no second reader (`meshstudio.md` 2.19 / F17).
 - The arguments come from `appfw::gui::parseGuiInvocation()` (`QCoreApplication::arguments()`, not `argv()`);
-  the CLI host must not use them, because `meshstudio-cli open_document_source ...` would open the file twice.
+  the CLI host must not use them, because `meshstudio-cli open_document ...` would open the file twice.
 - `convert`'s format rule is `kit::resolveFormat()` (option, else the output extension), and its success result
   declares `output` and `format`. `--encoding text` for a format whose `MeshFormatInfo::has_encoding` is false is
   `InvalidArguments`, refused before any work. `--json convert` prints one document `{schema,status,message,outputs}`;

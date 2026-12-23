@@ -118,7 +118,7 @@ target_sources(${TEST_NAME}
             # registry changes.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/FilePages.cpp
             # The shell's one open flow command: the flow every type with a readable file format is opened through.
-            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/OpenDocumentSourceCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/OpenDocumentCommand.cpp
             # The shell's save-as command: its format filters and suffix selection are driven against the console prompt.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/SaveDocumentAsCommand.cpp
             # The navigation preference's vocabulary (`turntable` / `trackball` / `first_person`) is what the

@@ -34,7 +34,7 @@ inline constexpr std::array<const char8_t*, 2> kRoboticsDocumentTypeIds = {
  *   later assembled from, and a `scene` is one workcell of instances. This function is the one place that states
  *   what each type is called, what a new one may be told, and how it is made.
  * - The device's creation declares the KIND (`detail::deviceCreationParameters()`), read from the kit's catalogue,
- *   so the shell's `open_document type=device`, the product's `create_device` and a script are one request checked
+ *   so the shell's `create_document type=device`, the product's `create_device` and a script are one request checked
  *   by one rule (`2.23`).
  * - The scene's creation declares nothing: a scene starts empty and grows through its own edits (`2.24`).
  * - A host that loads the plugin gets this from `load()`; a suite calls the same function, so the two cannot drift.

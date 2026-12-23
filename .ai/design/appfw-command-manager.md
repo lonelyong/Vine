@@ -244,7 +244,7 @@ The system in one table - the four questions a command name can answer, and who 
   alternatives: `../decisions/ADR-2026-12-01-meshstudio-business-is-a-product-library.md`.
 - **Boundary**: domain *workflow* composition (load -> process -> write) belongs to the library
   (`kit::runOperations`), while host orchestration (stages, cancellation, the thread hop, opening and selecting a
-  document, prompting) stays in the command (`app_shell`'s `OpenDocumentSourceCommand.cpp`). A second "action" or "use case" layer above
+  document, prompting) stays in the command (`app_shell`'s `OpenDocumentCommand.cpp`). A second "action" or "use case" layer above
   `Command` is not introduced: it would duplicate dispatch, validation, help, prompts and exit codes
   (`ADR-2026-12-01`, option D). The library's own boundary is the test of the split: it links no `vn::Appfw` and no
   `vn::Graphics`, and a suite drives it with no document and no window (`test_meshstudio`, `test_robotstudio`); if
@@ -606,7 +606,7 @@ composes `isTargetBusy()` as `DocumentManager`'s close gate. The decision, its r
 `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md`.
 
 F12 landed 2026-12-10: `presentCommandResult()` is the one presentation of a programmatic run's answer, used by
-`executeDetached()` and by the plugin that runs the shell's `open_document_source` once per file the GUI process was
+`executeDetached()` and by the plugin that runs the shell's `open_document` once per file the GUI process was
 launched with. The decision behind it and its rejected alternatives are
 `../decisions/ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md`.
 

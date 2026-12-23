@@ -122,17 +122,17 @@ void RecentPage::rebuild()
             continue;
         }
         // The page lists a row only when the file flow resolves the source - the same resolver
-        // open_document_source asks, so the page never offers a click that would refuse.
+        // open_document asks, so the page never offers a click that would refuse.
         if (!vn::appfw::DocumentFileFlow::readerForSource(*documents, reopen->type_id, reopen->source).has_value()) {
             continue;
         }
-        if (!policy_.isShown(u8"open_document_source")) {
+        if (!policy_.isShown(u8"open_document")) {
             continue;
         }
         auto item = std::make_unique<vn::appfw::gui::RibbonAction>();
         item->setText(entry.title.empty() ? entry.source.address : entry.title);
         item->setIcon(vn::appfw::gui::Icon(kIcon));
-        item->setCommand(u8"open_document_source",
+        item->setCommand(u8"open_document",
                          vn::appfw::CommandArguments::fromValues({ { vn::String(u8"type"), vn::appfw::CommandValue(reopen->type_id) },
                                                                    { vn::String(u8"input"),
                                                                      vn::appfw::CommandValue(vn::appfw::sourceText(reopen->source)) } }));

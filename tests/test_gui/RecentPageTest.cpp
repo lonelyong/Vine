@@ -113,7 +113,7 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     guifw::RibbonAction* item = recent_page->itemAt(0);
     ASSERT_NE(item, nullptr);
     EXPECT_EQ(item->text(), u8"a.stl");
-    EXPECT_EQ(item->command(), u8"open_document_source");
+    EXPECT_EQ(item->command(), u8"open_document");
     ASSERT_TRUE(item->arguments().value<vn::String>(u8"type").has_value());
     EXPECT_EQ(*item->arguments().value<vn::String>(u8"type"), vn::String(kTestType));
     ASSERT_TRUE(item->arguments().value<vn::String>(u8"input").has_value());
@@ -147,7 +147,7 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     ASSERT_EQ(recent_page->numItems(), 2);
     EXPECT_EQ(recent_page->itemAt(0)->text(), u8"b.stl");
     EXPECT_EQ(recent_page->itemAt(1)->text(), u8"a.stl");
-    EXPECT_EQ(recent_page->itemAt(0)->command(), u8"open_document_source");
+    EXPECT_EQ(recent_page->itemAt(0)->command(), u8"open_document");
 
     // An entry whose suffix no readable format claims is not listed: one source maps to one format by its suffix.
     recent->remember(fileEntry(u8"notes.txt"));
@@ -158,7 +158,7 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
 
     // A product that hides the open flow gets no rows for its entries (the policy rule the catalogue helpers use).
     vn::appfw::CommandPolicy hiding;
-    hiding.hidden = { vn::String(u8"open_document_source") };
+    hiding.hidden = { vn::String(u8"open_document") };
     page.install(*wnd, hiding);
     EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr) << "every entry's command is hidden: no page";
 

@@ -1,4 +1,4 @@
-// The shell's one open flow (`open_document_source`): it takes or asks for a source, resolves the type's readable
+// The shell's one open flow (`open_document`): it takes or asks for a source, resolves the type's readable
 // format by the source's path suffix and opens the document through that format (`appfw-document-model.md` 2.12, F10,
 // T15). The cases drive the real command over the suite's application, with a type and format they register
 // themselves.
@@ -18,7 +18,7 @@
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 
-#include "commands/OpenDocumentSourceCommand.hpp"
+#include "commands/OpenDocumentCommand.hpp"
 
 namespace
 {
@@ -102,12 +102,12 @@ bool registerOpenSourceFormat(vn::appfw::DocumentManager& documents, const char8
  */
 bool registerOpenSourceCommand(vn::appfw::CommandManager& commands)
 {
-    static_cast<void>(commands.unregisterCommand(vn::String(u8"open_document_source")));
-    return commands.registerCommand<vn::app_shell::OpenDocumentSourceCommand>(vn::String(u8"open_document_source"));
+    static_cast<void>(commands.unregisterCommand(vn::String(u8"open_document")));
+    return commands.registerCommand<vn::app_shell::OpenDocumentCommand>(vn::String(u8"open_document"));
 }
 
 /**
- * @brief Executes `open_document_source` with one type and optional input on the suite's command manager.
+ * @brief Executes `open_document` with one type and optional input on the suite's command manager.
  */
 vn::appfw::CommandResult runOpen(const vn::appfw::Application& app, const vn::String& type_id, const vn::String& input)
 {
@@ -120,12 +120,12 @@ vn::appfw::CommandResult runOpen(const vn::appfw::Application& app, const vn::St
     }
     vn::appfw::CommandTarget target;
     return vn::appfw::MainThreadDispatcher::runToCompletion(
-      app.commandManager()->executeCommandAsync(vn::String(u8"open_document_source"), arguments, target));
+      app.commandManager()->executeCommandAsync(vn::String(u8"open_document"), arguments, target));
 }
 
 } // namespace
 
-TEST(OpenDocumentSourceTest, AReadableFormatReachesTheOpenCommandAndSelectsTheDocument)
+TEST(OpenDocumentTest, AReadableFormatReachesTheOpenCommandAndSelectsTheDocument)
 {
     auto* app = vn::appfw::Application::current();
     ASSERT_NE(app, nullptr);
@@ -158,10 +158,10 @@ TEST(OpenDocumentSourceTest, AReadableFormatReachesTheOpenCommandAndSelectsTheDo
     EXPECT_EQ(*result.output<vn::String>(u8"type"), vn::String(kType));
 
     ASSERT_TRUE(documents->close(document).isClosed());
-    static_cast<void>(commands->unregisterCommand(vn::String(u8"open_document_source")));
+    static_cast<void>(commands->unregisterCommand(vn::String(u8"open_document")));
 }
 
-TEST(OpenDocumentSourceTest, AnUnknownSuffixANonFileSchemeAndATypeWithoutOpenFlowAreRefused)
+TEST(OpenDocumentTest, AnUnknownSuffixANonFileSchemeAndATypeWithoutOpenFlowAreRefused)
 {
     auto* app = vn::appfw::Application::current();
     ASSERT_NE(app, nullptr);
@@ -206,5 +206,5 @@ TEST(OpenDocumentSourceTest, AnUnknownSuffixANonFileSchemeAndATypeWithoutOpenFlo
     EXPECT_EQ(vn::appfw::CommandStatus::Failed, unknown_type.status());
     EXPECT_NE(unknown_type.message().find(vn::String(u8"open_source_absent")), vn::String::npos);
 
-    static_cast<void>(commands->unregisterCommand(vn::String(u8"open_document_source")));
+    static_cast<void>(commands->unregisterCommand(vn::String(u8"open_document")));
 }

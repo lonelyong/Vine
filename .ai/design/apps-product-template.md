@@ -167,7 +167,7 @@ src/apps/<id>/
   a ribbon tab placed after `vine.tab.render`, and Backstage pages of its own with a role (such as `New` or `Export`)
   and a provider name so `removePages(provider)` withdraws exactly its own pages. The standard `Open` and `Save`
   pages belong to the shell (`app_shell::FilePages`): the Open page lists the types with a file open flow (a readable format
-  that has a file suffix), each row binding the framework's open flow `open_document_source` with the type (which
+  that has a file suffix), each row binding the framework's open flow `open_document` with the type (which
   asks the source with `openFilters()` as named filters, resolves the `file` source through `readerForSource()` and
   reads through the format), and the Save
   page exists from the save facts derived from the registered formats (`can_save` + `save_extensions`,
@@ -355,7 +355,7 @@ src/apps/<id>/
 
 ### 3.7 F7 Document session
 
-- **Behaviour**: `open_document_source type=model input=file:<path>` opens a `model` document through the type's
+- **Behaviour**: `open_document type=model input=file:<path>` opens a `model` document through the type's
   registered formats; `simplify` and `generate_normals` transform it in memory and announce one content change;
   `save_document` / `save_document_as` write through the formats and record the source; `export` writes a new file
   and leaves the document's source alone. The session contract is `C12`: a source, `save` back to it, undo as
@@ -510,7 +510,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 - `R6` `MeshStudioPlugin` builds no view, panel, tab or page in a console host; it registers the same commands there.
 - `R7` The Edit tab is placed after `vine.tab.render`; the shell's Open/Save pages and the product's Export page
   are role-ordered, and the product's page is withdrawn by the `meshstudio` provider.
-- `R8` `open_document_source` opens a `model` document; `simplify` and `generate_normals` announce one change;
+- `R8` `open_document` opens a `model` document; `simplify` and `generate_normals` announce one change;
   `export` writes a new file without changing the source; the shell's save writes through the registered formats,
   while undo and a refusing close are `M5`.
 - `R9` The three test seams run in CI: the library suite without a display, the GUI suite under the test platform, and

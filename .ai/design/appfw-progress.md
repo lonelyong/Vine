@@ -245,7 +245,7 @@ notifications.
 - **Behaviour**: `beginOperationProgress` resets and names the execution's one scale; `workerStage` carves the first
   `kWorkerStageShare`; `installStage` writes the install label and returns the remaining scope; `runOnWorker` writes the
   worker label and hops the callable onto a worker with the carved range. The install scope is held by the caller's
-  application-thread block, so the bar reaches 100 % with the result. The shell's `open_document_source`,
+  application-thread block, so the bar reaches 100 % with the result. The shell's `open_document`,
   MeshStudio's `reload_document` / `simplify` and RobotStudio's package and geometry readers use it.
 - **Constraints** (`C12`): stages are carved on the thread that owns the scope graph; the caller awaits the hop in the
   same frame that carved the range (`N7`).
@@ -263,7 +263,7 @@ notifications.
 | `foregroundHost()` / `hasForegroundHost()` / `activeHosts()` / `foregroundStack()` | borrowed views of the foreground stack / registry, plus the one-bit "is the bar held" query | the host that drives the bar (`foregroundHost()`), the command gate's fact (`hasForegroundHost()`), and the identity a test asserts on; an observer uses the snapshots. A command asks its execution, not this query |
 | `CommandExecutionContext::executeChild(name, args)` / `(name, args, portion)` | the child is a TASK / a STAGE of the caller (`2.8`) | a task owns a host and appears in the badge and the list; a stage owns nothing, reports inside `portion` and never reaches the registry |
 | `CommandExecutionContext::progress()` / `OperationProgress` | the progress surface of ONE execution: `range()`, `scope()`, `setLabel()`, `waiting()`; inert when the command is not `LongRunning` | the command-facing half of the host. It borrows the manager's host, so it cannot promote the host; a background task reports here and the bar never reads it |
-| `OperationProgress::waiting()` / `ProgressWait` | an RAII scope marking the operation as WAITING for the user (`2.6`); move-only, inert when unobserved | the host stays registered and holds its slot, but the presentation reads omit it and the chain it blocks; used around a prompt/picker await (`open_document_source` wraps `askSourceAsync()` in it) |
+| `OperationProgress::waiting()` / `ProgressWait` | an RAII scope marking the operation as WAITING for the user (`2.6`); move-only, inert when unobserved | the host stays registered and holds its slot, but the presentation reads omit it and the chain it blocks; used around a prompt/picker await (`open_document` wraps `askSourceAsync()` in it) |
 | `CommandProgress.hpp` (`beginOperationProgress` / `workerStage` / `installStage` / `runOnWorker`) | one scale split into the worker band and the install band, plus the one hop onto a worker | takes the execution's surface and makes the install finish the bar with the result (`2.9`) |
 | `currentView()` / `View` | the foreground chain and every active host from ONE lock acquisition, plus `backgroundCount()` | the one read a presenter that needs the chain AND the background split takes; `foregroundSnapshots()` / `activeSnapshots()` stay as single-list conveniences |
 | `currentSnapshot()` / `foregroundSnapshots()` / `activeSnapshots()` / `activeHostCount()` | presentation snapshots taken under the registry lock; `activeHostCount()` is occupancy | what a presenter draws: `id` / `position` / `title` / `label` / `cancelSource`, with waiting hosts and their blocked foreground chain omitted; `activeHostCount()` still counts them; `activeSnapshots()` is in registration order |
@@ -384,7 +384,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 ### 6.7 A command asks the bar for its host
 
 - How it fails: a background command reads `ProgressHost::foregroundHost()` to find "its" host, gets the task that owns the bar, and its `range()`/`setLabel()` reset and rename the bar owner's indicator while its own host stays at zero.
-- How to detect it: run a non-document `LongRunning` command beside a document `LongRunning` one (the shell's `open_document_source` beside meshstudio's `simplify` is the reachable case); the bar jumps or reaches 100 % before the foreground command finished.
+- How to detect it: run a non-document `LongRunning` command beside a document `LongRunning` one (the shell's `open_document` beside meshstudio's `simplify` is the reachable case); the bar jumps or reaches 100 % before the foreground command finished.
 - How to prevent it: report through `CommandExecutionContext::progress()`. The context hands the execution's own host as an inert-capable `OperationProgress`; the manager never gives a command the bar's host, and `foregroundHost()` stays a presentation/embedder query. The background-progress witness in `test_gui` pins it.
 
 ### 6.8 A prompt shown as running work

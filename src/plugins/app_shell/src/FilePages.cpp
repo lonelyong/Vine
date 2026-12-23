@@ -106,7 +106,7 @@ void FilePages::rebuild()
             vn::appfw::gui::BackstageCommandEntry entry;
             entry.text    = type.display_name.empty() ? type.type_id : type.display_name;
             entry.icon    = type.icon.empty() ? vn::appfw::gui::Icon(kOpenIcon) : vn::appfw::gui::Icon::fromSvg(type.icon);
-            entry.command = u8"open_document_source";
+            entry.command = u8"open_document";
             entry.arguments =
               vn::appfw::CommandArguments::fromValues({ { vn::String(u8"type"), vn::appfw::CommandValue(type.type_id) } });
             open_entries.push_back(std::move(entry));

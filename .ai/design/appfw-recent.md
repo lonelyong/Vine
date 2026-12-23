@@ -18,7 +18,7 @@ one `Vine.json` serve them all.
 
 Two framework facts meet here. A document records its source as a value (`DocumentSource`: scheme + address), so a list
 can outlive the documents it names. Opening a source from the framework's open flow is the document-format registry's
-doing (`appfw-document-model.md` 2.12; the shell's `open_document_source` performs it,
+doing (`appfw-document-model.md` 2.12; the shell's `open_document` performs it,
 `ADR-2026-12-22-a-document-format-is-a-registered-codec.md`), and it needs the entry's type and its whole
 source, scheme included (`appfw-document-model.md` 2.7 / 2.9), or the row can do nothing.
 
@@ -27,7 +27,7 @@ source, scheme included (`appfw-document-model.md` 2.7 / 2.9), or the row can do
 - One service `RecentDocuments`: the product's recent documents, most recent first, deduplicated by source, bounded,
   persisted through `ConfigManager` and announced through `changed`.
 - Recording is automatic (`DocumentManager::opened`) and complete (a successful save-as states the same document).
-- Reopening is the type's open flow: the entry's type id and canonical source (`scheme:address`) - with the document-format registry the shell's `open_document_source` receives them as `{type, input}`.
+- Reopening is the type's open flow: the entry's type id and canonical source (`scheme:address`) - with the document-format registry the shell's `open_document` receives them as `{type, input}`.
 - One service `RecentDirectories`: the directory the user last picked a file in - the one rule every framework file
   picker uses, and available to a product's own dialog.
 - The shell (`app_shell`) contributes the Backstage "Recent" page; no product builds one.
@@ -46,7 +46,7 @@ stores the sources it observes through `DocumentManager::opened` and the save-as
 the shared configuration, and turns an entry into `RecentReopen { type_id, source }` when the type is registered and
 openable (`DocumentTypeInfo.can_open`); `RecentDirectories` is the one place every file dialog starts from; and `app_shell` shows the
 list as ordinary command items in a Backstage page that is rebuilt whenever the list changes, dispatching
-`open_document_source` with the entry's type and `sourceText(entry.source)` - a row is listed only when the
+`open_document` with the entry's type and `sourceText(entry.source)` - a row is listed only when the
 file flow resolves the entry's source (`readerForSource()`).
 
 ## 2. Design Points
@@ -66,7 +66,7 @@ file flow resolves the entry's source (`readerForSource()`).
   has a readable format (`can_open`), answers a `RecentReopen { type_id, source }` - the type id and the whole source
   (`scheme:address`). The shell's `RecentPage` lists the row only when the file flow resolves the source to a
   readable format (`readerForSource()`, `appfw-document-model.md` 2.12), and dispatches the framework's open flow,
-  `open_document_source`, with `{type: type_id, input: sourceText(source)}`.
+  `open_document`, with `{type: type_id, input: sourceText(source)}`.
 - Why: the open door of a document type is its readable formats, so the service turns an entry into the two facts
   the framework's open flow takes - the type and its canonical source text (`appfw-document-model.md` 2.9); no
   product command is named by the type registration or by the shell. The source is spelled with the one canonical
@@ -75,7 +75,7 @@ file flow resolves the entry's source (`readerForSource()`).
   resolution (`appfw-document-model.md` 9.2).
 - Boundary: a type with no readable format has no open door and its entries answer nothing; a type's entry whose
   source the file flow cannot resolve is answered by the service and not listed by the page; the command name
-  (`open_document_source`) is the shell's (`app_shell`), not this service's; a surface that applies a
+  (`open_document`) is the shell's (`app_shell`), not this service's; a surface that applies a
   `CommandPolicy` hides the whole Recent list when that command is hidden.
 
 ### 2.3 Recording comes from the manager's event (G1, G5)
@@ -110,7 +110,7 @@ file flow resolves the entry's source (`readerForSource()`).
   command manager, and choosing it closes the Backstage before the command runs (`appfw-backstage.md` 2.10). The shell
   owns the standard UI and the standard document vocabulary (`appfw-app-hosts.md` 2.17), so the page is the shell's.
 - Boundary: an entry whose type is not registered, has no readable format, or whose source the file flow
-  cannot resolve (`readerForSource()`), or the product's `CommandPolicy` hides `open_document_source`, is not offered
+  cannot resolve (`readerForSource()`), or the product's `CommandPolicy` hides `open_document`, is not offered
   - a row that reopens nothing is not an entry; a page left with no row is never added.
 
 ### 2.6 The page is rebuilt when the list changes (G1, G7)
@@ -181,7 +181,7 @@ file flow resolves the entry's source (`readerForSource()`).
   exists and has a readable format (`DocumentTypeInfo.can_open`), answers `RecentReopen{ type_id = entry.type_id,
   source = entry.source }`; nothing when the type is unknown, has no readable format, or has no valid source. The
   shell's `RecentPage` lists the row only when the file flow resolves the source (`readerForSource()`), and
-  dispatches `open_document_source` with `{type: type_id, input: sourceText(source)}`, so the scheme is preserved.
+  dispatches `open_document` with `{type: type_id, input: sourceText(source)}`, so the scheme is preserved.
 - **Constraints** (C3): the service names no command; reopenability is `DocumentTypeInfo.can_open` (a type fact
   derived from its readable formats), and whether the page offers the entry is a (type, source) fact the shell's file
   flow answers (`readerForSource()`, `appfw-document-model.md` 2.12); the source text is the canonical `scheme:address`.
@@ -218,7 +218,7 @@ file flow resolves the entry's source (`readerForSource()`).
 ### 3.1.6 F6 The Backstage Recent page
 
 - **Behaviour**: `RecentPage::install(window, policy)` builds the page from the list (`vine.backstage.recent`, provider
-  `app_shell.recent`), one item per reopenable entry (title as text; `open_document_source` with the type and the
+  `app_shell.recent`), one item per reopenable entry (title as text; `open_document` with the type and the
   source text from `reopenFor`, listed only when the file flow resolves the entry's source through
   `readerForSource()`), placed
   after the page with role `Open`; a change to the list withdraws and rebuilds the page; a list with nothing reopenable
@@ -256,7 +256,7 @@ file flow resolves the entry's source (`readerForSource()`).
 | `RecentDocuments::remember` | records an entry, or a document the application holds | ignores a missing source |
 | `RecentDocuments::clear` | empties the list | fires `changed` once, only when it was non-empty |
 | `RecentDocuments::reopenFor` | the type id and source that reopen an entry | `std::nullopt` when the entry's type is not openable (no readable format); the shell's Recent page lists the row only when `readerForSource()` answers a reader for its source | <!-- drift-ok --> |
-| `RecentReopen` | `{ type_id, source }`: what reopens one entry | the shell dispatches `open_document_source` with them | <!-- drift-ok --> |
+| `RecentReopen` | `{ type_id, source }`: what reopens one entry | the shell dispatches `open_document` with them | <!-- drift-ok --> |
 | `RecentDocuments::configKey` | the configuration key of a product's list | `files.recent.<product_id>` |
 
 ### 4.2 RecentDirectories
@@ -354,7 +354,7 @@ register their formats (meshstudio the meshio formats for `model`, robotstudio `
 `RecentPage` sits in `app_shell`; the framework's pickers (`CommandParameterDialog`, `ConsoleInputPicker`) and
 robotstudio's two own dialogs use the last directory. `reopenFor()` answers `{type_id, source}` - reopenable is
 `can_open` - and the shell's Recent page lists a row only when the file flow resolves its source and
-dispatches `open_document_source` with `{type, input: sourceText(source)}`.
+dispatches `open_document` with `{type, input: sourceText(source)}`.
 
 ### 9.2 Known gaps / backlog
 

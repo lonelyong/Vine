@@ -105,7 +105,7 @@ struct DocumentTypeRegistration {
      *
      * @details
      * - The values a create factory receives are checked against THIS declaration by `create()`, so a type states
-     *   its creation choice once, and every entry that makes one (the shell's `open_document`, a product's New
+     *   its creation choice once, and every entry that makes one (the shell's `create_document`, a product's New
      *   surface, a script) is validated by the same rule (`G1`, `G4`).
      * - It is the command-parameter vocabulary: a choice is a `Choice` with its `choices`, a value with a default is
      *   an optional parameter that carries one, and a required one must be supplied. A type with no creation choice

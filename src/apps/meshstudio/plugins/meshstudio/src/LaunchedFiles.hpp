@@ -14,11 +14,11 @@ namespace meshstudio
 {
 
 /**
- * @brief Opens the files this process was launched with, one `open_document_source` command per file, in order.
+ * @brief Opens the files this process was launched with, one `open_document` command per file, in order.
  *
  * @details
  * - The files are opened by the shell's ONE open flow, not by a product command of its own: the boot dispatches
- *   `open_document_source` with `type = model` and the file's `input`, so a file launched from a file manager gets
+ *   `open_document` with `type = model` and the file's `input`, so a file launched from a file manager gets
  *   the same worker read, the same two-stage progress bar, the same cancel button, the same history entry and the
  *   same failure sentence a click in the shell's Open page gets (`G1`, `meshstudio.md` 2.17, 3.17). This function is
  *   only the LOOP that turns N paths into N sequential top-level executions; the shell command owns what a file
@@ -49,7 +49,7 @@ inline vn::async::Task<void> openLaunchedFiles(vn::appfw::Application& app, std:
             { vn::String(u8"input"), vn::appfw::CommandValue(source_text) } });
 
         const vn::appfw::CommandResult result = co_await commands->executeCommandAsync(
-          vn::String(u8"open_document_source"), arguments, vn::appfw::CommandTarget{});
+          vn::String(u8"open_document"), arguments, vn::appfw::CommandTarget{});
 
         vn::appfw::presentCommandResult(result);
 

@@ -11,10 +11,10 @@ namespace vn::app_shell
  * @brief Lists the registered document types through the application UserIO.
  *
  * @details
- * - The text counterpart of the type list in `show_document_types`: `open_document` takes a type id, and a console
+ * - The text counterpart of the type list in `show_document_types`: `create_document` takes a type id, and a console
  *   caller needs a way to see which ids are registered before asking for one.
  * - A type that has a create factory is marked `[new]`; one that can only be opened from a payload is marked
- *   `[open-only]`, which is the same distinction `open_document` refuses on.
+ *   `[open-only]`, which is the same distinction `create_document` refuses on.
  * - `--filter` matches a type id, display name or description, case-insensitively.
  */
 class ListDocumentTypesCommand : public vn::appfw::Command {

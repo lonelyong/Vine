@@ -390,7 +390,7 @@ TEST(CliApplicationTest, ListCommandsFiltersAndHidesTheHostsUnsupportedCommands)
 
     const RunOutcome filtered = runCli({ "--no-config", "exec", "list_commands", "document" });
     EXPECT_EQ(filtered.code, static_cast<int>(fw::CliExitCode::Success));
-    EXPECT_NE(filtered.out.find("open_document"), std::string::npos);
+    EXPECT_NE(filtered.out.find("create_document"), std::string::npos);
     EXPECT_EQ(filtered.out.find("list_commands"), std::string::npos) << "the filter is applied, not only the host rule";
 
     const RunOutcome empty = runCli({ "--no-config", "exec", "list_commands", "definitely_not_a_command" });
@@ -860,22 +860,22 @@ TEST(CliApplicationTest, SaveConfigWritesOnExit)
     EXPECT_NE(readFile(file), original);
 }
 
-TEST(CliApplicationTest, OpenDocumentCreatesAndSelectsTheType)
+TEST(CliApplicationTest, CreateDocumentCreatesAndSelectsTheType)
 {
     QStandardPaths::setTestModeEnabled(true);
 
     // Success is the command's own answer that create() and setCurrent() both happened: demo_plugin registers a
     // creatable type and this is the console shape of the GUI's --open <type-id>.
-    const RunOutcome outcome = runCli({ "--no-config", "exec", "open_document", "demo" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "create_document", "demo" });
 
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success)) << outcome.err;
 }
 
-TEST(CliApplicationTest, OpenDocumentUnknownTypeNamesWhatIsRegistered)
+TEST(CliApplicationTest, CreateDocumentUnknownTypeNamesWhatIsRegistered)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "exec", "open_document", "definitely_not_a_type" });
+    const RunOutcome outcome = runCli({ "--no-config", "exec", "create_document", "definitely_not_a_type" });
 
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Failed));
     EXPECT_NE(outcome.err.find("definitely_not_a_type"), std::string::npos);
@@ -996,10 +996,10 @@ TEST(CliApplicationTest, ListCommandsShowsTheDocumentCommands)
     const RunOutcome outcome = runCli({ "--no-config", "list-commands" });
 
     ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
-    EXPECT_NE(outcome.out.find("open_document"), std::string::npos);
+    EXPECT_NE(outcome.out.find("create_document"), std::string::npos);
     EXPECT_NE(outcome.out.find("save_document"), std::string::npos);
     EXPECT_NE(outcome.out.find("save_document_as"), std::string::npos)
       << "a document that was created has nowhere to be written back to, so the save-as is part of the set";
-    EXPECT_NE(outcome.out.find("usage: open_document <type:text>"), std::string::npos)
+    EXPECT_NE(outcome.out.find("usage: create_document <type:text>"), std::string::npos)
         << "the generated usage comes from the declared parameter";
 }

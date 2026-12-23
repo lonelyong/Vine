@@ -461,11 +461,11 @@ TEST(RobotStudioBackstageTest, TheShellOpenPageListsTheTypesWithTheirOwnIcons)
     ASSERT_NE(device_item, nullptr);
     ASSERT_NE(scene_item, nullptr);
     EXPECT_EQ(device_item->text(), vn::appfw::translate(u8"robotstudio", u8"Device"));
-    EXPECT_EQ(device_item->command(), vn::String(u8"open_document_source"));
+    EXPECT_EQ(device_item->command(), vn::String(u8"open_document"));
     ASSERT_TRUE(device_item->arguments().value<vn::String>(u8"type").has_value());
     EXPECT_EQ(*device_item->arguments().value<vn::String>(u8"type"), vn::String(u8"device"));
     EXPECT_EQ(scene_item->text(), vn::appfw::translate(u8"robotstudio", u8"Scene"));
-    EXPECT_EQ(scene_item->command(), vn::String(u8"open_document_source"));
+    EXPECT_EQ(scene_item->command(), vn::String(u8"open_document"));
     ASSERT_TRUE(scene_item->arguments().value<vn::String>(u8"type").has_value());
     EXPECT_EQ(*scene_item->arguments().value<vn::String>(u8"type"), vn::String(u8"scene"));
     EXPECT_FALSE(device_item->icon().isNull());

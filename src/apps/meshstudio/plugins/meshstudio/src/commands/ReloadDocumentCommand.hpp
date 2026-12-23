@@ -21,7 +21,7 @@ namespace meshstudio
  *   read leaves the model, the dirty flag and the source exactly as they were (`C3`).
  * - It is `LongRunning`, like the shell's open flow: the format `read` is the slow half, so it runs on a worker
  *   while the bar reports and offers cancel, and the model is installed back on the application thread. The worker
- *   hop and the two-stage scale are the same command shape `open_document_source` uses (`meshstudio.md` 2.17) -
+ *   hop and the two-stage scale are the same command shape `open_document` uses (`meshstudio.md` 2.17) -
  *   this command supplies only the install. A loader that reports no fraction leaves the bar in its indeterminate
  *   (busy) form - the presenter's `position == 0` rule (`appfw-progress.md` 2.7) - so a reload is never a silent
  *   freeze, and a fast one stays under the bar's show delay.

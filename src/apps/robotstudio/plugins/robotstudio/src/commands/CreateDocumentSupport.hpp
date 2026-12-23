@@ -23,7 +23,7 @@ namespace robotstudio::detail
  *   create surface states) and `create_device` declares the same set, so the command's prompt, its usage line and
  *   the manager's check cannot disagree (`G1`).
  * - The choices are the kit's catalogue ids: a kind with no factory is not a choice, because it cannot be built.
- * - `kind` is optional with the manipulator as its default, so the generic `open_document type=device` and a
+ * - `kind` is optional with the manipulator as its default, so the generic `create_document type=device` and a
  *   one-click New entry state the same request.
  *
  * @return The declaration; the caller may copy it into a registration or a command's parameter sets.

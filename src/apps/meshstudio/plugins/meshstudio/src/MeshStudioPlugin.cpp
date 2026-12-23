@@ -133,7 +133,7 @@ void MeshStudioPlugin::subscribeLaunchedFiles(vn::appfw::Application& app)
         }
 
         // Detached on purpose: this handler runs from the boot driver, the application is already serving, and the
-        // files are opened by their own coroutine (one `open_document_source` per file, with the command's progress
+        // files are opened by their own coroutine (one `open_document` per file, with the command's progress
         // and cancel) rather than by holding the boot open.
         [](vn::appfw::Application& app, std::vector<std::filesystem::path> files) -> vn::async::DetachedTask {
             co_await openLaunchedFiles(app, files);

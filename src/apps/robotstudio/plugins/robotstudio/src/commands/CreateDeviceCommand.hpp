@@ -14,7 +14,7 @@ namespace robotstudio
  *
  * @details
  * - `kind` is a choice from the kit's catalogue (`kit::deviceKinds()`), the SAME declaration the `device` type
- *   registers, so a New entry, a script and the generic `open_document type=device` state one request and are
+ *   registers, so a New entry, a script and the generic `create_document type=device` state one request and are
  *   checked by one rule (`G1`, `G4`).
  * - The kind is part of what the definition IS (`<device kind>`, round-tripped by `DeviceIO`), not a later edit: a
  *   positioner exists as one from the moment it is created, exactly as the reference builder offers it.
