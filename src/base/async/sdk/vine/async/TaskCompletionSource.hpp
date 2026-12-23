@@ -426,7 +426,7 @@ class TaskCompletionSourceBase {
  * "already completed". setException() takes either a std::exception_ptr or any
  * exception object.
  *
- * @tparam T Result type; void for a result-less source.
+ * @tparam T Result type; void for a result-less source; must satisfy StorableValue.
  *
  * Threading: the internal state is mutex-guarded, so a completion may arrive from any thread - a
  * callback, an event handler, a worker - and concurrent awaits are supported. Waiters are

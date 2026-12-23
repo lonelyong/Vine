@@ -649,7 +649,7 @@ Task<T> popWithState(std::shared_ptr<AsyncQueueState<T>> state)
  * std::bad_alloc; push() and pop() report a throwing element move as the task's error instead of
  * terminating the process. pop() and tryPop() only require T to be move-constructible.
  *
- * @tparam T Element type.
+ * @tparam T Element type; must satisfy ProducedValue (non-void storable).
  */
 template <ProducedValue T>
 class AsyncQueue {

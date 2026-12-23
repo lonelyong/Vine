@@ -46,7 +46,7 @@ asked reports that instead of dropping the request.
 - Every awaiter carries its own unregister logic (`AsyncManualResetEvent::Awaiter::queued_`, `ConditionVariableAwaiter::queued_`,
   `AsyncMutex::LockAwaiter::waiter_`、`TaskCompletionSourceAwaiter::handle_`、`SharedTaskAwaiter::handle_`、
   `SleepAwaiter::scheduled_` and so on).
-- The duty covers a slot that is not a list. A composition has exactly one waiter, so its park slot (`detail::WhenBaton`) is a borrowed
+- The duty covers a slot that is not a list. A composition has exactly one waiter, so its park slot (`detail::CompositionBaton`) is a borrowed
   handle in shared state, and `~ParkAwaiter` withdraws it (§2.6). Without that, a posted cancellation wake arriving after the driver was
   destroyed resumes a freed frame - the one path “no waiter pointer across a resume” cannot reach, because the waiter is found through
   the state rather than through a list.
@@ -129,7 +129,7 @@ In a composition child the returned handle is the driver's, which is also what l
 
 ### 2.6 A composition hands its driver back instead of waking it
 
-- A composition has exactly one waiter - its own driver - so its wake-up is a **single-slot hand-off** (`detail::WhenBaton`), not an event with a waiter list.
+- A composition has exactly one waiter - its own driver - so its wake-up is a **single-slot hand-off** (`detail::CompositionBaton`), not an event with a waiter list.
   The shape is folly's `coro::Baton` and cppcoro's `single_consumer_event`; the awaiter is `detail::ParkAwaiter`, and the verb pair
   `park` / `wake` / `unpark` is the one Rust's `thread::park` and Tokio's `Parker` use for the same three acts.
 - A child that finishes offers its `final_suspend::await_suspend` the driver's handle and **returns it** (symmetric transfer); it never resumes the driver there.
@@ -137,7 +137,7 @@ In a composition child the returned handle is the driver's, which is also what l
   `await_suspend` still runs, provided `await_suspend` does not touch the coroutine frame or the awaiter after publishing the handle.
   Returning the handle makes the compiler transfer only after `await_suspend` has returned, so the driver destroys the child only after that
   function's stack frame is gone; an inline resume from inside `await_suspend` would destroy a frame whose function is still executing.
-- `WhenBaton::park` / `wake` therefore keep two states rather than a flag to re-arm: a completion arriving while no driver is parked sets `pending_`, and the next park consumes it without suspending.
+- `CompositionBaton::park` / `wake` therefore keep two states rather than a flag to re-arm: a completion arriving while no driver is parked sets `pending_`, and the next park consumes it without suspending.
   `finishComposition` is then a plain `while (remaining != 0) co_await ParkAwaiter{state}` (StopAndWait only) followed by the finalizer drain, with no window between clearing a flag and waiting in which a completion could be lost.
 - The rule is checked where it can still be observed: `~WhenChild` / `~WhenAnyChild` assert that the child's final `await_suspend` is not on the stack (`async-design.md` §6.4).
 - A sibling may still be inside its own `final_suspend::await_suspend` (or another thread may have resumed the driver through
@@ -153,7 +153,7 @@ In a composition child the returned handle is the driver's, which is also what l
 - Cancellation still posts its wake-up (`detail::deferCompositionWake`): a `std::stop_callback` may not resume the driver either, for the same same-thread-destruction reason.
 - The hand-off has a second half. The driver can be destroyed while parked - a `Destroy` parent, a `Scope` teardown - and a posted
   cancellation wake can still be queued behind it. The park slot is therefore *registered*, not merely written: `~ParkAwaiter` calls
-  `WhenBaton::unpark`, so a later `wake()` finds nothing and reports `noop_coroutine()` instead of handing back a freed frame.
+  `CompositionBaton::unpark`, so a later `wake()` finds nothing and reports `noop_coroutine()` instead of handing back a freed frame.
   `unpark` clears the slot only when it still holds the handle being withdrawn, so it can never cancel a later park.
 
 Serves G1 (one wake-up concept with one owner), G10 (the cost is one mutex acquisition per completion) and G11 (the invariant is asserted at the point where a violation becomes observable).
@@ -281,7 +281,7 @@ The 2026-12-16 structural pass removed duplicated implementations of the module'
 - **One admission predicate per primitive.** `AsyncMutex::tryAcquireLocked`, `AsyncSemaphore::tryAcquireLocked` and `AsyncReaderWriterLock::tryAcquireReaderLocked` / `tryAcquireWriterLocked` hold the condition used by both the non-suspending `try*` call and `await_suspend`, so a permitted waiter cannot diverge between the two paths.
 - **One finalizer hand-off and one finish phase.** `detail::leaveFinalSuspend` holds the final_suspend protocol (clear the debug flag, release-decrement `finalizing`, last finalizer hands the driver back) for both child types; `detail::finishComposition` holds the StopAndWait wait, the finalizer drain and the outcome report (cancellation first, then the first child failure) for all four drivers (2.16). `dequeueReader` returns a `WakeBatch` instead of a bool plus an out-parameter: an empty batch is the no-wake answer `resume()` already ignores. The shared finish coroutine costs one frame per composition (G10): a `Destroy` composition pays one it did not pay before, `StopAndWait` pays the frame `waitForChildren` already cost.
 - **One blocking drive.** `detail::driveBlocking(task, wait)` is the body of both `Task::result()` and `runToCompletion()`; only the wait callback differs (block on the `WaitEvent`, or pump between slices).
-- **One completion surface per source.** `detail::TaskCompletionSourceBase<T>` holds the state, the exception setters and `task()`; `TaskCompletionSource<T>` and `TaskCompletionSource<void>` add only `setResult()` / `trySetResult()`, and the throwing setter delegates to the try one - the same split as .NET `TaskCompletionSource<T>.SetResult`, which throws `InvalidOperationException` only when `TrySetResult` returned false.
+- **One completion surface per source.** `detail::TaskCompletionSourceBase<T>` holds the state, the exception setters and `task()`; `TaskCompletionSource<T>` and `TaskCompletionSource<void>` add only `setResult()` / `trySetResult()`. The throwing and `try*` spellings call one internal `complete*` helper each, so the completion answer and the null-exception rejection cannot diverge; the public split mirrors .NET `TaskCompletionSource<T>`, where `SetResult` throws `InvalidOperationException` only when `TrySetResult` returned false.
 - **A token wrapper is not a coroutine.** `withEnvironmentToken()` writes the task's environment and returns the task itself; a lazy task is still un-started, so no forwarding frame is needed (the same rule `whenAll(std::vector<AnyTask>)` states).
 - **No defence without a contract.** Checks for states the documented contract excludes are gone: `TaskEnvironment::setToken` asserts its task is non-empty instead of silently ignoring an empty one, `TimerService::postWake` documents a non-null action (the queue is never handed anything else), `WaitTask`'s finalizer asserts its event pointer, and the waiters' unlink paths assert membership instead of returning. Where a caller can violate a precondition the debug assert is the answer, not a silent branch that turns the violation into a different outcome.
 
@@ -417,7 +417,7 @@ the template noise around the composition state:
 - **One vocabulary for the composition engine.** `detail::whenDriver` / `whenAllDriver` become `whenVoidDriver` /
   `whenAllTupleDriver` (matching `whenAllVectorDriver` / `whenAnyVectorDriver`), and `composeChild` / `composeChildResult`
   become `composeVoidChild` / `composeResultChild` (matching `composeAnyChild`); the typed `WhenAnyState` flag is
-  `any_finished` like `WhenState`'s. `ParkAwaiter`, `deferCompositionWake`, `WhenCancelCallback`, `finishComposition` and
+  `any_finished` like `WhenState`'s. `ParkAwaiter`, `deferCompositionWake`, `CompositionCancelCallback`, `finishComposition` and
   `leaveFinalSuspend` name `CompositionState` directly instead of templating on every derived state, and
   `composeResultChild` drops its unreachable void branch (`G1`, `G6`, `G12`).
 - **Smaller seams.** `detail::makeWaitTask` takes its `Task<T>` by value: a coroutine copies only by-value parameters into
@@ -459,6 +459,36 @@ The 2026-12-23 audit closes five state-ownership holes around the lifecycle rule
 
 Serves `G1` (one owner for the pending outcome and for the completion event), `G4` (documented type requirements match the
 code) and `G11` (a failure cannot silently disappear or strand a waiter). No public API changed.
+
+### 2.19 A one-shot result is consumed explicitly, and public boundaries name their value
+
+The 2026-12-23 follow-up pass covers structure, naming and the body around the review-3 fixes without changing the
+public API/ABI:
+
+- **A move-only `TaskCompletionSource` result has one explicit consumer.** The second task used to read the moved-from
+  optional (a probe printed `second: -1` for `std::unique_ptr<int>`). `TaskCompletionSourceAwaiter::await_resume()` now
+  locks the state for a move-only `T`, moves the value out, clears the slot, and throws `std::logic_error` to a later
+  consumer; a throwing move also clears the slot so it cannot be consumed twice. Copy-constructible values keep the
+  lock-free per-consumer copy (`G4`, `G11`).
+- **Value boundaries are constrained where callers name them.** `TaskCompletionSource<T>` takes `StorableValue` (its
+  `void` specialization satisfies it), `AsyncQueue<T>` takes `ProducedValue` (non-void storable, so `AsyncQueue<void>`
+  is rejected at the boundary), and `withCancellation<T>` matches `withEnvironmentToken<T>` with `StorableValue`.
+  Unrepresentable types become constraint failures instead of errors inside `std::optional`/`std::deque` (`G4`, `G12`).
+- **The composition machinery names `CompositionState`, not `When`.** `detail::WhenBaton` and
+  `detail::WhenCancelCallback` become `detail::CompositionBaton` and `detail::CompositionCancelCallback`; the
+  `whenAll`/`whenAny`-specific state and child types keep their `When` names (`G1`, `G6`, `G12`).
+- **The blocking drive's finalizer does not shadow its field.** `WaitTask::FinalAwaiter::await_suspend()` keeps its
+  local share as `wait_event` instead of `event`, which shadowed `promise_type::event` under Clang `-Wshadow`.
+- **Fewer element moves on the completion and enqueue paths.** `completeWithValue()` and the `QueuePushAwaiter`
+  constructor take their value by rvalue reference, and `runSharedTask()` caches the awaited value directly instead of
+  through a wrapper optional; each path removes one move (and one throwing-move point) without widening any type
+  requirement. The throwing-move sweeps still report every failure as the task's error (`G10`).
+- **The completion-surface note matches the code.** §2.13 now states that `set*` and `trySet*` call shared `complete*`
+  helpers; delegating `setResult` through `trySetResult(T)` would add a move to every completion, so the helpers are the
+  common seam (`G1`).
+
+Serves `G1`, `G4`, `G6`, `G10`, `G11` and `G12`; no public API/ABI change (unsupported result and element types are
+now rejected at the template boundary instead of inside a container).
 
 ## 3. Features
 
@@ -629,7 +659,7 @@ code) and `G11` (a failure cannot silently disappear or strand a waiter). No pub
   handshake (`waiting_for_finalizers` / `finalizing`) on which both sides use `seq_cst`; narrowing either side to
   release/acquire is the store-buffering pattern and can lose the wake-up on a weakly ordered machine.
   `tests/test_async`'s `WhenLifetimeTest` cases drive the two ways a child can wake a **parked** driver; putting
-  `parked.resume()` back into `WhenBaton::wake` turns them red.
+  `parked.resume()` back into `CompositionBaton::wake` turns them red.
 - How to prevent it: §2.6 - hand the handle back, let the compiler suspend the child, and keep every frame access before the last
   publish.
 
@@ -648,11 +678,11 @@ code) and `G11` (a failure cannot silently disappear or strand a waiter). No pub
 
 ### 6.6 A composition driver destroyed while parked
 
-- How it fails: the driver's frame is destroyed (a `Destroy` parent, a `Scope` teardown) while its handle sits in `WhenBaton::parked_`.
+- How it fails: the driver's frame is destroyed (a `Destroy` parent, a `Scope` teardown) while its handle sits in `CompositionBaton::parked_`.
   A cancellation wake already posted to the timer thread keeps the *state* alive, so it runs, claims the stale handle and resumes a freed
   frame. Neither ASan nor the debug asserts see it, because the state that holds the handle is not part of the frame.
 - How to detect it: `WhenLifetimeTest.ADestroyedParkWithdrawsItsHandle` parks a live probe frame, destroys the awaiter, and requires
-  `wake()` to report `noop_coroutine()`. Removing `WhenBaton::unpark` from `~ParkAwaiter` turns it red.
+  `wake()` to report `noop_coroutine()`. Removing `CompositionBaton::unpark` from `~ParkAwaiter` turns it red.
 - How to prevent it: `~ParkAwaiter` withdraws the handle (§2.1, §2.6); the park slot is a registration, not a write into shared state.
 
 ### 6.7 The element a throwing move strands
@@ -725,6 +755,8 @@ code) and `G11` (a failure cannot silently disappear or strand a waiter). No pub
 | T22 | `SharedTask` accepts a move-constructible-only value | `SharedTaskTest.SupportsAMoveOnlyValueWithoutMoveAssignment` |
 | T23 | a throwing move in `pop()` never strands a producer waiting for the freed slot | `AsyncQueueTest.APopWhoseMoveThrowsStillHandsItsFreedSlotToAProducer` |
 | T24 | a task completed from another thread leaves its blocking drive's completion event alive | `TaskTest.RunToCompletionPumpsUntilTheTaskFinishesElsewhere`, `ThreadPoolSchedulerTest.RunOnPool` |
+| T25 | a move-only `TaskCompletionSource` result is consumed once and a second consumer throws | `TaskCompletionSourceTest.MoveOnlyValueThrowsOnSecondConsumer` |
+| T26 | value-bearing public templates reject unrepresentable types at their boundary | the `TaskCompletionSourceAcceptsResult` / `AsyncQueueAcceptsElement` `static_assert`s in `tests/test_async/AsyncTest.cpp` |
 
 ## 9. Status and Evolution
 
@@ -742,7 +774,7 @@ Tasks, combinators, primitives and schedulers are in place; the cancellation pol
   yields `T&&` for such a `T`). It waits for a consumer.
 - The composition wake-up frame-access rule (§2.6, §6.4) and the granted-reader hand-off (§6.5) are covered by T12 and the
   `WhenLifetimeTest` cases; both were fixed in the 2026-12-16 pass. The naming and layout passes of 2026-12-17 are 2.14-2.17;
-  the 2026-12-23 audit is 2.18 (T21-T24).
+  the 2026-12-23 audit is 2.18 (T21-T24), and its structure/naming/main-body follow-up is 2.19 (T25-T26).
 
 ### 9.3 Compatibility and Migration
 
@@ -782,6 +814,7 @@ There is no `appfw::async::sleep()`; use `vn::async::sleepFor()`. New code follo
 - `../backlog/async.md`
 - `../bugs/shared-task-batch-resume-uaf.md`
 - `.ai/research/async-2026-12-23-review-3.md`
+- `.ai/research/async-2026-12-23-review-4.md`
 
 ### 10.3 External Sources
 

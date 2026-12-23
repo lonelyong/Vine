@@ -87,7 +87,7 @@ inline void throwIfCancelled(const CancellationToken& token)
  * withCancellation). Cancelling a running task is cooperative: nothing is interrupted, and only
  * code that reads the token - the environment, throwIfCancelled(token) at a safe point - reacts.
  *
- * @tparam T Result type of the task.
+ * @tparam T Result type of the task; must satisfy StorableValue.
  * @param token Cancellation token handed to the task as its environment.
  * @param task Task to run; must be non-empty and is handed over, so it must not be awaited
  *        anywhere else.

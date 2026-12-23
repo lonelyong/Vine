@@ -23,14 +23,14 @@
   `AsyncSemaphore`, `AsyncReaderWriterLock`, `AsyncQueue`, `TaskCompletionSource`, `sleepFor` (a shared
   timer service), `yield`.
 - Concepts: `Awaitable` (expands `operator co_await` the way co_await does), `Scheduler`,
-  `StorableValue`.
+  `StorableValue`, `ProducedValue`.
 - **One mechanism, one place (2026-12-16 structure pass)**: the five intrusive waiter queues use
   `detail::WaiterQueue<Node>` / `detail::WaiterLink<Node>` (`detail/WaiterQueue.hpp`); the admission predicate
   of each primitive is a `tryAcquire*Locked` helper shared by its `try*` and `await_suspend`; both composition
   child types end in `detail::leaveFinalSuspend` and all four drivers in `detail::finishComposition` (one extra
   frame for a Destroy composition, the same frame StopAndWait already paid as `waitForChildren`); `Task::result`
   and `runToCompletion` share `detail::driveBlocking`; `TaskCompletionSource`'s shared surface is
-  `detail::TaskCompletionSourceBase<T>` with `set*` delegating to `trySet*` (.NET's split); `withEnvironmentToken`
+  `detail::TaskCompletionSourceBase<T>` with `set*`/`trySet*` calling the shared `complete*` helpers (.NET's split); `withEnvironmentToken`
   returns the task directly (no forwarding frame).
 - **Contract-first removals (same pass)**: no branch for states the contract excludes - `TaskEnvironment::setToken`
   asserts a non-empty task, `TimerService::postWake` takes a non-null action, `WaitTask` asserts its event,
@@ -66,6 +66,14 @@
   `ScopeTest.AChildFailureSurvivesTheNextSpawnUntilJoin`,
   `SharedTaskTest.SupportsAMoveOnlyValueWithoutMoveAssignment`,
   `AsyncQueueTest.APopWhoseMoveThrowsStillHandsItsFreedSlotToAProducer`.
+- **Structure/naming follow-up (2026-12-23, design 2.19)**: `TaskCompletionSourceAwaiter` consumes a move-only
+  result once under the state lock, clears the slot, and throws `std::logic_error` to a second consumer;
+  `TaskCompletionSource`/`AsyncQueue`/`withCancellation` constrain their value types at the boundary
+  (`StorableValue`/`ProducedValue`); `detail::WhenBaton`/`WhenCancelCallback` become `CompositionBaton`/
+  `CompositionCancelCallback`; `BlockingDrive`'s finalizer local is `wait_event` (no field shadow); `completeWithValue`
+  and `QueuePushAwaiter` take their value by rvalue reference and `runSharedTask` stores the awaited value directly
+  (one fewer move each); design 2.13's completion-surface wording matches the shared `complete*` helpers. Test:
+  `TaskCompletionSourceTest.MoveOnlyValueThrowsOnSecondConsumer`.
 - **Naming/structure pass (2026-12-17, design 2.17)**: `SharedTask::result()`/`isReady()` ->
   `value()`/`isCompleted()` (no longer collides with `Task::result()`); `withStopToken()` ->
   `withEnvironmentToken()`; the module spells the token `CancellationToken` throughout;
@@ -123,8 +131,9 @@ never retries `TaskCancelledException`, and forwards the token to its delay.
   for it to finish".
 - `AsyncConditionVariable` keeps a notification for a zero wait with a **sticky flag** (a deliberate
   deviation from `std::condition_variable`).
-- `Task` / `SharedTask` / `Generator` value types are constrained by `StorableValue`: **no references,
-  arrays or function types** (use a pointer or `reference_wrapper`).
+- `Task` / `SharedTask` / `TaskCompletionSource` / `withCancellation` value types are constrained by
+  `StorableValue`, and `Generator` / `AsyncQueue` by `ProducedValue`: **no references, arrays or function
+  types**, and the producing two reject `void` (use a pointer or `reference_wrapper`).
 - Variadic `whenAll` / `whenAny` support only "all void" or "all non-void"; a mixed set goes through
   `vector<AnyTask>` + `discard()`.
 - **Awaitable shape rule (2026-12-16 redesign)**: operations that hand the caller a resource tied to an object
@@ -157,7 +166,8 @@ never retries `TaskCancelledException`, and forwards the token to its delay.
 - `TimerService` (in `detail/TimerService.hpp`) keys deadlines by `(deadline, id)` and erases the entry on abandon / early wake
   instead of retaining an expired weak entry until the original deadline.
 - `TaskCompletionSource::trySetException(nullptr)` throws `std::invalid_argument`, exactly like `setException()`; `false` means
-  only "already completed" (matches .NET `TrySetException`).
+  only "already completed" (matches .NET `TrySetException`). A move-only result is consumed once (copy-constructible
+  values are copied per task); a second consumer throws `std::logic_error` instead of receiving a moved-from value.
 - `QueuePopAwaiter::await_resume()` builds its optional from the front item before `pop_front()`
   (a throwing move leaves the element and its slot in the queue), so a successful pop reaches the
   `WakePeerAwaiter` hand-off with no later move able to strand a producer; `tryPop()` still wakes a

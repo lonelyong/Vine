@@ -33,3 +33,7 @@ Decide the result contract first: several consumers sharing one read-only value,
 - The existing `MultipleWaiters`, `VoidSource` and concurrent `setResult` cases still pass.
 
 > **Correction (2026-12-16)**: `TcsState<T>` / `TcsAwaiter` are now `TaskCompletionSourceState<T>` / `TaskCompletionSourceAwaiter<T>` (`b736a86c`).
+>
+> **Follow-up (2026-12-23)**: the move-only branch now clears the slot under the state lock and a second consumer
+> throws `std::logic_error` instead of receiving a moved-from value; see
+> `async-tcs-move-only-silent-moved-from.md`.

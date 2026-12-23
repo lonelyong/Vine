@@ -1145,6 +1145,14 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   `driveBlocking()` and `WaitTask`); and `TimerService` destroyed a posted wake's owner under the timer mutex (reset
   outside it). Debug 211/211, ASan/TSan 210/210 excluding a pre-existing Clang 23 coroutine-parameter cleanup report on
   the unmodified `AThrowingMoveFailsThePushInsteadOfTerminating` probe; new cases pass under both sanitizers.
+- `async-2026-12-23-review-4.md` — the fourth async pass, a structure/naming/main-body follow-up: a move-only
+  `TaskCompletionSource` result is consumed once under the state lock, the slot is cleared and a second consumer throws
+  `std::logic_error` (the old path silently yielded a moved-from value); `TaskCompletionSource`, `AsyncQueue` and
+  `withCancellation` constrain their value boundaries (`StorableValue`/`ProducedValue`); composition detail names
+  `WhenBaton`/`WhenCancelCallback` become `CompositionBaton`/`CompositionCancelCallback`, and the blocking finalizer
+  local is `wait_event` (no Clang `-Wshadow`); `completeWithValue`, `QueuePushAwaiter` and the `SharedTask` cache path
+  drop one move each; §2.13's `complete*` helper wording is corrected. Debug 212/212, `test_asyncqt` 2/2, ASan/TSan
+  211/211 excluding the same pre-existing report, no public API/ABI change.
 - `appfw-progress-2026-12-06-review.md` — the progress round, on the bar's host vs the operation's host, the
   foreground slot and the background role, and the meshstudio consumer. One P0: a `LongRunning` command admitted as
   a background task takes the foreground host from `ProgressHost::current()`, resets its indicator and overwrites its
@@ -1244,6 +1252,7 @@ its history marker, an unfixed one states its status.
 - `async-queue-reentrant-pop-uaf.md`
 - `async-cv-wait-cancel-lock.md`
 - `async-tcs-multiple-value-consumers.md`
+- `async-tcs-move-only-silent-moved-from.md`
 - `async-queue-nondefault-values.md`
 - `async-withcancellation-token-propagation.md`
 - `async-queue-noexcept-failures.md`
