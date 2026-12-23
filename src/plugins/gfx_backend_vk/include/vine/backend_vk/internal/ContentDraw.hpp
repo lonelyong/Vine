@@ -147,10 +147,10 @@ class VN_BACKEND_VK_API ContentDraw final {
          * @return The scope, with the viewport and the scissor already resolved.
          */
         static DrawScope forPass(VkCommandBuffer               commands,
-                                              VkExtent2D                    extent,
-                                              const FrameHead&              head,
-                                              ShadowSource                  shadow,
-                                              const vn::graphics::PassDraw& pass) noexcept;
+                                 VkExtent2D                    extent,
+                                 const FrameHead&              head,
+                                 ShadowSource                  shadow,
+                                 const vn::graphics::PassDraw& pass) noexcept;
     };
 
   public:
@@ -223,7 +223,7 @@ class VN_BACKEND_VK_API ContentDraw final {
                 const vn::graphics::DrawPacket&          draw,
                 std::span<const FrameHead::DrawPlan>      plans,
                 ContentRefusal*                           refusal = nullptr,
-                LightCounts*                              lights  = nullptr);
+                LightCounts*                              lights = nullptr);
 
     /**
      * @brief Records one SCREEN draw description: a full-screen triangle sampling @p source.

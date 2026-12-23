@@ -72,7 +72,7 @@ struct RetirementNumbers {
  */
 struct RecordingNumbers {
     std::uint64_t barrier_dependencies{ 0 }; ///< `vkCmdPipelineBarrier2` calls the frame path recorded.
-    std::uint64_t barriers{ 0 };             ///< Image barriers those calls carried.
+    std::uint64_t barriers{ 0 };             ///< Barriers those calls carried (image and buffer barriers alike).
     std::uint64_t state_commands{ 0 };       ///< `vkCmdSet*` calls the recorder issued.
     std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
 };

@@ -28,37 +28,14 @@ VN_BACKEND_VK_NS_BEGIN
 inline constexpr std::size_t kMaxColorAttachments = 8U;
 
 /**
- * @brief What ONE dynamic-rendering pass draws into: the images of an attachment set, and where each of them is now.
+ * @brief ONE attachment role that names ONE image: the image, its view and where it is now.
  *
  * @details
- * - THE 1.3 REPLACEMENT FOR A RENDER PASS AND A FRAMEBUFFER. Dynamic rendering states the attachments on the command
- *   buffer (`vkCmdBeginRendering`) instead of in an object created ahead of time, so nothing has to be built per
- *   attachment set - but nothing is TRANSITIONED ahead of the pass either: the implicit `initialLayout` / `finalLayout`
- *   a render pass gave is the recorder's job now, and the execution dependency between two passes into one attachment
- *   is one dynamic rendering does NOT insert. This value is what those two facts need: the images, in the order the
- *   rendering info states them, and the layout each one holds.
- * - FOUR ROLES, ONE VALUE EACH. A pass states the images it WRITES (`color`), the pictures it resolves them into
- *   (`picture`), the depth attachment (`depth`) and the depth resolve picture (`depth_picture`). A role with one image is
- *   a value (@ref PassImage); a role with one image per colour attachment is three parallel spans (@ref PassRole) - see
- *   there for why it is not an array of structs.
- * - ONE RECORD PER IMAGE, WHICH IS WHY A ROLE'S STARTING LAYOUTS ARE PARALLEL TO ITS IMAGES. Two colour images of one
- *   set may be in different places (a readback touches one, a full-screen draw samples all), so the value that fits is one
- *   entry per image, not one value for the set. The owner passes its own records and stores them back after the call.
- * - A RESOLVE TARGET IS NOT AN ATTACHMENT. A multisampled set draws into sample buffers and resolves into the
- *   pictures: the picture is stated on the sample buffer's attachment info (`resolveMode` / `resolveImageView`), which
- *   is why `picture` is parallel to `color` and empty on a single-sampled set. The same holds for the depth
- *   resolve, which is one `VkRenderingAttachmentInfo` whose `resolveMode` is `SAMPLE_ZERO` - the mode a render pass
- *   could only state through `VkSubpassDescriptionDepthStencilResolve` and `vkCreateRenderPass2`.
- * - TWO IMAGES, TWO LAYOUTS, ON THE DEPTH SIDE TOO. A multisampled depth attachment and the picture it resolves into
- *   part company the moment a reader samples the picture: the sample buffer stays a depth attachment (it may not be
- *   sampled at all), while the picture moves to `SHADER_READ_ONLY`. That is why `depth` and `depth_picture` are two
- *   roles - and on a SINGLE-SAMPLED set the two names resolve to ONE image, which has ONE record (see
- *   `TargetObjects::depthPictureLayout`), so `depth_picture` is simply absent.
- * - A BORROWED DEPTH IS AN IMAGE, NOT AN EXCEPTION. `RenderTarget::shareDepth` gives one image to two targets, so a
- *   borrowing set states the LENDER's picture in `depth` and the layout the LENDER records for it - not an assumed depth
- *   attachment layout. The barrier that follows may then transition nothing - what it adds is the execution dependency
- *   between the lender's pass and this one, which is the half dynamic rendering does not insert, and the one thing a
- *   borrowing pass must not skip.
+ * - IT IS THE SINGLE-IMAGE FORM OF A ROLE: `PassAttachmentSet`'s `depth` and `depth_picture` are these values, while a
+ *   role with one image per colour attachment is three parallel spans (@ref PassRole) - the recording path allocates
+ *   nothing, which is why the two shapes are not one array of structs.
+ * - THE `from` VALUE IS A RECORD THE OWNER KEEPS, never a derivation: it is what a barrier that starts at this image
+ *   must state as `oldLayout` (see `.ai/design/vk-backend.md` §2.7).
  */
 struct PassImage {
     /// The image a barrier names (null when this role names nothing).
@@ -122,6 +99,40 @@ struct PassRole {
     }
 };
 
+/**
+ * @brief What ONE dynamic-rendering pass draws into: its extent and the four attachment roles, and where each image is
+ *        now.
+ *
+ * @details
+ * - THE 1.3 REPLACEMENT FOR A RENDER PASS AND A FRAMEBUFFER. Dynamic rendering states the attachments on the command
+ *   buffer (`vkCmdBeginRendering`) instead of in an object created ahead of time, so nothing has to be built per
+ *   attachment set - but nothing is TRANSITIONED ahead of the pass either: the implicit `initialLayout` / `finalLayout`
+ *   a render pass gave is the recorder's job now, and the execution dependency between two passes into one attachment
+ *   is one dynamic rendering does NOT insert. This value is what those two facts need: the images, in the order the
+ *   rendering info states them, and the layout each one holds.
+ * - FOUR ROLES, ONE VALUE EACH. A pass states the images it WRITES (`color`), the pictures it resolves them into
+ *   (`picture`), the depth attachment (`depth`) and the depth resolve picture (`depth_picture`). A role with one image is
+ *   a value (@ref PassImage); a role with one image per colour attachment is three parallel spans (@ref PassRole) - see
+ *   there for why it is not an array of structs.
+ * - ONE RECORD PER IMAGE, WHICH IS WHY A ROLE'S STARTING LAYOUTS ARE PARALLEL TO ITS IMAGES. Two colour images of one
+ *   set may be in different places (a readback touches one, a full-screen draw samples all), so the value that fits is one
+ *   entry per image, not one value for the set. The owner passes its own records and stores them back after the call.
+ * - A RESOLVE TARGET IS NOT AN ATTACHMENT. A multisampled set draws into sample buffers and resolves into the
+ *   pictures: the picture is stated on the sample buffer's attachment info (`resolveMode` / `resolveImageView`), which
+ *   is why `picture` is parallel to `color` and empty on a single-sampled set. The same holds for the depth
+ *   resolve, which is one `VkRenderingAttachmentInfo` whose `resolveMode` is `SAMPLE_ZERO` - the mode a render pass
+ *   could only state through `VkSubpassDescriptionDepthStencilResolve` and `vkCreateRenderPass2`.
+ * - TWO IMAGES, TWO LAYOUTS, ON THE DEPTH SIDE TOO. A multisampled depth attachment and the picture it resolves into
+ *   part company the moment a reader samples the picture: the sample buffer stays a depth attachment (it may not be
+ *   sampled at all), while the picture moves to `SHADER_READ_ONLY`. That is why `depth` and `depth_picture` are two
+ *   roles - and on a SINGLE-SAMPLED set the two names resolve to ONE image, which has ONE record (see
+ *   `TargetObjects::depthPictureLayout`), so `depth_picture` is simply absent.
+ * - A BORROWED DEPTH IS AN IMAGE, NOT AN EXCEPTION. `RenderTarget::shareDepth` gives one image to two targets, so a
+ *   borrowing set states the LENDER's picture in `depth` and the layout the LENDER records for it - not an assumed depth
+ *   attachment layout. The barrier that follows may then transition nothing - what it adds is the execution dependency
+ *   between the lender's pass and this one, which is the half dynamic rendering does not insert, and the one thing a
+ *   borrowing pass must not skip.
+ */
 struct PassAttachmentSet {
     /// The extent the rendering instance covers (the attachment set's own; there is no framebuffer to disagree with).
     VkExtent2D extent{};
@@ -239,9 +250,9 @@ struct PassAttachmentOps {
  * @return The pass' per-attachment policy, with @p color_storage filled and `color` naming its prefix.
  */
 PassAttachmentOps resolveAttachmentOps(bool                                  preserve_previous,
-                                                             const vn::graphics::AttachmentPolicy* clear,
-                                                             std::span<ResolvedAttachment>         color_storage,
-                                                             std::size_t                           color_count) noexcept;
+                                       const vn::graphics::AttachmentPolicy* clear,
+                                       std::span<ResolvedAttachment>         color_storage,
+                                       std::size_t                           color_count) noexcept;
 
 /**
  * @brief Gets the attachment load operation for @p op.

@@ -126,8 +126,8 @@ struct VN_BACKEND_VK_API PipelineCacheFile {
      * @return The blob to hand to `vkCreatePipelineCache`, or empty when @p refusal is not Ok.
      */
     static std::vector<std::byte> decode(std::span<const std::byte> file,
-                                                        const PipelineCacheKey&    key,
-                                                        PipelineCacheRefusal&      refusal);
+                                         const PipelineCacheKey&    key,
+                                         PipelineCacheRefusal&      refusal);
 
     /**
      * @brief Reads `<directory>/kFileName` and decodes it against @p key.
@@ -138,8 +138,8 @@ struct VN_BACKEND_VK_API PipelineCacheFile {
      * @return The blob, or empty when nothing usable was there.
      */
     static std::vector<std::byte> read(const std::filesystem::path& directory,
-                                                      const PipelineCacheKey&      key,
-                                                      PipelineCacheRefusal&        refusal);
+                                       const PipelineCacheKey&      key,
+                                       PipelineCacheRefusal&        refusal);
 
     /**
      * @brief Writes @p blob keyed by @p key to `<directory>/kFileName`, creating the directory when needed.

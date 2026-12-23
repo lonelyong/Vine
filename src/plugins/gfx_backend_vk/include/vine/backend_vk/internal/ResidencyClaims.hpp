@@ -124,6 +124,7 @@ class VN_BACKEND_VK_API ResidencyClaims final {
      * @brief What one @ref admit answered: what this driver may do with the key, and the ticket when it may build.
      */
     struct Decision {
+        /** @brief What @ref admit answered this driver may do with the key. */
         enum class Kind : std::uint8_t
         {
             Use,   ///< A `Resident` entry exists; use it.

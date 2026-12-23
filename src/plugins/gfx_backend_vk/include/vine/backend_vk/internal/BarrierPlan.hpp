@@ -14,8 +14,8 @@ VN_BACKEND_VK_NS_BEGIN
 
 /**
  * @file BarrierPlan.hpp
- * @brief THE ONE PLACE where a neutral "what is this image being used for" becomes a Vulkan layout, stage and access
- *        mask, and where a barrier is built, batched and recorded.
+ * @brief THE ONE PLACE where the question "what is this image being used for" becomes a Vulkan layout, stage and
+ *        access mask, and where a barrier is built, batched and recorded.
  *
  * @details
  * - WHY A TABLE. This backend's `ImageLayout` states what an image is FOR (a colour attachment, a depth
@@ -56,8 +56,8 @@ struct ImageState {
 };
 
 /**
- * @brief What one recording pass asked the queue to wait for: dependencies (the driver calls) and the barriers inside
- *        them.
+ * @brief A RUNNING COUNT of what the barrier recording asked the queue to wait for: dependencies (the driver calls)
+ *        and the barriers inside them.
  *
  * @details
  * - THE WITNESS FOR "A PASS' ENTRY IS ONE DEPENDENCY" (see `BarrierBatch` and `beginRendering`). Vulkan states the

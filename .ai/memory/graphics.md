@@ -5433,3 +5433,19 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   the living docs (`vk-backend.md` §4.3 rows, `graphics-sessions.md`, `graphics-threading.md`, `.ai/README.md`)
   updated; memory/research/ADR history keeps the old name.
 - **Verified**: build clean, `test_vk` pass, static gates green.
+
+## 2026-12-23 — doc subject and naming pass over the remaining internal headers
+
+- **Doc subject (`DynamicRendering.hpp`)**: the attachment-set description ("What ONE dynamic-rendering pass draws
+  into ...") was attached to `struct PassImage`, and `struct PassAttachmentSet` had no brief at all. `PassAttachmentSet`
+  now owns that block (extent + the four roles); `PassImage` has its own brief (one role naming one image: image,
+  view, `from`); `PassRole` keeps the three-span form.
+- **Statements corrected against the code**: `BarrierTally`'s brief said "one recording pass" while it is the
+  driver's running count (see `Device::recordingNumbers`); `RecordingNumbers::barriers` said "Image barriers" while
+  `recordBufferBarrier` counts into it too (image and buffer barriers alike); `DrawState.hpp` cited the retired
+  `RenderStateMapper::mapCompareOp` (now `StateMapping::compareOp`); `BarrierPlan.hpp`'s `@file` brief no longer calls
+  the `ImageLayout` input "neutral" (the details say it is this module's own type, not the SDK's).
+- **Brief added**: `ResidencyClaims::Decision::Kind` was undocumented.
+- **Formatting**: continuation columns of `resolveAttachmentOps`, `PipelineCacheFile::decode` / `read` and
+  `DrawScope::forPass` aligned; `ContentDraw::record`'s `lights  = nullptr` spacing.
+- **Verified**: build clean, `test_vk` pass, static gates green.

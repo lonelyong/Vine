@@ -265,7 +265,7 @@ struct VN_BACKEND_VK_API DynamicState {
  *   `resolveRenderState(command.authored_state, pass.state(), topology)` in StateResolution.hpp -
  *   so what arrives here is the answer, not two claims to compare. The compare op is distance-semantic
  *   ("closer wins") and travels unchanged; the reverse-Z inversion happens at the Vulkan boundary
- *   (`RenderStateMapper::mapCompareOp`), so the default Less maps to GREATER and a scene without
+ *   (`StateMapping::compareOp`), so the default Less maps to GREATER and a scene without
  *   StateNodes stays on the pipeline it was on before.
  * - It reads the whole resolved COMMAND because the assembly is a data fact that travels beside the state
  *   (see ResolvedCommandState), while the set commands that write it are state.
