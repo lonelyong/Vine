@@ -459,6 +459,31 @@ static_assert(TaskAcceptsResult<int>);
 static_assert(TaskAcceptsResult<void>);
 static_assert(!TaskAcceptsResult<int&>);
 
+template <typename T>
+async::TaskCompletionSource<T> completionSourceOfType(); // Declared only: substitution, no value stored.
+
+/// Whether TaskCompletionSource<T> is a valid specialization.
+template <typename T>
+concept TaskCompletionSourceAcceptsResult = requires { completionSourceOfType<T>(); };
+
+static_assert(TaskCompletionSourceAcceptsResult<int>);
+static_assert(TaskCompletionSourceAcceptsResult<void>);
+static_assert(!TaskCompletionSourceAcceptsResult<int&>);
+static_assert(!TaskCompletionSourceAcceptsResult<int[3]>);
+
+template <typename T>
+async::AsyncQueue<T> queueOfType(); // Declared only: substitution, no queue created.
+
+/// Whether AsyncQueue<T> is a valid specialization: a non-void produced value.
+template <typename T>
+concept AsyncQueueAcceptsElement = requires { queueOfType<T>(); };
+
+static_assert(AsyncQueueAcceptsElement<int>);
+static_assert(AsyncQueueAcceptsElement<std::unique_ptr<int>>);
+static_assert(!AsyncQueueAcceptsElement<void>);
+static_assert(!AsyncQueueAcceptsElement<int&>);
+static_assert(!AsyncQueueAcceptsElement<int[3]>);
+
 // ProducedValue is what a generator needs: storable, but void produces nothing at all.
 static_assert(async::ProducedValue<int>);
 static_assert(async::ProducedValue<std::unique_ptr<int>>);
@@ -4264,6 +4289,63 @@ struct MoveOnlyValue {
     int value;
 };
 
+async::Task<MoveOnlyValue> moveOnlySharedSource()
+{
+    co_return MoveOnlyValue{ 11 };
+}
+
+async::Task<int> readSharedMoveOnly(async::SharedTask<MoveOnlyValue> task)
+{
+    const MoveOnlyValue& value = co_await task;
+    co_return value.value;
+}
+
+/**
+ * @brief Move-throw control shared by a queue's element copies, safe across the queue's threads.
+ */
+struct SharedThrowState {
+    std::atomic<int> moves{ 0 };
+    std::atomic<int> throw_on{ 0 };
+};
+
+/**
+ * @brief Movable value whose chosen move attempt throws; copies share one atomic counter.
+ */
+struct SharedThrowingMove {
+    std::shared_ptr<SharedThrowState> state;
+
+    SharedThrowingMove() = default;
+    explicit SharedThrowingMove(std::shared_ptr<SharedThrowState> control)
+      : state(std::move(control))
+    {}
+    SharedThrowingMove(const SharedThrowingMove&)            = delete;
+    SharedThrowingMove& operator=(const SharedThrowingMove&) = delete;
+    SharedThrowingMove& operator=(SharedThrowingMove&&)      = delete;
+
+    SharedThrowingMove(SharedThrowingMove&& other)
+      : state(std::move(other.state))
+    {
+        if (state) {
+            const int moved = state->moves.fetch_add(1, std::memory_order_acq_rel) + 1;
+            if (moved == state->throw_on.load(std::memory_order_acquire)) {
+                throw std::runtime_error("throwing move");
+            }
+        }
+    }
+};
+
+async::Task<void> pushSharedThrowingMove(async::AsyncQueue<SharedThrowingMove>& queue,
+                                         std::shared_ptr<SharedThrowState> state,
+                                         std::atomic<bool>& finished)
+{
+    try {
+        co_await queue.push(SharedThrowingMove{ std::move(state) });
+    }
+    catch (...) {
+    }
+    finished.store(true, std::memory_order_release);
+}
+
 /**
  * @brief Parks on a full bounded queue until a popper frees room.
  */
@@ -4490,6 +4572,21 @@ TEST(TaskCompletionSourceTest, EveryValueTaskReceivesItsOwnCopy)
 
     EXPECT_EQ(std::move(t1).result(), "payload");
     EXPECT_EQ(std::move(t2).result(), "payload") << "the second task read a moved-from value";
+}
+
+TEST(TaskCompletionSourceTest, MoveOnlyValueThrowsOnSecondConsumer)
+{
+    // A move-only result can leave the source only once. The first task takes ownership; the
+    // second must report that the one value is gone instead of yielding a moved-from value.
+    async::TaskCompletionSource<std::unique_ptr<int>> source;
+    auto                                              first  = source.task();
+    auto                                              second = source.task();
+    source.setResult(std::make_unique<int>(42));
+
+    auto value = std::move(first).result();
+    ASSERT_TRUE(value);
+    EXPECT_EQ(*value, 42);
+    EXPECT_THROW((void)std::move(second).result(), std::logic_error);
 }
 
 TEST(TaskTest, WithCancellationHandsItsTokenToTheTaskEnvironment)
@@ -4767,4 +4864,64 @@ TEST(RetryTest, CancellationIsNotRetried)
 
     EXPECT_EQ(attempts.load(), 1) << "a cancellation was retried";
     EXPECT_LT(elapsed, std::chrono::milliseconds(200)) << "the loop sat out its delay after a cancellation";
+}
+
+TEST(ScopeTest, AChildFailureSurvivesTheNextSpawnUntilJoin)
+{
+    // A child that finished synchronously set pending to zero before the next spawn. Spawn used to treat
+    // pending == 0 as permission to clear first_exception, so one quick failure vanished if another child
+    // was spawned before join(). A batch's failure stays until join() reports it; only the next batch starts clean.
+    async::Scope scope;
+    scope.spawn(failTask());
+    scope.spawn(noop());
+    EXPECT_THROW(scope.join().result(), std::runtime_error);
+
+    scope.spawn(noop());
+    EXPECT_NO_THROW(scope.join().result());
+}
+
+TEST(SharedTaskTest, SupportsAMoveOnlyValueWithoutMoveAssignment)
+{
+    // SharedTask documents that the value type only has to be movable. Its cached slot used optional
+    // move assignment, which additionally required move assignment; the slot is move-constructed now.
+    auto shared = async::sharedTask(moveOnlySharedSource());
+    EXPECT_EQ(readSharedMoveOnly(shared).result(), 11);
+}
+
+TEST(AsyncQueueTest, APopWhoseMoveThrowsStillHandsItsFreedSlotToAProducer)
+{
+    // A throwing move out of await_resume could happen after pop_front had freed the slot, so the error left
+    // the pop task without reaching the WakePeerAwaiter hand-off and a parked producer stayed stranded.
+    // The returned slot is now constructed before the element is popped, and only on success is it removed.
+    bool any_threw = false;
+    for (int move = 1; move <= 8; ++move) {
+        auto state = std::make_shared<SharedThrowState>();
+        async::AsyncQueue<SharedThrowingMove> queue(1);
+        ASSERT_TRUE(queue.tryPush(SharedThrowingMove{ state }));
+
+        std::atomic<bool> finished{ false };
+        async::Scope      scope;
+        scope.spawn(pushSharedThrowingMove(queue, state, finished));
+
+        state->moves.store(0, std::memory_order_release);
+        state->throw_on.store(move, std::memory_order_release);
+        try {
+            static_cast<void>(queue.pop().result());
+        }
+        catch (const std::runtime_error&) {
+            any_threw = true;
+        }
+        state->throw_on.store(0, std::memory_order_release);
+
+        // If the element left the queue, the slot was freed and the parked producer must have been woken;
+        // an element still in the queue keeps its slot, so that producer may stay parked until close().
+        const auto leftover = queue.tryPop();
+        if (!leftover.has_value()) {
+            EXPECT_TRUE(waitForFlag(finished, std::chrono::milliseconds(1000)))
+                << "pop lost the freed slot when a move threw at position " << move;
+        }
+        queue.close();
+        EXPECT_NO_THROW(scope.join().result());
+    }
+    EXPECT_TRUE(any_threw);
 }

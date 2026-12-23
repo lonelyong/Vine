@@ -11,6 +11,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "Concepts.hpp"
 #include "Task.hpp"
 #include "detail/WaiterQueue.hpp"
 
@@ -39,8 +40,8 @@ struct TaskCompletionSourceValue<void> {};
  * Lives behind a shared_ptr so a task obtained from task() keeps the state
  * alive even after the source itself is destroyed. The value is copied out for
  * a copy-constructible T, so every awaiting task receives it; a move-only T is
- * moved out by the first awaiter, which is why such a source supports one
- * consumer (see TaskCompletionSource for the contract).
+ * moved out once and the slot is cleared, so a second consumer reports
+ * std::logic_error instead of reading a moved-from value (see TaskCompletionSource).
  */
 template <typename T>
 struct TaskCompletionSourceState : TaskCompletionSourceValue<T> {
@@ -123,10 +124,12 @@ class TaskCompletionSourceAwaiter : public WaiterLink<TaskCompletionSourceAwaite
      * @details
      * - A copy-constructible T is copied out, so several tasks from one source each get the whole
      *   value and concurrent awaits read the shared state without mutating it.
-     * - A move-only T is moved out; the source then supports one consumer, because the value can
-     *   only leave the state once.
+     * - A move-only T is moved out once under the state lock and the slot is cleared; a second
+     *   consumer is a contract violation and throws std::logic_error rather than yielding a
+     *   moved-from value. The lock also serialises concurrent ready tasks consuming the one value.
      *
      * @return The value of co_await (or void for a void source).
+     * @throws std::logic_error when a move-only result was already consumed by another task.
      */
     T await_resume()
     {
@@ -143,7 +146,19 @@ class TaskCompletionSourceAwaiter : public WaiterLink<TaskCompletionSourceAwaite
                 return *state_->value;
             }
             else {
-                return std::move(*state_->value);
+                std::lock_guard<std::mutex> lock(state_->mutex);
+                if (!state_->value) {
+                    throw std::logic_error("async::TaskCompletionSource: move-only result already consumed");
+                }
+                try {
+                    T value = std::move(*state_->value);
+                    state_->value.reset();
+                    return value;
+                }
+                catch (...) {
+                    state_->value.reset(); // A failed move still consumes the single slot.
+                    throw;
+                }
             }
         }
     }
@@ -196,11 +211,11 @@ void resumeWaitersOneByOne(std::shared_ptr<TaskCompletionSourceState<T>> state) 
  *
  * @tparam T Result type of the source.
  * @param state Shared state to complete.
- * @param value Value delivered to every awaiting task.
+ * @param value Value delivered to every awaiting task; moved from.
  * @return true when this call completed the source.
  */
 template <typename T>
-[[nodiscard]] bool completeWithValue(const std::shared_ptr<TaskCompletionSourceState<T>>& state, T value)
+[[nodiscard]] bool completeWithValue(const std::shared_ptr<TaskCompletionSourceState<T>>& state, T&& value)
 {
     {
         std::lock_guard<std::mutex> lock(state->mutex);
@@ -367,7 +382,8 @@ class TaskCompletionSourceBase {
      *
      * Multiple calls return independent tasks; all of them complete when the
      * source is completed, and each copy-constructible value is delivered as its
-     * own copy. A move-only value can be consumed by one task only. The returned task keeps
+     * own copy. A move-only value can be consumed by one task only; awaiting a
+     * second task throws std::logic_error. The returned task keeps
      * the shared state alive, so the source may be destroyed before the task is awaited.
      *
      * @return A task yielding the source's value or rethrowing its exception.
@@ -401,7 +417,8 @@ class TaskCompletionSourceBase {
  * Result delivery: a copy-constructible T is delivered to every task as its own copy, so several
  * tasks (and concurrent awaits of them) all observe the whole value. A move-only T can only be
  * moved out once, so such a source supports a single consumer - await one task, or wrap the value
- * in a shared handle. Awaiting a second task then yields the moved-from value.
+ * in a shared handle. Awaiting a second task throws std::logic_error instead of yielding a
+ * moved-from value.
  *
  * setResult()/setException() throw std::logic_error on double completion;
  * trySetResult()/trySetException() return false instead. A null exception
@@ -417,7 +434,7 @@ class TaskCompletionSourceBase {
  * the shared state, so a waiter that closes its source from inside the resume is supported rather
  * than merely forbidden (`resumeWaitersOneByOne` takes the state by value).
  */
-template <typename T>
+template <StorableValue T>
 class TaskCompletionSource : public detail::TaskCompletionSourceBase<T> {
   public:
     TaskCompletionSource() = default;

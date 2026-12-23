@@ -255,6 +255,7 @@ inline void TimerService::run() noexcept
             posted_.pop_front();
             lock.unlock();
             wake.action(wake.owner.get()); // Never hold the mutex across a wake-up.
+            wake.owner.reset();            // The owner's destructor may run user code; release it outside the lock too.
             lock.lock();
             continue;
         }

@@ -57,6 +57,15 @@
   longer do); stale `AsyncReaderWriterLock` invariant list and `AsyncSemaphore::release` note
   corrected; `tryPop` throwing-move and `Scope::join` event-arming notes corrected; `resumeOn` is
   `[[nodiscard]]` (`Task::result`/`runToCompletion` deliberately are not, design D15).
+- **Audit pass (2026-12-23, design 2.18)**: `ScopeState::outcome_reported` keeps an unjoined batch's
+  `first_exception` across the next `spawn()` until `join()` reports it; `SharedTask` emplaces its cached
+  result instead of optional move-assigning it (move-constructible-only values compile); `QueuePopAwaiter`
+  constructs its returned optional before `pop_front()` so a throwing move cannot free a slot without
+  reaching `WakePeerAwaiter`; `BlockingDrive` holds its `WaitEvent` by `shared_ptr` through cross-thread
+  finalization; `TimerService` destroys a posted wake's owner outside the timer mutex. Tests:
+  `ScopeTest.AChildFailureSurvivesTheNextSpawnUntilJoin`,
+  `SharedTaskTest.SupportsAMoveOnlyValueWithoutMoveAssignment`,
+  `AsyncQueueTest.APopWhoseMoveThrowsStillHandsItsFreedSlotToAProducer`.
 - **Naming/structure pass (2026-12-17, design 2.17)**: `SharedTask::result()`/`isReady()` ->
   `value()`/`isCompleted()` (no longer collides with `Task::result()`); `withStopToken()` ->
   `withEnvironmentToken()`; the module spells the token `CancellationToken` throughout;
@@ -149,6 +158,14 @@ never retries `TaskCancelledException`, and forwards the token to its delay.
   instead of retaining an expired weak entry until the original deadline.
 - `TaskCompletionSource::trySetException(nullptr)` throws `std::invalid_argument`, exactly like `setException()`; `false` means
   only "already completed" (matches .NET `TrySetException`).
+- `QueuePopAwaiter::await_resume()` builds its optional from the front item before `pop_front()`
+  (a throwing move leaves the element and its slot in the queue), so a successful pop reaches the
+  `WakePeerAwaiter` hand-off with no later move able to strand a producer; `tryPop()` still wakes a
+  parked pusher before its return move. `SharedTask` emplaces its cached value (movable-only T works).
+- A posted wake's `PostedWake::owner` is reset outside the timer mutex, so no owner destructor runs
+  under `TimerService::mutex_`. `BlockingDrive`'s `WaitEvent` is shared-owned by `driveBlocking` and
+  `WaitTask`; the finalizer keeps a local share through `set()` because the waiter may wake and destroy
+  both the driver frame and its stack event while `binary_semaphore::release()` is still returning.
 - **Blocking for a result has exactly two doors** (2026-09-26): `Task::result()` = pure blocking (C#'s
   `task.Result`, with the same deadlock trap: if the body's next step needs the calling thread to keep
   pumping, it locks itself up) / `runToCompletion(task, pump)` = the same drive with a `pump()` every

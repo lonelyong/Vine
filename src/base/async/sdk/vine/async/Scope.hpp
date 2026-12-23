@@ -47,12 +47,15 @@ namespace detail
  * @brief Shared state of a Scope: pending children, first failure, done event.
  *
  * Lives behind a shared_ptr so children (self-owned coroutines) keep it alive
- * even after the Scope object itself is destroyed.
+ * even after the Scope object itself is destroyed. outcome_reported records that
+ * a join() has observed the completed batch's outcome, so the next spawn() may
+ * start a fresh batch while an unobserved failure is still kept for its join().
  */
 struct ScopeState {
     std::mutex            mutex;
     std::size_t           pending{ 0 };
     std::exception_ptr    first_exception{};
+    bool                  outcome_reported{ false };
     AsyncManualResetEvent done;
 };
 
@@ -162,7 +165,8 @@ inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source 
     std::exception_ptr ex;
     {
         std::lock_guard<std::mutex> lock(state->mutex);
-        ex = state->first_exception;
+        ex                      = state->first_exception;
+        state->outcome_reported = true;
     }
     if (token.stop_requested() && policy == JoinPolicy::StopAndWait) {
         throw TaskCancelledException{};
@@ -187,7 +191,8 @@ inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source 
  * scope when the caller needs the completion guarantee. A child may be spawned
  * after a previous join(); this starts a fresh batch whose failures are collected by the next
  * join(), and whose stop source is new: a requestStop() aimed at the previous batch does not
- * reach it.
+ * reach it. A batch that completed without a join() keeps its first failure until a join()
+ * reports it; spawning another child before that join does not clear it.
  *
  * Environment: the scope owns a std::stop_source and hands its token to every child it spawns, so
  * a child that reads co_await currentStopToken() - and passes that token to the operations it
@@ -200,7 +205,9 @@ inline Task<void> joinScope(std::shared_ptr<ScopeState> state, std::stop_source 
  * not be called concurrently from different threads; the pending counter and the
  * first-failure slot are batch-level state whose interleaving is intentionally
  * left to the caller to serialize. pendingChildren() reads the counter under the
- * state mutex and may be observed from another thread.
+ * state mutex and may be observed from another thread. A batch that completed
+ * without a join() keeps its first failure until a join() observes it; a spawn()
+ * resets the failure slot only after that observation.
  */
 class Scope {
   public:
@@ -285,11 +292,15 @@ class Scope {
             if (state_->pending == 0) {
                 // A fresh batch starts: clear the previous completion state, give the batch its own
                 // stop source - a requestStop() belongs to the batch it was made in - and track
-                // this batch again (detach() applied to the batch before it).
+                // this batch again (detach() applied to the batch before it). A failure from a batch
+                // nobody has joined yet is kept: spawning the next child must not swallow it.
                 state_->done.reset();
-                state_->first_exception = nullptr;
-                source_                 = std::stop_source{};
-                detached_               = false;
+                if (state_->outcome_reported) {
+                    state_->first_exception  = nullptr;
+                    state_->outcome_reported = false;
+                }
+                source_   = std::stop_source{};
+                detached_ = false;
             }
             ++state_->pending;
         }

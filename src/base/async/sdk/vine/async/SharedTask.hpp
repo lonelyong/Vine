@@ -118,10 +118,9 @@ DetachedTask runSharedTask(std::shared_ptr<SharedTaskState<T>> state)
             co_await std::move(source);
         }
         else {
-            std::optional<T> value;
-            value.emplace(co_await std::move(source));
+            T value = co_await std::move(source);
             std::lock_guard<std::mutex> lock(state->mutex);
-            state->result.value = std::move(value);
+            state->result.value.emplace(std::move(value));
         }
     }
     catch (...) {

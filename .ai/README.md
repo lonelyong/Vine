@@ -1135,6 +1135,16 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   documentation contradictions, two naming rows (`withCancellation` vs `withStopToken`; the member-coroutine lifetime rule),
   a test-suite audit (S1 `runBoundedly` detaches a thread holding stack references; S2 timing-based races; S3 public API
   with zero test references) and one more rename drift.
+- `async-2026-12-23-review-3.md` — the third async pass, after the 2026-12-16/17 structure and naming passes: five
+  state-lifetime findings fixed with tests where reproducible. A `Scope` batch's first failure was erased by the next
+  `spawn()` when the child finished before `join()` (`outcome_reported` now keeps it until joined); `SharedTask` cached its
+  result through optional move assignment, adding an undocumented move-assignment requirement (`emplace` now needs only
+  move construction); a throwing `AsyncQueue::pop()` move after `pop_front()` skipped the `WakePeerAwaiter` hand-off and
+  stranded a bounded producer (the return slot is built before the pop, and `pop_front()` runs only on success); the
+  blocking drive's stack `WaitEvent` could end while `binary_semaphore::release()` still used it (now shared-owned by
+  `driveBlocking()` and `WaitTask`); and `TimerService` destroyed a posted wake's owner under the timer mutex (reset
+  outside it). Debug 211/211, ASan/TSan 210/210 excluding a pre-existing Clang 23 coroutine-parameter cleanup report on
+  the unmodified `AThrowingMoveFailsThePushInsteadOfTerminating` probe; new cases pass under both sanitizers.
 - `appfw-progress-2026-12-06-review.md` — the progress round, on the bar's host vs the operation's host, the
   foreground slot and the background role, and the meshstudio consumer. One P0: a `LongRunning` command admitted as
   a background task takes the foreground host from `ProgressHost::current()`, resets its indicator and overwrites its
@@ -1237,6 +1247,11 @@ its history marker, an unfixed one states its status.
 - `async-queue-nondefault-values.md`
 - `async-withcancellation-token-propagation.md`
 - `async-queue-noexcept-failures.md`
+- `async-scope-unjoined-failure-lost.md`
+- `async-shared-task-nonassignable-value.md`
+- `async-queue-pop-throw-strands-producer.md`
+- `async-blocking-drive-event-lifetime.md`
+- `async-timer-posted-owner-under-lock.md`
 - `appfw-commandmanager-shutdown-drain-timeout.md`
 - `appfw-commandmanager-exclusive-admission-race.md`
 - `appfw-commandmanager-admission-exception-safety.md`

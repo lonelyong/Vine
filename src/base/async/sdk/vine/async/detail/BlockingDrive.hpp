@@ -6,6 +6,7 @@
 #include <chrono>
 #include <coroutine>
 #include <exception>
+#include <memory>
 #include <optional>
 #include <semaphore>
 #include <type_traits>
@@ -84,8 +85,11 @@ class WaitTask {
 
             void await_suspend(std::coroutine_handle<promise_type> h) noexcept
             {
-                assert(h.promise().event);
-                h.promise().event->set();
+                // Keep the event alive through set(): the waiting thread wakes inside set() and may
+                // destroy this frame and its own reference before release() has returned.
+                std::shared_ptr<WaitEvent> wait_event = h.promise().event;
+                assert(wait_event);
+                wait_event->set();
             }
 
             void await_resume() const noexcept
@@ -104,7 +108,7 @@ class WaitTask {
 
         std::exception_ptr exception{};
         /// Completion signal of the blocking drive; set before the frame is first resumed.
-        WaitEvent*         event{ nullptr };
+        std::shared_ptr<WaitEvent> event{};
     };
 
     using handle_type = std::coroutine_handle<promise_type>;
@@ -170,12 +174,12 @@ WaitTask<T> makeWaitTask(Task<T> task)
 template <typename T, typename Wait>
 T driveBlocking(Task<T>&& task, Wait&& wait)
 {
-    WaitEvent event;
-    auto      driver              = makeWaitTask(std::move(task));
-    driver.handle.promise().event = &event;
+    auto event                    = std::make_shared<WaitEvent>();
+    auto driver                   = makeWaitTask(std::move(task));
+    driver.handle.promise().event = event;
 
     driver.handle.resume();
-    wait(event);
+    wait(*event);
 
     auto& promise = driver.handle.promise();
     if (promise.exception) {

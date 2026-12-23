@@ -1,7 +1,7 @@
 # the async module (`src/base/async`)
 
 > **Status**: current
-> **Last verified**: 2026-12-17
+> **Last verified**: 2026-12-23
 > **Scope**: the lifetime, combinators, cancellation and blocking drive of a header-only coroutine runtime.
 > **Sources**: `src/base/async/sdk/vine/async/**`, `tests/test_async`.
 > **Backlog**: `../backlog/async.md`
@@ -110,6 +110,10 @@ In a composition child the returned handle is the driver's, which is also what l
   `MainThreadDispatcher::deliverPostedCalls()`; async installs no “global pump”.
 - Pinned by tests: the pump is called exactly once when the task suspends; a task that never suspends must not pump at all; `result()` may be read once,
   and a second read throws `std::logic_error`.
+- The completion event is shared-owned (`std::shared_ptr<detail::WaitEvent>` held by `driveBlocking` and the `WaitTask` promise;
+  the finalizer copies its share before `set()`). A task may complete on another thread and the waiter wakes inside
+  `binary_semaphore::release()` - before the release call has returned - then destroys the driver and its stack; the finalizer's
+  copy keeps the event alive through the call. The cost is one shared allocation per blocking drive.
 
 ### 2.5 Differences from other coroutine libraries
 
@@ -181,9 +185,9 @@ answer is a private allocation-free path inside `ThreadPoolScheduler`, not a sec
   became `false`, indistinguishable from an empty queue.
 - Returning the value instead of assigning into a caller-provided sink narrows the requirement to what `pop()` already needs - `T`
   move-constructible - and drops the move-assignment and default-construction the out-parameter form implied.
-- A throwing move still propagates, and `pop()` reports the same failure as the task's error; whether the element is left in the queue
-  (partially moved from) or destroyed with the returned optional depends on where the throw happens (§6.7). Nothing can make a throwing
-  move safe, so the rule is only that the failure is never disguised as “there was nothing there”.
+- A throwing move still propagates, and the failure is never disguised as “there was nothing there”. In `pop()` the returned slot is
+  move-constructed before `pop_front()`, and the element is removed only once that succeeded, so a throwing move leaves the element in the
+  queue and frees no slot; `tryPop()` constructs the item the same way and wakes a parked pusher before its own return move.
 
 Serves G4 (return value, requirement and failure mode agree) and G6 (the `try*` form of a suspending operation means the same thing on
 both sides of the queue).
@@ -429,6 +433,33 @@ Serves `G1` (one contract per name), `G4` (the name states the failure mode), `G
 (the composition helpers name the shared state they touch). Cost: none; the changes are compile-time names and a by-value
 parameter on the blocking drive.
 
+### 2.18 The completed batch keeps its failure, and a pop owns its slot until the item is built
+
+The 2026-12-23 audit closes five state-ownership holes around the lifecycle rules the module already states:
+
+- **A `Scope` batch's failure is not erased by the next `spawn()` before `join()` reads it.** `Scope` resets a batch when
+  `pending` reaches zero, but a child that finishes before the next `spawn()` left `first_exception` set and the next
+  spawn cleared it - so `spawn(fail); spawn(ok); join()` silently succeeded. `ScopeState::outcome_reported` records that a
+  `join()` has observed the completed batch; only that observed outcome is cleared when the next batch starts (`G1`, `G4`).
+- **`SharedTask` caches a move-constructed value.** Writing the result with optional move assignment added a hidden
+  move-assignment requirement the class never documented (a move-constructible-only value failed to compile). The slot is
+  emplaced instead, matching `Task` and `TaskCompletionSource` (`G4`).
+- **A `QueuePopAwaiter` builds the returned slot before it pops.** The old local optional was returned by value after
+  `pop_front()`, so a compiler that moved the returned optional could throw after the slot was freed - the pop coroutine
+  then failed before reaching `WakePeerAwaiter` and a parked bounded producer stayed stranded. The returned optional is now
+  constructed in place first and `pop_front()` runs in a guard only when that construction succeeded; the successful return
+  carries no move after the pop (`G10`, `G11`).
+- **The blocking drive's completion event outlives the waiter thread.** `driveBlocking` made a stack `WaitEvent` and the
+  finalizer called `set()` through a raw pointer; the waiting thread can wake inside `release()` and destroy that stack
+  event while `release()` is still running. The event is now shared-owned by `driveBlocking` and `WaitTask`, and the
+  finalizer keeps its own share through `set()` (§2.4, `G10`).
+- **A posted wake's owner is released outside the timer lock.** `TimerService` used to destroy the `PostedWake` owner when
+  its block ended after re-locking, so owner destructors (queue state, user values, task frames) ran under the timer mutex
+  and could deadlock on a timer operation. The owner is reset immediately after the action, before re-locking (§2.2, `G10`).
+
+Serves `G1` (one owner for the pending outcome and for the completion event), `G4` (documented type requirements match the
+code) and `G11` (a failure cannot silently disappear or strand a waiter). No public API changed.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -628,9 +659,13 @@ parameter on the blocking drive.
 
 - How it fails: `AsyncQueue::tryPop()` move-constructs the front element out of the deque. A throwing move leaves the element either still in the
   queue but partially moved from (the throw happens before `pop_front`) or destroyed with the returned `optional` (it happens on the way out).
-- How to detect it: a type that throws on the Nth move (`ThrowingMove` in `tests/test_async`), with the counter swept across the moves.
+  `pop()` constructs its returned slot before removing the element, so a throw there leaves the element (and its slot) in the queue; a
+  successful pop still reaches its producer hand-off before any later move can throw.
+- How to detect it: a type that throws on the Nth move (`ThrowingMove` in `tests/test_async`), with the counter swept across the moves;
+  `AsyncQueueTest.APopWhoseMoveThrowsStillHandsItsFreedSlotToAProducer` also parks a producer and checks that a freed slot is not lost.
 - How to prevent it: nothing makes a throwing move safe. The rule is only that the failure is *reported* - as the task's error from
-  `pop()`, as a propagated exception from `tryPop()` - and never disguised as “the queue was empty” (§2.8).
+  `pop()`, as a propagated exception from `tryPop()` - and never disguised as “the queue was empty” (§2.8), and that a slot which was
+  removed is handed to its waiter.
 
 ### 6.8 A child that runs its own code is not suspended
 
@@ -686,6 +721,10 @@ parameter on the blocking drive.
 | T18 | the shared waiter queue keeps FIFO order, unlinks arbitrary nodes and visits nodes in order | `WaiterQueueTest.KeepsFifoOrderAndUnlinksArbitraryNodes`, `WaiterQueueTest.ForEachVisitsEveryQueuedNodeInOrder` |
 | T19 | `withEnvironmentToken` writes the environment without pre-checking the token | `StopTokenTest.WithEnvironmentTokenDoesNotPreCheckTheToken` |
 | T20 | a queued-resume claim is single-shot and withdrawable | `ResumeClaimTest.TakeReturnsTheArmedHandleOnce`, `ResumeClaimTest.WithdrawDropsTheArmedHandle` |
+| T21 | a failure from an unjoined batch is not lost when the next child is spawned | `ScopeTest.AChildFailureSurvivesTheNextSpawnUntilJoin` |
+| T22 | `SharedTask` accepts a move-constructible-only value | `SharedTaskTest.SupportsAMoveOnlyValueWithoutMoveAssignment` |
+| T23 | a throwing move in `pop()` never strands a producer waiting for the freed slot | `AsyncQueueTest.APopWhoseMoveThrowsStillHandsItsFreedSlotToAProducer` |
+| T24 | a task completed from another thread leaves its blocking drive's completion event alive | `TaskTest.RunToCompletionPumpsUntilTheTaskFinishesElsewhere`, `ThreadPoolSchedulerTest.RunOnPool` |
 
 ## 9. Status and Evolution
 
@@ -702,7 +741,8 @@ Tasks, combinators, primitives and schedulers are in place; the cancellation pol
 - `Generator` yields `const T&` only, so a generator of move-only values cannot hand ownership out (`std::generator`
   yields `T&&` for such a `T`). It waits for a consumer.
 - The composition wake-up frame-access rule (§2.6, §6.4) and the granted-reader hand-off (§6.5) are covered by T12 and the
-  `WhenLifetimeTest` cases; both were fixed in the 2026-12-16 pass. The naming and layout passes of 2026-12-17 are 2.14-2.17.
+  `WhenLifetimeTest` cases; both were fixed in the 2026-12-16 pass. The naming and layout passes of 2026-12-17 are 2.14-2.17;
+  the 2026-12-23 audit is 2.18 (T21-T24).
 
 ### 9.3 Compatibility and Migration
 
@@ -741,6 +781,7 @@ There is no `appfw::async::sleep()`; use `vn::async::sleepFor()`. New code follo
 - `.ai/memory/async.md`
 - `../backlog/async.md`
 - `../bugs/shared-task-batch-resume-uaf.md`
+- `.ai/research/async-2026-12-23-review-3.md`
 
 ### 10.3 External Sources
 

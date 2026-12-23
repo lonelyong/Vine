@@ -10,6 +10,7 @@
 #include <vine/Exception.hpp>
 #include <vine/String.hpp>
 
+#include "Concepts.hpp"
 #include "Task.hpp"
 
 VN_ASYNC_NS_BEGIN
@@ -93,7 +94,7 @@ inline void throwIfCancelled(const CancellationToken& token)
  * @return A task that completes as task does, or throws TaskCancelledException.
  * @note withEnvironmentToken() (StopToken.hpp) is the same injection without the already-cancelled pre-check.
  */
-template <typename T>
+template <StorableValue T>
 [[nodiscard]]
 Task<T> withCancellation(CancellationToken token, Task<T> task)
 {

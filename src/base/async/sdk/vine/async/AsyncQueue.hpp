@@ -5,12 +5,14 @@
 #include <coroutine>
 #include <cstddef>
 #include <deque>
+#include <exception>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <utility>
 
+#include "Concepts.hpp"
 #include "Task.hpp"
 #include "detail/ResumeClaim.hpp"
 #include "detail/TimerService.hpp"
@@ -346,23 +348,31 @@ class QueuePopAwaiter : public WaiterLink<QueuePopAwaiter<T>> {
         handle_ = {};
         queued_ = false;
 
-        std::optional<T> value;
-        bool             closed = false;
+        bool closed = false;
         {
             std::lock_guard<std::mutex> lock(state_->mutex);
             if (!state_->items.empty()) {
-                value.emplace(std::move(state_->items.front()));
-                state_->items.pop_front();
-                peer_waiting_ = !state_->pushers.empty();
+                // Construct the returned slot before removing the element from the queue, and pop only
+                // on the success path (the guard's destructor runs after the return object is built):
+                // a throwing move must leave the element in place, with no freed slot to hand over.
+                struct CommitPop {
+                    AsyncQueueState<T>& state;
+                    bool&               peer_waiting;
+
+                    ~CommitPop()
+                    {
+                        if (std::uncaught_exceptions() == 0) {
+                            state.items.pop_front();
+                            peer_waiting = !state.pushers.empty();
+                        }
+                    }
+                } commit{ *state_, peer_waiting_ };
+
+                return std::optional<T>{ std::in_place, std::move(state_->items.front()) };
             }
-            else {
-                closed = state_->closed;
-            }
+            closed = state_->closed;
         }
 
-        if (value) {
-            return value;
-        }
         if (closed) {
             throwQueueClosed();
         }
@@ -402,9 +412,10 @@ class QueuePushAwaiter : public WaiterLink<QueuePushAwaiter<T>> {
      * @brief Stores the value to enqueue.
      *
      * @note Not noexcept: T's move constructor may throw, and the failure belongs to the waiting
-     * coroutine (its task reports it) rather than to the process.
+     * coroutine (its task reports it) rather than to the process. Takes the value by rvalue
+     * reference so the caller's move goes straight into value_.
      */
-    explicit QueuePushAwaiter(std::shared_ptr<AsyncQueueState<T>> state, T value)
+    explicit QueuePushAwaiter(std::shared_ptr<AsyncQueueState<T>> state, T&& value)
       : state_(std::move(state))
       , value_(std::move(value))
     {}
@@ -640,7 +651,7 @@ Task<T> popWithState(std::shared_ptr<AsyncQueueState<T>> state)
  *
  * @tparam T Element type.
  */
-template <typename T>
+template <ProducedValue T>
 class AsyncQueue {
   public:
     /**

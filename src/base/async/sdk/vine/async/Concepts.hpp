@@ -133,14 +133,16 @@ template <typename T>
 concept StorableValue = std::is_void_v<T> || (std::destructible<T> && !std::is_reference_v<T> && !std::is_array_v<T> && !std::is_function_v<T>);
 
 /**
- * @brief Constrains a type a generator can produce.
+ * @brief Constrains a non-void storable value produced by a coroutine surface.
  *
  * @details
- * - A generator fills an `std::optional` slot before each `co_yield`, so it needs what
- *   StorableValue guarantees - except `void`: `Task<void>` and `SharedTask<void>` are result-less
- *   tasks, while a `Generator<void>` would produce nothing at all.
- * - Keeping this separate from StorableValue makes `Generator<void>` a constraint failure at the
- *   template boundary instead of a hard error inside `std::optional<void>`.
+ * - A generator fills an `std::optional` slot before each `co_yield`, and a queue stores and
+ *   returns elements in an `std::optional` too, so both need what StorableValue guarantees -
+ *   except `void`: `Task<void>` and `SharedTask<void>` are result-less tasks, while a
+ *   `Generator<void>` would produce nothing at all and an `AsyncQueue<void>` cannot hold items.
+ * - Keeping this separate from StorableValue makes `Generator<void>` and `AsyncQueue<void>`
+ *   constraint failures at their template boundaries instead of hard errors inside
+ *   `std::optional<void>` or `std::deque<void>`.
  */
 template <typename T>
 concept ProducedValue = StorableValue<T> && !std::is_void_v<T>;

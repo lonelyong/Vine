@@ -67,12 +67,12 @@ enum class WhenMode
  *   `AsyncManualResetEvent` is the broadcast sibling, which is why a broadcast word such as
  *   "signal" is not used here.
  */
-class WhenBaton {
+class CompositionBaton {
   public:
-    WhenBaton() noexcept = default;
+    CompositionBaton() noexcept = default;
 
-    WhenBaton(const WhenBaton&)            = delete;
-    WhenBaton& operator=(const WhenBaton&) = delete;
+    CompositionBaton(const CompositionBaton&)            = delete;
+    CompositionBaton& operator=(const CompositionBaton&) = delete;
 
     /**
      * @brief Parks the driver, or reports that a completion is already pending.
@@ -149,7 +149,7 @@ class WhenBaton {
  * results) are published before the child ticks the seq_cst counters below.
  * The final decrement synchronizes-with every earlier one, and `baton.wake()`
  * hands the parked composition back to the child that finished, which resumes it
- * on its own thread by symmetric transfer - see WhenBaton for why it is handed
+ * on its own thread by symmetric transfer - see CompositionBaton for why it is handed
  * back rather than resumed.
  * Cancellation is the one path that does not: its wake-up is posted to the timer thread, so
  * the composition never unwinds inside the cancelling thread's stop_callback (see
@@ -179,14 +179,14 @@ struct CompositionState {
     /// the request, and both sides use seq_cst. release/acquire on two different atomics could
     /// let both sides read the old values (store buffering) and lose the wake-up.
     std::atomic<bool>        waiting_for_finalizers{ false };
-    /// The driver's park slot; see WhenBaton.
-    WhenBaton baton;
+    /// The driver's park slot; see CompositionBaton.
+    CompositionBaton baton;
 };
 
 /**
  * @brief Awaits a composition's baton: suspends until a child reports.
  *
- * The awaiting half of WhenBaton; every composition state derives from CompositionState, so the
+ * The awaiting half of CompositionBaton; every composition state derives from CompositionState, so the
  * awaiter names the shared state rather than a per-driver type.
  */
 class ParkAwaiter {
@@ -275,7 +275,7 @@ inline void deferCompositionWake(const std::shared_ptr<CompositionState>& state)
  *   the same-thread destruction the standard leaves undefined.
  *
  */
-struct WhenCancelCallback {
+struct CompositionCancelCallback {
     std::shared_ptr<CompositionState> state;
 
     void operator()() const noexcept
@@ -578,7 +578,7 @@ inline Task<void> whenVoidDriver(WhenMode mode, std::vector<AnyTask> tasks, Canc
     state->policy    = policy;
     state->remaining = count;
 
-    std::stop_callback cancellation{ token, WhenCancelCallback{ state } };
+    std::stop_callback cancellation{ token, CompositionCancelCallback{ state } };
 
     std::vector<WhenChild> children;
     children.reserve(count);
@@ -684,7 +684,7 @@ Task<std::tuple<Ts...>> whenAllTupleDriver(CancellationToken token, CancelPolicy
     state->policy    = policy;
     state->remaining = sizeof...(Ts);
 
-    std::stop_callback cancellation{ token, WhenCancelCallback{ state } };
+    std::stop_callback cancellation{ token, CompositionCancelCallback{ state } };
 
     std::tuple<std::optional<Ts>...> results;
     const CancellationToken          environment = state->source.get_token();
@@ -923,7 +923,7 @@ Task<std::vector<T>> whenAllVectorDriver(CancellationToken token, CancelPolicy p
     state->policy    = policy;
     state->remaining = count;
 
-    std::stop_callback cancellation{ token, WhenCancelCallback{ state } };
+    std::stop_callback cancellation{ token, CompositionCancelCallback{ state } };
 
     std::vector<std::optional<T>> results(count);
     std::vector<WhenChild>        children;
@@ -973,7 +973,7 @@ Task<T> whenAnyVectorDriver(CancellationToken token, CancelPolicy policy, std::v
     state->policy    = policy;
     state->remaining = count;
 
-    std::stop_callback cancellation{ token, WhenCancelCallback{ state } };
+    std::stop_callback cancellation{ token, CompositionCancelCallback{ state } };
 
     std::vector<WhenAnyChild<T>> children;
     children.reserve(count);
