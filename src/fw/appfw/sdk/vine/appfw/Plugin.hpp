@@ -338,11 +338,12 @@
  * `openFormatPayload()` symbol mean every plugin is rebuilt.
  *
  * 49u: a progress host says when it is WAITING for the user rather than working, and a stop request is a published
- * state change. `ProgressHost::Snapshot` gains `waiting`; `OperationProgress` gains `waiting()` returning the RAII
- * `ProgressWait` scope that marks a prompt/picker interval (`ProgressHost::beginWaiting()` / `endWaiting()` are
- * private to it). `ProgressHost::changed()` also fires when a stop is requested through any copy of the host's shared
- * cancel state, so presenters draw a `Cancelling…` state from `Snapshot::cancelSource.stop_requested()` without
- * polling. The `Snapshot` layout and `ProgressHost`'s layout changed, so every plugin is rebuilt.
+ * state change. `OperationProgress` gains `waiting()` returning the RAII `ProgressWait` scope that marks a
+ * prompt/picker interval; while a scope is open the registry's presentation reads (`currentSnapshot()`, `currentView()`,
+ * the snapshots) omit the host and the foreground chain it blocks, while `hasForegroundHost()` / `activeHostCount()`
+ * keep counting it. `ProgressHost::changed()` also fires when a stop is requested through any copy of the host's
+ * shared cancel state, so presenters draw a `Cancelling…` state from `Snapshot::cancelSource.stop_requested()` without
+ * polling. `ProgressHost`'s layout changed (the stop observer and the waiting count), so every plugin is rebuilt.
  *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about

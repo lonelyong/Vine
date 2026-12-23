@@ -59,6 +59,69 @@ std::stop_token stopTokenOf(const vn::progress::ProgressScope& scope)
     return indicator != nullptr ? indicator->token() : std::stop_token{};
 }
 
+/**
+ * @brief Runs one package read: owns the progress scope, hands the reader its stop token, and maps the outcome.
+ *
+ * @details
+ * - One place holds what both format doors share: the empty-path refusal, the already-cancelled answer, the token the
+ *   reader observes, the cancelled sentence for an aborted read, and the failure sentence for a non-standard exception.
+ *   The two doors differ only in their one extension, their load call and their wording.
+ *
+ * @tparam TResult Result struct (`DeviceReadResult` / `WorkcellReadResult`): `{ value, reason }`.
+ * @tparam TLoad   Callable taking the stop token and returning `std::unique_ptr<TValue>`.
+ * @param path              The file to read.
+ * @param progress          Reporting and cancellation range for this read; may be empty.
+ * @param expected_extension The one suffix this door accepts, with the dot.
+ * @param unsupported_prefix Sentence prefix for another suffix.
+ * @param nothing_loaded    Sentence when the reader produced nothing without an error.
+ * @param failed_reason     Sentence for an exception that is not the cancellation.
+ * @param load              Performs the read with the token.
+ * @return The loaded object, or the reason there is none.
+ */
+template <typename TResult, typename TLoad>
+TResult readPackageFile(const std::filesystem::path& path, vn::progress::ProgressRange progress, const char* expected_extension,
+                        const vn::String& unsupported_prefix, const vn::String& nothing_loaded, const vn::String& failed_reason, TLoad load)
+{
+    if (path.empty()) {
+        return { {}, vn::String(u8"no file was named") };
+    }
+    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
+    if (scope.isCancelled()) {
+        return { {}, vn::String(u8"the operation was cancelled") };
+    }
+
+    const std::string found = extensionOf(path);
+    if (found != expected_extension) {
+        return { {}, unsupported_prefix + vn::String::fromLocal8Bit(found.c_str()) };
+    }
+
+    // The reader observes the token at its parse checkpoints; an aborted read throws, and the token turns that failure
+    // into the cancelled sentence instead of a file error.
+    const std::stop_token stop = stopTokenOf(scope);
+    try {
+        auto value = load(stop);
+        if (scope.isCancelled()) {
+            return { {}, vn::String(u8"the operation was cancelled") };
+        }
+        if (value == nullptr) {
+            return { {}, nothing_loaded };
+        }
+        return { std::move(value), {} };
+    }
+    catch (const std::exception& e) {
+        if (scope.isCancelled()) {
+            return { {}, vn::String(u8"the operation was cancelled") };
+        }
+        return { {}, vn::String::fromUtf8(e.what()) };
+    }
+    catch (...) {
+        if (scope.isCancelled()) {
+            return { {}, vn::String(u8"the operation was cancelled") };
+        }
+        return { {}, failed_reason };
+    }
+}
+
 } // namespace
 
 std::vector<vn::String> deviceExtensions()
@@ -83,92 +146,24 @@ std::vector<vn::String> workcellSaveExtensions()
 
 DeviceReadResult readDeviceFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
 {
-    if (path.empty()) {
-        return { {}, vn::String(u8"no file was named") };
-    }
-    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
-    if (scope.isCancelled()) {
-        return { {}, vn::String(u8"the operation was cancelled") };
-    }
-    // The reader observes the token at its parse checkpoints; an aborted read throws, and the token above turns that
-    // failure into the cancelled sentence instead of a file error.
-    const std::stop_token stop = stopTokenOf(scope);
-
-    try {
-        vn::robotics::io::DeviceIO io;
-        std::unique_ptr<vn::robotics::workcell::Device> device;
-        const std::string extension = extensionOf(path);
-        if (extension == ".rsdev") {
-            device = io.loadPkg(path, vn::robotics::io::DeviceIO::LoadOptions{}, stop);
-        }
-        else {
-            return { {}, vn::String(u8"unsupported device file type: ") + vn::String::fromLocal8Bit(extension.c_str()) };
-        }
-        if (scope.isCancelled()) {
-            return { {}, vn::String(u8"the operation was cancelled") };
-        }
-
-        if (device == nullptr) {
-            return { {}, vn::String(u8"the device file held no device") };
-        }
-        return { std::move(device), {} };
-    }
-    catch (const std::exception& e) {
-        if (scope.isCancelled()) {
-            return { {}, vn::String(u8"the operation was cancelled") };
-        }
-        return { {}, vn::String::fromUtf8(e.what()) };
-    }
-    catch (...) {
-        if (scope.isCancelled()) {
-            return { {}, vn::String(u8"the operation was cancelled") };
-        }
-        return { {}, vn::String(u8"the device file could not be read") };
-    }
+    return readPackageFile<DeviceReadResult>(
+      path, std::move(progress), ".rsdev", vn::String(u8"unsupported device file type: "),
+      vn::String(u8"the device file held no device"), vn::String(u8"the device file could not be read"),
+      [&path](std::stop_token stop) {
+          vn::robotics::io::DeviceIO io;
+          return io.loadPkg(path, vn::robotics::io::DeviceIO::LoadOptions{}, stop);
+      });
 }
 
 WorkcellReadResult readWorkcellFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
 {
-    if (path.empty()) {
-        return { {}, vn::String(u8"no file was named") };
-    }
-    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
-    if (scope.isCancelled()) {
-        return { {}, vn::String(u8"the operation was cancelled") };
-    }
-    const std::stop_token stop = stopTokenOf(scope);
-
-    try {
-        vn::robotics::io::WorkcellIO io;
-        std::unique_ptr<vn::robotics::workcell::Workcell> cell;
-        const std::string extension = extensionOf(path);
-        if (extension == ".rscell") {
-            cell = io.loadPkg(path, stop);
-        }
-        else {
-            return { {}, vn::String(u8"unsupported workcell file type: ") + vn::String::fromLocal8Bit(extension.c_str()) };
-        }
-        if (scope.isCancelled()) {
-            return { {}, vn::String(u8"the operation was cancelled") };
-        }
-
-        if (cell == nullptr) {
-            return { {}, vn::String(u8"the workcell file held no workcell") };
-        }
-        return { std::move(cell), {} };
-    }
-    catch (const std::exception& e) {
-        if (scope.isCancelled()) {
-            return { {}, vn::String(u8"the operation was cancelled") };
-        }
-        return { {}, vn::String::fromUtf8(e.what()) };
-    }
-    catch (...) {
-        if (scope.isCancelled()) {
-            return { {}, vn::String(u8"the operation was cancelled") };
-        }
-        return { {}, vn::String(u8"the workcell file could not be read") };
-    }
+    return readPackageFile<WorkcellReadResult>(
+      path, std::move(progress), ".rscell", vn::String(u8"unsupported workcell file type: "),
+      vn::String(u8"the workcell file held no workcell"), vn::String(u8"the workcell file could not be read"),
+      [&path](std::stop_token stop) {
+          vn::robotics::io::WorkcellIO io;
+          return io.loadPkg(path, stop);
+      });
 }
 
 SaveResult saveDeviceFile(const vn::robotics::workcell::Device& device, const std::filesystem::path& path)

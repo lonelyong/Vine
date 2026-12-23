@@ -100,7 +100,6 @@ ProgressHost::ProgressHost(std::stop_source source)
 ProgressHost::ProgressHost(std::stop_source source, String title)
   : stop_source_(std::move(source))
   , indicator_(stop_source_.get_token())
-  , cancel_observer_(stop_source_.get_token(), +[] { ProgressHost::changed().trigger(); })
   , id_(nextHostId())
   , title_(std::move(title))
 {
@@ -112,7 +111,13 @@ ProgressHost::ProgressHost(std::stop_source source, String title)
         value.active.push_back(this);
     }
 
-    changed().trigger();
+    // Registered after the host is visible: a source that is already stopped runs the callback here, once, with the
+    // host already registered, and no second notification is needed for the same state.
+    const bool already_stopped = stop_source_.stop_requested();
+    cancel_observer_.emplace(stop_source_.get_token(), +[] { ProgressHost::changed().trigger(); });
+    if (!already_stopped) {
+        changed().trigger();
+    }
 }
 
 ProgressHost::~ProgressHost()
@@ -139,7 +144,6 @@ ProgressHost::Snapshot ProgressHost::snapshotLocked() const
     snapshot.position     = indicator_.position();
     snapshot.title        = title_;
     snapshot.label        = label();
-    snapshot.waiting      = waiting_count_.load(std::memory_order_acquire) > 0u;
     snapshot.cancelSource = stop_source_;
     return snapshot;
 }
@@ -157,6 +161,11 @@ void ProgressHost::endWaiting()
     if (waiting_count_.fetch_sub(1, std::memory_order_acq_rel) == 1u) {
         changed().trigger();
     }
+}
+
+bool ProgressHost::isWaiting() const noexcept
+{
+    return waiting_count_.load(std::memory_order_acquire) > 0u;
 }
 
 rptr<ProgressHost> ProgressHost::foregroundHost()
@@ -182,24 +191,16 @@ bool ProgressHost::hasActiveHosts()
 
 std::optional<ProgressHost::Snapshot> ProgressHost::currentSnapshot()
 {
-    Registry&       value = registry();
-    std::lock_guard lock(value.mutex);
-    if (value.foreground.empty()) {
+    const View view = currentView();
+    if (view.foreground.empty()) {
         return std::nullopt;
     }
-    return value.foreground.back()->snapshotLocked();
+    return view.foreground.back();
 }
 
 std::vector<ProgressHost::Snapshot> ProgressHost::foregroundSnapshots()
 {
-    Registry&             value = registry();
-    std::lock_guard       lock(value.mutex);
-    std::vector<Snapshot> snapshots;
-    snapshots.reserve(value.foreground.size());
-    for (const ProgressHost* host : value.foreground) {
-        snapshots.push_back(host->snapshotLocked());
-    }
-    return snapshots;
+    return currentView().foreground;
 }
 
 ProgressHost::View ProgressHost::currentView()
@@ -207,25 +208,41 @@ ProgressHost::View ProgressHost::currentView()
     Registry&       value = registry();
     std::lock_guard lock(value.mutex);
 
-    // Both lists from the one critical section: "the chain" and "everything active" belong to the same instant, so the
-    // derived background count cannot be off by a host that registered between two calls.
-    View view;
-    view.active.reserve(value.active.size());
+    // One read of every registered host; every list below is a projection of these copies, never a second sample. The
+    // scan is linear per chain host because a registry holds the number of concurrent operations, not work items.
+    std::vector<Snapshot> snapshots;
+    snapshots.reserve(value.active.size());
     for (const ProgressHost* host : value.active) {
-        view.active.push_back(host->snapshotLocked());
+        snapshots.push_back(host->snapshotLocked());
     }
 
-    // `foreground` is a projection of the copies above, never a second sample: each host's indicator and label are
-    // read once, and the chain is by construction a subset of the registry from one instant. The scan is linear per
-    // chain host because a registry holds the number of concurrent operations, not the number of work items.
-    view.foreground.reserve(value.foreground.size());
-    for (const ProgressHost* host : value.foreground) {
-        const auto it = std::find_if(view.active.begin(), view.active.end(), [host](const Snapshot& snapshot) {
-            return snapshot.id == host->id_;
-        });
-        if (it != view.active.end()) {
-            view.foreground.push_back(*it);
+    // Waiting for the user is not work: a host in a waiting scope is left out, and the foreground chain it belongs to
+    // is parked as a whole (the parent is blocked by the waiting child). Occupancy queries still count them.
+    const bool chain_waiting = std::any_of(value.foreground.begin(), value.foreground.end(), [](const ProgressHost* host) { return host->isWaiting(); });
+
+    View view;
+    if (!chain_waiting) {
+        view.foreground.reserve(value.foreground.size());
+        for (const ProgressHost* host : value.foreground) {
+            const auto it = std::find_if(snapshots.begin(), snapshots.end(), [host](const Snapshot& snapshot) {
+                return snapshot.id == host->id_;
+            });
+            if (it != snapshots.end()) {
+                view.foreground.push_back(*it);
+            }
         }
+    }
+
+    view.active.reserve(snapshots.size());
+    for (std::size_t index = 0; index < snapshots.size(); ++index) {
+        const ProgressHost* host = value.active[index];
+        if (host->isWaiting()) {
+            continue;
+        }
+        if (chain_waiting && std::find(value.foreground.begin(), value.foreground.end(), host) != value.foreground.end()) {
+            continue; // a parked chain is not presented as background either
+        }
+        view.active.push_back(std::move(snapshots[index]));
     }
     return view;
 }
@@ -239,14 +256,7 @@ std::size_t ProgressHost::activeHostCount()
 
 std::vector<ProgressHost::Snapshot> ProgressHost::activeSnapshots()
 {
-    Registry&             value = registry();
-    std::lock_guard       lock(value.mutex);
-    std::vector<Snapshot> snapshots;
-    snapshots.reserve(value.active.size());
-    for (const ProgressHost* host : value.active) {
-        snapshots.push_back(host->snapshotLocked());
-    }
-    return snapshots;
+    return currentView().active;
 }
 
 std::vector<ProgressHost*> ProgressHost::activeHosts()

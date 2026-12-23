@@ -265,35 +265,31 @@ void ProgressPresenter::refresh()
 
     // The owner of the bar, and since when the OPERATION has been showing. The identity, not a pointer, is what
     // survives the operation destroying its host on another thread; a nested child taking over keeps the bar visible,
-    // so nesting does not make it blink.
+    // so nesting does not make it blink. `chain` already omits waiting hosts: an operation waiting for the user reads
+    // as no foreground chain, so its bar disappears and the show delay starts over when work resumes.
     const bool          has_foreground = !chain.empty();
     const std::uint64_t foreground_id  = has_foreground ? chain.back().id : 0;
-
-    // An operation WAITING for the user (a prompt or a picker) is alive but not working: the bar, its cancel and the
-    // show delay belong to the presented work, so they stop while the host is waiting and start over when it resumes
-    // (appfw-progress.md 2.6). The host stays tracked, so the cancel source is in place when work resumes.
-    const bool presenting = has_foreground && !chain.back().waiting;
 
     // The show delay belongs to the foreground CHAIN, not to whichever host drives it right now: it starts when a
     // chain appears and keeps running while a nested child takes over. Restarting it per host would let a chain of
     // stages each shorter than 400 ms run without the bar ever appearing.
-    if (presenting && !data->had_foreground) {
+    if (has_foreground && !data->had_foreground) {
         data->host_seen_at = now;
     }
-    data->had_foreground = presenting;
+    data->had_foreground = has_foreground;
 
     if (foreground_id != data->foreground_id) {
         data->foreground_id     = foreground_id;
         data->foreground_cancel = has_foreground ? chain.back().cancelSource : std::stop_source{};
-    }
-    if (!presenting) {
-        data->bar_visible = false;
+        if (!has_foreground) {
+            data->bar_visible = false;
+        }
     }
 
-    if (presenting && !data->bar_visible && duration_cast<milliseconds>(now - data->host_seen_at).count() >= kShowDelayMs) {
+    if (has_foreground && !data->bar_visible && duration_cast<milliseconds>(now - data->host_seen_at).count() >= kShowDelayMs) {
         data->bar_visible = true;
     }
-    const bool bar_shown = data->bar_visible && presenting;
+    const bool bar_shown = data->bar_visible && has_foreground;
 
     // APPLY THE WHOLE PRESENTATION, every refresh. Writing only the fields that "changed" is what lets a value from the
     // previous operation survive into this one (the bar showing the last 100 %, a message without its bar, a cancel
@@ -313,11 +309,11 @@ void ProgressPresenter::refresh()
         // The message is the only element that may change width, and it sits after every control; eliding keeps the
         // cluster compact, and the tooltip keeps the full text readable. While cancelling, the line states that and
         // the stage stays readable in the tooltip.
-        const QString stage = stageText(chain);
-        const QString text  = cancelling ? translate("appfw", "Cancelling…") : stage;
-        const QString shown = QFontMetrics(data->stage_label->font()).elidedText(text, Qt::ElideMiddle, kStageTextWidthPx);
+        const QString stage   = stageText(chain);
+        const QString message = cancelling ? translate("appfw", "Cancelling…") : stage;
+        const QString shown   = QFontMetrics(data->stage_label->font()).elidedText(message, Qt::ElideMiddle, kStageTextWidthPx);
         data->stage_label->setText(shown);
-        data->stage_label->setToolTip(shown == stage ? QString() : stage);
+        data->stage_label->setToolTip(cancelling ? stage : (shown == message ? QString() : message));
 
         // Determinate exactly while the host reports progress: `position == 0` is the ONE rule the task list draws by
         // as well (appfw-progress.md N5). A remembered "has reported" flag would keep a determinate 0 % after the same
@@ -375,7 +371,7 @@ void ProgressPresenter::refresh()
     // Arm the one timer this presenter ever holds, for the deadline that is actually pending:
     // the bar appearing, or the bar hiding. With none pending there is no timer at all.
     std::optional<steady_clock::time_point> next_due;
-    if (presenting && !data->bar_visible) {
+    if (has_foreground && !data->bar_visible) {
         next_due = data->host_seen_at + milliseconds(kShowDelayMs);
     }
     if (data->hide_pending && (!next_due || data->hide_at < *next_due)) {

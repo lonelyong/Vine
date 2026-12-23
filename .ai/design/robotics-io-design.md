@@ -87,9 +87,9 @@ the writer's branch for that kind adds no element. Every other type is described
 ### 2.5 A load observes the caller's cancellation token (G4, G10)
 
 - What: every load entry (`DeviceIO::loadPkg` / `parseDeviceXml`, `WorkcellIO::loadXml` / `loadPkg`) takes an optional
-  `std::stop_token stop = {}`. The token travels in `ParseOptions`; the parse checks it at object, material, link,
-  visual and collision boundaries and between mesh chunks (`readMeshBin` / `readStl`), and a requested stop aborts the
-  load with `std::runtime_error` instead of returning a partial model.
+  `std::stop_token stop = {}`. The token lives on `ParseContext` (per-run state, beside the active VFS and warnings);
+  the parse checks it at object, material, link, visual and collision boundaries and between mesh chunks (`readMeshBin` /
+  `readStl`), and a requested stop aborts the load with `std::runtime_error` instead of returning a partial model.
 - Why: a large package read runs on a worker while the user can cancel; checking only at entry lets a cancel wait for
   the whole load. The kit that handed the token in checks its own token to tell "cancelled" from "damaged" and
   reports the cancelled sentence.

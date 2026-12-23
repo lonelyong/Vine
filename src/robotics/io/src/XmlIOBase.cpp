@@ -386,7 +386,7 @@ vn::sptr<vn::models::Material> XmlIOBase::parseMaterial(ParseContext& ctx, const
 
 vn::sptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx, const tinyxml2::XMLElement* xe)
 {
-    detail::throwIfCancelled(ctx.options.stop);
+    detail::throwIfCancelled(ctx.stop);
     const tinyxml2::XMLElement* const child = xe->FirstChildElement();
     if (child == nullptr) {
         return {};
@@ -445,15 +445,15 @@ vn::sptr<vn::models::Shape> XmlIOBase::parseGeometry(ParseContext& ctx, const ti
         if (geometry_path.empty()) {
             return {}; // a mesh element that names no file has nothing to read
         }
-        auto mesh = detail::meshFromFile(*ctx.vfs, detail::vfsPath(geometry_path), indexed, ctx.options.stop);
-        detail::throwIfCancelled(ctx.options.stop);
+        auto mesh = detail::meshFromFile(*ctx.vfs, detail::vfsPath(geometry_path), indexed, ctx.stop);
+        detail::throwIfCancelled(ctx.stop);
         if (mesh != nullptr) {
             // The vertices are in the file's unit; scale them first so the restored tree's boxes sit over the vertices.
             scaleMeshPositions(*mesh, ctx.options.len_unit_scaling);
             // The triangle tree, when the same package carries one for this mesh, is restored here: the mesh stays the
             // source of truth and the tree is an optional acceleration structure beside it.
             (void)detail::restoreBvhCache(*ctx.vfs, detail::vfsPath(geometry_path), *mesh);
-            detail::throwIfCancelled(ctx.options.stop);
+            detail::throwIfCancelled(ctx.stop);
         }
         return mesh;
     }
@@ -527,7 +527,7 @@ void XmlIOBase::exportGeometry(ExportContext& ctx, const vn::sptr<vn::models::Sh
 
 void XmlIOBase::parseVisual(ParseContext& ctx, workcell::Visual& visual, const tinyxml2::XMLElement* xe)
 {
-    detail::throwIfCancelled(ctx.options.stop);
+    detail::throwIfCancelled(ctx.stop);
     visual.setTf(math::Isometry3d{});
     if (const auto xe_origin = xe->FirstChildElement("origin")) {
         math::Isometry3d tf;
@@ -582,7 +582,7 @@ void XmlIOBase::exportVisual(ExportContext& ctx, const workcell::Visual& visual,
 
 void XmlIOBase::parseCollision(ParseContext& ctx, workcell::Collision& collision, const tinyxml2::XMLElement* xe)
 {
-    detail::throwIfCancelled(ctx.options.stop);
+    detail::throwIfCancelled(ctx.stop);
     collision.setTf(math::Isometry3d{});
     if (const auto xe_origin = xe->FirstChildElement("origin")) {
         math::Isometry3d tf;
@@ -609,13 +609,13 @@ void XmlIOBase::parseLink(ParseContext& ctx, workcell::Link& link, const tinyxml
     link.setName(attr(xe, "name"));
     auto& body = link;
     for (const auto* xe_visual = xe->FirstChildElement("visual"); xe_visual; xe_visual = xe_visual->NextSiblingElement("visual")) {
-        detail::throwIfCancelled(ctx.options.stop);
+        detail::throwIfCancelled(ctx.stop);
         workcell::Visual visual;
         parseVisual(ctx, visual, xe_visual);
         body.visuals().push_back(std::move(visual));
     }
     for (const auto* xe_collision = xe->FirstChildElement("collision"); xe_collision; xe_collision = xe_collision->NextSiblingElement("collision")) {
-        detail::throwIfCancelled(ctx.options.stop);
+        detail::throwIfCancelled(ctx.stop);
         workcell::Collision collision;
         parseCollision(ctx, collision, xe_collision);
         body.collisions().push_back(std::move(collision));

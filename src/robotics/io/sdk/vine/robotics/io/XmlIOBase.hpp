@@ -90,8 +90,6 @@ class VN_ROBOTICS_IO_API XmlIOBase {
     struct ParseOptions {
         /// Length-unit scale applied to parsed lengths.
         double len_unit_scaling = 1.0;
-        /// Cancellation observed at the parse checkpoints; empty = never cancelled.
-        std::stop_token stop{};
     };
 
     /**
@@ -109,20 +107,13 @@ class VN_ROBOTICS_IO_API XmlIOBase {
         std::string msgs;
         /// Device material library by name, for resolving visual references.
         std::map<String, vn::sptr<vn::models::Material>> materials_by_name;
+        /// Cancellation observed at the parse checkpoints; empty = never cancelled. Set by the load entry, forwarded
+        /// to a nested device parse.
+        std::stop_token stop{};
 
         explicit ParseContext(ParseOptions& opts)
           : options(opts)
         {}
-
-        /**
-         * @brief Reports whether the caller asked this parse to stop.
-         *
-         * @return true when the parse's stop token has a stop requested.
-         */
-        bool cancelled() const noexcept
-        {
-            return options.stop.stop_requested();
-        }
     };
 
   public:

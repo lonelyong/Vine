@@ -17,8 +17,9 @@ class ProgressHost;
  * @details
  * - Created by `OperationProgress::waiting()`; an unobserved surface yields an inert scope. While it lives the host
  *   stays registered and holds its slot (the command gate is unchanged), but presenters do not draw it as running
- *   work: the status bar hides its bar and cancel, the task list omits its row, the console prints nothing. The state
- *   is `ProgressHost::Snapshot::waiting`.
+ *   work: the registry's presentation reads (`currentSnapshot()`, `currentView()`, snapshots) omit it and the
+ *   foreground chain it blocks, so the status bar hides its bar and cancel, the task list omits its row and the
+ *   console prints nothing.
  * - Move-only; dropping it ends the wait. The host outlives the scope, because the execution frame ends before its
  *   host does.
  */
@@ -181,7 +182,7 @@ class VN_APPFW_API OperationProgress {
      * @details
      * - Use it around a prompt or a picker await: waiting for the user is not progress, and presenters must not draw a
      *   bar with a cancel button that cannot answer the prompt. The host stays registered and keeps its slot, so the
-     *   command gate is unaffected; only presentation skips it (`ProgressHost::Snapshot::waiting`).
+     *   command gate is unaffected; the registry's presentation reads omit it while the scope lives.
      * - An unobserved execution (or a stage without an owner) replies with an inert scope.
      *
      * @return The RAII scope; inert when the execution is not observed.

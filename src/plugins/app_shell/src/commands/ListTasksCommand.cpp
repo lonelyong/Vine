@@ -38,19 +38,16 @@ std::vector<vn::appfw::CommandOutput> ListTasksCommand::outputs() const
 vn::async::Task<vn::appfw::CommandResult> ListTasksCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
     const String filter = context->arguments().value<String>(u8"filter").value_or(String{});
-    const std::vector<vn::appfw::ProgressHost::Snapshot> active = vn::appfw::ProgressHost::activeSnapshots();
-    const std::vector<vn::appfw::ProgressHost::Snapshot> foreground = vn::appfw::ProgressHost::foregroundSnapshots();
-    std::vector<vn::appfw::CommandValue>                  rows;
-    for (const vn::appfw::ProgressHost::Snapshot& snapshot : active) {
-        if (snapshot.waiting) {
-            continue; // waiting for the user (a prompt/picker) is not running work; it has no row in the task list
-        }
+    // One registry read for both the row set and the role: two snapshot calls could describe two different instants.
+    const vn::appfw::ProgressHost::View view = vn::appfw::ProgressHost::currentView();
+    std::vector<vn::appfw::CommandValue> rows;
+    for (const vn::appfw::ProgressHost::Snapshot& snapshot : view.active) {
         if (!detail::matchesFilter(filter, { snapshot.title, snapshot.label })) {
             continue;
         }
 
         const bool foreground_row = std::ranges::any_of(
-            foreground, [id = snapshot.id](const vn::appfw::ProgressHost::Snapshot& row) { return row.id == id; });
+            view.foreground, [id = snapshot.id](const vn::appfw::ProgressHost::Snapshot& row) { return row.id == id; });
         const int percent = static_cast<int>(snapshot.position * 100.0 + 0.5);
 
         // The row keeps `title` and `label` apart and states the percentage as the number it is - the host decides

@@ -48,7 +48,7 @@ The dependency direction: appfw → `vn::Progress`; `ProgressHost.hpp` returns r
 ### 2.2 The push model
 
 - `ProgressHost::changed()` returns a process-level `Signal<>` that fires when a host registers or unregisters, when the foreground stack is pushed or popped, when a label
-  changes (setting the same value does not fire), when a host enters or leaves a **waiting** scope (`Snapshot::waiting`), when a stop is requested through any copy of the
+  changes (setting the same value does not fire), when a host enters or leaves a **waiting** scope (a waiting host is omitted from the presentation reads), when a stop is requested through any copy of the
   host's shared cancel state (`Snapshot::cancelSource.stop_requested()` - the one fact the "Cancelling…" presentation reads, with no second flag), and when an
   indicator's position crosses a whole percentage point (including reaching the end and being reset).
 - The signal **carries no payload**: the unregister notification is emitted from the host's destructor, and carrying a pointer would hand the observer an object that is
@@ -95,9 +95,11 @@ notifications.
 - What: the bar is a **delayed indicator** - it appears 400 ms after a foreground **chain** appears and hides 300 ms after the stack empties - while the task list is an **exact view** (a row exists exactly while its host is registered). The clock belongs to the operation, not to the host currently driving it: a nested child taking over keeps the deadline, so a chain of stages each shorter than 400 ms still shows its bar. Both read the same snapshots; neither owns task state. When the foreground task ends and only background tasks remain, the bar hides and the badge stays: the list is then the only place that shows what is still running. The presenter is an ordinary left-side item of the status bar (`appfw-status-bar.md` F2), and its cluster reads bar, cancel, badge, message - only the message resizes, so no control moves when a stage name changes; the bar's own text is the percentage alone (2.7's rule for the task list is the same one: `position == 0` means "no progress reported yet"). The presenter derives "determinate" from the LIVE position on every refresh, never from a remembered "has reported" flag: a host that starts a new scale reads as busy again (`N5`).
   **The message names every host on the chain by ONE rule**: its stage label, else the title it was created with, else an ellipsis. A single host reads as that name; a chain reads as `parent \u25B8 child`; a nested command that reports before naming its stage therefore still appears by what it is, never as a blank segment.
   **One refresh writes the WHOLE cluster** - bar visibility/range/value/text/format, the stage text, the cancel control's enabled state and the visibility of the bar, message and cancel - from one `currentView()` plus the show gate. Writing only the fields that "changed" is what used to let a value survive from an earlier operation (the old 100 %, a message without its bar, a cancel button in a background-only cluster); with a total write the widget state is a function of the view, never a memory of the previous run. The bar and its stage message follow the show gate TOGETHER: they appear after 400 ms and disappear when the host leaves, while the cluster itself may stay up for the background badge or the hide delay - a cluster up for either reason shows no bar.
-- **A wait is not work, and a stop request is visible at once.** A host with `Snapshot::waiting` true (an operation waiting for the user - a prompt or a
-  picker - marked by `OperationProgress::waiting()`) is alive but not running: the status bar hides the bar, cancel and stage, the show delay starts over when the
-  work resumes, the task list omits the row and the console prints nothing. When `Snapshot::cancelSource.stop_requested()` turns true, the cluster stays up, the `×`
+- **A wait is not work, and a stop request is visible at once.** A host in a waiting scope (an operation waiting for the user - a prompt or a
+  picker - marked by `OperationProgress::waiting()`) is alive but not running: the registry's presentation reads omit it - and the foreground chain it blocks, so a
+  parked chain is not counted as background either - and occupancy queries (`hasForegroundHost()`, `activeHostCount()`) keep counting it. Every presenter consumes
+  those reads, so no presenter needs a waiting filter of its own: the status bar hides the bar, cancel and stage, the task list omits the row and the console prints
+  nothing; the show delay starts over when the work resumes. When `Snapshot::cancelSource.stop_requested()` turns true, the cluster stays up, the `×`
   becomes disabled and the line reads the translated "Cancelling…" (the underlying stage stays in the tooltip); the task list shows the same stage text and a disabled
   cancel. Because the fact is the shared stop state and its request fires `changed()`, the status bar, the task list and a cancel requested from anywhere else agree
   without polling, and a click on `×` is acknowledged even before the operation reaches its next cancellation checkpoint.
@@ -106,7 +108,7 @@ notifications.
 
 ### 2.7 The task list reads value snapshots and owns no task state (G1, G5, C6)
 
-- What: `TaskListPanel` (app_shell, dock id `vine.dock.tasks`, opened by `show_tasks`) asks `ProgressHost` for ONE `currentView()` per refresh and redraws on `changed()` - the chain and the whole registry from the same instant, so a row set and its foreground roles cannot describe two different registries. A host with `Snapshot::waiting` true has no row while the wait lasts, and a row whose `cancelSource.stop_requested()` is true shows "Cancelling…" with its cancel button disabled. It needs one addition that landed with it: `Snapshot::title` - the task's identity (set once by the creator: the command manager uses the command's description, `StartupProgress` says "Starting") separate from the live `label` (the stage). A row shows the title, the label, the progress, the role (foreground rows in stack order, indented; background rows after) and a cancel button. `position == 0` is the same "no progress reported yet" rule the bar uses. Live hosts only.
+- What: `TaskListPanel` (app_shell, dock id `vine.dock.tasks`, opened by `show_tasks`) asks `ProgressHost` for ONE `currentView()` per refresh and redraws on `changed()` - the presentation view from the same instant, so a row set and its foreground roles cannot describe two different registries. The view omits a host waiting for the user (and the chain it blocks), so it has no row while the wait lasts, and a row whose `cancelSource.stop_requested()` is true shows "Cancelling…" with its cancel button disabled. It needs one addition that landed with it: `Snapshot::title` - the task's identity (set once by the creator: the command manager uses the command's description, `StartupProgress` says "Starting") separate from the live `label` (the stage). A row shows the title, the label, the progress, the role (foreground rows in stack order, indented; background rows after) and a cancel button. `position == 0` is the same "no progress reported yet" rule the bar uses. Live hosts only.
 - Why: the registry is already the task registry; a list that kept its own rows would be a second truth that drifts on every register/unregister (`G1`), and one presenter-side heuristic for "busy" would drift from the other's (`G5`).
 - Boundary: the list is a presenter, not a manager - its only control is cancel, which requests a stop on that host's source. Nested foreground rows share their chain's stop source, so a row's cancel stops the operation, not one nesting level. The badge is the list's contextual second entry: the presenter exposes the activation and the shell connects it to `show_tasks`, so appfw names no shell command (`G2`).
 
@@ -187,7 +189,7 @@ notifications.
 ### 3.1.3 F3 Status-bar presentation
 
 - **Behaviour**: `gui::ProgressPresenter` subscribes to `changed()` and then stops polling; it arms one single-shot `QTimer` each for "400 ms show delay" and "300 ms hide
-  delay". A waiting host (`Snapshot::waiting`) hides the cluster's bar and restarts the show delay on resume; after a stop request the cancel control is disabled and
+  delay". A waiting host is absent from the view, which hides the cluster's bar and restarts the show delay on resume; after a stop request the cancel control is disabled and
   the line shows "Cancelling…" (the stage stays in the tooltip), derived from `Snapshot::cancelSource.stop_requested()`.
 - **Constraints** (C3): a cross-thread notification is posted to the native widget (`Qt::QueuedConnection`); the presenter dies with the widget.
 - **Requirements** (R3): it holds no timer while idle.
@@ -261,10 +263,10 @@ notifications.
 | `foregroundHost()` / `hasForegroundHost()` / `activeHosts()` / `foregroundStack()` | borrowed views of the foreground stack / registry, plus the one-bit "is the bar held" query | the host that drives the bar (`foregroundHost()`), the command gate's fact (`hasForegroundHost()`), and the identity a test asserts on; an observer uses the snapshots. A command asks its execution, not this query |
 | `CommandExecutionContext::executeChild(name, args)` / `(name, args, portion)` | the child is a TASK / a STAGE of the caller (`2.8`) | a task owns a host and appears in the badge and the list; a stage owns nothing, reports inside `portion` and never reaches the registry |
 | `CommandExecutionContext::progress()` / `OperationProgress` | the progress surface of ONE execution: `range()`, `scope()`, `setLabel()`, `waiting()`; inert when the command is not `LongRunning` | the command-facing half of the host. It borrows the manager's host, so it cannot promote the host; a background task reports here and the bar never reads it |
-| `OperationProgress::waiting()` / `ProgressWait` | an RAII scope marking the operation as WAITING for the user (`2.6`); move-only, inert when unobserved | the host stays registered and holds its slot, but `Snapshot::waiting` makes presenters skip it; used around a prompt/picker await (`open_document_source` wraps `askSourceAsync()` in it) |
+| `OperationProgress::waiting()` / `ProgressWait` | an RAII scope marking the operation as WAITING for the user (`2.6`); move-only, inert when unobserved | the host stays registered and holds its slot, but the presentation reads omit it and the chain it blocks; used around a prompt/picker await (`open_document_source` wraps `askSourceAsync()` in it) |
 | `CommandProgress.hpp` (`beginOperationProgress` / `workerStage` / `installStage` / `runOnWorker`) | one scale split into the worker band and the install band, plus the one hop onto a worker | takes the execution's surface and makes the install finish the bar with the result (`2.9`) |
 | `currentView()` / `View` | the foreground chain and every active host from ONE lock acquisition, plus `backgroundCount()` | the one read a presenter that needs the chain AND the background split takes; `foregroundSnapshots()` / `activeSnapshots()` stay as single-list conveniences |
-| `currentSnapshot()` / `foregroundSnapshots()` / `activeSnapshots()` / `activeHostCount()` | value snapshots taken under the registry lock | what a presenter draws: `id` / `position` / `title` / `label` / `waiting` / `cancelSource`; `activeSnapshots()` is the whole-registry view, in registration order |
+| `currentSnapshot()` / `foregroundSnapshots()` / `activeSnapshots()` / `activeHostCount()` | presentation snapshots taken under the registry lock; `activeHostCount()` is occupancy | what a presenter draws: `id` / `position` / `title` / `label` / `cancelSource`, with waiting hosts and their blocked foreground chain omitted; `activeHostCount()` still counts them; `activeSnapshots()` is in registration order |
 | `changed()` | `Signal<>` | no payload |
 | `setForeground(bool)` / `isForeground()` | foreground promotion | nested push / restore |
 | `label()` / `setLabel()` | returns by value / writes | an unchanged value fires nothing |
@@ -308,7 +310,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | C11 | One child at a time: a second `executeChild` while one has not returned is refused with `Failed`. A stage child creates no host, so it cannot join the foreground stack, drive the bar or be listed. |
 | C12 | The worker band of a command's scale is carved on the thread that owns the scope graph, and the install band is held open until the application-thread half ends. |
 | C13 | A stop request through any copy of a host's shared cancel state fires `changed()`; presenters read the request from `Snapshot::cancelSource.stop_requested()` and never keep a second "cancelling" flag. |
-| C14 | A host in a waiting scope stays registered and holds its foreground slot (the gate and `hasForegroundHost()` are unchanged); only presenters skip it, via `Snapshot::waiting`. |
+| C14 | A host in a waiting scope stays registered and holds its foreground slot (the gate and `hasForegroundHost()` are unchanged); only the presentation reads (`currentView()`, `currentSnapshot()`, the snapshots) omit it and the foreground chain it blocks, and the occupancy queries still count it. |
 
 ### 5.2 Requirements (R#)
 
@@ -324,7 +326,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | R8 | A stage's portion is consumed exactly once and is carved from a scope that outlives the child's frame; the child is awaited in that frame. |
 | R9 | `runOnWorker` takes an `OperationProgress` and a carved range, never a host; an unobserved execution gets inert scopes and runs the same body. |
 | R10 | Once a stop was requested the status bar disables `×` and shows "Cancelling…" until the host unwinds; the task list shows the same stage text and a disabled cancel. |
-| R11 | A waiting host is omitted by every presenter (no bar, no task-list row, no console line) and its show delay starts over when it resumes work. |
+| R11 | A waiting host (and the foreground chain it blocks) is absent from the presentation reads, so no presenter draws it as work and none implements its own filter; its show delay starts over when it resumes work. |
 
 ### 5.3 Invariants (N#)
 
@@ -338,7 +340,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | N6 | A stage owns no host: it cannot join the foreground stack, appear in the badge or the task list, or be cancelled separately from its operation. |
 | N7 | A stage's portion is a step of its owner's scale, so reporting after the carve and before the await orders that report after the share. |
 | N8 | `kWorkerStageShare` is an estimate stated once for every command that hops; a command never declares its own split beside it. |
-| N9 | `Snapshot::waiting` is true while at least one waiting scope is open; the count is on the host, so nested scopes release in any order. |
+| N9 | A host waits while at least one waiting scope is open on it; the count is on the host, so nested scopes release in any order, and waiting never changes occupancy. |
 
 ## 6. Caveats and Traps
 
@@ -390,7 +392,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 - How it fails: a `LongRunning` command asks the user (a file picker, a console prompt) while its host is already registered; the status bar shows a busy bar with a
   cancel button, and a click requests a stop the prompt never observes - the bar stays and the click looks dead.
 - How to detect it: click an Open entry and watch the status bar before choosing a file; the bar appears and `×` does nothing.
-- How to prevent it: wrap the prompt in `OperationProgress::waiting()` (the RAII `ProgressWait` scope); presenters skip `Snapshot::waiting` hosts, and the cancel
+- How to prevent it: wrap the prompt in `OperationProgress::waiting()` (the RAII `ProgressWait` scope); the presentation reads omit waiting hosts (and the chain they block), and the cancel
   control is only shown for work that can observe the token. The read phase after the prompt must still poll the token at its checkpoints.
 
 ### 6.9 A stage that is started as a task (or the reverse)
@@ -431,7 +433,7 @@ reports the click and the shell connects it to `show_tasks`, so the framework na
 | T10 | a stage child reports into the caller's scale and creates no host; a background chain's stage never touches the bar; a second child is refused; an empty portion runs the child unobserved | `CommandManager_AStageChildReportsIntoItsParentsScale`, `CommandManager_AStageChildOfABackgroundChainNeverTouchesTheBar`, `CommandManager_ASecondChildIsRefusedWhileOneRuns`, `CommandManager_AnEmptyPortionRunsTheChildUnobserved` (`test_gui`) |
 | T11 | a stage transition is ONE notification, whether the reset announces it or the label change does | `ProgressHostTest.ScopePublishesTheNewStageAtTheResetPosition` (asserts one observer callback), `ProgressHostTest.ScopePublishesALabelChangeTheResetCannotAnnounce` |
 | T12 | the worker/install split: the worker band ends at `kWorkerStageShare`, the install band finishes the one scale, and an unobserved execution stays inert | `tests/test_appfw/CommandProgressTest.cpp` |
-| T13 | a stop request through a snapshot copy fires `changed()` and is visible as `cancelSource.stop_requested()`; a waiting scope flips `Snapshot::waiting` and leaves the host registered | `ProgressHostTest.CancelRequestFiresChangedAndIsVisibleInTheSnapshot`, `ProgressHostTest.WaitingScopeIsVisibleInTheSnapshot` |
+| T13 | a stop request through a snapshot copy fires `changed()` and is visible as `cancelSource.stop_requested()`; a waiting scope removes the host and its chain from the presentation reads while occupancy keeps counting it | `ProgressHostTest.CancelRequestFiresChangedAndIsVisibleInTheSnapshot`, `ProgressHostTest.WaitingHostIsOmittedFromPresentationReadsOnly` |
 | T14 | a cancel click disables `×` and shows "Cancelling…" (stage in tooltip); a waiting host hides the bar and restarts the show delay on resume | `ProgressPresenterTest.CancelRequestShowsCancellingAndDisablesTheControl`, `ProgressPresenterTest.WaitingHostDoesNotShowTheBarAndResumesAfterTheDelay` |
 
 ## 9. Status and Evolution
@@ -454,8 +456,8 @@ task list's history, the badge-click-to-row jump and elapsed time are `../backlo
 
 `label()` returns by value now; `ConsoleProgressOptions::interval` means the minimum line spacing now.
 
-49u adds `ProgressHost::Snapshot::waiting`, `OperationProgress::waiting()` / `ProgressWait`, and publishes a stop request through `changed()`; the `Snapshot` and
-`ProgressHost` layouts changed, so every plugin is rebuilt.
+49u adds `OperationProgress::waiting()` / `ProgressWait` (waiting hosts and their blocked foreground chain are omitted from the presentation reads) and publishes a
+stop request through `changed()`; `ProgressHost`'s layout changed (the stop observer and the waiting count), so every plugin is rebuilt.
 21u adds `CommandExecutionContext::progress()` (appended after `executeChild(name, args)`), so every `CommandExecutionContext` implementation is rebuilt. A command that reported through `ProgressHost::current()` must report through `context->progress()` instead; the returned `OperationProgress` is inert when the command is not `LongRunning`. `ProgressHost::current()` is renamed `foregroundHost()` (source-only): it names the host that drives the bar, never the execution's own host. 22u renames the admission side: `CommandContext` → `CommandAvailabilityContext` (with its export annotation), `context()` → `admission()`, `documentType()` → `documentTypeId()`; see `appfw-plugin-system.md` 9.3. 23u appends `executeChild(name, args, portion)` (`2.8`): a command that nests another one keeps its meaning - the two-argument overload is still a TASK - and a plugin built against 22u is refused.
 
 ## 10. References

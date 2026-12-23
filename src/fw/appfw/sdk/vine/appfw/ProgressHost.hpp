@@ -85,11 +85,6 @@ class VN_APPFW_API ProgressHost {
         String title;
         /// Stage label at the time of the snapshot; empty when unset.
         String label;
-        /// True while the operation is WAITING for something outside its own work (the user, a prompt or a picker).
-        ///
-        /// @note The host still holds its slot and stays registered; presenters do not draw it as running work while
-        ///       this is set (`OperationProgress::waiting()`).
-        bool waiting{ false };
         /// Shared cancellation state: it stays valid (and request_stop() stays meaningful) after the host is gone.
         ///
         /// @note `stop_requested()` is the cancel-requested fact every presenter draws from: a requested stop fires
@@ -105,6 +100,10 @@ class VN_APPFW_API ProgressHost {
      *   happened before it joined the stack: the split `active - foreground` is a fact of one instant.
      * - `foreground` is outermost first (the stack); `active` is registration order (the task list's order). Both hold
      *   value copies, so the caller may draw after the hosts are gone.
+     * - These are the PRESENTATION lists: a host in a waiting scope (`OperationProgress::waiting()`) is alive but not
+     *   working, so it is omitted, and a foreground chain containing one is omitted whole (the parent is blocked by the
+     *   waiting child); those hosts are not counted as background either. The occupancy queries (`hasForegroundHost()`,
+     *   `hasActiveHosts()`, `activeHostCount()`) still count them. One rule here replaces every presenter's filter.
      * - `backgroundCount()` is derived here rather than by each presenter: "operations running beside the foreground
      *   chain" is one rule, and the status bar's badge and the task list's role column ask the same question.
      *
@@ -129,12 +128,13 @@ class VN_APPFW_API ProgressHost {
     };
 
     /**
-     * @brief Returns one consistent view of the whole registry.
+     * @brief Returns one consistent PRESENTATION view of the registry.
      *
-     * This is the observer's single read: the foreground chain and every active host, sampled under one lock, so a
-     * presenter's "who drives the bar" and "how many run beside it" cannot disagree.
+     * This is the observer's single read: the presented foreground chain and every presented active host, sampled
+     * under one lock, so a presenter's "who drives the bar" and "how many run beside it" cannot disagree. Hosts in a
+     * waiting scope (and the foreground chain they block) are omitted; the occupancy queries still count them.
      *
-     * @return The foreground chain and every active host, sampled together.
+     * @return The presented foreground chain and active hosts, sampled together.
      */
     static View currentView();
 
@@ -183,6 +183,8 @@ class VN_APPFW_API ProgressHost {
      * @note The pointer is BORROWED: it is alive only while its operation runs. An observer, which outlives the
      *       operation it draws, takes currentSnapshot() / foregroundSnapshots() instead; a caller that only asks
      *       WHETHER the bar is held uses hasForegroundHost().
+     * @note A host in a waiting scope (waiting for the user) is still returned: it occupies the slot. The presentation
+     *       reads omit it and the chain it blocks while the wait lasts.
      * @note A COMMAND must not use this to find its own host: a background task is not on this stack, so this query
      *       would name the task that owns the bar. A command reads CommandExecutionContext::progress() instead.
      *
@@ -200,6 +202,9 @@ class VN_APPFW_API ProgressHost {
      * - Use it instead of testing foregroundHost() when no pointer is needed: that query names the bar owner, and a
      *   caller that only asks whether the bar is held would otherwise borrow a pointer it must not keep.
      *
+     * @note A host in a waiting scope (waiting for the user) still holds its slot, so this answers true; presenters
+     *       skip it through the snapshot reads.
+     *
      * @return true when the foreground stack is non-empty.
      */
     static bool hasForegroundHost();
@@ -210,52 +215,60 @@ class VN_APPFW_API ProgressHost {
      * Includes foreground-stack and background hosts. The name pairs with hasForegroundHost(), which asks the
      * narrower question (does a host drive the bar).
      *
+     * @note Occupancy, not presentation: a host waiting for the user is still registered.
+     *
      * @return true if at least one operation is running.
      */
     static bool hasActiveHosts();
 
     /**
-     * @brief Returns a value snapshot of the foreground host, or nothing when the stack is empty.
+     * @brief Returns the presentation snapshot of the foreground host, or nothing when nothing is presented.
      *
      * This is how an OBSERVER reads the foreground state: the copy is taken under the registry lock, so it is
      * safe while the operation destroys its host on another thread. foregroundHost() is the borrowed identity a
      * test asserts on; currentSnapshot() is the value an observer draws.
      *
-     * @return The foreground snapshot, or std::nullopt when nothing is on the stack.
+     * @note A host waiting for the user (`OperationProgress::waiting()`) is alive but not working, so it (and a
+     *       chain blocked by such a host) reads as nothing here while `hasForegroundHost()` stays true.
+     *
+     * @return The foreground snapshot, or std::nullopt when nothing is on the stack or the chain waits for the user.
      */
     static std::optional<Snapshot> currentSnapshot();
 
     /**
-     * @brief Returns a value snapshot of the whole foreground stack, outermost first.
+     * @brief Returns the presentation snapshots of the foreground stack, outermost first.
      *
      * The stack is the chain of nested LongRunning commands; a presenter uses the labels to render the chain
      * breadcrumb. Like currentSnapshot(), the copy is what makes the read safe across a concurrent host
      * destruction.
      *
-     * @return One snapshot per foreground host, outermost first; empty when nothing is on the stack.
+     * @return One snapshot per presented foreground host, outermost first; empty when nothing is on the stack or the
+     *         chain waits for the user.
      */
     static std::vector<Snapshot> foregroundSnapshots();
 
     /**
-     * @brief Returns a value snapshot of the whole registry, in registration order.
+     * @brief Returns the presentation snapshots of every presented host, in registration order.
      *
      * This is the observer's view of every running operation - foreground stack and background hosts together - and it
      * is what a task list draws. The copy is taken under the registry lock, which is what makes the read safe while the
-     * operations register and destroy their hosts on other threads.
+     * operations register and destroy their hosts on other threads. A host waiting for the user is omitted, and so is
+     * the foreground chain such a host blocks; the occupancy queries still count them.
      *
      * @note Order is registration order, not stack order: a presenter that marks the foreground chain asks
      *       foregroundSnapshots() and matches the ids it reports. A presenter that needs BOTH this list and the
      *       chain takes currentView() once, so the two lists belong to the same instant.
      *
-     * @return One snapshot per active host; empty when nothing is running.
+     * @return One snapshot per presented host; empty when nothing is running or everything is waiting for the user.
      */
     static std::vector<Snapshot> activeSnapshots();
 
     /**
      * @brief Returns how many hosts are registered, foreground and background together.
      *
-     * @note Prefer `currentView().backgroundCount()` when the answer is "hosts beside the foreground chain": counting
-     *       here and reading foregroundSnapshots() separately would sample two instants.
+     * @note Occupancy, not presentation: a host waiting for the user is still registered. Prefer
+     *       `currentView().backgroundCount()` when the answer is "hosts running beside the foreground chain":
+     *       counting here and reading foregroundSnapshots() separately would sample two instants.
      *
      * @return The number of active hosts.
      */
@@ -430,8 +443,8 @@ class VN_APPFW_API ProgressHost {
      * @brief Marks the start of a waiting scope; the host stays registered and on its stack.
      *
      * @details
-     * - Reached only through `OperationProgress::waiting()` / `ProgressWait`: a presenter reads the state from
-     *   `Snapshot::waiting`, never from this pair.
+     * - Reached only through `OperationProgress::waiting()` / `ProgressWait`; the presentation reads omit a waiting
+     *   host (and the chain it blocks), so presenters need no filter of their own.
      * - Counted, so nested scopes release in any order; `changed()` fires when the state flips.
      */
     void beginWaiting();
@@ -440,6 +453,13 @@ class VN_APPFW_API ProgressHost {
      * @brief Marks the end of one waiting scope; `changed()` fires when the last scope ends.
      */
     void endWaiting();
+
+    /**
+     * @brief Whether at least one waiting scope is open on this host; read under the registry lock.
+     *
+     * @return true while the host is waiting for the user and must not be presented as work.
+     */
+    bool isWaiting() const noexcept;
 
     /**
      * @brief Stores the stage label without publishing the change; true when the stored value changed.
@@ -468,13 +488,14 @@ class VN_APPFW_API ProgressHost {
     std::stop_source            stop_source_;
     progress::ProgressIndicator indicator_;
     /// Publishes a stop request as a state change: any copy of the shared stop state (a snapshot's cancel button,
-    /// cancelCurrent(), cancelAll()) requests it, and presenters redraw to "Cancelling…" without polling.
-    std::stop_callback<void (*)()> cancel_observer_;
+    /// cancelCurrent(), cancelAll()) requests it, and presenters redraw to "Cancelling…" without polling. Registered
+    /// after the host is visible, so a stop already requested when the host registers notifies once, knowing the host.
+    std::optional<std::stop_callback<void (*)()>> cancel_observer_;
 
     /// Identity of this host instance; a snapshot names the host by it without pointing at it.
     const std::uint64_t id_;
 
-    /// Open waiting scopes (OperationProgress::waiting()); a snapshot reports `waiting` while it is non-zero.
+    /// Open waiting scopes; presentation reads omit this host while it is non-zero, occupancy queries still count it.
     std::atomic<std::uint32_t> waiting_count_{ 0 };
 
     /// What this operation is, fixed at construction and read by the snapshots.

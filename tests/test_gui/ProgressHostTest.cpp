@@ -306,8 +306,8 @@ TEST(ProgressHostTest, SnapshotCarriesTheTitleTheCreatorChose)
     EXPECT_NE(other->id, snapshot->id);
 }
 
-// activeSnapshots() is the observer's whole-registry view: value copies in registration order, safe across threads,
-// with the foreground stack asked separately (the role is not a snapshot field).
+// activeSnapshots() is the observer's presentation view of the register: value copies in registration order, safe
+// across threads, with the foreground stack asked separately (the role is not a snapshot field).
 TEST(ProgressHostTest, ActiveSnapshotsListEveryHostAsAValue)
 {
     ProgressHost first(std::stop_source{}, u8"first");
@@ -532,11 +532,13 @@ TEST(ProgressHostTest, CancelRequestFiresChangedAndIsVisibleInTheSnapshot)
     EXPECT_TRUE(after->cancelSource.stop_requested());
 }
 
-// 命令在等用户（提示、文件选择器）时不在工作：宿主仍在注册表里、仍占着槽位，但快照带 waiting，呈现者跳过它。
-TEST(ProgressHostTest, WaitingScopeIsVisibleInTheSnapshot)
+// A host waiting for the user stays on its slot (the gate still sees it), but the presentation reads omit it and the
+// chain it blocks - and it is not counted as background - so no presenter needs a filter. It returns when the wait ends.
+TEST(ProgressHostTest, WaitingHostIsOmittedFromPresentationReadsOnly)
 {
     ProgressHost host;
     host.setForeground(true);
+    ProgressHost background(std::stop_source{}, u8"Background");
 
     const vn::appfw::OperationProgress progress(&host);
     int                                events  = 0;
@@ -544,15 +546,23 @@ TEST(ProgressHostTest, WaitingScopeIsVisibleInTheSnapshot)
 
     {
         const auto waiting = progress.waiting();
-        const auto snapshot = ProgressHost::currentSnapshot();
-        ASSERT_TRUE(snapshot.has_value());
-        EXPECT_TRUE(snapshot->waiting);
+        EXPECT_FALSE(ProgressHost::currentSnapshot().has_value()) << "waiting is not presented as running work";
+        EXPECT_TRUE(ProgressHost::foregroundSnapshots().empty());
+        const ProgressHost::View view = ProgressHost::currentView();
+        EXPECT_TRUE(view.foreground.empty());
+        ASSERT_EQ(view.active.size(), 1u) << "only the background host is presented";
+        EXPECT_EQ(view.active.front().title, vn::String(u8"Background"));
+        EXPECT_EQ(view.backgroundCount(), 1u) << "a parked chain is hidden, not counted as background";
         EXPECT_TRUE(ProgressHost::hasForegroundHost()) << "waiting keeps its slot; only presentation skips it";
+        EXPECT_EQ(ProgressHost::activeHostCount(), 2u) << "waiting still holds the registration";
         EXPECT_EQ(events, 1);
     }
-    EXPECT_FALSE(ProgressHost::currentSnapshot()->waiting);
+
+    const auto after = ProgressHost::currentSnapshot();
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(ProgressHost::foregroundSnapshots().size(), 1u);
+    EXPECT_EQ(ProgressHost::activeSnapshots().size(), 2u);
     EXPECT_EQ(events, 2);
-    EXPECT_EQ(ProgressHost::activeHostCount(), 1u) << "waiting still holds the registration";
 }
 
 } // namespace

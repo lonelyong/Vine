@@ -202,26 +202,17 @@ void TaskListPanel::refresh()
     const auto&              active     = view.active;
     const auto&              foreground = view.foreground;
 
-    // Display order: the foreground chain first (stack order), then every host that is not part of it. A host that is
-    // WAITING for the user (a prompt or a picker) is alive but not working, so it has no row while the wait lasts
-    // (appfw-progress.md 2.6 / 2.7).
+    // Display order: the foreground chain first (stack order), then every host that is not part of it. The view is
+    // already the presentation view: a host waiting for the user (and the chain it blocks) is absent from both lists.
     std::vector<ProgressHost::Snapshot> ordered;
     ordered.reserve(active.size());
     std::vector<std::uint64_t> order_ids;
     order_ids.reserve(active.size());
-    std::size_t chain_rows = 0;
     for (const auto& snapshot : foreground) {
-        if (snapshot.waiting) {
-            continue;
-        }
         ordered.push_back(snapshot);
         order_ids.push_back(snapshot.id);
-        ++chain_rows;
     }
     for (const auto& snapshot : active) {
-        if (snapshot.waiting) {
-            continue;
-        }
         const bool in_chain = std::ranges::any_of(foreground, [&snapshot](const ProgressHost::Snapshot& chain) { return chain.id == snapshot.id; });
         if (!in_chain) {
             ordered.push_back(snapshot);
@@ -236,13 +227,13 @@ void TaskListPanel::refresh()
         same_order = rows_[index].id == order_ids[index];
     }
     if (!same_order) {
-        rebuildRows(ordered, chain_rows);
+        rebuildRows(ordered, foreground.size());
     }
 
     // Fill the cells. `ordered` and `rows_` now have the same length and order. A percent step re-enters here about
     // once per percent, so a cell is written only when its text changed: setText re-polishes the item and re-emits its
     // changes, and a task row mostly reports the same three strings between stage boundaries.
-    const std::size_t chain_size = chain_rows;
+    const std::size_t chain_size = foreground.size();
     for (std::size_t index = 0; index < ordered.size() && index < rows_.size(); ++index) {
         const ProgressHost::Snapshot& snapshot = ordered[index];
         Row&                          row      = rows_[index];

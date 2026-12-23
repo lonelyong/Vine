@@ -138,9 +138,9 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceXml(vn::io::Vfs& vfs, con
     (void)options;
     detail::throwIfCancelled(stop);
     ParseOptions opts;
-    opts.stop = stop;
     ParseContext ctx(opts);
     ctx.vfs        = &vfs;
+    ctx.stop       = stop;
     const auto xml = detail::readText(vfs, vfs_path);
     detail::throwIfCancelled(stop);
     if (!xml) {
@@ -168,7 +168,7 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDoc(const String& xml_str, Pars
 
 std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ctx, tinyxml2::XMLElement* xe_device)
 {
-    detail::throwIfCancelled(ctx.options.stop);
+    detail::throwIfCancelled(ctx.stop);
     // ---- version ----
     uint16_t major = 0, minor = 0;
     parseVersion(ctx, major, minor, xe_device);
@@ -212,7 +212,7 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
     std::vector<workcell::DeviceMaterial> materials;
     if (auto* const xe_materials = xe_device->FirstChildElement("materials")) {
         for (auto* xe_mat = xe_materials->FirstChildElement("material"); xe_mat; xe_mat = xe_mat->NextSiblingElement("material")) {
-            detail::throwIfCancelled(ctx.options.stop);
+            detail::throwIfCancelled(ctx.stop);
             const String mat_name = attr(xe_mat, "name");
             if (mat_name.empty()) {
                 continue;
@@ -229,13 +229,13 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
     std::vector<std::unique_ptr<workcell::Link>> links;
     std::map<String, rptr<workcell::Link>>    link_by_name;
     for (auto* xe_link = xe_device->FirstChildElement("link"); xe_link; xe_link = xe_link->NextSiblingElement("link")) {
-        detail::throwIfCancelled(ctx.options.stop);
+        detail::throwIfCancelled(ctx.stop);
         auto link = std::make_unique<workcell::Link>(String());
         parseLink(ctx, *link, xe_link);
         link_by_name[link->name()] = link.get();
         links.push_back(std::move(link));
     }
-    detail::throwIfCancelled(ctx.options.stop);
+    detail::throwIfCancelled(ctx.stop);
     if (links.empty()) {
         throw std::runtime_error("DeviceIO::parseDeviceInternal, no <link> elements found.");
     }
@@ -243,7 +243,7 @@ std::unique_ptr<workcell::Device> DeviceIO::parseDeviceInternal(ParseContext& ct
     // ---- joints ----
     std::vector<std::unique_ptr<workcell::Joint>> joints;
     for (auto* xe_joint = xe_device->FirstChildElement("joint"); xe_joint; xe_joint = xe_joint->NextSiblingElement("joint")) {
-        detail::throwIfCancelled(ctx.options.stop);
+        detail::throwIfCancelled(ctx.stop);
         joints.push_back(parseJoint(ctx, xe_joint, link_by_name));
     }
 
