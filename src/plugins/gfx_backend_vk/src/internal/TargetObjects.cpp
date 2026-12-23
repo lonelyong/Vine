@@ -100,7 +100,9 @@ bool TargetObjects::built() const noexcept
     const bool depth_picture = !resolvesDepth() || hasDepthResolve();
     // A BORROWED depth has no images of its own to check: what it needs is the LENDER's RECORD - the image a barrier
     // names, the view the pass attaches and the layout that image is in all belong to it (see TargetTable::ensure).
-    const bool borrowed_picture = !depth_borrowed || (depth_lender != nullptr && depth_lender->built());
+    // The observation is weak (review 57): a released lender the park has destroyed leaves this set unbuilt.
+    const std::shared_ptr<TargetObjects> lender = borrowsDepth() ? depth_lender.lock() : std::shared_ptr<TargetObjects>{};
+    const bool                           borrowed_picture = !depth_borrowed || (lender != nullptr && lender->built());
     return attachments && sample_buffers && depth_picture && borrowed_picture;
 }
 

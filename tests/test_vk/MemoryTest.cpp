@@ -550,6 +550,38 @@ TEST(VkMemoryAllocatorTest, ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanl
     EXPECT_EQ(empty.blocks_live, 1U) << "the last block of a type stays warm";
 }
 
+TEST(VkMemoryAllocatorTest, AStaleCopyOfAReleasedSliceCannotFreeTheNextAllocation)
+{
+    // REVIEW 57: `release` matched a live range only by (block, offset, size), so a copied slice of a released
+    // allocation could free a later allocation that reused the exact same warm-block range. Each live range now carries
+    // a generation token and the slice copy must present the same token.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    vn::backend_vk::MemorySlice first = fixture.allocator.allocate(AllocationDevice::requirement(4096U, 256U),
+                                                                  vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                  vn::backend_vk::MemoryTiling::Linear);
+    ASSERT_TRUE(first.valid());
+    vn::backend_vk::MemorySlice stale = first;
+    fixture.allocator.release(first);
+
+    vn::backend_vk::MemorySlice second = fixture.allocator.allocate(AllocationDevice::requirement(4096U, 256U),
+                                                                   vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                   vn::backend_vk::MemoryTiling::Linear);
+    ASSERT_TRUE(second.valid());
+    EXPECT_EQ(second.offset, stale.offset) << "the warm block was expected to reuse the same range";
+
+    fixture.allocator.release(stale);
+    const vn::backend_vk::MemoryStats stats = fixture.allocator.stats();
+    EXPECT_EQ(stats.used_bytes, 4096U) << "the stale copy freed the live allocation that reused its range";
+    EXPECT_TRUE(second.valid());
+
+    fixture.allocator.release(second);
+    EXPECT_EQ(fixture.allocator.stats().used_bytes, 0U);
+}
+
 TEST(VkMemoryAllocatorTest, BlocksAreFoundByIdAfterGrowthAndRelease)
 {
     // REVIEW 56: `blockOf` used to walk every block for each map/release/hostVisible. Slices carry the block id, so

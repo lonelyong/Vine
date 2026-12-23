@@ -23,8 +23,9 @@
  *     full-screen program slots must NOT be rebuilt, because a viewport is dynamic state and every
  *     full-screen fragment stage samples by uv. Rebuilding them is what a resize used to cost (measured:
  *     ~26 ms per program slot, ~133 ms for a maximize);
- *   - nothing usable arrived yet (a target laid out at 0x0, or one whose first build failed): it must not be
- *     drawn into, and the condition must be distinguishable from "the target is gone".
+ *   - nothing usable arrived yet (a target laid out at 0x0 is refused; a record whose first build failed has no
+ *     attachments and is REBUILT): it must not be drawn into, and the condition must be distinguishable from "the
+ *     target is gone".
  * - Written as a decision function, the caller cannot accidentally take the expensive path (the value
  *   has to say Rebuild), the "resize must not recompile" requirement becomes observable - a resize
  *   phase asserts the rebuild counters do not move - and the whole table is testable without a device.
@@ -39,9 +40,9 @@ VN_BACKEND_VK_NS_BEGIN
 enum class TargetAction : std::uint8_t
 {
     None,          // Usable as it is.
-    Repair,        // No GPU object changes: a zero extent is refused; a never-built set's first pass clears.
+    Repair,        // No GPU object changes: a zero extent is refused.
     ResizeInPlace, // Same shape, new extent: replace images/views and let the per-frame descriptors re-point.
-    Rebuild,       // The shape changed: rebuild images/views; pipelines for the old shape are never asked for again.
+    Rebuild,       // The shape changed or the record was never built: build images/views; old-shape pipelines are unused.
 };
 
 /** @brief Why no GPU object has to change (see TargetDecision). */
@@ -49,7 +50,6 @@ enum class RepairReason : std::uint8_t
 {
     None,        // Not a repair.
     SizeUnknown, // The extent is not usable (0 in either dimension), so nothing can be built.
-    Bootstrap,   // Never built: the first pass in must clear (an UNDEFINED image cannot be loaded).
 };
 
 /**
@@ -93,9 +93,8 @@ struct TargetDecision {
  * @details
  * - Precedence is deliberate: an unusable extent decides before a shape change (there is nothing to
  *   rebuild for a 0x0 target), a shape change decides before a resize (compatibility wins over extent),
- *   and a shape change also decides before the bootstrap repair - "the first pass in clears" is an
- *   instruction about attachments, and a rebuild replaces the attachments it describes (the rebuilt
- *   set carries `fresh`, so its first pass clears without a repair action).
+ *   and a never-built record is a rebuild whatever its stored description says - it has no attachments to
+ *   draw into yet (the rebuilt set carries `fresh`, so its first pass clears).
  *
  * @param current What the backend has now.
  * @param wanted What this frame wants.

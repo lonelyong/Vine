@@ -5651,3 +5651,48 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `VkResidencyTest.SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding`.
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `test_vk` 342 cases / 53 suites (340 pass, 2
   environment skips); the 18 listed static gates green; validation layer active in device cases.
+
+## 2026-12-23 — review 57: vk backend bug, lifetime and design-defect audit
+
+- **Page**: `.ai/research/graphics-2026-12-23-review-57-bug-and-design-defect-audit.md`. All ten findings fixed (nine
+  P2, one P3); no public SDK API or ABI change; `test_vk` 365 cases / 54 suites (363 pass, 2 environment skips); 18
+  static gates green.
+- **F1** target borrow graph/lifetime: `TargetObjects::depth_lender` is a `weak_ptr` observation with a `PassTarget`
+  frame hold (`TargetTable::ensure`'s `lender_out` written only on a non-null answer); self/chained borrows are refused;
+  extent checks use the built lender; `planTarget` answers `Rebuild` for a never-built record (`RepairReason::Bootstrap`
+  removed, no TargetTable override). Tests: `ABorrowChainAndASelfBorrowAreRefused`,
+  `ABorrowExtentIsCheckedAgainstTheBuiltLender`, `ReleasingALenderTargetDoesNotPinItsImagesBehindABorrower`,
+  `ATargetWithNoAttachmentsIsNeverHandedBackAsABootstrapRecord`, updated `CoreTargetPlanTest`.
+- **F2** depth readback: `TargetTable::Peek::borrowed_depth` / `TargetObjects::borrowsDepth()` decide borrowed depth,
+  with a null-picture `Unsupported` guard. Test: `DepthReadbackFollowsTheBuiltRecordNotTheCurrentBorrowDeclaration`.
+- **F3** allocation-report re-entry: thread-local `MemoryFailureBatch` captures reports under the target map lock;
+  `MemoryAllocator::deliverFailure` delivers after unlock. Test:
+  `AnAllocationReportMayReadAndReleaseTheTableWithoutDeadlocking`.
+- **F4** memory slice identity: `MemorySlice::token` and a per-live-range generation (reset with the pool) make a stale
+  copy match no range, so it cannot free a reallocated range. Test:
+  `AStaleCopyOfAReleasedSliceCannotFreeTheNextAllocation`.
+- **F5** frame protocol/draw paths: effect-less passes skipped before claims, sampled claims before window acquire,
+  `window_refused` stops retry, camera-less packets skipped in resolve/record, fullscreen path refuses scene packets,
+  depth-only source accepted, lights reported only for issued draws. Tests:
+  `APassWhoseDrawAnnouncesNoEffectIsNotClaimedOrBuilt`, `APacketWithoutACameraIsNotPreparedOrCompiled`,
+  `ADepthOnlyTargetIsAFullscreenSource`, `AScenePacketReachingTheFullscreenRecorderIsRefused`, extended
+  `ARebuildThatFailsIsRetriedByTheNextFrame`.
+- **F6** content release/publication: pending stream copies cancelled and parked on release; `released += dropped`;
+  pending texture revision retired when source ref moved; failed geometry republish forgets its residency key. Tests:
+  `ReleasingABufferCancelsItsPendingStreamCopy`, `ReleasingResidentAndPendingRevisionsCountsEveryEntry`,
+  `APendingRevisionSupersededBeforeCompletionIsRetired`,
+  `AFailedRepublishDoesNotLeaveTheGeometryKeyResident`.
+- **F7** program/compiler/pipelines: duplicate stages refused before module creation; refused pipelines cached per key;
+  compiler metadata reset at entry and vertex-only input locations. Tests:
+  `ADuplicateStageIsRefusedRatherThanOverwritingItsModule`,
+  `ANonVertexStageDeclaresNoInputsAndAFailedCompileClearsMetadata`,
+  `ADriverRefusedPipelineIsRememberedOncePerKey`.
+- **F8** bounds: rejected ring slices advance demand cursor; sample counts above 64 refused. Tests:
+  `AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand`, `APowerOfTwoAboveSixtyFourIsNotASampleCount`.
+- **F9** window/session: surface capability and swapchain enablement tracked independently of creation handle; dead XCB
+  reconnects; present transition tallied. Test: `AValidWindowAfterAnInvalidHandleCanStillPresent`.
+- **F10** pipeline cache file: unique per-write temp name; `exists` error is `Unreadable`. Tests:
+  `TwoWritersToOneDirectoryKeepOneWholeBlob`, `AnUnreadableDirectoryIsNotMissing`.
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `test_vk` 365 cases / 54 suites (363 pass, 2 skips);
+  the 18 listed static gates green; validation layer active in device cases.
+

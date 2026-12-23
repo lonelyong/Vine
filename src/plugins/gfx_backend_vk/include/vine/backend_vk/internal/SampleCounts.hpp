@@ -32,7 +32,7 @@ inline constexpr std::uint32_t kSampleCounts[] = { 64U, 32U, 16U, 8U, 4U, 2U, 1U
  */
 inline bool ensureBuildableSamples(const std::uint32_t samples, const std::uint32_t supported) noexcept
 {
-    if (samples == 0U || (samples & (samples - 1U)) != 0U) {
+    if (samples == 0U || samples > kSampleCounts[0] || (samples & (samples - 1U)) != 0U) {
         return false;
     }
     return (supported & static_cast<std::uint32_t>(StateMapping::sampleCount(samples))) != 0U;

@@ -485,7 +485,8 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
     // depth-image allocation) leaves an attached target with no chain. Asked as a guard here, that fact ended the
     // window for the session: the only call that could repair it - the acquire that rebuilds - never ran.
     //   - A RECORDED FRAME needs an IMAGE, and `acquire` is the verb that gets one, including building the chain the
-    //     target owes: it is asked FIRST, and once per frame.
+    //     target owes: it is asked once per frame, AFTER the pass' sampled-target claims so a skipped pass takes no
+    //     image it would never draw into.
     //   - A WARM-UP acquires nothing (`P11`), so it asks the chain: preparing a pass against one that does not exist
     //     has nothing to prepare.
     if (mode != PassMode::Record && !recording.window->ready()) {
@@ -495,7 +496,13 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
         recording.refused_pass = true;
         return PassClaim::Skipped;
     }
-    if (mode == PassMode::Record && !recording.window_acquired) {
+    // THE SAMPLES ARE CLAIMED BEFORE THE ACQUIRE (review 57): a pass that loses a sampled-target claim is skipped
+    // without taking a surface image it would never draw into, so an otherwise-claimed frame cannot present an
+    // unrendered image it acquired only for this refused pass.
+    if (!claimPassSamples(claims, recording, draw, entry)) {
+        return PassClaim::Skipped;
+    }
+    if (mode == PassMode::Record && !recording.window_acquired && !recording.window_refused) {
         vn::String why;
         if (!recording.window->acquire(&why)) {
             if (recording.window->deviceLost()) {
@@ -538,13 +545,10 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
         recording.refused_pass = true;
         return PassClaim::Skipped;
     }
-    // THIS PASS FOUND A PRESENTER IT CAN DRAW INTO: the two episodes that name the ways it could not are over (see
-    // ReportOnce - a condition is re-armed where it ends, not at shutdown).
+    // THIS PASS FOUND A PRESENTER IT CAN DRAW INTO AND ITS SAMPLES ARE CLAIMED: the two episodes that name the ways
+    // presentation could not happen are over (see ReportOnce - a condition is re-armed where it ends, not at shutdown).
     owner_.windows.reports().presenter.rearm();
     owner_.windows.reports().not_ready.rearm();
-    if (!claimPassSamples(claims, recording, draw, entry)) {
-        return PassClaim::Skipped;
-    }
     FrameHead::Pass& pass_head = head.beginPass(draw.packets.size());
     pass_head.entry            = &entry;
     pass_head.draw             = &draw;
@@ -587,8 +591,9 @@ FrameDriver::PassClaim FrameDriver::claimTargetPass(const PassDraw& draw,
     // ONE CALL, ONE ANSWER, AND THE HANDLE KEEPS IT (see TargetTable::ensure and PassTarget::forTarget): the record the
     // build left behind is what this pass draws into, and the handle shares ownership of it, so a release announced
     // while the frame records - which does not wait for it (R6) - can park that record but cannot take it away from a
-    // frame that has already resolved it.
-    std::shared_ptr<TargetObjects> claimed_record = owner_.target_table.ensure(*draw.target);
+    // frame that has already resolved it. A borrowed depth's lender is held the same way for this pass (review 57).
+    std::shared_ptr<TargetObjects> lender_hold;
+    std::shared_ptr<TargetObjects> claimed_record = owner_.target_table.ensure(*draw.target, &lender_hold);
     if (claimed_record == nullptr) {
         recording.refused_pass = true;
         return PassClaim::Skipped;
@@ -596,7 +601,7 @@ FrameDriver::PassClaim FrameDriver::claimTargetPass(const PassDraw& draw,
     FrameHead::Pass& pass_head = head.beginPass(draw.packets.size());
     pass_head.entry            = &entry;
     pass_head.draw             = &draw;
-    pass_head.target           = PassTarget::forTarget(std::move(claimed_record));
+    pass_head.target           = PassTarget::forTarget(std::move(claimed_record), std::move(lender_hold));
     return PassClaim::Claimed;
 }
 
@@ -619,6 +624,9 @@ FrameDriver::PassWalk FrameDriver::claimPasses(const FrameDescription& frame,
             continue; // a pass that issued nothing: the scope opens and closes, nothing to record
         }
         const PassDraw& draw = *entry.draw;
+        if (!vn::graphics::passHasEffect(draw)) {
+            continue; // neither a draw packet nor an announced clear: NOT A SCOPE (see FrameCounts / passHasEffect)
+        }
 
         // WHAT THE FRAME'S SHAPE RECORDS (see FrameCounters): a scope enters the plan when it has an effect - it drew
         // something, or it announced a clear (a clear is the pass' own load-op, so a clear-only pass is a real pass
@@ -630,9 +638,8 @@ FrameDriver::PassWalk FrameDriver::claimPasses(const FrameDescription& frame,
             packets += vn::graphics::packetDraws(description) ? 1U : 0U;
             draws += vn::graphics::drawItemsOf(description);
         }
-        const bool has_effect = vn::graphics::passHasEffect(draw);
-        const auto count_pass = [&recording, mode, packets, draws, has_effect]() {
-            if (mode != PassMode::Record || !has_effect) {
+        const auto count_pass = [&recording, mode, packets, draws]() {
+            if (mode != PassMode::Record) {
                 return;
             }
             ++recording.counters.passes;
@@ -732,6 +739,9 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
         for (std::size_t packet_index = 0; packet_index < pass_draw.packets.size(); ++packet_index) {
             const DrawPacket&  description = pass_draw.packets[packet_index];
             FrameHead::Packet& packet      = pass_head.packets()[packet_index];
+            if (!description.view.camera.present) {
+                continue; // no camera means the recorder issues nothing; do not compile or upload it
+            }
             if (description.kind == vn::graphics::DrawKind::Fullscreen) {
                 FrameHead::DrawPlan& plan = head.beginPlans(packet, 1U).front();
                 (void)planner_.planFullscreen(description, pass_draw, pass_head.target.compatibility(), plan, packet.refusal, resolve_context);
@@ -938,7 +948,7 @@ bool FrameDriver::recordFrame()
     // THE PRESENT TRANSITION, after the window's last pass and before the command buffer ends: every window pass
     // stores into COLOR_ATTACHMENT_OPTIMAL, and vkQueuePresentKHR reads PRESENT_SRC_KHR.
     if (recording_.window_acquired && recording_.window != nullptr) {
-        recording_.window->recordPresentTransition(commands_);
+        recording_.window->recordPresentTransition(commands_, &barrier_tally_);
     }
 
     if (recording_.per_pass_clock) {
@@ -1235,6 +1245,9 @@ void FrameDriver::recordPass(const FrameHead::Pass& pass_run, const std::size_t 
     for (std::size_t packet_index = 0; packet_index < draw.packets.size(); ++packet_index) {
         const DrawPacket&        description = draw.packets[packet_index];
         const FrameHead::Packet& packet      = pass_run.packets()[packet_index];
+        if (!description.view.camera.present) {
+            continue; // a packet with no camera records nothing (and has no plan to index)
+        }
         // THE HEAD'S REFUSAL IS REPORTED WHERE THE DRAW IS (see planCommand): the code travels with the sentence
         // instead of being guessed at the sink, and a packet whose later commands DID resolve still records them.
         if (packet.refusal.isRefused()) {

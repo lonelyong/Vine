@@ -5,14 +5,15 @@
 
 VN_BACKEND_VK_NS_BEGIN
 
-PassTarget PassTarget::forTarget(std::shared_ptr<TargetObjects> images) noexcept
+PassTarget PassTarget::forTarget(std::shared_ptr<TargetObjects> images, std::shared_ptr<TargetObjects> lender_hold) noexcept
 {
     PassTarget target;
     if (images == nullptr) {
         return target; // a build that answered nothing names nothing (see TargetTable::ensure)
     }
-    target.extent_  = VkExtent2D{ static_cast<std::uint32_t>(images->width()), static_cast<std::uint32_t>(images->height()) };
-    target.images_  = std::move(images);
+    target.extent_      = VkExtent2D{ static_cast<std::uint32_t>(images->width()), static_cast<std::uint32_t>(images->height()) };
+    target.images_      = std::move(images);
+    target.lender_hold_ = std::move(lender_hold);
     // THE RECORD OWNS THE COMPATIBILITY AND THIS HANDLE KEEPS IT ALIVE: no per-pass copy of its format vectors.
     target.compatibility_ = &target.images_->desc.shape;
     return target;
@@ -29,7 +30,7 @@ PassTarget PassTarget::forWindow(WindowTarget& window) noexcept
 
 TargetObjects* PassTarget::borrowedDepthLender() const noexcept
 {
-    return images_ != nullptr && images_->borrowsDepth() ? images_->depth_lender.get() : nullptr;
+    return images_ != nullptr && images_->borrowsDepth() ? lender_hold_.get() : nullptr;
 }
 
 bool PassTarget::holdsPicture() const noexcept

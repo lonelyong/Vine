@@ -534,9 +534,6 @@ void ContentDraw::record(const DrawScope&                         scope,
         if (plan.pipeline == VK_NULL_HANDLE) {
             continue;
         }
-        if (lights != nullptr) {
-            *lights = setup.packed_lights;
-        }
         // THE BASE COLOR SLOT IS THE ONLY ONE A CUBE BINDING CAN USE (see graphics-material.md §2.9): when its binding
         // is the stand-in rather than an uploaded cube, the cube stand-in must exist.
         if (plan.variant.cube_texcoord && !plan.slots[kBaseColorSlot].present && head.stand_in_cube_view == VK_NULL_HANDLE) {
@@ -665,9 +662,15 @@ void ContentDraw::record(const DrawScope&                         scope,
                 recorded_.index_buffer = plan.index_buffer;
                 ++buffer_binds_;
             }
+            if (lights != nullptr) {
+                *lights = setup.packed_lights; // only a draw that is actually issued reports its light counts
+            }
             caches_.table().vkCmdDrawIndexed(commands, plan.index_count, instance_count, plan.first_index, 0, first_instance);
         }
         else if (plan.vertex_count > 0U) {
+            if (lights != nullptr) {
+                *lights = setup.packed_lights;
+            }
             caches_.table().vkCmdDraw(commands, plan.vertex_count, instance_count, 0U, first_instance);
         }
         else {
@@ -699,7 +702,17 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     if (!draw.view.camera.present) {
         return;
     }
-    if (source.views.empty()) {
+    // THE VERB IS THE SCREEN PATH'S: a scene packet reaching it by mistake is refused with the same WrongPath code as
+    // the content path's reverse guard instead of being recorded as a full-screen triangle (review 57).
+    if (draw.kind != vn::graphics::DrawKind::Fullscreen) {
+        out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                   contentRefusalCode(ContentRefusalCause::WrongPath),
+                   vn::String(u8"vk: a scene draw reached the full-screen path (it has its own record)"));
+        return;
+    }
+    // A DEPTH-ONLY SOURCE IS A SOURCE (review 57): it has no colour views, but its readable depth picture occupies
+    // binding 0 below. Only a source with neither a colour picture nor a depth picture names nothing to sample.
+    if (source.views.empty() && source.depth_view == VK_NULL_HANDLE) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::FullscreenNoSource),
                    vn::String(u8"vk: a full-screen draw named no source target, so there is nothing to sample"));
@@ -779,12 +792,6 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
         slots[slot_index].imageLayout = sampled_layout;
     }
 
-    // THE LIGHTS: the same block and the same rule as the content path (a full-screen program reads it at the same
-    // binding), the counts included - a dropped light is reported wherever the block is packed.
-    if (lights != nullptr) {
-        *lights = setup.packed_lights;
-    }
-
     // THE SHADOW THIS CALL SHADES WITH: the map the pass resolved (the same resolution a content draw uses - see
     // DeviceCore::resolveShadowSource), packed into this call's block. An empty source packs the engine's "no shadow reaches
     // this pass" block (`params.x = 0`) and the set binds the white stand-in - which is what a full-screen pass that
@@ -819,6 +826,9 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     const std::uint32_t offsets[2]{ static_cast<std::uint32_t>(slice + scratch_.lightsOffset()),
                                      static_cast<std::uint32_t>(slice + scratch_.shadowOffset()) };
     caches_.table().vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, caches_.fullscreenPipelineLayout(), 0U, 1U, &set, 2U, offsets);
+    if (lights != nullptr) {
+        *lights = setup.packed_lights; // only a draw that is actually issued reports its light counts
+    }
     // The full-screen triangle: three vertices generated from gl_VertexIndex, no buffer, no index stream.
     caches_.table().vkCmdDraw(commands, 3U, 1U, 0U, 0U);
 }

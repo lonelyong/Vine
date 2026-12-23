@@ -114,6 +114,11 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
     // the window system opens the one a handle's API needs when its surface is created (see WindowSystem), so a Probe
     // session holds the window's own display plus one surface connection, and a Win32 session holds none.
     presenting_.store(mode_ != DevicePresentation::None, std::memory_order_relaxed);
+    // THE INSTANCE'S SURFACE CAPABILITY IS INDEPENDENT OF WHETHER A WINDOW IS PRESENT RIGHT NOW: a Handle device whose
+    // creation handle is invalid still enables the surface extensions (review 57), so a valid handle supplied after
+    // `initialize()` can attach instead of naming entry points the instance never loaded.
+    surfaces_enabled_ = mode_ != DevicePresentation::None && surfaces_available;
+    swapchain_enabled_ = false;
     // A SESSION THAT CANNOT PRESENT ANSWERS BEFORE IT MAKES A WINDOW: the surface extensions are a fact about this
     // machine, known before anything is created. A Probe device PROMISED a window, so a missing one is a failed session
     // (the same answer as a window that would not come up) instead of a visible window that never presents; a Handle
@@ -278,12 +283,23 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
     auto target = std::make_unique<WindowTarget>(system(), window_handle);
     if (device != nullptr) {
         vn::String reason;
-        if (!target->attach(*device, &reason)) {
+        if (!surfacesEnabled() || !swapchainEnabled()) {
+            reason = !surfacesEnabled()
+                         ? vn::String(u8"vk: the session was created without surface extensions, so a window target cannot be attached to it")
+                         : vn::String(u8"vk: the device was created without VK_KHR_swapchain, so a window target cannot present on it");
+        }
+        else if (!target->attach(*device, &reason)) {
+            reason = reason.empty() ? vn::String(u8"vk: the window target could not be attached to this device") : std::move(reason);
+        }
+        else {
+            reason.clear();
+        }
+        if (!reason.empty()) {
             if (reports_.attach.shouldReport()) {
                 owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.attach_failed",
-                                              reason.empty() ? vn::String(u8"vk: the window target could not be attached to this device") : std::move(reason)));
+                                              std::move(reason)));
             }
             return SurfaceTargetResult(SurfaceTargetStatus::UnsupportedSurface, nullptr);
         }
@@ -335,6 +351,8 @@ void DeviceWindows::close() noexcept
     // instance must not outlive it.
     releaseTargets();
     releaseOwnWindow();
+    surfaces_enabled_ = false;
+    swapchain_enabled_ = false;
     if (window_system_ != nullptr) {
         window_system_->close();
         window_system_.reset();

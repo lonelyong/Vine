@@ -113,6 +113,33 @@ TEST(VkVertexInputTest, TheSkyStageDoesNotDeclareANormalItNeverReads)
     EXPECT_EQ(declaredBy(*stage, { "VN_TEXCOORD_CUBE" }), (std::vector<std::uint32_t>{ 0U, 8U }));
 }
 
+TEST(VkVertexInputTest, ANonVertexStageDeclaresNoInputsAndAFailedCompileClearsMetadata)
+{
+    ShaderStage fragment;
+    fragment.type   = ShaderStageType::Fragment;
+    fragment.source = vn::String(u8R"(#version 450
+layout(location = 5) in vec2 vn_uv;
+layout(location = 0) out vec4 vn_color;
+void main() { vn_color = vec4(vn_uv, 0.0, 1.0); }
+)");
+    SpirvModule module;
+    vn::String  why;
+    ASSERT_TRUE(compileStage(fragment, module, why)) << why.as_std_str();
+    EXPECT_TRUE(module.input_locations_known);
+    EXPECT_TRUE(module.input_locations.empty()) << "a fragment varying was reported as a vertex-input location";
+    EXPECT_FALSE(module.declaresInput(5U));
+
+    // A FAILED COMPILE INTO A REUSED MODULE CLEARS THE EARLIER ANSWER, AS WELL AS THE WORDS.
+    ShaderStage broken;
+    broken.type   = ShaderStageType::Vertex;
+    broken.source = vn::String(u8"#version 450\nvoid main() { this is not glsl }");
+    EXPECT_FALSE(compileStage(broken, module, why));
+    EXPECT_TRUE(module.words.empty());
+    EXPECT_FALSE(module.input_locations_known);
+    EXPECT_TRUE(module.input_locations.empty());
+    EXPECT_TRUE(module.declaresInput(0U)) << "unknown must keep declaring every input";
+}
+
 // UNKNOWN MEANS YES. Words that are not SPIR-V must leave every channel declared, because the alternative - narrowing
 // by an empty answer - would silently strip a stage's real inputs.
 TEST(VkVertexInputTest, AModuleThatCannotBeReadDeclaresEverything)

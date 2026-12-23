@@ -155,7 +155,10 @@ and every cache has a witness a test can read.**
   command that lives one frame - and the revision half is what keeps a host that edits its instance buffer every frame from leaving one upload per revision behind
   (`VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload`, `AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce`). Cost: one walk of the stream
   table per frame, O(entries), under the lock `endFrame` already takes; the binding clear runs only for an entry that IS stale, one entry copy per geometry that
-  named it (`../decisions/ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md`).
+  named it (`../decisions/ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md`). A host release also cancels matching
+  PENDING copies in every batch (`dropUploads`, review 57): they are erased, their bindings already cleared, and their
+  device-local buffers parked, so a later `batchCompleted` cannot publish bytes the host released; `ContentImages` counts
+  every dropped resident/pending row in its `released` progress figure.
 - **A refused fill is remembered** (`G11`, review 19 `Z13`): `StreamEntry::failed` records the revision an upload failed
   at, so a broken stream answers null from then on - one report, no second allocation or copy - exactly as
   `ProgramEntry::failed` and `GeometryEntry::failed` already behave. A NEW revision is new bytes, so it retries there,
@@ -164,7 +167,9 @@ and every cache has a witness a test can read.**
 ### 2.6 Shape vs extent: a resize does not recompile a pipeline
 
 - **What it is**: the ATTACHMENT SET is decided by the **shape** (colour / depth formats, sample count); images and views by the **extent**. `planTarget`
-  therefore answers Rebuild / ResizeInPlace / Repair (`TargetDecision`; this module's `TargetPlan.hpp` is the unit, `planTarget` the verb).
+  therefore answers Rebuild / ResizeInPlace / Repair (`TargetDecision`; this module's `TargetPlan.hpp` is the unit, `planTarget` the verb). `Repair` is only
+  the unusable extent (`SizeUnknown`): a never-built record has no attachments and answers `Rebuild` (review 57; the former
+  `Repair/Bootstrap` branch was removed rather than overridden in `TargetTable`).
 - **Why**: `G1` (shape and size are two concepts) + `G9` (a new format or sample count only extends the shape table) + `G10` (a resize pays no recompile).
 - **Boundary**: `ResizeInPlace` keeps the shape, and the shape is the WHOLE pipeline key half that describes the attachments; `Rebuild` is the only path that changes
   it. Nothing is created per attachment set any more, so a load op cannot split the set into variants (see §2.7 and `F4`).
@@ -197,8 +202,10 @@ and every cache has a witness a test can read.**
   barrier (`VUID-VkImageMemoryBarrier2-oldLayout-01211`, measured). On a SINGLE-SAMPLED set the two names resolve to ONE
   image, which therefore has ONE record (`TargetObjects::depthPictureLayout`) and the `depth_picture` role is simply
   absent, so the next pass transitions it back (`VkShadowTest.ASingleSampledMapDrawnAgainStatesItsDepthAgain`). A `shareDepth`
-  target states the LENDER's record for that image - one image, one layout record, held in the lender
-  (`TargetObjects::depth_lender`), with the borrow indirection inside the record's own accessors - and the barrier that follows
+  target states the LENDER's record for that image - one image, one layout record, observed WEAKLY by the borrower
+  (`TargetObjects::depth_lender`) while the claiming frame's `PassTarget` keeps the lender strong until the pass ends
+  (review 57; a self-borrow or a borrow of a lender that itself borrows is refused, and the extent check reads the built
+  lender's record) - with the borrow indirection inside the record's own accessors - and the barrier that follows
   transitions nothing and is recorded for exactly that reason: it is the execution dependency between the lender's pass and the
   borrower's LOAD. A failed frame logs the lender's previous record before a borrowing pass opens and restores it from the
   frame's rewind log (in reverse order when several moves touched the record); `resetLayouts()` resets only the set's own
@@ -357,6 +364,8 @@ and every cache has a witness a test can read.**
   error to report, and the two wiring defects each have their own. The clause each refusal leads with is `memoryRefusalClause` (one per value, tested by walking the
   vocabulary); the numbers are added by the device. The pool builds the report under its lock and calls the sink after releasing it, because a host diagnostic
   route may call back into the pool or the device; `HostBuffer`'s factory forwards the pool's refusal from both its creation check and the allocation that follows.
+  A caller that holds another lock across an allocation (a target build holds `TargetTable`'s map lock) opens a thread-local
+  `MemoryFailureBatch`: reports from that thread are captured and delivered through `MemoryAllocator::deliverFailure` after the lock is released (review 57).
 - **Why**: `allocate` has six call sites and five of them need only "did it work" — handing the reason back means asking every call site to remember to use it, and they
   will not. That is exactly the defect that was fixed: `vkAllocateMemory`'s `VkResult` was dropped and **device loss was read all the way through as "out of video
   memory"**, with the host retrying on a dead device (audit `A1`).
@@ -387,6 +396,11 @@ and every cache has a witness a test can read.**
   no zero-size guard), and the copy is how a rule gets added to one path and missed by another; `scripts/check_vk_buffer_creation.py` (ctest `vk_buffer_creation`)
   fails the day a `VkBufferCreateInfo` appears in code anywhere else under the plugin. The verbs have their own header because they are about buffers, not about the
   content ABI - `ReadbackStaging` includes the factory without the content vocabulary (`C10`).
+- **Allocation reports are captured across the target table's build lock** (review 57): `TargetTable::ensure` holds
+  `map_mutex_` while building attachments, and an allocation failure inside it reaches the host sink synchronously. A
+  `MemoryFailureBatch` thread-local capture defers those reports until `ensureLocked` returns; `ensure` then forwards
+  them through `MemoryAllocator::deliverFailure` outside the map lock, so a host sink may re-enter `peek` / `release`
+  without deadlocking. Witness: `VkContentTargetTest.AnAllocationReportMayReadAndReleaseTheTableWithoutDeadlocking`.
 
 ### 2.13 Diagnostics carry a code, a subject and a limit: the sentence is for people, the values are for the host (`G4` / `G11`)
 
@@ -524,6 +538,17 @@ and every cache has a witness a test can read.**
   `VkContentImagesTest.ManyTexturesInOneBatchPromoteAndReplaceByIdentity`,
   `VkMemoryAllocatorTest.ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly`,
   `VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`.
+- **Release, compiler and persistence edges (review 57)**: `ContentGeometry::dropUploads` cancels pending stream copies
+  in every active batch as well as resident rows (parking their buffers and counting releases), so a release announced
+  before `batchCompleted` cannot be resurrected; `ContentImages::releaseTexture` adds every dropped entry to
+  `Progress::releases`, and the sampler/shader metadata rules follow the built record rather than a stale declaration
+  (`VkResidencyTest.ReleasingABufferCancelsItsPendingStreamCopy`,
+  `VkContentImagesTest.ReleasingResidentAndPendingRevisionsCountsEveryEntry`,
+  `VkResidencyTest.AFailedRepublishDoesNotLeaveTheGeometryKeyResident`,
+  `VkVertexInputTest.ANonVertexStageDeclaresNoInputsAndAFailedCompileClearsMetadata`). `PipelineCacheFile::write` uses
+  one temporary path per write and `read` classifies an `exists` error as `Unreadable`, not `Missing`
+  (`VkPipelineCacheFileTest.TwoWritersToOneDirectoryKeepOneWholeBlob`,
+  `VkPipelineCacheFileTest.AnUnreadableDirectoryIsNotMissing`).
 - **A pass' SELECTION is applied at the same place as its state and its program override** (`G1` `G10`, 2026-11-27): a
   `PassSelection::Opaque` pass (a depth map) answers "not recorded" for a command the sort calls transparent, so the plan
   stays empty and the recorder skips exactly that command - the pass' other commands keep theirs. The command list is never
@@ -583,13 +608,17 @@ and every cache has a witness a test can read.**
   does **not** wait for the frames in flight (`R6`), so it can erase the entry at any moment — a boolean answer resolved by a second `lookup` was one lock late, and that
   call answered null for exactly that release (`G4`: one call, one answer; `G10`: the window was a lifetime the caller had to re-prove). The answer is a `shared_ptr`, so a
   release announced right after the call parks the record instead of destroying it — **and the pass handle keeps it** (§2.20), so the record cannot be destroyed while a
-  frame that already resolved it is still recording. **The refusal report is spoken outside the map lock**: `ensureLocked` builds the diagnostic under it (where the episode
-  lives) and `ensure` hands the copied sink the value after unlocking, so a host report route calling `peek` / `release` back into the table cannot deadlock.
+  frame that already resolved it is still recording. A borrowed target also returns the strong LENDER share through `ensure`'s `lender_out` (only on a non-null answer),
+  which the frame's `PassTarget` holds for the pass; the table's record observes its lender weakly, so releasing the lender is not pinned by an unused borrower
+  (review 57). **The refusal report is spoken outside the map lock**: `ensureLocked` builds the diagnostic under it (where the episode lives) and `ensure` hands the copied
+  sink the value after unlocking, so a host report route calling `peek` / `release` back into the table cannot deadlock. Allocation reports raised inside the locked
+  build travel the same way through a thread-local `MemoryFailureBatch`.
   Witnesses: `TargetTableTest.EnsureWithoutASessionAnswersNoRecord` (the refusal is the same spelling — a null record, no entry),
   `VkMultiSessionTest.AReleaseCannotTakeAwayTheRecordAPassHasJustResolved` (the answer is whole after an erasing release),
   `VkMultiSessionTest.AReleaseRacingTheFramesClaimsNeverLeavesAPassWithoutATarget` (the interleaving is not forced; every interleaving must have a legal answer) and
   `VkMultiSessionTest.APassHandleKeepsItsTargetAliveAfterARelease` (the park's release act runs first, then the handle still names a live record — ASan reports a
-  heap-use-after-free with the old borrowing handle).
+  heap-use-after-free with the old borrowing handle), `VkContentTargetTest.ReleasingALenderTargetDoesNotPinItsImagesBehindABorrower` (weak observation) and
+  `VkContentTargetTest.ABorrowChainAndASelfBorrowAreRefused` / `ABorrowExtentIsCheckedAgainstTheBuiltLender` (borrow graph rules, review 57).
 - **Why one table**: the map and the claims answer the same question — "what is this target now, and who may touch it". With two tables a release had to do half in each place
   and a test had to drive two objects at once (`G1`); merged, `release(target)` is one call ("the entry leaves the map + the record goes to the park") and `drain()` clears
   records and claims together. The claim books still hold their own lock (another driver's per-pass claim must not queue behind one build).
@@ -598,6 +627,19 @@ and every cache has a witness a test can read.**
   window belongs to one session (`WindowOccupied`).
 - **When a conflict happens**: once two drivers are lent out by `RenderDevice::createFrameDriver()`, the conflict is exercised by a claim set impersonating "another driver" and by
   `VkMultiSessionTest`'s concurrent cases; a single driver never conflicts.
+- **The borrow graph and target records are validated by their built facts (review 57)**: a borrow chain is refused
+  (`borrow_source_unreadable`) because a lender that borrows owns no single-sample picture; a self borrow is refused by
+  name (`borrow_source_missing`) before it can form a `shared_ptr` cycle; the extent check compares the built lender's
+  dimensions, not current host declarations; and an unbuilt record that matches the requested shape takes the Rebuild
+  path instead of returning a Bootstrap placeholder with no attachments. `TargetObjects::depth_lender` is a weak
+  observation (`PassTarget` holds the lender strong for the frame that claimed it), so releasing a lender does not pin
+  its images behind live borrower records. Depth readback (`DeviceReadback`) and `TargetTable::Peek` read the built
+  record's `borrowed_depth`/depth picture, never the host's current `RenderTarget::depthSource()`.
+  Witnesses: `VkContentTargetTest.ABorrowChainAndASelfBorrowAreRefused`,
+  `VkContentTargetTest.ABorrowExtentIsCheckedAgainstTheBuiltLender`,
+  `VkContentTargetTest.ReleasingALenderTargetDoesNotPinItsImagesBehindABorrower`,
+  `VkContentTargetTest.ATargetWithNoAttachmentsIsNeverHandedBackAsABootstrapRecord`,
+  `VkContentTargetTest.DepthReadbackFollowsTheBuiltRecordNotTheCurrentBorrowDeclaration`.
 
 ### 2.19 The recording path is batched, shadowed and named (`G10` / `G11`)
 
@@ -661,7 +703,10 @@ and every cache has a witness a test can read.**
   walk with one rule, and `PassMode` states only what the walker does with its answer: a recorded frame acquires the
   window's image and counts what it ran, a warm-up does neither. The resolution is one function too
   (`resolveFrameHead`), so the warm-up's separate texture path is gone and a prepared texture is found resident by the
-  frame that samples it (§2.21).
+  frame that samples it (§2.21). A pass with no effect (`passHasEffect`) is skipped before it claims or counts anything;
+  a recorded window pass claims its sampled targets before acquiring a surface image, and a frame whose acquire already
+  failed (`window_refused`) does not ask again; a packet with no camera (`view.camera.present == false`) is neither
+  planned/compiled nor recorded (review 57).
 - **The frame's own state has an owner** (`FrameRecording`, the driver's): what it claimed, the depths it lends, the
   records it moved, the timestamp sample buffer, its counters and its labels. Those were a dozen locals in one long
   function and, in part, stack containers rebuilt per frame; they are one value the frame's phases read and write,
@@ -711,7 +756,11 @@ and every cache has a witness a test can read.**
   `StreamKey` for streams; review 55), so a frame that samples one texture twice or reads one buffer twice finds its
   own pending copy in O(1) instead of walking the batch's pending list. PROMOTION KEEPS ONE RESIDENT ROW PER TEXTURE (`TextureId`): a newer
   revision parks the row it supersedes, and an older copy completing after a newer one is parked instead of resurrecting
-  it; `releaseTexture` drops every revision of the object. The resident row is found through the `resident_by_id` index
+  it; `releaseTexture` drops every revision of the object and counts each dropped resident/pending row. A host release of
+  a buffer cancels matching pending stream copies in every batch without clearing another reader's bindings twice
+  (review 57), and a pending texture revision whose live source `ref()` moved before `batchCompleted` is retired rather
+  than briefly published (`VkContentImagesTest.APendingRevisionSupersededBeforeCompletionIsRetired`). A failed geometry
+  `republish` forgets its residency key (`residency.forget(ref)`) so the remembered refusal stays observable. The resident row is found through the `resident_by_id` index
   (review 56) rather than a walk of the texture table, and the pending count / bytes are maintained where the pending
   books change so `progress()` is O(1). Witnesses: `VkContentImagesTest.ManyTexturesInOneBatchPromoteAndReplaceByIdentity`,
   `VkContentImagesTest.PendingTotalsFollowCompletedAbandonedReleasedUploads`.
@@ -753,7 +802,14 @@ and every cache has a witness a test can read.**
 - **No stage is dropped silently**: a `Compute` stage used to be `continue`d past, so an entry that resolved NOTHING was
   cached as compiled and the draw was reported as a missing *graphics* stage. This backend stages no compute program,
   and that is the entry's own refusal now (`vk.content.program_refused`, a sentence that says so), cached like every
-  other failure.
+  other failure. A program with two vertex (or two fragment) stages is refused by the same code before a second
+  `VkShaderModule` is created (review 57), instead of overwriting/leaking the first module
+  (`VkContentDrawTest.ADuplicateStageIsRefusedRatherThanOverwritingItsModule`); `ShaderCompiler::compileStage` records
+  input locations only for a vertex stage and clears its metadata at entry so a reused `SpirvModule` cannot keep a
+  previous stage's answer. A driver pipeline refusal is remembered in `ContentPrograms::Impl::refused_pipelines` per
+  `ContentPipelineKey` (failure + sentence), so one failing state costs one `vkCreateGraphicsPipelines` attempt and one
+  report until the key changes or its program is withdrawn (review 57;
+  `VkContentProgramsTest.ADriverRefusedPipelineIsRememberedOncePerKey`).
 - **Boundary**: the rule is the GRAPHICS pipeline's. A compute pipeline (M2) states its own requirement, and the SDK keeps
   allowing any stage list - an empty program is a legal editing state (`clearStages()` then `addStage()`) and a value,
   not a claim about how it will be used (`graphics-rendering.md` F20).
@@ -802,6 +858,16 @@ and every cache has a witness a test can read.**
 
 ### 2.24 A frame answers for the picture it promised (`G1` / `G3` / `G4`)
 
+- **Skipped work stays skipped on every path (review 57)**: `claimPasses` does not claim a `PassDraw` with no effect
+  (`passHasEffect`), `resolveFrameHead`/`recordPass` do not plan or index camera-less packets, and a window pass claims
+  its sampled targets before acquiring an image (with `window_refused` preventing retries inside one frame). A refused
+  content command reports no dropped lights (`setupCall` counts only draws actually issued), a depth-only source is a
+  legal full-screen source at binding 0, and the present transition passes the frame's `BarrierTally`. Witnesses:
+  `VkFrameRecordTest.APassWhoseDrawAnnouncesNoEffectIsNotClaimedOrBuilt`,
+  `VkPrepareUploadTest.APacketWithoutACameraIsNotPreparedOrCompiled`,
+  `VkWindowPresentTest.ARebuildThatFailsIsRetriedByTheNextFrame`,
+  `VkContentDrawTest.ADepthOnlyTargetIsAFullscreenSource`,
+  `VkContentDrawTest.AScenePacketReachingTheFullscreenRecorderIsRefused`; the present tally is included on window frames.
 - **What it was**: two answers a frame that did not run gave were not its own. A window frame whose submit or fence
   failed answered `Skipped`: `rewindUnrunFrame` gave the acquired image back (clearing `window_acquired`) before the
   present block read that same flag, so the `Lost` branch was UNREACHABLE - and the two consumers that act only on `Lost`
@@ -985,8 +1051,11 @@ and every cache has a witness a test can read.**
   `VUID-vkCmdSetPolygonModeEXT-fillModeNonSolid-07424`) - the capability bit already says `Wireframe` is unavailable;
   and a texture format is refused before `vkCreateImage` unless the device's `VkFormatProperties` backs both
   `SAMPLED_IMAGE` and `TRANSFER_DST` (`textureFormatFeatures` / `supportsTextureFormat`, matching the image's usages and
-  `VUID-vkCmdCopyBufferToImage-dstImage-01997`). Witnesses: `VkStateMappingTest.PolygonModesAndTopologiesMapOneToOne`'s
-  feature-gated rows and `VkBackendTest.ATextureFormatIsUploadableOnlyWhenTheDeviceBacksSamplingAndTransfer`.
+  `VUID-vkCmdCopyBufferToImage-dstImage-01997`). A sample count above Vulkan's 64 is refused by
+  `ensureBuildableSamples` even when it is a power of two (review 57:
+  `CoreTimelineTest.APowerOfTwoAboveSixtyFourIsNotASampleCount`). Witnesses:
+  `VkStateMappingTest.PolygonModesAndTopologiesMapOneToOne`'s feature-gated rows and
+  `VkBackendTest.ATextureFormatIsUploadableOnlyWhenTheDeviceBacksSamplingAndTransfer`.
 - **Boundary**: `DynamicRendering`'s stack arrays are sized by the API's 8 (`kMaxColorAttachments`) and trust the table to
   have refused more (review 25 `B1`); the extent has no API ceiling, so it is the device's answer alone.
 - **Cases**: `VkContentTargetTest.ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn` (the request is the REPORTED
@@ -1008,6 +1077,14 @@ and every cache has a witness a test can read.**
   image more than the minimum, which supported composite mode), so the request restates nothing and asks for nothing
   the surface refused (review 29; review 31 corrected the earlier "every field is one the surface states" wording,
   which held for the extent and the composite MODE SET and not for those three).
+- **Surface capability belongs to the session, not to one handle** (review 57): `DeviceWindows::surfacesEnabled()` says whether
+  the instance was created with the served surface extensions and `swapchainEnabled()` whether the device enabled
+  `VK_KHR_swapchain`; both are set from the presentation mode and machine availability independently of whether the
+  creation handle was valid, so a valid `Handle` supplied after bring-up can still attach (otherwise `createSurfaceTarget`
+  refuses with its explicit reason). On X11, `createXcbSurface` always goes through `openXcb`, which reopens a connection
+  that `xcb_connection_has_error` reports dead, so a restarted X server can be served by a new window handle. The present
+  transition passes the frame's `BarrierTally` (`WindowTarget::recordPresentTransition(commands, tally)`), so
+  `Device::recordingNumbers` counts it with the frame's other barriers.
 - **Which pair wins is ONE rule** (`G3` / `G7`): the FIRST pair of the HIGHEST rank, where rank 2 is an 8-bit sRGB image
   format, rank 1 any `SRGB_NONLINEAR` colour space, rank 0 anything else - within one rank the surface's own order
   decides. The rank is the engine's transfer-function rule, not a taste: the passes write linear, an off-screen 8-bit
@@ -1170,6 +1247,11 @@ and every cache has a witness a test can read.**
   sentence for the frame's report instead of replacing it with a generic "did not hand out an image".
   Case: `VkWindowPresentTest.ARebuildThatFailsIsRetriedByTheNextFrame` (the refusal injected through
   `Device::setMemoryBlockCreator`, the repair required of the next frame, and the pool's sentence heard as the cause).
+- **An invalid creation handle does not strand a later valid window (review 57)**: surface capability is enabled at
+  instance/device creation whenever the mode presents and the loader offers the extensions, independent of whether a
+  window is present at bring-up; `surfacesEnabled()` / `swapchainEnabled()` gate a later target attach. XCB connection
+  liveness is checked on every surface creation (a dead connection is reopened). Witness:
+  `VkWindowPresentTest.AValidWindowAfterAnInvalidHandleCanStillPresent`.
 - **An unready presenter names its own cause** (`G4`, review 19 `Z14`): a window pass whose presenter exists but cannot present
   answers `vk.window.not_ready` with the window's own state (`WindowTarget::presentationState`: `Detached` / `NotAttached`, and
   `NoSwapchain` for a warm-up - a recorded frame asks the acquire, whose failure is `vk.window.acquire_failed` with the target's
@@ -1203,7 +1285,10 @@ and every cache has a witness a test can read.**
   depth of another extent answers `vk.target.borrow_extent_mismatch` when the host announces it, so the reason arrives with the
   announcement rather than at the first resize (a capability, not a difference - review 8 `K6`).
 - **Constraints**: `C5`, `C8`, `N2`.
-- **Acceptance**: `MsaaTest`, `ContentTargetTest`, `OffscreenClearTest`, `DeferredTest`,
+- **Acceptance**: `MsaaTest`, `ContentTargetTest` (including `ABorrowChainAndASelfBorrowAreRefused`,
+  `ABorrowExtentIsCheckedAgainstTheBuiltLender`, `ReleasingALenderTargetDoesNotPinItsImagesBehindABorrower`,
+  `ATargetWithNoAttachmentsIsNeverHandedBackAsABootstrapRecord` and
+  `AnAllocationReportMayReadAndReleaseTheTableWithoutDeadlocking`), `OffscreenClearTest`, `DeferredTest`,
   `TargetClaimFrameTest.ABorrowedDepthIsTheLendersToHold` (the borrow edge is a claim) and
   `VkFrameRecordTest.ADepthOnlyClearKeepsTheDrawnPicture` (a depth-only clear keeps the picture) plus
   `VkWindowPresentTest.AWindowFrameIsDrawnAndPresented`'s frame loop, which forces a presented image to be acquired again and is
@@ -1234,7 +1319,8 @@ and every cache has a witness a test can read.**
   stage does not read is neither declared nor fetched - it would otherwise be a validation warning ("attribute at location N not consumed by vertex shader") and a
   pipeline nobody wrote. When the module cannot be read the answer is "declares everything", so narrowing only ever happens on proof (`G10`).
 - **Constraints**: `C4`, `C7`, `N3`.
-- **Acceptance**: `ContentDrawTest`, `VariantTest`, `VertexInputTest`, `BuiltinProgramTest`, `BarrierPlanTest`.
+- **Acceptance**: `ContentDrawTest` (including duplicate-stage refusal and the depth-only fullscreen source),
+  `VariantTest`, `VertexInputTest` (including non-vertex / failed-compile metadata), `BuiltinProgramTest`, `BarrierPlanTest`.
 - **Caveat**: `P6` (the ring only grows between frames).
 
 ### 3.1.6 F6 Fullscreen drawing
@@ -1244,9 +1330,14 @@ and every cache has a witness a test can read.**
   `planFullscreen()` **forces** `DepthPolicy::Disabled`. A declared import the picture set leaves no binding for is
   reported (`vk.content.screen_import_skipped`) and samples the stand-in. A source with more than `kFullscreenSamplerBindings`
   colour attachments is refused (`vk.content.screen_source_too_wide`) and the draw is skipped instead of recording a partial
-  source; a source whose depth is declared unread (`setDepthPromotion(false)`) binds no depth picture.
+  source; a source whose depth is declared unread (`setDepthPromotion(false)`) binds no depth picture. A source with no
+  colour views but a readable depth picture is still a source (review 57): the depth occupies binding 0; only a source
+  with neither a colour picture nor a depth picture is refused as `FullscreenNoSource`. A scene packet reaching the
+  full-screen recorder is refused with `WrongPath` (the reverse of the content path's guard), and light counts are
+  reported only when the draw is actually issued.
 - **Constraints**: `C7`, `N3`.
-- **Acceptance**: `ContentDrawTest`'s `AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays`, `ShadowTest`'s
+- **Acceptance**: `ContentDrawTest`'s `AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays`,
+  `ADepthOnlyTargetIsAFullscreenSource` (a readable depth-only source binds at slot 0), `ShadowTest`'s
   `AFullscreenPassShadesWithTheMapItResolved`, `DeferredTest`'s `AFullscreenProgramReadsTheSourceDepthAtTheBindingAfterItsColours`,
   `AFullscreenProgramReadsItsImportedTextureAfterTheSourcePictures`,
   `ASingleSampledUnreadDepthIsNotBoundToTheFullscreenAbi` and `AFullscreenSourceWithMoreColoursThanTheAbiIsRefused`.
@@ -1275,10 +1366,13 @@ and every cache has a witness a test can read.**
 ### 3.1.8 F8 The constant ring
 
 - **Behaviour**: `beginFrame()` resets the cursor to zero; each draw takes one `sliceSize()` slice and the four blocks (material / lights / draw / shadow) are written at
-  fixed offsets; every uniform binding is DYNAMIC and the offset travels with `vkCmdBindDescriptorSets`.
+  fixed offsets; every uniform binding is DYNAMIC and the offset travels with `vkCmdBindDescriptorSets`. A rejected slice advances the cursor and records the
+  frame's whole unmet extent (review 57), so `beginFrame` grows once to what the frame asked for instead of one slice per frame.
 - **Constraints**: `C5`, `N4`.
 - **Acceptance**: `VkUniformRingTest.ASteadyFrameCreatesNoRingAndBuildsNoSet`,
-  `VkUniformRingTest.TwoDrawablesWithDifferentMaterialsShareTheRing`.
+  `VkUniformRingTest.TwoDrawablesWithDifferentMaterialsShareTheRing`,
+  `VkFrameScratchTest.AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand` (rejected slices still advance the
+  demand cursor so `beginFrame` grows to the whole frame's unmet need, review 57).
 - **Caveat**: `P6`.
 
 ### 3.1.9 F9 Descriptor-set cache
@@ -1313,7 +1407,10 @@ and every cache has a witness a test can read.**
   refusal reaches the sink with its requested/limit numbers; every refusal has its own clause and `Ok` has none;
   exact-fit / leading splits and whole-block release / reuse through the id index: `VkMemoryAllocatorTest.ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly`,
   `VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`), `VkMemoryFailureTest.AReadbackAboveTheBufferCeilingIsUnsupportedNotFailed`
-  (the readback's mapping of the buffer ceiling is `Unsupported`, not `Failed`).
+  (the readback's mapping of the buffer ceiling is `Unsupported`, not `Failed`). A failure sink that must not be called
+  under a caller's lock is deferred through `MemoryFailureBatch` / `deliverFailure` (review 57). Each live range carries a
+  monotonic generation token written into `MemorySlice::token`, so releasing a stale copy after the pool reused its
+  offset/size frees nothing (`VkMemoryAllocatorTest.AStaleCopyOfAReleasedSliceCannotFreeTheNextAllocation`, review 57).
 - **Caveat**: `P7` (whether it can be mapped depends on the memory type; the pool opens before the first consumer of memory).
 
 ### 3.1.11 F11 Readback
@@ -1328,7 +1425,9 @@ and every cache has a witness a test can read.**
 - **Which formats can be read is a classification, not a surprise**: pure depth formats (D16 / D32 / D32F, MSAA resolving its
   resolve image) are read, and D24 answers `Unsupported` through the SDK's `depthBytesPerTexel` (`Readback.hpp`) - "this device never will", the answer a
   host gates its feature on (review 8 `K6`). A BORROWED depth answers `Invalid`, because the request names an image this target does not have - the caller reads
-  the SOURCE target. The depth format always comes from the record (`TargetShape::depth_format`), never the host's current `RenderTarget::depthFormat()`.
+  the SOURCE target. The refusal follows the BUILT record (`TargetTable::Peek::borrowed_depth` / `TargetObjects::borrowsDepth`), not the host's live
+  `RenderTarget::depthSource()` declaration, and a record without a picture answers `Unsupported` (review 57). The depth format always comes from the record
+  (`TargetShape::depth_format`), never the host's current `RenderTarget::depthFormat()`.
 - **Constraints**: `C1`, `R3`, `R28`.
 - **Phase one reads values, not records** (A3-01): a refusal answerable before waiting takes a snapshot through `TargetTable::peek` under the map lock (`built` / `fresh` /
   the engine shape); the record itself is rebuilt in place by `ensure` and handed to the park by `release` to be destroyed outside the table, so reading its fields again
@@ -1341,10 +1440,12 @@ and every cache has a witness a test can read.**
 ### 3.1.12 F12 Pipeline cache
 
 - **Behaviour**: one `VkPipelineCache` per session is passed to both `vkCreateGraphicsPipelines` sites; `shutdown()` writes the blob from `vkGetPipelineCacheData` into
-  a device-keyed file (strictly validated, written atomically); the next `initialize()` loads it through `pInitialData`; when the driver refuses it, the plugin **retries
-  once without the data**.
+  a device-keyed file (strictly validated, written atomically under a per-write temporary name, review 57); the next `initialize()` loads it through `pInitialData`;
+  when the driver refuses it, the plugin **retries once without the data**. An `exists`/stat error is `Unreadable`, not a silent `Missing` (review 57).
 - **Constraints**: `C9`, `N5`.
-- **Acceptance**: `VkPipelineCacheFileTest.*` (5 cases, no device needed), `VkPipelineCacheSessionTest.*` (4 cases).
+- **Acceptance**: `VkPipelineCacheFileTest.*` (7 cases, no device needed), `VkPipelineCacheSessionTest.*` (4 cases).
+  The concurrent-writer and unreadable-directory cases pin the unique temporary path and the `Unreadable` classification
+  (review 57).
 - **Caveat**: `P9`, `P10`, `P11`.
 
 ### 3.1.13 F13 Device clock
@@ -1895,7 +1996,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **342 cases / 53 suites** (2026-12-23; 340 pass, 2 environment skips), `test_graphics` **795 / 88** (2026-12-10, `--gtest_list_tests`). The target map, the shapes and the claims are one
+- `test_vk` **365 cases / 54 suites** (2026-12-23; 363 pass, 2 environment skips), `test_graphics` **795 / 88** (2026-12-10, `--gtest_list_tests`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

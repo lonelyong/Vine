@@ -17,6 +17,25 @@ VN_BACKEND_VK_NS_BEGIN
 namespace
 {
 
+/// @brief The active thread-local failure capture (see MemoryFailureBatch); null unless a caller is deferring reports.
+thread_local std::vector<MemoryRefusalReport>* active_failure_capture = nullptr;
+
+}
+
+MemoryFailureBatch::MemoryFailureBatch(std::vector<MemoryRefusalReport>& captured) noexcept
+  : previous_(active_failure_capture)
+{
+    active_failure_capture = &captured;
+}
+
+MemoryFailureBatch::~MemoryFailureBatch()
+{
+    active_failure_capture = previous_;
+}
+
+namespace
+{
+
 /// @brief The alignment a block's own size is rounded to (it also keeps a slice of a small resource from sharing a page).
 constexpr VkDeviceSize kBlockAlignment = 64U * 1024U;
 
@@ -192,6 +211,7 @@ struct MemoryAllocator::Impl {
         VkDeviceSize size{ 0 };
         MemoryTiling tiling{ MemoryTiling::Optimal };
         bool         live{ false };
+        std::uint64_t token{ 0 }; // Generation of this live range; 0 for free ranges (review 57).
 
         /** @brief Gets the first byte past this range. */
         VkDeviceSize end() const noexcept
@@ -224,6 +244,8 @@ struct MemoryAllocator::Impl {
     /// walking every block the pool opened.
     std::unordered_map<std::uint32_t, Block*> blocks_by_id{};
     std::uint32_t                            next_block_id{ 1 };
+    /// Generation stamped on each live range and carried by its slice (review 57).
+    std::uint64_t                            next_slice_token_{ 1 };
 
     /**
      * @brief Gets the pool's numbers WITH the lock held (the caller owns it; see @c lock).
@@ -350,10 +372,10 @@ struct MemoryAllocator::Impl {
      * @param size   Bytes taken.
      * @param tiling   The resource's tiling.
      */
-    static void takeAt(Block& block, const std::size_t index, const VkDeviceSize offset, const VkDeviceSize size, const MemoryTiling tiling)
+    static void takeAt(Block& block, const std::size_t index, const VkDeviceSize offset, const VkDeviceSize size, const MemoryTiling tiling, const std::uint64_t token = 0U)
     {
         const Range free = block.ranges[index];
-        const Range live{ offset, size, tiling, true };
+        const Range live{ offset, size, tiling, true, token };
         const bool  leading  = offset > free.offset;
         const bool  trailing = live.end() < free.end();
         const auto  at       = block.ranges.begin() + static_cast<std::ptrdiff_t>(index);
@@ -479,6 +501,8 @@ bool MemoryAllocator::open(const VolkDeviceTable&                  table,
     impl->granularity    = granularity > 1U ? granularity : 1U;
     impl->block_sizes    = block_sizes;
     impl->numbers        = MemoryStats{};
+    impl->next_block_id  = 1;
+    impl->next_slice_token_ = 1;
     return true;
 }
 
@@ -500,6 +524,7 @@ void MemoryAllocator::close() noexcept
     impl->blocks.clear();
     impl->blocks_by_id.clear();
     impl->next_block_id = 1;
+    impl->next_slice_token_ = 1;
     impl->numbers       = MemoryStats{};
     impl->table         = nullptr;
     impl->device        = VK_NULL_HANDLE;
@@ -579,9 +604,31 @@ bool MemoryAllocator::acceptsBufferSize(const VkDeviceSize bytes, const MemoryPu
         return true;
     }
     if (sink) {
-        sink(report);
+        if (active_failure_capture != nullptr) {
+            active_failure_capture->push_back(report);
+        }
+        else {
+            sink(report);
+        }
     }
     return false;
+}
+
+void MemoryAllocator::deliverFailure(const MemoryRefusalReport& report) const noexcept
+{
+    MemoryFailureSink sink;
+    {
+        const std::lock_guard<std::mutex> held(impl->lock);
+        sink = impl->sink;
+    }
+    if (sink) {
+        if (active_failure_capture != nullptr) {
+            active_failure_capture->push_back(report);
+        }
+        else {
+            sink(report);
+        }
+    }
 }
 
 void MemoryAllocator::setFailureSink(MemoryFailureSink sink)
@@ -674,11 +721,12 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
                     if (!offset.has_value()) {
                         continue;
                     }
-                    Impl::takeAt(*candidate, index, *offset, requirements.size, tiling);
+                    const std::uint64_t token = impl->next_slice_token_++;
+                    Impl::takeAt(*candidate, index, *offset, requirements.size, tiling, token);
                     ++impl->numbers.allocations;
                     impl->numbers.used_bytes += requirements.size;
                     impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
-                    return succeed(MemorySlice{ candidate->memory, *offset, requirements.size, candidate->id });
+                    return succeed(MemorySlice{ candidate->memory, *offset, requirements.size, candidate->id, token });
                 }
             }
 
@@ -695,16 +743,22 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
             if (!offset.has_value()) {
                 return refuse(MemoryRefusal::Internal, VK_SUCCESS);
             }
-            Impl::takeAt(*block, 0U, *offset, requirements.size, tiling);
+            const std::uint64_t token = impl->next_slice_token_++;
+            Impl::takeAt(*block, 0U, *offset, requirements.size, tiling, token);
             ++impl->numbers.allocations;
             impl->numbers.used_bytes += requirements.size;
             impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
-            return succeed(MemorySlice{ block->memory, *offset, requirements.size, block->id });
+            return succeed(MemorySlice{ block->memory, *offset, requirements.size, block->id, token });
         };
         result = place();
     }
     if (sink) {
-        sink(report);
+        if (active_failure_capture != nullptr) {
+            active_failure_capture->push_back(report);
+        }
+        else {
+            sink(report);
+        }
     }
     return result;
 }
@@ -727,7 +781,7 @@ void MemoryAllocator::release(MemorySlice& slice) noexcept
     bool        found = false;
     for (; index < block->ranges.size(); ++index) {
         const Impl::Range& range = block->ranges[index];
-        if (range.live && range.offset == slice.offset && range.size == slice.size) {
+        if (range.live && range.offset == slice.offset && range.size == slice.size && range.token == slice.token) {
             found = true;
             break;
         }

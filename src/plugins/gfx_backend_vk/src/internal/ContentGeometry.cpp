@@ -433,7 +433,17 @@ struct ContentGeometry::Impl {
             return;
         }
         clearBindings([&doomed](const std::shared_ptr<const StreamEntry>& named) { return named == doomed; });
-        if (doomed->buffer == VK_NULL_HANDLE) {
+        parkDiscarded(doomed);
+    }
+
+    /**
+     * @brief Parks one pending entry whose bindings were ALREADY cleared (the bulk release path, review 57).
+     *
+     * @param doomed The pending entry (null or bufferless entries are ignored).
+     */
+    void parkDiscarded(const std::shared_ptr<StreamEntry>& doomed)
+    {
+        if (doomed == nullptr || doomed->buffer == VK_NULL_HANDLE) {
             return;
         }
         const std::weak_ptr<const void> named = doomed;
@@ -650,9 +660,12 @@ struct ContentGeometry::Impl {
      * - ONE PASS PER TABLE, NOT ONE PER BUFFER (review 56): a geometry release names every channel, primitive index
      *   and primitive instance buffer of its shape, so clearing and erasing once per buffer walked every geometry and
      *   stream once per shape buffer.
+     * - THE PENDING COPIES ARE THIS TABLE'S TOO (review 57): a release announced while a frame has recorded an upload
+     *   but not yet proven it cancels that copy as well. Leaving it in the batch would let the next `batchCompleted`
+     *   publish the bytes the host just released - the next frame would find them resident again.
      *
      * @param buffers Buffer addresses to drop (null entries are ignored).
-     * @return Uploaded streams dropped.
+     * @return Uploaded streams dropped (resident rows and pending copies).
      */
     std::size_t dropUploads(const std::span<const void*> buffers)
     {
@@ -671,6 +684,23 @@ struct ContentGeometry::Impl {
                 ++dropped;
             }
             it = next;
+        }
+        for (auto& [batch, book] : batches) {
+            (void)batch;
+            for (auto pending = book.pending.begin(); pending != book.pending.end();) {
+                const std::shared_ptr<StreamEntry>& entry = pending->second;
+                if (entry == nullptr || !listed(entry->sourceAddress())) {
+                    ++pending;
+                    continue;
+                }
+                const std::shared_ptr<StreamEntry> doomed = std::move(pending->second);
+                pending                                   = book.pending.erase(pending);
+                if (doomed->buffer != VK_NULL_HANDLE) {
+                    ++stream_releases_;
+                    ++dropped;
+                }
+                parkDiscarded(doomed);
+            }
         }
         return dropped;
     }
@@ -834,6 +864,9 @@ struct ContentGeometry::Impl {
                 // filled), or a SHAPE the row was not built for. One comparison per binding, nothing allocated, so a
                 // steady frame pays nothing here (see `bindingsCurrent`).
                 if (!bindingsCurrent(*found->second, description) && republish(found->second, description, record, why) == nullptr) {
+                    // The failed republish left a failed cache row; the residency key must not remain Resident over it
+                    // (review 57), or no later frame could not re-admit the key and observe the remembered refusal.
+                    (void)residency.forget(ref);
                     return nullptr;
                 }
                 admissions.noteUsed(ref, *found->second);

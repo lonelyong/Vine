@@ -1,9 +1,12 @@
 #include <vine/backend_vk/internal/PipelineCacheFile.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -145,7 +148,14 @@ std::vector<std::byte> PipelineCacheFile::read(const std::filesystem::path& dire
 {
     const std::filesystem::path path = directory / kFileName;
     std::error_code             error;
-    if (!std::filesystem::exists(path, error)) {
+    const bool                  exists = std::filesystem::exists(path, error);
+    if (error) {
+        // AN ERROR IS NOT "MISSING" (review 57): an unreadable directory is a file that exists but could not be asked
+        // about, which the device reports as discarded rather than silently treating the session as a first run.
+        refusal = PipelineCacheRefusal::Unreadable;
+        return {};
+    }
+    if (!exists) {
         refusal = PipelineCacheRefusal::Missing;
         return {};
     }
@@ -183,8 +193,18 @@ bool PipelineCacheFile::write(const std::filesystem::path& directory,
         return false;
     }
 
-    const std::filesystem::path path    = directory / kFileName;
-    const std::filesystem::path partial = directory / (std::string(kFileName) + ".tmp");
+    const std::filesystem::path path = directory / kFileName;
+    // ONE TEMP NAME PER WRITE (review 57): two sessions sharing a cache directory must not truncate or rename the same
+    // temporary file. The stamp, thread hash, sequence and stack address keep same-process writers apart and make a
+    // cross-process collision practically impossible without a platform-specific temporary-file API.
+    static std::atomic<std::uint64_t> next_sequence{ 0U };
+    const auto                        sequence = next_sequence.fetch_add(1U, std::memory_order_relaxed);
+    const auto                        stamp    = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto                        thread   = std::hash<std::thread::id>{}(std::this_thread::get_id());
+    const auto                        token    = reinterpret_cast<std::uintptr_t>(&path);
+    const std::filesystem::path       partial  = directory / (std::string(kFileName) + ".tmp." + std::to_string(stamp) + "." +
+                                                              std::to_string(thread) + "." + std::to_string(sequence) + "." +
+                                                              std::to_string(token));
     {
         std::ofstream stream(partial, std::ios::binary | std::ios::trunc);
         if (!stream) {

@@ -191,6 +191,13 @@ struct ContentPrograms::Impl {
     std::unordered_map<vn::graphics::ContentRef, std::vector<std::uint32_t>> program_variants;
     /// The built pipelines, as SHARED HANDLES (see PipelineHandle): a frame that resolved one keeps it alive.
     std::unordered_map<ContentPipelineKey, std::shared_ptr<PipelineHandle>, ContentPipelineKeyHash> pipelines;
+    /// A driver refusal remembered per pipeline key (review 57): one `vkCreateGraphicsPipelines` attempt and one
+    /// report per key instead of retrying the same failing state every frame. Cleared with its program.
+    struct PipelineRefusal {
+        PipelineFailure failure{ PipelineFailure::DriverRefused };
+        vn::String      why{};
+    };
+    std::unordered_map<ContentPipelineKey, PipelineRefusal, ContentPipelineKeyHash> refused_pipelines;
     /// The pipeline keys grouped by the program identity they were built for (review 56): a program release withdraws
     /// its pipelines without scanning the whole pipeline table.
     std::unordered_map<vn::graphics::ContentRef, std::vector<ContentPipelineKey>> program_pipelines;
@@ -269,6 +276,7 @@ struct ContentPrograms::Impl {
             for (const ContentPipelineKey& key : listed->second) {
                 const auto found = pipelines.find(key);
                 if (found == pipelines.end()) {
+                    (void)refused_pipelines.erase(key);
                     continue;
                 }
                 doomed_pipelines.push_back(std::move(found->second));
@@ -401,6 +409,8 @@ struct ContentPrograms::Impl {
         entry.source = description;
 
         const std::vector<std::string> defines = variant.defines();
+        bool                           has_vertex{ false };
+        bool                           has_fragment{ false };
         for (const vn::graphics::ShaderStage& stage : description->stages()) {
             if (stage.type == vn::graphics::ShaderStageType::Compute) {
                 // NO STAGE IS DROPPED SILENTLY: this backend stages no compute program, and an entry that quietly
@@ -410,6 +420,25 @@ struct ContentPrograms::Impl {
                 entry.failed = true;
                 why          = vn::String(u8"vk: this backend stages no compute program (the content path is graphics only)");
                 break;
+            }
+            // ONE STAGE PER KIND (review 57): a graphics pipeline states one vertex and one fragment module. A second
+            // stage of a kind used to overwrite the first module handle and leak it, and made the pipeline's stage
+            // depend on the list's order; the program is refused by name instead, before the second module is built.
+            if (stage.type == vn::graphics::ShaderStageType::Vertex) {
+                if (has_vertex) {
+                    entry.failed = true;
+                    why          = vn::String(u8"vk: a program declares more than one vertex stage; a graphics pipeline states one vertex stage");
+                    break;
+                }
+                has_vertex = true;
+            }
+            else {
+                if (has_fragment) {
+                    entry.failed = true;
+                    why          = vn::String(u8"vk: a program declares more than one fragment stage; a graphics pipeline states one fragment stage");
+                    break;
+                }
+                has_fragment = true;
             }
             SpirvModule spirv;
             if (!compileStage(stage, defines, spirv, why)) {
@@ -514,6 +543,11 @@ struct ContentPrograms::Impl {
         const auto found = pipelines.find(key);
         if (found != pipelines.end()) {
             return found->second;
+        }
+        if (const auto refused = refused_pipelines.find(key); refused != refused_pipelines.end()) {
+            failure = refused->second.failure;
+            why     = refused->second.why;
+            return nullptr;
         }
 
         std::vector<VkVertexInputBindingDescription>   input_bindings   = bindings;
@@ -673,6 +707,10 @@ struct ContentPrograms::Impl {
             // used to forward "the content pipeline could not be built" for a screen pipeline.
             failure = PipelineFailure::DriverRefused;
             why     = vn::String(u8"vk: the graphics pipeline could not be built (see the loader's report)");
+            const auto refused = refused_pipelines.emplace(key, PipelineRefusal{ failure, why });
+            if (refused.second) {
+                program_pipelines[key.identity.program].push_back(key);
+            }
             return nullptr;
         }
         ++created_;
@@ -875,6 +913,7 @@ struct ContentPrograms::Impl {
             }
         }
         pipelines.clear();
+        refused_pipelines.clear();
         program_pipelines.clear();
     }
 

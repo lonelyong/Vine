@@ -216,6 +216,56 @@ struct ScratchDevice {
 
 } // namespace
 
+TEST(VkFrameScratchTest, AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand)
+{
+    // REVIEW 57: after the ring filled, each rejected draw recorded only one slice of unmet demand (the cursor stopped
+    // moving), so beginFrame grew by doubling once per frame instead of to what the rejected frame actually asked for.
+    ScratchDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    FrameScratch scratch;
+    ASSERT_TRUE(scratch.create(fixture.table,
+                               fixture.handles.device,
+                               fixture.allocator,
+                               256U,
+                               fixture.content_layout,
+                               fixture.draw_layout,
+                               fixture.fullscreen_layout));
+
+    scratch.beginFrame();
+    VkDeviceSize first  = 0;
+    VkDeviceSize second = 0;
+    ASSERT_TRUE(scratch.reserveSlice(first));
+    ASSERT_TRUE(scratch.reserveSlice(second));
+    ASSERT_GT(second, first);
+
+    std::size_t accepted = 2U;
+    VkDeviceSize ignored = 0;
+    while (scratch.reserveSlice(ignored)) {
+        ++accepted;
+    }
+    ASSERT_GT(accepted, 2U);
+    const std::size_t extra_unmet = accepted * 2U;
+    for (std::size_t index = 0U; index < extra_unmet; ++index) {
+        EXPECT_FALSE(scratch.reserveSlice(ignored));
+    }
+
+    const std::uint64_t builds_before = scratch.ringBuilds();
+    scratch.beginFrame();
+    EXPECT_EQ(scratch.ringBuilds(), builds_before + 1U) << "the demand did not trigger one ring rebuild";
+
+    // THE NEXT FRAME CAN SERVE EVERY SLICE THE PREVIOUS ONE ASKED FOR.
+    const std::size_t total = accepted + extra_unmet;
+    for (std::size_t index = 0U; index < total; ++index) {
+        VkDeviceSize slice = 0;
+        ASSERT_TRUE(scratch.reserveSlice(slice)) << "slice " << index << " of the grown ring was refused";
+    }
+
+    scratch.destroy();
+}
+
 TEST(VkFrameScratchTest, AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame)
 {
     ScratchDevice fixture;

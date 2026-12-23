@@ -64,10 +64,12 @@ class VN_BACKEND_VK_API PassTarget final {
      * - The record arrives as the build call's own answer (`TargetTable::ensure`), so "this pass may draw here" and
      *   "this record is alive while it does" are one statement and neither can be made without the other.
      *
-     * @param images The attachment set; the handle shares ownership of it for as long as the handle lives.
+     * @param images      The attachment set; the handle shares ownership of it for as long as the handle lives.
+     * @param lender_hold The strong lender share of a borrowing set (see TargetTable::ensure), kept until this
+     *                    handle dies so a released lender's depth picture stays alive for the frame that attaches it.
      * @return The target, with its extent and compatibility read now.
      */
-    static PassTarget forTarget(std::shared_ptr<TargetObjects> images) noexcept;
+    static PassTarget forTarget(std::shared_ptr<TargetObjects> images, std::shared_ptr<TargetObjects> lender_hold = {}) noexcept;
 
     /**
      * @brief Builds the target a WINDOW pass draws into.
@@ -189,6 +191,7 @@ class VN_BACKEND_VK_API PassTarget final {
 
   private:
     std::shared_ptr<TargetObjects>        images_{}; ///< The off-screen attachment set this handle keeps alive.
+    std::shared_ptr<TargetObjects>        lender_hold_{}; ///< The lender's record kept alive while this pass attaches its depth.
     WindowTarget*                        window_{ nullptr };
     VkExtent2D                           extent_{};
     const RenderPassCompatibility*       compatibility_{ nullptr }; ///< Borrowed from the record or window it names.

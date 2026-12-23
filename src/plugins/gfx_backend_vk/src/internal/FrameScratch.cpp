@@ -426,8 +426,17 @@ struct FrameScratch::Impl {
     [[nodiscard]] bool reserveSlice(VkDeviceSize& slice) noexcept
     {
         const VkDeviceSize size = sliceSize();
-        if (ring.buffer == VK_NULL_HANDLE || ring.cursor + size > ring.capacity) {
+        if (ring.buffer == VK_NULL_HANDLE) {
             ring.demand = std::max(ring.demand, ring.cursor + size);
+            return false;
+        }
+        if (ring.cursor + size > ring.capacity) {
+            // THE FRAME'S WHOLE UNMET DEMAND, NOT ONE REJECTED SLICE (review 57): a frame whose draws run past the ring
+            // must still be allowed to report the rest of what it asked for, or the next beginFrame grows only to one
+            // slice past the old capacity and the frame stays truncated for several doublings. The cursor keeps the
+            // attempted extent for this frame and is reset by beginFrame.
+            ring.cursor += size;
+            ring.demand = std::max(ring.demand, ring.cursor);
             return false;
         }
         slice = ring.cursor;

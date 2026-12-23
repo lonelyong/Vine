@@ -49,8 +49,12 @@
 #include <vine/math/Transform3.hpp>
 #include <vine/math/Vector3.hpp>
 
+#include <vine/backend_vk/internal/ContentCaches.hpp>
 #include <vine/backend_vk/internal/ContentDraw.hpp>
 #include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/FrameHead.hpp>
+#include <vine/backend_vk/internal/FrameScratch.hpp>
+#include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/ShaderCompiler.hpp>
 
 #include "PlanTestSupport.hpp"
@@ -573,6 +577,69 @@ std::array<int, 4> pixelAt(const std::vector<std::uint8_t>& pixels, int x, int y
     const std::size_t index = (static_cast<std::size_t>(y) * kTargetSize + static_cast<std::size_t>(x)) * 4U;
     return { pixels[index + 0U], pixels[index + 1U], pixels[index + 2U], pixels[index + 3U] };
 }
+
+/**
+ * @brief The caches, frame scratch and entry points a direct `ContentDraw::recordFullscreen` probe needs.
+ *
+ * @details
+ * - WHY THIS EXISTS. The wrong-path guard sits inside the recorder verb, while the frame protocol routes on the
+ *   packet's own kind - so pinning that a scene packet reaching the full-screen verb is refused (and issues nothing)
+ *   needs the verb itself, over a ready cache/scratch pair rather than a whole frame.
+ */
+struct RecorderDevice {
+    sptr<vn::graphics::RenderBackend> backend;
+    vn::backend_vk::Handles           handles{};
+    VolkDeviceTable                   table{};
+    vn::backend_vk::MemoryAllocator   allocator;
+    vn::backend_vk::ContentCaches     caches;
+    vn::backend_vk::FrameScratch      scratch;
+    bool                              ready{ false };
+
+    RecorderDevice()
+    {
+        backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+        if (backend == nullptr || !backend->initialize()) {
+            return;
+        }
+        auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+        if (device == nullptr) {
+            return;
+        }
+        handles = device->handles();
+        if (handles.device == VK_NULL_HANDLE || handles.physical == VK_NULL_HANDLE) {
+            return;
+        }
+        volkLoadDeviceTable(&table, handles.device);
+        VkPhysicalDeviceMemoryProperties memory{};
+        vkGetPhysicalDeviceMemoryProperties(handles.physical, &memory);
+        if (!allocator.open(table, handles.device, memory, 0U, 0U, 1U)) {
+            return;
+        }
+        if (!caches.create(table, handles.device, handles.physical, allocator, 0U)) {
+            return;
+        }
+        if (!scratch.create(table,
+                            handles.device,
+                            allocator,
+                            0U,
+                            caches.contentSetLayout(),
+                            caches.drawSetLayout(),
+                            caches.fullscreenSetLayout())) {
+            return;
+        }
+        ready = true;
+    }
+
+    ~RecorderDevice()
+    {
+        scratch.destroy();
+        caches.destroy();
+        allocator.close();
+        if (backend != nullptr) {
+            backend->shutdown();
+        }
+    }
+};
 
 } // namespace
 
@@ -1694,6 +1761,56 @@ TEST(VkContentDrawTest, AComputeStageIsRefusedRatherThanDropped)
     backend->shutdown();
 }
 
+TEST(VkContentDrawTest, ADuplicateStageIsRefusedRatherThanOverwritingItsModule)
+{
+    // REVIEW 57: a program is one vertex and one fragment module. A second stage of the same kind used to overwrite
+    // the first handle (leaking its VkShaderModule) and let the pipeline silently take the last stage in the list; the
+    // program is refused by name instead, before a second module is created.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    auto duplicate_fragment = vn::make_shared<ShaderProgram>();
+    duplicate_fragment->setName(u8"vk_duplicate_fragment_program");
+    duplicate_fragment->addStage(ShaderStage{ ShaderStageType::Vertex, String(kVertexStage), String(u8"main") });
+    duplicate_fragment->addStage(ShaderStage{ ShaderStageType::Fragment, String(kFragmentStage), String(u8"main") });
+    duplicate_fragment->addStage(ShaderStage{ ShaderStageType::Fragment, String(kFragmentStage), String(u8"main") });
+
+    const sptr<RenderTarget> target   = makeTarget();
+    const sptr<Geometry>     geometry = makeTriangle();
+
+    DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+    command.program             = duplicate_fragment;
+    command.program_description = duplicate_fragment->description();
+
+    auto commands = std::make_shared<std::vector<DrawItem>>();
+    commands->push_back(std::move(command));
+
+    DrawPacket draw;
+    draw.kind        = DrawKind::Scene;
+    draw.view.camera = identityCamera();
+    draw.commands    = commands;
+    (void)backend->executeFrame(drawingFrame(target.get(), std::move(draw)));
+
+    bool saw_refusal = false;
+    for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+        if (diagnostic.code.std_u8str_view() != u8"vk.content.program_refused") {
+            continue;
+        }
+        saw_refusal = true;
+        EXPECT_NE(diagnostic.message.std_u8str_view().find(u8"more than one fragment stage"), std::u8string_view::npos)
+            << "the sentence must name the duplicate fragment stage";
+    }
+    EXPECT_TRUE(saw_refusal) << "a program with two fragment stages was accepted instead of refused";
+
+    backend->shutdown();
+}
+
 TEST(VkContentDrawTest, AFragmentOnlyProgramIsAWholeFullScreenProgram)
 {
     // THE OTHER SIDE OF THE SAME RULE (review 19 Z16): a full-screen draw states its own vertex stage (the engine's
@@ -1818,6 +1935,86 @@ TEST(VkContentDrawTest, AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays)
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
     backend->shutdown();
+}
+
+TEST(VkContentDrawTest, ADepthOnlyTargetIsAFullscreenSource)
+{
+    // REVIEW 57: a depth-only target has no colour views, so its readable depth picture is the source's whole binding
+    // set (binding 0). `recordFullscreen` used to refuse every empty colour list as `FullscreenNoSource` before
+    // reaching its depth-slot branch.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    auto map = vn::make_shared<RenderTarget>();
+    map->setName(String(u8"vk_depth_source"));
+    map->attachDepth(RenderTarget::DepthFormat::D32F);
+    map->setSize(kTargetSize, kTargetSize);
+
+    // Give the map a layout record by drawing a depth-only clear into it.
+    {
+        FrameDescription map_frame;
+        FrameDescription::Pass entry;
+        entry.pass = vn::test::framePassForTest();
+        PassDraw pass;
+        pass.target                = map.get();
+        pass.attachment_policy     = AttachmentPolicy{};
+        pass.attachment_policy->clear_depth = true;
+        entry.draw                 = std::move(pass);
+        map_frame.passes.push_back(std::move(entry));
+        ASSERT_EQ(backend->executeFrame(map_frame), PresentOutcome::Skipped);
+    }
+
+    const sptr<RenderTarget>  destination = makeTarget();
+    const sptr<ShaderProgram> sample      = makeFragmentOnlyProgram(kScreenSampleFragment);
+
+    DrawPacket fullscreen_draw;
+    fullscreen_draw.kind                = DrawKind::Fullscreen;
+    fullscreen_draw.view.camera         = identityCamera();
+    fullscreen_draw.source              = map.get();
+    fullscreen_draw.program_description = sample->description();
+    ASSERT_EQ(backend->executeFrame(fullscreenFrame(destination.get(), std::move(fullscreen_draw))), PresentOutcome::Skipped);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U)
+        << "a depth-only source was refused instead of binding its readable depth picture";
+    EXPECT_EQ(backend->frameReport().counters->draw_packets, 1U);
+
+    backend->shutdown();
+}
+
+TEST(VkContentDrawTest, AScenePacketReachingTheFullscreenRecorderIsRefused)
+{
+    // REVIEW 57: the full-screen verb is the screen path's and performs its own path guard, like `record`'s reverse
+    // guard. A scene packet passed directly to `recordFullscreen` used to be recorded as a full-screen triangle with
+    // the screen ABI; it is refused with `vk.content.wrong_path` and issues no recording command.
+    RecorderDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    vn::backend_vk::FrameHead        head;
+    vn::backend_vk::ContentDraw      recorder(fixture.caches, fixture.scratch);
+    vn::backend_vk::ContentDraw::DrawScope scope{};
+    scope.head     = &head;
+    scope.commands = reinterpret_cast<VkCommandBuffer>(static_cast<std::uintptr_t>(1U)); // never touched before the guard
+
+    DrawPacket draw;
+    draw.kind        = DrawKind::Scene;
+    draw.view.camera = identityCamera();
+
+    vn::backend_vk::FrameHead::DrawPlan      plan{};
+    vn::backend_vk::ContentRefusal           refusal;
+    vn::backend_vk::ContentDraw::LightCounts lights;
+    recorder.recordFullscreen(scope, draw, plan, {}, &refusal, &lights);
+
+    ASSERT_TRUE(refusal.isRefused()) << "a scene packet was recorded as a full-screen draw";
+    EXPECT_TRUE(std::u8string_view(refusal.code()) == u8"vk.content.wrong_path");
+    EXPECT_EQ(refusal.category(), vn::graphics::DiagnosticCategory::ContentSkipped);
+    EXPECT_FALSE(refusal.message().empty());
+    EXPECT_EQ(lights.announced, 0U);
+    EXPECT_EQ(lights.represented, 0U);
+    EXPECT_EQ(recorder.stateCommands(), 0U) << "a refused packet issued a recording command";
 }
 
 TEST(VkContentDrawTest, TheFragmentStageSeesTheSdksFrontFace)

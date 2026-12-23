@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <vector>
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 
@@ -115,6 +116,9 @@ struct MemorySlice
     VkDeviceSize   offset{ 0 };              ///< Where the range starts inside that block.
     VkDeviceSize   size{ 0 };                ///< How many bytes the range is.
     std::uint32_t  block{ 0 };               ///< The allocator's id of the block (see MemoryAllocator::release).
+    /// The generation of the live range this slice names (review 57): releasing a stale COPY after the range was
+    /// released and the same block range reallocated must not free the new owner's bytes.
+    std::uint64_t  token{ 0 };
 
     /** @brief Answers whether this slice names memory (a cleared slice, or one a refused allocate returned, does not). */
     bool valid() const noexcept
@@ -183,6 +187,32 @@ struct MemoryRefusalReport
 
 /** @brief Receives every allocation's outcome: the ONE place a refusal becomes a sentence (see MemoryAllocator). */
 using MemoryFailureSink = std::function<void(const MemoryRefusalReport&)>;
+
+/**
+ * @brief Captures allocation reports on THIS THREAD instead of invoking the installed sink, until the guard dies.
+ *
+ * @details
+ * - WHY: `TargetTable::ensure` builds a target under its map lock, and an allocation failure inside that build reaches
+ *   the device's diagnostic sink synchronously; a host sink may call back into the target table (`peek` / `release`),
+ *   which would deadlock on the non-recursive map lock. The target table opens one of these around the locked build,
+ *   delivers the captured reports after releasing the lock, and the sink re-enters cleanly (review 57).
+ * - A THREAD'S OWN CAPTURE ONLY: another driver's allocation on another thread keeps its sink untouched.
+ * - NESTED GUARDS restore the previous capture, so an outer scope receives everything the inner one did not consume.
+ */
+class VN_BACKEND_VK_API MemoryFailureBatch final {
+  public:
+    /** @brief Starts capturing this thread's reports into @p captured (previous capture saved). */
+    explicit MemoryFailureBatch(std::vector<MemoryRefusalReport>& captured) noexcept;
+
+    /** @brief Restores the previous thread capture. */
+    ~MemoryFailureBatch();
+
+    MemoryFailureBatch(const MemoryFailureBatch&)            = delete;
+    MemoryFailureBatch& operator=(const MemoryFailureBatch&) = delete;
+
+  private:
+    std::vector<MemoryRefusalReport>* previous_{ nullptr };
+};
 
 /**
  * @brief Creates one block's `VkDeviceMemory`: the ONE device call this unit makes, as an injectable seam.
@@ -456,6 +486,17 @@ class VN_BACKEND_VK_API MemoryAllocator final
      * @param sink Consumer of every report, or empty to clear.
      */
     void setFailureSink(MemoryFailureSink sink);
+
+    /**
+     * @brief Delivers one captured rejection report through the currently installed sink, outside the pool's lock.
+     *
+     * @details
+     * - Used by a caller that deferred reports across a lock it could not report under (see @ref MemoryFailureBatch).
+     *   The sink is copied under the pool's lock and invoked after releasing it, exactly like a live report.
+     *
+     * @param report The captured report.
+     */
+    void deliverFailure(const MemoryRefusalReport& report) const noexcept;
 
     /**
      * @brief Installs the seam that creates a block's memory (see MemoryBlockCreator).

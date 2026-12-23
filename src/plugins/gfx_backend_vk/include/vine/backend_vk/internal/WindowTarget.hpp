@@ -213,8 +213,9 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      *   that image states as its starting point (see @ref beginPass).
      *
      * @param commands The command buffer the frame is being recorded into (outside any rendering instance).
+     * @param tally    Receives the transition dependency and barrier, or null (the frame passes its recorder tally).
      */
-    void recordPresentTransition(VkCommandBuffer commands);
+    void recordPresentTransition(VkCommandBuffer commands, BarrierTally* tally = nullptr);
 
     /** @brief Presents the acquired image (the submit that produced it must have completed). */
     [[nodiscard]] vn::graphics::PresentOutcome present() override;

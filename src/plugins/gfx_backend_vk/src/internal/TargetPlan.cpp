@@ -24,17 +24,15 @@ TargetDecision planTarget(const TargetDesc& current_desc, const bool current_bui
     }
 
     // 2. Compatibility changed: the attachment set's shape, or which images it owns (`sampled_depth`), and every
-    //    pipeline compiled against it are no longer the same class. This OUTRANKS the load-op repairs below, because
-    //    those repairs are instructions about attachment contents: "no GPU object changes, the first pass in clears"
-    //    is a lie once the attachment set itself has to be rebuilt - and the rebuilt set carries `fresh`, so its
-    //    first pass clears without a Repair action anyway. Rebuild also wins over a simultaneous extent change.
+    //    pipeline compiled against it are no longer the same class. Rebuild wins over a simultaneous extent change.
     if (!(current_desc.shape == wanted.shape) || current_desc.sampled_depth != wanted.sampled_depth) {
         return { TargetAction::Rebuild, RepairReason::None };
     }
 
-    // 3. Never built: the first pass in has to clear, because an UNDEFINED colour image cannot be loaded.
+    // 3. Never built: the record has no attachments to draw into, so it is built here - a matching stored
+    //    description is not a reason to hand back an empty record.
     if (!current_built) {
-        return { TargetAction::Repair, RepairReason::Bootstrap };
+        return { TargetAction::Rebuild, RepairReason::None };
     }
 
     // 4. Same shape, new extent: replace the images and views, re-point the per-frame descriptors that

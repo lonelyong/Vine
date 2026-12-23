@@ -790,7 +790,7 @@ VkSemaphore WindowTarget::renderFinishedSemaphore() const noexcept
     return impl->renderFinishedOfAcquiredImage();
 }
 
-void WindowTarget::recordPresentTransition(const VkCommandBuffer commands)
+void WindowTarget::recordPresentTransition(const VkCommandBuffer commands, BarrierTally* const tally)
 {
     if (commands == VK_NULL_HANDLE || impl == nullptr || !impl->image_acquired || impl->image_index >= impl->images.size()) {
         return;
@@ -798,13 +798,15 @@ void WindowTarget::recordPresentTransition(const VkCommandBuffer commands)
     // THE TRANSITION IS TWO ROWS OF THE BARRIER TABLE: colour attachment -> present, with the record written by the same
     // call (see BarrierPlan::transitionImage). The table owns the layouts, the stage masks and the access masks, so this
     // function names none of them and cannot pair a layout with the wrong mask. The next acquire of this image then
-    // starts from Present (see beginPass).
+    // starts from Present (see beginPass). The tally counts this dependency with the frame's other recorded barriers
+    // (review 57: the present transition used to be invisible to `Device::recordingNumbers`).
     (void)transitionImage(*impl->device.table,
                           commands,
                           impl->images[impl->image_index],
                           impl->image_layouts[impl->image_index],
                           ImageLayout::Present,
-                          VK_IMAGE_ASPECT_COLOR_BIT);
+                          VK_IMAGE_ASPECT_COLOR_BIT,
+                          tally);
 }
 
 vn::graphics::PresentOutcome WindowTarget::present()

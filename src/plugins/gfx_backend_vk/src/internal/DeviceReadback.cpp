@@ -263,7 +263,6 @@ vn::graphics::DepthReadback Device::readDepthImage(const vn::graphics::ImageRef&
     // decides the texel width, the aspect mask and the decode, so the three cannot disagree. It is picked with the
     // record under the gate and handed to the decode.
     std::optional<vn::graphics::RenderTarget::DepthFormat> format;
-    const vn::graphics::RenderTarget*                    target = image.target();
 
     // THE TWO REFUSAL PHASES OF A DEPTH READBACK, before and after the device stop (see readImage):
     // - A BORROWED DEPTH NAMES NOTHING ON THIS TARGET - the image belongs to the lender (RenderTarget::shareDepth) - so
@@ -279,8 +278,8 @@ vn::graphics::DepthReadback Device::readDepthImage(const vn::graphics::ImageRef&
         if (!peek.built) {
             return ReadbackStatus::NotReady;
         }
-        if (target->depthSource() != nullptr) {
-            return ReadbackStatus::Invalid;
+        if (peek.borrowed_depth) {
+            return ReadbackStatus::Invalid; // the built record's depth belongs to its lender
         }
         if (!peek.shape.depth_format.has_value()) {
             return ReadbackStatus::Invalid;
@@ -300,8 +299,8 @@ vn::graphics::DepthReadback Device::readDepthImage(const vn::graphics::ImageRef&
         return ReadbackStatus::Ok;
     };
     const auto record_pick = [&](TargetObjects& images, ReadbackSource& source) -> ReadbackStatus {
-        if (target->depthSource() != nullptr) {
-            return ReadbackStatus::Invalid; // a borrowed depth is the lender's image (see the pre-gate note)
+        if (images.borrowsDepth()) {
+            return ReadbackStatus::Invalid; // the BUILT record borrows its depth, whatever the host declares now
         }
         const std::optional<vn::graphics::RenderTarget::DepthFormat> picked = images.desc.shape.depth_format;
         if (!picked.has_value()) {
@@ -317,8 +316,12 @@ vn::graphics::DepthReadback Device::readDepthImage(const vn::graphics::ImageRef&
         if (!texel_width.has_value()) {
             return ReadbackStatus::Unsupported;
         }
+        const VkImage picture = images.depthPicture();
+        if (picture == VK_NULL_HANDLE) {
+            return ReadbackStatus::Unsupported; // the record owns no picture to copy
+        }
         format             = picked;
-        source.image       = images.depthPicture();
+        source.image       = picture;
         source.aspect      = depthAspectMask(images.depthFormat());
         source.layout      = images.depthPictureLayout();
         source.extent      = VkExtent3D{ static_cast<std::uint32_t>(images.width()), static_cast<std::uint32_t>(images.height()), 1U };

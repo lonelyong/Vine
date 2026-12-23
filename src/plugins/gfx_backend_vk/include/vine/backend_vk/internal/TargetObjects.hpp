@@ -146,14 +146,14 @@ struct TargetObjects {
     bool depth_borrowed{ false };
     /// THE LENDER'S RECORD: the picture, its view and the layout that image is in all belong to it, so a borrowing target
     /// answers every question about its depth through this record instead of copying any of the three (see
-    /// @ref depthAttachmentImage / @ref depthAttachmentView / @ref depthAttachmentLayout). Holding it is the same lifetime
-    /// rule the seam states for this edge - `DepthView` keeps the lending target alive - and it is what makes those
-    /// answers cheap: the recording path may not take the table's lock to look the lender up (`C3` / `C5`).
-    /// @note THIS DOES NOT KEEP THE LENDER'S IMAGES ALIVE PAST THE LENDER'S RELEASE. The device's park still destroys them
-    /// once the completion watermark passes; what refuses such a frame is `TargetTable::ensure`, which needs the lender's
-    /// map entry and answers `vk.target.borrow_source_missing` when it is gone. The edge is also ONE WAY (a borrower
-    /// never lends in return), so it cannot form a cycle.
-    std::shared_ptr<TargetObjects> depth_lender{};
+    /// @ref depthAttachmentImage / @ref depthAttachmentView / @ref depthAttachmentLayout).
+    /// @note IT IS A WEAK OBSERVATION (review 57): the borrower's own frame keeps the lender's record alive through
+    /// `PassTarget`'s borrow hold from claim to clear, and a target the device is not drawing through must not pin the
+    /// lender's images past the lender's release. Once the park destroys the released lender this observation expires
+    /// and @ref built answers false; the next `TargetTable::ensure` then refuses with `vk.target.borrow_source_missing`
+    /// unless the lender has been built again. The edge is ONE WAY (a borrower never lends in return), so it cannot
+    /// form a cycle.
+    std::weak_ptr<TargetObjects> depth_lender{};
     /// The lender's picture VIEW as it was when this record was last compared (`TargetTable::ensure`): a snapshot used
     /// only to notice that the lender rebuilt its picture. The live image and view always come from @ref depth_lender.
     VkImageView borrowed_depth_view{ VK_NULL_HANDLE };
@@ -257,13 +257,21 @@ struct TargetObjects {
     /** @brief Gets the DEPTH VIEW a pass ATTACHES: the owned one, or the lender's picture when this target borrows. */
     VkImageView depthAttachmentView() const noexcept
     {
-        return depth_borrowed ? (depth_lender != nullptr ? depth_lender->depthPictureView() : VK_NULL_HANDLE) : depth_view;
+        if (!depth_borrowed) {
+            return depth_view;
+        }
+        const std::shared_ptr<TargetObjects> lender = depth_lender.lock();
+        return lender != nullptr ? lender->depthPictureView() : VK_NULL_HANDLE;
     }
 
     /** @brief Gets the DEPTH IMAGE a pass ATTACHES: the owned one, or the lender's picture when this target borrows. */
     VkImage depthAttachmentImage() const noexcept
     {
-        return depth_borrowed ? (depth_lender != nullptr ? depth_lender->depthPicture() : VK_NULL_HANDLE) : depth;
+        if (!depth_borrowed) {
+            return depth;
+        }
+        const std::shared_ptr<TargetObjects> lender = depth_lender.lock();
+        return lender != nullptr ? lender->depthPicture() : VK_NULL_HANDLE;
     }
 
     /**
@@ -273,7 +281,8 @@ struct TargetObjects {
      */
     ImageLayout lenderDepthLayout() const noexcept
     {
-        return depth_lender != nullptr ? depth_lender->depthPictureLayout() : ImageLayout::Undefined;
+        const std::shared_ptr<TargetObjects> lender = depth_lender.lock();
+        return lender != nullptr ? lender->depthPictureLayout() : ImageLayout::Undefined;
     }
 
     /**
@@ -302,8 +311,8 @@ struct TargetObjects {
             depth_layout = layout;
             return;
         }
-        if (depth_lender != nullptr) {
-            depth_lender->setDepthPictureLayout(layout);
+        if (const std::shared_ptr<TargetObjects> lender = depth_lender.lock(); lender != nullptr) {
+            lender->setDepthPictureLayout(layout);
         }
     }
 
@@ -332,8 +341,8 @@ struct TargetObjects {
     void setDepthPictureLayout(ImageLayout layout) noexcept
     {
         if (depth_borrowed) {
-            if (depth_lender != nullptr) {
-                depth_lender->setDepthPictureLayout(layout);
+            if (const std::shared_ptr<TargetObjects> lender = depth_lender.lock(); lender != nullptr) {
+                lender->setDepthPictureLayout(layout);
             }
             return;
         }

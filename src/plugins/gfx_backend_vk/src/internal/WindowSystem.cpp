@@ -335,7 +335,7 @@ bool WindowSystem::createSurface(const VkInstance instance, const vn::windowing:
 #if !defined(_WIN32) && !defined(__APPLE__)
 bool WindowSystem::Impl::createXcbSurface(const VkInstance instance, const void* window, VkSurfaceKHR& surface, vn::String* why)
 {
-    if (connection == nullptr && !openXcb(why)) {
+    if (!openXcb(why)) {
         return false;
     }
     const auto create = reinterpret_cast<CreateSurfaceFn<XcbSurfaceCreateInfo>>(vkGetInstanceProcAddr(instance, "vkCreateXcbSurfaceKHR"));

@@ -504,6 +504,34 @@ TEST(VkFrameRecordTest, APassWithNoEffectIsNotAScope)
     backend->shutdown();
 }
 
+TEST(VkFrameRecordTest, APassWhoseDrawAnnouncesNoEffectIsNotClaimedOrBuilt)
+{
+    // REVIEW 57: a `PassDraw` present with neither an attachment policy nor a packet is still no effect (the SDK's
+    // `passHasEffect`); the claim walk used to claim its target and build/clear it anyway while counting zero passes.
+    auto backend = openBackend();
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> shared = makeColourTarget();
+    FrameDescription         frame;
+    FrameDescription::Pass  entry;
+    entry.pass = vn::test::framePassForTest();
+    PassDraw pass;
+    pass.target  = shared.get(); // names a target, but announces neither a clear nor a draw packet
+    entry.draw   = std::move(pass);
+    frame.passes.push_back(std::move(entry));
+
+    const Ran ran = run(*backend, frame, shared);
+    expectRecord(ran, 0, 0, "empty draw pass");
+    EXPECT_FALSE(device->targetTable().peek(shared.get()).built) << "an effect-less pass claimed and built its target";
+
+    backend->shutdown();
+}
+
 TEST(VkFrameRecordTest, AnEntryThatNamesNoPassIsNothingToRun)
 {
     // THE SDK'S RULE (see RenderFrameExecutor::executeFrame): an entry with a null pass is NOTHING TO RUN. A frame

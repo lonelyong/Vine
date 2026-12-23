@@ -19,11 +19,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <future>
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <vine/Buffer.hpp>
@@ -904,6 +908,254 @@ TEST(VkContentTargetTest, ABorrowedDepthRejectsTheFragmentTheLenderAlreadyCovere
     EXPECT_EQ(backend->readDepthImage(borrower).status, ReadbackStatus::Invalid);
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentTargetTest, DepthReadbackFollowsTheBuiltRecordNotTheCurrentBorrowDeclaration)
+{
+    // REVIEW 57: a depth readback is answered by the BUILT record. Checking the live `RenderTarget::depthSource()`
+    // before the gate let a stale declaration skip the borrow refusal and copy a null `VkImage`; the same mismatch in
+    // the other direction refused a readable owned depth.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    AttachmentPolicy clear;
+    clear.color = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
+    clear.clear_depth = true;
+
+    const sptr<RenderTarget> lender = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> borrower = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    borrower->shareDepth(depthViewOf(lender));
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(borrower.get());
+    ASSERT_EQ(backend->executeFrame(drawingFrame(borrower.get(), clear, PassRenderState{}, {})), vn::graphics::PresentOutcome::Skipped);
+    ASSERT_TRUE(device->targetTable().peek(borrower.get()).built);
+
+    // THE HOST DROPS THE BORROW EDGE WITHOUT A FRAME REBUILDING THE RECORD: the built record still borrows, so the
+    // read refuses by the record's own fact instead of handing a null image to vkCmdCopyImageToBuffer.
+    borrower->shareDepth({});
+    EXPECT_EQ(backend->readDepthImage(borrower).status, ReadbackStatus::Invalid);
+
+    // A FRAME REBUILDS IT AS AN OWN-DEPTH TARGET, AND THEN IT IS READABLE AGAIN.
+    ASSERT_EQ(backend->executeFrame(drawingFrame(borrower.get(), clear, PassRenderState{}, {})), vn::graphics::PresentOutcome::Skipped);
+    const DepthReadback own_depth = backend->readDepthImage(borrower);
+    EXPECT_TRUE(own_depth.ok()) << "the rebuilt owned depth was refused: " << static_cast<int>(own_depth.status);
+    EXPECT_EQ(own_depth.values.size(), std::size_t{ 16U * 16U });
+
+    // AND THE OTHER DIRECTION: declaring a borrow on an already-built owned record does not make its existing depth
+    // unreadable before the next frame rebuilds it.
+    const sptr<RenderTarget> owned = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    ASSERT_EQ(backend->executeFrame(drawingFrame(owned.get(), clear, PassRenderState{}, {})), vn::graphics::PresentOutcome::Skipped);
+    owned->shareDepth(depthViewOf(lender));
+    EXPECT_TRUE(backend->readDepthImage(owned).ok()) << "the built owned depth should be read from its own record";
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
+TEST(VkContentTargetTest, ABorrowChainAndASelfBorrowAreRefused)
+{
+    // REVIEW 57: a borrow edge that points at a target which itself borrows (or at itself) cannot hand out a
+    // single-sample picture; accepting it built a record whose depth attachment was null, and a self borrow recursed
+    // forever in `built()` and leaked through a shared_ptr cycle of the record.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    const sptr<RenderTarget> lender = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> middle = makeTarget(1, 16, 16);
+    middle->shareDepth(depthViewOf(lender));
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(middle.get());
+    ASSERT_TRUE(device->targetTable().peek(middle.get()).built);
+
+    const sptr<RenderTarget> last = makeTarget(1, 16, 16);
+    last->shareDepth(depthViewOf(middle));
+    backend->setRenderTarget(last.get());
+    EXPECT_FALSE(device->targetTable().peek(last.get()).built) << "a borrow chain built a target with no depth picture";
+    EXPECT_TRUE(std::any_of(reported.begin(), reported.end(), [](const vn::graphics::RenderDiagnostic& diagnostic) {
+        return diagnostic.code == vn::String(u8"vk.target.borrow_source_unreadable");
+    })) << "the chained lender was not refused";
+
+    // A SELF BORROW ON A BUILT TARGET IS REFUSED BEFORE IT CAN BECOME A RECORD CYCLE; the next peek must return.
+    lender->shareDepth(depthViewOf(lender));
+    backend->setRenderTarget(lender.get());
+    EXPECT_NO_FATAL_FAILURE((void)device->targetTable().peek(lender.get()));
+    EXPECT_TRUE(std::any_of(reported.begin(), reported.end(), [](const vn::graphics::RenderDiagnostic& diagnostic) {
+        return diagnostic.code == vn::String(u8"vk.target.borrow_source_missing") &&
+               diagnostic.message.std_u8str_view().find(u8"own depth") != std::u8string_view::npos;
+    })) << "the self borrow was not refused by name";
+    lender->shareDepth({}); // break the host's self reference so the target can be destroyed
+
+    backend->setDiagnosticSink({});
+    backend->shutdown();
+}
+
+TEST(VkContentTargetTest, ABorrowExtentIsCheckedAgainstTheBuiltLender)
+{
+    // REVIEW 57: the extent check compared the two host declarations, so moving both sizes before the lender rebuilt
+    // let the borrower resize in place and attach the lender's still-old depth image.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+
+    const sptr<RenderTarget> lender   = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> borrower = makeTarget(1, 16, 16);
+    borrower->shareDepth(depthViewOf(lender));
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(borrower.get());
+    ASSERT_TRUE(device->targetTable().peek(borrower.get()).built);
+
+    lender->setSize(32, 32);
+    borrower->setSize(32, 32);
+    backend->setRenderTarget(borrower.get()); // lender is STILL built at 16x16
+    const std::shared_ptr<vn::backend_vk::TargetObjects> stale = device->targetTable().lookup(borrower.get());
+    ASSERT_NE(stale, nullptr);
+    EXPECT_EQ(stale->width(), 16) << "the borrower resized against the lender's old depth image";
+    EXPECT_TRUE(std::any_of(reported.begin(), reported.end(), [](const vn::graphics::RenderDiagnostic& diagnostic) {
+        return diagnostic.code == vn::String(u8"vk.target.borrow_extent_mismatch");
+    })) << "the built lender's old extent was not refused";
+
+    // Once the lender is rebuilt at 32x32 the borrower follows it.
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(borrower.get());
+    const std::shared_ptr<vn::backend_vk::TargetObjects> resized = device->targetTable().lookup(borrower.get());
+    ASSERT_NE(resized, nullptr);
+    EXPECT_EQ(resized->width(), 32);
+    EXPECT_EQ(resized->height(), 32);
+
+    backend->setDiagnosticSink({});
+    backend->shutdown();
+}
+
+TEST(VkContentTargetTest, ATargetWithNoAttachmentsIsNeverHandedBackAsABootstrapRecord)
+{
+    // REVIEW 57: an invalid shape matching the record's stored shape fell into Repair/Bootstrap, which returned a
+    // non-null record that had never been built. Every ensure of it must refuse instead.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> empty = vn::make_shared<RenderTarget>();
+    EXPECT_EQ(device->targetTable().ensure(*empty), nullptr);
+    EXPECT_EQ(device->targetTable().ensure(*empty), nullptr) << "a never-built record was returned on the second ensure";
+    EXPECT_FALSE(device->targetTable().peek(empty.get()).built);
+
+    backend->shutdown();
+}
+
+TEST(VkContentTargetTest, ReleasingALenderTargetDoesNotPinItsImagesBehindABorrower)
+{
+    // REVIEW 57: a borrower's record held a STRONG share of its lender, so releasing the lender parked its record
+    // forever while any borrower entry remained: the park's use_count probe stayed above one. The table keeps only a
+    // weak observation; a frame claiming the borrower keeps the lender strong until that frame ends.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    AttachmentPolicy clear;
+    clear.color = Colorf(0.0F, 0.0F, 0.0F, 1.0F);
+    clear.clear_depth = true;
+
+    const sptr<RenderTarget> lender   = makeDepthTarget(16, 16, RenderTarget::DepthFormat::D32F);
+    const sptr<RenderTarget> borrower = makeTarget(1, 16, 16);
+    borrower->shareDepth(depthViewOf(lender));
+    backend->setRenderTarget(lender.get());
+    backend->setRenderTarget(borrower.get());
+    ASSERT_TRUE(device->targetTable().peek(borrower.get()).built);
+
+    backend->releaseRenderTarget(lender.get());
+    // Enough submitted frames to pass the parked release's completion point; none of them names the borrower.
+    const sptr<RenderTarget> probe = makeTarget(1);
+    for (int frame = 0; frame < 3; ++frame) {
+        ASSERT_EQ(backend->executeFrame(drawingFrame(probe.get(), clear, PassRenderState{}, {})), vn::graphics::PresentOutcome::Skipped);
+    }
+    EXPECT_FALSE(device->targetTable().peek(borrower.get()).built)
+        << "the released lender's record is still pinned by a borrower that has no depth picture to attach";
+
+    backend->shutdown();
+}
+
+TEST(VkContentTargetTest, AnAllocationReportMayReadAndReleaseTheTableWithoutDeadlocking)
+{
+    // REVIEW 57: a target build holds the target table's map lock, and an allocation failure inside it reports to the
+    // device's diagnostic sink synchronously. The report is now captured and delivered after the lock is released, so a
+    // host sink that asks the table (`peek` / `release`) cannot deadlock against the build that produced the report.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> target = makeTarget(1, 4096, 4096);
+    std::atomic<bool>        report_seen{ false };
+    std::atomic<bool>        peeked{ false };
+    std::atomic<bool>        released{ false };
+    backend->setDiagnosticSink([&](const vn::graphics::RenderDiagnostic& diagnostic) {
+        if (diagnostic.code != vn::String(u8"vk.memory.out_of_memory")) {
+            return;
+        }
+        device->targetTable().peek(target.get());
+        peeked.store(true, std::memory_order_release);
+        released.store(device->targetTable().release(target.get()), std::memory_order_release);
+        report_seen.store(true, std::memory_order_release);
+    });
+    device->setMemoryBlockCreator([](VkDevice, const VkMemoryAllocateInfo&, VkDeviceMemory*) { return VK_ERROR_OUT_OF_DEVICE_MEMORY; });
+
+    auto                 finished = std::make_shared<std::promise<void>>();
+    const std::future<void> future = finished->get_future();
+    auto                 backend_hold = backend;
+    std::atomic<bool>    returned_null{ false };
+    std::thread          worker([backend_hold, target, device, finished, &returned_null] {
+        const std::shared_ptr<vn::backend_vk::TargetObjects> record = device->targetTable().ensure(*target);
+        returned_null.store(record == nullptr, std::memory_order_release);
+        finished->set_value();
+    });
+
+    const std::future_status status = future.wait_for(std::chrono::seconds(2));
+    if (status != std::future_status::ready) {
+        worker.detach(); // the old shape holds the map lock forever; leak the device rather than hang the suite
+        FAIL() << "an allocation-failure report deadlocked when its sink read the table";
+        return;
+    }
+    worker.join();
+    device->setMemoryBlockCreator({});
+    backend->setDiagnosticSink({});
+
+    EXPECT_TRUE(returned_null.load(std::memory_order_acquire)) << "a failed allocation produced a target record";
+    EXPECT_TRUE(report_seen.load(std::memory_order_acquire)) << "the allocation refusal never reached the host sink";
+    EXPECT_TRUE(peeked.load(std::memory_order_acquire)) << "the sink did not re-enter peek";
+    EXPECT_TRUE(released.load(std::memory_order_acquire)) << "the sink did not re-enter release";
+
     backend->shutdown();
 }
 

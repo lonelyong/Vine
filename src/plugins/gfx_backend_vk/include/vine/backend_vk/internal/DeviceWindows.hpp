@@ -161,6 +161,31 @@ class VN_BACKEND_VK_API DeviceWindows final {
     }
 
     /**
+     * @brief Answers whether the instance was created with the surface extensions this build serves (review 57).
+     *
+     * @details
+     * - Distinct from @ref presenting: a Handle device brought up with an invalid creation handle still creates its
+     *   instance (and device) with surface capability, so a valid handle supplied later can attach to the live
+     *   session instead of naming extensions the instance/device never enabled.
+     */
+    bool surfacesEnabled() const noexcept
+    {
+        return surfaces_enabled_;
+    }
+
+    /** @brief Answers whether the live device enabled `VK_KHR_swapchain` (see @ref surfacesEnabled). */
+    bool swapchainEnabled() const noexcept
+    {
+        return swapchain_enabled_;
+    }
+
+    /** @brief Records whether the device was created with `VK_KHR_swapchain` (see @ref surfacesEnabled). */
+    void setSwapchainEnabled(const bool enabled) noexcept
+    {
+        swapchain_enabled_ = enabled;
+    }
+
+    /**
      * @brief Records that the session cannot present (see @ref presenting): no surface extension, no valid handle, a
      *        surface / attach failure, or a close request on the own window.
      */
@@ -324,6 +349,10 @@ class VN_BACKEND_VK_API DeviceWindows final {
     /// because `capabilities()` is askable from any thread while a frame or host verb writes it (an observation,
     /// not a synchronization point).
     std::atomic<bool> presenting_{ false };
+    /// Whether the instance was created with surface capability (see @ref surfacesEnabled), and whether the live
+    /// device enabled `VK_KHR_swapchain` (see @ref swapchainEnabled); both reset at @ref close.
+    bool surfaces_enabled_{ false };
+    bool swapchain_enabled_{ false };
     /// The window system this device's surfaces are created through (one per session, created on first use).
     ///
     /// DECLARED FIRST OF THE WINDOW STATE so it is destroyed LAST (reverse member order): a target's surface names

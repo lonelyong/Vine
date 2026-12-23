@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -23,6 +24,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <vine/Buffer.hpp>
@@ -325,6 +327,41 @@ TEST(VkPipelineCacheFileTest, AnotherFormatVersionOrEmptyBlobIsRefused)
     TempDirectory directory;
     EXPECT_FALSE(PipelineCacheFile::write(directory.path, foreignKey(), {})) << "an empty blob was written";
     EXPECT_FALSE(directory.hasFile());
+}
+
+TEST(VkPipelineCacheFileTest, TwoWritersToOneDirectoryKeepOneWholeBlob)
+{
+    // REVIEW 57: every writer used the same `<name>.tmp`, so two devices or processes sharing a directory could
+    // truncate/rename each other's temporary file and publish a half-written cache. Each write now uses its own temp.
+    TempDirectory directory;
+    const auto    key = foreignKey();
+    std::vector<std::byte> first(256U * 1024U, std::byte{ 0x11 });
+    std::vector<std::byte> second(256U * 1024U, std::byte{ 0x22 });
+
+    std::atomic<bool> first_ok{ false };
+    std::atomic<bool> second_ok{ false };
+    std::thread a([&] { first_ok.store(PipelineCacheFile::write(directory.path, key, first), std::memory_order_release); });
+    std::thread b([&] { second_ok.store(PipelineCacheFile::write(directory.path, key, second), std::memory_order_release); });
+    a.join();
+    b.join();
+
+    PipelineCacheRefusal refusal = PipelineCacheRefusal::Missing;
+    const auto           read    = PipelineCacheFile::read(directory.path, key, refusal);
+    ASSERT_EQ(refusal, PipelineCacheRefusal::Ok);
+    ASSERT_TRUE(first_ok.load(std::memory_order_acquire) || second_ok.load(std::memory_order_acquire));
+    EXPECT_TRUE(read == first || read == second) << "two concurrent writers produced a mixed or truncated cache";
+}
+
+TEST(VkPipelineCacheFileTest, AnUnreadableDirectoryIsNotMissing)
+{
+    // REVIEW 57: `exists(path, error)` returning false with an error was classified as Missing, so the device treated
+    // a path error as a clean first run instead of reporting the file it could not inspect.
+    TempDirectory      directory;
+    const std::string  too_long(5000U, 'x'); // exceeds the platform filename limit, so stat reports an error
+    const auto         bad_directory = directory.path / too_long;
+    PipelineCacheRefusal refusal     = PipelineCacheRefusal::Missing;
+    EXPECT_TRUE(PipelineCacheFile::read(bad_directory, foreignKey(), refusal).empty());
+    EXPECT_EQ(refusal, PipelineCacheRefusal::Unreadable);
 }
 
 TEST(VkPipelineCacheFileTest, AFileIsReadOnlyFromTheDirectoryThatHoldsIt)

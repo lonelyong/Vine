@@ -310,6 +310,36 @@ TEST(VkPrepareUploadTest, APreparedTexturedFrameUploadsNothingWhenItRuns)
     backend->shutdown();
 }
 
+TEST(VkPrepareUploadTest, APacketWithoutACameraIsNotPreparedOrCompiled)
+{
+    // REVIEW 57: a packet with `camera.present == false` issues nothing at the recorder, so planning it produced
+    // compiles, pipelines, stream/texture uploads and refusals for a draw that could never be recorded.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    TexturedScene scene = makeTexturedScene();
+    scene.frame.passes.front().draw->packets.front().view.camera.present = false;
+
+    const PrepareReport prepared = backend->prepareFrame(scene.frame);
+    ASSERT_TRUE(prepared.prepared());
+    EXPECT_EQ(prepared.uploads, 0U) << "a camera-less packet uploaded content";
+    EXPECT_EQ(prepared.halves, 0U) << "a camera-less packet compiled shader modules";
+    EXPECT_EQ(prepared.pipelines, 0U) << "a camera-less packet built a pipeline";
+    EXPECT_EQ(prepared.draw_packets, 0U) << "a camera-less packet was counted as a draw packet";
+
+    ASSERT_EQ(backend->executeFrame(scene.frame, nullptr), PresentOutcome::Skipped);
+    const FrameReport ran = backend->frameReport();
+    ASSERT_TRUE(ran.uploads.has_value());
+    EXPECT_EQ(ran.uploads->stream_uploads, 0U);
+    EXPECT_EQ(ran.uploads->texture_uploads, 0U);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+
+    backend->shutdown();
+}
+
 TEST(VkPrepareUploadTest, ASecondPrepareSubmitsNothing)
 {
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });

@@ -36,7 +36,11 @@
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/ShaderProgram.hpp>
 
+#include <vine/backend_vk/internal/ContentGeometry.hpp>
+#include <vine/backend_vk/internal/ContentLock.hpp>
 #include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/FrameAdmissions.hpp>
+#include <vine/backend_vk/internal/MemoryAllocator.hpp>
 
 #include "PlanTestSupport.hpp"
 
@@ -148,6 +152,79 @@ void main()
     geometry->bumpRevision();
     return geometry;
 }
+
+/**
+ * @brief A real device and pool for the unit-level stream-release case, with its own command pool.
+ */
+struct GeometryDevice {
+    sptr<vn::graphics::RenderBackend>   backend;
+    vn::backend_vk::Handles             handles{};
+    VolkDeviceTable                     table{};
+    vn::backend_vk::MemoryAllocator     allocator;
+    VkCommandPool                       pool{ VK_NULL_HANDLE };
+    bool                                ready{ false };
+
+    GeometryDevice()
+    {
+        backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+        if (backend == nullptr || !backend->initialize()) {
+            return;
+        }
+        auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+        if (device == nullptr) {
+            return;
+        }
+        handles = device->handles();
+        if (handles.device == VK_NULL_HANDLE || handles.physical == VK_NULL_HANDLE) {
+            return;
+        }
+        volkLoadDeviceTable(&table, handles.device);
+        VkPhysicalDeviceMemoryProperties memory{};
+        vkGetPhysicalDeviceMemoryProperties(handles.physical, &memory);
+        if (!allocator.open(table, handles.device, memory, 0U, 0U, 1U)) {
+            return;
+        }
+        VkCommandPoolCreateInfo info{};
+        info.sType            = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+        info.queueFamilyIndex = handles.graphics_family;
+        if (table.vkCreateCommandPool(handles.device, &info, nullptr, &pool) != VK_SUCCESS) {
+            pool = VK_NULL_HANDLE;
+            return;
+        }
+        ready = true;
+    }
+
+    ~GeometryDevice()
+    {
+        if (pool != VK_NULL_HANDLE) {
+            table.vkDestroyCommandPool(handles.device, pool, nullptr);
+        }
+        allocator.close();
+        if (backend != nullptr) {
+            backend->shutdown();
+        }
+    }
+
+    [[nodiscard]] VkCommandBuffer beginCommand() const
+    {
+        VkCommandBufferAllocateInfo allocate{};
+        allocate.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocate.commandPool        = pool;
+        allocate.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocate.commandBufferCount = 1U;
+        VkCommandBuffer commands    = VK_NULL_HANDLE;
+        if (table.vkAllocateCommandBuffers(handles.device, &allocate, &commands) != VK_SUCCESS) {
+            return VK_NULL_HANDLE;
+        }
+        VkCommandBufferBeginInfo begin{};
+        begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (table.vkBeginCommandBuffer(commands, &begin) != VK_SUCCESS) {
+            return VK_NULL_HANDLE;
+        }
+        return commands;
+    }
+};
 
 /// @brief A 64x64 RGBA8 + D24 target.
 [[nodiscard]] sptr<RenderTarget> makeTarget()
@@ -612,4 +689,139 @@ TEST(VkResidencyTest, SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding)
     EXPECT_EQ(after->retired.value_or(0U), kGeometryCount * 2U);
 
     backend->shutdown();
+}
+
+TEST(VkResidencyTest, AFailedRepublishDoesNotLeaveTheGeometryKeyResident)
+{
+    // REVIEW 57: a geometry whose resident row had a hole (a released stream) is re-resolved through `republish`.
+    // When that republish fails, `failGeometry` replaces the row with a remembered failed entry - but the residency
+    // key used to stay `Resident`, so no later frame could re-admit the key and observe the remembered refusal.
+    GeometryDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    vn::backend_vk::ContentLock content_lock;
+    vn::backend_vk::ContentGeometry geometry;
+    const vn::backend_vk::ContentLock::Lock held = content_lock.lock();
+    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, held));
+
+    const sptr<const vn::Buffer<float>> positions = vn::make_shared<vn::Buffer<float>>(
+        std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
+    auto shape = vn::make_shared<Geometry>();
+    shape->setPositions(positions);
+    Primitive primitive;
+    primitive.topology = Topology::Triangles;
+    shape->clearPrimitives();
+    shape->addPrimitive(primitive);
+    shape->bumpRevision();
+    const sptr<const vn::graphics::GeometryDescription> description = shape->description();
+    ASSERT_NE(description, nullptr);
+
+    vn::String                      why;
+    vn::backend_vk::FrameAdmissions first(1U);
+    const VkCommandBuffer           commands = fixture.beginCommand();
+    ASSERT_NE(commands, VK_NULL_HANDLE);
+    ASSERT_NE(geometry.ensureGeometry(description, first, commands, 1U, why, held, nullptr), nullptr);
+    ASSERT_EQ(fixture.table.vkEndCommandBuffer(commands), VK_SUCCESS);
+    geometry.batchCompleted(1U, held);
+    first.publishAll();
+    first.clear();
+    ASSERT_EQ(geometry.residency().stateOf(description->ref()), vn::backend_vk::ResidencyClaims::State::Resident);
+
+    // A buffer release clears the binding to a hole while leaving the geometry row (and its residency key) resident.
+    ASSERT_EQ(geometry.releaseStreams(positions.get(), held), 1U);
+    ASSERT_EQ(geometry.residency().stateOf(description->ref()), vn::backend_vk::ResidencyClaims::State::Resident);
+
+    // The SAME identity states a malformed channel (five components has no Vulkan vertex format): the Use path must
+    // try to repair the hole, fail the fill before uploading, and forget the key instead of leaving it Resident.
+    std::vector<vn::graphics::GeometryChannel> channels(description->channels().begin(), description->channels().end());
+    ASSERT_FALSE(channels.empty());
+    channels.front().channel.components = 5U;
+    std::vector<Primitive> primitives(description->primitives().begin(), description->primitives().end());
+    const sptr<const vn::graphics::GeometryDescription> malformed =
+        vn::make_shared<vn::graphics::GeometryDescription>(description->ref(), std::move(channels), std::move(primitives));
+
+    vn::backend_vk::FrameAdmissions second(2U);
+    const VkCommandBuffer           repair_commands = fixture.beginCommand();
+    ASSERT_NE(repair_commands, VK_NULL_HANDLE);
+    vn::String refusal;
+    EXPECT_EQ(geometry.ensureGeometry(malformed, second, repair_commands, 2U, refusal, held, nullptr), nullptr);
+    EXPECT_FALSE(refusal.empty()) << "a failed republish did not say why";
+    ASSERT_EQ(fixture.table.vkEndCommandBuffer(repair_commands), VK_SUCCESS);
+    EXPECT_EQ(geometry.residency().stateOf(description->ref()), vn::backend_vk::ResidencyClaims::State::Absent)
+        << "a failed republish left the failed geometry key Resident";
+    EXPECT_EQ(geometry.progress(held).stream_builds, 1U) << "the malformed channel uploaded before it was refused";
+
+    // THE NEXT FRAME FINDS THE REMEMBERED REFUSAL AND UPLOADS NOTHING; the key is still not resident.
+    vn::backend_vk::FrameAdmissions third(3U);
+    const VkCommandBuffer           next_commands = fixture.beginCommand();
+    ASSERT_NE(next_commands, VK_NULL_HANDLE);
+    vn::String remembered_why;
+    EXPECT_EQ(geometry.ensureGeometry(malformed, third, next_commands, 3U, remembered_why, held, nullptr), nullptr);
+    ASSERT_EQ(fixture.table.vkEndCommandBuffer(next_commands), VK_SUCCESS);
+    EXPECT_EQ(geometry.residency().stateOf(description->ref()), vn::backend_vk::ResidencyClaims::State::Absent);
+    EXPECT_EQ(geometry.progress(held).stream_builds, 1U) << "the remembered refusal uploaded the stream again";
+}
+
+TEST(VkResidencyTest, ReleasingABufferCancelsItsPendingStreamCopy)
+{
+    // REVIEW 57: an announced buffer release names every upload of it, including the one a frame recorded but has
+    // not proven yet. The pending copy used to stay in its batch, so `batchCompleted` published bytes the host had
+    // already released; the next frame then found them resident instead of uploading again.
+    GeometryDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    vn::backend_vk::ContentLock content_lock;
+    vn::backend_vk::ContentGeometry geometry;
+    const vn::backend_vk::ContentLock::Lock held = content_lock.lock();
+    ASSERT_TRUE(geometry.create(fixture.table, fixture.handles.device, fixture.allocator, held));
+
+    const sptr<const vn::Buffer<float>> positions = vn::make_shared<vn::Buffer<float>>(
+        std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
+    auto shape = vn::make_shared<Geometry>();
+    shape->setPositions(positions);
+    Primitive primitive;
+    primitive.topology = Topology::Triangles;
+    shape->clearPrimitives();
+    shape->addPrimitive(primitive);
+    shape->bumpRevision();
+    const sptr<const vn::graphics::GeometryDescription> description = shape->description();
+    ASSERT_NE(description, nullptr);
+
+    vn::String                             why;
+    vn::backend_vk::FrameAdmissions        first(1U);
+    const VkCommandBuffer                  commands = fixture.beginCommand();
+    ASSERT_NE(commands, VK_NULL_HANDLE);
+    EXPECT_NE(geometry.ensureGeometry(description, first, commands, 1U, why, held, nullptr), nullptr);
+    ASSERT_EQ(fixture.table.vkEndCommandBuffer(commands), VK_SUCCESS);
+
+    const vn::backend_vk::ContentGeometry::Progress recorded = geometry.progress(held);
+    EXPECT_EQ(recorded.stream_builds, 1U);
+    EXPECT_EQ(recorded.stream_bytes, 36U);
+    EXPECT_EQ(recorded.streams_live, 0U) << "the copy is pending until its batch completes";
+
+    EXPECT_EQ(geometry.releaseStreams(positions.get(), held), 1U) << "the release must cancel the pending copy";
+    const vn::backend_vk::ContentGeometry::Progress released = geometry.progress(held);
+    EXPECT_EQ(released.streams_live, 0U);
+    EXPECT_EQ(released.stream_releases, 1U);
+
+    // THE PENDING COPY WAS REMOVED, SO COMPLETING THE BATCH PUBLISHES NOTHING.
+    geometry.batchCompleted(1U, held);
+    EXPECT_EQ(geometry.progress(held).streams_live, 0U) << "a completed batch published bytes the host released";
+    first.publishAll();
+    first.clear();
+
+    // THE NEXT FRAME UPLOADS THE RELEASED BYTES AGAIN.
+    vn::backend_vk::FrameAdmissions second(2U);
+    const VkCommandBuffer           commands_again = fixture.beginCommand();
+    ASSERT_NE(commands_again, VK_NULL_HANDLE);
+    ASSERT_NE(geometry.ensureGeometry(description, second, commands_again, 2U, why, held, nullptr), nullptr);
+    ASSERT_EQ(fixture.table.vkEndCommandBuffer(commands_again), VK_SUCCESS);
+    EXPECT_EQ(geometry.progress(held).stream_builds, 2U);
+    geometry.batchCompleted(2U, held);
+    EXPECT_EQ(geometry.progress(held).streams_live, 1U);
+    EXPECT_EQ(geometry.progress(held).stream_bytes_live, 36U);
 }

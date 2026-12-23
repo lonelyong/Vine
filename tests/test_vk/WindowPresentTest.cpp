@@ -675,6 +675,13 @@ TEST(VkWindowPresentTest, ARebuildThatFailsIsRetriedByTheNextFrame)
         << "the fixture could not resize its window: a surface that keeps its size never asks for a new chain";
     target->resize(kBigWindow, kBigWindow);
 
+    // TWO WINDOW PASSES IN ONE FRAME: the first acquire's refusal is the frame's answer, so the second pass must
+    // skip without asking for an image again (review 57: a retried acquire could rebuild the chain a second time and
+    // report another device wait for a refusal the frame already owns).
+    FrameDescription two_pass = frame;
+    two_pass.passes.push_back(frame.passes.front());
+    ASSERT_EQ(two_pass.passes.size(), 2U);
+
     int refusals = 0;
     std::vector<vn::graphics::RenderDiagnostic> reported;
     backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -682,10 +689,11 @@ TEST(VkWindowPresentTest, ARebuildThatFailsIsRetriedByTheNextFrame)
         ++refusals;
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     });
-    const PresentOutcome refused = backend->executeFrame(frame, target);
+    const PresentOutcome refused = backend->executeFrame(two_pass, target);
     device->setMemoryBlockCreator({});
     backend->setDiagnosticSink({});
     ASSERT_GT(refusals, 0) << "the injected refusal was never reached: the rebuild's depth image fitted an open block";
+    EXPECT_EQ(refusals, 1) << "a later window pass retried the acquire the first pass had already refused";
     EXPECT_NE(refused, PresentOutcome::Presented) << "a frame whose chain could not be built presented a picture";
     bool rebuild_cause_reported = false;
     for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
@@ -1005,6 +1013,46 @@ TEST(VkWindowPresentTest, AHandleDeviceWithoutAHandleWarnsOnceAndRunsOffScreen)
     EXPECT_EQ(diagnostics.size(), 1U);
 
     backend->shutdown();
+}
+
+TEST(VkWindowPresentTest, AValidWindowAfterAnInvalidHandleCanStillPresent)
+{
+#if !defined(VN_TEST_HAVE_WINDOW_INSTRUMENT)
+    GTEST_SKIP() << "this build has no window instrument (the xcb development package is missing)";
+#else
+    // REVIEW 57: an invalid creation handle used to make prepare() stop presenting before the instance existed, so
+    // the instance/device were created without surface/swapchain extensions; a valid window supplied afterwards could
+    // never attach to that live session. Surface capability is now enabled independently of the temporary handle.
+    TestDisplay display;
+    if (!display.open()) {
+        GTEST_SKIP() << display.skipReason();
+    }
+    TestHostWindow window(display, kWindowWidth, kWindowHeight);
+    if (window.handle() == nullptr) {
+        GTEST_SKIP() << "a host window could not be created on this desktop";
+    }
+    ASSERT_TRUE(window.wasViewableAtCreation()) << "the fixture waits for a viewable window before a case presents anything";
+
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::Handle, {} });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    EXPECT_FALSE(backend->capabilities().presentation);
+
+    const SurfaceTargetResult answer = backend->createSurfaceTarget(testHandle(window));
+    ASSERT_TRUE(answer.ok()) << "a valid handle supplied after bring-up was refused: " << static_cast<int>(answer.status);
+    ASSERT_NE(answer.target, nullptr);
+    EXPECT_TRUE(backend->capabilities().presentation);
+
+    const FrameDescription frame = windowFrame();
+    EXPECT_EQ(presentUntilReady(*backend, frame, answer.target, 40), PresentOutcome::Presented);
+    auto* const window_target = dynamic_cast<vn::backend_vk::WindowTarget*>(answer.target);
+    ASSERT_NE(window_target, nullptr);
+    EXPECT_EQ(window_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::Ready);
+
+    backend->shutdown();
+#endif
 }
 
 TEST(VkWindowPresentTest, AHandleDeviceAskedBeforeBringUpWarnsOnce)

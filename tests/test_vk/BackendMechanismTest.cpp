@@ -23,6 +23,7 @@
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameTimeline.hpp>
 #include <vine/backend_vk/internal/RetirementQueue.hpp>
+#include <vine/backend_vk/internal/SampleCounts.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetPlan.hpp>
 #include <vine/graphics/RenderState.hpp>
@@ -96,11 +97,9 @@ TEST(CoreTargetPlanTest, TheActionTableIsDecidedByShapeSizeAndBuildState)
           TargetDesc{ 1024, 256, with_d },
           TargetAction::Rebuild,
           RepairReason::None },
-        { "never built",                  built_at_512, false, built_at_512,                   TargetAction::Repair,        RepairReason::Bootstrap   },
-        // A shape change outranks the load-op repairs: "the first pass in clears" is an instruction about
-        // attachment CONTENTS, and a rebuild replaces the pass those attachments belong to - the caller
-        // has to hear about the compatibility change even when nobody has written into the target yet
-        // (the rebuilt target's fresh attachments answer Repair(Bootstrap) on the next plan).
+        { "never built",                  built_at_512, false, built_at_512,                   TargetAction::Rebuild,       RepairReason::None        },
+        // A never-built record has no attachments to draw into, so a matching stored description still rebuilds;
+        // a shape change on the same record is the same Rebuild answer.
         { "never built, new shape",       built_at_512, false, TargetDesc{ 512, 256, with_d }, TargetAction::Rebuild,       RepairReason::None        },
         { "resized to nothing",           built_at_512, true,  TargetDesc{ 0, 256, single },   TargetAction::Repair,        RepairReason::SizeUnknown },
         { "laid out at zero",             built_at_512, true,  TargetDesc{ 512, 0, single },   TargetAction::Repair,        RepairReason::SizeUnknown },
@@ -119,16 +118,20 @@ TEST(CoreTargetPlanTest, TheActionTableIsDecidedByShapeSizeAndBuildState)
 
 TEST(CoreTargetPlanTest, AnUnusableExtentIsDistinguishableFromANeverBuiltTarget)
 {
-    // "Resized to nothing" and "never built" are both repairs, and they have different reasons precisely so a phase
-    // (and a log line) can tell them apart.
+    // "Resized to nothing" is a repair (the target is refused), while "never built" is a rebuild: a record without
+    // attachments must not come back as an empty answer just because its stored description matches.
     TargetInstance instance;
     instance.desc  = TargetDesc{ 8, 8, singleColorShape() };
     instance.built = true;
 
-    EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(instance, TargetDesc{ 0, 0, {} }).reason), static_cast<int>(RepairReason::SizeUnknown));
+    const TargetDecision unusable = vn::backend_vk::planTarget(instance, TargetDesc{ 0, 0, {} });
+    EXPECT_EQ(static_cast<int>(unusable.action), static_cast<int>(TargetAction::Repair));
+    EXPECT_EQ(static_cast<int>(unusable.reason), static_cast<int>(RepairReason::SizeUnknown));
 
     instance.built = false;
-    EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(instance, instance.desc).reason), static_cast<int>(RepairReason::Bootstrap));
+    const TargetDecision never_built = vn::backend_vk::planTarget(instance, instance.desc);
+    EXPECT_EQ(static_cast<int>(never_built.action), static_cast<int>(TargetAction::Rebuild));
+    EXPECT_EQ(static_cast<int>(never_built.reason), static_cast<int>(RepairReason::None));
 }
 
 TEST(CoreTargetPlanTest, ADepthPromotionChangeRebuildsTheTarget)
@@ -638,4 +641,17 @@ TEST(CoreTimelineTest, TheParkWindowIsOneMoreThanTheSlotCount)
     EXPECT_EQ(single.retirePoint(submission_timeline), 3U);
     const RetirementQueue triple(3);
     EXPECT_EQ(triple.retirePoint(submission_timeline), 5U);
+}
+
+TEST(CoreTimelineTest, APowerOfTwoAboveSixtyFourIsNotASampleCount)
+{
+    // REVIEW 57: `StateMapping::sampleCount(128)` maps to the one-sample value, and the power-of-two check alone let a
+    // 128-sample target pass as a supported 1-sample target while `desc.samples` still said 128.
+    using vn::backend_vk::ensureBuildableSamples;
+    EXPECT_FALSE(ensureBuildableSamples(128U, ~0U));
+    EXPECT_FALSE(ensureBuildableSamples(256U, ~0U));
+    EXPECT_TRUE(ensureBuildableSamples(64U, VK_SAMPLE_COUNT_64_BIT));
+    EXPECT_FALSE(ensureBuildableSamples(64U, VK_SAMPLE_COUNT_32_BIT));
+    EXPECT_FALSE(ensureBuildableSamples(0U, ~0U));
+    EXPECT_FALSE(ensureBuildableSamples(3U, ~0U));
 }

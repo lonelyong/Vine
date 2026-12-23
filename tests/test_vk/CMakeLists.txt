@@ -11,6 +11,7 @@ add_executable(${TEST_NAME}
         ContentDrawTest.cpp
         ContentImagesTest.cpp
         ContentPlannerTest.cpp
+        ContentProgramsTest.cpp
         ContentTargetTest.cpp
         ConcurrentFrameTest.cpp
         DeferredTest.cpp

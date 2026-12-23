@@ -1069,7 +1069,7 @@ std::size_t ContentImages::releaseTexture(const vn::graphics::Texture& texture, 
         }
     }
     if (dropped > 0U) {
-        ++impl->released;
+        impl->released += dropped;
     }
     return dropped;
 }
@@ -1149,10 +1149,12 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
         const vn::graphics::ContentRef key   = pending_key;
         const std::uint64_t            bytes = entry->bytes;
         impl->removePending(bytes);
-        if (entry->source.expired()) {
-            // THE TEXTURE ENDED WHILE ITS COPY WAS IN FLIGHT: nothing can name this row again, so it is not published -
-            // its image is parked with the batch's other objects. The resident row the promotion would have replaced is
-            // this frame end's sweep's, because its own lease says the same thing.
+        const vn::sptr<const vn::graphics::Texture> live_source = entry->source.lock();
+        if (live_source == nullptr || live_source->ref() != key) {
+            // THE TEXTURE ENDED OR MOVED PAST THIS REVISION WHILE ITS COPY WAS IN FLIGHT (review 57): nothing can ask
+            // for this revision again; publish nothing - its image is parked with the batch's other objects, and the
+            // resident row the promotion would have replaced is this frame end's sweep's. A live source whose ref
+            // moved is the same stale row the geometry stream table retires at batchCompleted.
             book.retired.push_back(std::move(entry));
             continue;
         }

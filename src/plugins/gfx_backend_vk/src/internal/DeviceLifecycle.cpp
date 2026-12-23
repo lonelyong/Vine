@@ -455,7 +455,7 @@ bool SessionOpen::createInstance()
     if (want_debug) {
         extension_names.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
     }
-    if (core_.windows.presenting()) {
+    if (core_.windows.surfacesEnabled()) {
         extension_names.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
         extension_names.insert(extension_names.end(), served_platform_extensions_.begin(), served_platform_extensions_.end());
     }
@@ -648,19 +648,23 @@ bool SessionOpen::createDevice()
     // Creation feedback needs no extension: it is core 1.3, and the floor is 1.3 - `core_.creation_feedback` carries
     // what the session can rely on, and a 1.3 device always can.
     std::vector<const char*> device_extension_names;
-    if (core_.windows.presenting()) {
+    core_.windows.setSwapchainEnabled(false);
+    if (core_.windows.surfacesEnabled()) {
         if (has_swapchain_) {
             device_extension_names.push_back("VK_KHR_swapchain");
+            core_.windows.setSwapchainEnabled(true);
         }
         else {
             const bool probe = core_.windows.ownsWindow();
             core_.report(
-                deviceDiagnostic(probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning,
-                                 probe ? DiagnosticCategory::InitFailed : DiagnosticCategory::UnsupportedRequest,
+                deviceDiagnostic(core_.windows.presenting() ? (probe ? DiagnosticSeverity::Error : DiagnosticSeverity::Warning)
+                                                            : DiagnosticSeverity::Warning,
+                                 core_.windows.presenting() ? (probe ? DiagnosticCategory::InitFailed : DiagnosticCategory::UnsupportedRequest)
+                                                            : DiagnosticCategory::UnsupportedRequest,
                                  u8"vk.window.present_unsupported",
                                  probe ? vn::String(u8"vk: the device does not offer VK_KHR_swapchain, so the window the Probe device promised cannot present")
                                        : vn::String(u8"vk: the device does not offer VK_KHR_swapchain; this device presents nothing")));
-            if (probe) {
+            if (probe && core_.windows.presenting()) {
                 return false;
             }
             core_.windows.stopPresenting();

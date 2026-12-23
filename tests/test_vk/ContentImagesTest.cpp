@@ -334,6 +334,110 @@ TEST(VkContentImagesTest, PendingTotalsFollowCompletedAbandonedReleasedUploads)
     images.destroy();
 }
 
+TEST(VkContentImagesTest, ReleasingResidentAndPendingRevisionsCountsEveryEntry)
+{
+    // REVIEW 57: `released` counts every entry a host release let go. A release that drops both the resident row and a
+    // still-pending revision used to increment it once, hiding the second entry from the residency ledger.
+    ImagesDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    ContentLock  content_lock;
+    ContentImages images;
+    const ContentLock::Lock held = content_lock.lock();
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+
+    const sptr<Texture2D> texture = makeTexture();
+    String                why;
+    {
+        const VkCommandBuffer commands = fixture.beginCommand();
+        ASSERT_NE(commands, VK_NULL_HANDLE);
+        const ContentImages::BatchId batch = images.openBatch(held);
+        ASSERT_NE(images.viewFor(texture, commands, batch, held, &why, nullptr).view, VK_NULL_HANDLE);
+        fixture.endCommand(commands);
+        images.batchCompleted(batch, held);
+    }
+    EXPECT_EQ(images.progress(held).live, 1U);
+
+    // THE REVISION MOVES while the first row is resident: the new copy is pending, not yet published.
+    auto replacement = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Unorm);
+    const std::span<std::byte> texel = replacement->mipData(0);
+    texel[0] = std::byte{ 0U };
+    texel[1] = std::byte{ 0U };
+    texel[2] = std::byte{ 255U };
+    texel[3] = std::byte{ 255U };
+    texture->setImage(replacement);
+
+    {
+        const VkCommandBuffer commands = fixture.beginCommand();
+        ASSERT_NE(commands, VK_NULL_HANDLE);
+        const ContentImages::BatchId batch = images.openBatch(held);
+        ASSERT_NE(images.viewFor(texture, commands, batch, held, &why, nullptr).view, VK_NULL_HANDLE);
+        fixture.endCommand(commands);
+        const ContentImages::Progress pending = images.progress(held);
+        EXPECT_EQ(pending.live, 1U);
+        EXPECT_EQ(pending.pending, 1U);
+
+        // BOTH ENTRIES GO WITH ONE RELEASE AND BOTH ARE COUNTED.
+        EXPECT_EQ(images.releaseTexture(*texture, held), 2U);
+        const ContentImages::Progress released = images.progress(held);
+        EXPECT_EQ(released.live, 0U);
+        EXPECT_EQ(released.live_bytes, 0U);
+        EXPECT_EQ(released.pending, 0U);
+        EXPECT_EQ(released.pending_bytes, 0U);
+        EXPECT_EQ(released.releases, 2U) << "the resident row and the pending revision are two entries released";
+        images.batchAbandoned(batch, held);
+    }
+
+    fixture.table.vkDestroyCommandPool(fixture.handles.device, fixture.pool, nullptr);
+    fixture.pool = VK_NULL_HANDLE;
+    images.destroy();
+}
+
+TEST(VkContentImagesTest, APendingRevisionSupersededBeforeCompletionIsRetired)
+{
+    // REVIEW 57: `batchCompleted` only checked whether the source weak handle had expired; a live texture that had
+    // moved to a newer revision left the old pending upload publishable, briefly making a stale row resident until the
+    // frame-end sweep retired it. The pending copy is now retired directly, like the geometry stream table does.
+    ImagesDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    ContentLock  content_lock;
+    ContentImages images;
+    const ContentLock::Lock held = content_lock.lock();
+    ASSERT_TRUE(images.create(fixture.table, fixture.handles.device, fixture.handles.physical, fixture.allocator, held));
+
+    const sptr<Texture2D> texture = makeTexture();
+    String                why;
+    const VkCommandBuffer commands = fixture.beginCommand();
+    ASSERT_NE(commands, VK_NULL_HANDLE);
+    const ContentImages::BatchId batch = images.openBatch(held);
+    ASSERT_NE(images.viewFor(texture, commands, batch, held, &why, nullptr).view, VK_NULL_HANDLE);
+
+    auto replacement = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Unorm);
+    const std::span<std::byte> texel = replacement->mipData(0);
+    texel[0] = std::byte{ 0U };
+    texel[1] = std::byte{ 255U };
+    texel[2] = std::byte{ 0U };
+    texel[3] = std::byte{ 255U };
+    texture->setImage(replacement);
+    fixture.endCommand(commands);
+    images.batchCompleted(batch, held);
+
+    const ContentImages::Progress progress = images.progress(held);
+    EXPECT_EQ(progress.live, 0U) << "a pending upload for a superseded revision was published";
+    EXPECT_EQ(progress.live_bytes, 0U);
+    EXPECT_EQ(progress.pending, 0U);
+    EXPECT_EQ(progress.builds, 1U) << "the recorded copy remains a cumulative build";
+
+    fixture.table.vkDestroyCommandPool(fixture.handles.device, fixture.pool, nullptr);
+    fixture.pool = VK_NULL_HANDLE;
+    images.destroy();
+}
+
 TEST(VkContentImagesTest, ManyTexturesInOneBatchPromoteAndReplaceByIdentity)
 {
     // REVIEW 56: promotion used to fall back to a full walk of the resident texture table to find the row of the same

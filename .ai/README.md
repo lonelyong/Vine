@@ -1062,6 +1062,21 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   rescanned all geometry bindings, now batched (`VkResidencyTest.SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding`).
   All fixed; no public SDK API or ABI change; `test_vk` 342 cases / 53 suites (340 pass, 2 environment skips), 18 static
   gates green.
+- `graphics-2026-12-23-review-57-bug-and-design-defect-audit.md` — the fifty-seventh pass, a bug / lifetime / design-defect
+  audit over the same backend: F1 P2 borrowed depth was pinning released lenders, self/chained borrows built invalid
+  records, and an unbuilt record returned as a `Repair/Bootstrap` placeholder (now weak lender + `PassTarget` frame hold,
+  refused borrow graph, built-lender extent, `planTarget` answers `Rebuild` for an unbuilt record); F2 P2 depth readback
+  followed the live borrow declaration instead of the built record (`Peek::borrowed_depth`); F3 P2 allocation reports
+  re-entered the target-table map lock (thread-local `MemoryFailureBatch` + `deliverFailure` outside the lock); F4 P2 a
+  stale `MemorySlice` copy could free a reallocated range (per-allocation generation token); F5 P2 skipped passes/packets
+  still claimed, acquired, compiled or reported, a depth-only fullscreen source was refused, and a scene packet had no
+  fullscreen-side path guard; F6 P2 content releases left pending stream/texture copies publishable, counted entries
+  wrong, and a failed republish left the residency key claimed; F7 P2 duplicate shader stages overwrote modules,
+  compiler metadata crossed stages/failed compiles, and refused pipelines retried every frame; F8 P2 ring overflow
+  remembered one slice and sample counts above 64 passed as one sample; F9 P2 surface capability was tied to the
+  creation handle, a dead XCB connection was reused and the present transition was uncounted; F10 P3 pipeline-cache
+  writers shared one temp name and an unreadable directory read as `Missing`. All fixed; no public SDK API or ABI
+  change; `test_vk` 365 cases / 54 suites (363 pass, 2 environment skips), 18 static gates green.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

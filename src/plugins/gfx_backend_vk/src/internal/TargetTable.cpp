@@ -206,15 +206,34 @@ void TargetTable::close() noexcept
     holders_.clear();
 }
 
-std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTarget& target)
+std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTarget& target, std::shared_ptr<TargetObjects>* const lender_out)
 {
+    if (lender_out != nullptr) {
+        lender_out->reset();
+    }
     Report                                         sink;
     std::optional<vn::graphics::RenderDiagnostic> pending;
+    std::vector<MemoryRefusalReport>              memory_reports;
+    MemoryAllocator*                              allocator = nullptr;
     std::shared_ptr<TargetObjects>                result;
     {
         const std::lock_guard<std::mutex> map_held(map_mutex_);
-        sink   = report_;
-        result = ensureLocked(target, sink, pending);
+        sink      = report_;
+        allocator = device_.allocator;
+        // A BUILD'S ALLOCATION REPORTS ARE CAPTURED AND DELIVERED AFTER THE MAP LOCK IS RELEASED (review 57): an
+        // allocation refusal reaches the host sink synchronously, and a sink that asks the table anything (`peek` /
+        // `release`) must not deadlock on this non-recursive lock. Target-table refusals already travel through
+        // `pending` for the same reason.
+        std::optional<MemoryFailureBatch> capture;
+        if (allocator != nullptr) {
+            capture.emplace(memory_reports);
+        }
+        result = ensureLocked(target, sink, pending, lender_out);
+    }
+    if (allocator != nullptr) {
+        for (const MemoryRefusalReport& report : memory_reports) {
+            allocator->deliverFailure(report);
+        }
     }
     if (pending.has_value() && sink) {
         sink(*pending);
@@ -224,7 +243,8 @@ std::shared_ptr<TargetObjects> TargetTable::ensure(const vn::graphics::RenderTar
 
 std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::RenderTarget&              target,
                                                          const Report&                                  sink,
-                                                         std::optional<vn::graphics::RenderDiagnostic>& pending)
+                                                         std::optional<vn::graphics::RenderDiagnostic>& pending,
+                                                         std::shared_ptr<TargetObjects>* const          lender_out)
 {
     if (device_.table == nullptr || device_.allocator == nullptr || device_.device == VK_NULL_HANDLE) {
         // NO SESSION: nothing can be built. A frame never reaches here (its driver checks `initialized()` first), so
@@ -343,6 +363,17 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
     std::shared_ptr<TargetObjects>    lender_record{};
     VkImageView                       lender_view   = VK_NULL_HANDLE;
     if (lender != nullptr) {
+        // A TARGET CANNOT BORROW ITSELF (review 57): the edge would point a record at itself, making `built()` recurse
+        // until the stack overflows and leaking the record through its own share.
+        if (lender == &target) {
+            refuseTarget(episodes_.borrow_source, sink, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
+                         u8"vk.target.borrow_source_missing",
+                         [] {
+                             return vn::String(u8"vk: a target cannot borrow its own depth; a shared depth must belong to "
+                                               u8"another target that renders earlier (see RenderTarget::shareDepth)");
+                         }, pending);
+            return nullptr;
+        }
         if (requested_samples > 1U) {
             refuseTarget(episodes_.borrow_samples, sink, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                          u8"vk.target.borrow_multisampled",
@@ -355,7 +386,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
         }
         episodes_.borrow_samples.rearm(); // a single-sample borrower: the episode is over
         const auto source = targets_.find(lender);
-        if (source == targets_.end() || !source->second->built() || !source->second->hasDepth()) {
+        if (source == targets_.end() || source->second == nullptr || !source->second->built() || !source->second->hasDepth()) {
             refuseTarget(
                 episodes_.borrow_source, sink, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                 u8"vk.target.borrow_source_missing",
@@ -367,28 +398,35 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
             return nullptr;
         }
         episodes_.borrow_source.rearm(); // the lender is built here: the episode is over
-        // A LENDER HANDS OUT ITS DEPTH PICTURE, and a multisampled depth nobody declared readable has none: the image it
-        // owns is a sample buffer, which cannot be a single-sample attachment for one pass while it is a multisample one
-        // for another. The repair is the lender's declaration (or a full-screen copy instead of a borrow), so the
-        // sentence names it rather than repeating the earlier "not built" reason.
-        if (!source->second->hasDepthPicture()) {
+        lender_record = source->second;
+        lender_view   = lender_record->depthPictureView();
+        // A LENDER HANDS OUT ITS DEPTH PICTURE, and a multisampled depth nobody declared readable has none, nor does a
+        // lender that borrows its own depth in turn: either way it cannot supply the single-sample picture this target
+        // attaches (review 57).
+        if (lender_record->borrowsDepth() || !lender_record->hasDepthPicture() || lender_view == VK_NULL_HANDLE) {
             refuseTarget(
                 episodes_.borrow_unreadable, sink, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                 u8"vk.target.borrow_source_unreadable",
-                [] {
-                    return vn::String(u8"vk: a target borrows the depth of a multisampled target that declares its depth "
-                                      u8"unread, so the lender owns no single-sample picture to attach (see "
-                                      u8"RenderTarget::setDepthPromotion)");
+                [&lender_record] {
+                    return lender_record->borrowsDepth()
+                               ? vn::String(u8"vk: a target borrows the depth of a target that borrows its depth in turn, so "
+                                            u8"the lender owns no single-sample picture to attach (a borrow chain is not a "
+                                            u8"shared image)")
+                               : vn::String(u8"vk: a target borrows the depth of a multisampled target that declares its depth "
+                                            u8"unread, so the lender owns no single-sample picture to attach (see "
+                                            u8"RenderTarget::setDepthPromotion)");
                 }, pending);
             return nullptr;
         }
         episodes_.borrow_unreadable.rearm(); // a lender with a picture: the episode is over
-        if (lender->width() != target.width() || lender->height() != target.height()) {
+        // THE EXTENT IS THE BUILT LENDER'S (review 57): the host's current declaration may already have moved while the
+        // lender's images still have the old size until the lender is rebuilt.
+        if (lender_record->width() != target.width() || lender_record->height() != target.height()) {
             refuseTarget(episodes_.borrow_extent, sink, target, DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest,
                          u8"vk.target.borrow_extent_mismatch",
                          [&] {
                              return vn::String(u8"vk: a target borrows the depth of a differently sized target (") +
-                                    vn::String::number(lender->width()) + u8"x" + vn::String::number(lender->height()) + u8" against " +
+                                    vn::String::number(lender_record->width()) + u8"x" + vn::String::number(lender_record->height()) + u8" against " +
                                     vn::String::number(target.width()) + u8"x" + vn::String::number(target.height()) +
                                     u8"; a shared depth has one extent";
                          }, pending);
@@ -396,15 +434,14 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
         }
         episodes_.borrow_extent.rearm(); // equally sized: the episode is over
         // THE LENDER'S RECORD IS WHAT THE BORROWER NAMES, not a copy of its handles: the picture, its view and the
-        // layout that image is in all belong to that record (one image, one record), and sharing ownership is what keeps
-        // the image alive while this target attaches it. `lender_view` is the snapshot `ensure` compares below.
-        lender_record = source->second;
-        lender_view   = lender_record->depthPictureView();
+        // layout that image is in all belong to that record (one image, one record), and the frame keeps the lender
+        // strong while it attaches it (see TargetTable::ensure's lender_out and PassTarget). `lender_view` is the
+        // snapshot `ensure` compares below.
         // THE LENDER'S DEPTH FORMAT IS WHAT THIS TARGET'S PASS IS BUILT WITH: the borrower's own declaration is not a
         // picture anyone has, and the shape states what the attachment IS - so a lender rebuilt at another format
         // rebuilds the borrower through `planTarget`'s own comparison.
-        wanted.shape.depth_format        = source->second->desc.shape.depth_format;
-        wanted.shape.device_depth_format = source->second->desc.shape.device_depth_format;
+        wanted.shape.depth_format        = lender_record->desc.shape.depth_format;
+        wanted.shape.device_depth_format = lender_record->desc.shape.device_depth_format;
     }
 
     // A SHAPE WITH MORE COLOUR ATTACHMENTS THAN THE DEVICE (OR THE API) ALLOWS IS NOT A TARGET (`G4`): Vulkan only
@@ -456,30 +493,36 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
         entry->second = std::make_shared<TargetObjects>();
     }
     TargetObjects& images = *entry->second;
+    // THE FRAME THAT CLAIMED THIS BORROWER KEEPS THE LENDER STRONG (see ensure's lender_out and PassTarget), while
+    // the table's target record only observes it weakly (review 57): releasing the lender must not be pinned forever
+    // by a borrower record nobody draws through any more. The out-parameter is written only on a non-null answer.
+    const auto answer = [&lender_out, &lender_record](std::shared_ptr<TargetObjects> built) -> std::shared_ptr<TargetObjects> {
+        if (built != nullptr && lender_out != nullptr) {
+            *lender_out = lender_record;
+        }
+        return built;
+    };
 
     TargetDecision decision = planTarget(images.desc, images.built(), wanted);
     // THE BORROW EDGE IS PART OF WHAT WAS BUILT even though `planTarget` does not compare it: it is not a property of
     // the shape but a relationship to another record, so a target that started or stopped borrowing - or that borrows
     // a lender whose depth picture was rebuilt - has a different attachment set to build. A target with no usable extent
-    // still decides first, as always.
-    const bool borrow_moved = images.built() && (images.borrowsDepth() != (lender != nullptr) ||
-                                                 (lender != nullptr && (images.depth_lender.get() != lender_record.get() ||
-                                                                       images.borrowed_depth_view != lender_view)));
+    // still decides first, as always. An expired weak observation counts as a changed edge even when the record's
+    // `built()` is false, so a rebuilt lender is attached again instead of being treated as unchanged.
+    const bool borrow_moved = images.borrowsDepth() != (lender != nullptr) ||
+                              (lender != nullptr && (images.depth_lender.lock() != lender_record ||
+                                                     images.borrowed_depth_view != lender_view));
     if (borrow_moved && !(decision.action == TargetAction::Repair && decision.reason == RepairReason::SizeUnknown)) {
         decision.action = TargetAction::Rebuild;
         decision.reason = RepairReason::None;
     }
     switch (decision.action) {
-    case TargetAction::None: return entry->second;
+    case TargetAction::None: return answer(entry->second);
     case TargetAction::Repair:
-        if (decision.reason == RepairReason::SizeUnknown) {
-            refuseTarget(episodes_.size_unknown, sink, target, DiagnosticSeverity::Warning, DiagnosticCategory::TargetBuildFailed,
-                         u8"vk.target.size_unknown",
-                         [] { return vn::String(u8"vk: a target with an unusable extent (0 in a dimension) was left unbuilt"); }, pending);
-            return nullptr;
-        }
-        // Bootstrap: there is nothing to rebuild; the target's fresh flag makes its first pass clear.
-        return entry->second;
+        refuseTarget(episodes_.size_unknown, sink, target, DiagnosticSeverity::Warning, DiagnosticCategory::TargetBuildFailed,
+                     u8"vk.target.size_unknown",
+                     [] { return vn::String(u8"vk: a target with an unusable extent (0 in a dimension) was left unbuilt"); }, pending);
+        return nullptr;
     case TargetAction::ResizeInPlace:
         images.desc = wanted;
         if (!resizeTarget(*device_.table, device_.device, *device_.allocator, images)) {
@@ -492,7 +535,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
             }
             return nullptr;
         }
-        return entry->second;
+        return answer(entry->second);
     case TargetAction::Rebuild:
         // The shape changed: the attachments are rebuilt; pipelines are keyed by compatibility, so the ones built for
         // the old shape are simply never asked for again (and a resize, which keeps the shape, reuses them - see
@@ -512,7 +555,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
             }
             return nullptr;
         }
-        return entry->second;
+        return answer(entry->second);
     }
     return nullptr;
 }
@@ -540,10 +583,11 @@ TargetTable::Peek TargetTable::peek(const Target target) const
     }
     const TargetObjects& images = *found->second;
     Peek                 peek;
-    peek.built         = true;
-    peek.fresh         = images.fresh.load(std::memory_order_relaxed);
-    peek.sampled_depth = images.desc.sampled_depth;
-    peek.shape         = images.desc.shape;
+    peek.built          = true;
+    peek.fresh          = images.fresh.load(std::memory_order_relaxed);
+    peek.sampled_depth  = images.desc.sampled_depth;
+    peek.borrowed_depth = images.borrowsDepth();
+    peek.shape          = images.desc.shape;
     return peek;
 }
 

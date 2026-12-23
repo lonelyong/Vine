@@ -139,6 +139,7 @@ class VN_BACKEND_VK_API TargetTable final {
         bool                                  built{ false };         ///< The attachments exist (see TargetObjects::built).
         bool                                  fresh{ true };          ///< No pass had drawn into that set when this value was taken.
         bool                                  sampled_depth{ false }; ///< The depth was declared readable (TargetDesc::sampled_depth).
+        bool                                  borrowed_depth{ false }; ///< The depth attachment borrows another target's image (see TargetObjects::borrowsDepth).
         RenderPassCompatibility shape{};                ///< The shape they were built for; empty when @ref built is false.
     };
 
@@ -244,11 +245,15 @@ class VN_BACKEND_VK_API TargetTable final {
      *   target it has not built) is REFUSED with one warning naming the request and the limit, and nothing is
      *   created - the pass naming it is skipped, and `readColorImage` answers NotReady.
      *
-     * @param target The host's target (borrowed; its identity is the table's key).
+     * @param target     The host's target (borrowed; its identity is the table's key).
+     * @param lender_out Receives the strong lender share this call resolved (when @p target borrows), or null.
+     *                   Kept by the claiming frame's `PassTarget` until the frame ends, so the park may destroy a
+     *                   released lender only after no frame still attaches its image (`review 57`).
      * @return The record holding @p target's objects (shared, so a release announced right after this call parks it
      *         instead of destroying it), or null when the objects could not be built or do not fit the target.
      */
-    [[nodiscard]] std::shared_ptr<TargetObjects> ensure(const vn::graphics::RenderTarget& target);
+    [[nodiscard]] std::shared_ptr<TargetObjects> ensure(const vn::graphics::RenderTarget& target,
+                                                        std::shared_ptr<TargetObjects>*    lender_out = nullptr);
 
     /**
      * @brief Finds the objects built for @p target.
@@ -320,14 +325,16 @@ class VN_BACKEND_VK_API TargetTable final {
      *   than calling the sink - a host report route may call back into the table (`peek` / `release`), so the sink is
      *   invoked by @ref ensure after this call returned and the lock is released.
      *
-     * @param target  The host target.
-     * @param sink    The report callback copied under the lock (used only to decide whether a diagnostic is needed).
-     * @param pending Receives the diagnostic when a refusal reports.
+     * @param target     The host target.
+     * @param sink       The report callback copied under the lock (used only to decide whether a diagnostic is needed).
+     * @param pending    Receives the diagnostic when a refusal reports.
+     * @param lender_out Receives the strong lender share of a borrowed target (see @ref ensure), or null.
      * @return The record this call resolved or built, or null when refused.
      */
     std::shared_ptr<TargetObjects> ensureLocked(const vn::graphics::RenderTarget&              target,
                                                 const Report&                                  sink,
-                                                std::optional<vn::graphics::RenderDiagnostic>& pending);
+                                                std::optional<vn::graphics::RenderDiagnostic>& pending,
+                                                std::shared_ptr<TargetObjects>*                lender_out);
 
 
     bool   tryClaim(Target target, FrameDriverId driver) noexcept;
