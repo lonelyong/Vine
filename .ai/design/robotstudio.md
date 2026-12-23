@@ -1784,7 +1784,8 @@ deviated from on purpose (`D1`, `2.1`).
   of `DocumentTypeRegistration`; this product's `device` / `scene` register a `content` callback (document -> the
   type's content payload) and their `.rsdev` / `.rscell` formats in `DocumentManager` (`read` -> the existing
   `Loaded...Payload` openers, `write` over the content payload), and retire `open_device` / `open_scene`: the
-  shell's `open_document` (its entry lists the types with a file open flow) is the open flow, and the save verbs
+  shell's `open_document` (its Open page is one file-first entry; the file suffix selects the `device` / `scene` format
+  and its type) is the open flow, and the save verbs
   and the close question call `DocumentManager::canSave()` / `save()` / `saveAs()`.
 
 ## 10. References

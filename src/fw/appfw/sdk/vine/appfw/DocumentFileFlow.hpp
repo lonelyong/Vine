@@ -14,12 +14,20 @@
 VN_APPFW_NS_BEGIN
 
 /**
- * @brief The `file` scheme's flow over a document type's registered formats: prompts, suffix selection and mapping.
+ * @brief The `file` scheme's flow over the registered formats: prompts, suffix selection and mapping.
  *
  * @details
  * - THE FILE SCHEME'S ONE RESOLVER: the open flow, the save-as flow, the Open page, the Recent page and a product's
  *   close question ask this type instead of walking `DocumentManager::formats()` themselves (`G1`, `G5`). Every ask
  *   reads the registry at call time, so a format registered later is offered by the next call (`G9`).
+ * - TWO SCOPES, ONE RULE: the app-wide functions (`openFilters(documents)`, `readerForSource(documents, source)`,
+ *   `readableSuffixText(documents)`) are the file-first open door - the suffix names the one format (and its type)
+ *   app-wide, because registration refuses a suffix another type claims; the type-scoped overloads are for a caller
+ *   that already knows the type (the save-as selector, an explicit `type`, the Recent page's reopen).
+ * - A suffix is a hint of the FILE MEDIUM only, never a format's identity: a format declared without one is absent
+ *   from every list here and is reached by its name (`DocumentManager::readerForFormat()` / `openFormat()`), which
+ *   is how an in-memory or non-file source is opened. Only the `file` scheme is resolved by suffix: a non-`file`
+ *   source answers std::nullopt from `readerForSource()`.
  * - It is a rule over the registry, not an object with state: a static function set beside the `file` scheme's
  *   `fileSource()` / `fileSourcePath()` / `isFileSource()` helpers (`appfw-document-model.md` 2.8, 2.12).
  * - Only the `file` scheme is resolved here: a non-`file` source answers std::nullopt from `readerForSource()`, and
@@ -27,7 +35,22 @@ VN_APPFW_NS_BEGIN
  */
 struct VN_APPFW_API DocumentFileFlow {
     /**
-     * @brief The open prompt's named filters: one per readable format with a file suffix, in registration order.
+     * @brief The file-first open prompt's named filters across EVERY registered type: one per readable format with a
+     *        file suffix.
+     *
+     * @details
+     * - The file-first open door: the picked file's suffix names the one format that claims it
+     *   (`formatForExtension()`), so the prompt offers every type's readable file formats in one list. Types are
+     *   walked in registry order (by type id) and each type's formats in registration order.
+     *
+     * @param documents Manager whose format registry is read.
+     * @return The filters; empty when no readable format of any type declares a file suffix (no file open flow).
+     */
+    static std::vector<UserIO::FileFilter> openFilters(const DocumentManager& documents);
+
+    /**
+     * @brief The open prompt's named filters for one type: one per readable format with a file suffix, in
+     *        registration order.
      *
      * @param documents Manager whose format registry is read.
      * @param type_id   Id of the document type.
@@ -47,7 +70,22 @@ struct VN_APPFW_API DocumentFileFlow {
                                                        const String& recorded_format);
 
     /**
-     * @brief Resolves a source to the readable format its path's suffix names.
+     * @brief Resolves a source to the readable format its path's suffix names, across EVERY registered type.
+     *
+     * @details
+     * - The file-first open selector: a `file` source is resolved by its path suffix through the app-wide
+     *   `DocumentManager::readerForExtension()`; a non-`file` scheme, a path with no suffix and a suffix no readable
+     *   format claims all answer std::nullopt.
+     *
+     * @param documents Manager whose format registry is read.
+     * @param source    Source to resolve.
+     * @return The readable codec value (carrying the type id it belongs to), or std::nullopt.
+     */
+    static std::optional<DocumentFormatReader> readerForSource(const DocumentManager& documents,
+                                                               const DocumentSource& source);
+
+    /**
+     * @brief Resolves a source to the readable format its path's suffix names within one type.
      *
      * @details
      * - A `file` source is resolved by its path suffix through `DocumentManager::readerForExtension()`; a non-`file`
@@ -86,7 +124,15 @@ struct VN_APPFW_API DocumentFileFlow {
     static String suffixOf(const std::filesystem::path& path);
 
     /**
-     * @brief The readable formats' suffixes joined for a refusal sentence (".stl, .obj").
+     * @brief The readable formats' suffixes joined for a refusal sentence (".stl, .obj") across EVERY registered type.
+     *
+     * @param documents Manager whose format registry is read.
+     * @return The suffixes in registry order (type id, then registration order); empty when none is declared.
+     */
+    static String readableSuffixText(const DocumentManager& documents);
+
+    /**
+     * @brief The readable formats' suffixes joined for a refusal sentence (".stl, .obj") within one type.
      *
      * @param documents Manager whose format registry is read.
      * @param type_id   Id of the document type.

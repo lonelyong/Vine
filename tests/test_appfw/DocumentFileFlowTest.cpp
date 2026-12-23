@@ -108,6 +108,48 @@ TEST(DocumentFileFlowTest, FiltersFollowTheFormatsAndCapabilities)
     EXPECT_TRUE(vn::appfw::DocumentFileFlow::writableSuffixText(manager, u8"absent").empty());
 }
 
+TEST(DocumentFileFlowTest, GlobalFiltersAndReaderFollowEveryType)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(registerFlowType(manager, u8"flow_first"));
+    ASSERT_TRUE(registerFlowType(manager, u8"flow_second"));
+
+    // Types are walked by id (first, then second) and each type's formats in registration order.
+    ASSERT_TRUE(registerFlowFormat(manager, u8"flow_second", u8"b_read", { vn::String(u8"br") }, true, false));
+    ASSERT_TRUE(registerFlowFormat(manager, u8"flow_first", u8"a_first", { vn::String(u8"af"), vn::String(u8"af2") }, true, true));
+    ASSERT_TRUE(registerFlowFormat(manager, u8"flow_first", u8"a_suffixless", {}, true, false));
+    ASSERT_TRUE(registerFlowFormat(manager, u8"flow_first", u8"a_write_only", { vn::String(u8"aw") }, false, true));
+    ASSERT_TRUE(registerFlowFormat(manager, u8"flow_second", u8"b_second", { vn::String(u8"bs") }, true, false));
+
+    // The file-first picker list: every readable format with a file suffix, across the types.
+    const std::vector<vn::appfw::UserIO::FileFilter> filters = vn::appfw::DocumentFileFlow::openFilters(manager);
+    EXPECT_EQ(filterLabels(filters), (std::vector<vn::String>{ u8"a_first", u8"b_read", u8"b_second" }));
+    ASSERT_EQ(filters.front().extensions.size(), 2u);
+
+    // The app-wide suffix resolver names the format AND its type; the type-scoped one still guards by type.
+    const std::optional<vn::appfw::DocumentFormatReader> reader = vn::appfw::DocumentFileFlow::readerForSource(
+      manager, vn::appfw::fileSource(std::filesystem::path(u8"/tmp/cube.BR")));
+    ASSERT_TRUE(reader.has_value());
+    EXPECT_EQ(reader->type_id, vn::String(u8"flow_second"));
+    EXPECT_EQ(reader->name, vn::String(u8"b_read"));
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForSource(
+                   manager, vn::appfw::fileSource(std::filesystem::path(u8"/tmp/cube.aw")))
+                   .has_value())
+      << "a write-only format is no reader";
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForSource(
+                   manager, vn::appfw::fileSource(std::filesystem::path(u8"/tmp/cube")))
+                   .has_value());
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForSource(
+                   manager, vn::appfw::fileSource(std::filesystem::path(u8"/tmp/cube.xyz")))
+                   .has_value());
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForSource(
+                   manager, vn::appfw::DocumentSource{ u8"ftp", u8"server/cube.br" })
+                   .has_value());
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForSource(manager, {}).has_value());
+
+    EXPECT_EQ(vn::appfw::DocumentFileFlow::readableSuffixText(manager), vn::String(u8".af, .af2, .br, .bs"));
+}
+
 TEST(DocumentFileFlowTest, SourceAndPathResolutionUseTheFileSuffix)
 {
     vn::appfw::DocumentManager manager;

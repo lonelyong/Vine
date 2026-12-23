@@ -253,6 +253,29 @@ struct DocumentManager::Impl {
         return nullptr;
     }
 
+    /// The one registered format claiming a file suffix in ANY type, or nullptr (the manager's suffix table).
+    ///
+    /// registerFormat() refuses a suffix another format of this manager already claims, so at most one format owns a
+    /// suffix; the walk visits the types in id order and returns the first match, which keeps the answer deterministic
+    /// even if that rule were ever broken.
+    const Format* findFormatBySuffixAnyType(const String& extension) const
+    {
+        const String wanted = normalizeSuffix(extension);
+        if (wanted.empty()) {
+            return nullptr;
+        }
+        for (const auto& [type_id, registered] : formats) {
+            static_cast<void>(type_id);
+            for (const Format& format : registered) {
+                if (std::find(format.normalized_extensions.begin(), format.normalized_extensions.end(), wanted) !=
+                    format.normalized_extensions.end()) {
+                    return &format;
+                }
+            }
+        }
+        return nullptr;
+    }
+
     /// Registered openers, in registration order (a matching pass sorts a copy).
     std::vector<Opener> openers;
 
@@ -459,14 +482,14 @@ bool DocumentManager::registerFormat(const DocumentFormatRegistration& registrat
                     toUtf8View(registration.type_id), toUtf8View(suffix));
             return false;
         }
-        const auto claiming = std::find_if(existing.begin(), existing.end(), [&wanted](const Format& format) {
-            return std::find(format.normalized_extensions.begin(), format.normalized_extensions.end(), wanted) !=
-                   format.normalized_extensions.end();
-        });
-        if (claiming != existing.end()) {
-            VN_LOGW("the format '{}' of document type '{}' declares the suffix '{}' already claimed by '{}'",
+        // ONE FILE SUFFIX NAMES ONE FORMAT IN THIS MANAGER: the file-first open flow picks the format (and its type)
+        // from a picked file's suffix alone, so a suffix another type already claims would make that answer depend on
+        // registration order (`G1`). A suffix-less format stays out of this table entirely.
+        if (const Format* const claiming = d->findFormatBySuffixAnyType(suffix); claiming != nullptr) {
+            VN_LOGW("the format '{}' of document type '{}' declares the suffix '{}' already claimed by format '{}' of "
+                    "document type '{}'",
                     toUtf8View(registration.name), toUtf8View(registration.type_id), toUtf8View(suffix),
-                    toUtf8View(claiming->name));
+                    toUtf8View(claiming->name), toUtf8View(claiming->type_id));
             return false;
         }
         claimed_here.push_back(wanted);
@@ -518,6 +541,15 @@ std::optional<DocumentFormatInfo> DocumentManager::formatForExtension(const Stri
     return describeFormat(*registered);
 }
 
+std::optional<DocumentFormatInfo> DocumentManager::formatForExtension(const String& extension) const
+{
+    const Format* registered = d->findFormatBySuffixAnyType(extension);
+    if (registered == nullptr) {
+        return std::nullopt;
+    }
+    return describeFormat(*registered);
+}
+
 std::optional<DocumentFormatReader> DocumentManager::readerForFormat(const String& type_id, const String& name) const
 {
     const Format* registered = d->findFormatRecord(type_id, name);
@@ -530,6 +562,15 @@ std::optional<DocumentFormatReader> DocumentManager::readerForFormat(const Strin
 std::optional<DocumentFormatReader> DocumentManager::readerForExtension(const String& type_id, const String& extension) const
 {
     const Format* registered = d->findFormatBySuffix(type_id, extension);
+    if (registered == nullptr || !registered->read) {
+        return std::nullopt;
+    }
+    return DocumentFormatReader{ registered->type_id, registered->name, registered->read };
+}
+
+std::optional<DocumentFormatReader> DocumentManager::readerForExtension(const String& extension) const
+{
+    const Format* registered = d->findFormatBySuffixAnyType(extension);
     if (registered == nullptr || !registered->read) {
         return std::nullopt;
     }

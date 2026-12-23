@@ -99,6 +99,12 @@ TEST(DocumentFormatTest, FormatRegistrationRules)
     no_content.type_id = u8"no_content";
     ASSERT_TRUE(manager.registerType(no_content));
 
+    // A second content-bearing type: a suffix its format claims is owned manager-wide (checked below).
+    vn::appfw::DocumentTypeRegistration other;
+    other.type_id = u8"fmt_other";
+    other.content = type.content;
+    ASSERT_TRUE(manager.registerType(other));
+
     int changes = 0;
     manager.types_changed.connect([&changes](vn::appfw::DocumentManager&, vn::EventArgs&) { ++changes; }).detach();
 
@@ -178,6 +184,16 @@ TEST(DocumentFormatTest, FormatRegistrationRules)
         duplicate_suffix.name                                  = u8"beta";
         duplicate_suffix.extensions                            = { vn::String(u8"alp") };
         EXPECT_FALSE(refuse(duplicate_suffix)) << "a suffix another format already claims is refused";
+    }
+    {
+        // A suffix another TYPE claims is refused too: one file suffix names one format in the manager, which is what
+        // lets the file-first open flow resolve a picked file without naming a type.
+        vn::appfw::DocumentFormatRegistration cross_type = format;
+        cross_type.type_id                               = u8"fmt_other";
+        cross_type.name                                  = u8"cross";
+        cross_type.extensions                            = { vn::String(u8"alp") };
+        EXPECT_FALSE(refuse(cross_type)) << "a suffix another type claims is refused";
+        EXPECT_TRUE(manager.formats(u8"fmt_other").empty());
     }
     {
         vn::appfw::DocumentFormatRegistration no_callback;
@@ -535,4 +551,84 @@ TEST(DocumentFormatTest, RegisteringAFormatDuringASaveKeepsTheSavingFormat)
     EXPECT_EQ(document->format(), vn::String(u8"first"));
     EXPECT_FALSE(document->isDirty());
     EXPECT_EQ(manager.formats(u8"reentrant").size(), 3u);
+}
+
+TEST(DocumentFormatTest, FileSuffixLookupsSearchEveryType)
+{
+    vn::appfw::DocumentManager         manager;
+    vn::appfw::DocumentTypeRegistration alpha;
+    alpha.type_id = u8"alpha_type";
+    alpha.content = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<FormatPayload>();
+    };
+    ASSERT_TRUE(manager.registerType(alpha));
+    vn::appfw::DocumentTypeRegistration beta;
+    beta.type_id = u8"beta_type";
+    ASSERT_TRUE(manager.registerType(beta));
+
+    const auto readable = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<FormatPayload>();
+    };
+
+    vn::appfw::DocumentFormatRegistration alpha_format;
+    alpha_format.type_id    = u8"alpha_type";
+    alpha_format.name       = u8"afmt";
+    alpha_format.extensions = { vn::String(u8"aext") };
+    alpha_format.read       = readable;
+    ASSERT_TRUE(manager.registerFormat(alpha_format));
+
+    vn::appfw::DocumentFormatRegistration beta_readable;
+    beta_readable.type_id    = u8"beta_type";
+    beta_readable.name       = u8"bfmt";
+    beta_readable.extensions = { vn::String(u8"bext") };
+    beta_readable.read       = readable;
+    ASSERT_TRUE(manager.registerFormat(beta_readable));
+
+    // A suffix-less format: reached by its name, absent from the suffix table.
+    vn::appfw::DocumentFormatRegistration beta_memory;
+    beta_memory.type_id = u8"beta_type";
+    beta_memory.name    = u8"memory";
+    beta_memory.read    = readable;
+    ASSERT_TRUE(manager.registerFormat(beta_memory));
+
+    // A write-only format claims its suffix, so the suffix lookup finds it and the reader lookup refuses.
+    vn::appfw::DocumentFormatRegistration alpha_write_only;
+    alpha_write_only.type_id    = u8"alpha_type";
+    alpha_write_only.name       = u8"wonly";
+    alpha_write_only.extensions = { vn::String(u8"wext") };
+    alpha_write_only.write      = [](const vn::Object&, const vn::appfw::DocumentSource&) { return true; };
+    ASSERT_TRUE(manager.registerFormat(alpha_write_only));
+
+    // The app-wide suffix lookup: case-insensitive, a leading dot accepted, and it names the owning type.
+    const std::optional<vn::appfw::DocumentFormatInfo> alpha_hit = manager.formatForExtension(u8".AEXT");
+    ASSERT_TRUE(alpha_hit.has_value());
+    EXPECT_EQ(alpha_hit->type_id, vn::String(u8"alpha_type"));
+    EXPECT_EQ(alpha_hit->name, vn::String(u8"afmt"));
+    const std::optional<vn::appfw::DocumentFormatInfo> beta_hit = manager.formatForExtension(u8"bext");
+    ASSERT_TRUE(beta_hit.has_value());
+    EXPECT_EQ(beta_hit->type_id, vn::String(u8"beta_type"));
+    EXPECT_FALSE(manager.formatForExtension(u8"absent").has_value());
+    EXPECT_FALSE(manager.formatForExtension(vn::String()).has_value());
+    EXPECT_FALSE(manager.formatForExtension(u8"memory").has_value()) << "a suffix-less format is not in the suffix table";
+
+    // The app-wide reader lookup: nullopt for a write-only claim or an unknown suffix.
+    const std::optional<vn::appfw::DocumentFormatReader> reader = manager.readerForExtension(u8"BEXT");
+    ASSERT_TRUE(reader.has_value());
+    EXPECT_EQ(reader->type_id, vn::String(u8"beta_type"));
+    EXPECT_EQ(reader->name, vn::String(u8"bfmt"));
+    EXPECT_TRUE(reader->read != nullptr);
+    EXPECT_FALSE(manager.readerForExtension(u8"wext").has_value()) << "the claiming format is write-only";
+    EXPECT_FALSE(manager.readerForExtension(u8"absent").has_value());
+    EXPECT_FALSE(manager.readerForExtension(u8"memory").has_value());
+    ASSERT_TRUE(manager.readerForFormat(u8"beta_type", u8"memory").has_value()) << "reached by its name instead";
+
+    // A suffix another type claims is refused, leaving the first owner in place.
+    vn::appfw::DocumentFormatRegistration conflicting;
+    conflicting.type_id    = u8"beta_type";
+    conflicting.name       = u8"conflict";
+    conflicting.extensions = { vn::String(u8"aext") };
+    conflicting.read       = readable;
+    EXPECT_FALSE(manager.registerFormat(conflicting));
+    ASSERT_TRUE(manager.formatForExtension(u8"aext").has_value());
+    EXPECT_EQ(manager.formatForExtension(u8"aext")->type_id, vn::String(u8"alpha_type"));
 }

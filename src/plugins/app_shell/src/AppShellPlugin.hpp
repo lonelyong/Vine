@@ -77,6 +77,12 @@ class AppShellPlugin : public vn::appfw::Plugin {
     /// The Backstage "Open" and "Save" pages: built from the registered document types and rebuilt when one is added.
     std::unique_ptr<FilePages> file_pages_;
 
+    /// Whether the shell registered the `create_document` input form (the type picker); removed on unload.
+    bool create_document_form_registered_{ false };
+
+    /// Whether the shell registered the `open_document` input form (the file picker); removed on unload.
+    bool open_document_form_registered_{ false };
+
     /// Connection from the status bar's background badge to this shell's task list command; dropped on unload.
     vn::Connection tasks_requested_;
 };

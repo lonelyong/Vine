@@ -1049,8 +1049,10 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   the record on demand); `DocumentManager::openers()` returns `DocumentOpenerInfo`; `types_changed` fires after
   `registerType()` and `registerFormat()`. Source helpers: `sourceText()` / `sourceFromText()` (`Document.hpp`),
   `CommandParameterKind::Source`, `UserIO::askSourceAsync()` (base implementation = local file picker returning
-  `fileSource(path)`), and `open_document` declares `type` + optional `input` as `Source`, parses via
-  `sourceFromText()` and accepts the `file` scheme only (the product open commands are retired).
+  `fileSource(path)`), and `open_document` declares `type` (optional) + optional `input` as `Source` + optional
+  `format` (named only), parses via `sourceFromText()`, accepts the `file` scheme only unless a `format` is named, and
+  resolves the format by the file suffix (app-wide when `type` is omitted) or by the named format (the product open
+  commands are retired).
 - **Document-format registry (landed 2026-12-22, plugin ABI 47u; file flow + reader install 48u)**:
   `DocumentManager::registerFormat(DocumentFormatRegistration { type_id, name, extensions, read, write })`; a format
   is readable when `read` is set, writable when `write` is set. `read(source, range)` is WORKER-SAFE and returns a
@@ -1058,8 +1060,10 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `write(const Object& content, source)` runs on the APPLICATION THREAD (no progress range: the manager runs it between
   the type's `content` callback and the origin record + `Document::markSaved()`) and receives the type's content payload (`DocumentTypeRegistration::content`, the document -> payload inverse of the opener; a `write` format whose
   type has no `content` callback is refused). `formats(type_id)` -> `DocumentFormatInfo { type_id, name, extensions,
-  owner, can_read, can_write }` (no callbacks); `findFormat(type_id, name)` / `formatForExtension(type_id, ext)` (ASCII
-  case-insensitive, leading '.' ok); `readerForFormat` / `readerForExtension` -> `DocumentFormatReader { type_id, name,
+  owner, can_read, can_write }` (no callbacks); `findFormat(type_id, name)` / `formatForExtension(type_id, ext)` and the
+  app-wide `formatForExtension(ext)` / `readerForExtension(ext)` (ASCII case-insensitive, leading '.' ok; a suffix is
+  unique across the manager - `registerFormat` refuses one another type claims, so the app-wide lookup names the one
+  format and its type); `readerForFormat` / `readerForExtension` -> `DocumentFormatReader { type_id, name,
   read }` (the worker value); `openFormat(type_id, format, source, progress)` (whole flow) / `openFormatPayload(reader,
   source, payload)` (app-thread install half, taking the `DocumentFormatReader` the read ran from, so the payload and
   recorded format stay one identity - `reader.type_id` / `reader.name`); `canSave(document)` (= recorded format writable + source valid),
@@ -1071,16 +1075,20 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   removed, as is `DocumentOpenEntry`); `Document::save()` / `saveAs()` / `saveExtensions()` virtuals are removed;
   `types_changed` also fires on `registerFormat()`; `meshio` stays a built-in library. Open flow (ONE command, the
   formats are the door): the file flow (`DocumentFileFlow`, in appfw beside `fileSource()` / `fileSourcePath()` /
-  `isFileSource()`, one module reading `formats(type_id)` at call time: `openFilters()` = readable formats with a file
-  suffix, `readerForSource()` = a `file` source's path suffix -> `readerForExtension()`, `saveFilters()` = writable
-  formats with a file suffix, recorded format first, `writableFormatForPath()` = a picked path's suffix -> a writable
-  format, `readableSuffixText()` / `writableSuffixText()` for refusal sentences).
-  `open_document` (`type` required, `input` optional Source) asks through `UserIO::askSourceAsync()` with
-  `SourceReadOptions.filters = openFilters()` (`FileFilter { label, extensions }`), resolves a `file` source through
-  `readerForSource()` (a non-`file` scheme / an unknown suffix -> a sentence naming the scheme / the readable
-  suffixes), runs `read` on a worker (`runOnWorker` inside `workerStage`), then `openFormatPayload(reader, ...)` +
-  `setCurrent()` in `installStage`, outputs `document`/`type`; product open commands (`open_mesh`, `open_device`, `open_scene`)
-  retired; `FilePages` lists the types with a file open flow and binds `open_document` with `type=<id>`;
+  `isFileSource()`, one module reading the registry at call time: app-wide `openFilters(documents)` = every readable
+  format with a file suffix in registry order, `readerForSource(documents, source)` = a `file` source's path suffix ->
+  app-wide `readerForExtension()`, `readableSuffixText(documents)`; per type `openFilters(documents, type_id)`,
+  `readerForSource(documents, type_id, source)`; `saveFilters()` = writable formats with a file suffix, recorded format
+  first, `writableFormatForPath()` = a picked path's suffix -> a writable format, `writableSuffixText()`).
+  `open_document` (`type` optional, `input` optional Source, `format` optional named only) is file-first: a named
+  `format` (with `type`) skips the suffix and hands any scheme to `read`; otherwise a `file` source's suffix resolves
+  type-scoped when `type` is named and app-wide when not; it asks through `UserIO::askSourceAsync()` with
+  `SourceReadOptions.filters = openFilters()` of the same scope (`FileFilter { label, extensions }`), refuses a
+  non-`file` scheme (naming it and the `--format` remedy) / an unknown suffix (naming the readable suffixes), runs
+  `read` on a worker (`runOnWorker` inside `workerStage`), then `openFormatPayload(reader, ...)` + `setCurrent()` in
+  `installStage`, outputs `document`/`type`; product open commands (`open_mesh`, `open_device`, `open_scene`) retired;
+  `FilePages`'s Open page is ONE entry (`Open…`, `open_document` with no values) and the shell's `OpenDocumentForm`
+  presents the file picker with the app-wide filters, answering `--input file:<path>`;
   `RecentDocuments::reopenFor()` -> `{type_id, source}` and the Recent page lists only a row `readerForSource()` opens
   and dispatches `open_document`.
   Save-as: `FileReadOptions.filters` = the writable formats with a suffix (recorded format first; no askChoiceAsync);
@@ -1091,8 +1099,9 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - **The shell's standard pages**: `app_shell::FilePages` (provider `app_shell.files`) builds the Backstage
   `vine.backstage.open` and `vine.backstage.save` pages from the registry, rebuilt on `types_changed`; a page
   exists only when at least one shown entry does. Products contribute only product-specific pages (meshstudio
-  `Export`, robotstudio `New`); the Open page lists the types with a file open flow (a readable format
-  with a file suffix) and binds the shell's `open_document` with the type id.
+  `Export`, robotstudio `New`); the Open page is one file-first entry ("Open…", bound to the shell's `open_document`
+  with no values) whenever some readable format has a file suffix, and the shell's `OpenDocumentForm` presents the
+  file picker with the app-wide filters.
   `gui::buildBackstageCommandPage()` in `CommandItems.hpp` is the filtered page-builder
   used by `FilePages`. Trap: `CommandArguments::empty()` reports tokens only - typed `fromValues()` arguments have
   empty()==true, so check `values().empty()` too when deciding "entry states no arguments".

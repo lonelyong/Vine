@@ -10,17 +10,24 @@ namespace vn::app_shell
 {
 
 /**
- * @brief The one open flow of every document type that has a file open flow: takes or asks for a source and opens it
- *        through the type's registered format.
+ * @brief The one open flow: takes or asks for a source and opens it through a registered format of a document type.
  *
  * @details
- * - Declares `type` (required String) and `input` (optional Source). With no `input` it asks through
- *   `UserIO::askSourceAsync()` with the type's readable formats as named filters (`DocumentFileFlow::openFilters()`);
- *   with `input` it uses that source as it is.
- * - The source's format is `DocumentFileFlow::readerForSource()`: a `file` source opens as the readable format of its
- *   path's suffix, with no format prompt. A type with no readable format having a file suffix, a non-`file` scheme, a
- *   file name with no suffix and a suffix no readable format claims are each refused with a sentence
- *   (`appfw-document-model.md` 2.12, C16).
+ * - Declares `type` (optional String), `input` (optional Source) and `format` (optional String, named only). With no
+ *   `input` it asks through `UserIO::askSourceAsync()` with the filters the chosen scope offers; with `input` it uses
+ *   that source as it is.
+ * - HOW THE FORMAT IS CHOSEN (one selector, never a guess):
+ *   1. `format` names the codec (together with `type`, because a format name is unique within its type): the suffix
+ *      is not read and the source's scheme is handed to the format's `read`, which accepts or refuses it. This is the
+ *      door for a source with no file suffix - an in-memory or other non-`file` source - and for a suffix-less
+ *      format.
+ *   2. Otherwise a `file` source's suffix selects the format: within `type` when it was named, or across every
+ *      registered type when it was not (app-wide suffix uniqueness makes that answer unambiguous -
+ *      `DocumentFileFlow::readerForSource()`). A non-`file` scheme, a file name with no suffix and a suffix no
+ *      readable format claims are each refused with a sentence (`appfw-document-model.md` 2.12, C16).
+ * - The format's `read` is the party that accepts or refuses a source's scheme, and `open_document` passes the source
+ *   as it is (`N15`). A payload already in memory (no source, no format) is opened through
+ *   `DocumentManager::open(payload)` by the code that owns it, not through this command.
  * - LongRunning: the format's `read` runs on a worker (the reader value answers a payload), and `openFormatPayload()`
  *   plus `setCurrent()` run back on the application thread. A cancelled run leaves the open set unchanged.
  * - Outputs `document` (the title) and `type` (the type id), like the product open commands it replaces.
@@ -37,7 +44,7 @@ class OpenDocumentCommand : public vn::appfw::Command {
 
     String description() const override
     {
-        return vn::appfw::translate("app_shell", "Open a document of the given type from a source");
+        return vn::appfw::translate("app_shell", "Open a document from a source");
     }
 
     vn::appfw::CommandFlags flags() const override
@@ -46,9 +53,10 @@ class OpenDocumentCommand : public vn::appfw::Command {
     }
 
     /**
-     * @brief Declares the document type and the optional source.
+     * @brief Declares the optional document type, source and format.
      *
-     * @return One default parameter set with `type` (required String) and `input` (optional Source).
+     * @return One default parameter set with `type` (optional String), `input` (optional Source) and `format`
+     *         (optional String, named only).
      */
     std::vector<vn::appfw::CommandParameterSet> parameterSets() const override;
 

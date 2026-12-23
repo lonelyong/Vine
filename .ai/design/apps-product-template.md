@@ -166,10 +166,10 @@ src/apps/<id>/
   declares `app_shell` as a plugin dependency and contributes:
   a ribbon tab placed after `vine.tab.render`, and Backstage pages of its own with a role (such as `New` or `Export`)
   and a provider name so `removePages(provider)` withdraws exactly its own pages. The standard `Open` and `Save`
-  pages belong to the shell (`app_shell::FilePages`): the Open page lists the types with a file open flow (a readable format
-  that has a file suffix), each row binding the framework's open flow `open_document` with the type (which
-  asks the source with `openFilters()` as named filters, resolves the `file` source through `readerForSource()` and
-  reads through the format), and the Save
+  pages belong to the shell (`app_shell::FilePages`): the Open page is ONE file-first entry (some readable format
+  with a file suffix exists) bound to the framework's open flow `open_document` with no fixed values - the shell's
+  `OpenDocumentForm` presents the file picker with `openFilters(documents)` and the picked file's suffix resolves
+  the format and its type through `readerForSource(documents, source)` - and the Save
   page exists from the save facts derived from the registered formats (`can_save` + `save_extensions`,
   `appfw-document-model.md` 2.12); `save_document_as` passes the type's writable formats as the dialog's named
   filters. A product states those facts by registering its document type (with its optional `content` callback)

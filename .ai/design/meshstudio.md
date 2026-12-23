@@ -290,11 +290,11 @@ the headless `convert` chain - run the same operations.**
 - **Boundary**: the form is the framework's (`appfw-command-arguments.md` F16); the product states defaults and
   bounds, and a bound such as `ratio` in (0, 1] stays in the command body, where it answers `InvalidArguments`.
   `frame_selection` declares no parameters, so it runs without a form. The shell's `open_document` is reached
-  from the Backstage's Open page rather than a ribbon button, so its `type` and optional `input` are asked through
-  the same generated form (the input's Browse opens the source prompt); `export` is reached from the Export page —
-  the generated form is the same one a ribbon button would have opened (§2.10). There is ONE open command: a second
-  command that asked for the path itself would be a second declaration of the same parameter collection, so the Open
-  page binds `open_document` with the type id like any other command.
+  from the Backstage's Open page rather than a ribbon button, where the shell's `OpenDocumentForm` (the file picker
+  with the app-wide readable formats) answers `--input file:<path>` and the suffix selects the `model` type and
+  format; `export` is reached from the Export page — the generated form is the same one a ribbon button would have
+  opened (§2.10). There is ONE open command: a second command that asked for the path itself would be a second
+  declaration of the same parameter collection, so the Open page binds `open_document` with no values.
 
 ### 2.15 An operation binds an algorithm to its parameters
 
@@ -733,7 +733,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `open_document` (app_shell) | `open_document`, group `Document`, the shell's one open flow: `type` required, `input` optional `Source` | no target requirement; the Open page binds it with `{type: model}` and the launched-file flow dispatches it with `{type: model, input: sourceText(fileSource(path))}` |
+| `open_document` (app_shell) | `open_document`, group `Document`, the shell's one open flow: `type` optional `String`, `input` optional `Source`, `format` optional `String` (named only) | no target requirement; the file suffix (or the shell's `OpenDocumentForm` file picker) selects the `model` type and format, and the launched-file flow dispatches `{type: model, input: sourceText(fileSource(path))}` |
 | `ReloadDocumentCommand` | `reload_document`, group `Model`, `document_types = {"model"}` | re-reads the document's source into the same document; `meshstudio-reload.md` |
 | `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"model"}`, `LongRunning` | `--ratio` in (0, 1]; runs on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
 | `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"model"}` | `--mode smooth\|flat` |

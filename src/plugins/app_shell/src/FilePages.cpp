@@ -4,7 +4,6 @@
 #include <utility>
 
 #include <vine/String.hpp>
-#include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/DocumentFileFlow.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/Translation.hpp>
@@ -96,25 +95,15 @@ void FilePages::rebuild()
         return;
     }
 
-    const std::vector<vn::appfw::DocumentTypeInfo> types = documents_->types();
-
-    std::vector<vn::appfw::gui::BackstageCommandEntry> open_entries;
-    bool                                                any_save = false;
-    for (const vn::appfw::DocumentTypeInfo& type : types) {
-        // A type's open door is its readable formats with a file suffix; with none there is no Open row.
-        if (!vn::appfw::DocumentFileFlow::openFilters(*documents_, type.type_id).empty()) {
-            vn::appfw::gui::BackstageCommandEntry entry;
-            entry.text    = type.display_name.empty() ? type.type_id : type.display_name;
-            entry.icon    = type.icon.empty() ? vn::appfw::gui::Icon(kOpenIcon) : vn::appfw::gui::Icon::fromSvg(type.icon);
-            entry.command = u8"open_document";
-            entry.arguments =
-              vn::appfw::CommandArguments::fromValues({ { vn::String(u8"type"), vn::appfw::CommandValue(type.type_id) } });
-            open_entries.push_back(std::move(entry));
-        }
-        any_save = any_save || type.can_save;
-    }
-
-    if (!open_entries.empty()) {
+    // ONE OPEN ENTRY, FILE-FIRST: the suffix selects the format and its type (registration refuses a suffix another
+    // type claims), so the page does not ask the user to name a type before picking a file. The entry states no
+    // values; the command (and the GUI's `OpenDocumentForm`) asks for the file.
+    const bool any_open = !vn::appfw::DocumentFileFlow::openFilters(*documents_).empty();
+    if (any_open) {
+        const std::array<vn::appfw::gui::BackstageCommandEntry, 1> open_entries = {
+            vn::appfw::gui::BackstageCommandEntry{ vn::appfw::translate("app_shell", "Open…"),
+                                                   vn::appfw::gui::Icon(kOpenIcon), u8"open_document", {} },
+        };
         vn::appfw::gui::BackstageCommandPage built = vn::appfw::gui::buildBackstageCommandPage(
           kOpenPageId, vn::appfw::translate("app_shell", "Open"), vn::appfw::gui::Icon(kOpenIcon),
           vn::appfw::gui::BackstagePageRole::Open, kProvider, open_entries, policy_);
@@ -122,6 +111,11 @@ void FilePages::rebuild()
             open_page_  = std::move(built.page);
             open_items_ = std::move(built.items);
         }
+    }
+
+    bool any_save = false;
+    for (const vn::appfw::DocumentTypeInfo& type : documents_->types()) {
+        any_save = any_save || type.can_save;
     }
 
     if (any_save) {

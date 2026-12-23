@@ -431,6 +431,19 @@ class VN_APPFW_API UserIO : public Object {
      */
     rptr<CommandManager> commandManager() const;
 
+    /**
+     * @brief The Qt-style name filter one named group states: `"label (*.stl *.obj)"` (label omitted when empty).
+     *
+     * @details
+     * - The group half of a picker's type list; the visual backend joins the non-empty answers with `;;` and appends
+     *   the "All files" group (`appfw-userio.md` F3). Public because a PRODUCT-SUPPLIED form (`gui::CommandInputForm`)
+     *   is a picker too: it renders the same group spelling instead of a second normalization rule (`G1`).
+     *
+     * @param filter Named group whose label and extensions are rendered.
+     * @return The name filter, or an empty string when the group has no usable suffix.
+     */
+    static String filterGroupText(const FileFilter& filter);
+
   protected:
     /**
      * @brief Outcome of checking one text as a path.
@@ -513,18 +526,6 @@ class VN_APPFW_API UserIO : public Object {
      * @return The extensions to compare an answer against and summarize in a prompt.
      */
     static std::vector<String> acceptedExtensions(const std::vector<FileFilter>& filters, const std::vector<String>& extensions);
-
-    /**
-     * @brief The Qt-style name filter one named group states: `"label (*.stl *.obj)"` (label omitted when empty).
-     *
-     * @details
-     * - The group half of a picker's type list; the visual backend joins the non-empty answers with `;;` and appends
-     *   the "All files" group (`appfw-userio.md` F3).
-     *
-     * @param filter Named group whose label and extensions are rendered.
-     * @return The name filter, or an empty string when the group has no usable suffix.
-     */
-    static String filterGroupText(const FileFilter& filter);
 
     /**
      * @brief Turns the accepted extensions into Qt-style patterns.

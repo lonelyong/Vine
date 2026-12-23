@@ -19,6 +19,20 @@ if(NOT output MATCHES "type: model")
     message(FATAL_ERROR "the open result does not name the type: ${output}")
 endif()
 
+# The file-first spelling: no `--type`, so the file suffix selects the one format that claims it (app-wide suffix
+# uniqueness) and the type that owns that format.
+execute_process(
+    COMMAND "${CLI}" --no-config exec open_document --input "file:${IN_OBJ}"
+    RESULT_VARIABLE auto_result
+    OUTPUT_VARIABLE auto_output
+    ERROR_VARIABLE auto_error)
+if(NOT auto_result EQUAL 0)
+    message(FATAL_ERROR "meshstudio-cli open_document without --type failed (${auto_result}): ${auto_error}")
+endif()
+if(NOT auto_output MATCHES "type: model")
+    message(FATAL_ERROR "the file-first open result does not name the type: ${auto_output}")
+endif()
+
 # A raw path is not a source (the Source converter refuses it), and a path with a colon parses as scheme "C" that the
 # command refuses: neither may open anything.
 execute_process(

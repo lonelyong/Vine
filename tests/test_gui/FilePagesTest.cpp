@@ -19,6 +19,7 @@
 #include <vine/appfw/AppConfig.hpp>
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonAction.hpp>
@@ -115,7 +116,7 @@ TEST(FilePagesTest, OpenAndSavePagesAreBuiltFromTheTypeRegistry)
     EXPECT_EQ(window.backstage().findPage(kOpenPageId), nullptr);
     EXPECT_EQ(window.backstage().findPage(kSavePageId), nullptr);
 
-    // A readable format with a file suffix is the type's open door: one Open row, no Save page yet.
+    // A readable format with a file suffix makes the Open page appear: ONE file-first row, no Save page yet.
     ASSERT_TRUE(documents.registerType(documentType(u8"file_pages_open_only", u8"Open only", kCircleSvg)));
     EXPECT_EQ(window.backstage().findPage(kOpenPageId), nullptr) << "no readable format: no open row";
     ASSERT_TRUE(documents.registerFormat(documentFormat(u8"file_pages_open_only", u8"one", { vn::String(u8"one") }, true, false)));
@@ -124,32 +125,23 @@ TEST(FilePagesTest, OpenAndSavePagesAreBuiltFromTheTypeRegistry)
     ASSERT_NE(open, nullptr);
     EXPECT_EQ(open->role(), guifw::BackstagePageRole::Open);
     EXPECT_EQ(open->provider(), vn::String(u8"app_shell.files"));
-    ASSERT_EQ(open->numItems(), 1);
+    ASSERT_EQ(open->numItems(), 1) << "one file-first entry, not one row per type";
     guifw::RibbonAction* item = open->itemAt(0);
     ASSERT_NE(item, nullptr);
-    EXPECT_EQ(item->text(), vn::String(u8"Open only"));
+    EXPECT_EQ(item->text(), vn::appfw::translate("app_shell", "Open…"));
     EXPECT_EQ(item->command(), vn::String(u8"open_document"));
-    ASSERT_TRUE(item->arguments().value<vn::String>(u8"type").has_value());
-    EXPECT_EQ(*item->arguments().value<vn::String>(u8"type"), vn::String(u8"file_pages_open_only"))
-      << "the row binds the framework's open flow with the type id";
-    EXPECT_FALSE(item->icon().isNull()) << "the type's inline-SVG icon reaches the row";
+    EXPECT_FALSE(item->hasArguments()) << "the entry names no type: the picked file's suffix selects it";
+    EXPECT_FALSE(item->icon().isNull()) << "the page's open icon reaches the row";
     EXPECT_EQ(window.backstage().findPage(kSavePageId), nullptr);
 
-    // A type with readable + writable formats brings the Save page up; Open lists both types in registry order.
+    // A type with readable + writable formats brings the Save page up; Open stays ONE row.
     ASSERT_TRUE(documents.registerType(documentType(u8"file_pages_saveable", u8"Saveable", kSquareSvg)));
     ASSERT_TRUE(documents.registerFormat(documentFormat(u8"file_pages_saveable", u8"two", { vn::String(u8"sav") }, true, true)));
 
     open = window.backstage().findPage(kOpenPageId);
     ASSERT_NE(open, nullptr);
-    ASSERT_EQ(open->numItems(), 2);
-    EXPECT_EQ(open->itemAt(0)->command(), vn::String(u8"open_document"));
-    EXPECT_EQ(open->itemAt(1)->text(), vn::String(u8"Saveable"));
-    EXPECT_EQ(open->itemAt(1)->command(), vn::String(u8"open_document"));
-    ASSERT_TRUE(open->itemAt(1)->arguments().value<vn::String>(u8"type").has_value());
-    EXPECT_EQ(*open->itemAt(1)->arguments().value<vn::String>(u8"type"), vn::String(u8"file_pages_saveable"));
-    EXPECT_NE(open->itemAt(0)->icon().value().pixmap(24).toImage(),
-              open->itemAt(1)->icon().value().pixmap(24).toImage())
-      << "each row shows its own type's icon";
+    EXPECT_EQ(open->numItems(), 1);
+    EXPECT_EQ(open->itemAt(0)->text(), vn::appfw::translate("app_shell", "Open…"));
 
     guifw::BackstagePage* save = window.backstage().findPage(kSavePageId);
     ASSERT_NE(save, nullptr);
@@ -159,11 +151,11 @@ TEST(FilePagesTest, OpenAndSavePagesAreBuiltFromTheTypeRegistry)
     EXPECT_EQ(save->itemAt(0)->command(), vn::String(u8"save_document"));
     EXPECT_EQ(save->itemAt(1)->command(), vn::String(u8"save_document_as"));
 
-    // A type with no readable format contributes no Open row.
+    // A type with no readable format changes nothing about the page (still one row).
     ASSERT_TRUE(documents.registerType(documentType(u8"file_pages_plain", u8"Plain", nullptr)));
     open = window.backstage().findPage(kOpenPageId);
     ASSERT_NE(open, nullptr);
-    EXPECT_EQ(open->numItems(), 2);
+    EXPECT_EQ(open->numItems(), 1);
 }
 
 TEST(FilePagesTest, SavePageFollowsCanSaveNotTheSuffixHints)

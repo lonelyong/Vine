@@ -22,15 +22,15 @@ namespace vn::app_shell
 {
 
 /**
- * @brief Owns the shell's standard Backstage file pages: "Open" (one entry per registered type with a readable
- *        format that has a file suffix) and "Save" (the shell's save commands when a registered type has a writable
- *        format).
+ * @brief Owns the shell's standard Backstage file pages: "Open" (one file-first entry whenever some registered type
+ *        has a readable format with a file suffix) and "Save" (the shell's save commands when a registered type has a
+ *        writable format).
  *
  * @details
- * - THE PAGES ARE BUILT FROM THE FORMAT REGISTRY, NOT PRODUCT CODE: the Open page lists every document type with a
- *   file open flow (`DocumentFileFlow::openFilters()`), with the type's display name and inline-SVG icon, and binds
- *   the framework's open flow `open_document` with the type id; the Save page exists when at least one
- *   registered type derives `can_save` from a writable format. The shell never names a product command.
+ * - THE PAGES ARE BUILT FROM THE FORMAT REGISTRY, NOT PRODUCT CODE: the Open page offers ONE entry, bound to the
+ *   framework's open flow `open_document` with no fixed values, because the picked file's suffix selects the format
+ *   and its type (`DocumentFileFlow::openFilters()` over the app-wide registry); the Save page exists when at least
+ *   one registered type derives `can_save` from a writable format. The shell never names a product command.
  * - REBUILT WHEN THE TYPE REGISTRY CHANGES: a type or a format is registered while the application runs (after the
  *   shell loaded), so the pages follow `DocumentManager::types_changed` and are withdrawn and rebuilt from the
  *   registry as it is now.

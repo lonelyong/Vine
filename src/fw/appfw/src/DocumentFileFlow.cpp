@@ -34,6 +34,34 @@ std::vector<DocumentFormatInfo> fileFormats(const DocumentManager& documents, co
 }
 
 /**
+ * @brief The formats of EVERY registered type that carry a file suffix and satisfy @p include, in registry order
+ *   (types by id, formats in registration order).
+ */
+template <typename Include>
+std::vector<DocumentFormatInfo> allFileFormats(const DocumentManager& documents, Include include)
+{
+    std::vector<DocumentFormatInfo> formats;
+    for (const DocumentTypeInfo& type : documents.types()) {
+        for (const DocumentFormatInfo& format : fileFormats(documents, type.type_id, include)) {
+            formats.push_back(format);
+        }
+    }
+    return formats;
+}
+
+/// Whether a format can read (the open flow's capability).
+bool isReadable(const DocumentFormatInfo& format)
+{
+    return format.can_read;
+}
+
+/// Whether a format can write (the save flow's capability).
+bool isWritable(const DocumentFormatInfo& format)
+{
+    return format.can_write;
+}
+
+/**
  * @brief Maps the formats of one file-flow query to the prompt's named filters.
  */
 std::vector<UserIO::FileFilter> toFilters(const std::vector<DocumentFormatInfo>& formats)
@@ -47,13 +75,12 @@ std::vector<UserIO::FileFilter> toFilters(const std::vector<DocumentFormatInfo>&
 }
 
 /**
- * @brief Joins the extensions of the formats that satisfy @p include, each spelled with its dot.
+ * @brief Joins the extensions of a file-format list, each spelled with its dot (".stl, .obj").
  */
-template <typename Include>
-String joinSuffixText(const DocumentManager& documents, const String& type_id, Include include)
+String joinSuffixText(const std::vector<DocumentFormatInfo>& formats)
 {
     String text;
-    for (const DocumentFormatInfo& format : fileFormats(documents, type_id, include)) {
+    for (const DocumentFormatInfo& format : formats) {
         for (const String& extension : format.extensions) {
             if (!text.empty()) {
                 text += u8", ";
@@ -66,16 +93,20 @@ String joinSuffixText(const DocumentManager& documents, const String& type_id, I
 
 } // namespace
 
+std::vector<UserIO::FileFilter> DocumentFileFlow::openFilters(const DocumentManager& documents)
+{
+    return toFilters(allFileFormats(documents, isReadable));
+}
+
 std::vector<UserIO::FileFilter> DocumentFileFlow::openFilters(const DocumentManager& documents, const String& type_id)
 {
-    return toFilters(fileFormats(documents, type_id, [](const DocumentFormatInfo& format) { return format.can_read; }));
+    return toFilters(fileFormats(documents, type_id, isReadable));
 }
 
 std::vector<UserIO::FileFilter> DocumentFileFlow::saveFilters(const DocumentManager& documents, const String& type_id,
                                                               const String& recorded_format)
 {
-    std::vector<DocumentFormatInfo> formats =
-      fileFormats(documents, type_id, [](const DocumentFormatInfo& format) { return format.can_write; });
+    std::vector<DocumentFormatInfo> formats = fileFormats(documents, type_id, isWritable);
 
     // The document's recorded format comes first, so the dialog's default type is the one the file already is.
     const auto recorded = std::find_if(formats.begin(), formats.end(), [&recorded_format](const DocumentFormatInfo& format) {
@@ -85,6 +116,19 @@ std::vector<UserIO::FileFilter> DocumentFileFlow::saveFilters(const DocumentMana
         std::rotate(formats.begin(), recorded, recorded + 1);
     }
     return toFilters(formats);
+}
+
+std::optional<DocumentFormatReader> DocumentFileFlow::readerForSource(const DocumentManager& documents,
+                                                                      const DocumentSource& source)
+{
+    if (!isFileSource(source)) {
+        return std::nullopt;
+    }
+    const String suffix = suffixOf(fileSourcePath(source));
+    if (suffix.empty()) {
+        return std::nullopt;
+    }
+    return documents.readerForExtension(suffix);
 }
 
 std::optional<DocumentFormatReader> DocumentFileFlow::readerForSource(const DocumentManager& documents,
@@ -124,14 +168,19 @@ String DocumentFileFlow::suffixOf(const std::filesystem::path& path)
     return String(suffix);
 }
 
+String DocumentFileFlow::readableSuffixText(const DocumentManager& documents)
+{
+    return joinSuffixText(allFileFormats(documents, isReadable));
+}
+
 String DocumentFileFlow::readableSuffixText(const DocumentManager& documents, const String& type_id)
 {
-    return joinSuffixText(documents, type_id, [](const DocumentFormatInfo& format) { return format.can_read; });
+    return joinSuffixText(fileFormats(documents, type_id, isReadable));
 }
 
 String DocumentFileFlow::writableSuffixText(const DocumentManager& documents, const String& type_id)
 {
-    return joinSuffixText(documents, type_id, [](const DocumentFormatInfo& format) { return format.can_write; });
+    return joinSuffixText(fileFormats(documents, type_id, isWritable));
 }
 
 VN_APPFW_NS_END

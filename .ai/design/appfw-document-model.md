@@ -103,7 +103,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - **Boundary**: a type that declares nothing receives an empty set and a type whose creation declares a required
   parameter cannot be created by `create(type_id)`; creation still does not touch `current` (`C1`). The declaration
   is a vocabulary, not a UI: which entries a New surface shows is that surface's decision (see
-  `apps-product-template.md` 2.12).
+  `apps-product-template.md` 2.12). In a GUI the shell registers a `gui::CommandInputForm` for `create_document`
+  (`CreateDocumentForm`, `appfw-command-arguments.md` F17): it lists the registered types that `create(type_id)` can
+  build by display name and icon and answers `--type <id>`; a console host keeps prompting for the id.
 
 ### 2.6 A format's write saves the document; a save-as records the new source only on success (G1, G4, G7)
 
@@ -243,8 +245,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   file medium's prompt; the generated expectation says `source`. `UserIO::askSourceAsync(prompt, SourceReadOptions)`
   is the one prompt a `Source` parameter names: the base implementation delegates to the local file picker
   (`askFileAsync()`) and answers `fileSource(chosen)` (a `file:` source), and a host with a medium chooser overrides
-  it. The shell's `open_document` declares `type` (`String`) and `input` (`Source`): it uses `input` when
-  given and asks through `askSourceAsync(prompt, SourceReadOptions{ filters })` when absent.
+  it. The shell's `open_document` declares `type` (optional `String`), `input` (optional `Source`) and `format`
+  (optional `String`, named only): it uses `input` when given and asks through `askSourceAsync(prompt,
+  SourceReadOptions{ filters })` when absent.
   `RecentDocuments::reopenFor()` answers the entry's type id and source, and the shell's Recent page spells
   `sourceText(entry.source)` into the `input` value, so a scheme is never dropped.
 - **Why**: the open entry must carry a location, not a path, without every product inventing a string convention
@@ -256,10 +259,11 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - **Boundary**: the value stays text in `CommandValue` (no new value arm); `String` parameters remain plain text and
   `File`/`Directory` remain local paths. The prompt's options are the file medium's picker facts, not validation; a
   source whose scheme the command does not accept is refused by the command with a sentence. The `Source` prompt of
-  a type's open door filters by the readable formats that have a file suffix, read at call time (`openFilters(type_id)`,
-  `2.12`): the shell's `open_document` passes them as `SourceReadOptions.filters` (`FileFilter { label,
-  extensions }`, `appfw-userio.md` F3). A format's `read` decides which schemes it accepts; today's formats read
-  `file:` sources only, until a medium provider exists (2.8).
+  a type's open door filters by the readable formats that have a file suffix, read at call time
+  (`openFilters(documents)` app-wide, `openFilters(documents, type_id)` for one type, `2.12`): the shell's
+  `open_document` passes them as `SourceReadOptions.filters` (`FileFilter { label, extensions }`, `appfw-userio.md`
+  F3). A format's `read` decides which schemes it accepts; today's formats read `file:` sources only, until a
+  medium provider exists (2.8).
 
 ### 2.11 A loader library is a built-in tool library, not a format registry (G5, G13)
 
@@ -289,7 +293,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   | --- | --- |
   | `type_id` | the type whose documents the format reads and writes |
   | `name` | a stable format name, unique within the type (`stl`, `rsdev`, `acme.xyz`) |
-  | `extensions` | file-suffix hints without the dot (`stl`, not `.stl`), most preferred first, unique within the type; may be empty |
+  | `extensions` | FILE-MEDIUM hints without the dot (`stl`, not `.stl`), most preferred first; unique across the whole manager (one suffix names one format in an application); may be empty (a format reached by its name - a memory payload or a non-`file` source - takes no part in the suffix table) |
   | `read` | optional, `std::function<std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)>`: reads the source into a payload a registered opener of the type accepts; null is a refusal (the callback states why in a log line) |
   | `write` | optional, `std::function<bool(const vn::Object& content, const DocumentSource&)>`: writes the type's content payload to the source; true when the source now holds it; runs on the application thread |
 
@@ -299,16 +303,21 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   so a format never sees a `Document` and never needs the type's document class. Lookups:
   - `formats(type_id)` answers `std::vector<DocumentFormatInfo>` in registration order;
   - `findFormat(type_id, name)` and `formatForExtension(type_id, extension)` answer `std::optional<DocumentFormatInfo>`
-    (ASCII case-insensitive on the suffix; a single leading `.` is accepted);
+    (ASCII case-insensitive on the suffix; a single leading `.` is accepted); the type-scoped `formatForExtension()`
+    is the SAVE-AS selector (the document's type is known there);
+  - `formatForExtension(extension)` and `readerForExtension(extension)` (without a type id) answer the format claiming
+    the suffix across EVERY registered type - the file-first open selector, unambiguous because registration refuses
+    a suffix another type claims;
   - `readerForFormat(type_id, name)` and `readerForExtension(type_id, extension)` answer
     `std::optional<DocumentFormatReader>` - the readable codec value (`type_id`, `name`, `read`) a `LongRunning`
-    command carries to a worker;
+    command carries to a worker; a suffix-less format is reached by its name (`readerForFormat()`), never through
+    the suffix table; 
   - `DocumentFormatInfo` is the registry's metadata record: `type_id`, `name`, `extensions`, `owner`, `can_read`,
     `can_write` - it carries no callback, so a listing cannot call a codec behind the manager's back.
   `registerFormat()` refuses (logged) an empty or unregistered `type_id`, an empty `name` or one already registered
   for the type, a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within
-  the registration or already belonging to another format of the type, a registration with neither callback, and a
-  writable format (`write` set) whose type registered no `content` callback; the owner
+  the registration or already belonging to another format of ANY registered type (the app-wide suffix table), a
+  registration with neither callback, and a writable format (`write` set) whose type registered no `content` callback; the owner
   is `Application::registrationOwner()`; `types_changed` fires after a successful registration (the type's derived
   save facts may have changed); there is no unregister (as for types and openers - a format callback must stay valid
   for the process lifetime). `Document` gains `format()` - the name of the format its bytes are in, empty for a
@@ -326,43 +335,53 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   range.
 
 - **Opening through the ordinary Open flow** - the framework owns it once, and the file flow (`DocumentFileFlow`,
-  in appfw beside the `file` scheme's source helpers) is the one resolver of the file scheme: it asks
-  `formats(type_id)` at call time and answers
-  `openFilters(type_id)` (one `FileFilter { label = format name, extensions = format extensions }` per readable
-  format that has a file suffix, in registration order; empty -> the type has no file open flow),
-  `readerForSource(type_id, source)` (a `file` source's path suffix: `fileSourcePath()`, the path's extension,
-  `readerForExtension()`; nullopt for a non-`file` scheme, a path with no suffix or a suffix no readable format
-  claims), `saveFilters(type_id, recorded_format)` (the writable formats with a file suffix, the recorded format
-  first when it is one of them), `writableFormatForPath(type_id, path)` (the picked path's suffix -> the writable
-  format it names, or nullopt), and `readableSuffixText()` / `writableSuffixText()` (the suffixes joined for a
-  refusal sentence).
-  - One shell command, `open_document` (`type` required, `input` optional), is the open door of every type
-    with a file open flow. With no `input` it asks through `UserIO::askSourceAsync(prompt, SourceReadOptions{
-    filters = openFilters(type_id), require_existing = true })` (`appfw-userio.md` F3); with `input` it uses that
-    source. While the prompt waits the command marks its progress surface waiting (`OperationProgress::waiting()`),
-    so the status bar shows no bar or cancel for the prompt; the read phase after it runs with the normal two-stage
-    scale and observes cancellation at the reader's checkpoints. A type with no readable format having a file suffix
-    is refused ("the 'model' type has no file format").
-  - The source's format is `readerForSource(type_id, source)`: a `file` source opens as the readable format of its
-    path's suffix, and there is no format prompt - one source maps to one format. A source that does not resolve is
-    refused with a sentence: a non-`file` scheme names the scheme ("the open flow opens file sources, not 'ftp'"),
-    and a suffix no readable format claims names the readable suffixes ("no readable format for '.xyz' (readable:
-    .stl, .obj)").
+  in appfw beside the `file` scheme's source helpers) is the one resolver of the file scheme. It reads the registry
+  at call time in TWO SCOPES: app-wide (`openFilters(documents)` = every readable format with a file suffix in
+  registry order, `readerForSource(documents, source)` = the suffix through the app-wide `readerForExtension()`,
+  `readableSuffixText(documents)`) for the file-first open door, and per type (`openFilters(documents, type_id)`,
+  `readerForSource(documents, type_id, source)`) for a caller that already named the type; `saveFilters(type_id,
+  recorded_format)` (the writable formats with a file suffix, the recorded format first when it is one of them),
+  `writableFormatForPath(type_id, path)` (the picked path's suffix -> the writable format it names, or nullopt) and
+  `writableSuffixText()` stay type-scoped. A `FileFilter` is one `{ label = format name, extensions = format
+  extensions }` group; a scope with none has no file open flow.
+  - One shell command, `open_document` (`type` optional, `input` optional `Source`, `format` optional String, named
+    only), is the open door. THE SUFFIX IS ONLY THE FILE-MEDIUM SELECTOR, never a format's identity, so how the
+    format is chosen is one ladder:
+    1. `format` names the codec (with `type`, because a format name is unique within its type): the suffix is not
+       read and the source's scheme is handed to the format's `read` - the door for an in-memory or other non-`file`
+       source and for a suffix-less format.
+    2. Otherwise a `file` source's suffix selects the format: `readerForSource(documents, type_id, source)` when
+       `type` was named, `readerForSource(documents, source)` app-wide when it was not (the suffix table is unique
+       in the manager, so the answer is unambiguous).
+    With no `input` the command asks through `UserIO::askSourceAsync(prompt, SourceReadOptions{ filters,
+    require_existing = true })` (`appfw-userio.md` F3) with the same scope's filters - the named format's own
+    suffixes, the type's readable file formats, or every type's; with `input` it uses that source. While the prompt
+    waits the command marks its progress surface waiting (`OperationProgress::waiting()`), so the status bar shows
+    no bar or cancel for the prompt; the read phase after it runs with the normal two-stage scale and observes
+    cancellation at the reader's checkpoints. A type with no readable format having a file suffix (or no readable
+    file format anywhere, with no `type` named) is refused ("the 'model' type has no file format"); so is `format`
+    without `type` and an unknown format name.
+  - A source that does not resolve is refused with a sentence: a non-`file` scheme names the scheme ("the open flow
+    opens file sources, not 'ftp'") and says to name the type and format (`--format`), and a suffix no readable
+    format claims names the readable suffixes ("no readable format for '.xyz' (readable: .stl, .obj)").
   - The command is `LongRunning`: `read` runs on a worker (`runOnWorker()` inside `workerStage()` of the command's
     one scale), `openFormatPayload()` + `setCurrent()` run on the application thread in `installStage()`, and it
     outputs `document` (the title) and `type` (the type id). A cancelled run leaves the open set unchanged.
   - The format's `read` is the party that accepts or refuses a scheme; `open_document` passes the source as it
     is.
-  - A readable format with no suffix list, and a non-`file` scheme, are opened through `openFormat()` by the code
-    that owns that scheme (`N15`); the source-to-format resolution of another scheme belongs to the medium provider
-    when it exists (`9.2`).
-  - Surfaces use the same flow: `FilePages`'s Open page lists the types with `openFilters(type_id)` non-empty and
-    binds this command with `{type: type_id}` (a fixed value, so the entry dispatches directly and the command asks
-    the source); `RecentDocuments::reopenFor()` answers the entry's `{type_id, source}` for a type with `can_open`,
-    and the shell's Recent page lists a row only when `readerForSource(type_id, source)` answers a reader,
-    dispatching `{type, input: sourceText(source)}`; launched files and a CLI dispatch it with both values
-    (`open_document type=model input=file:<path>`). No product writes an open command; the product's formats
-    are the door.
+  - A payload already in memory (no source, no format) is opened through `DocumentManager::open(payload)` by the
+    code that owns it; a readable format with no suffix list and a non-`file` scheme are reached through
+    `openFormat()` (or `open_document` with `type` + `format`) (`N15`), never by guessing a format; the
+    source-to-format resolution of another scheme belongs to the medium provider when it exists (`9.2`).
+  - Surfaces use the same flow: `FilePages`'s Open page is ONE entry ("Open…", bound to `open_document` with no
+    fixed values) whenever `openFilters(documents)` is non-empty, and the shell's `OpenDocumentForm` (registered for
+    `open_document` in a GUI host) presents the file picker itself with the app-wide filters and answers
+    `{input: "file:<path>"}` - the suffix then selects the type and format; `RecentDocuments::reopenFor()` answers
+    the entry's `{type_id, source}` for a type with `can_open`, and the shell's Recent page lists a row only when
+    `readerForSource(type_id, source)` answers a reader, dispatching `{type, input: sourceText(source)}`; launched
+    files and a CLI dispatch it with both values (`open_document type=model input=file:<path>`), and the CLI/script
+    form `open_document input=file:<path>` leaves the type to the suffix. No product writes an open command; the
+    product's formats are the door.
 
 - **Saving**: `save(document)` checks `canSave(document)` (recorded format is writable, source is valid), asks the
   type's `content` callback for the content payload (null -> refusal), calls the recorded format's `write(content,
@@ -569,11 +588,12 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   words it `source`; the generated prompt reads it through `UserIO::askSourceAsync(prompt, SourceReadOptions)` whose
   base implementation uses the local file picker (`askFileAsync()`, with `extensions` / `require_existing`) and wraps
   the answer with `fileSource()`. `DocumentManagerDialog` shows a document's source with `sourceText()`;
-  the shell's `open_document` declares `type` (`String`) and `input` (`Source`), takes `sourceFromText()` of
-  `input` when given and asks through `askSourceAsync()` otherwise; the shell's Recent page spells
-  `sourceText(entry.source)` into the `input` value; a CLI call spells the source (`open_document type=model
-  input=file:<path>`), and a launched file wraps its path with `fileSource()` before `sourceText()` sends it. The
-  command accepts the `file` scheme only (`DocumentFileFlow::readerForSource()`).
+  the shell's `open_document` declares `type` (optional `String`), `input` (optional `Source`) and `format` (optional
+  `String`, named only), takes `sourceFromText()` of `input` when given and asks through `askSourceAsync()`
+  otherwise; the shell's Recent page spells `sourceText(entry.source)` into the `input` value; a CLI call spells
+  the source (`open_document type=model input=file:<path>`), and a launched file wraps its path with `fileSource()`
+  before `sourceText()` sends it. Without a named `format` the command resolves the `file` scheme by suffix only
+  (`DocumentFileFlow::readerForSource()`); a non-`file` source needs `type` + `format`.
 - **Constraints** (C11, C12): a source text is parsed at the first colon only; the address is the remainder verbatim;
   the conversion refuses a text with no scheme, and the canonical text refuses a scheme containing `:`; `Source`
   never replaces `File` / `Directory` for a real local path (`File` stays for a path a command reads or writes;
@@ -598,49 +618,58 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 - **Behaviour**: `DocumentManager::registerFormat(DocumentFormatRegistration)` registers `{ type_id, name,
   extensions, read, write }` for a registered document type; `formats(type_id)`, `findFormat(type_id, name)` and
-  `formatForExtension(type_id, extension)` answer `DocumentFormatInfo`; `readerForFormat()` / `readerForExtension()`
-  answer the readable codec value `DocumentFormatReader`. `DocumentTypeRegistration::content` turns a document into
-  the type's content payload; `Document::format()` answers the format name the document's bytes are in; the manager
-  records `source` + `format` through `Document::recordOrigin()` on `openFormat()` / `openFormatPayload()` (before
-  `opened` fires) and after a successful `saveAs()`. `openFormat(type_id, format, source, progress)` runs the
-  format's `read` (source -> payload) on the caller's thread, opens the payload through the registered openers, and
-  returns the document; `openFormatPayload(reader, source, payload)` is the install half for a read that ran on a
-  worker, taking the `DocumentFormatReader` value the read ran from (the payload and the recorded format stay tied to
-  one identity). The type's open door is its readable formats (`DocumentTypeInfo.can_open`): the file flow
-  (`DocumentFileFlow`, in appfw beside the `file` scheme's source helpers) asks `formats(type_id)` at call time for
-  `openFilters()` (the readable formats with a file suffix - the open prompt's filters and the Open page's types),
-  `readerForSource()` (a `file` source's path suffix -> a readable format), `saveFilters()` (the writable formats
-  with a file suffix, the recorded format first), `writableFormatForPath()` (a picked path's suffix -> a writable
-  format, or nullopt), and `readableSuffixText()` / `writableSuffixText()` (the suffixes joined for a refusal
-  sentence). The framework's one open flow is the shell command `open_document` (`type` required, `input`
-  optional), which asks with `SourceReadOptions.filters = openFilters(type_id)`, resolves the source through
-  `readerForSource()`, runs the reader on a worker, installs through `openFormatPayload(reader, ...)` and selects the
-  document; `FilePages`'s Open page lists the types with a file open flow and binds it with the type id, and
-  `RecentDocuments::reopenFor()` answers `{type_id, source}` for the shell's Recent page, which lists a row only when
-  `readerForSource()` answers a reader. `canSave()` / `save()` / `saveAs()` drive saving; `save_document_as` passes
-  `saveFilters()` as `FileReadOptions.filters` and resolves the picked path through `writableFormatForPath()` (suffix
-  rules in `F8`). `DocumentTypeInfo.can_open` / `can_save` / `save_extensions` derive from the formats;
-  `types_changed` fires after a successful `registerFormat()`. `open_entry` / `DocumentOpenEntry` are removed.
+  `formatForExtension(type_id, extension)` answer `DocumentFormatInfo`; `formatForExtension(extension)` and
+  `readerForExtension(extension)` answer them across EVERY type (the file-first open selector, unambiguous because a
+  suffix is unique in the manager); `readerForFormat()` / `readerForExtension()` answer the readable codec value
+  `DocumentFormatReader`. `DocumentTypeRegistration::content` turns a document into the type's content payload;
+  `Document::format()` answers the format name the document's bytes are in; the manager records `source` + `format`
+  through `Document::recordOrigin()` on `openFormat()` / `openFormatPayload()` (before `opened` fires) and after a
+  successful `saveAs()`. `openFormat(type_id, format, source, progress)` runs the format's `read` (source -> payload)
+  on the caller's thread, opens the payload through the registered openers, and returns the document;
+  `openFormatPayload(reader, source, payload)` is the install half for a read that ran on a worker, taking the
+  `DocumentFormatReader` value the read ran from (the payload and the recorded format stay tied to one identity). The
+  type's open door is its readable formats (`DocumentTypeInfo.can_open`): the file flow (`DocumentFileFlow`, in appfw
+  beside the `file` scheme's source helpers) reads the registry at call time for `openFilters(documents)` (every
+  readable format with a file suffix: the file-first open prompt's filters and the Open page's one entry),
+  `openFilters(documents, type_id)` (one type), `readerForSource(documents, source)` (a `file` source's path suffix
+  -> the app-wide readable format, carrying its type id) / `readerForSource(documents, type_id, source)`,
+  `saveFilters()` (the writable formats with a file suffix, the recorded format first), `writableFormatForPath()` (a
+  picked path's suffix -> a writable format, or nullopt), and `readableSuffixText()` / `writableSuffixText()` (the
+  suffixes joined for a refusal sentence). The framework's one open flow is the shell command `open_document` (`type`
+  optional, `input` optional, `format` optional named only), whose format selector is a ladder: a named `format`
+  (with `type`) names the codec and skips the suffix (any scheme - a memory or other non-`file` source - is the
+  format's `read` to judge); otherwise a `file` source's suffix selects the format, within `type` when named and
+  app-wide when not. It asks with `SourceReadOptions.filters` of the same scope, runs the reader on a worker,
+  installs through `openFormatPayload(reader, ...)` and selects the document; `FilePages`'s Open page is ONE entry
+  bound to `open_document` with no values (the shell's `OpenDocumentForm` presents the file picker with the app-wide
+  filters and answers `{input: "file:<path>"}`), and `RecentDocuments::reopenFor()` answers `{type_id, source}` for
+  the shell's Recent page, which lists a row only when `readerForSource()` answers a reader. `canSave()` / `save()` /
+  `saveAs()` drive saving; `save_document_as` passes `saveFilters()` as `FileReadOptions.filters` and resolves the
+  picked path through `writableFormatForPath()` (suffix rules in `F8`). `DocumentTypeInfo.can_open` / `can_save` /
+  `save_extensions` derive from the formats; `types_changed` fires after a successful `registerFormat()`.
+  `open_entry` / `DocumentOpenEntry` are removed.
 - **Constraints** (C13, C14, C15, C16): one format registry - in the document model - is the only home of a type's
   formats; a format's `read` returns a payload the type's opener accepts (a format never builds a `Document`); the
   `write` receives the type's content payload, never the `Document`; `read` is worker-safe and `write` runs on the
   application thread (neither touches manager or document state); the manager's verbs run on the application thread.
-  The open picker's filters, the Open page's types, the Recent page's rows and the suffix resolution come from the
-  file flow at call time, never from a static suffix list on a command or a type; the save-as dialog's filters are
-  the writable formats and the picked path's suffix names the format (`writableFormatForPath()`).
+  The open picker's filters, the Open page's entry, the Recent page's rows and the suffix resolution come from the
+  file flow at call time, never from a static suffix list on a command or a type; a suffix is a file-medium hint
+  only (the format's identity is `(type_id, name)`; a suffix-less format is absent from the file flow and reached
+  by its name); the save-as dialog's filters are the writable formats and the picked path's suffix names the format
+  (`writableFormatForPath()`).
 - **Requirements** (R11, R14, R16, R17): registration refuses an unregistered or empty type, an empty or duplicate
-  name, an empty, dotted or duplicate suffix, a format with neither callback and a `write` whose type has no `content`
-  callback; open refuses an unknown or unreadable format, a failed read and a payload no opener accepts, and does not
-  touch `current`; a source the file flow cannot resolve is refused with a sentence (unknown suffix: the readable
-  suffixes; non-`file` scheme: the scheme); save-as offers the writable formats and resolves the suffix as `F8`
-  states.
+  name, an empty, dotted or duplicate suffix, and a suffix another type already claims, a format with neither
+  callback and a `write` whose type has no `content` callback; open refuses an unknown or unreadable format, a
+  failed read and a payload no opener accepts, and does not touch `current`; a source the file flow cannot resolve is
+  refused with a sentence (unknown suffix: the readable suffixes; non-`file` scheme: the scheme and the `--format`
+  remedy); save-as offers the writable formats and resolves the suffix as `F8` states.
 - **Acceptance** (T11-T18): `DocumentFormatTest` and `DocumentFileFlowTest` (`test_appfw`) for the registry, the
-  manager verbs and the file flow; `OpenDocumentTest` / `SaveDocumentAsFormatTest` / `FilePagesTest`
-  (`test_gui`) for the shell flows.
+  manager verbs and the file flow; `OpenDocumentTest` / `OpenDocumentFormTest` / `SaveDocumentAsFormatTest` /
+  `FilePagesTest` (`test_gui`) for the shell flows.
 - **Caveat** (N12, N13, N14, N15): a document built from a payload (no format) can only save through a save-as naming
   a writable format; a format's `read` returns a payload, not a document; a format's `write` receives the type's
-  content payload, not the document; a suffix-less format and a non-file scheme are reached through `openFormat()`,
-  not the suffix flow.
+  content payload, not the document; a suffix-less format and a non-file scheme are reached through `openFormat()`
+  or `open_document` with `type` + `format`, not the suffix flow.
 
 ## 4. Public Interface
 
@@ -651,7 +680,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | `Document` | `typeId/title/isDirty/canClose` + `source()` / `format()`; protected virtual `markSaved()` | pure data + lifetime; `format()` is the name of the format its bytes are in (empty for a created / payload-built document); the manager records a manager-established origin through one private `recordOrigin()`, and `markSaved()` is its hook after a successful write and the origin record (the default does nothing; `ContentDocument` overrides it to clear its dirty flag without announcing) (`2.12`) |
 | `suggestedFileName()` | a title + a type's formats -> the name a save-as picker starts with | free function beside `fileSource()` / `fileSourcePath()` (`2.6`) |
 | `fileSource` / `fileSourcePath` / `isFileSource` | the `file` scheme's one vocabulary: `{u8"file", <the path's UTF-8 text>}`, the path back, and "is this a file source?" | so two products cannot disagree about what a file source holds (`2.8`) |
-| `DocumentFileFlow` | the `file` scheme's flow over the format registry: `openFilters`, `saveFilters`, `readerForSource`, `writableFormatForPath`, `suffixOf`, `readableSuffixText`, `writableSuffixText` | the one resolver the shell's flows and a product's close question share; reads `formats(type_id)` at call time (`2.12`) |
+| `DocumentFileFlow` | the `file` scheme's flow over the format registry: app-wide `openFilters(documents)`, `readerForSource(documents, source)`, `readableSuffixText(documents)`; per type `openFilters(documents, type_id)`, `readerForSource(documents, type_id, source)`, `saveFilters`, `writableFormatForPath`, `readableSuffixText(type_id)`, `writableSuffixText`; `suffixOf` | the one resolver the shell's flows and a product's close question share; reads the registry at call time (`2.12`); the app-wide scope is the file-first open door (suffix uniqueness makes it unambiguous) |
 | `sourceText` / `sourceFromText` | the canonical `scheme:address` text of a source and the inverse (`nullopt` without a scheme) | free functions beside `fileSource` (`2.9`) |
 | `DocumentTypeInfo` | `type_id/display_name/description/icon/owner/can_create/can_open/can_save/save_extensions/creation` | the record `typeInfo()` builds on demand from the registration and `formats(type_id)`; `can_open`, `can_save` and `save_extensions` derive from the formats (`2.7`); `open_entry` is removed (`F10`) | <!-- drift-ok --> |
 | `DocumentOpenerInfo` | one opener registration's type, payload type name and priority | returned by `DocumentManager::openers()`; `source_scheme` is removed (`2.7`) |
@@ -665,11 +694,11 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | `DocumentManager::registerOpener<Payload>` | register by payload type | `DocumentOpenerRegistration` (no `source_scheme`) |
 | `DocumentManager::openers` | lists the opener registrations | `std::vector<DocumentOpenerInfo>` in registration order |
 | `DocumentFormatRegistration` | `{ type_id, name, extensions, read, write }`: one serialization format of one document type (`2.12`) | `read`: `std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)`, worker-safe, null = refusal; `write`: `bool(const vn::Object& content, const DocumentSource&)`, application thread (the manager runs it between the type's `content` callback and the origin record + `Document::markSaved()`); readable when `read` is set, writable when `write` is set | <!-- drift-ok --> |
-| `DocumentFormatInfo` | the registry's record of one format: `type_id`, `name`, `extensions`, `owner`, `can_read`, `can_write` | returned by `formats()` / `findFormat()` / `formatForExtension()`; carries no callback (`2.12`) | <!-- drift-ok --> |
-| `DocumentFormatReader` | the readable codec value: `type_id`, `name`, `read` | returned by `readerForFormat()` / `readerForExtension()`; run `read` on a worker, hand this value with the payload to `openFormatPayload()` (`2.12`) | <!-- drift-ok --> |
-| `DocumentManager::registerFormat` | `bool registerFormat(const DocumentFormatRegistration&)`: registers one format of a registered type; `types_changed` fires | refuses an unknown type, an empty or duplicate name, a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within the registration or claimed by another format, neither callback and a `write` whose type has no `content` callback | <!-- drift-ok --> |
-| `DocumentManager::formats` / `findFormat` / `formatForExtension` | `std::vector<DocumentFormatInfo> formats(const String& type_id) const`; `std::optional<DocumentFormatInfo> findFormat(const String& type_id, const String& name) const`; `std::optional<DocumentFormatInfo> formatForExtension(const String& type_id, const String& extension) const` | registration order; suffix ASCII case-insensitive, a leading `.` accepted (`2.12`) | <!-- drift-ok --> |
-| `DocumentManager::readerForFormat` / `readerForExtension` | `std::optional<DocumentFormatReader> readerForFormat(const String& type_id, const String& name) const`; `std::optional<DocumentFormatReader> readerForExtension(const String& type_id, const String& extension) const` | nullopt for unknown or non-readable (`2.12`) | <!-- drift-ok --> |
+| `DocumentFormatInfo` | the registry's record of one format: `type_id`, `name`, `extensions`, `owner`, `can_read`, `can_write` | returned by `formats()` / `findFormat()` / `formatForExtension()` (both scopes); carries no callback (`2.12`) | <!-- drift-ok --> |
+| `DocumentFormatReader` | the readable codec value: `type_id`, `name`, `read` | returned by `readerForFormat()` / `readerForExtension()` (both scopes); run `read` on a worker, hand this value with the payload to `openFormatPayload()` (`2.12`) | <!-- drift-ok --> |
+| `DocumentManager::registerFormat` | `bool registerFormat(const DocumentFormatRegistration&)`: registers one format of a registered type; `types_changed` fires | refuses an unknown type, an empty or duplicate name, a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within the registration or claimed by another format of any type (the app-wide suffix table), neither callback and a `write` whose type has no `content` callback | <!-- drift-ok --> |
+| `DocumentManager::formats` / `findFormat` / `formatForExtension` | `std::vector<DocumentFormatInfo> formats(const String& type_id) const`; `std::optional<DocumentFormatInfo> findFormat(const String& type_id, const String& name) const`; `std::optional<DocumentFormatInfo> formatForExtension(const String& type_id, const String& extension) const`; `std::optional<DocumentFormatInfo> formatForExtension(const String& extension) const` (app-wide) | registration order; suffix ASCII case-insensitive, a leading `.` accepted; the app-wide overload is the file-first open selector (`2.12`) | <!-- drift-ok --> |
+| `DocumentManager::readerForFormat` / `readerForExtension` | `std::optional<DocumentFormatReader> readerForFormat(const String& type_id, const String& name) const`; `std::optional<DocumentFormatReader> readerForExtension(const String& type_id, const String& extension) const`; `std::optional<DocumentFormatReader> readerForExtension(const String& extension) const` (app-wide) | nullopt for unknown or non-readable; a suffix-less format is reached by its name (`2.12`) | <!-- drift-ok --> |
 | `DocumentManager::openFormat` / `openFormatPayload` | `rptr<Document> openFormat(const String& type_id, const String& format, const DocumentSource& source, vn::progress::ProgressRange progress = {})`; `rptr<Document> openFormatPayload(const DocumentFormatReader& reader, const DocumentSource& source, std::unique_ptr<vn::Object> payload)` | read -> payload -> opener -> document, recording source + format before `opened`; does not touch `current`; the payload form is the application-thread install half and takes the reader the read ran from (`2.12`) | <!-- drift-ok --> |
 | `DocumentManager::canSave` / `save` / `saveAs` | `bool canSave(const Document&) const`; `bool save(Document&)`; `bool saveAs(Document&, const DocumentSource& source, const String& format)` | `canSave` = recorded format writable and source valid; `save`/`saveAs` run the type's `content` callback and the format's `write`, record source + format (through `Document::recordOrigin()` on save-as) and call `Document::markSaved()` only on success (`2.6`) | <!-- drift-ok --> |
 | `UserIO::askSourceAsync` / `SourceReadOptions` | asks for a source; the base implementation uses the local file picker and answers a `file:` source | the base UserIO seam a medium chooser overrides; `filters` / `extensions` / `require_existing` travel with the request (`2.10`) |
@@ -705,10 +734,10 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | C10 | A save-as records the new source and format, and clears dirty, only on a successful write; a failed one leaves the source, the format and the dirty flag untouched. `can_save` and `save_extensions` are derived from the registered formats (`can_save` = a writable format exists; empty `save_extensions` = no file suffix hint to offer). |
 | C11 | A source text is `scheme:address`: the scheme is non-empty and carries no `:`; `sourceText()` / `sourceFromText()` round-trip valid sources and reject what has no scheme. |
 | C12 | No document-type fact names a storage medium: registration and `DocumentTypeInfo` carry no scheme or path; a scheme appears only in `DocumentSource` and in a medium provider. |
-| C13 | One registry - `DocumentManager`'s formats - holds a type's formats: `DocumentTypeRegistration` states none and `Document` has no save or format virtuals. A registration is refused for an unregistered type, an empty or duplicate name, a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within the registration or claimed by another format, a format with neither `read` nor `write`, and a `write` whose type registered no `content` callback. |
+| C13 | One registry - `DocumentManager`'s formats - holds a type's formats: `DocumentTypeRegistration` states none and `Document` has no save or format virtuals. A registration is refused for an unregistered type, an empty or duplicate name, a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within the registration or claimed by another format of ANY type (one file suffix names one format in the manager), a format with neither `read` nor `write`, and a `write` whose type registered no `content` callback. A suffix is a file-medium hint only: the format's identity is `(type_id, name)` and a suffix-less format takes no part in the suffix table. |
 | C14 | A format's `read` returns a payload a registered opener of the type accepts and never builds a `Document`; the opener is the only construction door; `write` receives the type's content payload (the `content` callback's result), never the `Document`. `read` is worker-safe and touches no manager or document state; `write` runs on the application thread, is never handed out as a value (only `save()` / `saveAs()` run it, between the type's `content` callback and the origin record + `Document::markSaved()`) and touches no manager state; the manager's format verbs run on the application thread. |
-| C15 | The open door of a type is its readable formats: `DocumentTypeInfo.can_open` is derived, and the file flow (`DocumentFileFlow`) reads `formats(type_id)` at call time for `openFilters()` (readable formats with a file suffix: the prompt's filters and the Open page's types), `readerForSource()` (a `file` source's path suffix -> a readable format), `saveFilters()` (writable formats with a file suffix, the recorded format first), `writableFormatForPath()` (a picked path's suffix -> a writable format) and the suffix texts - never a static list on a command or on a type. A type with no readable format having a file suffix has no file open flow: the Open page does not list it and `open_document` refuses it. |
-| C16 | A `file` source's format is resolved by its path suffix through the file flow (`readerForSource()` -> `readerForExtension()`); a non-`file` source and a suffix no readable format claims are refused with a sentence (the latter naming the readable formats' suffixes). The save-as dialog's named filters are the writable formats; the picked path's suffix names the format (`writableFormatForPath()`), and a suffix that names no writable format - including none - is refused naming the writable suffixes. |
+| C15 | The open door of a type is its readable formats: `DocumentTypeInfo.can_open` is derived, and the file flow (`DocumentFileFlow`) reads the registry at call time for the app-wide `openFilters(documents)` (every readable format with a file suffix: the file-first prompt's filters and the Open page's one entry), `readerForSource(documents, source)` (a `file` source's path suffix -> the readable format, carrying its type) and `readableSuffixText(documents)`, and for the type-scoped `openFilters(documents, type_id)`, `readerForSource(documents, type_id, source)`, `saveFilters(type_id, recorded_format)` (writable formats with a file suffix, the recorded format first), `writableFormatForPath(type_id, path)` (a picked path's suffix -> a writable format) and the suffix texts - never a static list on a command or on a type. A type with no readable format having a file suffix has no file open flow: the Open page is absent (no file format anywhere) and `open_document` refuses it; a suffix-less readable format is reached by name (`readerForFormat()` / `open_document --type --format`). |
+| C16 | A `file` source's format is resolved by its path suffix through the file flow (`readerForSource()` -> `readerForExtension()`, type-scoped when `type` was named and app-wide otherwise); a suffix no readable format claims is refused naming the readable suffixes, and a non-`file` source without a named `format` is refused naming the scheme and saying to name the type and format. A named `format` (with `type`) is the other selector: no suffix is read, and the source's scheme is the format's `read` to judge (an in-memory or other non-`file` source, or a suffix-less format). The save-as dialog's named filters are the writable formats; the picked path's suffix names the format (`writableFormatForPath()`), and a suffix that names no writable format - including none - is refused naming the writable suffixes. |
 
 ### 5.2 Requirements (R#)
 
@@ -727,9 +756,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | R11 | `DocumentTypeInfo` answers the type's single-source facts (`can_open`, `can_save` and the file hints derived from the formats); `DocumentManager::types_changed` fires once after a successful `registerType()` and after a successful `registerFormat()`. |
 | R12 | `DocumentSource` has one canonical text spelling; the recent reopen and the document-manager panel both use `sourceText()`. |
 | R13 | A `Source` parameter's value is canonical source text; its prompt is `UserIO::askSourceAsync()` and its base implementation is the local file picker producing a `file:` source. |
-| R14 | A registered format is reachable by suffix (`formatForExtension()`, ASCII case-insensitive, a leading `.` accepted) and by `formats()` (registration order); `readerForFormat()` / `readerForExtension()` answer a readable codec value and nullopt for unknown or non-readable; a readable format opens through `openFormat()` / `openFormatPayload(reader, ...)` and a writable one writes through `save()` / `saveAs()`; opening records `source` + `format` through `Document::recordOrigin()` before `opened` fires and does not touch `current`. |
+| R14 | A registered format is reachable by suffix (`formatForExtension()`, ASCII case-insensitive, a leading `.` accepted; type-scoped or app-wide for the file-first open door) and by `formats()` (registration order); `readerForFormat()` / `readerForExtension()` answer a readable codec value and nullopt for unknown or non-readable (a suffix-less format is reached by its name); a readable format opens through `openFormat()` / `openFormatPayload(reader, ...)` and a writable one writes through `save()` / `saveAs()`; opening records `source` + `format` through `Document::recordOrigin()` before `opened` fires and does not touch `current`. |
 | R15 | `canSave(document)` is true exactly when `document.format()` names a writable format of its type and `document.source()` is valid; `save()` writes through that format at that source and refuses otherwise; `saveAs()` requires a writable format of the document's type; both call the type's `content` callback and the format's `write`, record source + format (save-as, through `Document::recordOrigin()`) and call `Document::markSaved()` only on a successful write. |
-| R16 | The ordinary open flow reaches a registered format: `open_document` asks with `SourceReadOptions.filters = openFilters(type_id)` (the readable formats with a file suffix), resolves a `file` source through `readerForSource()` (path suffix -> `readerForExtension()`), reads on a worker and installs through `openFormatPayload(reader, ...)`, and refuses a source it cannot resolve with a sentence (unknown suffix: the readable suffixes; non-`file` scheme: the scheme); `FilePages` lists the types with a file open flow and the Recent page lists an entry only when `readerForSource()` answers a reader. |
+| R16 | The ordinary open flow reaches a registered format: `open_document` (`type` optional, `input` optional, `format` optional named only) selects the format by a fixed ladder - a named `format` with `type` skips the suffix and hands the source to the format's `read` (any scheme), otherwise a `file` source's suffix resolves through `readerForSource()` (app-wide when `type` is absent, type-scoped when it is named). It asks with `SourceReadOptions.filters = openFilters()` of the same scope (app-wide, one type, or the named format's suffixes), reads on a worker and installs through `openFormatPayload(reader, ...)`, and refuses a source it cannot resolve with a sentence (unknown suffix: the readable suffixes; non-`file` scheme without `format`: the scheme and the `--format` remedy); `FilePages`'s Open page is one file-first entry (`open_document` with no values), the shell's `OpenDocumentForm` presents the file picker with the app-wide filters, and the Recent page lists an entry only when `readerForSource()` answers a reader. |
 | R17 | `save_document_as` offers the type's writable formats as `FileReadOptions.filters` (the recorded format first), resolves the picked path with `writableFormatForPath()` and calls `saveAs()` with that format; an empty candidate list answers `NotApplicable`, and a suffix that names no writable format is refused before anything is written. |
 
 ### 5.3 Invariants (N#)
@@ -750,7 +779,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | N12 | `Document::format()` is empty for a created or payload-built document; such a document can only be saved through a save-as naming a writable format. A source's suffix is matched by the file flow (through `isFileSource()` / `fileSourcePath()`), never parsed out of `DocumentSource` by the document model (`2.8`, `2.12`). |
 | N13 | A format's `read` returns a payload, not a document: the type's opener builds every document and applies the type's acceptance rule; a payload no opener accepts refuses the open (null + warning). |
 | N14 | A format's `write` receives the type's content payload, never the `Document`; a registered writable format implies the type registered a `content` callback, and a `content` callback that returns nullptr refuses the save. |
-| N15 | The file flow opens a `file` source that has a readable format for its path suffix, and `readerForSource()` is the one resolver (`open_document`, the Recent page and `reload_document` all ask it); a readable format with no suffix list and a non-`file` scheme are reached through `openFormat()` (the code that owns that scheme), never by guessing a format. |
+| N15 | The file flow opens a `file` source that has a readable format for its path suffix, and `readerForSource()` (app-wide or type-scoped) is the one resolver (`open_document`, the Recent page and `reload_document` all ask it); a readable format with no suffix list and a non-`file` scheme are reached by NAME - `openFormat()`, or `open_document` with `type` + `format` - never by guessing a format, and a payload already in memory (no source) is opened through `open(payload)`. |
 | N16 | `write` is run only by the manager: `save()` / `saveAs()` run it on the application thread, between the type's `content` callback and the origin record + `Document::markSaved()`; no caller receives the write callback. |
 
 ## 6. Caveats and Traps
@@ -870,7 +899,8 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | D25 | Each host deriving "can this document be saved in place" from `formats()` / `format()` / `source()` | The same rule in every command and close question (`G1`); `DocumentManager::canSave(document)` is the one answer. | same |
 | D26 | Keeping `open_entry` (a command + argument) beside the formats, with a shell command that asks the source and then dispatches the type's open command | The open door is declared twice (a command binding and the formats) and a plugin format is reachable only if every product's open command follows the read/install recipe; the formats are the door and the framework's open flow is one command (`G1`, `G9`). | `../decisions/ADR-2026-12-22-a-document-format-is-a-registered-codec.md` |
 | D27 | `UserIO::askChoiceAsync()` - a list prompt before the save-as file dialog | Two conversations where the file dialog's own type list is the standard single-dialog answer; it would add a prompt kind and a virtual to `UserIO` for one caller; the named filters carry the same information (`C16`). | same |
-| D28 | A format prompt (or a single-format fallback) for a source with no file suffix | One source maps to one format by its suffix; asking would add a second conversation (the rejected `D27` shape) and guessing breaks a type with several suffix-less formats - those are opened by the code that owns their scheme (`N15`). | `../decisions/ADR-2026-12-22-a-document-format-is-a-registered-codec.md` |
+| D28 | A format prompt (or a single-format fallback) for a source with no file suffix | One source maps to one format by its suffix; asking would add a second conversation (the rejected `D27` shape) and guessing breaks a type with several suffix-less formats - those are opened by naming the format (`N15`). | `../decisions/ADR-2026-12-22-a-document-format-is-a-registered-codec.md` |
+| D29 | Choosing a document type before picking a file (a per-type Open page / type picker) | The suffix is unique in the application, so it already names the format and its type; asking for the type first adds a step the user cannot answer better than the file picker, and it makes an in-memory source (no suffix, format named) look like a second kind of open. Rejected in favour of the file-first entry + last-resort type-first picker; a non-file source names `type` + `format` instead. | `../decisions/ADR-2026-12-23-file-first-open-and-an-explicit-format.md` |
 
 ## 8. Tests and Acceptance
 
@@ -886,14 +916,14 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | T8 | saving as a new source, a refused save-as, the file suffix hints, the `can_save` capability and the file-source spelling | `DocumentTest.ASaveAsRecordsTheNewSourceAndThenSaveWritesThere`, `DocumentTest.AFailedSaveAsKeepsTheSourceItAlreadyHad`, `DocumentTest.ATypeWithNoSaveFormatOffersNothingToSaveAs`, `DocumentFormatTest.SaveFactsFollowTheFormats`, `CliApplicationTest.SaveDocumentAsWithoutASaveFormatIsNotApplicable`, `CliApplicationTest.SaveDocumentAsIsCancelledWhenNoFileIsChosen` |
 | T9 | moving a page between the tab stack and its floating window never maps it as a window | `DocumentViewTest.MovingAPageBetweenTabAndWindowNeverShowsItAsAWindow` |
 | T10 | source text round-trip, the `Source` parameter kind and the source prompt | `DocumentTest.ASourceHasOneCanonicalTextSpelling`, `CommandArgumentsManagerTest.ASourceParameterTakesOnlyCanonicalSourceText`, `UserIOPromptTest.ASourceParameterPromptsThroughAskSourceAsync`, `RecentDocumentsTest.ReopeningIsTheTypesRegisteredOpenCommand`, `DocumentManagerDialogTest.ListsWhatIsRegisteredAndWhatIsOpen`, `meshstudio_cli_open_document_reports_the_document` |
-| T11 | format registration: a valid format is listed and resolvable by suffix (case-insensitive, leading dot accepted); refused for an unknown type, an empty or duplicate name, an empty, dotted or duplicate suffix, neither callback and a `write` for a type with no `content` callback; `types_changed` fires | `DocumentFormatTest.FormatRegistrationRules` |
+| T11 | format registration: a valid format is listed and resolvable by suffix (case-insensitive, leading dot accepted); refused for an unknown type, an empty or duplicate name, an empty, dotted or duplicate suffix, a suffix another type already claims, neither callback and a `write` for a type with no `content` callback; `types_changed` fires; the app-wide suffix lookup names the owning type and a suffix-less format is reachable by its name only | `DocumentFormatTest.FormatRegistrationRules`, `DocumentFormatTest.FileSuffixLookupsSearchEveryType` |
 | T12 | derived save facts: `DocumentTypeInfo.can_save` / `save_extensions` follow the writable formats (order, spelling, a suffix-less format excluded from the hints) | `DocumentFormatTest.SaveFactsFollowTheFormats` |
 | T13 | open through a format: `openFormat()` / `openFormatPayload(reader, ...)` record source + format before `opened`; a failed read, an unknown format, a reader naming no registered readable format and a payload with no opener answer null; `current` untouched; `readerForFormat()` / `readerForExtension()` answer a readable codec or nullopt | `DocumentFormatTest.OpeningAFormatRecordsItsSourceAndFormat` |
 | T14 | save / save-as through a format: `canSave()` requires a recorded writable format and a valid source; `save()` / `saveAs()` run the type's `content` callback and the format's `write`, record source + format before `markSaved()` on save-as and call `Document::markSaved()` only on success; failure changes nothing; a `content` callback returning null refuses | `DocumentFormatTest.SavingThroughAFormatRecordsAndCleans` |
-| T15 | a registered format reaches the ordinary open door: `open_document` asks with `SourceReadOptions.filters = openFilters(type_id)` (readable formats with a file suffix), resolves a `file` source through `readerForSource()`, opens through the format, selects the document and outputs `document` / `type`; an unknown suffix is refused naming the readable suffixes and a non-`file` scheme names the scheme; the Open page lists the types with a file open flow and binds `open_document` with the type id; the Recent page lists an entry only when `readerForSource()` answers a reader | `OpenDocumentTest.AReadableFormatReachesTheOpenCommandAndSelectsTheDocument`, `OpenDocumentTest.AnUnknownSuffixANonFileSchemeAndATypeWithoutOpenFlowAreRefused`, `FilePagesTest.OpenAndSavePagesAreBuiltFromTheTypeRegistry`, `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage` |
+| T15 | a registered format reaches the ordinary open door: `open_document` selects the format by the ladder (a named `format` with `type` skips the suffix and hands any scheme to the format's `read`; otherwise a `file` source's suffix resolves type-scoped when `type` is named and app-wide when not), asks with `SourceReadOptions.filters = openFilters()` of the same scope, opens through the format, selects the document and outputs `document` / `type`; an unknown suffix is refused naming the readable suffixes and a non-`file` scheme without `format` names the scheme and the `--format` remedy; the Open page is one file-first entry bound to `open_document` with no values, the `OpenDocumentForm` presents the file picker with the app-wide filters and answers `--input file:<path>`, and the Recent page lists an entry only when `readerForSource()` answers a reader | `OpenDocumentTest.AReadableFormatReachesTheOpenCommandAndSelectsTheDocument`, `OpenDocumentTest.AFileSuffixAloneSelectsTheTypeAndFormat`, `OpenDocumentTest.ANamedFormatOpensASourceWithNoFileSuffix`, `OpenDocumentTest.AnUnknownSuffixANonFileSchemeAndATypeWithoutOpenFlowAreRefused`, `OpenDocumentFormTest.OffersEveryReadableFileFormatAndNoOther`, `OpenDocumentFormTest.ChoosingAFileAnswersItsCanonicalSourceText`, `FilePagesTest.OpenAndSavePagesAreBuiltFromTheTypeRegistry`, `RecentPageTest.OneItemPerReopenableEntryAndAnEmptyListIsNoPage` |
 | T16 | save-as dialog and suffix rules: `FileReadOptions.filters` = the writable formats (recorded format first); the picked path's suffix selects a writable format and calls `saveAs()`; a suffix that names no writable format - including none - is refused before any write; a suffix-less writable format is not offered | `SaveDocumentAsFormatTest.ThePromptListsTheWritableFormatsRecordedFirstAndTheChosenSuffixSelectsTheFormat`, `UserIOTest.FileFiltersCarryTheNamedTypes`, `CliApplicationTest.SaveDocumentAsWithoutASaveFormatIsNotApplicable` |
 | T17 | the open door is a format fact: `DocumentTypeInfo.can_open` follows the readable formats and `open_entry` is gone from `DocumentTypeRegistration` | `DocumentFormatTest.CanOpenFollowsTheReadableFormats` |
-| T18 | the file flow: open/save filters follow the readable/writable formats with a file suffix (recorded format first for a save), a `file` source or picked path resolves by its suffix, and suffix texts name the same constraints | `DocumentFileFlowTest.FiltersFollowTheFormatsAndCapabilities`, `DocumentFileFlowTest.SourceAndPathResolutionUseTheFileSuffix` |
+| T18 | the file flow: app-wide and type-scoped open/save filters follow the readable/writable formats with a file suffix (recorded format first for a save; app-wide in registry order), a `file` source or picked path resolves by its suffix (app-wide names the type, type-scoped guards it), and suffix texts name the same constraints | `DocumentFileFlowTest.FiltersFollowTheFormatsAndCapabilities`, `DocumentFileFlowTest.SourceAndPathResolutionUseTheFileSuffix`, `DocumentFileFlowTest.GlobalFiltersAndReaderFollowEveryType` |
 
 ## 9. Status and Evolution
 
@@ -915,6 +945,12 @@ plugin ABI 48u): a format is registered per type with its `read` / `write` codec
 register their formats and content callbacks. `DocumentFileFlow` lives in appfw as the one resolver of the `file`
 scheme beside `fileSource()` / `fileSourcePath()` / `isFileSource()`; `openFormatPayload()` takes the
 `DocumentFormatReader` the read ran from.
+
+The file-first open revision (2026-12-23) splits format identity from file suffix: suffixes are unique across the
+manager (`registerFormat()` refuses a suffix another type claims), `DocumentManager` and `DocumentFileFlow` gain the
+app-wide suffix lookups, `open_document` makes `type` optional and adds the named-only `format` (the door for a
+suffix-less format and an in-memory/non-file source), `FilePages`'s Open page collapses to one "Open…" entry, and
+the shell registers `OpenDocumentForm` (the file picker) for `open_document`.
 
 ### 9.2 Known gaps / backlog
 
@@ -958,7 +994,8 @@ content callback (MeshStudio: the meshio formats for `model`, `content` = `Model
 (`open_mesh`, `open_device`, `open_scene`): the shell's `open_document` is the one open flow (its `input` is
 an optional `Source`, so `type=<id> input=<source>` replaces the old command line), the file-flow module
 (`DocumentFileFlow`) resolves `file` sources and builds the filters for both pages and both commands, `FilePages`'s
-Open page lists the types with a file open flow and binds it with the type id, `RecentDocuments::reopenFor()`
+Open page listed the types with a file open flow and bound it with the type id (collapsed to one file-first entry by
+  the 2026-12-23 revision below), `RecentDocuments::reopenFor()`
 answers `{type_id, source}` (the shell's Recent page lists a row only when the resolver answers a reader and
 dispatches `open_document`), and `save_document` / `save_document_as` and the close questions call the
 manager's verbs (`save_document_as` passes `saveFilters()` as the picker's named filters, resolves the picked path's
@@ -973,6 +1010,17 @@ The file-flow and reader-install revision landed the same day as `VN_APPFW_PLUGI
 takes the `DocumentFormatReader` value instead of `type_id` + `format` (`openFormat()` / `openFormatPayload()`
 return `rptr<Document>`). `Document` records a manager-established origin through one private `recordOrigin()`
 before `markSaved()` runs. Every plugin and product is rebuilt.
+
+The file-first open revision (2026-12-23) is SOURCE-COMPATIBLE for plugins and keeps `VN_APPFW_PLUGIN_ABI_VERSION`
+49u: it adds non-virtual `DocumentManager` overloads (`formatForExtension(extension)`, `readerForExtension(extension)`),
+static `DocumentFileFlow` functions (`openFilters(documents)`, `readerForSource(documents, source)`,
+`readableSuffixText(documents)`), and moves `UserIO::filterGroupText()` to public; no class layout or vtable changes.
+The rule it changes is behavioural: `registerFormat()` now refuses a suffix another type already claims (a product
+that registered one suffix in two types is refused at load and logs the claimant), `open_document` makes `type`
+optional and adds the named-only `format`, `FilePages`'s Open page is one entry, and the shell registers
+`OpenDocumentForm`. A world built before the rule can be read after it - a suffixless format is unaffected, and a
+file whose suffix two types claimed was already ambiguous; the second format is now refused rather than left to
+registration order.
 
 ## 10. References
 

@@ -117,6 +117,10 @@ target_sources(${TEST_NAME}
             # The shell's standard Open/Save pages: built from the registered document types and rebuilt when the
             # registry changes.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/FilePages.cpp
+            # The shell's type picker for `create_document`: the form the plugin registers for that command.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/CreateDocumentForm.cpp
+            # The shell's file picker for `open_document`: the file-first form the plugin registers for that command.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/OpenDocumentForm.cpp
             # The shell's one open flow command: the flow every type with a readable file format is opened through.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/OpenDocumentCommand.cpp
             # The shell's save-as command: its format filters and suffix selection are driven against the console prompt.

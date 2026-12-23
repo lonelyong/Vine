@@ -444,12 +444,20 @@
         <translation>未保存：没有选择文件</translation>
     </message>
     <message>
+        <source>No writable format for the chosen file name (writable: </source>
+        <translation>所选文件名没有可写入的格式（可写：</translation>
+    </message>
+    <message>
         <source>The document could not be saved to the chosen file</source>
         <translation>文档无法保存到所选文件</translation>
     </message>
     <message>
         <source>The document has no source to save to</source>
         <translation>该文档没有可保存到的来源</translation>
+    </message>
+    <message>
+        <source>The document cannot be saved to its source</source>
+        <translation>无法将文档保存到其来源</translation>
     </message>
     <message>
         <source>The document could not be saved to its source</source>
@@ -636,6 +644,10 @@
         <translation>最近</translation>
     </message>
     <message>
+        <source>Open…</source>
+        <translation>打开…</translation>
+    </message>
+    <message>
         <source>Open</source>
         <translation>打开</translation>
     </message>
@@ -646,6 +658,110 @@
     <message>
         <source>Save as…</source>
         <translation>另存为…</translation>
+    </message>
+    <message>
+        <source>New document</source>
+        <translation>新建文档</translation>
+    </message>
+    <message>
+        <source>Choose a document type</source>
+        <translation>选择文档类型</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>创建</translation>
+    </message>
+    <message>
+        <source>This application has no document type that can be created.</source>
+        <translation>此应用没有可新建的文档类型。</translation>
+    </message>
+    <message>
+        <source>Document type id (resolved from the file suffix when omitted)</source>
+        <translation>文档类型 id（省略时按文件后缀解析）</translation>
+    </message>
+    <message>
+        <source>Source to open (asks when omitted)</source>
+        <translation>要打开的来源（省略时会询问）</translation>
+    </message>
+    <message>
+        <source>Format name of the type (skips the file-suffix resolution)</source>
+        <translation>类型的格式名（跳过按文件后缀解析）</translation>
+    </message>
+    <message>
+        <source>A format needs a document type (&apos;--type&apos;)</source>
+        <translation>指定格式时需要同时指定文档类型（--type）</translation>
+    </message>
+    <message>
+        <source>The &apos;</source>
+        <translation>类型 &apos;</translation>
+    </message>
+    <message>
+        <source>&apos; type has no readable format &apos;</source>
+        <translation>&apos; 没有可读格式 &apos;</translation>
+    </message>
+    <message>
+        <source>&apos; type has no file format</source>
+        <translation>&apos; 没有文件格式</translation>
+    </message>
+    <message>
+        <source>No document type has a file format</source>
+        <translation>没有文档类型提供文件格式</translation>
+    </message>
+    <message>
+        <source>The input is not a source (scheme:address)</source>
+        <translation>输入不是来源（scheme:address）</translation>
+    </message>
+    <message>
+        <source>Open a document</source>
+        <translation>打开文档</translation>
+    </message>
+    <message>
+        <source>Nothing was opened: no source was chosen</source>
+        <translation>未打开：没有选择来源</translation>
+    </message>
+    <message>
+        <source>The open flow opens file sources, not &apos;</source>
+        <translation>打开流程只打开 file 来源，不支持 &apos;</translation>
+    </message>
+    <message>
+        <source>; name a format (--format) to open another scheme</source>
+        <translation>；指定格式（--format）可打开其他 scheme</translation>
+    </message>
+    <message>
+        <source>; name a type and a format (--format) to open another scheme</source>
+        <translation>；指定类型和格式（--format）可打开其他 scheme</translation>
+    </message>
+    <message>
+        <source>The file name has no suffix</source>
+        <translation>文件名没有后缀</translation>
+    </message>
+    <message>
+        <source>No readable format for &apos;</source>
+        <translation>没有可读格式 &apos;</translation>
+    </message>
+    <message>
+        <source> (readable: </source>
+        <translation>（可读：</translation>
+    </message>
+    <message>
+        <source>Opening</source>
+        <translation>正在打开</translation>
+    </message>
+    <message>
+        <source>The document could not be opened</source>
+        <translation>文档无法打开</translation>
+    </message>
+    <message>
+        <source>Building the document</source>
+        <translation>正在构建文档</translation>
+    </message>
+    <message>
+        <source>Open a document from a source</source>
+        <translation>从来源打开文档</translation>
+    </message>
+    <message>
+        <source>All files (*)</source>
+        <translation>所有文件 (*)</translation>
     </message>
 </context>
 </TS>

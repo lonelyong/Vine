@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 #include <string_view>
+#include <utility>
 
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
@@ -12,6 +13,7 @@
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/Backstage.hpp>
+#include <vine/appfw/gui/CommandInputFormRegistry.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/GuiOptions.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
@@ -23,8 +25,10 @@
 
 #include "AppShellUi.hpp"
 #include "ConsoleLogRouter.hpp"
+#include "CreateDocumentForm.hpp"
 #include "FilePages.hpp"
 #include "NavigationPreference.hpp"
+#include "OpenDocumentForm.hpp"
 #include "RecentPage.hpp"
 
 namespace
@@ -135,6 +139,33 @@ vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context
         file_pages_->install(*wnd, app->commandPolicy(), *documents);
     }
 
+    // In a GUI the two document doors are PRESENTATIONS, not parameter dialogs: `create_document` asks for the type
+    // by display name and icon (the form answers `--type <id>`), and `open_document` is the file picker itself (the
+    // suffix selects the type and format, so the form answers `--input file:<path>`). A console host, which has no
+    // form table, keeps prompting through UserIO.
+    if (auto* gui = dynamic_cast<vn::appfw::gui::GuiApplication*>(vn::appfw::Application::current()); gui != nullptr) {
+        if (auto* forms = gui->commandInputFormRegistry(); forms != nullptr) {
+            if (auto* documents = app->documentManager(); documents != nullptr) {
+                create_document_form_registered_ = forms->registerForm(
+                  u8"create_document",
+                  [documents](const vn::appfw::CommandInputRequest& request) -> std::unique_ptr<vn::appfw::gui::CommandInputForm> {
+                      return std::make_unique<CreateDocumentForm>(*documents, request.title);
+                  });
+                if (!create_document_form_registered_) {
+                    VN_LOGW("app_shell: the input form for 'create_document' was not registered (already taken)");
+                }
+                open_document_form_registered_ = forms->registerForm(
+                  u8"open_document",
+                  [documents](const vn::appfw::CommandInputRequest& request) -> std::unique_ptr<vn::appfw::gui::CommandInputForm> {
+                      return std::make_unique<OpenDocumentForm>(*documents, request.title);
+                  });
+                if (!open_document_form_registered_) {
+                    VN_LOGW("app_shell: the input form for 'open_document' was not registered (already taken)");
+                }
+            }
+        }
+    }
+
     reportPhase(vn::appfw::translate("app_shell", "Preparing the panels"));
     auto* console_panel = installAppShellConsole(wnd);
 
@@ -182,6 +213,26 @@ void AppShellPlugin::unload(vn::appfw::PluginLoadContext* context)
     // The shell's own subscription goes with the shell; the presenter (and its widget) outlives the plugin.
     tasks_requested_.disconnect();
     uninstallConsoleLogSink();
+
+    // The input-form factories name code in this module: unregister them before the library goes away, so a later
+    // read cannot call into an unmapped page. The flags keep an unload after a refused registration from dropping
+    // another plugin's row.
+    if (create_document_form_registered_ || open_document_form_registered_) {
+        const bool had_create = std::exchange(create_document_form_registered_, false);
+        const bool had_open   = std::exchange(open_document_form_registered_, false);
+        if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+            if (auto* gui = dynamic_cast<vn::appfw::gui::GuiApplication*>(app); gui != nullptr) {
+                if (auto* forms = gui->commandInputFormRegistry(); forms != nullptr) {
+                    if (had_create) {
+                        static_cast<void>(forms->unregisterForm(u8"create_document"));
+                    }
+                    if (had_open) {
+                        static_cast<void>(forms->unregisterForm(u8"open_document"));
+                    }
+                }
+            }
+        }
+    }
 
     // The shell bound the console to the application's visual I/O; a plugin that unloads hands that seam back, or the
     // I/O keeps a panel whose owner is gone (VisualUserIO guards a dead panel, but the binding would be stale).

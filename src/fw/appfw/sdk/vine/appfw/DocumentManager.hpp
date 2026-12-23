@@ -145,10 +145,12 @@ struct DocumentTypeRegistration {
  * - `write` runs on the application thread and receives the type's content payload (DocumentTypeRegistration::content),
  *   never a Document; `false` is a refusal. The manager runs it between the content callback and the origin record +
  *   Document::markSaved(), and never hands it out as a value (N16).
- * - `extensions` are file-suffix hints without the dot (`stl`, not `.stl`), most preferred first: a suffix that is
- *   empty or carries a dot, `:`, white space or a path separator, that appears twice, or that another format of the
- *   type already claims, is refused at registration. A format may declare none (a codec that only reads a non-file
- *   scheme).
+ * - `extensions` are FILE-MEDIUM hints without the dot (`stl`, not `.stl`), most preferred first: the format's
+ *   identity is its `(type_id, name)` pair, and a suffix only answers "which format is a picked file?". One suffix
+ *   names one format in the manager (across every type), so a suffix that is empty or carries a dot, `:`, white space
+ *   or a path separator, that appears twice, or that another format of ANY registered type already claims is refused
+ *   at registration. A format may declare none (a codec reached by its name - a non-file source, a memory payload -
+ *   which takes no part in the suffix table).
  */
 struct DocumentFormatRegistration {
     /// Id of the registered document type the format reads and writes; required, never empty, and registered first.
@@ -411,8 +413,10 @@ class VN_APPFW_API DocumentManager {
      *   lifetime, as a type's and an opener's do.
      * - Refused (logged): an empty or unregistered type id, an empty name or a name already registered for the type,
      *   a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within the
-     *   registration or claimed by another format of the type, a registration with neither `read` nor `write`, and a
-     *   writable format whose type registered no `content` callback. The owner is Application::registrationOwner().
+     *   registration or claimed by another format of ANY registered type (one file suffix names one format in the
+     *   manager - the file-first open flow resolves a source by its suffix alone), a registration with neither `read`
+     *   nor `write`, and a writable format whose type registered no `content` callback. The owner is
+     *   Application::registrationOwner().
      *
      * @param registration The format's type, name, suffix hints and codec callbacks.
      * @return true when the format was registered; false when one of the rules above refused it.
@@ -437,16 +441,32 @@ class VN_APPFW_API DocumentManager {
     std::optional<DocumentFormatInfo> findFormat(const String& type_id, const String& name) const;
 
     /**
-     * @brief Looks one format up by a file suffix.
+     * @brief Looks one format up by a file suffix within one type (the save-as selector).
      *
      * @details
      * - ASCII case-insensitive on the suffix; a single leading `.` is accepted (`stl` and `.STL` both match `stl`).
+     * - The type-scoped lookup is the SAVE-AS selector: the document's type is known there, so a suffix claimed by
+     *   another type's format must not resolve. The file-first open flow asks the app-wide overload below instead.
      *
      * @param type_id   Id of a registered type.
      * @param extension Suffix to match, with or without its leading dot.
      * @return The first format in registration order claiming the suffix, or std::nullopt.
      */
     std::optional<DocumentFormatInfo> formatForExtension(const String& type_id, const String& extension) const;
+
+    /**
+     * @brief Looks the format claiming a file suffix up across EVERY registered type (the file-first open selector).
+     *
+     * @details
+     * - One file suffix names one format in this manager: registration refuses a suffix another type already claims,
+     *   so this answer is unambiguous. A suffix-less format takes no part in the suffix table; it is opened by its
+     *   name via `readerForFormat()`, which is how an in-memory or non-file source is reached.
+     * - ASCII case-insensitive; a single leading `.` is accepted (`stl` and `.STL` both match `stl`).
+     *
+     * @param extension Suffix to match, with or without its leading dot.
+     * @return The format claiming the suffix (carrying its type id), or std::nullopt.
+     */
+    std::optional<DocumentFormatInfo> formatForExtension(const String& extension) const;
 
     /**
      * @brief Answers the readable codec value of one format, to carry to a worker.
@@ -458,13 +478,22 @@ class VN_APPFW_API DocumentManager {
     std::optional<DocumentFormatReader> readerForFormat(const String& type_id, const String& name) const;
 
     /**
-     * @brief Answers the readable codec value for a file suffix (see formatForExtension()).
+     * @brief Answers the readable codec value for a file suffix within one type (see formatForExtension()).
      *
      * @param type_id   Id of a registered type.
      * @param extension Suffix to match, with or without its leading dot.
      * @return The reader, or std::nullopt when no format claims the suffix or the claimed one is not readable.
      */
     std::optional<DocumentFormatReader> readerForExtension(const String& type_id, const String& extension) const;
+
+    /**
+     * @brief Answers the readable codec value of the format claiming a file suffix across every registered type.
+     *
+     * @param extension Suffix to match, with or without its leading dot.
+     * @return The reader (carrying the type id and format name it belongs to), or std::nullopt when no format claims
+     *         the suffix or the claiming format is not readable.
+     */
+    std::optional<DocumentFormatReader> readerForExtension(const String& extension) const;
 
   public:
     /**

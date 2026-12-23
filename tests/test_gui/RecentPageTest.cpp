@@ -90,18 +90,19 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr) << "a list with nothing reopenable is no page";
 
     // An entry whose type is not registered is not offered.
-    recent->remember(fileEntry(u8"unknown.stl", u8"recent_page_test_unregistered"));
+    recent->remember(fileEntry(u8"unknown.rpst", u8"recent_page_test_unregistered"));
     EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr);
 
     // A registered type with no readable format has no open door yet: still no row.
-    recent->remember(fileEntry(u8"a.stl"));
+    recent->remember(fileEntry(u8"a.rpst"));
     EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr) << "no readable format: the entry cannot be opened";
 
     // Registering a readable format with the entry's suffix makes the row appear, bound to the shell's open flow.
+    // The suffix is the test's own (the suite's shared document manager refuses a suffix another type claims).
     vn::appfw::DocumentFormatRegistration format;
     format.type_id    = kTestType;
-    format.name       = u8"stl";
-    format.extensions = { vn::String(u8"stl") };
+    format.name       = u8"rpst";
+    format.extensions = { vn::String(u8"rpst") };
     format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return nullptr;
     };
@@ -112,12 +113,12 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     ASSERT_EQ(recent_page->numItems(), 1);
     guifw::RibbonAction* item = recent_page->itemAt(0);
     ASSERT_NE(item, nullptr);
-    EXPECT_EQ(item->text(), u8"a.stl");
+    EXPECT_EQ(item->text(), u8"a.rpst");
     EXPECT_EQ(item->command(), u8"open_document");
     ASSERT_TRUE(item->arguments().value<vn::String>(u8"type").has_value());
     EXPECT_EQ(*item->arguments().value<vn::String>(u8"type"), vn::String(kTestType));
     ASSERT_TRUE(item->arguments().value<vn::String>(u8"input").has_value());
-    EXPECT_EQ(*item->arguments().value<vn::String>(u8"input"), vn::appfw::sourceText(fileEntry(u8"a.stl").source))
+    EXPECT_EQ(*item->arguments().value<vn::String>(u8"input"), vn::appfw::sourceText(fileEntry(u8"a.rpst").source))
       << "the reopen argument is the canonical source text, not a bare path";
 
     // The page sits after the product's Open page.
@@ -141,12 +142,12 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     EXPECT_EQ(recent_index, open_index + 1);
 
     // A second entry rebuilds the page: both rows, the newest first.
-    recent->remember(fileEntry(u8"b.stl"));
+    recent->remember(fileEntry(u8"b.rpst"));
     recent_page = backstage->findPage(kRecentPageId);
     ASSERT_NE(recent_page, nullptr);
     ASSERT_EQ(recent_page->numItems(), 2);
-    EXPECT_EQ(recent_page->itemAt(0)->text(), u8"b.stl");
-    EXPECT_EQ(recent_page->itemAt(1)->text(), u8"a.stl");
+    EXPECT_EQ(recent_page->itemAt(0)->text(), u8"b.rpst");
+    EXPECT_EQ(recent_page->itemAt(1)->text(), u8"a.rpst");
     EXPECT_EQ(recent_page->itemAt(0)->command(), u8"open_document");
 
     // An entry whose suffix no readable format claims is not listed: one source maps to one format by its suffix.
@@ -154,7 +155,7 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     recent_page = backstage->findPage(kRecentPageId);
     ASSERT_NE(recent_page, nullptr);
     ASSERT_EQ(recent_page->numItems(), 2) << "the unresolvable entry has no row";
-    EXPECT_EQ(recent_page->itemAt(0)->text(), u8"b.stl");
+    EXPECT_EQ(recent_page->itemAt(0)->text(), u8"b.rpst");
 
     // A product that hides the open flow gets no rows for its entries (the policy rule the catalogue helpers use).
     vn::appfw::CommandPolicy hiding;

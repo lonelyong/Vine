@@ -3,6 +3,7 @@
         <file alias="about.svg">icons/about.svg</file>
         <file alias="anti_aliasing.svg">icons/anti_aliasing.svg</file>
         <file alias="backface_culling.svg">icons/backface_culling.svg</file>
+        <file alias="new_document.svg">icons/new_document.svg</file>
         <file alias="open.svg">icons/open.svg</file>
         <file alias="pipeline_deferred.svg">icons/pipeline_deferred.svg</file>
         <file alias="pipeline_forward.svg">icons/pipeline_forward.svg</file>

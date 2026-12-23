@@ -437,7 +437,7 @@ TEST(RobotStudioBackstageTest, EveryEntryOnTheNewPageCarriesAnIcon)
     EXPECT_EQ(pages.new_items.back()->command(), vn::String(u8"create_scene"));
 }
 
-TEST(RobotStudioBackstageTest, TheShellOpenPageListsTheTypesWithTheirOwnIcons)
+TEST(RobotStudioBackstageTest, TheShellOpenPageIsOneFileFirstEntryForEveryType)
 {
     auto  wnd       = std::make_unique<guifw::MainWindow>();
     auto* backstage = new guifw::Backstage(wnd.get());
@@ -452,27 +452,17 @@ TEST(RobotStudioBackstageTest, TheShellOpenPageListsTheTypesWithTheirOwnIcons)
     ASSERT_NE(open, nullptr);
     EXPECT_EQ(open->role(), guifw::BackstagePageRole::Open);
     EXPECT_EQ(open->provider(), vn::String(u8"app_shell.files"));
-    EXPECT_FALSE(open->icon().isNull()) << "the page states an icon like the entries it holds";
-    ASSERT_EQ(open->numItems(), 2);
+    EXPECT_FALSE(open->icon().isNull()) << "the page states an icon like the entry it holds";
 
-    // The shell page binds the framework's open flow with each type's id; the labels and icons are the types' own.
-    guifw::RibbonAction* device_item = open->itemAt(0);
-    guifw::RibbonAction* scene_item  = open->itemAt(1);
-    ASSERT_NE(device_item, nullptr);
-    ASSERT_NE(scene_item, nullptr);
-    EXPECT_EQ(device_item->text(), vn::appfw::translate(u8"robotstudio", u8"Device"));
-    EXPECT_EQ(device_item->command(), vn::String(u8"open_document"));
-    ASSERT_TRUE(device_item->arguments().value<vn::String>(u8"type").has_value());
-    EXPECT_EQ(*device_item->arguments().value<vn::String>(u8"type"), vn::String(u8"device"));
-    EXPECT_EQ(scene_item->text(), vn::appfw::translate(u8"robotstudio", u8"Scene"));
-    EXPECT_EQ(scene_item->command(), vn::String(u8"open_document"));
-    ASSERT_TRUE(scene_item->arguments().value<vn::String>(u8"type").has_value());
-    EXPECT_EQ(*scene_item->arguments().value<vn::String>(u8"type"), vn::String(u8"scene"));
-    EXPECT_FALSE(device_item->icon().isNull());
-    EXPECT_FALSE(scene_item->icon().isNull());
-    // A device and a workcell are two different things to open, so the entries are not one picture twice.
-    EXPECT_NE(device_item->icon().value().pixmap(24).toImage(),
-              scene_item->icon().value().pixmap(24).toImage());
+    // ONE entry for both types: the picked file's suffix selects the format and its type (registration refuses a
+    // suffix another type claims), so the page does not ask for a type before the file.
+    ASSERT_EQ(open->numItems(), 1);
+    guifw::RibbonAction* item = open->itemAt(0);
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->text(), vn::appfw::translate(u8"app_shell", u8"Open…"));
+    EXPECT_EQ(item->command(), vn::String(u8"open_document"));
+    EXPECT_FALSE(item->hasArguments()) << "the entry names no type";
+    EXPECT_FALSE(item->icon().isNull());
 }
 
 TEST(RobotStudioBackstageTest, TheShellSavePageStatesTheWriteHalfAfterOpen)

@@ -31,6 +31,15 @@ String fileNameText(const std::filesystem::path& path)
     return String(path.filename().u8string());
 }
 
+/// The name a stage label or a log line names: the file name of a `file` source, the address of any other source.
+String sourceDisplayName(const vn::appfw::DocumentSource& source)
+{
+    if (vn::appfw::isFileSource(source)) {
+        return fileNameText(vn::appfw::fileSourcePath(source));
+    }
+    return source.address;
+}
+
 } // namespace
 
 VN_OBJECT_META_IMPL(OpenDocumentCommand, vn::appfw::Command)
@@ -45,8 +54,8 @@ std::vector<vn::appfw::CommandParameterSet> OpenDocumentCommand::parameterSets()
     type.name        = u8"type";
     type.kind        = CommandParameterKind::String;
     type.position    = 0;
-    type.required    = true;
-    type.description = vn::appfw::translate("app_shell", "Document type id (show_document_types lists them)");
+    type.required    = false;
+    type.description = vn::appfw::translate("app_shell", "Document type id (resolved from the file suffix when omitted)");
 
     CommandParameter input;
     input.name        = u8"input";
@@ -55,10 +64,19 @@ std::vector<vn::appfw::CommandParameterSet> OpenDocumentCommand::parameterSets()
     input.required    = false;
     input.description = vn::appfw::translate("app_shell", "Source to open (asks when omitted)");
 
+    // NAMED ONLY: an override of the suffix selector, not a third positional slot - a script keeps spelling
+    // `open_document <type> <source>` the way it always did, and names the format as `--format`.
+    CommandParameter format;
+    format.name        = u8"format";
+    format.kind        = CommandParameterKind::String;
+    format.position    = -1;
+    format.required    = false;
+    format.description = vn::appfw::translate("app_shell", "Format name of the type (skips the file-suffix resolution)");
+
     CommandParameterSet set;
     set.is_default  = true;
     set.description = description();
-    set.parameters  = { type, input };
+    set.parameters  = { type, input, format };
     return { set };
 }
 
@@ -84,25 +102,60 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
                                            vn::appfw::translate("app_shell", "The application is not ready"));
     }
 
-    const std::optional<String> requested = context->arguments().value<String>(u8"type");
-    if (!requested.has_value()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
-                                           vn::appfw::translate("app_shell", "No document type was given"));
-    }
-    const String type_id = *requested;
+    const std::optional<String> requested_type   = context->arguments().value<String>(u8"type");
+    const std::optional<String> requested_format = context->arguments().value<String>(u8"format");
 
-    if (!documents->isTypeRegistered(type_id)) {
+    // A format name is unique within its type only: naming a format without the type would be ambiguous.
+    if (requested_format.has_value() && !requested_type.has_value()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
-                                           vn::appfw::translate("app_shell", "No document type is registered as '") + type_id + u8"'");
+                                           vn::appfw::translate("app_shell", "A format needs a document type ('--type')"));
+    }
+    if (requested_type.has_value() && !documents->isTypeRegistered(*requested_type)) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                           vn::appfw::translate("app_shell", "No document type is registered as '")
+                                               + *requested_type + u8"'");
     }
 
-    // The type's open door is its readable formats that have a file suffix: with none there is no file open flow.
-    const std::vector<vn::appfw::UserIO::FileFilter> filters =
-      vn::appfw::DocumentFileFlow::openFilters(*documents, type_id);
-    if (filters.empty()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
-                                           vn::appfw::translate("app_shell", "The '") + type_id
-                                               + vn::appfw::translate("app_shell", "' type has no file format"));
+    // HOW THE FORMAT IS CHOSEN - one selector, never a guess:
+    //  - a named `format` is the codec itself: no suffix is read and the format's `read` decides the scheme;
+    //  - otherwise a `file` source's suffix selects the format - within `type` when it was named, across every
+    //    registered type when it was not (app-wide suffix uniqueness makes that answer unambiguous).
+    // The picker offers the same scope's filters: the named format's own suffixes, the type's readable file formats,
+    // or every type's.
+    std::optional<vn::appfw::DocumentFormatReader> reader;
+    std::vector<vn::appfw::UserIO::FileFilter>     filters;
+    if (requested_format.has_value()) {
+        reader = documents->readerForFormat(*requested_type, *requested_format);
+        if (!reader.has_value()) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                               vn::appfw::translate("app_shell", "The '") + *requested_type
+                                                   + vn::appfw::translate("app_shell", "' type has no readable format '")
+                                                   + *requested_format + u8"'");
+        }
+        // The picker offers the named format's own suffixes (the dialog's all-files list when it has none).
+        if (const std::optional<vn::appfw::DocumentFormatInfo> named =
+              documents->findFormat(*requested_type, *requested_format);
+            named.has_value() && !named->extensions.empty()) {
+            vn::appfw::UserIO::FileFilter filter;
+            filter.label      = named->name;
+            filter.extensions = named->extensions;
+            filters.push_back(std::move(filter));
+        }
+    }
+    else if (requested_type.has_value()) {
+        filters = vn::appfw::DocumentFileFlow::openFilters(*documents, *requested_type);
+        if (filters.empty()) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                               vn::appfw::translate("app_shell", "The '") + *requested_type
+                                                   + vn::appfw::translate("app_shell", "' type has no file format"));
+        }
+    }
+    else {
+        filters = vn::appfw::DocumentFileFlow::openFilters(*documents);
+        if (filters.empty()) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                               vn::appfw::translate("app_shell", "No document type has a file format"));
+        }
     }
 
     // The execution's progress surface is taken before the prompt: while the user is choosing a source the operation
@@ -139,43 +192,57 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Cancelled);
     }
 
-    if (!vn::appfw::isFileSource(*source)) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
-                                           vn::appfw::translate("app_shell", "The open flow opens file sources, not '") + source->scheme + u8"'");
-    }
-
-    const std::optional<vn::appfw::DocumentFormatReader> reader =
-      vn::appfw::DocumentFileFlow::readerForSource(*documents, type_id, *source);
     if (!reader.has_value()) {
-        const String suffix = vn::appfw::DocumentFileFlow::suffixOf(vn::appfw::fileSourcePath(*source));
-        String       message;
-        if (suffix.empty()) {
-            message = vn::appfw::translate("app_shell", "The file name has no suffix");
+        if (!vn::appfw::isFileSource(*source)) {
+            // No suffix exists to name a format on another scheme: the caller names it (type + format).
+            String message =
+              vn::appfw::translate("app_shell", "The open flow opens file sources, not '") + source->scheme + u8"'";
+            if (requested_type.has_value()) {
+                message += vn::appfw::translate("app_shell", "; name a format (--format) to open another scheme");
+            }
+            else {
+                message += vn::appfw::translate("app_shell", "; name a type and a format (--format) to open another scheme");
+            }
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(message));
         }
-        else {
-            message = vn::appfw::translate("app_shell", "No readable format for '") + suffix + u8"'";
+
+        reader = requested_type.has_value()
+                   ? vn::appfw::DocumentFileFlow::readerForSource(*documents, *requested_type, *source)
+                   : vn::appfw::DocumentFileFlow::readerForSource(*documents, *source);
+        if (!reader.has_value()) {
+            const String suffix = vn::appfw::DocumentFileFlow::suffixOf(vn::appfw::fileSourcePath(*source));
+            String       message;
+            if (suffix.empty()) {
+                message = vn::appfw::translate("app_shell", "The file name has no suffix");
+            }
+            else {
+                message = vn::appfw::translate("app_shell", "No readable format for '") + suffix + u8"'";
+            }
+            message += vn::appfw::translate("app_shell", " (readable: ")
+                       + (requested_type.has_value()
+                            ? vn::appfw::DocumentFileFlow::readableSuffixText(*documents, *requested_type)
+                            : vn::appfw::DocumentFileFlow::readableSuffixText(*documents))
+                       + u8")";
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(message));
         }
-        message += vn::appfw::translate("app_shell", " (readable: ")
-                   + vn::appfw::DocumentFileFlow::readableSuffixText(*documents, type_id) + u8")";
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(message));
     }
 
-    const std::filesystem::path path        = vn::appfw::fileSourcePath(*source);
-    const String                stage_label = vn::appfw::translate("app_shell", "Opening") + u8" " + fileNameText(path);
+    const vn::appfw::DocumentFormatReader codec       = *reader;
+    const String                          stage_label = vn::appfw::translate("app_shell", "Opening") + u8" " + sourceDisplayName(*source);
 
-    vn::progress::ProgressScope root = vn::appfw::beginOperationProgress(progress, stage_label);
-    vn::progress::ProgressRange  read_stage = vn::appfw::workerStage(root);
+    vn::progress::ProgressScope root       = vn::appfw::beginOperationProgress(progress, stage_label);
+    vn::progress::ProgressRange read_stage = vn::appfw::workerStage(root);
 
     std::unique_ptr<vn::Object> payload;
     try {
-        const auto read = reader->read;
+        const auto read = codec.read;
         payload         = co_await vn::appfw::runOnWorker(progress, std::move(read_stage), stage_label,
                                                  [read, source](vn::progress::ProgressRange read_progress) {
                                                      return read(*source, std::move(read_progress));
                                                  });
     }
     catch (const std::exception& e) {
-        VN_LOGE("reading {} threw on the worker: {}", fileNameText(path).as_std_str(), e.what());
+        VN_LOGE("reading {} threw on the worker: {}", sourceDisplayName(*source).as_std_str(), e.what());
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, vn::String::fromUtf8(e.what()));
     }
     catch (...) {
@@ -197,7 +264,8 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
     vn::progress::ProgressScope installing =
       vn::appfw::installStage(progress, root, vn::appfw::translate("app_shell", "Building the document"));
 
-    vn::appfw::Document* const document = documents->openFormatPayload(*reader, *source, std::move(payload));
+    vn::appfw::Document* const document =
+      documents->openFormatPayload(codec, *source, std::move(payload));
     if (document == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("app_shell", "The document could not be opened"));
