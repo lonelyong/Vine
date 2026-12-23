@@ -53,8 +53,11 @@ namespace detail {
  * @param purpose      What the buffer is FOR (decides the memory type; see MemoryPurpose).
  * @param buffer       Receives the buffer.
  * @param memory       Receives the pool range the buffer is bound into.
- * @param refusal      Receives the pool's answer when IT refused (`BeyondBufferLimit` / `InvalidRequest`); stays `Ok`
- *                     when a driver call failed instead, which is the caller's cue to classify that as a plain failure.
+ * @param refusal      Receives the pool's answer for EITHER pool step: the creation ceiling / zero-size rule
+ *                     (`BeyondBufferLimit` / `InvalidRequest`) or the allocation that follows (`NoType`,
+ *                     `BeyondAllocationLimit`, `OutOfMemory`, ...). Stays `Ok` when a driver call failed instead
+ *                     (`vkCreateBuffer` / `vkBindBufferMemory`), which is the caller's cue to classify that as a
+ *                     plain failure.
  * @return true when both exist.
  */
 [[nodiscard]] inline bool createBuffer(const VolkDeviceTable& table,
@@ -85,7 +88,7 @@ namespace detail {
     VkMemoryRequirements requirements{};
     table.vkGetBufferMemoryRequirements(device, buffer, &requirements);
 
-    memory = allocator.allocate(requirements, purpose, MemoryTiling::Linear);
+    memory = allocator.allocate(requirements, purpose, MemoryTiling::Linear, refusal);
     if (!memory.valid()) {
         table.vkDestroyBuffer(device, buffer, nullptr);
         buffer = VK_NULL_HANDLE;

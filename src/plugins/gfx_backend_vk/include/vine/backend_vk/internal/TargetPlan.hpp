@@ -10,7 +10,7 @@
 
 /**
  * @brief What has to happen to a render target this frame, as a pure function of what it is and what
- * the frame wants - and the depth plan that goes with it.
+ * the frame wants.
  *
  * @details
  * - WHY A FUNCTION AND NOT A CODE PATH. "The target changed" hides three different events whose costs
@@ -23,18 +23,15 @@
  *     full-screen program slots must NOT be rebuilt, because a viewport is dynamic state and every
  *     full-screen fragment stage samples by uv. Rebuilding them is what a resize used to cost (measured:
  *     ~26 ms per program slot, ~133 ms for a maximize);
- *   - nothing usable arrived yet (a target laid out at 0x0, or a target whose attachments were
- *     invalidated): it must not be drawn into, and the condition must be distinguishable from "the
- *     target is gone".
+ *   - nothing usable arrived yet (a target laid out at 0x0, or one whose first build failed): it must not be
+ *     drawn into, and the condition must be distinguishable from "the target is gone".
  * - Written as a decision function, the caller cannot accidentally take the expensive path (the value
  *   has to say Rebuild), the "resize must not recompile" requirement becomes observable - a resize
  *   phase asserts the rebuild counters do not move - and the whole table is testable without a device.
- * - DEPTH IS THE OTHER HALF, and it is derived rather than stored because three facts interact:
- *   promotion (the depth may be sampled), borrowing (another target's depth image is used as this
- *   one's attachment) and preservation (a pass LOADs the depth an earlier pass wrote). All three change
- *   the attachment's initial layout, and a target whose promotion was revoked by any depth-preserving
- *   pass must stop being bindable as a texture. One function decides all three, so the three cannot
- *   disagree.
+ * - DEPTH READABILITY IS A BUILD INPUT, NOT A SEPARATE PLAN: `TargetDesc::sampled_depth` travels beside the
+ *   shape (it decides which images exist and whether a promotion change rebuilds) while borrowing belongs to
+ *   `TargetTable` / `TargetObjects` (the lender's record is what an attachment names). The retired standalone
+ *   depth policy was never consulted by production and has been removed rather than kept as a second answer.
  */
 VN_BACKEND_VK_NS_BEGIN
 
@@ -42,7 +39,7 @@ VN_BACKEND_VK_NS_BEGIN
 enum class TargetAction : std::uint8_t
 {
     None,          // Usable as it is.
-    Repair,        // No GPU object changes: a zero extent is refused; a fresh/invalidated set's first pass clears.
+    Repair,        // No GPU object changes: a zero extent is refused; a never-built set's first pass clears.
     ResizeInPlace, // Same shape, new extent: replace images/views and let the per-frame descriptors re-point.
     Rebuild,       // The shape changed: rebuild images/views; pipelines for the old shape are never asked for again.
 };
@@ -52,8 +49,7 @@ enum class RepairReason : std::uint8_t
 {
     None,        // Not a repair.
     SizeUnknown, // The extent is not usable (0 in either dimension), so nothing can be built.
-    Bootstrap,   // Freshly built or invalidated: the first pass in must clear (an UNDEFINED image cannot be
-                 // loaded).
+    Bootstrap,   // Never built: the first pass in must clear (an UNDEFINED image cannot be loaded).
 };
 
 /**
@@ -82,10 +78,8 @@ struct VN_BACKEND_VK_API TargetDesc {
 
 /** @brief What the backend currently has for a target. */
 struct TargetInstance {
-    TargetDesc    desc;                             // The description the current attachments were built for.
-    std::uint64_t generation{ 0 };                  // Bumped every time the attachments were replaced.
-    bool          built{ false };                   // Attachments exist for desc.
-    bool          attachments_invalidated{ false }; // They exist but no longer describe anything usable.
+    TargetDesc desc;  // The description the current attachments were built for.
+    bool       built{ false }; // Attachments exist for desc.
 };
 
 /** @brief The plan for one target. */
@@ -99,7 +93,7 @@ struct TargetDecision {
  * @details
  * - Precedence is deliberate: an unusable extent decides before a shape change (there is nothing to
  *   rebuild for a 0x0 target), a shape change decides before a resize (compatibility wins over extent),
- *   and a shape change also decides before the load-op repairs - "the first pass in clears" is an
+ *   and a shape change also decides before the bootstrap repair - "the first pass in clears" is an
  *   instruction about attachments, and a rebuild replaces the attachments it describes (the rebuilt
  *   set carries `fresh`, so its first pass clears without a repair action).
  *
@@ -109,32 +103,23 @@ struct TargetDecision {
  */
 VN_BACKEND_VK_API TargetDecision planTarget(const TargetInstance& current, const TargetDesc& wanted) noexcept;
 
-/** @brief The depth facts a target's plan is derived from. */
-struct DepthFacts {
-    bool        has_depth{ false };                // The target has a depth attachment.
-    bool        promotion{ false };                // The host asked for a sampleable depth.
-    bool        borrowed{ false };                 // The depth attachment is another target's image.
-    const void* source{ nullptr };                 // The lender, when borrowed.
-    bool        any_pass_preserves_depth{ false }; // Some pass of this target depth-LOADs what an earlier pass
-                                                   // wrote.
-};
-
-/** @brief The depth plan for one target. */
-struct DepthPlan {
-    bool        has_depth{ false };  // There is a depth attachment.
-    bool        sampleable{ false }; // Shaders may sample it (promotion survived, nothing preserves it).
-    bool        borrowed{ false };   // It is the lender's image; the policy is the lender's.
-    bool        preserve{ false };   // A pass depends on the depth an earlier pass wrote.
-    const void* source{ nullptr };   // The lender, when borrowed.
-};
-
-/** @brief Derives the depth plan from the facts that interact (see the file note).
+/**
+ * @brief Decides what has to happen to @p current_desc so it can serve @p wanted, without a copy of either value.
  *
- * @param facts Depth facts of the target and of this frame's passes.
- * @return The plan: a borrowed depth is never sampleable and is always preserved (its passes read the
- *         lender's depth and must never clear it); an own depth is sampleable only while promotion
- *         survives - any depth-preserving pass revokes it.
+ * @details
+ * - THE PRODUCTION FORM OF @ref planTarget: the table holds the built description and builds a reusable wanted
+ *   description, so the values stay in place and a steady frame does no allocation for the decision. The value
+ *   overload above keeps the test shape and forwards here.
+ * - A DEPTH PROMOTION CHANGE IS A SHAPE CHANGE FOR THIS PURPOSE: @p current_desc and @p wanted may differ only in
+ *   `TargetDesc::sampled_depth` (`RenderTarget::setDepthPromotion`): one owns a resolve picture and the other does
+ *   not, so the images are rebuilt even when the extent is unchanged.
+ *
+ * @param current_desc  The description the current attachments were built for.
+ * @param current_built Whether the current attachments exist.
+ * @param wanted        What this frame wants.
+ * @return The action to take, and its reason when it is a repair.
  */
-VN_BACKEND_VK_API DepthPlan depthPlan(const DepthFacts& facts) noexcept;
+VN_BACKEND_VK_API TargetDecision
+planTarget(const TargetDesc& current_desc, bool current_built, const TargetDesc& wanted) noexcept;
 
 VN_BACKEND_VK_NS_END

@@ -7,6 +7,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -85,6 +86,174 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBits
         core->reportDriverMessage(static_cast<int>(severity), data != nullptr ? data->pMessage : nullptr);
     }
     return VK_FALSE;
+}
+
+/**
+ * @brief One physical device candidate as the floor filter and the ranker see it.
+ */
+struct Candidate {
+    VkPhysicalDevice device{ VK_NULL_HANDLE };
+    std::uint32_t    queue_family{ 0 };
+    std::uint32_t    timestamp_valid_bits{ 0 }; ///< The serving family's answer (`queueWritesTimestamps`).
+    int              rank{ -1 };
+    FloorRefusal     refusal{ FloorRefusal::None };
+    bool             has_swapchain{ false };
+    bool             has_creation_feedback{ false };
+    bool             has_mirror_clamp_to_edge{ false };
+};
+
+/// @brief What probing one candidate answered: the candidate and the device properties it was read from.
+struct CandidateProbe {
+    Candidate                 candidate;
+    VkPhysicalDeviceProperties properties{};
+};
+
+/**
+ * @brief Reads ONE candidate's queue family, features, extensions and properties, and classifies it against the floor.
+ *
+ * @details
+ * - A candidate with no graphics (and, with a surface, presenting) queue family answers nothing: it is not in the
+ *   device list this session can use, so the caller never counts it.
+ * - THE FILTER IS PER CANDIDATE (`DeviceChoice::candidateRefusal`), and the rank is only filled for the survivors the
+ *   caller compares: the caller decides whether a refused candidate is the one whose floor it reports when no device
+ *   survives.
+ *
+ * @param candidate            The physical device to probe.
+ * @param presentation_surface The surface a window session presents to, or `VK_NULL_HANDLE` for an off-screen one.
+ * @return The candidate and its properties, or nullopt when it has no serving queue family.
+ */
+[[nodiscard]] std::optional<CandidateProbe> probeCandidate(const VkPhysicalDevice candidate, const VkSurfaceKHR presentation_surface)
+{
+    std::uint32_t family_count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(candidate, &family_count, nullptr);
+    if (family_count == 0U) {
+        return std::nullopt;
+    }
+    std::vector<VkQueueFamilyProperties> families(family_count);
+    vkGetPhysicalDeviceQueueFamilyProperties(candidate, &family_count, families.data());
+    // THE FIRST FAMILY THAT DRAWS (and presents, when a window is named). THE BIT THAT QUALIFIES IT ALSO SETTLES ITS
+    // TWO COPY ANSWERS (`G4`, review 30): a family that carries GRAPHICS_BIT must report (1,1,1)
+    // `minImageTransferGranularity` and at least one queue (VkQueueFamilyProperties) - so every copy this backend
+    // records (uploads and readbacks, in command pools of this family, at offset 0 with the image's own extent) is
+    // inside the granularity, and queue index 0 exists without asking. A future transfer-only family would have to
+    // read both answers; this is where that would go. The TIMESTAMP bits are not pinned that way and are read below.
+    std::uint32_t serving_family = std::numeric_limits<std::uint32_t>::max();
+    for (std::uint32_t index = 0; index < family_count; ++index) {
+        if ((families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0U) {
+            continue;
+        }
+        if (presentation_surface != VK_NULL_HANDLE) {
+            VkBool32 present_supported = VK_FALSE;
+            if (vkGetPhysicalDeviceSurfaceSupportKHR(candidate, index, presentation_surface, &present_supported) != VK_SUCCESS ||
+                present_supported == VK_FALSE)
+            {
+                continue;
+            }
+        }
+        serving_family = index;
+        break;
+    }
+    if (serving_family == std::numeric_limits<std::uint32_t>::max()) {
+        return std::nullopt;
+    }
+
+    // WHAT THE CANDIDATE OFFERS, in the terms the floor is stated in (see DeviceChoice.hpp). Every query is per
+    // DEVICE and happens before anything is created, so a rejected candidate costs three driver calls and no state.
+    CandidateProbe       probe;
+    Candidate&           facts = probe.candidate;
+    VkPhysicalDeviceProperties candidate_properties{};
+    vkGetPhysicalDeviceProperties(candidate, &candidate_properties);
+    probe.properties           = candidate_properties;
+    facts.device               = candidate;
+    facts.queue_family         = serving_family;
+    facts.timestamp_valid_bits = families[serving_family].timestampValidBits;
+    facts.rank                 = deviceTypeRank(candidate_properties.deviceType);
+
+    VkPhysicalDeviceVulkan13Features candidate_vk13{};
+    candidate_vk13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    VkPhysicalDeviceVulkan12Features candidate_vk12{};
+    candidate_vk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceExtendedDynamicState3FeaturesEXT candidate_dynamic_state3{};
+    candidate_dynamic_state3.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT;
+    VkPhysicalDeviceFeatures2 candidate_features{};
+    candidate_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    candidate_features.pNext = &candidate_vk13;
+    candidate_vk13.pNext     = &candidate_vk12;
+    candidate_vk12.pNext     = &candidate_dynamic_state3;
+    vkGetPhysicalDeviceFeatures2(candidate, &candidate_features);
+    facts.has_mirror_clamp_to_edge = candidate_vk12.samplerMirrorClampToEdge == VK_TRUE;
+
+    DeviceOffer offer;
+    offer.api_version          = candidate_properties.apiVersion;
+    offer.synchronization2     = candidate_vk13.synchronization2 == VK_TRUE;
+    offer.dynamic_rendering    = candidate_vk13.dynamicRendering == VK_TRUE;
+    offer.polygon_mode         = candidate_dynamic_state3.extendedDynamicState3PolygonMode == VK_TRUE;
+    offer.color_blend_enable   = candidate_dynamic_state3.extendedDynamicState3ColorBlendEnable == VK_TRUE;
+    offer.color_blend_equation = candidate_dynamic_state3.extendedDynamicState3ColorBlendEquation == VK_TRUE;
+
+    // THE EXTENSION LIST, scanned ONCE per candidate: it answers whether the EDS3 floor's extension exists AND which
+    // of the two OPTIONAL extensions this device offers (the swap chain, and creation feedback on a device below
+    // 1.3 - which the floor refuses anyway, so the flag is kept truthful rather than assumed).
+    std::uint32_t                      available = 0;
+    std::vector<VkExtensionProperties> extensions;
+    if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &available, nullptr) == VK_SUCCESS && available > 0U) {
+        extensions.resize(available);
+        if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &available, extensions.data()) != VK_SUCCESS) {
+            extensions.clear();
+        }
+    }
+    bool creation_feedback_extension = false;
+    for (const VkExtensionProperties& extension : extensions) {
+        if (std::strcmp(extension.extensionName, "VK_KHR_swapchain") == 0) {
+            facts.has_swapchain = true;
+        }
+        else if (std::strcmp(extension.extensionName, "VK_EXT_pipeline_creation_feedback") == 0) {
+            creation_feedback_extension = true;
+        }
+        else if (std::strcmp(extension.extensionName, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME) == 0) {
+            offer.extended_dynamic_state3 = true;
+        }
+    }
+    // CREATION FEEDBACK IS CORE 1.3 (`VkPipelineCreationFeedbackCreateInfo`): a device this backend accepts always
+    // answers it, and the extension only exists for devices the floor refuses.
+    facts.has_creation_feedback = candidate_properties.apiVersion >= VK_API_VERSION_1_3 || creation_feedback_extension;
+    facts.refusal               = candidateRefusal(offer);
+    return probe;
+}
+
+/**
+ * @brief Reports the floor refusal of the highest-ranked device when NO candidate could serve the session.
+ *
+ * @param owner   The device whose diagnostic route receives the sentence.
+ * @param refusal The floor that stopped the best device the machine lists.
+ */
+void reportFloorRefusal(DeviceCore& owner, const FloorRefusal refusal)
+{
+    switch (refusal) {
+    case FloorRefusal::ApiVersion:
+        owner.report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                      DiagnosticCategory::InitFailed,
+                                      u8"vk.init.api_version_low",
+                                      u8"vk: this backend needs a Vulkan 1.3 device (dynamic rendering and "
+                                      u8"synchronisation 2 are core there), and this device is older"));
+        break;
+    case FloorRefusal::CoreFeatures:
+        owner.report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                      DiagnosticCategory::InitFailed,
+                                      u8"vk.init.device_features_missing",
+                                      u8"vk: this backend needs the Vulkan 1.3 synchronization2 and dynamicRendering "
+                                      u8"features, and this device does not offer them"));
+        break;
+    case FloorRefusal::DynamicState3:
+        owner.report(deviceDiagnostic(DiagnosticSeverity::Error,
+                                      DiagnosticCategory::InitFailed,
+                                      u8"vk.init.dynamic_state_missing",
+                                      u8"vk: this backend needs VK_EXT_extended_dynamic_state3 with polygon mode and "
+                                      u8"colour blend (cull / depth / polygon / blend are dynamic state), and this device "
+                                      u8"does not offer them"));
+        break;
+    case FloorRefusal::None: break;
+    }
 }
 
 /**
@@ -186,6 +355,7 @@ class SessionOpen
     /// The chosen candidate's facts a later step still needs (see choosePhysicalDevice / createDevice).
     bool has_swapchain_{ false };
     bool has_creation_feedback_{ false };
+    bool has_mirror_clamp_to_edge_{ false };
 
     /// The chosen device's properties and the features the session asks for (see choosePhysicalDevice).
     VkPhysicalDeviceProperties properties_{};
@@ -380,142 +550,21 @@ bool SessionOpen::choosePhysicalDevice()
     // capable device sat in the list, and the refusal described the backend's choice instead of the machine. The peers
     // answer it the same way (`vk-bootstrap`'s `PhysicalDeviceSelector`, Diligent's adapter enumeration): see
     // DeviceChoice.hpp, which owns the predicate and is testable with fabricated offers.
-    struct Candidate {
-        VkPhysicalDevice device{ VK_NULL_HANDLE };
-        std::uint32_t    queue_family{ 0 };
-        std::uint32_t    timestamp_valid_bits{ 0 }; ///< The serving family's answer (`queueWritesTimestamps`).
-        int              rank{ -1 };
-        FloorRefusal     refusal{ FloorRefusal::None };
-        bool             has_swapchain{ false };
-        bool             has_creation_feedback{ false };
-    };
-
-    const auto report_floor = [this](const FloorRefusal refusal) {
-        switch (refusal) {
-        case FloorRefusal::ApiVersion:
-            core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
-                                          DiagnosticCategory::InitFailed,
-                                          u8"vk.init.api_version_low",
-                                          u8"vk: this backend needs a Vulkan 1.3 device (dynamic rendering and "
-                                          u8"synchronisation 2 are core there), and this device is older"));
-            break;
-        case FloorRefusal::CoreFeatures:
-            core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
-                                          DiagnosticCategory::InitFailed,
-                                          u8"vk.init.device_features_missing",
-                                          u8"vk: this backend needs the Vulkan 1.3 synchronization2 and dynamicRendering "
-                                          u8"features, and this device does not offer them"));
-            break;
-        case FloorRefusal::DynamicState3:
-            core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
-                                          DiagnosticCategory::InitFailed,
-                                          u8"vk.init.dynamic_state_missing",
-                                          u8"vk: this backend needs VK_EXT_extended_dynamic_state3 with polygon mode and "
-                                          u8"colour blend (cull / depth / polygon / blend are dynamic state), and this device "
-                                          u8"does not offer them"));
-            break;
-        case FloorRefusal::None: break;
-        }
-    };
-
-    std::uint32_t queue_candidates = 0U; ///< Devices a graphics (and, with a surface, presenting) queue family was found on.
-    Candidate     chosen{};              ///< The best SURVIVOR (null until one is found).
+    std::uint32_t             queue_candidates = 0U; ///< Devices a graphics (and, with a surface, presenting) queue family was found on.
+    Candidate                 chosen{};              ///< The best SURVIVOR (null until one is found).
+    VkPhysicalDeviceProperties chosen_properties{};  ///< The properties the probe read for @ref chosen.
     /// The highest-ranked device the floor turned away. It is assigned TOGETHER with `refused_rank`, which is why the
     /// one branch that reads it (`chosen` empty) always finds a real refusal in it.
     Candidate best_refused{};
     int       best_rank    = -1;
     int       refused_rank = -1;
     for (const VkPhysicalDevice candidate : physical_devices) {
-        std::uint32_t family_count = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &family_count, nullptr);
-        if (family_count == 0U) {
-            continue;
-        }
-        std::vector<VkQueueFamilyProperties> families(family_count);
-        vkGetPhysicalDeviceQueueFamilyProperties(candidate, &family_count, families.data());
-        // THE FIRST FAMILY THAT DRAWS (and presents, when a window is named). THE BIT THAT QUALIFIES IT ALSO SETTLES ITS
-        // TWO COPY ANSWERS (`G4`, review 30): a family that carries GRAPHICS_BIT must report (1,1,1)
-        // `minImageTransferGranularity` and at least one queue (VkQueueFamilyProperties) - so every copy this backend
-        // records (uploads and readbacks, in command pools of this family, at offset 0 with the image's own extent) is
-        // inside the granularity, and queue index 0 exists without asking. A future transfer-only family would have to
-        // read both answers; this is where that would go. The TIMESTAMP bits are not pinned that way and are read below.
-        std::uint32_t serving_family = std::numeric_limits<std::uint32_t>::max();
-        for (std::uint32_t index = 0; index < family_count; ++index) {
-            if ((families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) == 0U) {
-                continue;
-            }
-            if (presentation_surface != VK_NULL_HANDLE) {
-                VkBool32 present_supported = VK_FALSE;
-                if (vkGetPhysicalDeviceSurfaceSupportKHR(candidate, index, presentation_surface, &present_supported) != VK_SUCCESS ||
-                    present_supported == VK_FALSE)
-                {
-                    continue;
-                }
-            }
-            serving_family = index;
-            break;
-        }
-        if (serving_family == std::numeric_limits<std::uint32_t>::max()) {
+        const std::optional<CandidateProbe> probe = probeCandidate(candidate, presentation_surface);
+        if (!probe.has_value()) {
             continue;
         }
         ++queue_candidates;
-
-        // WHAT THE CANDIDATE OFFERS, in the terms the floor is stated in (see DeviceChoice.hpp). Every query is per
-        // DEVICE and happens before anything is created, so a rejected candidate costs three driver calls and no state.
-        VkPhysicalDeviceProperties candidate_properties{};
-        vkGetPhysicalDeviceProperties(candidate, &candidate_properties);
-        Candidate facts;
-        facts.device               = candidate;
-        facts.queue_family         = serving_family;
-        facts.timestamp_valid_bits = families[serving_family].timestampValidBits;
-        facts.rank                 = deviceTypeRank(candidate_properties.deviceType);
-
-        VkPhysicalDeviceVulkan13Features candidate_vk13{};
-        candidate_vk13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
-        VkPhysicalDeviceExtendedDynamicState3FeaturesEXT candidate_dynamic_state3{};
-        candidate_dynamic_state3.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_3_FEATURES_EXT;
-        VkPhysicalDeviceFeatures2 candidate_features{};
-        candidate_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-        candidate_features.pNext = &candidate_vk13;
-        candidate_vk13.pNext     = &candidate_dynamic_state3;
-        vkGetPhysicalDeviceFeatures2(candidate, &candidate_features);
-
-        DeviceOffer offer;
-        offer.api_version          = candidate_properties.apiVersion;
-        offer.synchronization2     = candidate_vk13.synchronization2 == VK_TRUE;
-        offer.dynamic_rendering    = candidate_vk13.dynamicRendering == VK_TRUE;
-        offer.polygon_mode         = candidate_dynamic_state3.extendedDynamicState3PolygonMode == VK_TRUE;
-        offer.color_blend_enable   = candidate_dynamic_state3.extendedDynamicState3ColorBlendEnable == VK_TRUE;
-        offer.color_blend_equation = candidate_dynamic_state3.extendedDynamicState3ColorBlendEquation == VK_TRUE;
-
-        // THE EXTENSION LIST, scanned ONCE per candidate: it answers whether the EDS3 floor's extension exists AND which
-        // of the two OPTIONAL extensions this device offers (the swap chain, and creation feedback on a device below
-        // 1.3 - which the floor refuses anyway, so the flag is kept truthful rather than assumed).
-        std::uint32_t                      available = 0;
-        std::vector<VkExtensionProperties> extensions;
-        if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &available, nullptr) == VK_SUCCESS && available > 0U) {
-            extensions.resize(available);
-            if (vkEnumerateDeviceExtensionProperties(candidate, nullptr, &available, extensions.data()) != VK_SUCCESS) {
-                extensions.clear();
-            }
-        }
-        bool creation_feedback_extension = false;
-        for (const VkExtensionProperties& extension : extensions) {
-            if (std::strcmp(extension.extensionName, "VK_KHR_swapchain") == 0) {
-                facts.has_swapchain = true;
-            }
-            else if (std::strcmp(extension.extensionName, "VK_EXT_pipeline_creation_feedback") == 0) {
-                creation_feedback_extension = true;
-            }
-            else if (std::strcmp(extension.extensionName, VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME) == 0) {
-                offer.extended_dynamic_state3 = true;
-            }
-        }
-        // CREATION FEEDBACK IS CORE 1.3 (`VkPipelineCreationFeedbackCreateInfo`): a device this backend accepts always
-        // answers it, and the extension only exists for devices the floor refuses.
-        facts.has_creation_feedback = candidate_properties.apiVersion >= VK_API_VERSION_1_3 || creation_feedback_extension;
-
-        facts.refusal = candidateRefusal(offer);
+        const Candidate& facts = probe->candidate;
         if (facts.refusal != FloorRefusal::None) {
             // FILTERED OUT, AND KEPT FOR THE SENTENCE BELOW: a refused candidate is not the machine's answer while
             // another may serve, so nothing is reported here - but if NOBODY serves, the refusal of the highest-ranked
@@ -530,8 +579,9 @@ bool SessionOpen::choosePhysicalDevice()
         // THE BEST SURVIVOR, not the first one (see deviceTypeRank) and not the fastest device overall (see above): a
         // machine that lists its integrated GPU first must not be the reason the slower device draws every frame.
         if (facts.rank > best_rank) {
-            best_rank = facts.rank;
-            chosen    = facts;
+            best_rank         = facts.rank;
+            chosen            = facts;
+            chosen_properties = probe->properties;
         }
     }
     if (queue_candidates == 0U) {
@@ -545,7 +595,7 @@ bool SessionOpen::choosePhysicalDevice()
         // NO CANDIDATE SERVES: the diagnostic names the floor the BEST device missed - a fact about the machine - and
         // not "this device is older" about a device the backend picked. A machine with a capable second GPU never
         // reaches this branch any more; it is chosen.
-        report_floor(best_refused.refusal);
+        reportFloorRefusal(core_, best_refused.refusal);
         return false;
     }
     core_.physical             = chosen.device;
@@ -553,8 +603,8 @@ bool SessionOpen::choosePhysicalDevice()
     core_.timestamp_valid_bits = chosen.timestamp_valid_bits; // the family's answer, carried with the family (review 30)
 
     // THE CHOSEN DEVICE'S PROPERTIES, ONCE: the pipeline cache's key and the capabilities all describe the SAME device,
-    // so they read one value (see PipelineCacheKey).
-    vkGetPhysicalDeviceProperties(core_.physical, &properties_);
+    // so they read one value (see PipelineCacheKey). The probe already read this exact struct for @ref chosen.
+    properties_ = chosen_properties;
 
     // THE FEATURES THIS BACKEND ASKS FOR ARE THE ONES THE SDK CAN EXPRESS (see RenderState and PassRenderState): a
     // WIREFRAME view (`fillModeNonSolid`), a POINT SIZE (`largePoints`), a THICK LINE (`wideLines`), ANISOTROPIC
@@ -569,8 +619,9 @@ bool SessionOpen::choosePhysicalDevice()
     wanted_features_.samplerAnisotropy = available_features.samplerAnisotropy;
     wanted_features_.independentBlend  = available_features.independentBlend;
 
-    has_swapchain_         = chosen.has_swapchain;
-    has_creation_feedback_ = chosen.has_creation_feedback;
+    has_swapchain_              = chosen.has_swapchain;
+    has_creation_feedback_      = chosen.has_creation_feedback;
+    has_mirror_clamp_to_edge_   = chosen.has_mirror_clamp_to_edge;
     return true;
 }
 
@@ -631,8 +682,14 @@ bool SessionOpen::createDevice()
     vk13_enable.sType            = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     vk13_enable.synchronization2 = VK_TRUE;
     vk13_enable.dynamicRendering = VK_TRUE;
-    vk13_enable.pNext            = &dynamic_state3_enable;
-    device_info.pNext            = &vk13_enable;
+    // SAMPLER MIRROR CLAMP TO EDGE is optional in 1.2: the feature is enabled only when the chosen device offers it,
+    // and `ContentImages::samplerFor` refuses a sampler that asks for it otherwise (VUID-VkSamplerCreateInfo-addressModeU-01079).
+    VkPhysicalDeviceVulkan12Features vk12_enable{};
+    vk12_enable.sType                    = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    vk12_enable.samplerMirrorClampToEdge = has_mirror_clamp_to_edge_ ? VK_TRUE : VK_FALSE;
+    vk13_enable.pNext                    = &vk12_enable;
+    vk12_enable.pNext                    = &dynamic_state3_enable;
+    device_info.pNext                    = &vk13_enable;
     if (!device_extension_names.empty()) {
         device_info.enabledExtensionCount   = static_cast<std::uint32_t>(device_extension_names.size());
         device_info.ppEnabledExtensionNames = device_extension_names.data();
@@ -855,7 +912,12 @@ bool SessionOpen::openContentCaches()
 
     // THE CONTENT PATH: the layouts, the descriptor pool and the caches every draw uses. A device that cannot build
     // them is not a device that can draw, so it refuses to come up rather than answering frames with nothing.
-    if (!core_.caches.create(core_.device_table, core_.device, core_.allocator, properties.limits.minUniformBufferOffsetAlignment, initial_pipeline_cache_)) {
+    if (!core_.caches.create(core_.device_table,
+                             core_.device,
+                             core_.physical,
+                             core_.allocator,
+                             properties.limits.minUniformBufferOffsetAlignment,
+                             initial_pipeline_cache_)) {
         core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
                                       DiagnosticCategory::InitFailed,
                                       u8"vk.init.content_pool_failed",
@@ -875,6 +937,8 @@ bool SessionOpen::openContentCaches()
     // receive a spec-invalid extent (see ContentImages::setMaxTextureExtent).
     core_.caches.setMaxTextureExtent(caps.limits.max_texture_extent);
     core_.caches.setCreationFeedback(core_.creation_feedback);
+    core_.caches.setSamplerMirrorClampToEdge(has_mirror_clamp_to_edge_);
+    core_.caches.setFillModeNonSolid(caps.features.supports(vn::graphics::Features::Feature::Wireframe));
     return true;
 }
 

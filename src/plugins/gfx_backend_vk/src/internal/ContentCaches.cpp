@@ -17,6 +17,7 @@ ContentCaches::~ContentCaches()
 
 bool ContentCaches::create(const VolkDeviceTable&           table,
                            const VkDevice                   device,
+                           const VkPhysicalDevice           physical,
                            MemoryAllocator&                 allocator,
                            const std::uint32_t              uniform_alignment,
                            const std::span<const std::byte> pipeline_cache_data)
@@ -38,7 +39,7 @@ bool ContentCaches::create(const VolkDeviceTable&           table,
         destroyAll();
         return false;
     }
-    if (!images_.create(table, device, allocator, held)) {
+    if (!images_.create(table, device, physical, allocator, held)) {
         destroyAll();
         return false;
     }
@@ -62,6 +63,7 @@ void ContentCaches::destroyAll() noexcept
     // sees no number a torn-down device happened to hold.
     max_line_width_    = 1.0F;
     uniform_alignment_ = detail::kDefaultUniformAlignment;
+    fill_mode_non_solid_ = false;
 }
 
 bool ContentCaches::ready() const noexcept
@@ -98,6 +100,17 @@ void ContentCaches::setLineWidthLimit(const float max_line_width) noexcept
 float ContentCaches::lineWidthLimit() const noexcept
 {
     return max_line_width_;
+}
+
+void ContentCaches::setFillModeNonSolid(const bool enabled) noexcept
+{
+    const ContentLock::Lock held = lock();
+    fill_mode_non_solid_       = enabled;
+}
+
+bool ContentCaches::fillModeNonSolid() const noexcept
+{
+    return fill_mode_non_solid_;
 }
 
 std::uint32_t ContentCaches::uniformAlignment() const noexcept
@@ -192,6 +205,12 @@ void ContentCaches::setMaxSamplerCount(const std::uint32_t max_samplers) noexcep
 {
     const ContentLock::Lock held = lock();
     images_.setMaxSamplerCount(max_samplers, held);
+}
+
+void ContentCaches::setSamplerMirrorClampToEdge(const bool enabled) noexcept
+{
+    const ContentLock::Lock held = lock();
+    images_.setSamplerMirrorClampToEdge(enabled, held);
 }
 
 std::uint64_t ContentCaches::lockAcquisitions() const noexcept

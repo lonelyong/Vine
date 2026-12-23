@@ -152,6 +152,8 @@ struct ContentImages::Impl {
 
     const VolkDeviceTable* table{ nullptr };
     VkDevice               device{ VK_NULL_HANDLE };
+    /// The physical device whose format features gate a texture's format (borrowed; outlives this cache).
+    VkPhysicalDevice       physical{ VK_NULL_HANDLE };
     /// The device's memory pool (borrowed: the device owns it and outlives this cache).
     MemoryAllocator* allocator{ nullptr };
 
@@ -173,6 +175,10 @@ struct ContentImages::Impl {
     /// The largest texture side the device creates (see setMaxTextureExtent); 0 = unstated, which refuses nothing.
     std::uint32_t max_texture_extent{ 0 };
 
+    /// Whether the device enabled `samplerMirrorClampToEdge` (see setSamplerMirrorClampToEdge): the address mode is
+    /// spec-invalid without it (VUID-VkSamplerCreateInfo-addressModeU-01079), so a sampler asking for it is refused.
+    bool sampler_mirror_clamp_to_edge{ false };
+
     std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<Entry>> textures;
 
     /**
@@ -193,6 +199,10 @@ struct ContentImages::Impl {
         std::vector<std::shared_ptr<Entry>>           pending;
         std::vector<std::shared_ptr<Entry>>           retired;
         std::vector<std::pair<VkBuffer, MemorySlice>> staging;
+        /// THIS driver's stand-ins while their copies are unproven, indexed by StandInKind. A second driver that needs
+        /// one while the first is still recording gets its own entry and copy instead of binding an image whose copy
+        /// only exists in another command buffer (see ensureStandIn / batchCompleted).
+        std::array<std::shared_ptr<Entry>, 2U> stand_ins{};
     };
     std::unordered_map<ContentBatchId, Batch> batches;
     /// The next batch id (see openBatch): starts at 1 and is never reused, so no batch is 0 ("nobody").
@@ -226,11 +236,11 @@ struct ContentImages::Impl {
         Cube = 1U,
     };
 
-    /// One 1x1 stand-in and the batch whose copy will publish it (see batchCompleted / batchAbandoned).
+    /// One PUBLISHED 1x1 stand-in: its copy's batch has completed, so every later frame may bind it (see Batch::stand_ins
+    /// for the unproven copies a frame owns in the meantime).
     struct StandIn
     {
         std::shared_ptr<Entry> entry{};
-        ContentBatchId         pending_batch{ 0 };
     };
 
     /// THE TWO STAND-INS: a 2D one every absent 2D slot binds, and a cube one matching `samplerCube` when its
@@ -374,6 +384,19 @@ struct ContentImages::Impl {
                                         vn::String*         why)
     {
         const bool          cube = layers == 6U;
+        // THE DEVICE'S ANSWER FOR THIS FORMAT BEFORE ANY OBJECT: the image is created with SAMPLED and TRANSFER_DST,
+        // and a format without either feature would fail validation on the view or the upload copy. Refused here as
+        // the content path's ordinary upload failure, so the slot stays absent and reports its own sentence.
+        if (physical != VK_NULL_HANDLE) {
+            VkFormatProperties properties{};
+            vkGetPhysicalDeviceFormatProperties(physical, format, &properties);
+            if (!supportsTextureFormat(properties.optimalTilingFeatures)) {
+                if (why != nullptr) {
+                    *why = vn::String(u8"vk: ") + what + u8" uses a pixel format this device cannot sample and upload";
+                }
+                return false;
+            }
+        }
         VkImageCreateInfo info{};
         info.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         info.imageType     = VK_IMAGE_TYPE_2D;
@@ -673,9 +696,9 @@ struct ContentImages::Impl {
      * - THE TWO STAND-INS SHARE ONE BODY: the 2D and cube stand-ins differ only in their layer count and view type,
      *   so a copy path or a failure message stated twice is how they would come to disagree (`G1` / `G6`).
      * - PENDING UNTIL THIS BATCH COMPLETES (see the class note): the copy is recorded, not proven, and a batch that
-     *   completes publishes it while one that never ran drops it (see `batchAbandoned`).
-     * - A SHARED CONSTANT (see `standInView`): a frame that finds it mid-fill binds it anyway, because dropping every
-     *   draw that needs a stand-in is worse than reading one pixel whose copy is one submission away.
+     *   completes publishes the first copy as the shared constant while one that never ran drops its own (see
+     *   `batchCompleted` / `batchAbandoned`). A frame of ANOTHER driver that needs a stand-in before then gets its own
+     *   pending copy (Batch::stand_ins), never a view whose fill lives only in another driver's command buffer.
      *
      * @param kind     Which stand-in to ensure (2D or cube).
      * @param commands The command buffer the current frame is being recorded into.
@@ -693,9 +716,19 @@ struct ContentImages::Impl {
         if (device == VK_NULL_HANDLE || table == nullptr) {
             return {};
         }
-        StandIn& stand_in = stand_ins[static_cast<std::size_t>(kind)];
+        const std::size_t kind_index = static_cast<std::size_t>(kind);
+        StandIn&          stand_in   = stand_ins[kind_index];
         if (stand_in.entry && stand_in.entry->view != VK_NULL_HANDLE) {
             return TextureView{ stand_in.entry->view, stand_in.entry };
+        }
+        // A COPY THIS DRIVER ALREADY RECORDED IS ITS OWN even before it is proven: its commands sit earlier in THIS
+        // driver's command buffer, so draws later in the same submission see it. Another driver's pending copy is
+        // NOT visible here - it gets its own entry and copy, because binding an image whose fill is only in another
+        // command buffer (one that may not even be submitted yet) is the cross-driver race this publication rule
+        // exists to prevent (`Batch::stand_ins`).
+        Batch& book = batches[batch];
+        if (book.stand_ins[kind_index] && book.stand_ins[kind_index]->view != VK_NULL_HANDLE) {
+            return TextureView{ book.stand_ins[kind_index]->view, book.stand_ins[kind_index] };
         }
         const bool     cube = kind == StandInKind::Cube;
         const char8_t* what = cube ? u8"the 1x1 cube stand-in" : u8"the 1x1 stand-in";
@@ -741,10 +774,9 @@ struct ContentImages::Impl {
         staged.bytes = bytes;
         entry->bytes = bytes;
 
-        recordUpload(*entry, staged, commands, batches[batch], tally);
-        stand_in.entry         = std::move(entry);
-        stand_in.pending_batch = batch;
-        return TextureView{ stand_in.entry->view, stand_in.entry };
+        recordUpload(*entry, staged, commands, book, tally);
+        book.stand_ins[kind_index] = std::move(entry);
+        return TextureView{ book.stand_ins[kind_index]->view, book.stand_ins[kind_index] };
     }
 
     /** @brief Gets one stand-in's view, or null before it exists (see StandIn). */
@@ -765,7 +797,21 @@ ContentImages::~ContentImages()
     destroy();
 }
 
-bool ContentImages::create(const VolkDeviceTable& table, const VkDevice device, MemoryAllocator& allocator, const ContentLock::Lock& held)
+std::uint32_t textureFormatFeatures() noexcept
+{
+    return VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+}
+
+bool supportsTextureFormat(const std::uint32_t optimal_tiling_features) noexcept
+{
+    return (optimal_tiling_features & textureFormatFeatures()) == textureFormatFeatures();
+}
+
+bool ContentImages::create(const VolkDeviceTable& table,
+                           const VkDevice          device,
+                           const VkPhysicalDevice  physical,
+                           MemoryAllocator&        allocator,
+                           const ContentLock::Lock& held)
 {
     destroy();
     if (device == VK_NULL_HANDLE) {
@@ -773,6 +819,7 @@ bool ContentImages::create(const VolkDeviceTable& table, const VkDevice device, 
     }
     impl->table     = &table;
     impl->device    = device;
+    impl->physical  = physical;
     impl->allocator = &allocator;
     // The stand-in sampler reads the 1x1 white stand-in; it is also what an absent slot is sampled with.
     impl->stand_in_sampler = samplerFor(vn::graphics::Sampler{}, held);
@@ -811,6 +858,12 @@ void ContentImages::setMaxSamplerCount(const std::uint32_t max_samplers, const C
     impl->max_sampler_count = max_samplers;
 }
 
+void ContentImages::setSamplerMirrorClampToEdge(const bool enabled, const ContentLock::Lock& held) noexcept
+{
+    (void)held;
+    impl->sampler_mirror_clamp_to_edge = enabled;
+}
+
 void ContentImages::setRetirement(ContentParkFn park, const ContentLock::Lock& held)
 {
     (void)held;
@@ -832,6 +885,11 @@ void ContentImages::destroy() noexcept
             (void)batch;
             for (std::shared_ptr<Impl::Entry>& pending : entry.pending) {
                 impl->destroyEntry(*pending);
+            }
+            for (std::shared_ptr<Impl::Entry>& pending_stand_in : entry.stand_ins) {
+                if (pending_stand_in != nullptr) {
+                    impl->destroyEntry(*pending_stand_in);
+                }
             }
             for (std::shared_ptr<Impl::Entry>& retired : entry.retired) {
                 impl->destroyEntry(*retired);
@@ -859,6 +917,7 @@ void ContentImages::destroy() noexcept
     impl->stand_in_sampler     = VK_NULL_HANDLE;
     impl->table                = nullptr;
     impl->device               = VK_NULL_HANDLE;
+    impl->physical             = VK_NULL_HANDLE;
     impl->allocator            = nullptr;
     impl->built                = 0;
     impl->uploaded_bytes       = 0;
@@ -868,6 +927,7 @@ void ContentImages::destroy() noexcept
     impl->max_sampler_lod_bias = 2.0F;
     impl->max_sampler_count    = 0U;
     impl->max_texture_extent   = 0U;
+    impl->sampler_mirror_clamp_to_edge = false;
 }
 
 ContentImages::Progress ContentImages::progress(const ContentLock::Lock& held) const noexcept
@@ -886,6 +946,13 @@ ContentImages::Progress ContentImages::progress(const ContentLock::Lock& held) c
         for (const std::shared_ptr<Impl::Entry>& pending : book.pending) {
             ++out.pending;
             out.pending_bytes += pending->bytes;
+        }
+        for (const std::shared_ptr<Impl::Entry>& pending_stand_in : book.stand_ins) {
+            if (pending_stand_in == nullptr) {
+                continue;
+            }
+            ++out.pending;
+            out.pending_bytes += pending_stand_in->bytes;
         }
     }
     return out;
@@ -1046,12 +1113,21 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
         impl->bytes_total += bytes;
     }
     book.pending.clear();
-    // THE 1x1 STAND-INS are published by the same evidence (see ensureStandIn).
-    for (Impl::StandIn& stand_in : impl->stand_ins) {
-        if (stand_in.pending_batch == batch) {
-            stand_in.pending_batch = 0;
+    // THE 1x1 STAND-INS are published by the same evidence (see ensureStandIn): the first copy to complete becomes the
+    // shared constant every later frame binds; a competing driver's copy is retired with the replaced images below.
+    for (std::size_t kind = 0U; kind < book.stand_ins.size(); ++kind) {
+        const std::shared_ptr<Impl::Entry>& stand_in_entry = book.stand_ins[kind];
+        if (stand_in_entry == nullptr) {
+            continue;
+        }
+        if (impl->stand_ins[kind].entry == nullptr) {
+            impl->stand_ins[kind].entry = stand_in_entry;
+        }
+        else if (impl->stand_ins[kind].entry != stand_in_entry) {
+            book.retired.push_back(stand_in_entry);
         }
     }
+    book.stand_ins = {};
     // THE STAGING BUFFERS MAY GO NOW: only THIS driver's command buffer named them, and its fence has been waited.
     for (auto& [buffer, memory] : book.staging) {
         impl->destroyBuffer(buffer, memory);
@@ -1084,17 +1160,15 @@ void ContentImages::batchAbandoned(const BatchId batch, const ContentLock::Lock&
         impl->parkEntry(std::move(entry));
     }
     book.pending.clear();
-    // THE 1x1 STAND-INS GO WITH THEM: they are one pixel each and rebuilt on demand, so a stand-in nobody
-    // filled must not outlive the frame that failed to fill it.
-    for (Impl::StandIn& stand_in : impl->stand_ins) {
-        if (stand_in.pending_batch != batch) {
-            continue;
-        }
-        stand_in.pending_batch = 0;
-        if (stand_in.entry) {
-            impl->parkEntry(std::move(stand_in.entry));
+    // THIS BATCH'S UNPROVEN 1x1 STAND-INS GO WITH THEM: they are one pixel each and rebuilt on demand, so a copy
+    // nobody filled must not outlive the frame that failed to fill it. A stand-in another batch already published is
+    // untouched (the published table is not per batch).
+    for (std::shared_ptr<Impl::Entry>& pending_stand_in : book.stand_ins) {
+        if (pending_stand_in != nullptr) {
+            impl->parkEntry(std::move(pending_stand_in));
         }
     }
+    book.stand_ins = {};
     // THE STAGING IS PARKED FOR THE SAME REASON the images are: the copy that read it may have run.
     for (auto& [buffer, memory] : book.staging) {
         impl->parkBuffer(buffer, memory);
@@ -1113,7 +1187,8 @@ bool ContentImages::hasPendingUploads(const BatchId batch, const ContentLock::Lo
     // completed", and a pending entry from the same moment until it is published - so either being non-empty means
     // this batch has recorded work that has not run yet.
     const auto found = impl->batches.find(batch);
-    return found != impl->batches.end() && (!found->second.staging.empty() || !found->second.pending.empty());
+    return found != impl->batches.end() && (!found->second.staging.empty() || !found->second.pending.empty() ||
+                                            found->second.stand_ins[0] != nullptr || found->second.stand_ins[1] != nullptr);
 }
 
 ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graphics::Texture>& texture,
@@ -1214,6 +1289,17 @@ VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, const 
         if (why != nullptr) {
             *why = vn::String(u8"vk: a sampler asks for its LOD range to start after it ends (min_lod > max_lod, "
                               u8"VUID-VkSamplerCreateInfo-maxLod-01973); the slot reads with the default sampler");
+        }
+        return VK_NULL_HANDLE;
+    }
+    const bool mirror_clamp = sampler.address_u == vn::graphics::Sampler::AddressMode::MirrorClampToEdge ||
+                              sampler.address_v == vn::graphics::Sampler::AddressMode::MirrorClampToEdge ||
+                              sampler.address_w == vn::graphics::Sampler::AddressMode::MirrorClampToEdge;
+    if (mirror_clamp && !impl->sampler_mirror_clamp_to_edge) {
+        if (why != nullptr) {
+            *why = vn::String(u8"vk: a sampler asks for address mode MirrorClampToEdge, which this device does not "
+                              u8"offer (the samplerMirrorClampToEdge feature is not enabled); the slot reads with the "
+                              u8"default sampler");
         }
         return VK_NULL_HANDLE;
     }

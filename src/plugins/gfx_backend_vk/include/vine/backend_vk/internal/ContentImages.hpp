@@ -22,6 +22,29 @@ VN_BACKEND_VK_NS_BEGIN
 struct BarrierTally;
 
 /**
+ * @brief Gets the format features a sampled texture image needs: sampling it and copying bytes into it.
+ *
+ * @details
+ * - A texture is created with `TRANSFER_DST | SAMPLED` usages; Vulkan requires the device's format features to back
+ *   both - `VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT` for the image view and
+ *   `VK_FORMAT_FEATURE_TRANSFER_DST_BIT` for `vkCmdCopyBufferToImage`
+ *   (`VUID-vkCmdCopyBufferToImage-dstImage-01997`). The mask mirrors the usages the cache creates with, so "this
+ *   device can upload that format" and "the image asks for a format feature it does not have" cannot disagree.
+ *
+ * @return The OR of the two format feature bits.
+ */
+std::uint32_t textureFormatFeatures() noexcept;
+
+/**
+ * @brief Answers whether @p optimal_tiling_features (a `VkFormatProperties::optimalTilingFeatures` value) serves every
+ *        use a texture upload has.
+ *
+ * @param optimal_tiling_features The device's answer for one format.
+ * @return true when every bit of @ref textureFormatFeatures() is present.
+ */
+bool supportsTextureFormat(std::uint32_t optimal_tiling_features) noexcept;
+
+/**
  * @brief The content path's sampled images: `Texture` objects uploaded once per revision, and the samplers that read
  *        them.
  *
@@ -127,11 +150,16 @@ class VN_BACKEND_VK_API ContentImages final {
      *
      * @param table     The device's entry points (volk table).
      * @param device    The logical device.
+     * @param physical  The physical device whose format features gate a texture's pixel format.
      * @param allocator The device's memory pool (every image and staging buffer asks it for a slice).
      * @param held      The content lock proof (the caller holds the caches' lock).
      * @return true when the stand-in sampler exists; on failure nothing is left behind (see @ref destroy).
      */
-    [[nodiscard]] bool create(const VolkDeviceTable& table, VkDevice device, MemoryAllocator& allocator, const ContentLock::Lock& held);
+    [[nodiscard]] bool create(const VolkDeviceTable& table,
+                              VkDevice               device,
+                              VkPhysicalDevice       physical,
+                              MemoryAllocator&       allocator,
+                              const ContentLock::Lock& held);
 
     /** @brief Destroys every image, view, sampler and staging buffer this cache owns (idempotent). */
     void destroy() noexcept;
@@ -175,6 +203,20 @@ class VN_BACKEND_VK_API ContentImages final {
      * @param held         The content lock proof (the caller holds the caches' lock).
      */
     void setMaxSamplerCount(std::uint32_t max_samplers, const ContentLock::Lock& held) noexcept;
+
+    /**
+     * @brief States whether the device enabled `samplerMirrorClampToEdge` (see @ref samplerFor).
+     *
+     * @details
+     * - `VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE` is optional in Vulkan 1.2/1.3: it is legal only when the
+     *   feature is enabled (`VUID-VkSamplerCreateInfo-addressModeU-01079`). `DeviceLifecycle` asks the chosen device
+     *   once, enables the feature when it offers it, and tells this cache; a sampler requesting the mode on a device
+     *   without it is refused by name rather than handed to `vkCreateSampler`.
+     *
+     * @param enabled Whether the feature is enabled for this device.
+     * @param held    The content lock proof (the caller holds the caches' lock).
+     */
+    void setSamplerMirrorClampToEdge(bool enabled, const ContentLock::Lock& held) noexcept;
 
     /**
      * @brief Sets the largest texture side the device creates (0 = unstated, which refuses nothing).
@@ -394,9 +436,10 @@ class VN_BACKEND_VK_API ContentImages final {
      * - THE TWO QUALITY REQUESTS ARE CLAMPED, never dropped: `anisotropy` to @ref setMaxAnisotropy's number and
      *   `lod_bias` to ±@ref setMaxSamplerLodBias's, because both above the device's answer are spec-invalid creates.
      * - A SHAPE THE DRIVER CANNOT BE HANDED IS REFUSED, not approximated: a non-finite field, an inverted LOD range
-     *   (`min_lod > max_lod`, which no level satisfies) and a state beyond @ref setMaxSamplerCount all answer no
-     *   sampler and set @p why. The caller keeps its default sampler, so the draw runs with a stated state instead of
-     *   a spec-invalid one.
+     *   (`min_lod > max_lod`, which no level satisfies), a state beyond @ref setMaxSamplerCount and
+     *   `MirrorClampToEdge` without the `samplerMirrorClampToEdge` feature (see @ref setSamplerMirrorClampToEdge) all
+     *   answer no sampler and set @p why. The caller keeps its default sampler, so the draw runs with a stated state
+     *   instead of a spec-invalid one.
      *
      * @param sampler The read state (a value: equal state is one sampler).
      * @param held    The content lock proof (the caller holds the caches' lock).

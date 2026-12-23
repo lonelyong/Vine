@@ -230,11 +230,19 @@ void ContentDraw::beginFrame() noexcept
 {
     // A NEW COMMAND BUFFER HOLDS NOTHING (see the header): what the last frame set is not a fact about this one.
     recorded_ = RecordedState{};
+    // Clearing in place keeps the binding shadows' capacity across frames (they are compared and copied per draw).
+    bound_buffers_.clear();
+    bound_offsets_.clear();
 }
 
 std::uint64_t ContentDraw::stateCommands() const noexcept
 {
     return state_commands_;
+}
+
+std::uint64_t ContentDraw::bufferBinds() const noexcept
+{
+    return buffer_binds_;
 }
 
 void ContentDraw::bindPipeline(const VkCommandBuffer commands, const VkPipeline pipeline) noexcept
@@ -297,7 +305,7 @@ void ContentDraw::recordCallState(const VkCommandBuffer commands,
 
     // THE RASTER HALF: cull, polygon mode, depth test/write/compare and blend - commands since `T54`, each stated only
     // when it differs from what the buffer already holds.
-    const VkPolygonMode polygon = StateMapping::polygonMode(dynamic.polygon_mode);
+    const VkPolygonMode polygon = StateMapping::polygonMode(dynamic.polygon_mode, caches_.fillModeNonSolid());
     if (!recorded_.raster_set || recorded_.polygon != polygon) {
         table.vkCmdSetPolygonModeEXT(commands, polygon);
         recorded_.polygon = polygon;
@@ -631,16 +639,27 @@ void ContentDraw::record(const DrawScope&                         scope,
             bind_buffers_.push_back(plan.instance_buffer);
             bind_offsets_.push_back(0U);
         }
-        if (!bind_buffers_.empty()) {
-            caches_.table().vkCmdBindVertexBuffers(commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
+        if (bind_buffers_ != bound_buffers_ || bind_offsets_ != bound_offsets_) {
+            if (!bind_buffers_.empty()) {
+                caches_.table().vkCmdBindVertexBuffers(
+                  commands, 0U, static_cast<std::uint32_t>(bind_buffers_.size()), bind_buffers_.data(), bind_offsets_.data());
+                ++buffer_binds_;
+            }
+            bound_buffers_ = bind_buffers_;
+            bound_offsets_ = bind_offsets_;
         }
 
         const std::uint32_t instance_count = plan.instance_buffer != VK_NULL_HANDLE ? command.instance_count : 1U;
         const std::uint32_t first_instance = plan.instance_buffer != VK_NULL_HANDLE ? command.first_instance : 0U;
         if (plan.index_buffer != VK_NULL_HANDLE) {
             // ONE UPLOAD, N PRIMITIVES: the shared index stream starts at the buffer's own first element, so where this
-            // primitive begins is `firstIndex` - a draw argument, not a second copy of the arena.
-            caches_.table().vkCmdBindIndexBuffer(commands, plan.index_buffer, 0U, VK_INDEX_TYPE_UINT32);
+            // primitive begins is `firstIndex` - a draw argument, not a second copy of the arena. The binding is
+            // shadowed like the vertex streams: it persists until another index buffer replaces it.
+            if (recorded_.index_buffer != plan.index_buffer) {
+                caches_.table().vkCmdBindIndexBuffer(commands, plan.index_buffer, 0U, VK_INDEX_TYPE_UINT32);
+                recorded_.index_buffer = plan.index_buffer;
+                ++buffer_binds_;
+            }
             caches_.table().vkCmdDrawIndexed(commands, plan.index_count, instance_count, plan.first_index, 0, first_instance);
         }
         else if (plan.vertex_count > 0U) {

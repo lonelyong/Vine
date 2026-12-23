@@ -1029,6 +1029,56 @@ TEST(VkDeferredTest, ASingleSampledUnreadDepthIsNotBoundToTheFullscreenAbi)
     backend->shutdown();
 }
 
+TEST(VkDeferredTest, ADepthPromotionChangeAfterTheBuildRebuildsThePicture)
+{
+    // `RenderTarget::setDepthPromotion` is a build input: turning the source's depth unread after a frame must rebuild
+    // the target's record so the full-screen source stops binding its depth picture. Before review 54 planTarget
+    // compared the shape alone, so the change was ignored and the full-screen sample kept reading the depth image.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    sptr<RenderTarget> source      = makeDepthSourceTarget();
+    sptr<RenderTarget> destination = makeColorTarget();
+
+    const auto centre_of = [&](const char* what) {
+        const ColorReadback read = backend->readColorImage(destination, 0);
+        EXPECT_TRUE(read.ok()) << what << ": the copy readback was refused: " << static_cast<int>(read.status);
+        return pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+    };
+
+    // DRAWN WITH THE DEFAULT DECLARATION: the source's depth is a sampleable picture, so binding 1 reads it (red
+    // channel nonzero, green/blue zero, alpha one).
+    ASSERT_EQ(backend->executeFrame(depthCopyFrame(source.get(), destination.get(), 1), nullptr), PresentOutcome::Skipped);
+    const std::array<int, 4> bound = centre_of("promoted build");
+    EXPECT_GT(bound[0], 0) << "the promoted depth picture was not bound";
+    EXPECT_EQ(bound[1], 0);
+    EXPECT_EQ(bound[2], 0);
+    EXPECT_EQ(bound[3], 255);
+
+    // NOW DECLARE IT UNREAD AFTER THE BUILD: the target must rebuild and the full-screen source must leave binding 1 on
+    // the 1x1 white stand-in instead of the depth picture.
+    source->setDepthPromotion(false);
+    ASSERT_EQ(backend->executeFrame(depthCopyFrame(source.get(), destination.get(), 1), nullptr), PresentOutcome::Skipped);
+    const std::array<int, 4> unread = centre_of("unread rebuild");
+    EXPECT_EQ(unread, (std::array<int, 4>{ 255, 255, 255, 255 }))
+        << "the promotion change was not rebuilt: the unread depth was still bound";
+
+    // AND BACK: promoting it again rebuilds once more and restores the depth binding.
+    source->setDepthPromotion(true);
+    ASSERT_EQ(backend->executeFrame(depthCopyFrame(source.get(), destination.get(), 1), nullptr), PresentOutcome::Skipped);
+    const std::array<int, 4> restored = centre_of("re-promoted rebuild");
+    EXPECT_GT(restored[0], 0) << "the depth picture was not bound again after promotion returned";
+    EXPECT_EQ(restored[1], 0);
+    EXPECT_EQ(restored[2], 0);
+    EXPECT_EQ(restored[3], 255);
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
 TEST(VkDeferredTest, AFullscreenSourceWithMoreColoursThanTheAbiIsRefused)
 {
     // The full-screen ABI offers `kFullscreenSamplerBindings` sampler bindings. A source with more colour attachments

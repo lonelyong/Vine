@@ -43,6 +43,7 @@
 #include <vine/math/Vector3.hpp>
 
 #include <vine/backend_vk/internal/Device.hpp>
+#include <vine/backend_vk/internal/PassTarget.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 
 #include "PlanTestSupport.hpp"
@@ -990,6 +991,32 @@ TEST(VkContentTargetTest, TheViewSwitchesAreServedInsteadOfRefused)
     EXPECT_GT(paintedPixels(), std::size_t{ 4 }) << "the vertices are drawn as points, and `largePoints` lets the size through";
 
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U) << "and the session stayed clean";
+    backend->shutdown();
+}
+
+TEST(VkContentTargetTest, APassTargetBorrowsTheRecordsCompatibilityInsteadOfCopyingIt)
+{
+    // THE PER-PASS COMPATIBILITY IS A BORROWED VIEW OF THE RECORD IT KEEPS ALIVE: copying its format vectors per
+    // claimed pass was two small heap allocations on the recording path for a value the record already owns. The
+    // pointer identity is the witness; the record is held by the handle, so the reference stays valid for the pass.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget> target = makeTarget(1);
+    device->setRenderTarget(target.get());
+    const std::shared_ptr<vn::backend_vk::TargetObjects> record = device->targetTable().lookup(target.get());
+    ASSERT_NE(record, nullptr);
+    ASSERT_TRUE(record->built());
+
+    const vn::backend_vk::PassTarget handle = vn::backend_vk::PassTarget::forTarget(record);
+    EXPECT_EQ(&handle.compatibility(), &record->desc.shape) << "PassTarget copied the compatibility instead of borrowing the record's";
+    EXPECT_EQ(handle.colorCount(), 1U);
+
     backend->shutdown();
 }
 

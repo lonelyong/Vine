@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <vine/graphics/RenderBackendRegistry.hpp>
+#include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/Device.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/shell/BackendFactory.hpp>
@@ -226,4 +227,18 @@ TEST(VkBackendTest, AColourFormatIsATargetOnlyWhenTheDeviceBacksEveryUse)
     EXPECT_EQ(vn::backend_vk::colorFormatName(ColorFormat::R8), "R8");
     EXPECT_EQ(vn::backend_vk::colorFormatName(ColorFormat::RG16F), "RG16F");
     EXPECT_EQ(vn::backend_vk::colorFormatName(ColorFormat::RG32F), "RG32F");
+}
+
+TEST(VkBackendTest, ATextureFormatIsUploadableOnlyWhenTheDeviceBacksSamplingAndTransfer)
+{
+    // A texture image is created with SAMPLED and TRANSFER_DST usages, so the format must offer both
+    // (VUID-vkCmdCopyBufferToImage-dstImage-01997 and VUID-VkImageViewCreateInfo-usage-02274); one missing bit makes
+    // the upload a validation error, so the cache refuses the format before vkCreateImage.
+    const std::uint32_t every_use = vn::backend_vk::textureFormatFeatures();
+    EXPECT_EQ(every_use, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT);
+    EXPECT_TRUE(vn::backend_vk::supportsTextureFormat(every_use));
+    EXPECT_TRUE(vn::backend_vk::supportsTextureFormat(every_use | VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT));
+    EXPECT_FALSE(vn::backend_vk::supportsTextureFormat(every_use & ~VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT));
+    EXPECT_FALSE(vn::backend_vk::supportsTextureFormat(every_use & ~VK_FORMAT_FEATURE_TRANSFER_DST_BIT));
+    EXPECT_FALSE(vn::backend_vk::supportsTextureFormat(0U));
 }

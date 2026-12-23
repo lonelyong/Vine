@@ -72,8 +72,12 @@ class DeviceCore;
  *          `releaseRenderTarget` remove what the host named and PARK it against the completion watermark, so they may
  *          run while another driver's frame records or submits - they wait at most for one cache operation, never for
  *          a frame. The verbs that cannot overlap a frame - `readColorImage`, `readDepthImage`,
- *          `setDefaultContentProgram`, `createSurfaceTarget`, the diagnostic readers, `shutdown` - take the gate
- *          EXCLUSIVELY and may WAIT for the frames in flight; they do not race them. `initialize()` is the creator's
+ *          `setDefaultContentProgram`, `createSurfaceTarget`, `contentPipelines`, `contentCacheCounters`,
+ *          `memoryStats`, `retirementNumbers`, `pipelineCacheReport`, `handles`, `debugMarkers`, `recordingNumbers`,
+ *          `frameHeadStorageGrows`, `shutdown` - take the gate EXCLUSIVELY and may WAIT for the frames in flight; they
+ *          do not race them. `frameReport()` is the ONE diagnostic read that runs BESIDE a frame: the driver publishes
+ *          one closed frame book under its own lock and composes residency/memory under their owners' locks, which is
+ *          what lets a host observe what a still-recording driver keeps. `initialize()` is the creator's
  *          call, made with no frame in flight. THE `Probe` WINDOW IS THE ONE THREAD-BOUND RESOURCE: it is created on
  *          the thread that first asks for it (`initialize` or `createSurfaceTarget`) and pumped at each presenting
  *          frame's start, so its frames are driven from that thread - a window belongs to the thread that owns its

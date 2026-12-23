@@ -509,8 +509,8 @@ bool DeviceCore::resolveShadowSource(std::span<const vn::graphics::ImageSource> 
         }
         if (!map.isDepthPromoted()) {
             // The host said this target's depth is NOT to be read as a texture (RenderTarget::setDepthPromotion):
-            // binding it anyway would serve a picture the host declared it does not want (`DepthFacts` /
-            // `depthPlan().sampleable`).
+            // binding it anyway would serve a picture the host declared it does not want (`TargetDesc::sampled_depth`
+            // is the build fact that keeps a multisampled resolve from being created for it).
             continue;
         }
         if (std::find(lent.begin(), lent.end(), &map) != lent.end()) {

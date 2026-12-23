@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -675,14 +676,26 @@ TEST(VkWindowPresentTest, ARebuildThatFailsIsRetriedByTheNextFrame)
     target->resize(kBigWindow, kBigWindow);
 
     int refusals = 0;
+    std::vector<vn::graphics::RenderDiagnostic> reported;
+    backend->setDiagnosticSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
     device->setMemoryBlockCreator([&refusals](VkDevice, const VkMemoryAllocateInfo&, VkDeviceMemory*) {
         ++refusals;
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     });
     const PresentOutcome refused = backend->executeFrame(frame, target);
     device->setMemoryBlockCreator({});
+    backend->setDiagnosticSink({});
     ASSERT_GT(refusals, 0) << "the injected refusal was never reached: the rebuild's depth image fitted an open block";
     EXPECT_NE(refused, PresentOutcome::Presented) << "a frame whose chain could not be built presented a picture";
+    bool rebuild_cause_reported = false;
+    for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
+        if (diagnostic.code == vn::String(u8"vk.window.acquire_failed") &&
+            diagnostic.message.std_u8str_view().find(u8"pool could not serve") != std::u8string_view::npos) {
+            rebuild_cause_reported = true;
+        }
+    }
+    EXPECT_TRUE(rebuild_cause_reported)
+        << "the failed rebuild's own sentence (the pool refused the depth image) was replaced by a generic acquire sentence";
     EXPECT_EQ(window_target->presentationState(), vn::backend_vk::WindowTarget::PresentationState::NoSwapchain)
         << "the refused rebuild was supposed to leave the target attached with no chain (the old one is destroyed "
            "before the new one is built) - that is the state this case is about";

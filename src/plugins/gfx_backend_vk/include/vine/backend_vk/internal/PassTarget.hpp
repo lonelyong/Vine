@@ -96,10 +96,19 @@ class VN_BACKEND_VK_API PassTarget final {
         return extent_;
     }
 
-    /** @brief Gets the pipeline compatibility (formats, colour count, samples) a pipeline and its instance are stated from. */
+    /**
+     * @brief Gets the pipeline compatibility (formats, colour count, samples) a pipeline and its instance are stated
+     *        from.
+     *
+     * @details
+     * - A BORROWED REFERENCE, NOT A COPY (`G10`): the facts belong to the record the handle keeps alive (or to the
+     *   window target), read when the pass is claimed. Copying their format vectors per pass put two heap allocations
+     *   on the recording path for a value that already had a stable owner.
+     */
     const RenderPassCompatibility& compatibility() const noexcept
     {
-        return compatibility_;
+        static const RenderPassCompatibility kEmpty{};
+        return compatibility_ != nullptr ? *compatibility_ : kEmpty;
     }
 
     /**
@@ -137,7 +146,7 @@ class VN_BACKEND_VK_API PassTarget final {
     /** @brief Gets how many colour attachments the set has (the blend rule and the clear-value count). */
     std::uint32_t colorCount() const noexcept
     {
-        return static_cast<std::uint32_t>(compatibility_.device_color_formats.size());
+        return static_cast<std::uint32_t>(compatibility().device_color_formats.size());
     }
 
     /**
@@ -182,7 +191,7 @@ class VN_BACKEND_VK_API PassTarget final {
     std::shared_ptr<TargetObjects>        images_{}; ///< The off-screen attachment set this handle keeps alive.
     WindowTarget*                        window_{ nullptr };
     VkExtent2D                           extent_{};
-    RenderPassCompatibility compatibility_{};
+    const RenderPassCompatibility*       compatibility_{ nullptr }; ///< Borrowed from the record or window it names.
     /// Whether a later claimed pass of this frame writes the same target (see markLaterWriter): a frame fact the claim
     /// walk settles after it has seen every pass, so it is written once per frame and read when the pass begins.
     bool has_later_writer_{ false };

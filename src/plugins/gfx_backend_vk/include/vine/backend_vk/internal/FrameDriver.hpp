@@ -106,11 +106,9 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// `recorder_` member can borrow the device's caches while this object is being constructed.
     DeviceCore& owner_;
 
-    /// One frame call's open books (defined in FrameDriver.cpp): the token, the books, the admissions, the head and
-    /// the claims, opened in order and released in reverse.
-    struct Run;
-    /// Closes a warm-up's frame token on every exit (defined in FrameDriver.cpp).
-    struct FrameTokenCloser;
+    /// One frame call's open run (defined in FrameDriver.cpp): the token, the admissions, the head, the recording
+    /// state and the claims, opened in order and released in reverse on every exit by BOTH frame verbs.
+    struct FrameRun;
 
   public:
     /**
@@ -179,10 +177,9 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *   records the frame moved (and closed the cache batch on the end failure); the caller answers
      *   `recording_.unrunOutcome()`.
      *
-     * @param run The frame's open run (see Run).
      * @return true when the command buffer closed and the frame may be submitted.
      */
-    bool recordFrame(Run& run);
+    bool recordFrame();
 
     /**
      * @brief Transitions the sources one pass samples into SHADER_READ_ONLY before the pass begins.
@@ -222,7 +219,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      * @param run The frame's open run; its `submitted` is set from the outcome.
      * @return true when the frame's command buffer ran to completion.
      */
-    bool submitFrame(Run& run);
+    bool submitFrame(FrameRun& run);
 
     /**
      * @brief Reads the frame's sampled timestamp pair and per-pass segments (see FrameTiming / PassTiming).
@@ -268,10 +265,10 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *   nothing and answers true; otherwise `DeviceCore::submitAndWait` runs, `close.submitted` takes the outcome's
      *   answer and a batch that did not complete and did not lose the device reports `vk.prepare.batch_not_run`.
      *
-     * @param close The warm-up's token guard, whose `submitted` the submit outcome sets.
+     * @param run The warm-up's open run, whose `submitted` the submit outcome sets.
      * @return true when the warm-up's fill is provably complete (or no work had to be submitted).
      */
-    bool submitWarmupBatch(FrameTokenCloser& close);
+    bool submitWarmupBatch(FrameRun& run);
 
     /**
      * @brief Claims one window pass: the presenter rules, the acquire and the window report episodes.

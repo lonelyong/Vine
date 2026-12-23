@@ -67,6 +67,8 @@ struct RetirementNumbers {
  *     that stops batching grows the first number and leaves the second alone.
  *   * `state_commands` - a state change is one command and a repeated state is none (see `ContentDraw`'s shadow), so
  *     this number grows with distinct state, not with the draws that share one.
+ *   * `buffer_binds` - vertex and index buffer bindings are shadowed by the same rule: a repeated stream set is no
+ *     second `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer`.
  *   * `debug_labels` - the frame names itself and every pass to a capture tool (see `Device::debugMarkers`).
  * - CUMULATIVE, like `ContentCacheCounters`: a case takes the delta around a frame.
  */
@@ -74,6 +76,7 @@ struct RecordingNumbers {
     std::uint64_t barrier_dependencies{ 0 }; ///< `vkCmdPipelineBarrier2` calls the frame path recorded.
     std::uint64_t barriers{ 0 };             ///< Barriers those calls carried (image and buffer barriers alike).
     std::uint64_t state_commands{ 0 };       ///< `vkCmdSet*` calls the recorder issued.
+    std::uint64_t buffer_binds{ 0 };         ///< `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` calls the recorder issued.
     std::uint64_t debug_labels{ 0 };         ///< Debug-utils regions the frame path opened.
 };
 

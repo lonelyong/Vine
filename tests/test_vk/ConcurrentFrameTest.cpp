@@ -155,11 +155,20 @@ TEST(VkConcurrentFrameTest, AHostVerbCalledFromInsideAFrameIsRefusedInsteadOfHan
 
     std::vector<vn::graphics::RenderDiagnostic> reported;
     std::optional<std::uint64_t>                pipelines_from_inside;
+    std::optional<vn::backend_vk::Handles>      handles_from_inside;
+    std::optional<bool>                         markers_from_inside;
+    std::optional<vn::backend_vk::RecordingNumbers> recording_from_inside;
+    std::optional<std::uint64_t>                grows_from_inside;
     backend->setDiagnosticSink([&](const vn::graphics::RenderDiagnostic& diagnostic) {
         reported.push_back(diagnostic);
         if (!pipelines_from_inside.has_value()) {
-            // A HOST VERB, from the frame body's thread. It answers its refusal value instead of waiting for itself.
+            // THE HOST VERBS from the frame body's thread: each answers its refusal value instead of waiting for
+            // itself, and the ONE `vk.device.reentry` episode covers all of them.
             pipelines_from_inside = device->contentPipelines();
+            handles_from_inside   = device->handles();
+            markers_from_inside   = device->debugMarkers();
+            recording_from_inside = device->recordingNumbers();
+            grows_from_inside     = device->frameHeadStorageGrows();
         }
     });
 
@@ -173,6 +182,17 @@ TEST(VkConcurrentFrameTest, AHostVerbCalledFromInsideAFrameIsRefusedInsteadOfHan
     EXPECT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped) << "the frame with nothing to run was not skipped";
     ASSERT_TRUE(pipelines_from_inside.has_value()) << "the sink never ran inside a frame";
     EXPECT_EQ(*pipelines_from_inside, 0U) << "a host verb from inside a frame answered a real number instead of refusing";
+    ASSERT_TRUE(handles_from_inside.has_value());
+    EXPECT_EQ(handles_from_inside->instance, VK_NULL_HANDLE) << "the escape door read a session from inside its frame";
+    EXPECT_EQ(handles_from_inside->device, VK_NULL_HANDLE);
+    EXPECT_EQ(handles_from_inside->graphics, VK_NULL_HANDLE);
+    ASSERT_TRUE(markers_from_inside.has_value());
+    EXPECT_FALSE(*markers_from_inside) << "the debug-marker query read the device from inside its frame";
+    ASSERT_TRUE(recording_from_inside.has_value());
+    EXPECT_EQ(recording_from_inside->barrier_dependencies, 0U) << "the recording-number reader did not refuse";
+    EXPECT_EQ(recording_from_inside->state_commands, 0U);
+    ASSERT_TRUE(grows_from_inside.has_value());
+    EXPECT_EQ(*grows_from_inside, 0U) << "the frame-head-growth reader did not refuse";
 
     const auto has_code = [&reported](const char8_t* code) {
         for (const vn::graphics::RenderDiagnostic& diagnostic : reported) {
@@ -186,6 +206,7 @@ TEST(VkConcurrentFrameTest, AHostVerbCalledFromInsideAFrameIsRefusedInsteadOfHan
     EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::PassProtocolViolation), 1U)
         << "the re-entry was reported once, not per verb";
     EXPECT_TRUE(backend->initialized()) << "the device did not survive a verb called from inside its own frame";
+    EXPECT_NE(device->handles().instance, VK_NULL_HANDLE) << "the escape door stayed refused after the frame ended";
 
     backend->shutdown();
 }

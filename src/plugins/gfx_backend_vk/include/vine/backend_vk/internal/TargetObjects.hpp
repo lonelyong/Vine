@@ -450,8 +450,8 @@ struct TargetObjects {
      */
     void endPass(const VolkDeviceTable& table, VkCommandBuffer commands) const noexcept;
 
-    /** @brief Gets the pipeline compatibility of this target (the value its description states). */
-    RenderPassCompatibility compatibility() const noexcept
+    /** @brief Gets the pipeline compatibility of this target (the value its description states), borrowed from this record. */
+    const RenderPassCompatibility& compatibility() const noexcept
     {
         return desc.shape;
     }

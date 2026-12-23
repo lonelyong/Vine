@@ -158,6 +158,26 @@ struct StateMapping {
     }
 
     /**
+     * @brief Gets the polygon mode legal on a device with @p fill_mode_non_solid, clamped to `FILL` when it lacks the
+     *        feature.
+     *
+     * @details
+     * - `VK_POLYGON_MODE_LINE` / `_POINT` are invalid dynamic state unless `fillModeNonSolid` is enabled
+     *   (`VUID-vkCmdSetPolygonModeEXT-fillModeNonSolid-07424`). The capabilities advertise `Feature::Wireframe` only
+     *   when the feature is on; a content draw that states a non-solid mode without it still draws with the device's
+     *   only legal answer instead of sending a validation error - the same clamp rule the line width and anisotropy
+     *   limits follow.
+     *
+     * @param mode              The resolved mode.
+     * @param fill_mode_non_solid Whether the device enabled `fillModeNonSolid`.
+     * @return @p mode when the device can serve it, `VK_POLYGON_MODE_FILL` otherwise.
+     */
+    static constexpr VkPolygonMode polygonMode(vn::graphics::PolygonMode mode, bool fill_mode_non_solid) noexcept
+    {
+        return fill_mode_non_solid ? polygonMode(mode) : VK_POLYGON_MODE_FILL;
+    }
+
+    /**
      * @brief Gets the Vulkan sample count for a target's samples per pixel.
      *
      * @details

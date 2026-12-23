@@ -31,6 +31,7 @@ add_executable(${TEST_NAME}
         RingTest.cpp
         SessionShapeTest.cpp
         ShadowTest.cpp
+        StandInTest.cpp
         StateMappingTest.cpp
         StreamKeyTest.cpp
         StreamSharingTest.cpp

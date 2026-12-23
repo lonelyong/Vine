@@ -148,6 +148,9 @@ struct WindowTarget::Impl {
     VkFormat       format{ VK_FORMAT_UNDEFINED };
     VkColorSpaceKHR color_space{ VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
     VkExtent2D     extent{ 64U, 64U };
+    /// The pipeline compatibility cached with the chain's format: `compatibility()` answers a borrowed value, and
+    /// PassTarget reads it per claimed pass, so a rebuild refreshes this value instead of rebuilding vectors per pass.
+    RenderPassCompatibility compatibility{};
     int            requested_width{ 0 };
     int            requested_height{ 0 };
     bool           needs_recreate{ false };
@@ -190,6 +193,18 @@ struct WindowTarget::Impl {
     VkSemaphore renderFinishedOfAcquiredImage() const noexcept
     {
         return image_acquired && image_index < render_finished.size() ? render_finished[image_index] : VK_NULL_HANDLE;
+    }
+
+    /** @brief Refreshes the cached compatibility from the current swapchain format (see @ref compatibility). */
+    void refreshCompatibility()
+    {
+        using vn::graphics::RenderTarget;
+        compatibility.color_formats.assign(1U, RenderTarget::ColorFormat::RGBA8);
+        compatibility.device_color_formats.assign(1U, DeviceFormat{ static_cast<std::uint32_t>(format) });
+        compatibility.depth_format        = RenderTarget::DepthFormat::D24;
+        compatibility.device_depth_format = DeviceFormat{ static_cast<std::uint32_t>(kDepthFormat) };
+        compatibility.samples             = 1U;
+        compatibility.render_pass_key     = kSingleSubpassRenderPass;
     }
 
     /** @brief Creates the swapchain's views, depth image and layout bookkeeping for the current images. */
@@ -442,6 +457,7 @@ struct WindowTarget::Impl {
         format      = shape.format.format;
         color_space = shape.format.colorSpace;
         extent      = shape.extent;
+        refreshCompatibility();
 
         VkSwapchainCreateInfoKHR info{};
         info.sType            = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
@@ -476,15 +492,20 @@ struct WindowTarget::Impl {
             if (why != nullptr) {
                 *why = vn::String(u8"vk: the swapchain reported no images");
             }
+            destroySwapchain(); // no half-built chain outlives a failed build (see the header)
             return false;
         }
         images.resize(created);
-        if (device.table->vkGetSwapchainImagesKHR(device.device, swapchain, &created, images.data()) != VK_SUCCESS) {
+        if (device.table->vkGetSwapchainImagesKHR(device.device, swapchain, &created, images.data()) != VK_SUCCESS || created == 0U) {
             if (why != nullptr) {
                 *why = vn::String(u8"vk: the swapchain's images could not be read");
             }
+            destroySwapchain();
             return false;
         }
+        // THE LISTING CALL IS THE AUTHORITY ON ITS OWN COUNT, on this call too: a driver that wrote fewer images than
+        // the first call reported leaves no default null entries for the views loop to trip over.
+        images.resize(created);
         if (!createSwapchainObjects(why)) {
             destroySwapchain();
             return false;
@@ -500,6 +521,7 @@ WindowTarget::WindowTarget(WindowSystem& window_system, const vn::windowing::Nat
     impl->window_system = &window_system;
     impl->handle        = native_handle;
     impl->detached      = !native_handle.isValid();
+    impl->refreshCompatibility();
 }
 
 WindowTarget::~WindowTarget()
@@ -674,8 +696,15 @@ bool WindowTarget::acquire(vn::String* why)
         }
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {
             impl->needs_recreate = true;
-            if (attempt == 0 && impl->createSwapchain(why)) {
-                continue;
+            if (attempt == 0) {
+                // THE REBUILD REPORTS ITS OWN CAUSE (`createSwapchain` fills `why`): an out-of-date answer whose
+                // replacement failed must reach the frame's report as the pool / surface refusal, not be overwritten
+                // below by the generic "did not hand out an image" sentence.
+                if (impl->createSwapchain(why)) {
+                    continue;
+                }
+                impl->image_acquired = false;
+                return false;
             }
         }
         impl->image_acquired = false;
@@ -746,17 +775,9 @@ std::uint32_t WindowTarget::height() const noexcept
     return impl->extent.height;
 }
 
-RenderPassCompatibility WindowTarget::compatibility() const noexcept
+const RenderPassCompatibility& WindowTarget::compatibility() const noexcept
 {
-    using vn::graphics::RenderTarget;
-    RenderPassCompatibility compatibility;
-    compatibility.color_formats.push_back(RenderTarget::ColorFormat::RGBA8);
-    compatibility.device_color_formats.push_back(DeviceFormat{ static_cast<std::uint32_t>(impl->format) });
-    compatibility.depth_format        = RenderTarget::DepthFormat::D24;
-    compatibility.device_depth_format = DeviceFormat{ static_cast<std::uint32_t>(kDepthFormat) };
-    compatibility.samples             = 1U;
-    compatibility.render_pass_key     = kSingleSubpassRenderPass;
-    return compatibility;
+    return impl->compatibility;
 }
 
 VkSemaphore WindowTarget::imageAvailableSemaphore() const noexcept

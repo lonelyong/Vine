@@ -195,8 +195,8 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
     /** @brief Gets the swapchain's current height in pixels. */
     std::uint32_t height() const noexcept;
 
-    /** @brief Gets the pipeline compatibility of the window's attachment set. */
-    RenderPassCompatibility compatibility() const noexcept;
+    /** @brief Gets the pipeline compatibility of the window's attachment set, borrowed for as long as this target lives. */
+    const RenderPassCompatibility& compatibility() const noexcept;
 
     /** @brief Gets the semaphore a submit must wait on (signalled by the acquire). */
     VkSemaphore imageAvailableSemaphore() const noexcept;

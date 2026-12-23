@@ -57,7 +57,28 @@ class FrameAdmissions;
 class VN_BACKEND_VK_API ContentPlanner final {
   public:
     /**
-     * @brief Borrows @p caches' three content units.
+     * @brief WHAT ONE FRAME-HEAD RESOLUTION NEEDS BESIDE THE CONTENT IT RESOLVES: the lock proof, the recording
+     *        command buffer, the driver's upload batch, the frame's admissions and the barrier tally.
+     *
+     * @details
+     * - ONE VALUE FOR ALL FOUR VERBS (`G1` / `G4`): the frame head resolves every command, upload, texture and import
+     *   against the SAME hold, command buffer, batch, admissions book and tally. Passing them as a parameter object
+     *   makes that set explicit once (`FrameDriver::resolveFrameHead` constructs it) instead of repeating five
+     *   positional arguments across `planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports`, where a
+     *   call site could pair one command buffer with another frame's admissions.
+     * - IT BORROWS EVERYTHING AND OWNS NOTHING: the lock proof must outlive the context (it is the caller's hold),
+     *   and the pointers name the caller's reusable books.
+     */
+    struct ResolveContext {
+        const ContentLock::Lock& held;        ///< The content lock proof (the caller holds the caches' lock).
+        VkCommandBuffer          commands{ VK_NULL_HANDLE }; ///< The frame's command buffer at the head.
+        ContentBatchId           batch{ 0 };  ///< The driver recording the uploads (see ContentBatchId).
+        FrameAdmissions&         admissions;  ///< This frame's residency book.
+        BarrierTally*            tally{ nullptr }; ///< Receives the barriers the uploads record, or null.
+    };
+
+    /**
+     * @brief Borrows the three content units.
      *
      * @param caches The device's caches (they outlive the driver that owns this planner).
      */
@@ -83,13 +104,8 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param compatibility     The target's pipeline compatibility (the attachment formats and the colour count).
      * @param plan              Receives what was resolved (cleared on entry).
      * @param refusal           Receives the reason a command could not be resolved, with its code and category.
-     * @param held              The content lock (see `ContentLock::Lock`).
-     * @param admissions        This frame's admissions (see `FrameAdmissions`): the geometry is admitted once per frame
-     *                          and a key another driver is building is copied instead of waited for.
-     * @param commands          The frame's command buffer: a stream that is not host-writable is copied here, at the
-     *                          frame head (outside any rendering instance).
-     * @param batch             The driver recording the uploads (see `ContentBatchId`).
-     * @param tally             Receives the barriers the stream and texture copies recorded, or null.
+     * @param context           The frame head's shared resolution inputs (lock proof, command buffer, batch,
+     *                          admissions, tally).
      * @return true when the command can be recorded.
      */
     [[nodiscard]] bool planCommand(const vn::graphics::DrawItem&                                 command,
@@ -98,11 +114,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                    const RenderPassCompatibility&                                compatibility,
                                    FrameHead::DrawPlan&                                          plan,
                                    ContentRefusal&                                               refusal,
-                                   const ContentLock::Lock&                                      held,
-                                   FrameAdmissions&                                              admissions,
-                                   VkCommandBuffer                                               commands,
-                                   ContentBatchId                                                batch,
-                                   BarrierTally*                                                 tally = nullptr);
+                                   const ResolveContext&                                         context);
 
     /**
      * @brief Resolves ONE FULL-SCREEN DRAW into @p plan: its fragment program, pipeline and resolved state.
@@ -118,8 +130,8 @@ class VN_BACKEND_VK_API ContentPlanner final {
      * @param compatibility     The destination's pipeline compatibility (the attachment formats and the colour count).
      * @param plan              Receives what was resolved (cleared on entry).
      * @param refusal           Receives the reason the draw could not be resolved, with its code and category.
-     * @param held              The content lock (see `ContentLock::Lock`).
-     * @param admissions        This frame's book: the pipeline this resolves is borrowed for the frame's life.
+     * @param context           The frame head's shared resolution inputs: its lock proof and admissions book are
+     *                          used (the command buffer / batch / tally are for the content verbs).
      * @return true when the draw can be recorded.
      */
     [[nodiscard]] bool planFullscreen(const vn::graphics::DrawPacket&              draw,
@@ -127,8 +139,7 @@ class VN_BACKEND_VK_API ContentPlanner final {
                                       const RenderPassCompatibility& compatibility,
                                       FrameHead::DrawPlan&                         plan,
                                       ContentRefusal&                              refusal,
-                                      const ContentLock::Lock&                     held,
-                                      FrameAdmissions&                             admissions);
+                                      const ResolveContext&                        context);
 
     /**
      * @brief Resolves one draw packet's texture bindings into @p plan, recording every upload that is missing on
@@ -143,24 +154,17 @@ class VN_BACKEND_VK_API ContentPlanner final {
      *   are per call and stay in @p plan.
      *
      * @param material   The material to resolve (its slots are read; null means "no material", everything absent).
-     * @param commands   The frame's command buffer (uploads are recorded before any rendering instance begins).
      * @param head       The frame's head (its stand-in view/sampler and shadow sampler are (re)filled here).
      * @param plan       Receives the slots (cleared on entry).
      * @param refusal    Receives the first reason a texture could not be served (kept when already refused).
-     * @param held       The content lock (see `ContentLock::Lock`).
-     * @param batch      The driver recording the uploads (see `ContentBatchId`).
-     * @param admissions This frame's book: every image entry served here is BORROWED for the frame's life.
-     * @param tally      Receives the barriers the uploads recorded (see `BarrierTally`), or null.
+     * @param context    The frame head's shared resolution inputs: the lock proof, command buffer, batch,
+     *                   admissions book and barrier tally.
      */
     void resolveTextures(const vn::sptr<const vn::graphics::MaterialDescription>& material,
-                         VkCommandBuffer                                          commands,
                          FrameHead&                                               head,
                          FrameHead::DrawPlan&                                     plan,
                          ContentRefusal&                                          refusal,
-                         const ContentLock::Lock&                                 held,
-                         ContentBatchId                                             batch,
-                         FrameAdmissions&                                         admissions,
-                         BarrierTally*                                          tally = nullptr);
+                         const ResolveContext&                                    context);
 
     /**
      * @brief Resolves a full-screen pass' IMPORTED inputs, in declaration order, into the bindings after its source.
@@ -178,24 +182,17 @@ class VN_BACKEND_VK_API ContentPlanner final {
      *   that is not complete yet, stays the stand-in and the refusal names the cause.
      *
      * @param inputs     The pass' declared inputs, resolved for this frame (`FrameDescription::Pass::inputs`).
-     * @param commands   The frame's command buffer (uploads are recorded here, outside any rendering instance).
      * @param head       The frame's stand-in and samplers (see @ref resolveTextures).
      * @param plan       Receives the import bindings (`plan.imports` / `plan.import_count`).
      * @param refusal    Receives the first reason an import is not bound.
-     * @param held       The content lock (see `ContentLock::Lock`).
-     * @param batch      The driver recording the uploads (see `ContentBatchId`).
-     * @param admissions This frame's book: every image entry served here is BORROWED for the frame's life.
-     * @param tally      Receives the barriers the uploads recorded, or null.
+     * @param context    The frame head's shared resolution inputs: the lock proof, command buffer, batch,
+     *                   admissions book and barrier tally.
      */
     void resolveImports(std::span<const vn::graphics::ImageSource> inputs,
-                        VkCommandBuffer                              commands,
                         FrameHead&                                   head,
                         FrameHead::DrawPlan&                         plan,
                         ContentRefusal&                              refusal,
-                        const ContentLock::Lock&                     held,
-                        ContentBatchId                               batch,
-                        FrameAdmissions&                             admissions,
-                        BarrierTally*                                tally = nullptr);
+                        const ResolveContext&                        context);
 
   private:
     ContentPrograms& programs_;

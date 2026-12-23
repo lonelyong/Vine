@@ -78,6 +78,15 @@ TEST(VkStateMappingTest, PolygonModesAndTopologiesMapOneToOne)
     EXPECT_EQ(StateMapping::polygonMode(PolygonMode::Line), VK_POLYGON_MODE_LINE);
     EXPECT_EQ(StateMapping::polygonMode(PolygonMode::Point), VK_POLYGON_MODE_POINT);
 
+    // FILLMODE NONSOLID GATES THE NON-SOLID MODES (VUID-vkCmdSetPolygonModeEXT-fillModeNonSolid-07424): a device
+    // that lacks the feature only accepts FILL, so the legal-mode overload clamps LINE/POINT to it. With the feature
+    // the full one-to-one mapping above is unchanged.
+    EXPECT_EQ(StateMapping::polygonMode(PolygonMode::Fill, false), VK_POLYGON_MODE_FILL);
+    EXPECT_EQ(StateMapping::polygonMode(PolygonMode::Line, false), VK_POLYGON_MODE_FILL);
+    EXPECT_EQ(StateMapping::polygonMode(PolygonMode::Point, false), VK_POLYGON_MODE_FILL);
+    EXPECT_EQ(StateMapping::polygonMode(PolygonMode::Line, true), VK_POLYGON_MODE_LINE);
+    EXPECT_EQ(StateMapping::polygonMode(PolygonMode::Point, true), VK_POLYGON_MODE_POINT);
+
     EXPECT_EQ(StateMapping::topology(Topology::Triangles), VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
     EXPECT_EQ(StateMapping::topology(Topology::TriangleStrip), VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP);
     EXPECT_EQ(StateMapping::topology(Topology::TriangleFan), VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN);

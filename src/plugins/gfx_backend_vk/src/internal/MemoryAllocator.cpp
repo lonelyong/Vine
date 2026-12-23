@@ -522,37 +522,45 @@ bool MemoryAllocator::hostVisible(const MemorySlice& slice) const noexcept
 
 bool MemoryAllocator::acceptsBufferSize(const VkDeviceSize bytes, const MemoryPurpose purpose, MemoryRefusal* refusal) noexcept
 {
-    const std::lock_guard<std::mutex> held(impl->lock);
+    if (refusal != nullptr) {
+        *refusal = MemoryRefusal::Ok;
+    }
     // THE REPORT A REFUSAL CARRIES is built like `allocate`'s (see MemoryRefusalReport): the buffer's size is a linear
     // resource's, and the memory TYPE is not resolved yet - creation precedes the memory-requirements query.
     MemoryRefusalReport report;
     report.purpose         = purpose;
     report.tiling          = MemoryTiling::Linear;
     report.requested_bytes = bytes;
-    const auto refuse = [this, &report, refusal](const MemoryRefusal answer) {
-        report.refusal = answer;
-        report.stats   = impl->statsLocked();
-        if (refusal != nullptr) {
-            *refusal = answer;
+    MemoryFailureSink sink;
+    MemoryRefusal     answer = MemoryRefusal::Ok;
+    {
+        const std::lock_guard<std::mutex> held(impl->lock);
+        if (bytes == 0U) {
+            answer = MemoryRefusal::InvalidRequest;
         }
-        if (impl->sink) {
-            impl->sink(report);
+        // A CEILING OF 0 IS "NOT STATED", not "this device allows nothing" - the reading every other ceiling here uses.
+        else if (impl->max_buffer > 0U && bytes > impl->max_buffer) {
+            report.limit_bytes = impl->max_buffer;
+            answer             = MemoryRefusal::BeyondBufferLimit;
         }
-        return false;
-    };
-
-    if (refusal != nullptr) {
-        *refusal = MemoryRefusal::Ok;
+        if (answer != MemoryRefusal::Ok) {
+            report.refusal = answer;
+            report.stats   = impl->statsLocked();
+            if (refusal != nullptr) {
+                *refusal = answer;
+            }
+            // THE SINK IS READ UNDER THE LOCK AND CALLED OUTSIDE IT (see the class note): a host sink may call back
+            // into the pool or the device, and calling it while the pool's mutex is held deadlocks that re-entry.
+            sink = impl->sink;
+        }
     }
-    if (bytes == 0U) {
-        return refuse(MemoryRefusal::InvalidRequest);
+    if (answer == MemoryRefusal::Ok) {
+        return true;
     }
-    // A CEILING OF 0 IS "NOT STATED", not "this device allows nothing" - the reading every other ceiling here uses.
-    if (impl->max_buffer > 0U && bytes > impl->max_buffer) {
-        report.limit_bytes = impl->max_buffer;
-        return refuse(MemoryRefusal::BeyondBufferLimit);
+    if (sink) {
+        sink(report);
     }
-    return true;
+    return false;
 }
 
 void MemoryAllocator::setFailureSink(MemoryFailureSink sink)
@@ -572,101 +580,112 @@ MemorySlice MemoryAllocator::allocate(const VkMemoryRequirements& requirements,
                                       const MemoryTiling            tiling,
                                       MemoryRefusal*              refusal_out)
 {
-    const std::lock_guard<std::mutex> held(impl->lock);
-    // ONE REPORT PER ALLOCATION, BUILT HERE SO BOTH ANSWERS CARRY THE SAME FACTS (see MemoryRefusalReport): what was
-    // asked, which memory type served it, and the pool's numbers at this moment. It is a stack value - nothing is
-    // allocated to report - and nothing is reported unless a sink is installed.
+    // ONE REPORT PER ALLOCATION, BUILT IN THE LOCKED SECTION AND HANDED TO THE SINK AFTER IT: what was asked, which
+    // memory type served it, and the pool's numbers at this moment. It is a stack value - nothing is allocated to
+    // report - and nothing is reported unless a sink is installed.
     MemoryRefusalReport report;
     report.purpose         = purpose;
     report.tiling          = tiling;
     report.requested_bytes = requirements.size;
-
-    const auto report_and = [this, &report, refusal_out](const MemoryRefusal refusal, const VkResult driver_result) {
-        report.refusal       = refusal;
-        report.driver_result = driver_result;
-        // THE ROOM NUMBERS ARE WALKED, so they are filled only when something was REFUSED: a success path pays the
-        // running counters it already has, and the refusal - the one case a host reads - gets the free/largest-run
-        // pair that makes "out of memory" actionable (see MemoryStats).
-        report.stats         = refusal == MemoryRefusal::Ok ? impl->numbers : impl->statsLocked();
-        if (refusal_out != nullptr) {
-            *refusal_out = refusal;
-        }
-        if (impl->sink) {
-            impl->sink(report);
-        }
-    };
-    const auto refuse = [&report_and](const MemoryRefusal refusal, const VkResult driver_result) -> MemorySlice {
-        report_and(refusal, driver_result);
-        return MemorySlice{};
-    };
-    const auto succeed = [&report_and](const MemorySlice& slice) -> MemorySlice {
-        report_and(MemoryRefusal::Ok, VK_SUCCESS);
-        return slice;
-    };
-
-    if (!impl->openedLocked()) {
-        // A WIRING DEFECT, NOT A DEVICE FACT: saying "out of memory" here would send a host looking for memory to free.
-        return refuse(MemoryRefusal::NotOpen, VK_SUCCESS);
-    }
-    if (requirements.size == 0U) {
-        return refuse(MemoryRefusal::InvalidRequest, VK_SUCCESS);
-    }
-
-    const std::optional<std::uint32_t> type = findMemoryType(impl->memory, requirements.memoryTypeBits, purpose);
-    if (!type.has_value()) {
-        return refuse(MemoryRefusal::NoType, VK_SUCCESS);
-    }
-    report.type_index = *type;
-
-    // THE DEVICE'S CEILING IS A REFUSAL, NOT A DRIVER ANSWER: every block is one `vkAllocateMemory`, so a resource whose
-    // own requirement exceeds the type's heap (the spec's `VUID-vkAllocateMemory-pAllocateInfo-01713`) or the device's
-    // `maxMemoryAllocationSize` can never be served by any block this pool will create - and asking anyway would either
-    // break that rule or come back `VK_ERROR_OUT_OF_DEVICE_MEMORY`, whose repair (release content) is the wrong advice.
-    const VkDeviceSize ceiling = impl->ceilingOf(*type);
-    if (ceiling > 0U && requirements.size > ceiling) {
-        report.limit_bytes = ceiling;
-        return refuse(MemoryRefusal::BeyondAllocationLimit, VK_SUCCESS);
-    }
-
-    // A BLOCK THAT FITS IS ALWAYS PREFERRED: reaching into one is a few comparisons; creating one is a device call.
-    for (const auto& candidate : impl->blocks) {
-        if (candidate->type_index != *type) {
-            continue;
-        }
-        for (std::size_t index = 0; index < candidate->ranges.size(); ++index) {
-            if (candidate->ranges[index].live) {
-                continue;
+    MemoryFailureSink sink;
+    MemorySlice       result;
+    {
+        const std::lock_guard<std::mutex> held(impl->lock);
+        const auto report_and = [this, &report, &sink, refusal_out](const MemoryRefusal refusal, const VkResult driver_result) {
+            report.refusal       = refusal;
+            report.driver_result = driver_result;
+            // THE ROOM NUMBERS ARE WALKED, so they are filled only when something was REFUSED: a success path pays the
+            // running counters it already has, and the refusal - the one case a host reads - gets the free/largest-run
+            // pair that makes "out of memory" actionable (see MemoryStats).
+            report.stats         = refusal == MemoryRefusal::Ok ? impl->numbers : impl->statsLocked();
+            if (refusal_out != nullptr) {
+                *refusal_out = refusal;
             }
-            const std::optional<VkDeviceSize> offset = impl->placeAt(*candidate, index, requirements.size, requirements.alignment, tiling);
+            // THE SINK IS READ UNDER THE LOCK AND CALLED OUTSIDE IT (see the class note): a host sink may call back
+            // into the pool or the device, and calling it while the pool's mutex is held deadlocks that re-entry.
+            sink = impl->sink;
+        };
+        const auto refuse = [&report_and](const MemoryRefusal refusal, const VkResult driver_result) -> MemorySlice {
+            report_and(refusal, driver_result);
+            return MemorySlice{};
+        };
+        const auto succeed = [&report_and](const MemorySlice& slice) -> MemorySlice {
+            report_and(MemoryRefusal::Ok, VK_SUCCESS);
+            return slice;
+        };
+
+        const auto place = [&]() -> MemorySlice {
+            if (!impl->openedLocked()) {
+                // A WIRING DEFECT, NOT A DEVICE FACT: saying "out of memory" here would send a host looking for memory to free.
+                return refuse(MemoryRefusal::NotOpen, VK_SUCCESS);
+            }
+            if (requirements.size == 0U) {
+                return refuse(MemoryRefusal::InvalidRequest, VK_SUCCESS);
+            }
+
+            const std::optional<std::uint32_t> type = findMemoryType(impl->memory, requirements.memoryTypeBits, purpose);
+            if (!type.has_value()) {
+                return refuse(MemoryRefusal::NoType, VK_SUCCESS);
+            }
+            report.type_index = *type;
+
+            // THE DEVICE'S CEILING IS A REFUSAL, NOT A DRIVER ANSWER: every block is one `vkAllocateMemory`, so a resource
+            // whose own requirement exceeds the type's heap (the spec's `VUID-vkAllocateMemory-pAllocateInfo-01713`) or the
+            // device's `maxMemoryAllocationSize` can never be served by any block this pool will create - and asking anyway
+            // would either break that rule or come back `VK_ERROR_OUT_OF_DEVICE_MEMORY`, whose repair (release content) is
+            // the wrong advice.
+            const VkDeviceSize ceiling = impl->ceilingOf(*type);
+            if (ceiling > 0U && requirements.size > ceiling) {
+                report.limit_bytes = ceiling;
+                return refuse(MemoryRefusal::BeyondAllocationLimit, VK_SUCCESS);
+            }
+
+            // A BLOCK THAT FITS IS ALWAYS PREFERRED: reaching into one is a few comparisons; creating one is a device call.
+            for (const auto& candidate : impl->blocks) {
+                if (candidate->type_index != *type) {
+                    continue;
+                }
+                for (std::size_t index = 0; index < candidate->ranges.size(); ++index) {
+                    if (candidate->ranges[index].live) {
+                        continue;
+                    }
+                    const std::optional<VkDeviceSize> offset = impl->placeAt(*candidate, index, requirements.size, requirements.alignment, tiling);
+                    if (!offset.has_value()) {
+                        continue;
+                    }
+                    Impl::takeAt(*candidate, index, *offset, requirements.size, tiling);
+                    ++impl->numbers.allocations;
+                    impl->numbers.used_bytes += requirements.size;
+                    impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
+                    return succeed(MemorySlice{ candidate->memory, *offset, requirements.size, candidate->id });
+                }
+            }
+
+            MemoryRefusal refusal       = MemoryRefusal::Ok;
+            VkResult      driver_result = VK_SUCCESS;
+            Impl::Block*  block         = impl->createBlock(*type, purpose, requirements.size, refusal, driver_result);
+            if (block == nullptr) {
+                return refuse(refusal, driver_result);
+            }
+
+            // A FRESH BLOCK HOLDS EXACTLY ONE FREE RANGE, so the search has to succeed unless the allocator contradicts itself:
+            // a placement at offset 0 satisfies every alignment, and there is no neighbour to share a page with.
+            const std::optional<VkDeviceSize> offset = impl->placeAt(*block, 0U, requirements.size, requirements.alignment, tiling);
             if (!offset.has_value()) {
-                continue;
+                return refuse(MemoryRefusal::Internal, VK_SUCCESS);
             }
-            Impl::takeAt(*candidate, index, *offset, requirements.size, tiling);
+            Impl::takeAt(*block, 0U, *offset, requirements.size, tiling);
             ++impl->numbers.allocations;
             impl->numbers.used_bytes += requirements.size;
             impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
-            return succeed(MemorySlice{ candidate->memory, *offset, requirements.size, candidate->id });
-        }
+            return succeed(MemorySlice{ block->memory, *offset, requirements.size, block->id });
+        };
+        result = place();
     }
-
-    MemoryRefusal refusal       = MemoryRefusal::Ok;
-    VkResult      driver_result = VK_SUCCESS;
-    Impl::Block*  block         = impl->createBlock(*type, purpose, requirements.size, refusal, driver_result);
-    if (block == nullptr) {
-        return refuse(refusal, driver_result);
+    if (sink) {
+        sink(report);
     }
-
-    // A FRESH BLOCK HOLDS EXACTLY ONE FREE RANGE, so the search has to succeed unless the allocator contradicts itself:
-    // a placement at offset 0 satisfies every alignment, and there is no neighbour to share a page with.
-    const std::optional<VkDeviceSize> offset = impl->placeAt(*block, 0U, requirements.size, requirements.alignment, tiling);
-    if (!offset.has_value()) {
-        return refuse(MemoryRefusal::Internal, VK_SUCCESS);
-    }
-    Impl::takeAt(*block, 0U, *offset, requirements.size, tiling);
-    ++impl->numbers.allocations;
-    impl->numbers.used_bytes += requirements.size;
-    impl->numbers.peak_used_bytes = std::max(impl->numbers.peak_used_bytes, impl->numbers.used_bytes);
-    return succeed(MemorySlice{ block->memory, *offset, requirements.size, block->id });
+    return result;
 }
 
 void MemoryAllocator::release(MemorySlice& slice) noexcept

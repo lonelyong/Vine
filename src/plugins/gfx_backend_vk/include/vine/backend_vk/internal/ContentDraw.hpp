@@ -188,6 +188,18 @@ class VN_BACKEND_VK_API ContentDraw final {
      * @return The cumulative count (0 before the first draw).
      */
     std::uint64_t stateCommands() const noexcept;
+
+    /**
+     * @brief Gets how many `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` commands this recorder issued.
+     *
+     * @details
+     * - THE SHADOWED-BINDING WITNESS (see @ref RecordedState): a command buffer keeps its vertex and index bindings
+     *   across draws and pipelines, so a draw that reads the same streams as the one before it pays no second bind.
+     *   `Device::recordingNumbers` publishes the count beside `stateCommands`.
+     *
+     * @return The cumulative count (0 before the first draw).
+     */
+    std::uint64_t bufferBinds() const noexcept;
     /**
      * @brief Records one CONTENT draw description's commands into @p commands.
      *
@@ -300,6 +312,9 @@ class VN_BACKEND_VK_API ContentDraw final {
         VkBlendFactor      blend_src{ VK_BLEND_FACTOR_ONE };
         VkBlendFactor      blend_dst{ VK_BLEND_FACTOR_ZERO };
         std::uint32_t      blend_attachments{ 0U };
+        /// The index buffer binding in this command buffer (0 = none bound yet). The vertex streams live in
+        /// `bound_buffers_` / `bound_offsets_` beside this object so their vectors keep capacity across frames.
+        VkBuffer           index_buffer{ VK_NULL_HANDLE };
     };
 
     /**
@@ -362,8 +377,14 @@ class VN_BACKEND_VK_API ContentDraw final {
     std::vector<VkBuffer>     bind_buffers_{};
     /// The offsets that go with `bind_buffers_`: each channel's first vertex in its uploaded buffer (instance streams use 0).
     std::vector<VkDeviceSize> bind_offsets_{};
+    /// The vertex streams the command buffer holds bound (see @ref bufferBinds); reset by @ref beginFrame.
+    std::vector<VkBuffer>     bound_buffers_{};
+    /// The offsets that go with `bound_buffers_`.
+    std::vector<VkDeviceSize> bound_offsets_{};
     /// How many state commands this recorder issued (see @ref stateCommands).
     std::uint64_t  state_commands_{ 0U };
+    /// How many buffer-binding commands this recorder issued (see @ref bufferBinds).
+    std::uint64_t  buffer_binds_{ 0U };
 };
 
 VN_BACKEND_VK_NS_END

@@ -51,7 +51,6 @@ struct TargetCase {
     const char*  what;
     TargetDesc   current;
     bool         built;
-    bool         invalidated;
     TargetDesc   wanted;
     TargetAction action;
     RepairReason reason;
@@ -88,31 +87,29 @@ TEST(CoreTargetPlanTest, TheActionTableIsDecidedByShapeSizeAndBuildState)
     TargetDesc built_at_1024{ 1024, 256, single };
 
     const std::vector<TargetCase> cases{
-        { "same size, same shape",                        built_at_512, true,  false, built_at_512,                    TargetAction::None,          RepairReason::None        },
-        { "new extent, same shape",                       built_at_512, true,  false, built_at_1024,                   TargetAction::ResizeInPlace, RepairReason::None        },
-        { "new shape at the same size",                   built_at_512, true,  false, TargetDesc{ 512, 256, with_d },  TargetAction::Rebuild,       RepairReason::None        },
+        { "same size, same shape",        built_at_512, true,  built_at_512,                   TargetAction::None,          RepairReason::None        },
+        { "new extent, same shape",       built_at_512, true,  built_at_1024,                  TargetAction::ResizeInPlace, RepairReason::None        },
+        { "new shape at the same size",   built_at_512, true,  TargetDesc{ 512, 256, with_d }, TargetAction::Rebuild,       RepairReason::None        },
         { "new shape AND new extent: compatibility wins",
-         built_at_512,                                                  true,
-         false,                                                                       TargetDesc{ 1024, 256, with_d },
-         TargetAction::Rebuild,
-         RepairReason::None                                                                                                                                                   },
-        { "never built",                                  built_at_512, false, false, built_at_512,                    TargetAction::Repair,        RepairReason::Bootstrap   },
-        { "attachments invalidated",                      built_at_512, true,  true,  built_at_512,                    TargetAction::Repair,        RepairReason::Bootstrap   },
+          built_at_512,
+          true,
+          TargetDesc{ 1024, 256, with_d },
+          TargetAction::Rebuild,
+          RepairReason::None },
+        { "never built",                  built_at_512, false, built_at_512,                   TargetAction::Repair,        RepairReason::Bootstrap   },
         // A shape change outranks the load-op repairs: "the first pass in clears" is an instruction about
         // attachment CONTENTS, and a rebuild replaces the pass those attachments belong to - the caller
         // has to hear about the compatibility change even when nobody has written into the target yet
         // (the rebuilt target's fresh attachments answer Repair(Bootstrap) on the next plan).
-        { "never built, new shape",                       built_at_512, false, false, TargetDesc{ 512, 256, with_d },  TargetAction::Rebuild,       RepairReason::None        },
-        { "invalidated, new shape",                       built_at_512, true,  true,  TargetDesc{ 512, 256, with_d },  TargetAction::Rebuild,       RepairReason::None        },
-        { "resized to nothing",                           built_at_512, true,  false, TargetDesc{ 0, 256, single },    TargetAction::Repair,        RepairReason::SizeUnknown },
-        { "laid out at zero",                             built_at_512, true,  false, TargetDesc{ 512, 0, single },    TargetAction::Repair,        RepairReason::SizeUnknown },
+        { "never built, new shape",       built_at_512, false, TargetDesc{ 512, 256, with_d }, TargetAction::Rebuild,       RepairReason::None        },
+        { "resized to nothing",           built_at_512, true,  TargetDesc{ 0, 256, single },   TargetAction::Repair,        RepairReason::SizeUnknown },
+        { "laid out at zero",             built_at_512, true,  TargetDesc{ 512, 0, single },   TargetAction::Repair,        RepairReason::SizeUnknown },
     };
 
     for (const TargetCase& test_case : cases) {
         TargetInstance instance;
-        instance.desc                    = test_case.current;
-        instance.built                   = test_case.built;
-        instance.attachments_invalidated = test_case.invalidated;
+        instance.desc  = test_case.current;
+        instance.built = test_case.built;
 
         const TargetDecision decision = vn::backend_vk::planTarget(instance, test_case.wanted);
         EXPECT_EQ(static_cast<int>(decision.action), static_cast<int>(test_case.action)) << test_case.what;
@@ -120,72 +117,44 @@ TEST(CoreTargetPlanTest, TheActionTableIsDecidedByShapeSizeAndBuildState)
     }
 }
 
-TEST(CoreTargetPlanTest, AnUnusableExtentIsDistinguishableFromInvalidatedAttachments)
+TEST(CoreTargetPlanTest, AnUnusableExtentIsDistinguishableFromANeverBuiltTarget)
 {
-    // "Resized to nothing" and "attachments invalidated" are both repairs, and they have different
-    // reasons precisely so a phase (and a log line) can tell them apart.
+    // "Resized to nothing" and "never built" are both repairs, and they have different reasons precisely so a phase
+    // (and a log line) can tell them apart.
     TargetInstance instance;
     instance.desc  = TargetDesc{ 8, 8, singleColorShape() };
     instance.built = true;
 
     EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(instance, TargetDesc{ 0, 0, {} }).reason), static_cast<int>(RepairReason::SizeUnknown));
 
-    instance.attachments_invalidated = true;
+    instance.built = false;
     EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(instance, instance.desc).reason), static_cast<int>(RepairReason::Bootstrap));
 }
 
-TEST(CoreTargetPlanTest, DepthPromotionBorrowingAndPreservationAreOneDecision)
+TEST(CoreTargetPlanTest, ADepthPromotionChangeRebuildsTheTarget)
 {
-    using vn::backend_vk::DepthFacts;
-    using vn::backend_vk::DepthPlan;
-    using vn::backend_vk::depthPlan;
+    // Test.promoted_depth is a BUILD input beside the shape (see TargetDesc): it decides whether a multisampled target
+    // owns a resolve picture and whether a full-screen source binds the depth at all, so a change must rebuild the
+    // attachments even when the extent and the format shape are identical. It used to be compared only by
+    // TargetDesc::operator== while planTarget looked at `shape` alone, so a promotion change after the first build was
+    // silently ignored.
+    TargetDesc current{ 256, 128, singleColorShape() };
+    current.sampled_depth = true;
+    TargetDesc unread     = current;
+    unread.sampled_depth  = false;
 
-    int lender = 0;
+    TargetInstance instance;
+    instance.desc  = current;
+    instance.built = true;
+    EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(instance, unread).action), static_cast<int>(TargetAction::Rebuild));
+    EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(instance, current).action), static_cast<int>(TargetAction::None));
 
-    // No depth at all: nothing to plan.
-    {
-        DepthFacts      facts;
-        const DepthPlan plan = depthPlan(facts);
-        EXPECT_FALSE(plan.has_depth);
-        EXPECT_FALSE(plan.sampleable);
-    }
+    instance.desc = unread;
+    EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(instance, current).action), static_cast<int>(TargetAction::Rebuild));
 
-    // Promotion with nothing preserving it: sampleable.
-    {
-        DepthFacts facts;
-        facts.has_depth      = true;
-        facts.promotion      = true;
-        const DepthPlan plan = depthPlan(facts);
-        EXPECT_TRUE(plan.sampleable);
-        EXPECT_FALSE(plan.preserve);
-    }
-
-    // A depth-preserving pass revokes the promotion for the whole target.
-    {
-        DepthFacts facts;
-        facts.has_depth                = true;
-        facts.promotion                = true;
-        facts.any_pass_preserves_depth = true;
-        const DepthPlan plan           = depthPlan(facts);
-        EXPECT_FALSE(plan.sampleable);
-        EXPECT_TRUE(plan.preserve);
-    }
-
-    // A borrowed depth: the policy is the lender's, so the borrower never samples it - and it PRESERVES it:
-    // the image holds the depth the lender's pass wrote, and a pass of the borrower that cleared it (a
-    // bootstrap clears) would erase the lender's depth for every reader after it (see depthPlan).
-    {
-        DepthFacts facts;
-        facts.has_depth      = true;
-        facts.promotion      = true;
-        facts.borrowed       = true;
-        facts.source         = &lender;
-        const DepthPlan plan = depthPlan(facts);
-        EXPECT_TRUE(plan.borrowed);
-        EXPECT_EQ(plan.source, &lender);
-        EXPECT_FALSE(plan.sampleable);
-        EXPECT_TRUE(plan.preserve);
-    }
+    // The unusable extent still decides before a promotion change (nothing to rebuild for a 0x0 target).
+    EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(instance, TargetDesc{ 0, 0, singleColorShape(), true }).reason),
+              static_cast<int>(RepairReason::SizeUnknown));
 }
 
 TEST(CoreRetirementQueueTest, NothingIsReleasedBeforeTheEvidenceArrives)
@@ -299,7 +268,7 @@ TEST(CoreKeysTest, AnExtentIsNotPartOfAPipelineKey)
     b.compatibility.samples       = large.shape.samples;
 
     EXPECT_TRUE(a == b);
-    EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(TargetInstance{ small, 1, true, false }, large).action),
+    EXPECT_EQ(static_cast<int>(vn::backend_vk::planTarget(TargetInstance{ small, true }, large).action),
               static_cast<int>(TargetAction::ResizeInPlace));
 }
 

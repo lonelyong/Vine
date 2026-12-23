@@ -998,6 +998,41 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   F8 stale render-pass/framebuffer comments, the wrong subpass-attachment sample-count comment, `planTarget`'s
   fresh-set `Bootstrap` note, "six episodes", "three clocks" and the design's upload-before-render-pass wording
   corrected. All fixed; no public SDK API or ABI change; `test_vk` 322 cases, 18 gates green (2 environment skips).
+- `graphics-2026-12-23-review-53-class-structure-main-body-and-best-design.md` — the fifty-third pass, a class
+  structure / main body / industry design-discipline pass over the same backend: F1 P2 `MemoryAllocator` called its
+  failure sink under its own mutex and `TargetTable::ensure` called its report sink under `map_mutex_` (a host
+  diagnostic route may call back into the pool/table -> self-deadlock), both now build the report under the lock and
+  invoke a copied sink after unlocking (`TargetTable::ensureLocked`), with two deadline-bounded re-entry cases; F2 P2
+  `HostBuffer::createBuffer` dropped the allocation's `MemoryRefusal` and `ReadbackStaging` classified a permanent
+  ceiling as `Failed` instead of `Unsupported`, now forwarded through the same `refusal` and tested; F3 one
+  `FrameDriver::FrameRun` replaces `Run` + `FrameTokenCloser` and `prepareFrame`'s three local guards (and the dead
+  `recordFrame(Run&)` parameter is removed); F4 removed the unreachable `TargetPlan` depth policy
+  (`DepthFacts` / `DepthPlan` / `depthPlan`) and `TargetInstance::{generation, attachments_invalidated}`; F5
+  `WindowTarget::createSwapchain` cleans up a partially built chain after every post-create failure and `acquire`
+  preserves a failed rebuild's cause (the existing rebuild-failure case now asserts the `vk.window.acquire_failed`
+  sentence names the pool's refusal); F6 `SessionOpen::choosePhysicalDevice` extracted a file-local
+  `probeCandidate` / `reportFloorRefusal` pair so the bring-up loop reads filter-then-rank; F7 P2 `Device::handles` /
+  `debugMarkers`, `recordingNumbers`, `frameHeadStorageGrows` now take `recordingNumbers`, `frameHeadStorageGrows` now take
+  `enterHostVerb` and refuse from inside a frame (the extended concurrent-frame case checks all of them), while
+  `frameReport()` stays the documented concurrent read over closed books; F8 `ContentPlanner::ResolveContext` bundles
+  the lock proof / command buffer / batch / admissions / tally once for its four verbs. All fixed; no public SDK API
+  or ABI change; `test_vk` 324 cases / 49 suites (322 pass, 2 environment skips), 18 static gates green.
+- `graphics-2026-12-23-review-54-performance-bugs-and-3d-standards.md` — the fifty-fourth pass, a performance / bugs /
+  3D graphics standards compliance pass over the same backend: F1 P2 `planTarget` ignored `TargetDesc::sampled_depth`,
+  so a `RenderTarget::setDepthPromotion` change after a build never rebuilt the target (`planTarget(TargetDesc, bool,
+  TargetDesc)` now rebuilds on that difference; `VkDeferredTest`/`CoreTargetPlanTest`); F2 P2 1x1 stand-ins were
+  published on record, so a concurrent driver could bind a view whose copy lived only in another driver's unsubmitted
+  command buffer - pending copies are now per-batch (`Batch::stand_ins`) and published only in `batchCompleted`
+  (`VkStandInTest`); F3 P2 `MirrorClampToEdge` samplers never queried/enabled `samplerMirrorClampToEdge`
+  (`VUID-VkSamplerCreateInfo-addressModeU-01079`) and are now enabled when offered or refused through
+  `vk.content.sampler_skipped`; F4 P2 `PolygonMode::Line/Point` were emitted without `fillModeNonSolid`
+  (`VUID-vkCmdSetPolygonModeEXT-fillModeNonSolid-07424`), now clamped to `FILL` by `StateMapping::polygonMode(mode,
+  fill_mode_non_solid)`; F5 P2 texture creation ignored device format features, now gated by
+  `textureFormatFeatures` / `supportsTextureFormat` before `vkCreateImage`; F6 P2 per-pass `PassTarget` /
+  `TargetTable` compatibility and target descriptors were copied per claim, now borrowed/cached/reused; F7 P3
+  repeated vertex/index buffer binds were reissued per draw, now shadowed (`RecordingNumbers::buffer_binds`). All
+  fixed; no public SDK API or ABI change; `test_vk` 331 cases / 50 suites (330 pass, 1 environment skip), 18 static
+  gates green.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

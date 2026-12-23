@@ -17,9 +17,13 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <vine/Buffer.hpp>
@@ -1204,4 +1208,101 @@ TEST(VkMemoryFailureTest, ALostDeviceDuringAnAllocationEndsTheSession)
     (void)backend->executeFrame(clearingFrame(target.get()), nullptr);
     backend->shutdown();
     EXPECT_EQ(device->memoryStats().blocks_live, 0U) << "shutdown after a loss left blocks behind";
+}
+
+TEST(VkMemoryAllocatorTest, TheFactoryCarriesAnAllocationsRefusalAndAReadbackReadsItAsUnsupported)
+{
+    // THE BUFFER FACTORY HAS TWO POOL STEPS (see HostBuffer::createBuffer): the creation ceiling / zero-size rule,
+    // and the allocation of the slice that follows. A refusal from the SECOND step is still the pool's answer and
+    // must leave the factory through `refusal` - otherwise a permanent ceiling reads as a transient driver failure,
+    // and the one reader that maps that refusal (`ReadbackStaging`) calls a picture this device can never copy
+    // "Failed" instead of "Unsupported".
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    constexpr VkDeviceSize kAllocationCeiling = 1024U;
+    vn::backend_vk::MemoryAllocator allocator;
+    ASSERT_TRUE(allocator.open(fixture.table, fixture.handles.device, fixture.memory, kAllocationCeiling, fixture.max_buffer,
+                               AllocationDevice::kGranularity,
+                               vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes }));
+
+    {
+        VkBuffer                     buffer  = VK_NULL_HANDLE;
+        vn::backend_vk::MemorySlice  memory{};
+        vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
+        EXPECT_FALSE(vn::backend_vk::detail::createHostBuffer(fixture.table, fixture.handles.device, allocator, kAllocationCeiling * 4U,
+                                                              VK_BUFFER_USAGE_TRANSFER_DST_BIT, buffer, memory, &refusal));
+        EXPECT_EQ(buffer, VK_NULL_HANDLE);
+        EXPECT_FALSE(memory.valid());
+        EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::BeyondAllocationLimit)
+            << "the pool refused the allocation after creation, and the factory left refusal at Ok";
+
+        vn::backend_vk::ReadbackStaging staging;
+        EXPECT_EQ(staging.open(fixture.table, fixture.handles.device, allocator, fixture.handles.graphics_family,
+                               kAllocationCeiling * 4U),
+                  vn::backend_vk::StagingRefusal::Unsupported)
+            << "a picture above the pool's allocation ceiling read as a transient failure";
+    }
+    allocator.close();
+}
+
+TEST(VkMemoryAllocatorTest, AFailureSinkMayCallBackIntoThePoolWithoutDeadlocking)
+{
+    // THE OBSERVER RUNS OUTSIDE THE POOL'S LOCK (see setFailureSink): a host diagnostic route may ask the device a
+    // question from inside the report (stats / release / a verb), and the pool answering it while its own mutex is
+    // held would deadlock the callback against the allocation that produced it. The deadline makes a regression FAIL
+    // instead of hanging the suite; the pool is leaked only on that timeout.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    struct Observation {
+        std::atomic<bool>          ran{ false };
+        std::atomic<std::size_t>   calls{ 0 };
+        std::atomic<std::uint64_t> live_allocations{ 1 };
+        std::atomic<int>           refusal{ -1 };
+    };
+
+    constexpr VkDeviceSize kAllocationCeiling = 1024U;
+    auto allocator = std::make_shared<vn::backend_vk::MemoryAllocator>();
+    ASSERT_TRUE(allocator->open(fixture.table, fixture.handles.device, fixture.memory, kAllocationCeiling, fixture.max_buffer,
+                                AllocationDevice::kGranularity,
+                                vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes }));
+    auto observation = std::make_shared<Observation>();
+    allocator->setFailureSink([allocator, observation](const vn::backend_vk::MemoryRefusalReport& report) {
+        observation->ran.store(true, std::memory_order_release);
+        observation->calls.fetch_add(1U, std::memory_order_relaxed);
+        observation->refusal.store(static_cast<int>(report.refusal), std::memory_order_relaxed);
+        // THE RE-ENTRY: the sink asks the pool it is being told about (stats() takes the pool's own lock).
+        observation->live_allocations.store(allocator->stats().allocations, std::memory_order_release);
+    });
+
+    auto                  finished = std::make_shared<std::promise<void>>();
+    const std::future<void> future = finished->get_future();
+    std::thread             worker([allocator, observation, finished, kAllocationCeiling] {
+        vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::Ok;
+        const vn::backend_vk::MemorySlice slice =
+            allocator->allocate(AllocationDevice::requirement(kAllocationCeiling + 1U, 256U), vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                vn::backend_vk::MemoryTiling::Linear, &refusal);
+        (void)slice;
+        finished->set_value();
+    });
+
+    const std::future_status status = future.wait_for(std::chrono::seconds(2));
+    if (status != std::future_status::ready) {
+        worker.detach(); // the pool's lock is held forever by the old shape; do not hang the suite on it
+        FAIL() << "the failure sink deadlocked when it asked the pool for its own stats";
+        return;
+    }
+    worker.join();
+    EXPECT_TRUE(observation->ran.load());
+    EXPECT_EQ(observation->calls.load(), 1U);
+    EXPECT_EQ(observation->refusal.load(), static_cast<int>(vn::backend_vk::MemoryRefusal::BeyondAllocationLimit));
+    EXPECT_EQ(observation->live_allocations.load(), 0U) << "the pool reported live slices after the refused allocation";
+
+    allocator->setFailureSink({}); // breaks the test's shared_ptr cycle before the allocator goes
+    allocator->close();
 }

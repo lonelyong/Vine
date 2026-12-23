@@ -73,54 +73,36 @@ constexpr std::uint64_t kTimestampSampleFrames = 30U;
 } // namespace
 
 /**
- * @brief Closes this frame's token on the frame-token timeline on EVERY exit, then lets the park queue run.
+ * @brief One frame call's OPEN RUN: the frame token, the admissions, the head, the recording state and the target
+ *        claims, opened in order and released in reverse on EVERY exit by BOTH frame verbs.
  *
  * @details
- * - A FRAME HAS MANY EARLY RETURNS AND EXACTLY ONE SUCCESS, so "which one happened" is a bool the success path sets and
- *   the destructor acts on. A frame that bailed out before the submit must still close its token: the timeline answers
- *   the SAME open token to the next `begin()` (see FrameTimeline::begin), so leaving one open would run two frames as
- *   one - and the parked releases would never see a watermark.
- * - SUBMITTING IS NOT COMPLETING. The success path reports completion separately, after the fence (see the callers),
- *   and it reports it to the submission timeline as a SUBMISSION's proof (`SubmissionTimeline::noteCompletion`),
- *   not as a frame number: this guard only spends the frame.
- * - THE LAST STEP IS THE QUEUE'S: `advance()` runs after the token is closed, so a frame that just proved completion
- *   releases what that proof allows. Running it in the destructor is what puts it on every path.
- * - ONE HOLD OF THE DEVICE'S TIMELINE LOCK (see DeviceCore::timeline_mutex): the timeline and the queue are
- *   single-threaded value types, and two drivers end their frames on two threads (S6c-2).
+ * - ONE VALUE FOR TWO VERBS (`G1` / `G6`). `executeFrame` and `prepareFrame` used to open the same five obligations
+ *   with different local guards (`Run` plus a token closer for a frame, three nested closers declared inside the
+ *   warm-up) - two orderings a change to one could miss in the other. A single value opens them in the one order the
+ *   frame needs (`token -> admissions -> head/recording -> claims`) and releases them in reverse (`claims -> head and
+ *   recording -> admissions -> books -> token`), so every early return leaves the driver as it found it (`G3`).
+ * - `publishes_books` SEPARATES A FRAME FROM A WARM-UP: a recorded frame snapshots the content totals and closes its
+ *   `FrameBooks` on exit (`closeFrameBooks`); a warm-up answers a `PrepareReport` of its own and must leave the last
+ *   frame's closed report untouched, so it shares the token, admissions, head, recording and claims but not the books.
+ * - `submitted` is set by `submitFrame` / `submitWarmupBatch` from `SubmissionOutcome::submitted`; the destructor
+ *   spends the frame token last, after the books and claims, and `finishFrame` lets the park queue run (see
+ *   `FrameTimeline` and `RetirementQueue`). Leaving a token open would run two frames as one and stall every parked
+ *   release.
+ * - `claims()` is what `claimPasses` walks against (see `TargetTable::Claims`).
  */
-struct FrameDriver::FrameTokenCloser {
-    DeviceCore&              owner;
-    FrameToken token;
-    bool                     submitted{ false };
-
-    ~FrameTokenCloser()
-    {
-        owner.finishFrame(token, submitted);
-    }
-};
-
-/**
- * @brief One executeFrame call's open books: the frame token, the books, the admissions, the head and the target claims.
- *
- * @details
- * - THE LOCAL GUARDS executeFrame USED TO DECLARE, NOW ONE VALUE: the constructor opens them in the order the frame
- *   needs (token -> books -> admissions -> head/recording -> claims) and the destructor releases them in reverse
- *   (claims -> head and recording -> admissions -> books -> token), so every early return leaves the driver as it
- *   found it.
- * - `submitted` is set by `submitFrame` from `SubmissionOutcome::submitted`; `~Run` hands it to the token guard after
- *   the books are closed, so the frame's answer describes the frame that just ended.
- * - `claims()` is what `claimPasses` walks against (see TargetTable::Claims).
- */
-struct FrameDriver::Run {
-    FrameTokenCloser       token_closer;
+struct FrameDriver::FrameRun {
     FrameDriver&           driver;
+    const bool             publishes_books;
+    FrameToken             token{ 0 };
     ContentTotals          before{};
     TargetTable::Claims    target_claims{};
     bool                   submitted{ false };
 
-    Run(FrameDriver& session, const FrameDescription& frame)
-      : token_closer{ session.owner_, session.owner_.beginFrame() }
-      , driver(session)
+    FrameRun(FrameDriver& session, const FrameDescription& frame, const bool books)
+      : driver(session)
+      , publishes_books(books)
+      , token(session.owner_.beginFrame())
     {
         // THE FRAME'S BOOKS OPEN HERE AND CLOSE ON EVERY EXIT (see closeFrameBooks): the report always describes the
         // frame that just ended - an empty one included - and the upload numbers are this frame's own delta.
@@ -129,8 +111,10 @@ struct FrameDriver::Run {
         // engage it, so a frame that never reached the queue - or reached it and did not finish - answers "not
         // measured" instead of the previous frame's number. Stated at the START rather than on the failure path because
         // every exit has to answer the same way, and one statement true before all of them makes that true by
-        // construction (review 19 `Z20`).
-        driver.books_.timing.reset();
+        // construction (review 19 `Z20`). A warm-up does not touch a frame's books.
+        if (publishes_books) {
+            driver.books_.timing.reset();
+        }
         // THIS FRAME'S ADMISSIONS (F4): the geometries it resolves are asked of the DEVICE's residency table in this
         // driver's name, a build it wins is PUBLISHED below once the fence says the fill is provably complete, and a
         // competitor's temporary copy dies with this object (see FrameAdmissions). The book is this driver's
@@ -146,10 +130,10 @@ struct FrameDriver::Run {
         target_claims = driver.owner_.target_table.claim(driver.driver_id_);
     }
 
-    ~Run()
+    ~FrameRun()
     {
         // THE RELEASES RUN IN REVERSE OF THE OPENS (see the constructor): the target claims go first, then the frame's
-        // hold on the records it read and wrote, then the admissions, then the books, then the token.
+        // hold on the records it read and wrote, then the admissions, then the books (a recorded frame), then the token.
         target_claims = TargetTable::Claims{};
         // THE FRAME'S HOLD ON ITS TARGETS ENDS WITH THE FRAME (see PassTarget and FrameHead::Pass): the pass slots
         // keep the records this frame draws into AND the ones it reads (its full-screen sources, its shadow map), and
@@ -158,8 +142,10 @@ struct FrameDriver::Run {
         driver.frame_head_.clear();
         driver.recording_.clearMovedLayouts();
         driver.frame_admissions_.clear();
-        driver.closeFrameBooks(before, driver.recording_.counters);
-        token_closer.submitted = submitted;
+        if (publishes_books) {
+            driver.closeFrameBooks(before, driver.recording_.counters);
+        }
+        driver.owner_.finishFrame(token, submitted);
     }
 
     TargetTable::Claims& claims() noexcept
@@ -339,6 +325,7 @@ RecordingNumbers FrameDriver::recordingNumbers() const noexcept
     numbers.barrier_dependencies = barrier_tally_.dependencies;
     numbers.barriers             = barrier_tally_.barriers;
     numbers.state_commands       = recorder_.stateCommands();
+    numbers.buffer_binds         = recorder_.bufferBinds();
     numbers.debug_labels         = debug_labels_;
     return numbers;
 }
@@ -729,6 +716,10 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
     // while this frame records therefore cannot change what the frame already resolved, and the recording path takes no
     // lock at all (S6c; T3).
     const ContentLock::Lock cache_lock = owner_.caches.lock();
+    // THE RESOLUTION CONTEXT IS ONE VALUE FOR EVERY VERB THIS HEAD RUNS (see ContentPlanner::ResolveContext): the
+    // same lock proof, command buffer, upload batch, admissions book and tally reach planCommand / planFullscreen /
+    // resolveTextures / resolveImports, so no call can pair one frame's command buffer with another's batch.
+    const ContentPlanner::ResolveContext resolve_context{ cache_lock, commands_, uploadBatch(), frame_admissions, &barrier_tally_ };
     // THE DEFAULT PROGRAM IS A VALUE FOR THIS RESOLUTION (see program_mutex): a host may announce another one while
     // this runs, and a head that read the field twice could compile two variants of one answer.
     vn::sptr<const vn::graphics::ShaderProgramDescription> head_program;
@@ -743,16 +734,15 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
             FrameHead::Packet& packet      = pass_head.packets()[packet_index];
             if (description.kind == vn::graphics::DrawKind::Fullscreen) {
                 FrameHead::DrawPlan& plan = head.beginPlans(packet, 1U).front();
-                (void)planner_.planFullscreen(description, pass_draw, pass_head.target.compatibility(), plan, packet.refusal, cache_lock, frame_admissions);
+                (void)planner_.planFullscreen(description, pass_draw, pass_head.target.compatibility(), plan, packet.refusal, resolve_context);
                 // The destination's stand-in and shadow sampler: a full-screen draw samples the target it names, so its
                 // slots are the source's views (assembled where the source is), not a material's.
-                planner_.resolveTextures(nullptr, commands_, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_admissions, &barrier_tally_);
+                planner_.resolveTextures(nullptr, head, plan, packet.refusal, resolve_context);
                 // AND THE PASS' DECLARED IMPORTS: the textures its input list names are uploaded here (a copy may not be
                 // recorded inside a rendering instance) and resolved into `plan.imports`; the recorder places them
                 // after the source's picture set, which is a fact only it holds (see ContentDraw::recordFullscreen).
                 if (pass_head.entry != nullptr) {
-                    planner_
-                        .resolveImports(pass_head.entry->inputs, commands_, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_admissions, &barrier_tally_);
+                    planner_.resolveImports(pass_head.entry->inputs, head, plan, packet.refusal, resolve_context);
                 }
                 continue;
             }
@@ -763,20 +753,16 @@ void FrameDriver::resolveFrameHead(FrameHead& head, FrameAdmissions& frame_admis
             for (std::size_t command_index = 0; command_index < description.commands->size(); ++command_index) {
                 FrameHead::DrawPlan& plan = plans[command_index];
                 if (!planner_.planCommand((*description.commands)[command_index],
-                                         pass_draw,
-                                         head_program,
-                                         pass_head.target.compatibility(),
-                                         plan,
-                                         packet.refusal,
-                                         cache_lock,
-                                         frame_admissions,
-                                         commands_,
-                                         uploadBatch(),
-                                         &barrier_tally_))
+                                          pass_draw,
+                                          head_program,
+                                          pass_head.target.compatibility(),
+                                          plan,
+                                          packet.refusal,
+                                          resolve_context))
                 {
                     continue; // the plan stays empty and `record` skips exactly this command
                 }
-                planner_.resolveTextures(plan.material, commands_, head, plan, packet.refusal, cache_lock, uploadBatch(), frame_admissions, &barrier_tally_);
+                planner_.resolveTextures(plan.material, head, plan, packet.refusal, resolve_context);
             }
         }
     }
@@ -840,9 +826,10 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
         return PresentOutcome::Skipped;
     }
 
-    // THE FRAME'S BOOKS OPEN HERE AND CLOSE ON EVERY EXIT (see Run above): the report always describes the frame that
-    // just ended - an empty one included - and the upload numbers are this frame's own delta.
-    Run run{ *this, frame };
+    // THE FRAME'S BOOKS OPEN HERE AND CLOSE ON EVERY EXIT (see FrameRun above): the report always describes the frame
+    // that just ended - an empty one included - and the upload numbers are this frame's own delta. The warm-up opens
+    // the same run with `publishes_books == false`, so the two verbs share one open/release order.
+    FrameRun run{ *this, frame, true };
     switch (claimPasses(frame, resolvePresenter(present_to), PassMode::Record, run.claims(), frame_head_, recording_)) {
     case PassWalk::DeviceLost:
         // The one loss report already said why (see noteDeviceLost): nothing can run on a lost device.
@@ -866,14 +853,14 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
         claim_conflicts_.clear(); // no pass lost its target this frame: the conflict episode is over
     }
 
-    if (!recordFrame(run)) {
+    if (!recordFrame()) {
         return recording_.unrunOutcome();
     }
     const bool completed = submitFrame(run);
     return presentFrame(completed);
 }
 
-bool FrameDriver::recordFrame(Run&)
+bool FrameDriver::recordFrame()
 {
     // ONE COMMAND BUFFER, ONE FENCE, ONE WAIT. The buffer is THIS DRIVER'S (see create): beginning it resets what the
     // last frame recorded, so a frame pays no allocate/free pair and has no "could not get a buffer" branch - the
@@ -977,7 +964,7 @@ bool FrameDriver::recordFrame(Run&)
     return true;
 }
 
-bool FrameDriver::submitFrame(Run& run)
+bool FrameDriver::submitFrame(FrameRun& run)
 {
     // THE SUBMISSION'S PROTOCOL IS THE DEVICE'S (see DeviceCore::submitAndWait): the 1.3 submit form, the queue lock,
     // the refuse-next-submit door, the completion evidence and the fence reset live there.
@@ -1382,27 +1369,13 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
         owner_.prepare_target_report.rearm(); // the frame named a target this device handed out
     }
 
-    // THE WARM-UP OPENS A FRAME ON THE CLOCK (see ADR-2026-11-14) so a release announced while it runs has a frame
-    // body to be told apart from - and if it submits its transfer batch, that submit takes a SUBMISSION number like
-    // any other (see SubmissionTimeline). A warm-up that records nothing spends the token without becoming a submission.
-    const FrameToken warmup_token = owner_.beginFrame();
-    FrameTokenCloser               warmup_close{ owner_, warmup_token };
-    // THE WARM-UP'S ADMISSIONS (F4): a warm-up may BUILD a geometry too, and it publishes on its own evidence - the
-    // return of its transfer-only submit (see `ResidencyClaims` rule 2 and `FrameAdmissions`). The driver's
-    // reusable book serves both frame verbs, so a warm-up pays no per-frame allocations either.
-    frame_admissions_.begin(driver_id_);
-
-    struct FrameAdmissionsCloser {
-        FrameAdmissions& admissions;
-
-        ~FrameAdmissionsCloser()
-        {
-            admissions.clear();
-        }
-    } admissions_closer{ frame_admissions_ };
-
-    const ContentTotals before = owner_.contentNumbers();
-    PrepareReport       report;
+    // THE WARM-UP OPENS THE SAME FRAME RUN AS A RECORDED FRAME (see FrameRun): token, admissions, head/recording
+    // and target claims open together and are released in reverse on every exit - a release announced while the
+    // warm-up runs sees a frame body, and a transfer-only submit takes a SUBMISSION number like any other (see
+    // SubmissionTimeline). A warm-up that records nothing spends the token without becoming a submission. It keeps
+    // `publishes_books == false`: its answer is the PrepareReport below, not the frame books.
+    FrameRun      run{ *this, frame, false };
+    PrepareReport report;
     report.outcome = PrepareReport::Outcome::Prepared;
     // THE ONE THING THIS CALL MAY SUBMIT IS A TRANSFER BATCH OF ITS OWN (see RenderFrameExecutor::prepareFrame and
     // ADR-2026-11-14): the builds that need a command buffer - the 1x1 stand-in and every material texture of a pass -
@@ -1422,25 +1395,8 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // A WARM-UP WALKS THE SAME PASSES A FRAME WOULD (see claimPasses): one rule for "which passes can this device run,
     // and which claims does each take", so a preparation cannot build what a frame would not run - or skip a claim a
     // frame must take (the depth LENDER among them, which the old second walker had lost). @ref PassMode::Prepare is the
-    // only difference: nothing is acquired, presented or counted.
-    frame_head_.beginFrame(frame.passes.size());
-    recording_.clear();
-
-    // A WARM-UP DROPS ITS STRONG REFERENCES TOO (see the recorded frame's closer): it is the same walk and the same
-    // heads, so the same rule - the frame's hold ends with the frame.
-    struct FrameHoldCloser {
-        FrameHead&      head;
-        FrameRecording& recording_;
-
-        ~FrameHoldCloser()
-        {
-            head.clear();
-            recording_.clearMovedLayouts();
-        }
-    } hold_closer{ frame_head_, recording_ };
-
-    TargetTable::Claims target_claims = owner_.target_table.claim(driver_id_);
-    (void)claimPasses(frame, window, PassMode::Prepare, target_claims, frame_head_, recording_);
+    // only difference: nothing is acquired, presented or counted. Its strong references end with the run's destructor.
+    (void)claimPasses(frame, window, PassMode::Prepare, run.claims(), frame_head_, recording_);
 
     // THE BATCH IS OPENED BEFORE THE HEAD RESOLVES, because the head RECORDS the copies (see resolveFrameHead): a
     // buffer-to-image copy and its transition may not be recorded inside a rendering instance, and a warm-up's only
@@ -1478,10 +1434,10 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     // acquired, so the queue has nothing to wait for), one wait, and the staging buffers go as soon as the copies
     // have run - the release the frame path reaches through ContentCaches::endFrame(batch, completed) -> ContentImages::batchCompleted.
     // WHETHER THE WARM-UP'S FILL IS PROVABLE (F4): a batch that never closed or never ran publishes nothing, and the
-    // geometries it claimed are withdrawn when `admissions_closer` dies - so no key is left Uploading.
+    // geometries it claimed are withdrawn when the run's destructor clears the admissions - so no key is left Uploading.
     bool transfers_completed = true;
     if (batch_open) {
-        transfers_completed = submitWarmupBatch(warmup_close);
+        transfers_completed = submitWarmupBatch(run);
     }
 
     // THE BATCH IS CLOSED ON EVERY PATH (see ContentCaches::endFrame): what ran is published, what did not is parked -
@@ -1506,13 +1462,13 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
         claim_conflicts_.clear(); // no pass lost its target this preparation: the conflict episode is over
     }
     const ContentTotals after = owner_.contentNumbers();
-    report.halves             = after.program_builds - before.program_builds;
-    report.pipelines          = after.pipeline_builds - before.pipeline_builds;
-    report.uploads            = (after.stream_builds - before.stream_builds) + (after.texture_builds - before.texture_builds);
+    report.halves             = after.program_builds - run.before.program_builds;
+    report.pipelines          = after.pipeline_builds - run.before.pipeline_builds;
+    report.uploads            = (after.stream_builds - run.before.stream_builds) + (after.texture_builds - run.before.texture_builds);
     return report;
 }
 
-bool FrameDriver::submitWarmupBatch(FrameTokenCloser& close)
+bool FrameDriver::submitWarmupBatch(FrameRun& run)
 {
     if (owner_.device_table.vkEndCommandBuffer(commands_) != VK_SUCCESS) {
         // THE BUFFER NEVER CLOSED, so whatever it recorded never ran - and it cannot be recorded again: the copies were
@@ -1532,7 +1488,7 @@ bool FrameDriver::submitWarmupBatch(FrameTokenCloser& close)
     // THE SUBMISSION'S PROTOCOL IS THE DEVICE'S (see DeviceCore::submitAndWait): a warm-up's transfer batch is submitted
     // work, and work submitted here may name a released object just like a frame's may.
     const DeviceCore::SubmissionOutcome result = owner_.submitAndWait(commands_, completion_);
-    close.submitted                            = result.submitted;
+    run.submitted                              = result.submitted;
     if (!result.completed && !result.lost) {
         // The caller's `ContentCaches::endFrame(uploadBatch(), false)` abandons the batch: the pending entries,
         // their staging and the images this batch replaced are parked, never published (see

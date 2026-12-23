@@ -11,18 +11,19 @@ PassTarget PassTarget::forTarget(std::shared_ptr<TargetObjects> images) noexcept
     if (images == nullptr) {
         return target; // a build that answered nothing names nothing (see TargetTable::ensure)
     }
-    target.extent_        = VkExtent2D{ static_cast<std::uint32_t>(images->width()), static_cast<std::uint32_t>(images->height()) };
-    target.compatibility_ = images->compatibility();
-    target.images_        = std::move(images);
+    target.extent_  = VkExtent2D{ static_cast<std::uint32_t>(images->width()), static_cast<std::uint32_t>(images->height()) };
+    target.images_  = std::move(images);
+    // THE RECORD OWNS THE COMPATIBILITY AND THIS HANDLE KEEPS IT ALIVE: no per-pass copy of its format vectors.
+    target.compatibility_ = &target.images_->desc.shape;
     return target;
 }
 
 PassTarget PassTarget::forWindow(WindowTarget& window) noexcept
 {
     PassTarget target;
-    target.window_        = &window;
-    target.extent_        = VkExtent2D{ window.width(), window.height() };
-    target.compatibility_ = window.compatibility();
+    target.window_  = &window;
+    target.extent_  = VkExtent2D{ window.width(), window.height() };
+    target.compatibility_ = &window.compatibility();
     return target;
 }
 

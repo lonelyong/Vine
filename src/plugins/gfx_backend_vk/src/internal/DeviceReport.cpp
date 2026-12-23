@@ -11,12 +11,24 @@ VN_BACKEND_VK_NS_BEGIN
 
 vn::graphics::FrameReport Device::frameReport() const noexcept
 {
-    // A report about THIS device's frames is its driver's books plus the device-level retention and residency numbers.
+    // A REPORT ABOUT THIS DEVICE'S FRAMES IS DELIBERATELY READ BESIDE FRAMES (see `FrameDriver::answered_books`): the
+    // driver publishes one CLOSED frame value under its books lock, and the retention / residency / memory facts come
+    // from the allocator, the content lock and the timeline's own locks - so a host polling the report while another
+    // driver records neither races nor waits for that frame. This is the ONE diagnostic reader that does not take the
+    // host-verb gate; the pinned case `VkMultiSessionTest.AFrameEndBesideARecordingDriverKeepsTheContentThatDriverNames`
+    // observes residency while a frame body is still inside the frame.
     return impl->session->frameReport();
 }
 
 Handles Device::handles() const noexcept
 {
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb): the handle fields are rewritten by initialize() /
+    // shutdown() under the exclusive gate, so copying them beside a frame would read a half-released session. From a
+    // frame body's thread it answers an empty value (all handles null, family 0).
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"handles()");
+    if (!device_lock) {
+        return {};
+    }
     Handles out;
     out.instance        = impl->instance;
     out.physical        = impl->physical;
@@ -40,11 +52,23 @@ std::uint64_t Device::contentPipelines() const noexcept
 
 std::uint64_t Device::frameHeadStorageGrows() const noexcept
 {
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb): the number is a frame thread's counter, so it is
+    // read between frames - from inside a frame body it answers 0 instead of waiting for itself.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"frameHeadStorageGrows()");
+    if (!device_lock) {
+        return 0U;
+    }
     return impl->session != nullptr ? impl->session->frameHeadStorageGrows() : 0U;
 }
 
 RecordingNumbers Device::recordingNumbers() const noexcept
 {
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb): the recording counters are written by the frame
+    // thread, so a reader between frames takes the gate; from inside a frame body it answers zeros.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"recordingNumbers()");
+    if (!device_lock) {
+        return RecordingNumbers{};
+    }
     if (impl->session == nullptr) {
         return RecordingNumbers{};
     }
@@ -53,6 +77,12 @@ RecordingNumbers Device::recordingNumbers() const noexcept
 
 bool Device::debugMarkers() const noexcept
 {
+    // A HOST VERB OWNS THE GATE (see DeviceCore::enterHostVerb): the extension entry points are cleared by
+    // shutdown(), so a reader from a frame body's thread is refused and answers false rather than racing teardown.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"debugMarkers()");
+    if (!device_lock) {
+        return false;
+    }
     return impl->debug_label_begin != nullptr;
 }
 

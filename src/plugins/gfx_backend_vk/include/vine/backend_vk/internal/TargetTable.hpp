@@ -237,11 +237,14 @@ class VN_BACKEND_VK_API TargetTable final {
      *   `release` on another thread cannot erase the entry between "the objects were built" and "here they are". A
      *   caller that asked for a boolean and then resolved it with `lookup` had that second call, and it answered null
      *   for exactly the release a host may announce mid-frame (R6: a release does not wait for the frames in flight).
+     * - THE REPORT IS SPOKEN OUTSIDE THAT LOCK: a refusal is built under `map_mutex_` (where its episode lives) and
+     *   handed to the sink after the lock is released, because a host diagnostic route may call back into the table
+     *   (`peek` / `release`) or the device, and an observer called under the lock would deadlock that re-entry.
      * - A request this device cannot serve (a sample count it does not offer, a multisampled depth, a borrow from a
      *   target it has not built) is REFUSED with one warning naming the request and the limit, and nothing is
      *   created - the pass naming it is skipped, and `readColorImage` answers NotReady.
      *
-     * @param target The host's target (borrowed; its address is the identity).
+     * @param target The host's target (borrowed; its identity is the table's key).
      * @return The record holding @p target's objects (shared, so a release announced right after this call parks it
      *         instead of destroying it), or null when the objects could not be built or do not fit the target.
      */
@@ -309,6 +312,24 @@ class VN_BACKEND_VK_API TargetTable final {
   private:
     friend class Claims;
 
+    /**
+     * @brief Builds or finds one target's record with the table's map lock already held (the body of @ref ensure).
+     *
+     * @details
+     * - THE LOCKED HALF: it owns every map mutation and the build-refusal episodes, and it RETURNS the report rather
+     *   than calling the sink - a host report route may call back into the table (`peek` / `release`), so the sink is
+     *   invoked by @ref ensure after this call returned and the lock is released.
+     *
+     * @param target  The host target.
+     * @param sink    The report callback copied under the lock (used only to decide whether a diagnostic is needed).
+     * @param pending Receives the diagnostic when a refusal reports.
+     * @return The record this call resolved or built, or null when refused.
+     */
+    std::shared_ptr<TargetObjects> ensureLocked(const vn::graphics::RenderTarget&              target,
+                                                const Report&                                  sink,
+                                                std::optional<vn::graphics::RenderDiagnostic>& pending);
+
+
     bool   tryClaim(Target target, FrameDriverId driver) noexcept;
     void   releaseOne(Target target, FrameDriverId driver) noexcept;
 
@@ -324,6 +345,9 @@ class VN_BACKEND_VK_API TargetTable final {
     Limits limits_{};
     Report report_{};
     Park   park_{};
+    /// The reusable wanted description `ensureLocked` fills (guarded by `map_mutex_`): its shape vectors keep their
+    /// capacity across calls, so a steady frame resolves a target without building small vectors per pass.
+    TargetDesc wanted_scratch_{};
 
     /**
      * @brief The refusal episodes one build can speak through, one per condition (see ReportOnce).

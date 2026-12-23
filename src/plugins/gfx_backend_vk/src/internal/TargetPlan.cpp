@@ -12,68 +12,38 @@ bool TargetDesc::operator==(const TargetDesc& other) const noexcept
 
 TargetDecision planTarget(const TargetInstance& current, const TargetDesc& wanted) noexcept
 {
+    return planTarget(current.desc, current.built, wanted);
+}
+
+TargetDecision planTarget(const TargetDesc& current_desc, const bool current_built, const TargetDesc& wanted) noexcept
+{
     // 1. An extent that cannot be built decides first: there is nothing to rebuild for a 0x0 target,
-    //    and "resized to nothing" must stay distinguishable from "attachments invalidated".
+    //    and "resized to nothing" must stay distinguishable from "never built".
     if (wanted.width <= 0 || wanted.height <= 0) {
         return { TargetAction::Repair, RepairReason::SizeUnknown };
     }
 
-    // 2. Compatibility changed: the attachment set's shape and every pipeline compiled against it are
-    //    no longer the same class. This OUTRANKS the load-op repairs below, because those repairs are
-    //    instructions about attachment contents: "no GPU object changes, the first pass in clears" is a
-    //    lie once the attachment set itself has to be rebuilt - and the rebuilt set carries `fresh`, so
-    //    its first pass clears without a Repair action anyway. Rebuild also wins over a simultaneous
-    //    extent change.
-    if (!(current.desc.shape == wanted.shape)) {
+    // 2. Compatibility changed: the attachment set's shape, or which images it owns (`sampled_depth`), and every
+    //    pipeline compiled against it are no longer the same class. This OUTRANKS the load-op repairs below, because
+    //    those repairs are instructions about attachment contents: "no GPU object changes, the first pass in clears"
+    //    is a lie once the attachment set itself has to be rebuilt - and the rebuilt set carries `fresh`, so its
+    //    first pass clears without a Repair action anyway. Rebuild also wins over a simultaneous extent change.
+    if (!(current_desc.shape == wanted.shape) || current_desc.sampled_depth != wanted.sampled_depth) {
         return { TargetAction::Rebuild, RepairReason::None };
     }
 
-    // 3. Nothing usable yet (never built, or invalidated): the first pass in has to clear, because an
-    //    UNDEFINED colour image cannot be loaded.
-    if (!current.built || current.attachments_invalidated) {
+    // 3. Never built: the first pass in has to clear, because an UNDEFINED colour image cannot be loaded.
+    if (!current_built) {
         return { TargetAction::Repair, RepairReason::Bootstrap };
     }
 
     // 4. Same shape, new extent: replace the images and views, re-point the per-frame descriptors that
     //    name them, and keep every pipeline, the content slots and the full-screen program slots.
-    if (current.desc.width != wanted.width || current.desc.height != wanted.height) {
+    if (current_desc.width != wanted.width || current_desc.height != wanted.height) {
         return { TargetAction::ResizeInPlace, RepairReason::None };
     }
 
     return { TargetAction::None, RepairReason::None };
-}
-
-DepthPlan depthPlan(const DepthFacts& facts) noexcept
-{
-    DepthPlan plan;
-    plan.has_depth = facts.has_depth;
-    if (!facts.has_depth) {
-        return plan;
-    }
-
-    if (facts.borrowed) {
-        // The image is the lender's: this target does not own the policy (no depth-LOAD variant of its
-        // own) and must not promise the depth to a shader - revoking promotion is the lender's call.
-        plan.borrowed   = true;
-        plan.source     = facts.source;
-        plan.sampleable = false;
-        // PRESERVED, and that is not the same question as "can a shader sample it". The image holds the
-        // depth the LENDER's pass wrote this frame, and this target's own passes (a depth test against
-        // that scene depth) are the readers. A pass of this target that cleared the depth - a bootstrap
-        // clears, which is exactly what a fresh attachment set makes a pass do - would erase the lender's
-        // depth for everyone after it. Measured on the engine's own deferred pipeline: the composite
-        // bootstrapped on every resize frame, wiped the G-buffer's depth, and the overlay's depth test
-        // then passed everywhere, so the sky covered the scene for that frame (the whole picture flickered
-        // to background while the geometry was fine in the G-buffer's own previews).
-        plan.preserve   = true;
-        return plan;
-    }
-
-    plan.preserve   = facts.any_pass_preserves_depth;
-    // Sampleable only while the promotion survives: a depth-preserving pass keeps the image in the
-    // attachment layout, so "sample it as a texture" stops being possible for the whole target.
-    plan.sampleable = facts.promotion && !facts.any_pass_preserves_depth;
-    return plan;
 }
 
 VN_BACKEND_VK_NS_END

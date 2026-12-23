@@ -141,14 +141,10 @@ ContentPlanner::ContentPlanner(ContentCaches& caches) noexcept
 bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                                 command,
                                  const vn::graphics::PassDraw&                                 pass,
                                  const vn::sptr<const vn::graphics::ShaderProgramDescription>& default_program,
-                                 const RenderPassCompatibility&                  compatibility,
+                                 const RenderPassCompatibility&                                compatibility,
                                  FrameHead::DrawPlan&                                          plan,
                                  ContentRefusal&                                               refusal,
-                                 const ContentLock::Lock&                                      held,
-                                 FrameAdmissions&                                              admissions,
-                                 const VkCommandBuffer                                         commands,
-                                 const ContentBatchId                                          batch,
-                                 BarrierTally* const                                         tally)
+                                 const ResolveContext&                                         context)
 {
     // A FAILURE LEAVES AN EMPTY PLAN (`pipeline == VK_NULL_HANDLE` is what the recorder skips) - via `clear()`, NOT
     // a fresh DrawPlan: the plan's stream vector lives in the frame head's reused storage, and assigning over it
@@ -199,14 +195,14 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
 
     vn::String                           build_why;
     const vn::graphics::ContentRef       program_identity = program_description->ref();
-    ContentPrograms::ProgramEntry* const compiled         = programs_.ensureProgram(program_description, variant, build_why, held);
+    ContentPrograms::ProgramEntry* const compiled         = programs_.ensureProgram(program_description, variant, build_why, context.held);
     if (compiled == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                        contentRefusalCode(ContentRefusalCause::ProgramRefused),
                        build_why.empty() ? vn::String(u8"vk: the content program could not be compiled") : std::move(build_why));
         return false;
     }
-    ContentGeometry::GeometryEntry* const streams = geometry_.ensureGeometry(geometry, admissions, commands, batch, build_why, held, tally);
+    ContentGeometry::GeometryEntry* const streams = geometry_.ensureGeometry(geometry, context.admissions, context.commands, context.batch, build_why, context.held, context.tally);
     if (streams == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                        contentRefusalCode(ContentRefusalCause::GeometryRefused),
@@ -215,7 +211,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     }
     std::shared_ptr<const ContentGeometry::StreamEntry> instances;
     if (instanced) {
-        instances = geometry_.resolveInstanceStream(command.instance_transforms, commands, batch, build_why, held, tally);
+        instances = geometry_.resolveInstanceStream(command.instance_transforms, context.commands, context.batch, build_why, context.held, context.tally);
         if (instances == nullptr) {
             refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                            contentRefusalCode(ContentRefusalCause::InstanceStreamRefused),
@@ -244,7 +240,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
                                                                                                              plan.resolved.topology,
                                                                                                              pipeline_why,
                                                                                                              pipeline_failure,
-                                                                                                             held);
+                                                                                                             context.held);
     if (pipeline_handle == nullptr) {
         // A PROGRAM THAT RESOLVED NO MODULE FOR A STAGE IS NOT A PIPELINE THE DRIVER REFUSED (review 19 Z16): the two
         // codes send a host to different places - the program's stage list, or the state the draw resolves to - so the
@@ -258,9 +254,9 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     plan.pipeline = pipeline_handle->pipeline;
     // THE HANDLES ABOVE ARE COPIES, SO THE FRAME MUST KEEP WHAT THEY NAME (see `borrow`): a host release or a
     // revision replacement that lands while this frame records destroys nothing this plan already holds.
-    admissions.borrow(pipeline_handle);
+    context.admissions.borrow(pipeline_handle);
     if (instances != nullptr) {
-        admissions.borrow(instances);
+        context.admissions.borrow(instances);
     }
     plan.material     = std::move(material);
     plan.variant      = variant;
@@ -291,8 +287,7 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
                                     const RenderPassCompatibility& compatibility,
                                     FrameHead::DrawPlan&                         plan,
                                     ContentRefusal&                              refusal,
-                                    const ContentLock::Lock&                     held,
-                                    FrameAdmissions&                             admissions)
+                                    const ResolveContext&                        context)
 {
     // AN EMPTY PLAN IS "THIS DRAW RECORDS NOTHING" - via clear(), not a fresh DrawPlan (see planCommand).
     plan.clear();
@@ -306,14 +301,14 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
     }
 
     vn::String                           build_why;
-    ContentPrograms::ProgramEntry* const fragment = programs_.ensureProgram(fragment_description, ProgramVariant{}, build_why, held);
+    ContentPrograms::ProgramEntry* const fragment = programs_.ensureProgram(fragment_description, ProgramVariant{}, build_why, context.held);
     if (fragment == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                        contentRefusalCode(ContentRefusalCause::FullscreenProgramRefused),
                        build_why.empty() ? vn::String(u8"vk: the full-screen fragment program could not be compiled") : std::move(build_why));
         return false;
     }
-    ContentPrograms::ProgramEntry* const vertex = programs_.ensureProgram(programs_.fullscreenVertex(), ProgramVariant{}, build_why, held);
+    ContentPrograms::ProgramEntry* const vertex = programs_.ensureProgram(programs_.fullscreenVertex(), ProgramVariant{}, build_why, context.held);
     if (vertex == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                        contentRefusalCode(ContentRefusalCause::FullscreenProgramRefused),
@@ -334,7 +329,7 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
     vn::String                                             pipeline_why;
     ContentPrograms::PipelineFailure                       pipeline_failure{ ContentPrograms::PipelineFailure::DriverRefused }; // written on every failure
     const std::shared_ptr<ContentPrograms::PipelineHandle> pipeline_handle =
-        programs_.ensureFullscreenPipeline(*fragment, fragment_description->ref(), *vertex, compatibility, pipeline_why, pipeline_failure, held);
+        programs_.ensureFullscreenPipeline(*fragment, fragment_description->ref(), *vertex, compatibility, pipeline_why, pipeline_failure, context.held);
     if (pipeline_handle == nullptr) {
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
                        contentRefusalCode(pipeline_failure == ContentPrograms::PipelineFailure::StageMissing ? ContentRefusalCause::ProgramStageMissing
@@ -343,43 +338,41 @@ bool ContentPlanner::planFullscreen(const vn::graphics::DrawPacket&             
         return false;
     }
     plan.pipeline = pipeline_handle->pipeline;
-    admissions.borrow(pipeline_handle); // see planCommand: the handle is a copy of what the frame must keep alive
+    context.admissions.borrow(pipeline_handle); // see planCommand: the handle is a copy of what the frame must keep alive
     return true;
 }
 
 void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::MaterialDescription>& material,
-                                     const VkCommandBuffer                                    commands,
                                      FrameHead&                                               head,
                                      FrameHead::DrawPlan&                                     plan,
                                      ContentRefusal&                                          refusal,
-                                     const ContentLock::Lock&                                 held,
-                                     const ContentBatchId                                     batch,
-                                     FrameAdmissions&                                         admissions,
-                                     BarrierTally*                                          tally)
+                                     const ResolveContext&                                    context)
 {
     plan.slots = {};
     // THE STAND-IN FIRST: it is what an absent slot binds, and its own copy has to be recorded before any rendering
     // begins - which is where this runs (the frame head, or a warm-up's transfer batch). The stand-in
     // and the two samplers are the same for every call of one frame, so they land on the HEAD, not on the plan.
-    vn::String why;
-    if (commands != VK_NULL_HANDLE) {
-        const ContentImages::StandInViews stand_ins = images_.ensureStandIns(commands, batch, held, &why, tally);
-        // THE STAND-INS ARE SHARED CONSTANTS, BUT THE FRAME THAT CAN BIND THEM STILL KEEPS EACH ONE: a batch that
-        // failed on another driver drops and rebuilds one (see batchAbandoned), and this frame's plan names either the
-        // 2D or the cube view (`plan.variant.cube_texcoord` selects the latter).
-        admissions.borrow(stand_ins.two_d.owner);
-        admissions.borrow(stand_ins.cube.owner);
+    vn::String                        why;
+    ContentImages::StandInViews       stand_ins{};
+    if (context.commands != VK_NULL_HANDLE) {
+        stand_ins = images_.ensureStandIns(context.commands, context.batch, context.held, &why, context.tally);
+        // THE FRAME THAT CAN BIND A STAND-IN KEEPS EACH ONE: a batch that failed drops its own pending copy (see
+        // batchAbandoned), and this frame's plan names either the 2D or the cube view (`plan.variant.cube_texcoord`
+        // selects the latter). The HEAD gets the views THIS BATCH serves - the published constant or this batch's
+        // pending copy - so a second driver never binds a view whose fill is still unproven in another command buffer.
+        context.admissions.borrow(stand_ins.two_d.owner);
+        context.admissions.borrow(stand_ins.cube.owner);
     }
-    head.stand_in_view              = images_.standInView(held);
-    head.stand_in_cube_view         = images_.standInCubeView(held);
-    head.stand_in_sampler           = images_.standInSampler(held);
+    head.stand_in_view      = stand_ins.two_d.view != VK_NULL_HANDLE ? stand_ins.two_d.view : images_.standInView(context.held);
+    head.stand_in_cube_view = stand_ins.cube.view != VK_NULL_HANDLE ? stand_ins.cube.view : images_.standInCubeView(context.held);
+    head.stand_in_sampler   = images_.standInSampler(context.held);
     const VkImageView base_stand_in = plan.variant.cube_texcoord ? head.stand_in_cube_view : head.stand_in_view;
     for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
         plan.slots[slot].view    = slot == kBaseColorSlot ? base_stand_in : head.stand_in_view;
         plan.slots[slot].sampler = head.stand_in_sampler;
     }
     vn::String shadow_why;
-    head.shadow_sampler = images_.samplerFor(kShadowSampler, held, &shadow_why);
+    head.shadow_sampler = images_.samplerFor(kShadowSampler, context.held, &shadow_why);
     if (head.shadow_sampler == VK_NULL_HANDLE && !shadow_why.empty()) {
         // THE SHADOW SAMPLER IS THE ONE INTERNAL STATE THIS CACHE CREATES, so a refusal (the device's ceiling, reached
         // before a host state was) is named here: the recorder falls back to the default sampler, which is a stated
@@ -422,23 +415,19 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
             continue; // absent until its faces are filled
         }
         vn::String upload_why;
-        if (!bindUploadedTexture(images_, named.texture, commands, batch, held, binding, admissions, tally, &upload_why)) {
+        if (!bindUploadedTexture(images_, named.texture, context.commands, context.batch, context.held, binding, context.admissions, context.tally, &upload_why)) {
             refuse_slot(upload_why.empty() ? vn::String(u8"vk: a material texture could not be uploaded") : std::move(upload_why));
             continue;
         }
-        applySlotSampler(images_, named.sampler, held, binding, refusal);
+        applySlotSampler(images_, named.sampler, context.held, binding, refusal);
     }
 }
 
 void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSource> inputs,
-                                    const VkCommandBuffer                            commands,
                                     FrameHead&                                       head,
                                     FrameHead::DrawPlan&                             plan,
                                     ContentRefusal&                                  refusal,
-                                    const ContentLock::Lock&                         held,
-                                    const ContentBatchId                             batch,
-                                    FrameAdmissions&                                 admissions,
-                                    BarrierTally*                                  tally)
+                                    const ResolveContext&                            context)
 {
     plan.import_count = 0;
     for (const vn::graphics::ImageSource& input : inputs) {
@@ -460,11 +449,11 @@ void ContentPlanner::resolveImports(const std::span<const vn::graphics::ImageSou
         binding.sampler                 = head.stand_in_sampler;
         // AN INCOMPLETE TEXTURE IS AN ABSENT SLOT (the material path's rule): not ready yet is not an error, and a
         // texture with no pixels has nothing to upload.
-        if (input.texture->isComplete() && commands != VK_NULL_HANDLE) {
+        if (input.texture->isComplete() && context.commands != VK_NULL_HANDLE) {
             vn::String upload_why;
-            if (bindUploadedTexture(images_, input.texture, commands, batch, held, binding, admissions, tally, &upload_why)) {
+            if (bindUploadedTexture(images_, input.texture, context.commands, context.batch, context.held, binding, context.admissions, context.tally, &upload_why)) {
                 if (input.sampler.has_value()) {
-                    applySlotSampler(images_, *input.sampler, held, binding, refusal);
+                    applySlotSampler(images_, *input.sampler, context.held, binding, refusal);
                 }
             }
             else {

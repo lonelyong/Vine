@@ -1250,6 +1250,78 @@ TEST(VkContentDrawTest, ALodBiasAboveTheReportedCeilingIsClampedNotRefused)
     backend->shutdown();
 }
 
+TEST(VkContentDrawTest, AMirrorClampSamplerIsServedOnlyWhenTheFeatureIsEnabled)
+{
+    // `VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE` is optional in Vulkan 1.2/1.3: it is legal only with the
+    // `samplerMirrorClampToEdge` feature (VUID-VkSamplerCreateInfo-addressModeU-01079). The backend enables the feature
+    // when the device offers it; where it does not, the state is refused by name and the slot keeps the default sampler.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const vn::backend_vk::Handles          handles = device->handles();
+    VkPhysicalDeviceVulkan12Features       vk12{};
+    vk12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    features.pNext = &vk12;
+    vkGetPhysicalDeviceFeatures2(handles.physical, &features);
+    const bool supported = vk12.samplerMirrorClampToEdge == VK_TRUE;
+
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgramWith(kTextureFragment);
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Texture2D>     texture  = makeTexelQuad();
+
+    vn::graphics::Sampler mirror;
+    mirror.min_filter  = vn::graphics::Sampler::Filter::Nearest;
+    mirror.mag_filter  = vn::graphics::Sampler::Filter::Nearest;
+    mirror.mipmap_mode = vn::graphics::Sampler::MipmapMode::Nearest;
+    mirror.address_u   = vn::graphics::Sampler::AddressMode::MirrorClampToEdge;
+    mirror.address_v   = vn::graphics::Sampler::AddressMode::MirrorClampToEdge;
+    mirror.address_w   = vn::graphics::Sampler::AddressMode::MirrorClampToEdge;
+
+    const sptr<Material> material = makeMaterial(Colorf(1.0F, 1.0F, 1.0F, 1.0F));
+    material->setTexture(TextureSlot::BaseColor, texture, mirror);
+
+    DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+    command.program              = program;
+    command.program_description  = program->description();
+    command.material             = material;
+    command.material_description = material->description();
+
+    auto commands = std::make_shared<std::vector<DrawItem>>();
+    commands->push_back(std::move(command));
+
+    DrawPacket draw;
+    draw.kind        = DrawKind::Scene;
+    draw.view.camera = identityCamera();
+    draw.commands    = commands;
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), std::move(draw)), nullptr), PresentOutcome::Skipped);
+
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U)
+        << "the address mode reached vkCreateSampler without its feature";
+    const ColorReadback read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(read.ok());
+    const std::array<int, 4> centre = pixelAt(read.values, kTargetSize / 2, kTargetSize / 2);
+    if (supported) {
+        EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+        EXPECT_EQ(centre, (std::array<int, 4>{ 255, 255, 255, 255 })) << "the supported mirror-clamp sampler was refused or not applied";
+    }
+    else {
+        EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 1U) << "the unsupported address mode is refused once";
+        for (int channel = 0; channel < 3; ++channel) {
+            EXPECT_GE(centre[channel], 120) << "the refused slot did not read with the default LINEAR sampler";
+            EXPECT_LE(centre[channel], 136) << "the refused slot did not read with the default LINEAR sampler";
+        }
+    }
+    backend->shutdown();
+}
+
 TEST(VkContentDrawTest, AnInvertedLodRangeIsRefusedAndTheSlotKeepsTheDefaultSampler)
 {
     // `min_lod > max_lod` satisfies no level (VUID-VkSamplerCreateInfo-maxLod-01973), so it is a SHAPE the driver cannot
@@ -2523,6 +2595,59 @@ TEST(VkContentDrawTest, ARepeatedStateIsNotARepeatedCommand)
     EXPECT_EQ(two_draws - one_draw, one_draw)
         << "the second command of the pass states the same pipeline, rectangle and raster state, so it costs no state "
         << "command (measured " << (two_draws - one_draw) << " against " << one_draw << ")";
+
+    backend->shutdown();
+}
+
+/**
+ * @brief A REPEATED BUFFER BINDING IS NOT ISSUED TWICE (the same shadow rule as dynamic state, for vertex/index binds).
+ *
+ * WHY THIS CASE EXISTS. A command buffer keeps its vertex and index buffer bindings across draws and pipeline binds,
+ * so two draws reading the same uploads used to reissue `vkCmdBindVertexBuffers` (and the index bind) for the second
+ * draw with no new meaning. `buffer_binds` is the count; the first frame states the one-draw baseline, the two-draw
+ * frame must pay that same delta because its second command repeats the same streams.
+ */
+TEST(VkContentDrawTest, ARepeatedBufferBindingIsNotIssuedTwice)
+{
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget>           target   = makeTarget();
+    const sptr<ShaderProgram>          program  = makeProgram();
+    const sptr<Geometry>               geometry = makeTriangle();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(0.0F, 1.0F, 0.0F, 1.0F));
+
+    const auto frameWith = [&](const std::size_t command_count) {
+        auto commands = std::make_shared<std::vector<DrawItem>>();
+        for (std::size_t index = 0; index < command_count; ++index) {
+            DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+            command.program              = program;
+            command.program_description  = program->description();
+            command.material             = material;
+            command.material_description = material->description();
+            commands->push_back(std::move(command));
+        }
+        DrawPacket draw;
+        draw.kind        = DrawKind::Scene;
+        draw.view.camera = identityCamera();
+        draw.commands    = commands;
+        return drawingFrame(target.get(), std::move(draw));
+    };
+
+    const std::uint64_t before      = device->recordingNumbers().buffer_binds;
+    (void)backend->executeFrame(frameWith(1U), nullptr);
+    const std::uint64_t one_draw    = device->recordingNumbers().buffer_binds - before;
+    ASSERT_GT(one_draw, 0U) << "a drawn frame bound its index buffer";
+
+    (void)backend->executeFrame(frameWith(2U), nullptr);
+    const std::uint64_t two_draws   = device->recordingNumbers().buffer_binds - before - one_draw;
+    EXPECT_EQ(two_draws, one_draw)
+        << "the second command of the pass reads the same streams, so it costs no buffer binding";
 
     backend->shutdown();
 }

@@ -99,6 +99,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @param table               The device's entry points (volk table).
      * @param device              The logical device.
+     * @param physical            The physical device whose format features gate texture formats.
      * @param allocator           The device's memory pool (every stream, image and staging buffer asks it for a slice).
      * @param uniform_alignment   `minUniformBufferOffsetAlignment` of the device (0 selects 256, the Vulkan minimum).
      * @param pipeline_cache_data A cache a previous session got out of @ref pipelineCacheBytes (empty starts cold).
@@ -106,6 +107,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      */
     [[nodiscard]] bool create(const VolkDeviceTable&     table,
                               VkDevice                   device,
+                              VkPhysicalDevice           physical,
                               MemoryAllocator&           allocator,
                               std::uint32_t              uniform_alignment,
                               std::span<const std::byte> pipeline_cache_data = {});
@@ -155,6 +157,21 @@ class VN_BACKEND_VK_API ContentCaches final {
 
     /** @brief Gets the widest line the device accepts, in pixels (see @ref setLineWidthLimit). */
     float lineWidthLimit() const noexcept;
+
+    /**
+     * @brief States whether the device enabled `fillModeNonSolid` (see ContentDraw's polygon-mode clamp).
+     *
+     * @details
+     * - `VK_POLYGON_MODE_LINE` / `_POINT` are legal dynamic polygon modes only with `fillModeNonSolid`
+     *   (`VUID-vkCmdSetPolygonModeEXT-fillModeNonSolid-07424`); without it the recorder states `FILL` and the
+     *   capability bit is the host's notice that wireframe/point rasterisation is unavailable.
+     *
+     * @param enabled Whether the feature is enabled for this device.
+     */
+    void setFillModeNonSolid(bool enabled) noexcept;
+
+    /** @brief Answers whether non-solid polygon modes are legal on this device (see @ref setFillModeNonSolid). */
+    bool fillModeNonSolid() const noexcept;
 
     /** @brief Gets `minUniformBufferOffsetAlignment` as `create` received it (0 became 256). */
     std::uint32_t uniformAlignment() const noexcept;
@@ -224,6 +241,13 @@ class VN_BACKEND_VK_API ContentCaches final {
      * @param max_samplers The device's `maxSamplerAllocationCount`, or 0 when nothing was answered.
      */
     void setMaxSamplerCount(std::uint32_t max_samplers) noexcept;
+
+    /**
+     * @brief States whether the device enabled `samplerMirrorClampToEdge` (see ContentImages::setSamplerMirrorClampToEdge).
+     *
+     * @param enabled Whether the feature is enabled for this device.
+     */
+    void setSamplerMirrorClampToEdge(bool enabled) noexcept;
 
     /** @brief Gets how many times the content lock was acquired over this device's lifetime (see `ContentLock`). */
     std::uint64_t lockAcquisitions() const noexcept;
@@ -360,6 +384,7 @@ class VN_BACKEND_VK_API ContentCaches final {
     ContentImages       images_{};
     float               max_line_width_{ 1.0F };
     std::uint32_t       uniform_alignment_{ detail::kDefaultUniformAlignment };
+    bool                fill_mode_non_solid_{ false };
 };
 
 VN_BACKEND_VK_NS_END

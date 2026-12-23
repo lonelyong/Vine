@@ -251,7 +251,11 @@ struct MemoryBlockSizes
  *   live in one place instead of in each caller.
  *
  * @warning
- * - Not thread-safe: one frame at a time, on the thread that drives the device (the backend's contract).
+ * - Thread-safe through one internal lock: two frame drivers may allocate, release, map and read the books on two
+ *   threads, so every verb guards the block list, and the lock is never held across a frame or a fence wait.
+ * - THE FAILURE SINK IS CALLED OUTSIDE THAT LOCK: a host sink may call back into the pool (stats / map / release) or
+ *   into the device (a release chosen from a diagnostic), and invoking it under the pool's mutex would deadlock that
+ *   re-entry. The report is built under the lock and handed over after it is released (see @ref setFailureSink).
  * - A slice must be released before @ref close; close frees the blocks regardless, so a missed release is a leak the
  *   validation layer reports at device destruction.
  */
@@ -354,7 +358,8 @@ class VN_BACKEND_VK_API MemoryAllocator final
      *   request is an invalid call, not a failed one - there is no `VkResult` at that point a host could act on.
      * - IT IS A COMMAND, NOT AN ACCESSOR: a refusal is REPORTED through the failure sink exactly like an allocation's
      *   (`vk.memory.beyond_buffer_limit`, carrying the ceiling in `limit_bytes`), because a caller's own sentence
-     *   ("the stream could not be uploaded") cannot tell "shrink it" from "the device is full".
+     *   ("the stream could not be uploaded") cannot tell "shrink it" from "the device is full". The sink is called
+     *   AFTER the pool's lock is released (see @ref setFailureSink).
      * - A SIZE OF ZERO IS NOT A BUFFER (`VUID-VkBufferCreateInfo-size-00912`) and is refused as `InvalidRequest`.
      * - A SUCCESS REPORTS NOTHING: no memory changed hands, so there is no episode to re-arm - the allocation that
      *   follows a successful creation reports its own `Ok`.
@@ -390,6 +395,8 @@ class VN_BACKEND_VK_API MemoryAllocator final
      * @note
      * - THE REASON IS ALSO SENT TO THE FAILURE SINK (see setFailureSink), which is where it becomes a diagnostic. A
      *   caller that passes @p refusal branches on it; a caller that does not still cannot lose it.
+     * - THE SINK RUNS AFTER THIS CALL HAS RELEASED THE POOL'S LOCK (see setFailureSink): a refusal reaches its
+     *   observer beside the allocator's state, not inside its mutex.
      */
     [[nodiscard]] MemorySlice allocate(const VkMemoryRequirements& requirements,
                                        MemoryPurpose                 purpose,
@@ -440,6 +447,9 @@ class VN_BACKEND_VK_API MemoryAllocator final
      * - IT IS CALLED FOR EVERY ALLOCATION, `Ok` included: that is how the consumer re-arms an episode when the
      *   condition ends. The cost is one indirect call per allocation, and allocations are a miss-path event (a steady
      *   frame allocates nothing - see `R24`).
+     * - IT IS CALLED AFTER THE POOL'S LOCK IS RELEASED: the sink is an observer that may re-enter the allocator or the
+     *   device (a host diagnostic route can), so it runs beside the pool's state, never inside the pool's lock. The
+     *   callback itself is copied under the lock, so replacing it later cannot race the call.
      * - The sink is borrowed and must outlive this allocator's allocations; an empty sink keeps the classification in
      *   the return value only.
      *

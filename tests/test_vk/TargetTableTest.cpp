@@ -12,10 +12,16 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <future>
 #include <memory>
+#include <thread>
 #include <utility>
 
 #include <vine/String.hpp>
+#include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/TargetTable.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 
@@ -219,4 +225,64 @@ TEST(TargetTableTest, EnsureWithoutASessionAnswersNoRecord)
 
     EXPECT_EQ(table.ensure(*target), nullptr) << "a table with no session answered a record";
     EXPECT_EQ(table.lookup(target.get()), nullptr) << "a refused build inserted an entry";
+}
+
+TEST(TargetTableTest, AReportSinkMayReadTheTableWithoutDeadlocking)
+{
+    // THE TABLE'S REPORT RUNS AFTER THE MAP LOCK IS RELEASED (see TargetTable::ensure): a host diagnostic route can
+    // call back into the device - `peek` and `release` both take the map's own lock - and a sink called while the build
+    // still holds that lock would deadlock the callback against itself. The deadline makes a regression FAIL instead
+    // of hanging the suite; the table is leaked only on that timeout.
+    auto target = vn::make_shared<vn::graphics::RenderTarget>();
+    target->setName(vn::String(u8"no_extent"));
+    target->setSize(0, 0);
+
+    auto table = std::make_shared<TargetTable>();
+
+    struct Observation {
+        std::atomic<bool> ran{ false };
+        std::atomic<bool> returned_null{ false };
+        bool              code_named{ false };
+        bool              peek_built{ true };
+        bool              release_removed{ true };
+    };
+    auto observation = std::make_shared<Observation>();
+
+    VolkDeviceTable                    device_table_placeholder{};
+    vn::backend_vk::MemoryAllocator    allocator_placeholder;
+    int                                device_placeholder = 0;
+    table->open(TargetTable::Device{ reinterpret_cast<VkDevice>(&device_placeholder), &device_table_placeholder, &allocator_placeholder },
+                TargetTable::Limits{},
+                [raw = table.get(), target, observation](const vn::graphics::RenderDiagnostic& diagnostic) {
+                    observation->ran.store(true, std::memory_order_release);
+                    observation->code_named = diagnostic.code == vn::String(u8"vk.target.size_unknown");
+                    // THE RE-ENTRY: a host callback asking the table about the same target and trying to release it.
+                    observation->peek_built      = raw->peek(target.get()).built;
+                    observation->release_removed = raw->release(target.get());
+                },
+                {});
+
+    auto                    finished = std::make_shared<std::promise<void>>();
+    const std::future<void> future   = finished->get_future();
+    std::thread             worker([table, target, observation, finished] {
+        const std::shared_ptr<vn::backend_vk::TargetObjects> record = table->ensure(*target);
+        observation->returned_null.store(record == nullptr, std::memory_order_release);
+        finished->set_value();
+    });
+
+    const std::future_status status = future.wait_for(std::chrono::seconds(2));
+    if (status != std::future_status::ready) {
+        worker.detach(); // the map lock is held forever by the old shape; do not hang the suite on it
+        FAIL() << "the target report deadlocked when it read the table that was reporting";
+        return;
+    }
+    worker.join();
+    EXPECT_TRUE(observation->ran.load());
+    EXPECT_TRUE(observation->returned_null.load());
+    EXPECT_TRUE(observation->code_named);
+    EXPECT_FALSE(observation->peek_built);
+    // The release call took the same map lock and returned: whether the refused request had inserted an entry is the
+    // table's business; deadlocking in the sink is not (the deadline caught the old shape).
+
+    table->close();
 }

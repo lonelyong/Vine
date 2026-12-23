@@ -5508,3 +5508,86 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `RetirementQueue`, `ContentPrograms` (sample count = attachment sample count, not subpass colour count), the
   `planTarget` fresh/Bootstrap note, `DeviceLifecycle`'s "six episodes", `ContentCaches`' "three clocks", design
   upload-before-render-pass wording, and the allocator's malformed lock comment.
+
+## 2026-12-23 — review 53: vk backend class structure, main body and industry design discipline
+
+- **Page**: `.ai/research/graphics-2026-12-23-review-53-class-structure-main-body-and-best-design.md`. All eight
+  findings fixed; no public SDK API or ABI change; `test_vk` 324 cases / 49 suites (322 pass, 2 environment skips);
+  18 static gates green.
+- **F1** callback-without-lock: `MemoryAllocator::allocate` / `acceptsBufferSize` called their failure sink under
+  `impl->lock`, and `TargetTable::ensure` called its report sink under `map_mutex_`; a host diagnostic route may call
+  back into the pool/table, so it could self-deadlock. Both build the report under the lock, copy the sink and invoke
+  it after unlocking; `TargetTable::ensure` wraps `ensureLocked(target, sink, pending)`. Allocator note now states its
+  internal mutex and callback-outside-lock rule. Tests: deadline-bounded `VkMemoryAllocatorTest.AFailureSinkMayCallBackIntoThePoolWithoutDeadlocking`,
+  `TargetTableTest.AReportSinkMayReadTheTableWithoutDeadlocking`.
+- **F2** buffer factory: `HostBuffer::createBuffer` forwarded `refusal` only to `acceptsBufferSize`, not to
+  `allocator.allocate`; a permanent `BeyondAllocationLimit` / `NoType` from allocation read as `Ok` and
+  `ReadbackStaging` answered `Failed` instead of `Unsupported`. Refusal now flows from both pool steps; test
+  `TheFactoryCarriesAnAllocationsRefusalAndAReadbackReadsItAsUnsupported`.
+- **F3** frame run: `FrameDriver::Run` + `FrameTokenCloser` and `prepareFrame`'s three local guards were one lifetime
+  rule twice. One private `FrameDriver::FrameRun` opens/releases token, admissions, head/recording and target claims
+  for both verbs (`publishes_books` separates a recorded frame's `FrameBooks` from a warm-up); dead `recordFrame(Run&)`
+  parameter removed; §2.20 updated.
+- **F4** dead model: removed `TargetPlan`'s unused `DepthFacts` / `DepthPlan` / `depthPlan()` and
+  `TargetInstance::{generation, attachments_invalidated}` (production used `TargetDesc::sampled_depth` and the
+  lender's record); `CoreTargetPlanTest` keeps the real decision table; §4.3 row updated.
+- **F5** window swapchain failure body: failures after `vkCreateSwapchainKHR` (image count/list, short listing) now
+  destroy the new chain; `acquire`'s out-of-date retry preserves `createSwapchain`'s cause instead of overwriting it
+  with the generic acquire sentence. `WindowPresentTest.ARebuildThatFailsIsRetriedByTheNextFrame` asserts the
+  `vk.window.acquire_failed` message names the pool's refusal.
+- **F6** bring-up main body: `choosePhysicalDevice` extracted file-local `Candidate` / `CandidateProbe` /
+  `probeCandidate` (queue family, feature queries, extension scan, floor refusal) and `reportFloorRefusal`; loop now
+  reads filter-then-rank. Behaviour neutral (`DeviceChoice`/backend cases).
+- **F7** diagnostic-reader gate: `Device::handles`, `debugMarkers`, `recordingNumbers`, `frameHeadStorageGrows` now take
+  `enterHostVerb` and return empty/zero on in-frame re-entry; `frameReport` is documented and kept as the one
+  concurrent-safe read (closed `answered_books_` + owner locks), as `VkMultiSessionTest` requires. Extended
+  `VkConcurrentFrameTest.AHostVerbCalledFromInsideAFrameIsRefusedInsteadOfHanging`.
+- **F8** planner context: `ContentPlanner::ResolveContext` bundles lock proof, command buffer, batch, admissions and
+  barrier tally once for `planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports`; `resolveFrameHead`
+  constructs it once; design §4.3/§2.16 updated.
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `test_vk` 324 cases / 49 suites (322 pass, 2 skips);
+  the 18 listed static gates green; wider `ctest` gate selection 21/22 (`check_translations` red on pre-existing
+  untouched app catalog drift).
+
+## 2026-12-23 — review 54: vk backend performance, bugs and 3D graphics standards compliance
+
+- **Page**: `.ai/research/graphics-2026-12-23-review-54-performance-bugs-and-3d-standards.md`. All seven findings
+  fixed (six P2, one P3); no public SDK API or ABI change; `test_vk` 331 cases / 50 suites (330 pass, 1 environment
+  skip); 18 static gates green.
+- **F1** target plan invalidation: `planTarget` compared the shape only, so `RenderTarget::setDepthPromotion` after a
+  build was ignored (`sampled_depth` is a build input). New `planTarget(const TargetDesc&, bool, const TargetDesc&)`
+  rebuilds when `shape` or `sampled_depth` differs; old `TargetInstance` overload forwards. `TargetTable::ensureLocked`
+  calls it directly. Tests: `CoreTargetPlanTest.ADepthPromotionChangeRebuildsTheTarget`,
+  `VkDeferredTest.ADepthPromotionChangeAfterTheBuildRebuildsThePicture`.
+- **F2** stand-in publication: 1x1 stand-ins were published on record, so a second concurrent driver could bind a view
+  filled only in the first driver's unsubmitted command buffer. Pending copies now live in `Batch::stand_ins[2]`;
+  `ensureStandIn` returns the driver's own pending copy; the shared table is filled on `batchCompleted` (competing copy
+  retired); `batchAbandoned` parks only that batch's pending stand-ins; `ContentPlanner::resolveTextures` uses the
+  returned per-batch `StandInViews` for the head. Test: `VkStandInTest.ADriverGetsItsOwnPendingStandInUntilTheFirstCopyCompletes`
+  (`StandInTest.cpp` added to `tests/test_vk/CMakeLists.txt`).
+- **F3** sampler compliance: `VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE` requires `samplerMirrorClampToEdge`
+  (`VUID-VkSamplerCreateInfo-addressModeU-01079`). `probeCandidate` queries the Vulkan 1.2 bit; `createDevice` chains
+  `VkPhysicalDeviceVulkan12Features` with it only when offered; `ContentImages::setSamplerMirrorClampToEdge` forwards
+  to the cache; `samplerFor` refuses mirror-clamp in any axis when absent (existing skipped-sampler path). Test:
+  `VkContentDrawTest.AMirrorClampSamplerIsServedOnlyWhenTheFeatureIsEnabled`.
+- **F4** polygon-mode compliance: `PolygonMode::Line/Point` emitted without `fillModeNonSolid`
+  (`VUID-vkCmdSetPolygonModeEXT-fillModeNonSolid-07424`). `StateMapping::polygonMode(PolygonMode, bool)` clamps to
+  `FILL`; `ContentCaches` carries `setFillModeNonSolid` (from `Feature::Wireframe`) and `ContentDraw` uses the gated
+  overload. Test: `VkStateMappingTest.PolygonModesAndTopologiesMapOneToOne` extended.
+- **F5** texture format features: image creation never checked `SAMPLED_IMAGE` / `TRANSFER_DST`
+  (`VUID-vkCmdCopyBufferToImage-dstImage-01997`, `VUID-VkImageViewCreateInfo-usage-02274`). Added
+  `textureFormatFeatures()` / `supportsTextureFormat()`; `ContentImages::create` (and `ContentCaches::create`) take
+  `VkPhysicalDevice`; `createImageEntry` queries format properties and refuses through the upload-failure path. Test:
+  `VkBackendTest.ATextureFormatIsUploadableOnlyWhenTheDeviceBacksSamplingAndTransfer`.
+- **F6** recording-path copies: `PassTarget` copies `RenderPassCompatibility` per pass, `TargetTable::ensureLocked`
+  rebuilt `TargetDesc` vectors per claim, `TargetInstance::desc` copied per call. `TargetObjects::compatibility()`
+  returns a const ref; `PassTarget` borrows a pointer to the record's `desc.shape` or `WindowTarget`'s cached
+  compatibility (refreshed on swapchain format change); `TargetTable` reuses `wanted_scratch_` under `map_mutex_` and
+  calls `planTarget(images.desc, images.built(), wanted)`. Test:
+  `VkContentTargetTest.APassTargetBorrowsTheRecordsCompatibilityInsteadOfCopyingIt`.
+- **F7** buffer bind shadow: vertex/index buffer binds were reissued every draw though the command buffer retains them.
+  `ContentDraw` shadows bound vertex buffers/offsets and index buffer, resets in `beginFrame`; added
+  `ContentDraw::bufferBinds()` and `RecordingNumbers::buffer_binds`. Test:
+  `VkContentDrawTest.ARepeatedBufferBindingIsNotIssuedTwice`.
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `test_vk` 331 cases / 50 suites (330 pass, 1 skip);
+  the 18 listed static gates green; validation layer active in device cases.
