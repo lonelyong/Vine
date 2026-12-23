@@ -1033,6 +1033,35 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   repeated vertex/index buffer binds were reissued per draw, now shadowed (`RecordingNumbers::buffer_binds`). All
   fixed; no public SDK API or ABI change; `test_vk` 331 cases / 50 suites (330 pass, 1 environment skip), 18 static
   gates green.
+- `graphics-2026-12-23-review-55-performance-maintainability-extensibility.md` — the fifty-fifth pass, a performance /
+  maintainability / extensibility pass over the same backend: F1 P2 `ContentGeometry::progressLocked` walked every
+  resident stream on each `contentNumbers()` call (twice per frame under the content lock), now incremental live
+  counters (`VkResidencyTest.AFrameWithManyDistinctStreamsUploadsEachOnceAndCountsThem`); F2 P2 `samplerFor` linearly
+  scanned the sampler vector, now a hash table keyed by `Sampler` with zero-normalized float hashing
+  (`VkContentImagesTest.SamplerCacheReusesEqualStatesAndRefusesInvalidOnes`); F3 P2 both caches' per-batch pending
+  uploads were vectors scanned per draw, now hash maps keyed by `ContentRef` / `StreamKey`
+  (`VkContentImagesTest.TwoTexturesInOneBatchAreBothPendingAndPublished`); F4 P2 `FrameScratch`'s set cache was a
+  `std::map` with no eviction at capacity (T69), now a hash map with a `max_cached_sets` capacity parameter and
+  least-recently-used stale-entry eviction that never evicts a set used in the current frame
+  (`VkFrameScratchTest.AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame`); F5 P2 `resolveTextures` resolved the
+  frame-level stand-ins and shadow sampler per draw packet, now once per `FrameHead`
+  (`VkContentPlannerTest.FrameLevelTextureFactsAreResolvedOncePerHead`); F6 P3 `ContentDraw::record` /
+  `recordFullscreen` duplicated their per-call prologue, now one `CallSetup` / `setupCall` helper. All fixed; no
+  public SDK API or ABI change; `test_vk` 336 cases / 53 suites (335 pass, 1 environment skip), 18 static gates green.
+- `graphics-2026-12-23-review-56-indexed-caches-and-allocation-hot-paths.md` — the fifty-sixth pass, a performance /
+  scalability pass over the same backend: F1 P2 `ContentPrograms::withdrawProgram` walked every resident program and
+  pipeline per identity, now grouped by identity in `program_variants` / `program_pipelines`
+  (`VkResidencyTest.ReleasingAProgramWithSeveralVariantsDropsEveryVariantAndPipeline`); F2 P2
+  `ContentImages::progress` walked every batch's pending uploads on each `contentNumbers()` call, now incremental
+  pending totals (`VkContentImagesTest.PendingTotalsFollowCompletedAbandonedReleasedUploads`); F3 P2 texture promotion
+  scanned every resident texture for the same id on first uploads, now a `resident_by_id` index
+  (`VkContentImagesTest.ManyTexturesInOneBatchPromoteAndReplaceByIdentity`); F4 P2 `MemoryAllocator::takeAt` allocated
+  a temporary `std::vector<Range>` per slice, now split in place (`VkMemoryAllocatorTest.ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly`);
+  F5 P3 `MemoryAllocator::blockOf` linearly scanned blocks on map/release/hostVisible, now a `blocks_by_id` index
+  (`VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`); F6 P2 every stale stream or released shape buffer
+  rescanned all geometry bindings, now batched (`VkResidencyTest.SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding`).
+  All fixed; no public SDK API or ABI change; `test_vk` 342 cases / 53 suites (340 pass, 2 environment skips), 18 static
+  gates green.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

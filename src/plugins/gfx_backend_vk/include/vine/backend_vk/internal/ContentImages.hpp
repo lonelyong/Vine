@@ -51,8 +51,9 @@ bool supportsTextureFormat(std::uint32_t optimal_tiling_features) noexcept;
  * @details
  * - WHAT IT OWNS. A `VkImage`, the `MemorySlice` it is bound into and a `VkImageView` per texture REVISION (keyed by
  *   the texture's IDENTITY - `Texture::ref()`, its `(id, revision)` - with a WEAK HANDLE of it so an entry can learn
- *   that the texture ended), a `VkSampler` per distinct `Sampler` value, and the 1x1 white 2D and cube images every absent
- *   material slot is bound to. The memory itself is the device pool's (see MemoryAllocator), not this cache's.
+ *   that the texture ended), a `VkSampler` per distinct `Sampler` value (a hash table keyed by the value, review 55),
+ *   and the 1x1 white 2D and cube images every absent material slot is bound to. The memory itself is the device
+ *   pool's (see MemoryAllocator), not this cache's.
  * - IT NAMES THE TEXTURE, IT DOES NOT HOLD IT (`N11` superseded). A share would keep the texture alive for as long as
  *   its image is cached, so the cache could never learn that the host let go - the exact silence the frame-end sweep
  *   exists to break. The weak handle answers "did it end" without owning; the KEY answers "which value is this" and is
@@ -346,6 +347,12 @@ class VN_BACKEND_VK_API ContentImages final {
         std::uint64_t live_bytes{ 0 };    ///< GPU bytes those images occupy now (the bytes they were uploaded from).
         std::uint32_t pending{ 0 };       ///< Copies recorded and NOT proven yet (see @ref batchCompleted).
         std::uint64_t pending_bytes{ 0 }; ///< The bytes those pending images were uploaded from.
+        /// Calls to @ref ensureStandIns over this cache's lifetime: the witness that a frame head resolves the
+        /// stand-ins once, not once per draw packet (review 55).
+        std::uint64_t stand_in_requests{ 0 };
+        /// Calls to @ref samplerFor over this cache's lifetime: the witness that the frame head asks the sampler
+        /// cache once per frame-level sampler, not once per packet (review 55).
+        std::uint64_t sampler_lookups{ 0 };
     };
 
     /**
@@ -440,6 +447,9 @@ class VN_BACKEND_VK_API ContentImages final {
      *   `MirrorClampToEdge` without the `samplerMirrorClampToEdge` feature (see @ref setSamplerMirrorClampToEdge) all
      *   answer no sampler and set @p why. The caller keeps its default sampler, so the draw runs with a stated state
      *   instead of a spec-invalid one.
+     * - THE CACHE IS A HASH TABLE KEYED BY THE VALUE (review 55): equal states share one row (including `-0.0F` and
+     *   `+0.0F`, which compare equal), so a session with many distinct sampler states does not pay a linear walk on
+     *   every textured slot. The device's `maxSamplerAllocationCount` ceiling still bounds the number of rows.
      *
      * @param sampler The read state (a value: equal state is one sampler).
      * @param held    The content lock proof (the caller holds the caches' lock).

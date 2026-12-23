@@ -9,11 +9,14 @@ add_executable(${TEST_NAME}
         BarrierPlanTest.cpp
         BuiltinProgramTest.cpp
         ContentDrawTest.cpp
+        ContentImagesTest.cpp
+        ContentPlannerTest.cpp
         ContentTargetTest.cpp
         ConcurrentFrameTest.cpp
         DeferredTest.cpp
         DeviceChoiceTest.cpp
         FrameRecordTest.cpp
+        FrameScratchTest.cpp
         HandlesTest.cpp
         HostWindowReadTest.cpp
         MemoryTest.cpp

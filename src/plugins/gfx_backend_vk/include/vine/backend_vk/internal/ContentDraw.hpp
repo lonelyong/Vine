@@ -274,6 +274,38 @@ class VN_BACKEND_VK_API ContentDraw final {
 
   private:
     /**
+     * @brief THE PER-CALL FACTS BOTH RECORD VERBS SHARE: the scope's command buffer, head, rectangle and shadow, the
+     *        sampled layout, the shadow view/sampler fallback, and the packed light and shadow blocks.
+     *
+     * @details
+     * - ONE PROLOGUE FOR TWO PATHS (`G1` / `G6`, review 55): a content draw and a full-screen draw resolve the same
+     *   shadow fallback, pack the same light block and build the same shadow block from the same packet facts; keeping
+     *   that in one helper is what stops the two paths from drifting on the shadow ABI or the sampled layout.
+     */
+    struct CallSetup {
+        VkCommandBuffer commands{ VK_NULL_HANDLE };
+        const FrameHead* head{ nullptr };
+        ShadowSource shadow{};
+        VkViewport viewport{};
+        VkRect2D scissor{};
+        VkImageLayout sampled_layout{};
+        VkImageView shadow_view{ VK_NULL_HANDLE };
+        VkSampler shadow_sampler{ VK_NULL_HANDLE };
+        vn::graphics::VineLightsBlock lights_block{};
+        vn::graphics::VineShadowBlock shadow_block{};
+        LightCounts packed_lights{};
+    };
+
+    /**
+     * @brief Resolves the per-call facts both record verbs share (see @ref CallSetup).
+     *
+     * @param scope The pass' recording scope (already validated by the caller).
+     * @param draw  The draw packet being recorded.
+     * @return The shared call facts.
+     */
+    [[nodiscard]] CallSetup setupCall(const DrawScope& scope, const vn::graphics::DrawPacket& draw) const noexcept;
+
+    /**
      * @brief WHAT THE LAST COMMANDS LEFT BOUND in this frame's command buffer: the shadow behind "state is a command
      *        WHEN IT CHANGES".
      *

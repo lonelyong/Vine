@@ -9,6 +9,7 @@
 #include <memory>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -124,7 +125,9 @@ struct ContentGeometry::Impl {
      *   driver's command buffer never named them - so the driver that completes frees only its own.
      */
     struct StreamBatch {
-        std::vector<std::shared_ptr<StreamEntry>>     pending;
+        /// Pending copies keyed by the bytes' identity: a frame that reads one buffer twice finds its own copy in
+        /// O(1) instead of walking every upload the batch recorded (review 55).
+        std::unordered_map<StreamKey, std::shared_ptr<StreamEntry>, StreamKeyHash> pending;
         std::vector<std::pair<VkBuffer, MemorySlice>> staging;
     };
     std::unordered_map<ContentBatchId, StreamBatch> batches;
@@ -140,11 +143,14 @@ struct ContentGeometry::Impl {
      */
     ResidencyClaims residency;
 
-    /// The books (see Progress): cumulative builds and releases; the live totals are counted from the tables, so a
-    /// hole a release left is never reported as resident.
+    /// The books (see Progress): cumulative builds and releases, plus the live totals maintained at the one place an
+    /// entry enters or leaves `streams` - so `progressLocked` is O(1) rather than a walk of every uploaded buffer on
+    /// every frame's `contentNumbers()` (review 55).
     std::uint64_t stream_builds_{ 0 };
     std::uint64_t stream_bytes_{ 0 };
     std::uint64_t stream_releases_{ 0 };
+    std::uint32_t streams_live_{ 0 };
+    std::uint64_t stream_bytes_live_{ 0 };
 
     void destroyBuffer(VkBuffer& buffer, MemorySlice& memory) const noexcept
     {
@@ -318,10 +324,15 @@ struct ContentGeometry::Impl {
         // frame that reads one buffer twice must not copy it twice, and another driver must not see it before the
         // copy is proven.
         StreamBatch& book = batches[batch];
-        for (const std::shared_ptr<StreamEntry>& pending : book.pending) {
-            if (pending != nullptr && !pending->sourceIsStale() && pending->key() == key) {
-                return pending;
+        if (const auto pending = book.pending.find(key); pending != book.pending.end()) {
+            if (pending->second != nullptr && !pending->second->sourceIsStale()) {
+                return pending->second;
             }
+            // A STALE PENDING COPY UNDER THIS KEY: retire it before filing the new copy under the same key, so the
+            // old entry's buffer is parked rather than dropped with the map node.
+            const std::shared_ptr<StreamEntry> stale = pending->second;
+            book.pending.erase(pending);
+            discardPending(stale);
         }
         // THE ENTRY IS PUBLISHED EVEN WHEN THE UPLOAD FAILS: remembering the refusal is what makes the next frame pay
         // nothing, and `failed` is what keeps it from being handed to a reader.
@@ -341,8 +352,9 @@ struct ContentGeometry::Impl {
         // PENDING IN THIS BATCH UNTIL ITS FENCE WAS WAITED (see batchCompleted / batchAbandoned): ONE publication rule
         // for a host-written stream and a copied one alike (`G6`) - a frame whose submission failed publishes nothing,
         // and the next frame uploads again. A mapped stream adds no staging buffer to the batch, only this entry.
-        book.pending.push_back(std::move(entry));
-        return book.pending.back();
+        const std::shared_ptr<StreamEntry> recorded = entry;
+        book.pending.emplace(key, std::move(entry));
+        return recorded;
     }
 
     /**
@@ -365,16 +377,38 @@ struct ContentGeometry::Impl {
      */
     bool withdrawStream(StreamTable::iterator entry)
     {
-        const std::shared_ptr<StreamEntry> doomed = std::move(entry->second);
-        streams.erase(entry);
+        const std::shared_ptr<StreamEntry> doomed = entry->second;
         if (doomed == nullptr) {
+            streams.erase(entry);
             return false;
         }
         clearBindings([&doomed](const std::shared_ptr<const StreamEntry>& named) { return named == doomed; });
-        if (doomed->buffer == VK_NULL_HANDLE) {
+        return eraseStream(entry);
+    }
+
+    /**
+     * @brief Removes one stream entry whose bindings have ALREADY been cleared, updates the books and parks its buffer.
+     *
+     * @details
+     * - THE SECOND HALF OF `withdrawStream`, split out so the bulk paths (`dropUploads` and `sweepUnheldStreams`, review
+     *   56) clear every affected binding in ONE pass over the geometries and then erase each entry without rescanning
+     *   every geometry per stream.
+     *
+     * @param entry The table iterator for the entry to erase (its readers were re-pointed by the caller).
+     * @return true when a live stream buffer was withdrawn.
+     */
+    bool eraseStream(StreamTable::iterator entry)
+    {
+        const std::shared_ptr<StreamEntry> doomed = std::move(entry->second);
+        streams.erase(entry);
+        if (doomed == nullptr || doomed->buffer == VK_NULL_HANDLE) {
             return false;
         }
         ++stream_releases_;
+        if (streams_live_ > 0U) {
+            --streams_live_;
+        }
+        stream_bytes_live_ = doomed->bytes <= stream_bytes_live_ ? stream_bytes_live_ - doomed->bytes : 0U;
         const std::weak_ptr<const void> named = doomed;
         releaseLater(named, [target = this, entry = std::move(doomed)]() { target->destroyBuffer(entry->buffer, entry->memory); });
         return true;
@@ -425,7 +459,7 @@ struct ContentGeometry::Impl {
             return;
         }
         StreamBatch& book = found->second;
-        for (std::shared_ptr<StreamEntry>& entry : book.pending) {
+        for (auto& [key, entry] : book.pending) {
             if (entry == nullptr) {
                 continue;
             }
@@ -433,8 +467,7 @@ struct ContentGeometry::Impl {
                 discardPending(entry);
                 continue;
             }
-            const StreamKey key      = entry->key();
-            const auto      existing = streams.find(key);
+            const auto existing = streams.find(key);
             if (existing != streams.end()) {
                 if (existing->second != nullptr && !existing->second->failed && !existing->second->sourceIsStale()) {
                     discardPending(entry); // a live row with these bytes is there already
@@ -444,6 +477,8 @@ struct ContentGeometry::Impl {
             }
             const std::shared_ptr<StreamEntry> published = entry;
             streams.emplace(key, published);
+            ++streams_live_;
+            stream_bytes_live_ += published->bytes;
         }
         book.pending.clear();
         for (auto& [buffer, memory] : book.staging) {
@@ -470,7 +505,8 @@ struct ContentGeometry::Impl {
             return;
         }
         StreamBatch& book = found->second;
-        for (std::shared_ptr<StreamEntry>& entry : book.pending) {
+        for (auto& [key, entry] : book.pending) {
+            (void)key;
             discardPending(entry);
         }
         book.pending.clear();
@@ -559,17 +595,28 @@ struct ContentGeometry::Impl {
      */
     void sweepUnheldStreams()
     {
-        for (auto entry = streams.begin(); entry != streams.end();) {
-            auto next = entry;
-            ++next;
-            const std::shared_ptr<StreamEntry>& upload = entry->second;
-            if (upload != nullptr && upload->sourceIsStale()) {
-                // WITHDRAWING CLEARS EVERY READER FIRST (`withdrawStream`): a binding that names these bytes would
-                // otherwise keep the entry alive forever - the park waits on every share, and a geometry that is
-                // never drawn again would never re-resolve it.
-                (void)withdrawStream(entry);
+        // COLLECT FIRST, CLEAR BINDINGS ONCE (review 56): withdrawing one stream at a time walked every geometry per
+        // stale upload, so a frame end that collected many deleted buffers was quadratic. One pass clears every reader
+        // of every stale entry; the second pass erases and parks them.
+        std::vector<StreamTable::iterator> stale;
+        for (auto entry = streams.begin(); entry != streams.end(); ++entry) {
+            if (entry->second != nullptr && entry->second->sourceIsStale()) {
+                stale.push_back(entry);
             }
-            entry = next;
+        }
+        if (stale.empty()) {
+            return;
+        }
+        std::unordered_set<const StreamEntry*> doomed;
+        doomed.reserve(stale.size());
+        for (const StreamTable::iterator entry : stale) {
+            (void)doomed.insert(entry->second.get());
+        }
+        clearBindings([&doomed](const std::shared_ptr<const StreamEntry>& named) {
+            return doomed.find(named.get()) != doomed.end();
+        });
+        for (const StreamTable::iterator entry : stale) {
+            (void)eraseStream(entry);
         }
     }
 
@@ -590,12 +637,37 @@ struct ContentGeometry::Impl {
      */
     std::size_t dropUploads(const void* buffer)
     {
-        clearBindings([buffer](const std::shared_ptr<const StreamEntry>& upload) { return upload->sourceAddress() == buffer; });
+        const void*        listed[1]{ buffer };
+        const std::span<const void*> buffers{ listed, 1U };
+        return dropUploads(buffers);
+    }
+
+    /**
+     * @brief Drops every upload of any buffer in @p buffers: readers are cleared in one pass, then the entries are
+     *        erased and their buffers parked.
+     *
+     * @details
+     * - ONE PASS PER TABLE, NOT ONE PER BUFFER (review 56): a geometry release names every channel, primitive index
+     *   and primitive instance buffer of its shape, so clearing and erasing once per buffer walked every geometry and
+     *   stream once per shape buffer.
+     *
+     * @param buffers Buffer addresses to drop (null entries are ignored).
+     * @return Uploaded streams dropped.
+     */
+    std::size_t dropUploads(const std::span<const void*> buffers)
+    {
+        if (buffers.empty()) {
+            return 0;
+        }
+        const auto listed = [buffers](const void* address) {
+            return address != nullptr && std::find(buffers.begin(), buffers.end(), address) != buffers.end();
+        };
+        clearBindings([&listed](const std::shared_ptr<const StreamEntry>& upload) { return listed(upload->sourceAddress()); });
         std::size_t dropped = 0;
         for (auto it = streams.begin(); it != streams.end();) {
             auto next = it;
             ++next;
-            if (it->second != nullptr && it->second->sourceAddress() == buffer && withdrawStream(it)) {
+            if (it->second != nullptr && listed(it->second->sourceAddress()) && eraseStream(it)) {
                 ++dropped;
             }
             it = next;
@@ -1045,6 +1117,8 @@ struct ContentGeometry::Impl {
             }
         }
         streams.clear();
+        streams_live_      = 0;
+        stream_bytes_live_ = 0;
     }
 
     /** @brief Destroys every unproven stream copy and its staging buffer (teardown only: the device is idle). */
@@ -1052,7 +1126,8 @@ struct ContentGeometry::Impl {
     {
         for (auto& [batch, book] : batches) {
             (void)batch;
-            for (std::shared_ptr<StreamEntry>& entry : book.pending) {
+            for (auto& [key, entry] : book.pending) {
+                (void)key;
                 if (entry != nullptr) {
                     destroyBuffer(entry->buffer, entry->memory);
                 }
@@ -1072,19 +1147,14 @@ struct ContentGeometry::Impl {
     Progress progressLocked() const noexcept
     {
         Progress out;
-        out.stream_builds   = stream_builds_;
-        out.stream_bytes    = stream_bytes_;
-        out.stream_releases = stream_releases_;
-        // LIVE, FROM THE TABLE: ONE ROW PER UPLOADED BUFFER, so two geometries (or two channels) that share an arena
-        // count once - which is the number the residency question is actually about, and the number a release of one
-        // `Buffer` moves.
-        for (const auto& [key, entry] : streams) {
-            (void)key;
-            if (entry != nullptr && entry->buffer != VK_NULL_HANDLE) {
-                ++out.streams_live;
-                out.stream_bytes_live += entry->bytes;
-            }
-        }
+        out.stream_builds     = stream_builds_;
+        out.stream_bytes      = stream_bytes_;
+        out.stream_releases   = stream_releases_;
+        // LIVE, FROM THE INCREMENTAL BOOKS: ONE ROW PER UPLOADED BUFFER, so two geometries (or two channels) that share
+        // an arena count once - which is the number the residency question is actually about, and the number a release
+        // of one `Buffer` moves. Maintained where `streams` changes, so a frame's report costs O(1), not O(streams).
+        out.streams_live      = streams_live_;
+        out.stream_bytes_live = stream_bytes_live_;
         // The uploads are streams too: a command that read one paid for its bytes and fills a row of the same ledger
         // (see ResidencyKind::Geometry), so a host release that drops one is visible there like any other.
         return out;
@@ -1113,9 +1183,11 @@ struct ContentGeometry::Impl {
         table            = nullptr;
         device           = VK_NULL_HANDLE;
         allocator        = nullptr;
-        stream_builds_   = 0;
-        stream_bytes_    = 0;
-        stream_releases_ = 0;
+        stream_builds_     = 0;
+        stream_bytes_      = 0;
+        stream_releases_   = 0;
+        streams_live_      = 0;
+        stream_bytes_live_ = 0;
     }
 };
 
@@ -1222,23 +1294,26 @@ std::size_t ContentGeometry::releaseGeometry(const vn::sptr<const vn::graphics::
     // content reads, so the announcement takes those uploads away and every OTHER geometry that shares them is
     // re-pointed at a hole - which is what lets the residency row drop now and the next frame upload exactly what left.
     // A frame still recording keeps what it resolved (the replaced entries keep the shares).
+    std::vector<const void*> named_buffers;
+    named_buffers.reserve(description->channels().size() + description->primitives().size() * 2U);
     for (const vn::graphics::GeometryChannel& channel : description->channels()) {
         if (channel.channel.values != nullptr) {
-            (void)impl->dropUploads(channel.channel.values.get());
+            named_buffers.push_back(channel.channel.values.get());
         }
     }
     for (const vn::graphics::Primitive& primitive : description->primitives()) {
         if (primitive.indices.values != nullptr) {
-            (void)impl->dropUploads(primitive.indices.values.get());
+            named_buffers.push_back(primitive.indices.values.get());
         }
         // A PRIMITIVE'S OWN INSTANCE SLICE IS ONE OF THE SHAPE'S BUFFERS (`Primitive::instance_transforms`; the engine
         // copies it onto each draw, see DrawListBake). A slice a DRAW carries instead is a draw argument and stays -
         // the division `vk-backend.md` 2.5 states for every upload, and the reason this loop names the shape and not
         // the commands a frame happened to record.
         if (primitive.instance_transforms.values != nullptr) {
-            (void)impl->dropUploads(primitive.instance_transforms.values.get());
+            named_buffers.push_back(primitive.instance_transforms.values.get());
         }
     }
+    (void)impl->dropUploads(named_buffers);
     // THE ENTRY LEAVES LAST, so nothing this call did is undone by its own withdrawal.
     (void)impl->withdrawGeometry(found);
     return 1;

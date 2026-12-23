@@ -519,3 +519,97 @@ TEST(VkResidencyTest, AnInstanceBufferEditedEveryFrameLeavesOneUpload)
 
     backend->shutdown();
 }
+
+TEST(VkResidencyTest, AFrameWithManyDistinctStreamsUploadsEachOnceAndCountsThem)
+{
+    // REVIEW 55: the per-batch pending lookup is keyed by the bytes' identity (not a linear walk), and the live stream
+    // totals are maintained incrementally (not recomputed by walking the table on every `contentNumbers()` call). A
+    // frame with many distinct buffers exercises both paths, and releasing one geometry proves the live counters move
+    // with the table.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    constexpr std::size_t kGeometryCount = 8U;
+    std::vector<sptr<Geometry>> geometries;
+    geometries.reserve(kGeometryCount);
+    for (std::size_t index = 0U; index < kGeometryCount; ++index) {
+        const sptr<const vn::Buffer<float>> positions = vn::make_shared<vn::Buffer<float>>(
+            std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
+        const sptr<const vn::Buffer<std::uint32_t>> indices =
+            vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U });
+        geometries.push_back(triangleOver(positions, indices));
+    }
+
+    const sptr<ShaderProgram>          program  = makeProgram();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<RenderTarget>           target   = makeTarget();
+
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), geometryPacket(geometries, program, material))), PresentOutcome::Skipped);
+    const FrameReport built = backend->frameReport();
+    ASSERT_TRUE(built.uploads.has_value());
+    EXPECT_EQ(built.uploads->stream_uploads, kGeometryCount * 2U) << "each distinct buffer must upload once";
+    EXPECT_EQ(built.uploads->stream_bytes, kGeometryCount * (36U + 12U));
+    const std::optional<ResidencyRow> resident = rowOf(built, ResidencyKind::Geometry);
+    ASSERT_TRUE(resident.has_value());
+    EXPECT_EQ(resident->live, kGeometryCount * 2U);
+    EXPECT_EQ(resident->bytes.value_or(0U), kGeometryCount * (36U + 12U));
+
+    // RELEASING ONE GEOMETRY DROPS ITS TWO UPLOADS: the incremental live totals must follow the table exactly.
+    ASSERT_TRUE(backend->releaseContent(geometries.back().get()));
+    const std::optional<ResidencyRow> after_release = rowOf(backend->frameReport(), ResidencyKind::Geometry);
+    ASSERT_TRUE(after_release.has_value());
+    EXPECT_EQ(after_release->live, (kGeometryCount - 1U) * 2U);
+    EXPECT_EQ(after_release->bytes.value_or(0U), (kGeometryCount - 1U) * (36U + 12U));
+
+    backend->shutdown();
+}
+
+TEST(VkResidencyTest, SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding)
+{
+    // REVIEW 56: a frame-end sweep with several stale streams clears every affected geometry binding in one pass and
+    // then erases/parks each entry, instead of rescanning every geometry per stream. The visible contract is unchanged:
+    // deleting every geometry drops every stream and leaves the geometry residency row at zero.
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    constexpr std::size_t    kGeometryCount = 6U;
+    const sptr<RenderTarget> target         = makeTarget();
+    {
+        std::vector<sptr<Geometry>> geometries;
+        geometries.reserve(kGeometryCount);
+        for (std::size_t index = 0U; index < kGeometryCount; ++index) {
+            const sptr<const vn::Buffer<float>> positions = vn::make_shared<vn::Buffer<float>>(
+                std::vector<float>{ -0.75F, -0.75F, 0.5F, 0.75F, -0.75F, 0.5F, 0.0F, 0.75F, 0.5F });
+            const sptr<const vn::Buffer<std::uint32_t>> indices =
+                vn::make_shared<vn::Buffer<std::uint32_t>>(std::vector<std::uint32_t>{ 0U, 1U, 2U });
+            geometries.push_back(triangleOver(positions, indices));
+        }
+        const sptr<ShaderProgram>          program  = makeProgram();
+        const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+        ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), geometryPacket(geometries, program, material)), nullptr),
+                  PresentOutcome::Skipped);
+        const std::optional<ResidencyRow> resident = rowOf(backend->frameReport(), ResidencyKind::Geometry);
+        ASSERT_TRUE(resident.has_value());
+        ASSERT_EQ(resident->live, kGeometryCount * 2U);
+    }
+
+    // The last geometry reference is gone: the next frame's end sweep withdraws every geometry entry and every stream
+    // it named, clearing bindings in one pass and parking all buffers.
+    const std::vector<sptr<Geometry>> none;
+    const sptr<ShaderProgram>          program  = makeProgram();
+    const sptr<vn::graphics::Material> material = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    ASSERT_EQ(backend->executeFrame(drawingFrame(target.get(), geometryPacket(none, program, material)), nullptr), PresentOutcome::Skipped);
+    const std::optional<ResidencyRow> after = rowOf(backend->frameReport(), ResidencyKind::Geometry);
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(after->live, 0U);
+    EXPECT_EQ(after->bytes.value_or(1U), 0U);
+    EXPECT_EQ(after->retired.value_or(0U), kGeometryCount * 2U);
+
+    backend->shutdown();
+}

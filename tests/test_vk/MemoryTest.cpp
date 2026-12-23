@@ -517,6 +517,98 @@ TEST(VkMemoryAllocatorTest, FreeNeighboursMergeSoThePoolIsReused)
     EXPECT_EQ(fixture.allocator.stats().used_bytes, 0U) << "released slices still count as used";
 }
 
+TEST(VkMemoryAllocatorTest, ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly)
+{
+    // REVIEW 56: `takeAt` used to build a temporary `std::vector<Range>` on every allocation. It now overwrites the
+    // free range in place and inserts at most two remainders through a small stack array. This case exercises the
+    // exact-fit path (the second half fills the trailing free range exactly) and the split/remerge invariant.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    constexpr VkDeviceSize kHalf = AllocationDevice::kBlockBytes / 2U;
+    vn::backend_vk::MemorySlice first = fixture.allocator.allocate(AllocationDevice::requirement(kHalf, 256U),
+                                                                  vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                  vn::backend_vk::MemoryTiling::Linear);
+    vn::backend_vk::MemorySlice second = fixture.allocator.allocate(AllocationDevice::requirement(kHalf, 256U),
+                                                                   vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                   vn::backend_vk::MemoryTiling::Linear);
+    ASSERT_TRUE(first.valid());
+    ASSERT_TRUE(second.valid());
+    const vn::backend_vk::MemoryStats full = fixture.allocator.stats();
+    EXPECT_EQ(full.blocks, 1U);
+    EXPECT_EQ(full.used_bytes, AllocationDevice::kBlockBytes);
+    EXPECT_EQ(full.free_bytes, 0U) << "an exact-fit allocation left a free range behind";
+
+    fixture.allocator.release(first);
+    fixture.allocator.release(second);
+    const vn::backend_vk::MemoryStats empty = fixture.allocator.stats();
+    EXPECT_EQ(empty.used_bytes, 0U);
+    EXPECT_EQ(empty.free_bytes, AllocationDevice::kBlockBytes);
+    EXPECT_EQ(empty.largest_free_run, AllocationDevice::kBlockBytes) << "the two halves did not merge back";
+    EXPECT_EQ(empty.blocks_live, 1U) << "the last block of a type stays warm";
+}
+
+TEST(VkMemoryAllocatorTest, BlocksAreFoundByIdAfterGrowthAndRelease)
+{
+    // REVIEW 56: `blockOf` used to walk every block for each map/release/hostVisible. Slices carry the block id, so
+    // the pool now indexes blocks by id. Three whole-block slices force three blocks, then release two of them
+    // (destroying those blocks and their index rows) and reuse the warm last block for a fourth allocation.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the allocator can be opened on";
+    }
+
+    constexpr VkDeviceSize kBlock = AllocationDevice::kBlockBytes;
+    vn::backend_vk::MemorySlice a = fixture.allocator.allocate(AllocationDevice::requirement(kBlock, 256U),
+                                                                    vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                    vn::backend_vk::MemoryTiling::Linear);
+    vn::backend_vk::MemorySlice b = fixture.allocator.allocate(AllocationDevice::requirement(kBlock, 256U),
+                                                                    vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                    vn::backend_vk::MemoryTiling::Linear);
+    vn::backend_vk::MemorySlice c = fixture.allocator.allocate(AllocationDevice::requirement(kBlock, 256U),
+                                                                    vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                                    vn::backend_vk::MemoryTiling::Linear);
+    ASSERT_TRUE(a.valid());
+    ASSERT_TRUE(b.valid());
+    ASSERT_TRUE(c.valid());
+    const vn::backend_vk::MemoryStats three = fixture.allocator.stats();
+    EXPECT_EQ(three.blocks_live, 3U);
+    EXPECT_EQ(three.used_bytes, 3U * kBlock);
+
+    // The lookup by id agrees across every slice: they share one memory type, so their host-visibility answer is one
+    // type property read through three distinct block ids.
+    const bool host_visible = fixture.allocator.hostVisible(a);
+    EXPECT_EQ(fixture.allocator.hostVisible(b), host_visible);
+    EXPECT_EQ(fixture.allocator.hostVisible(c), host_visible);
+
+    fixture.allocator.release(a);
+    fixture.allocator.release(b);
+    const vn::backend_vk::MemoryStats two_released = fixture.allocator.stats();
+    EXPECT_EQ(two_released.blocks_live, 1U) << "two wholly free non-last blocks were not destroyed";
+    EXPECT_EQ(two_released.used_bytes, kBlock);
+
+    fixture.allocator.release(c);
+    EXPECT_FALSE(c.valid());
+    const vn::backend_vk::MemoryStats all_released = fixture.allocator.stats();
+    EXPECT_EQ(all_released.used_bytes, 0U);
+    EXPECT_EQ(all_released.blocks_live, 1U) << "the last block stays warm";
+    EXPECT_EQ(all_released.free_bytes, kBlock);
+
+    // The warm block is still findable by id and serves the next whole-block allocation without creating another.
+    vn::backend_vk::MemorySlice d = fixture.allocator.allocate(AllocationDevice::requirement(kBlock, 256U),
+                                                               vn::backend_vk::MemoryPurpose::DeviceLocal,
+                                                               vn::backend_vk::MemoryTiling::Linear);
+    ASSERT_TRUE(d.valid());
+    const vn::backend_vk::MemoryStats reused = fixture.allocator.stats();
+    EXPECT_EQ(reused.blocks_live, 1U);
+    EXPECT_EQ(reused.blocks, three.blocks) << "the warm block was not reused";
+    EXPECT_EQ(reused.used_bytes, kBlock);
+    EXPECT_EQ(fixture.allocator.hostVisible(d), host_visible);
+    fixture.allocator.release(d);
+}
+
 TEST(VkMemoryAllocatorTest, AStreamLandsInTheLargestDeviceLocalHeapAndIsWritableOnlyWhereThatHeapIsHostVisible)
 {
     // T67: a content stream lives in the device's LARGEST device-local heap - a small BAR-exposed host-visible window

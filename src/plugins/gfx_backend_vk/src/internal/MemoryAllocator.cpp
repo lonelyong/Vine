@@ -1,10 +1,12 @@
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 
 #include <algorithm>
+#include <array>
 #include <mutex>
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -218,7 +220,10 @@ struct MemoryAllocator::Impl {
     VkDeviceSize                      granularity{ 1 };
     MemoryBlockSizes                  block_sizes{};
     std::vector<std::unique_ptr<Block>> blocks{};
-    std::uint32_t                     next_block_id{ 1 };
+    /// Block lookup by the id a slice carries (review 56): map/release/hostVisible find their block in O(1) instead of
+    /// walking every block the pool opened.
+    std::unordered_map<std::uint32_t, Block*> blocks_by_id{};
+    std::uint32_t                            next_block_id{ 1 };
 
     /**
      * @brief Gets the pool's numbers WITH the lock held (the caller owns it; see @c lock).
@@ -285,12 +290,8 @@ struct MemoryAllocator::Impl {
     /** @brief Finds a block by the id a slice carries (null when this allocator does not own it). */
     Block* blockOf(const std::uint32_t id) noexcept
     {
-        for (const auto& block : blocks) {
-            if (block->id == id) {
-                return block.get();
-            }
-        }
-        return nullptr;
+        const auto found = blocks_by_id.find(id);
+        return found != blocks_by_id.end() ? found->second : nullptr;
     }
 
     /**
@@ -353,17 +354,34 @@ struct MemoryAllocator::Impl {
     {
         const Range free = block.ranges[index];
         const Range live{ offset, size, tiling, true };
+        const bool  leading  = offset > free.offset;
+        const bool  trailing = live.end() < free.end();
+        const auto  at       = block.ranges.begin() + static_cast<std::ptrdiff_t>(index);
 
-        std::vector<Range> replacement;
-        if (offset > free.offset) {
-            replacement.push_back(Range{ free.offset, offset - free.offset, tiling, false });
+        // IN PLACE, WITH NO TEMPORARY ALLOCATION (review 56): the old body built a `std::vector<Range>` for every
+        // allocation. The three shapes are the same invariant the note states; an exact fit simply overwrites the row.
+        if (!leading && !trailing) {
+            *at = live;
+            return;
         }
-        replacement.push_back(live);
-        if (live.end() < free.end()) {
-            replacement.push_back(Range{ live.end(), free.end() - live.end(), tiling, false });
+        if (!leading) {
+            *at = live;
+            if (trailing) {
+                block.ranges.insert(at + 1, Range{ live.end(), free.end() - live.end(), tiling, false });
+            }
+            return;
         }
-        block.ranges.erase(block.ranges.begin() + static_cast<std::ptrdiff_t>(index));
-        block.ranges.insert(block.ranges.begin() + static_cast<std::ptrdiff_t>(index), replacement.begin(), replacement.end());
+        *at = Range{ free.offset, offset - free.offset, tiling, false };
+        if (trailing) {
+            const std::array<Range, 2U> inserted{
+                live,
+                Range{ live.end(), free.end() - live.end(), tiling, false },
+            };
+            block.ranges.insert(at + 1, inserted.begin(), inserted.end());
+        }
+        else {
+            block.ranges.insert(at + 1, live);
+        }
     }
 
     /**
@@ -419,10 +437,12 @@ struct MemoryAllocator::Impl {
             return nullptr;
         }
         blocks.push_back(std::move(block));
+        Block* const created = blocks.back().get();
+        blocks_by_id.emplace(created->id, created);
         ++numbers.blocks;
         numbers.reserved_bytes += wanted;
         numbers.blocks_live = static_cast<std::uint32_t>(blocks.size());
-        return blocks.back().get();
+        return created;
     }
 };
 
@@ -478,6 +498,7 @@ void MemoryAllocator::close() noexcept
         }
     }
     impl->blocks.clear();
+    impl->blocks_by_id.clear();
     impl->next_block_id = 1;
     impl->numbers       = MemoryStats{};
     impl->table         = nullptr;
@@ -745,10 +766,12 @@ void MemoryAllocator::release(MemorySlice& slice) noexcept
             }
             impl->table->vkFreeMemory(impl->device, block->memory, nullptr);
             impl->numbers.reserved_bytes -= block->size;
-            const auto position = std::find_if(impl->blocks.begin(), impl->blocks.end(), [id = block->id](const auto& other) {
+            const std::uint32_t id       = block->id;
+            const auto position = std::find_if(impl->blocks.begin(), impl->blocks.end(), [id](const auto& other) {
                 return other->id == id;
             });
             impl->blocks.erase(position);
+            impl->blocks_by_id.erase(id);
             impl->numbers.blocks_live = static_cast<std::uint32_t>(impl->blocks.size());
         }
     }

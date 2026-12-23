@@ -16,10 +16,13 @@ VN_BACKEND_VK_NS_BEGIN
 
 namespace detail {
 
-/// @brief How many descriptor sets the frame scratch's pool may hold before it is exhausted.
+/// @brief The DEFAULT number of cached descriptor sets a frame scratch holds before it evicts a stale one.
 ///
 /// A set is a BINDING OF RESOURCES now, not a draw: the per-draw variation is a dynamic offset, so the cache holds
-/// one set per (texture set, shadow map) and a scene with hundreds of materials still fits comfortably.
+/// one set per (texture set, shadow map) and a scene with hundreds of materials still fits comfortably. The capacity
+/// is a parameter of `FrameScratch::create` (defaulting here) so the pool sizing and the eviction trigger have one
+/// owner, and a miss at capacity evicts the least-recently-used set that was not used in the current frame (review 55
+/// / backlog T69) instead of failing the draw while stale entries sit in the cache.
 inline constexpr std::uint32_t kMaxCachedSets = 1024U;
 
 /// @brief The ring's first capacity: 256 KiB of constants is ~650 draws of one slice each (see FrameScratch).
@@ -49,8 +52,10 @@ inline constexpr std::uint64_t kSetSweepIntervalFrames = 120U;
  *   They are BORROWED: the owner must destroy this scratch before it destroys the layouts and the device.
  * - THE SET CACHE IS THE FRAME'S, and it is safe because a set names resources that are stable across frames: a
  *   content set depends on the five texture views and the shadow map, a full-screen set on the source's views and the map.
- *   The per-draw variation arrives as a DYNAMIC OFFSET, so one set serves every draw that names the same resources -
- *   and eviction is a frame count, not a "did anybody use it during this frame" question.
+ *   The per-draw variation arrives as a DYNAMIC OFFSET, so one set serves every draw that names the same resources.
+ *   Unused sets are swept after a frame count; when the cache is full, a miss evicts the least-recently-used set that
+ *   was NOT used in the current frame (a set named by an earlier command of this command buffer must stay alive until
+ *   the frame is submitted), and only a frame that used every cached set reports the pool exhausted.
  * - THE RING IS A SLICE OF THE DEVICE'S MEMORY POOL. `slicePointer()` answers the mapped address, and the recorder
  *   writes the ABI's blocks there; this type states the layout's OFFSETS (material, lights, draw, shadow) because they
  *   follow the device's `minUniformBufferOffsetAlignment`, not because it knows what the blocks mean.
@@ -88,6 +93,8 @@ class VN_BACKEND_VK_API FrameScratch final {
      * @param content_set_layout Set 0 of a content program (borrowed).
      * @param draw_set_layout    Set 1 of a content program (borrowed).
      * @param screen_set_layout  Set 0 of a full-screen program (borrowed).
+     * @param max_cached_sets    Cached-set capacity (0 selects @ref detail::kMaxCachedSets); the pool is sized from
+     *                           this one number and a miss at capacity evicts a set not used in the current frame.
      * @return true when the pool and the ring exist.
      */
     [[nodiscard]] bool create(const VolkDeviceTable& table,
@@ -96,7 +103,8 @@ class VN_BACKEND_VK_API FrameScratch final {
                               std::uint32_t          uniform_alignment,
                               VkDescriptorSetLayout  content_set_layout,
                               VkDescriptorSetLayout  draw_set_layout,
-                              VkDescriptorSetLayout  fullscreen_set_layout);
+                              VkDescriptorSetLayout  fullscreen_set_layout,
+                              std::uint32_t          max_cached_sets = detail::kMaxCachedSets);
 
     /** @brief Destroys every object this scratch owns (idempotent; safe before @ref create). */
     void destroy() noexcept;

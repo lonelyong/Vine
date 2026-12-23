@@ -572,6 +572,67 @@ TEST(VkResidencyTest, ReleasingAProgramLowersTheCompiledHalvesAndKeepsTheStreams
     backend->shutdown();
 }
 
+TEST(VkResidencyTest, ReleasingAProgramWithSeveralVariantsDropsEveryVariantAndPipeline)
+{
+    // REVIEW 56: program withdrawal is indexed by program identity. One program drawn with an untextured and a textured
+    // material compiles two variant rows and two pipelines under the same identity; releasing it once must drop both
+    // rows and both pipelines (and the next frame must compile both again).
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    Content content = makeContent();
+    auto image = vn::make_shared<vn::imaging::Image>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
+    const std::span<std::byte> texel = image->mipData(0);
+    texel[0] = std::byte{ 255U };
+    texel[1] = std::byte{ 255U };
+    texel[2] = std::byte{ 255U };
+    texel[3] = std::byte{ 255U };
+    const auto texture = vn::make_shared<Texture2D>(1, 1, vn::imaging::PixelFormat::Rgba8Srgb);
+    texture->setImage(image);
+
+    const sptr<vn::graphics::Material> plain    = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    const sptr<vn::graphics::Material> textured = makeMaterial(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+    textured->setTexture(TextureSlot::BaseColor, texture);
+
+    auto commands = std::make_shared<std::vector<DrawItem>>();
+    for (const sptr<vn::graphics::Material>& material : { plain, textured }) {
+        DrawItem command(content.geometry, material, vn::math::Mat4d{});
+        command.program              = content.program;
+        command.program_description  = content.program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        commands->push_back(std::move(command));
+    }
+    DrawPacket draw;
+    draw.kind        = DrawKind::Scene;
+    draw.view.camera = identityCamera();
+    draw.commands    = commands;
+    const sptr<RenderTarget> target = makeTarget();
+    const FrameDescription   frame  = drawingFrame(target.get(), std::move(draw));
+
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    const std::optional<ResidencyRow> before = rowOf(backend->frameReport(), ResidencyKind::Programs);
+    ASSERT_TRUE(before.has_value());
+    ASSERT_EQ(before->live, 2U) << "two variants of one program compile two pipelines";
+
+    const std::uint64_t pipelines_created = device->contentPipelines();
+    ASSERT_TRUE(backend->releaseContent(content.program.get()));
+    const std::optional<ResidencyRow> after = rowOf(backend->frameReport(), ResidencyKind::Programs);
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(after->live, 0U) << "one program release must drop every variant row and pipeline of the identity";
+    EXPECT_EQ(after->retired.value_or(0U), 2U);
+
+    ASSERT_EQ(backend->executeFrame(frame, nullptr), PresentOutcome::Skipped);
+    EXPECT_GE(device->contentPipelines() - pipelines_created, 2U) << "both variants were compiled again";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::InitFailed), 0U);
+    backend->shutdown();
+}
+
 TEST(VkResidencyTest, ReleasingATextureLowersTheImageResidency)
 {
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });

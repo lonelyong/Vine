@@ -3,8 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <map>
+#include <cstdint>
 #include <memory>
+#include <unordered_map>
 #include <utility>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
@@ -80,28 +81,40 @@ struct FrameScratch::Impl {
         VkImageView                              shadow{ VK_NULL_HANDLE };
         VkSampler                                shadow_sampler{ VK_NULL_HANDLE };
 
-        bool operator<(const SetKey& other) const
+        bool operator==(const SetKey& other) const noexcept
         {
-            if (fullscreen != other.fullscreen) {
-                return fullscreen < other.fullscreen;
+            return fullscreen == other.fullscreen && views == other.views && samplers == other.samplers && shadow == other.shadow &&
+                   shadow_sampler == other.shadow_sampler;
+        }
+    };
+    /// @brief Hashes a SetKey over exactly the fields its equality reads (review 55: the per-draw lookup is a hash
+    ///        probe, not a tree walk comparing up to thirteen handles).
+    struct SetKeyHash {
+        std::size_t operator()(const SetKey& key) const noexcept
+        {
+            std::size_t hash = 0;
+            const auto  mix  = [&hash](const std::uint64_t value) noexcept {
+                hash ^= static_cast<std::size_t>(value) + 0x9e3779b97f4a7c15ULL + (hash << 6U) + (hash >> 2U);
+            };
+            mix(key.fullscreen ? 1U : 0U);
+            for (const VkImageView view : key.views) {
+                mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(view)));
             }
-            if (views != other.views) {
-                return views < other.views;
+            for (const VkSampler sampler : key.samplers) {
+                mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(sampler)));
             }
-            if (samplers != other.samplers) {
-                return samplers < other.samplers;
-            }
-            if (shadow != other.shadow) {
-                return shadow < other.shadow;
-            }
-            return shadow_sampler < other.shadow_sampler;
+            mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.shadow)));
+            mix(static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(key.shadow_sampler)));
+            return hash;
         }
     };
     struct SetEntry {
         VkDescriptorSet set{ VK_NULL_HANDLE };
         std::uint64_t   last_frame{ 0 };
     };
-    std::map<SetKey, SetEntry> sets;
+    std::unordered_map<SetKey, SetEntry, SetKeyHash> sets;
+    /// Cached-set capacity (see create): one owner for the pool sizing and the eviction trigger.
+    std::uint32_t max_cached_sets{ detail::kMaxCachedSets };
     /// The per-draw set: its only binding is the ring's draw block, so ONE handle serves every draw of a generation.
     VkDescriptorSet draw_set{ VK_NULL_HANDLE };
     /// Frames this scratch has begun - the stamp a cached set is evicted by.
@@ -447,6 +460,36 @@ struct FrameScratch::Impl {
         }
     }
 
+    /**
+     * @brief Frees the least-recently-used cached set that was NOT used in the current frame.
+     *
+     * @details
+     * - A SET NAMED BY AN EARLIER COMMAND OF THIS FRAME'S COMMAND BUFFER MUST STAY ALIVE until the frame is submitted:
+     *   freeing and reallocating it for a later draw would change what the earlier recorded command binds. So only
+     *   entries with `last_frame < frame_index` are candidates; a frame that used every cached set cannot evict and
+     *   the caller reports the pool exhausted as before.
+     *
+     * @return true when one stale set was freed, false when every cached set was used this frame.
+     */
+    bool evictOneStaleSet() noexcept
+    {
+        auto victim = sets.end();
+        for (auto entry = sets.begin(); entry != sets.end(); ++entry) {
+            if (entry->second.last_frame >= frame_index) {
+                continue;
+            }
+            if (victim == sets.end() || entry->second.last_frame < victim->second.last_frame) {
+                victim = entry;
+            }
+        }
+        if (victim == sets.end()) {
+            return false;
+        }
+        freeSet(victim->second.set);
+        sets.erase(victim);
+        return true;
+    }
+
     /** @brief Frees one set if it exists (a no-op before a pool does). */
     void freeSet(VkDescriptorSet& set) noexcept
     {
@@ -491,6 +534,11 @@ struct FrameScratch::Impl {
         if (found != sets.end()) {
             found->second.last_frame = frame_index;
             return found->second.set;
+        }
+        // EVICTION ON PRESSURE (review 55 / T69): the pool holds max_cached_sets cached sets plus the draw set, so a
+        // miss at capacity frees the least-recently-used set not used in this frame before building the new one.
+        if (sets.size() >= max_cached_sets && !evictOneStaleSet()) {
+            return VK_NULL_HANDLE;
         }
         const VkDescriptorSet set = build();
         if (set == VK_NULL_HANDLE) {
@@ -545,7 +593,8 @@ bool FrameScratch::create(const VolkDeviceTable&      table,
                           const std::uint32_t         uniform_alignment,
                           const VkDescriptorSetLayout content_set_layout,
                           const VkDescriptorSetLayout draw_set_layout,
-                          const VkDescriptorSetLayout fullscreen_set_layout)
+                          const VkDescriptorSetLayout fullscreen_set_layout,
+                          const std::uint32_t         max_cached_sets)
 {
     destroy();
     if (device == VK_NULL_HANDLE || content_set_layout == VK_NULL_HANDLE || draw_set_layout == VK_NULL_HANDLE || fullscreen_set_layout == VK_NULL_HANDLE) {
@@ -559,25 +608,28 @@ bool FrameScratch::create(const VolkDeviceTable&      table,
     impl->content_set_layout     = content_set_layout;
     impl->draw_set_layout        = draw_set_layout;
     impl->fullscreen_set_layout  = fullscreen_set_layout;
+    impl->max_cached_sets        = max_cached_sets != 0U ? max_cached_sets : detail::kMaxCachedSets;
+    impl->sets.reserve(impl->max_cached_sets);
 
     // ONE POOL FOR THE SET CACHE (see Impl::sets): a set is a BINDING OF RESOURCES, so the pool holds one per
     // (texture set, shadow map) instead of one per draw - and it is freed PER ENTRY (FREE_DESCRIPTOR_SET) rather than
-    // reset every frame, because a cached set has to outlive the frame that built it.
+    // reset every frame, because a cached set has to outlive the frame that built it. The pool is sized from the same
+    // capacity the eviction trigger reads (review 55).
     VkDescriptorPoolSize pool_sizes[2]{};
     pool_sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     // material, lights and the shadow block per content set; the draw block per draw set; lights and the shadow block
     // per full-screen set - four is the worst case per cached set.
-    pool_sizes[0].descriptorCount = detail::kMaxCachedSets * 4U;
+    pool_sizes[0].descriptorCount = impl->max_cached_sets * 4U;
     pool_sizes[1].type            = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     // the larger of the material and full-screen sampler spans + the shadow map, per cached set.
-    pool_sizes[1].descriptorCount = detail::kMaxCachedSets * 2U * static_cast<std::uint32_t>(Impl::kSetSlots + 1U);
+    pool_sizes[1].descriptorCount = impl->max_cached_sets * 2U * static_cast<std::uint32_t>(Impl::kSetSlots + 1U);
 
     VkDescriptorPoolCreateInfo pool_info{};
     pool_info.sType         = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
     pool_info.flags         = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
     // ONE MORE SET THAN THE CACHE HOLDS: `draw_set` is a set too (one per ring generation), so a full cache plus
     // the draw set must still fit or the last cached set would fail to allocate.
-    pool_info.maxSets       = detail::kMaxCachedSets + 1U;
+    pool_info.maxSets       = impl->max_cached_sets + 1U;
     pool_info.poolSizeCount = 2U;
     pool_info.pPoolSizes    = pool_sizes;
     if (impl->table->vkCreateDescriptorPool(impl->device, &pool_info, nullptr, &impl->descriptor_pool) != VK_SUCCESS) {
@@ -616,6 +668,7 @@ void FrameScratch::destroy() noexcept
     impl->ring_builds_       = 0;
     impl->set_builds_        = 0;
     impl->frame_index        = 0;
+    impl->max_cached_sets    = detail::kMaxCachedSets;
 }
 
 bool FrameScratch::ready() const noexcept

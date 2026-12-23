@@ -186,8 +186,14 @@ struct ContentPrograms::Impl {
     ContentPipelineKey pipeline_key_scratch{};
 
     std::unordered_map<ProgramKey, ProgramEntry, ProgramKeyHash> programs;
+    /// The variant rows grouped by the program identity they belong to (review 56): withdrawal finds every variant of
+    /// one identity without walking every resident row, and the frame-end sweep reads one identity once.
+    std::unordered_map<vn::graphics::ContentRef, std::vector<std::uint32_t>> program_variants;
     /// The built pipelines, as SHARED HANDLES (see PipelineHandle): a frame that resolved one keeps it alive.
     std::unordered_map<ContentPipelineKey, std::shared_ptr<PipelineHandle>, ContentPipelineKeyHash> pipelines;
+    /// The pipeline keys grouped by the program identity they were built for (review 56): a program release withdraws
+    /// its pipelines without scanning the whole pipeline table.
+    std::unordered_map<vn::graphics::ContentRef, std::vector<ContentPipelineKey>> program_pipelines;
     /**
      * @brief THE PROGRAM HALF OF THE FRAME-END SWEEP'S WORKING SET: the identities whose last holder went.
      *
@@ -257,29 +263,37 @@ struct ContentPrograms::Impl {
         std::size_t                                  dropped = 0;
         std::vector<std::shared_ptr<PipelineHandle>> doomed_pipelines;
         std::vector<VkShaderModule>                  modules;
-        for (auto it = pipelines.begin(); it != pipelines.end();) {
-            if (it->first.identity.program != program) {
-                ++it;
-                continue;
+        // THE INDEXES TOUCH ONLY THIS IDENTITY'S ROWS (review 56): the old body walked every resident program and
+        // pipeline per withdrawal, so a frame-end sweep or release batch that ended many identities was quadratic.
+        if (const auto listed = program_pipelines.find(program); listed != program_pipelines.end()) {
+            for (const ContentPipelineKey& key : listed->second) {
+                const auto found = pipelines.find(key);
+                if (found == pipelines.end()) {
+                    continue;
+                }
+                doomed_pipelines.push_back(std::move(found->second));
+                pipelines.erase(found);
+                ++pipeline_releases_;
+                ++dropped;
             }
-            doomed_pipelines.push_back(std::move(it->second));
-            it = pipelines.erase(it);
-            ++pipeline_releases_;
-            ++dropped;
+            program_pipelines.erase(listed);
         }
-        for (auto it = programs.begin(); it != programs.end();) {
-            if (it->first.program != program) {
-                ++it;
-                continue;
+        if (const auto listed = program_variants.find(program); listed != program_variants.end()) {
+            for (const std::uint32_t variant : listed->second) {
+                const auto found = programs.find(ProgramKey{ program, variant });
+                if (found == programs.end()) {
+                    continue;
+                }
+                if (found->second.vertex != VK_NULL_HANDLE) {
+                    modules.push_back(found->second.vertex);
+                }
+                if (found->second.fragment != VK_NULL_HANDLE) {
+                    modules.push_back(found->second.fragment);
+                }
+                programs.erase(found);
+                ++dropped;
             }
-            if (it->second.vertex != VK_NULL_HANDLE) {
-                modules.push_back(it->second.vertex);
-            }
-            if (it->second.fragment != VK_NULL_HANDLE) {
-                modules.push_back(it->second.fragment);
-            }
-            it = programs.erase(it);
-            ++dropped;
+            program_variants.erase(listed);
         }
         for (std::shared_ptr<PipelineHandle>& handle : doomed_pipelines) {
             const std::shared_ptr<PipelineHandle> doomed = std::move(handle);
@@ -313,19 +327,23 @@ struct ContentPrograms::Impl {
      *   variant row for it goes with the same withdrawal - the key carries the identity, so the withdrawal reads
      *   nothing off the value that ended.
      * - WHERE AND WHY IT COSTS O(#resident entries): the frame's end, next to the other sweeps (`ContentCaches::endFrame`),
-     *   and the working vector is reused so a steady frame allocates nothing.
+     *   and the working vector is reused so a steady frame allocates nothing. The grouped identity index (review 56)
+     *   means each identity is seen once and `withdrawProgram` touches only that identity's variants and pipelines.
      *
      * @return How many entries and pipelines were withdrawn.
      */
     std::size_t sweepUnheldPrograms()
     {
         ended_programs.clear();
-        for (const auto& [key, entry] : programs) {
-            if (!entry.source.expired()) {
-                continue; // somebody still holds this text: its compiled halves are in use
-            }
-            if (std::find(ended_programs.begin(), ended_programs.end(), key.program) == ended_programs.end()) {
-                ended_programs.push_back(key.program);
+        // ONE IDENTITY, ONE ANSWER (review 56): the grouped index already deduplicates the variant rows, so a program
+        // with several variants no longer pays a linear `find` per row and each ended identity is withdrawn once.
+        for (const auto& [identity, variants] : program_variants) {
+            for (const std::uint32_t variant : variants) {
+                const auto entry = programs.find(ProgramKey{ identity, variant });
+                if (entry != programs.end() && entry->second.source.expired()) {
+                    ended_programs.push_back(identity);
+                    break; // one expired variant ends the whole identity; withdrawProgram drops every variant of it
+                }
             }
         }
         std::size_t withdrawn = 0;
@@ -436,6 +454,9 @@ struct ContentPrograms::Impl {
         }
 
         const auto inserted = programs.emplace(key, std::move(entry));
+        if (inserted.second) {
+            program_variants[key.program].push_back(key.variant);
+        }
         if (inserted.first->second.failed) {
             return nullptr;
         }
@@ -660,7 +681,10 @@ struct ContentPrograms::Impl {
         }
         auto handle      = std::make_shared<PipelineHandle>();
         handle->pipeline = pipeline;
-        pipelines.emplace(key, handle);
+        const auto inserted = pipelines.emplace(key, handle);
+        if (inserted.second) {
+            program_pipelines[key.identity.program].push_back(key);
+        }
         return handle;
     }
 
@@ -837,6 +861,7 @@ struct ContentPrograms::Impl {
             destroyModules(entry);
         }
         programs.clear();
+        program_variants.clear();
     }
 
     /** @brief Destroys every pipeline. */
@@ -850,6 +875,7 @@ struct ContentPrograms::Impl {
             }
         }
         pipelines.clear();
+        program_pipelines.clear();
     }
 
     /**

@@ -351,33 +351,45 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
     plan.slots = {};
     // THE STAND-IN FIRST: it is what an absent slot binds, and its own copy has to be recorded before any rendering
     // begins - which is where this runs (the frame head, or a warm-up's transfer batch). The stand-in
-    // and the two samplers are the same for every call of one frame, so they land on the HEAD, not on the plan.
-    vn::String                        why;
-    ContentImages::StandInViews       stand_ins{};
-    if (context.commands != VK_NULL_HANDLE) {
-        stand_ins = images_.ensureStandIns(context.commands, context.batch, context.held, &why, context.tally);
-        // THE FRAME THAT CAN BIND A STAND-IN KEEPS EACH ONE: a batch that failed drops its own pending copy (see
-        // batchAbandoned), and this frame's plan names either the 2D or the cube view (`plan.variant.cube_texcoord`
-        // selects the latter). The HEAD gets the views THIS BATCH serves - the published constant or this batch's
-        // pending copy - so a second driver never binds a view whose fill is still unproven in another command buffer.
-        context.admissions.borrow(stand_ins.two_d.owner);
-        context.admissions.borrow(stand_ins.cube.owner);
+    // and the two samplers are the same for every call of one frame, so they land on the HEAD, not on the plan - and
+    // they are resolved ONCE per head (review 55): a frame with many draw packets used to ask the cache for the same
+    // stand-ins and shadow sampler once per packet.
+    if (!head.texture_facts_resolved) {
+        vn::String                  why;
+        ContentImages::StandInViews stand_ins{};
+        if (context.commands != VK_NULL_HANDLE) {
+            stand_ins = images_.ensureStandIns(context.commands, context.batch, context.held, &why, context.tally);
+            // THE FRAME THAT CAN BIND A STAND-IN KEEPS EACH ONE: a batch that failed drops its own pending copy (see
+            // batchAbandoned), and this frame's plan names either the 2D or the cube view (`plan.variant.cube_texcoord`
+            // selects the latter). The HEAD gets the views THIS BATCH serves - the published constant or this batch's
+            // pending copy - so a second driver never binds a view whose fill is still unproven in another command
+            // buffer.
+            context.admissions.borrow(stand_ins.two_d.owner);
+            context.admissions.borrow(stand_ins.cube.owner);
+        }
+        head.stand_in_view      = stand_ins.two_d.view != VK_NULL_HANDLE ? stand_ins.two_d.view : images_.standInView(context.held);
+        head.stand_in_cube_view = stand_ins.cube.view != VK_NULL_HANDLE ? stand_ins.cube.view : images_.standInCubeView(context.held);
+        head.stand_in_sampler   = images_.standInSampler(context.held);
+        vn::String shadow_why;
+        head.shadow_sampler = images_.samplerFor(kShadowSampler, context.held, &shadow_why);
+        if (head.shadow_sampler == VK_NULL_HANDLE && !shadow_why.empty()) {
+            head.shadow_sampler_refusal = std::move(shadow_why);
+        }
+        head.texture_facts_resolved = true;
     }
-    head.stand_in_view      = stand_ins.two_d.view != VK_NULL_HANDLE ? stand_ins.two_d.view : images_.standInView(context.held);
-    head.stand_in_cube_view = stand_ins.cube.view != VK_NULL_HANDLE ? stand_ins.cube.view : images_.standInCubeView(context.held);
-    head.stand_in_sampler   = images_.standInSampler(context.held);
     const VkImageView base_stand_in = plan.variant.cube_texcoord ? head.stand_in_cube_view : head.stand_in_view;
     for (std::uint32_t slot = 0; slot < kTextureSlots; ++slot) {
         plan.slots[slot].view    = slot == kBaseColorSlot ? base_stand_in : head.stand_in_view;
         plan.slots[slot].sampler = head.stand_in_sampler;
     }
-    vn::String shadow_why;
-    head.shadow_sampler = images_.samplerFor(kShadowSampler, context.held, &shadow_why);
-    if (head.shadow_sampler == VK_NULL_HANDLE && !shadow_why.empty()) {
+    if (head.shadow_sampler == VK_NULL_HANDLE && !head.shadow_sampler_refusal.empty()) {
         // THE SHADOW SAMPLER IS THE ONE INTERNAL STATE THIS CACHE CREATES, so a refusal (the device's ceiling, reached
         // before a host state was) is named here: the recorder falls back to the default sampler, which is a stated
-        // state but not the one the shadow map is meant to be read with.
-        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped, contentRefusalCode(ContentRefusalCause::SamplerSkipped), std::move(shadow_why));
+        // state but not the one the shadow map is meant to be read with. The sentence is the head's, so every packet
+        // of the frame reports the same frame-level refusal.
+        refusal.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
+                       contentRefusalCode(ContentRefusalCause::SamplerSkipped),
+                       head.shadow_sampler_refusal);
     }
     if (material == nullptr) {
         return;

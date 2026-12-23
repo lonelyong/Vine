@@ -13,6 +13,7 @@
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentRefusal.hpp>
+#include <vine/String.hpp>
 #include <vine/backend_vk/internal/PassTarget.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/MaterialDescription.hpp>
@@ -444,11 +445,13 @@ class FrameHead final {
         for (Pass& slot : passes_) {
             slot.clear();
         }
-        used_               = 0;
-        stand_in_view       = VK_NULL_HANDLE;
-        stand_in_cube_view  = VK_NULL_HANDLE;
-        stand_in_sampler    = VK_NULL_HANDLE;
-        shadow_sampler      = VK_NULL_HANDLE;
+        used_                  = 0;
+        stand_in_view          = VK_NULL_HANDLE;
+        stand_in_cube_view     = VK_NULL_HANDLE;
+        stand_in_sampler       = VK_NULL_HANDLE;
+        shadow_sampler         = VK_NULL_HANDLE;
+        texture_facts_resolved = false;
+        shadow_sampler_refusal.clear();
     }
 
   public:
@@ -463,6 +466,13 @@ class FrameHead final {
     /// The sampler a shadow map is read with; null when the image cache has none (the recorder falls back to the
     /// pair above).
     VkSampler shadow_sampler{ VK_NULL_HANDLE };
+    /// Whether the frame-level texture facts above have been resolved for this head (see
+    /// ContentPlanner::resolveTextures): the stand-ins, their sampler and the shadow sampler are the same for every
+    /// packet of one frame, so they are asked of the cache once per head, not once per draw packet (review 55).
+    bool texture_facts_resolved{ false };
+    /// The shadow sampler's refusal sentence when it could not be served; empty when it was served or the cache was
+    /// not up. Kept on the head so every packet of the frame still reports the same frame-level refusal.
+    vn::String shadow_sampler_refusal{};
 
   private:
     std::vector<Pass> passes_{};             ///< Slots, reused across frames (see beginPass).

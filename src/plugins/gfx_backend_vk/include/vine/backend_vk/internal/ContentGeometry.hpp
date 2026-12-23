@@ -195,7 +195,9 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *   (see FrameUploads), while residency is a question about NOW (see ResidencyLedger).
      * - `streams_live` / `stream_bytes_live` count DISTINCT UPLOADED BUFFERS, not geometries and not readers: two
      *   geometries reading one arena, and two channels slicing it, are one entry and one row of bytes. A released
-     *   `Buffer` takes its entry and nothing else - the geometries that read it keep their other bindings.
+     *   `Buffer` takes its entry and nothing else - the geometries that read it keep their other bindings. The live
+     *   totals are maintained incrementally where the stream table changes (review 55), so reading them is O(1), not
+     *   a walk of every resident upload on each frame's `contentNumbers()`.
      * - A COMPETITOR'S TEMPORARY COPY COUNTS IN THE CUMULATIVE FIELDS ONLY: it was a real upload (`stream_builds` /
      *   `stream_bytes`), but it never enters these tables, so it is not live - and disposing it is not a release
      *   announcement, so `stream_releases` stays unmoved (see `FrameAdmissions`).

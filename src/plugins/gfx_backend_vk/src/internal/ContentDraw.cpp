@@ -444,6 +444,22 @@ ContentDraw::DrawScope ContentDraw::DrawScope::forPass(const VkCommandBuffer    
     return scope;
 }
 
+ContentDraw::CallSetup ContentDraw::setupCall(const DrawScope& scope, const vn::graphics::DrawPacket& draw) const noexcept
+{
+    CallSetup setup;
+    setup.commands       = scope.commands;
+    setup.head           = scope.head;
+    setup.shadow         = scope.shadow;
+    setup.viewport       = scope.viewport;
+    setup.scissor        = scope.scissor;
+    setup.sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
+    setup.shadow_view    = setup.shadow.view != VK_NULL_HANDLE ? setup.shadow.view : setup.head->stand_in_view;
+    setup.shadow_sampler = setup.head->shadow_sampler != VK_NULL_HANDLE ? setup.head->shadow_sampler : setup.head->stand_in_sampler;
+    setup.packed_lights  = packLights(draw, setup.lights_block);
+    setup.shadow_block   = buildShadowBlock(setup.shadow, draw);
+    return setup;
+}
+
 void ContentDraw::record(const DrawScope&                         scope,
                          const vn::graphics::DrawPacket&          draw,
                          const std::span<const FrameHead::DrawPlan> plans,
@@ -491,31 +507,21 @@ void ContentDraw::record(const DrawScope&                         scope,
     }
 
     // THE PASS' RECTANGLE comes with the scope (see DrawScope::forPass): it is a pass fact, resolved once.
-    const VkCommandBuffer commands = scope.commands;
-    const FrameHead&      head     = *scope.head;
-    const ShadowSource    shadow   = scope.shadow;
-    const VkViewport&     viewport = scope.viewport;
-    const VkRect2D&       scissor  = scope.scissor;
+    const FrameHead& head = *scope.head;
+    const CallSetup  setup = setupCall(scope, draw);
+    const VkCommandBuffer commands = setup.commands;
 
     const auto refuse = [&out](vn::graphics::DiagnosticCategory kind, const char8_t* const code, vn::String text) {
         out.refuse(kind, code, std::move(text));
     };
 
-    // THE PACKET FACTS ARE RESOLVED ONCE FOR EVERY COMMAND IT RECORDS: the lights and the shadow belong to the draw
-    // packet, not to one command, so a per-command pack would invert the camera and scan the lights again for each
-    // command of the same packet. The layout is the table's SAMPLED ROW, taken once: every slot of every draw is in
-    // the same usage (see BarrierPlan).
-    const VkImageLayout sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
-    const VkImageView   shadow_view    = shadow.view != VK_NULL_HANDLE ? shadow.view : head.stand_in_view;
-    const VkSampler     shadow_sampler = head.shadow_sampler != VK_NULL_HANDLE ? head.shadow_sampler : head.stand_in_sampler;
-    // THE LIGHTS: the draw's announcement, packed in view space (see LightAbi.hpp's packLightBlock). No announcement
-    // and an empty one both mean the backend default, an ambient-lit scene. The counts travel out so a light the block
-    // leaves out is REPORTED by the device rather than dropped silently (kMaxLights' note).
-    vn::graphics::VineLightsBlock lights_block{};
-    const LightCounts             packed_lights = packLights(draw, lights_block);
-    // THE SHADOW: the map the pass samples becomes a block for every command of the packet (the caster's slot, its
-    // bias and the matrix that maps a fragment's view position into the producer's clip - see buildShadowBlock).
-    const vn::graphics::VineShadowBlock shadow_block = buildShadowBlock(shadow, draw);
+    // THE PACKET FACTS ARE RESOLVED ONCE FOR EVERY COMMAND IT RECORDS (see setupCall): the lights and the shadow
+    // belong to the draw packet, not to one command, so a per-command pack would invert the camera and scan the
+    // lights again for each command of the same packet. The layout is the table's SAMPLED ROW, taken once: every slot
+    // of every draw is in the same usage (see BarrierPlan).
+    const VkImageLayout sampled_layout = setup.sampled_layout;
+    const VkImageView   shadow_view    = setup.shadow_view;
+    const VkSampler     shadow_sampler = setup.shadow_sampler;
     // THE CAMERA IS THE PACKET'S TOO: folding its projection is one matrix product for the whole packet, not one per
     // command (see pushConstantsOf and foldToDeviceClip).
     const vn::math::Mat4d folded_projection = foldToDeviceClip(draw.view.camera.projection);
@@ -527,6 +533,9 @@ void ContentDraw::record(const DrawScope&                         scope,
         // draw packet's refusal carries that reason, and a later command still records.
         if (plan.pipeline == VK_NULL_HANDLE) {
             continue;
+        }
+        if (lights != nullptr) {
+            *lights = setup.packed_lights;
         }
         // THE BASE COLOR SLOT IS THE ONLY ONE A CUBE BINDING CAN USE (see graphics-material.md §2.9): when its binding
         // is the stand-in rather than an uploaded cube, the cube stand-in must exist.
@@ -556,10 +565,6 @@ void ContentDraw::record(const DrawScope&                         scope,
             }
         }
 
-        if (lights != nullptr) {
-            *lights = packed_lights;
-        }
-
         // ONE SLICE OF THE FRAME'S RING, WRITTEN BY OFFSET (see UniformRing): no buffer is created for this draw, and
         // a frame that does not fit skips the draw and grows the ring before the next one.
         VkDeviceSize slice = 0;
@@ -580,7 +585,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         const vn::math::Mat4d       model_view = draw.view.camera.view * command.model_matrix;
         vn::graphics::VineDrawBlock draw_block{};
         (void)vn::graphics::packDrawBlock(command.model_matrix, model_view, command.opacity, resolved.state.pointSize, draw_block);
-        writeSlice(slice, material_block, lights_block, draw_block, shadow_block);
+        writeSlice(slice, material_block, setup.lights_block, draw_block, setup.shadow_block);
 
         const VkDescriptorSet content_set = scratch_.contentSetFor(slots, shadow_view, shadow_sampler);
         const VkDescriptorSet draw_set    = content_set != VK_NULL_HANDLE ? scratch_.drawSetFor() : VK_NULL_HANDLE;
@@ -596,7 +601,7 @@ void ContentDraw::record(const DrawScope&                         scope,
         // each stated when they differ from what this command buffer already holds - so a pass with N draws that share a
         // state states it once, and a pass whose draws differ pays exactly for the differences.
         const DynamicState dynamic = resolveDynamicState(resolved);
-        recordCallState(commands, viewport, scissor, dynamic, plan.color_attachments, command.reversesWinding());
+        recordCallState(commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, command.reversesWinding());
         const VkDescriptorSet sets[2]{ content_set, draw_set };
         // THE SLICE REACHES THE SHADERS AS A DYNAMIC OFFSET, in binding order across both sets - the order the table in
         // ContentAbi names: the material, the lights and the shadow block of set 0, then the draw block of set 1.
@@ -715,18 +720,16 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
 
     // THE SCOPE'S FACTS, NAMED ONCE (see DrawScope): the same command buffer, head, map and rectangle for every call
     // of the pass - the rectangle included, because it is a PASS fact.
-    const VkCommandBuffer commands = scope.commands;
-    const FrameHead&      head     = *scope.head;
-    const ShadowSource    shadow   = scope.shadow;
-    const VkViewport&     viewport = scope.viewport;
-    const VkRect2D&       scissor  = scope.scissor;
+    const FrameHead& head = *scope.head;
+    const CallSetup  setup = setupCall(scope, draw);
+    const VkCommandBuffer commands = setup.commands;
 
     // THE SLOTS, IN ONE DECLARED ORDER (see FullscreenSource, kFullscreenSamplerBindings and the pass' declared
     // imports): binding N is the source's colour attachment N, the source's DEPTH picture follows them at C, and the
     // pass' IMPORTED textures take the bindings after that picture set, in declaration order (resolved by the frame
     // head into plan.imports). A binding past all three reads the stand-in. The layout is the same SAMPLED ROW the
     // source's entry moves name, taken once (see BarrierPlan).
-    const VkImageLayout sampled_layout = stateOf(ImageLayout::ShaderReadOnly).layout;
+    const VkImageLayout sampled_layout = setup.sampled_layout;
     const std::uint32_t color_count    = static_cast<std::uint32_t>(source.views.size());
     // THE FULL-SCREEN ABI'S SAMPLER SPAN IS FIVE BINDINGS: a source with more colour attachments than that has
     // attachments no full-screen shader can name at all. Report it by its own cause and skip the draw instead of
@@ -778,17 +781,14 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
 
     // THE LIGHTS: the same block and the same rule as the content path (a full-screen program reads it at the same
     // binding), the counts included - a dropped light is reported wherever the block is packed.
-    vn::graphics::VineLightsBlock lights_block{};
-    const LightCounts             packed_lights = packLights(draw, lights_block);
     if (lights != nullptr) {
-        *lights = packed_lights;
+        *lights = setup.packed_lights;
     }
 
     // THE SHADOW THIS CALL SHADES WITH: the map the pass resolved (the same resolution a content draw uses - see
     // DeviceCore::resolveShadowSource), packed into this call's block. An empty source packs the engine's "no shadow reaches
     // this pass" block (`params.x = 0`) and the set binds the white stand-in - which is what a full-screen pass that
     // declares the shadow ABI but resolved no map states.
-    const vn::graphics::VineShadowBlock shadow_block = buildShadowBlock(shadow, draw);
     // THE SAME RING AND THE SAME RULE as the content path: the constants are written into a slice and bound as dynamic
     // offsets; the set itself depends only on the images it names.
     VkDeviceSize slice = 0;
@@ -798,11 +798,9 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
                    vn::String(u8"vk: the frame's uniform ring is full; this draw was skipped"));
         return;
     }
-    writeSlice(slice, vn::graphics::VineMaterialBlock{}, lights_block, vn::graphics::VineDrawBlock{}, shadow_block);
+    writeSlice(slice, vn::graphics::VineMaterialBlock{}, setup.lights_block, vn::graphics::VineDrawBlock{}, setup.shadow_block);
 
-    const VkImageView shadow_view    = shadow.view != VK_NULL_HANDLE ? shadow.view : head.stand_in_view;
-    const VkSampler   shadow_sampler = head.shadow_sampler != VK_NULL_HANDLE ? head.shadow_sampler : head.stand_in_sampler;
-    const VkDescriptorSet set            = scratch_.fullscreenSetFor(slots, shadow_view, shadow_sampler);
+    const VkDescriptorSet set = scratch_.fullscreenSetFor(slots, setup.shadow_view, setup.shadow_sampler);
     if (set == VK_NULL_HANDLE) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::DescriptorSetMissing),
@@ -816,7 +814,7 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
     // (false): a full-screen rectangle is generated in clip space and carries no placement to mirror.
     DynamicState dynamic = resolveDynamicState(resolved);
     dynamic.polygon_offset = {}; // the canonical full-screen triangle states no depth bias
-    recordCallState(commands, viewport, scissor, dynamic, plan.color_attachments, false);
+    recordCallState(commands, setup.viewport, setup.scissor, dynamic, plan.color_attachments, false);
     // The full-screen set's dynamic bindings are the lights and the shadow block, in binding order (see ContentAbi).
     const std::uint32_t offsets[2]{ static_cast<std::uint32_t>(slice + scratch_.lightsOffset()),
                                      static_cast<std::uint32_t>(slice + scratch_.shadowOffset()) };

@@ -5591,3 +5591,63 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `VkContentDrawTest.ARepeatedBufferBindingIsNotIssuedTwice`.
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `test_vk` 331 cases / 50 suites (330 pass, 1 skip);
   the 18 listed static gates green; validation layer active in device cases.
+
+## 2026-12-23 — review 55: vk backend performance, maintainability and extensibility
+
+- **Page**: `.ai/research/graphics-2026-12-23-review-55-performance-maintainability-extensibility.md`. All six
+  findings fixed (five P2, one P3); no public SDK API or ABI change; `test_vk` 336 cases / 53 suites (335 pass, 1
+  environment skip); 18 static gates green.
+- **F1** geometry live totals: `ContentGeometry::progressLocked` walked every resident stream on every
+  `contentNumbers()` call (twice per frame under the content lock). Added incremental `streams_live_` /
+  `stream_bytes_live_` updated at `batchCompleted` / `withdrawStream` / teardown; `progressLocked` is O(1). Test:
+  `VkResidencyTest.AFrameWithManyDistinctStreamsUploadsEachOnceAndCountsThem`.
+- **F2** sampler cache: `ContentImages::samplerFor` linearly scanned a vector of `(Sampler, VkSampler)` pairs.
+  Replaced with `std::unordered_map<Sampler, VkSampler, SamplerHash>`; `SamplerHash` mixes the equality fields and
+  normalizes `-0.0F` to `+0.0F`. Added `ContentImages::Progress::sampler_lookups`. Test:
+  `VkContentImagesTest.SamplerCacheReusesEqualStatesAndRefusesInvalidOnes`.
+- **F3** pending uploads: both caches' per-batch `pending` lists were vectors scanned per draw (`viewFor` /
+  `ensureStream`), quadratic in uploads per frame. Both are now `std::unordered_map` keyed by `ContentRef` /
+  `StreamKey`; stale pending streams are retired before refiling. Tests:
+  `VkContentImagesTest.TwoTexturesInOneBatchAreBothPendingAndPublished`,
+  `VkResidencyTest.AFrameWithManyDistinctStreamsUploadsEachOnceAndCountsThem`.
+- **F4** descriptor-set cache (T69): `FrameScratch::Impl::sets` was `std::map` with no eviction at capacity. Now
+  `std::unordered_map<SetKey, SetEntry, SetKeyHash>`; `FrameScratch::create` takes `max_cached_sets` (default
+  `detail::kMaxCachedSets`, 0 selects default) that sizes the pool and triggers eviction; a miss at capacity evicts
+  the least-recently-used entry with `last_frame < frame_index`, never a set used in the current frame. Test:
+  `VkFrameScratchTest.AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame`.
+- **F5** frame-level texture facts: `ContentPlanner::resolveTextures` asked for stand-ins and the shadow sampler per
+  draw packet. `FrameHead` now records `texture_facts_resolved` and `shadow_sampler_refusal`; later packets reuse the
+  resolved facts while still reporting the same refusal. Added `ContentImages::Progress::stand_in_requests`. Test:
+  `VkContentPlannerTest.FrameLevelTextureFactsAreResolvedOncePerHead`.
+- **F6** record-verb prologue: `ContentDraw::record` / `recordFullscreen` duplicated sampled-layout, shadow fallback,
+  light/shadow packing and aliases. Extracted private `CallSetup` + `setupCall(scope, draw)`; both verbs use it.
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `test_vk` 336 cases / 53 suites (335 pass, 1
+  skip); the 18 listed static gates green; validation layer active in device cases.
+
+## 2026-12-23 — review 56: vk backend indexed cache withdrawals and allocation hot paths
+
+- **Page**: `.ai/research/graphics-2026-12-23-review-56-indexed-caches-and-allocation-hot-paths.md`. All six findings
+  fixed (five P2, one P3); no public SDK API or ABI change; `test_vk` 342 cases / 53 suites (340 pass, 2 environment
+  skips on the last run: the two allocator-address-recycling preconditions); 18 static gates green.
+- **F1** program withdrawal: `ContentPrograms::withdrawProgram` walked every resident program and pipeline per identity
+  and `sweepUnheldPrograms` deduplicated ended identities linearly. Added `program_variants` / `program_pipelines`
+  identity indexes; withdrawal and sweep touch only one identity's rows. Test:
+  `VkResidencyTest.ReleasingAProgramWithSeveralVariantsDropsEveryVariantAndPipeline`.
+- **F2** image pending totals: `ContentImages::progress` walked every batch's pending map on every `contentNumbers()`
+  call. Added incremental `pending_count_` / `pending_bytes_` updated at pending book sites; `progress` is O(1). Test:
+  `VkContentImagesTest.PendingTotalsFollowCompletedAbandonedReleasedUploads`.
+- **F3** texture promotion lookup: `batchCompleted` scanned every resident texture to find the row with the same id on
+  first-time uploads (O(N^2) per batch). Added `resident_by_id` (`Handle -> ContentRef`) used by promotion, release
+  and sweep. Test: `VkContentImagesTest.ManyTexturesInOneBatchPromoteAndReplaceByIdentity`.
+- **F4** memory range split: `MemoryAllocator::takeAt` built a temporary `std::vector<Range>` per allocation. Rewritten
+  to split the free range in place, inserting at most a two-element stack array. Test:
+  `VkMemoryAllocatorTest.ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly`.
+- **F5** block lookup: `MemoryAllocator::blockOf` linearly scanned blocks on each map/release/hostVisible. Added
+  `blocks_by_id` index maintained on create/destroy/close. Test:
+  `VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`.
+- **F6** geometry stream withdrawal: every stale stream or released shape buffer rescanned all geometries. Split
+  `eraseStream` from `withdrawStream`; `sweepUnheldStreams` clears bindings once for all stale streams, and
+  `dropUploads(span)` lets `releaseGeometry` drop all shape buffers in one pass. Test:
+  `VkResidencyTest.SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding`.
+- **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `test_vk` 342 cases / 53 suites (340 pass, 2
+  environment skips); the 18 listed static gates green; validation layer active in device cases.

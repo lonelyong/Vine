@@ -128,6 +128,51 @@ constexpr VkDeviceSize alignedCopyOffset(const VkDeviceSize offset, const VkDevi
     return ((offset + alignment - 1U) / alignment) * alignment;
 }
 
+/**
+ * @brief The hash the sampler cache needs: every field `Sampler::operator==` reads, mixed once.
+ *
+ * @details
+ * - EQUAL VALUES MUST HASH EQUALLY, and `Sampler::operator==` compares floats by value: `-0.0F == +0.0F`, so the
+ *   zero is normalized before its bits are read. The cache refuses non-finite values before insertion, so the finite
+ *   bit patterns are the only keys it stores; a NaN lookup still misses because equality is false.
+ * - THE CACHE IS A HASH TABLE, NOT A LINEAR SCAN (review 55): the device's `maxSamplerAllocationCount` floor is 4000,
+ *   and `samplerFor` runs for every textured slot and for the shadow sampler at every frame head, so a linear walk
+ *   made the per-draw cost grow with the session's distinct sampler states.
+ */
+struct SamplerHash {
+    /**
+     * @brief Hashes @p sampler over exactly the fields its equality reads.
+     *
+     * @param sampler The read state to hash.
+     * @return A stable hash of the state.
+     */
+    std::size_t operator()(const vn::graphics::Sampler& sampler) const noexcept
+    {
+        std::size_t hash = 0;
+        const auto  mix  = [&hash](const std::uint64_t value) noexcept {
+            hash ^= static_cast<std::size_t>(value) + 0x9e3779b97f4a7c15ULL + (hash << 6U) + (hash >> 2U);
+        };
+        const auto bits = [](const float value) noexcept {
+            const float normalized = value == 0.0F ? 0.0F : value;
+            std::uint32_t out      = 0U;
+            std::memcpy(&out, &normalized, sizeof(out));
+            return out;
+        };
+        mix(static_cast<std::uint64_t>(sampler.min_filter));
+        mix(static_cast<std::uint64_t>(sampler.mag_filter));
+        mix(static_cast<std::uint64_t>(sampler.mipmap_mode));
+        mix(static_cast<std::uint64_t>(sampler.address_u));
+        mix(static_cast<std::uint64_t>(sampler.address_v));
+        mix(static_cast<std::uint64_t>(sampler.address_w));
+        mix(static_cast<std::uint64_t>(sampler.border_color));
+        mix(bits(sampler.anisotropy));
+        mix(bits(sampler.lod_bias));
+        mix(bits(sampler.min_lod));
+        mix(bits(sampler.max_lod));
+        return hash;
+    }
+};
+
 } // namespace
 
 struct ContentImages::Impl {
@@ -180,6 +225,9 @@ struct ContentImages::Impl {
     bool sampler_mirror_clamp_to_edge{ false };
 
     std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<Entry>> textures;
+    /// Resident rows by texture id (review 56): the table holds one revision per texture, so the id maps to its current
+    /// key and promotion/release find the row they replace without scanning every resident texture.
+    std::unordered_map<vn::graphics::Handle, vn::graphics::ContentRef> resident_by_id;
 
     /**
      * @brief One driver's upload bookkeeping (see BatchId): what it recorded and has not proven, and what it replaced.
@@ -196,7 +244,9 @@ struct ContentImages::Impl {
      *   frame that is still recording.
      */
     struct Batch {
-        std::vector<std::shared_ptr<Entry>>           pending;
+        /// Pending copies keyed by texture identity: a frame that samples one texture twice finds its own copy in
+        /// O(1) instead of walking every upload the batch recorded (review 55).
+        std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<Entry>> pending;
         std::vector<std::shared_ptr<Entry>>           retired;
         std::vector<std::pair<VkBuffer, MemorySlice>> staging;
         /// THIS driver's stand-ins while their copies are unproven, indexed by StandInKind. A second driver that needs
@@ -227,7 +277,7 @@ struct ContentImages::Impl {
         std::uint64_t                  bytes{ 0 };               ///< Bytes copied in (the entry's residency weight).
     };
 
-    std::vector<std::pair<vn::graphics::Sampler, VkSampler>> samplers;
+    std::unordered_map<vn::graphics::Sampler, VkSampler, SamplerHash> samplers;
 
     /// Which of the two 1x1 stand-ins an entry is (see StandIn).
     enum class StandInKind : std::size_t
@@ -254,6 +304,29 @@ struct ContentImages::Impl {
     std::uint64_t uploaded_bytes{ 0 };
     std::uint64_t released{ 0 };
     std::uint64_t bytes_total{ 0 };
+    /// Pending copies maintained where the batch books change (review 56), so `progress()` is O(1) instead of walking
+    /// every batch's pending map on each of a frame's content-number reads.
+    std::uint32_t pending_count_{ 0 };
+    std::uint64_t pending_bytes_{ 0 };
+    /// Cache-lookup witnesses (see Progress): how often the frame head asked for the stand-ins / a sampler.
+    std::uint64_t stand_in_requests{ 0 };
+    std::uint64_t sampler_lookups{ 0 };
+
+    /** @brief Records one pending copy's bytes in the incremental pending totals. */
+    void addPending(const std::uint64_t bytes) noexcept
+    {
+        ++pending_count_;
+        pending_bytes_ += bytes;
+    }
+
+    /** @brief Removes one pending copy's bytes from the incremental pending totals. */
+    void removePending(const std::uint64_t bytes) noexcept
+    {
+        if (pending_count_ > 0U) {
+            --pending_count_;
+        }
+        pending_bytes_ = bytes <= pending_bytes_ ? pending_bytes_ - bytes : 0U;
+    }
 
     /**
      * @brief Creates a buffer through the ONE factory (see detail::createHostBuffer): the size ceilings, the binding
@@ -775,6 +848,7 @@ struct ContentImages::Impl {
         entry->bytes = bytes;
 
         recordUpload(*entry, staged, commands, book, tally);
+        addPending(entry->bytes);
         book.stand_ins[kind_index] = std::move(entry);
         return TextureView{ book.stand_ins[kind_index]->view, book.stand_ins[kind_index] };
     }
@@ -883,7 +957,8 @@ void ContentImages::destroy() noexcept
         impl->textures.clear();
         for (auto& [batch, entry] : impl->batches) {
             (void)batch;
-            for (std::shared_ptr<Impl::Entry>& pending : entry.pending) {
+            for (auto& [key, pending] : entry.pending) {
+                (void)key;
                 impl->destroyEntry(*pending);
             }
             for (std::shared_ptr<Impl::Entry>& pending_stand_in : entry.stand_ins) {
@@ -914,6 +989,7 @@ void ContentImages::destroy() noexcept
         }
     }
     // The stand-in sampler is one of `samplers` (created through samplerFor), so it was destroyed with them.
+    impl->resident_by_id.clear();
     impl->stand_in_sampler     = VK_NULL_HANDLE;
     impl->table                = nullptr;
     impl->device               = VK_NULL_HANDLE;
@@ -923,6 +999,10 @@ void ContentImages::destroy() noexcept
     impl->uploaded_bytes       = 0;
     impl->released             = 0;
     impl->bytes_total          = 0;
+    impl->pending_count_       = 0;
+    impl->pending_bytes_       = 0;
+    impl->stand_in_requests    = 0;
+    impl->sampler_lookups      = 0;
     impl->max_anisotropy       = 1.0F;
     impl->max_sampler_lod_bias = 2.0F;
     impl->max_sampler_count    = 0U;
@@ -939,22 +1019,12 @@ ContentImages::Progress ContentImages::progress(const ContentLock::Lock& held) c
     out.releases   = impl->released;
     out.live       = static_cast<std::uint32_t>(impl->textures.size());
     out.live_bytes = impl->bytes_total;
-    // WHAT IS NOT PUBLISHED YET: counted where it is written down, so "resident" and "recorded" cannot be the same
-    // number by accident (see Progress).
-    for (const auto& [batch, book] : impl->batches) {
-        (void)batch;
-        for (const std::shared_ptr<Impl::Entry>& pending : book.pending) {
-            ++out.pending;
-            out.pending_bytes += pending->bytes;
-        }
-        for (const std::shared_ptr<Impl::Entry>& pending_stand_in : book.stand_ins) {
-            if (pending_stand_in == nullptr) {
-                continue;
-            }
-            ++out.pending;
-            out.pending_bytes += pending_stand_in->bytes;
-        }
-    }
+    out.stand_in_requests = impl->stand_in_requests;
+    out.sampler_lookups   = impl->sampler_lookups;
+    // WHAT IS NOT PUBLISHED YET: maintained where the pending books change (review 56), so "resident" and "recorded"
+    // cannot be the same number by accident and a frame's `contentNumbers()` costs O(1), not O(pending uploads).
+    out.pending       = impl->pending_count_;
+    out.pending_bytes = impl->pending_bytes_;
     return out;
 }
 
@@ -970,16 +1040,16 @@ std::size_t ContentImages::releaseTexture(const vn::graphics::Texture& texture, 
     // `ContentGeometry::dropUploads` states for a buffer), so a superseded or pending revision leaves with the
     // current one. THE IMAGES LEAVE THE TABLE NOW AND THE OBJECTS FOLLOW LATER (see releaseLater): the next frame
     // uploads the texture again, while a frame that already resolved the view keeps its share until the watermark.
-    for (auto entry = impl->textures.begin(); entry != impl->textures.end();) {
-        if (entry->first.id != ref.id) {
-            ++entry;
-            continue;
+    if (const auto indexed = impl->resident_by_id.find(ref.id); indexed != impl->resident_by_id.end()) {
+        const auto resident = impl->textures.find(indexed->second);
+        if (resident != impl->textures.end()) {
+            impl->bytes_total -= resident->second->bytes;
+            std::shared_ptr<Impl::Entry> doomed = std::move(resident->second);
+            impl->textures.erase(resident);
+            impl->parkEntry(std::move(doomed));
+            ++dropped;
         }
-        impl->bytes_total -= entry->second->bytes;
-        std::shared_ptr<Impl::Entry> doomed = std::move(entry->second);
-        entry                               = impl->textures.erase(entry);
-        impl->parkEntry(std::move(doomed));
-        ++dropped;
+        impl->resident_by_id.erase(indexed);
     }
     // A COPY THAT IS NOT PUBLISHED YET GOES THE SAME WAY: a promotion must not resurrect a texture the host let go, so
     // the pending entry leaves its batch now - and its objects are parked like any other, because the batch's command
@@ -987,12 +1057,13 @@ std::size_t ContentImages::releaseTexture(const vn::graphics::Texture& texture, 
     for (auto& [batch, book] : impl->batches) {
         (void)batch;
         for (auto pending = book.pending.begin(); pending != book.pending.end();) {
-            if ((*pending)->key.id != ref.id) {
+            if (pending->first.id != ref.id) {
                 ++pending;
                 continue;
             }
-            std::shared_ptr<Impl::Entry> doomed = std::move(*pending);
-            pending                             = book.pending.erase(pending);
+            std::shared_ptr<Impl::Entry> doomed = std::move(pending->second);
+            impl->removePending(doomed->bytes);
+            pending = book.pending.erase(pending);
             impl->parkEntry(std::move(doomed));
             ++dropped;
         }
@@ -1024,8 +1095,14 @@ std::uint32_t ContentImages::sweepUnheldTextures(const ContentLock::Lock& held) 
             unheld = live == nullptr || live->ref() != candidate->key;
         }
         if (unheld) {
+            const vn::graphics::Handle id = entry->first.id;
             std::shared_ptr<Impl::Entry> doomed = std::move(entry->second);
             impl->textures.erase(entry);
+            if (const auto indexed = impl->resident_by_id.find(id);
+                indexed != impl->resident_by_id.end() && indexed->second.id == id)
+            {
+                impl->resident_by_id.erase(indexed);
+            }
             if (doomed != nullptr) {
                 impl->bytes_total -= doomed->bytes;
                 impl->parkEntry(std::move(doomed));
@@ -1068,9 +1145,10 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
     // PROMOTION: what this batch's command buffer copied is provable now, so the table may serve it (see the class
     // note). A revision the new one replaces leaves `live_bytes` and joins `retired` below - the entry never stopped
     // being resident, it was replaced.
-    for (std::shared_ptr<Impl::Entry>& entry : book.pending) {
-        const vn::graphics::ContentRef key   = entry->key;
+    for (auto& [pending_key, entry] : book.pending) {
+        const vn::graphics::ContentRef key   = pending_key;
         const std::uint64_t            bytes = entry->bytes;
+        impl->removePending(bytes);
         if (entry->source.expired()) {
             // THE TEXTURE ENDED WHILE ITS COPY WAS IN FLIGHT: nothing can name this row again, so it is not published -
             // its image is parked with the batch's other objects. The resident row the promotion would have replaced is
@@ -1080,13 +1158,14 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
         }
         // ONE RESIDENT REVISION PER TEXTURE: the table may hold the same revision (a competitor's copy) or an earlier
         // one (the texture was edited while this copy was in flight), so the resident row is looked up by KEY OR ID -
-        // a promotion replaces what the texture held rather than adding a second row for the same object.
+        // a promotion replaces what the texture held rather than adding a second row for the same object. The id index
+        // (review 56) finds the row in O(1) instead of walking every resident texture on each first-time upload.
         auto resident = impl->textures.find(key);
         if (resident == impl->textures.end()) {
-            for (auto candidate = impl->textures.begin(); candidate != impl->textures.end(); ++candidate) {
-                if (candidate->first.id == key.id) {
-                    resident = candidate;
-                    break;
+            if (const auto indexed = impl->resident_by_id.find(key.id); indexed != impl->resident_by_id.end()) {
+                const auto by_key = impl->textures.find(indexed->second);
+                if (by_key != impl->textures.end()) {
+                    resident = by_key;
                 }
             }
         }
@@ -1105,10 +1184,12 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
             else {
                 impl->textures.erase(resident);
                 impl->textures.emplace(key, std::move(entry));
+                impl->resident_by_id.insert_or_assign(key.id, key);
             }
         }
         else {
             impl->textures.emplace(key, std::move(entry));
+            impl->resident_by_id.insert_or_assign(key.id, key);
         }
         impl->bytes_total += bytes;
     }
@@ -1120,6 +1201,7 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
         if (stand_in_entry == nullptr) {
             continue;
         }
+        impl->removePending(stand_in_entry->bytes);
         if (impl->stand_ins[kind].entry == nullptr) {
             impl->stand_ins[kind].entry = stand_in_entry;
         }
@@ -1156,7 +1238,11 @@ void ContentImages::batchAbandoned(const BatchId batch, const ContentLock::Lock&
     // PARKED, NOT DESTROYED (see the header): a submit that failed may still have executed part of the command buffer,
     // so what the driver could name waits for the device's watermark - and what was never published never becomes
     // resident, which is the whole point (the resident entry a promotion would have replaced stays).
-    for (std::shared_ptr<Impl::Entry>& entry : book.pending) {
+    for (auto& [key, entry] : book.pending) {
+        (void)key;
+        if (entry != nullptr) {
+            impl->removePending(entry->bytes);
+        }
         impl->parkEntry(std::move(entry));
     }
     book.pending.clear();
@@ -1165,6 +1251,7 @@ void ContentImages::batchAbandoned(const BatchId batch, const ContentLock::Lock&
     // untouched (the published table is not per batch).
     for (std::shared_ptr<Impl::Entry>& pending_stand_in : book.stand_ins) {
         if (pending_stand_in != nullptr) {
+            impl->removePending(pending_stand_in->bytes);
             impl->parkEntry(std::move(pending_stand_in));
         }
     }
@@ -1221,10 +1308,8 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
     // texture twice must not copy it twice, and another driver must not see it before the copy is proven (see
     // batchCompleted).
     Impl::Batch& book = impl->batches[batch];
-    for (const std::shared_ptr<Impl::Entry>& pending : book.pending) {
-        if (pending->key == ref) {
-            return TextureView{ pending->view, pending };
-        }
+    if (const auto pending = book.pending.find(ref); pending != book.pending.end()) {
+        return TextureView{ pending->second->view, pending->second };
     }
     // NOTHING SERVES IT YET, so its copy is recorded here - and a copy may not be recorded inside a rendering instance:
     // the frame head records every upload before the first pass begins (see ContentPlanner::resolveTextures).
@@ -1258,20 +1343,21 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
     // proven revision in place (see batchAbandoned).
     ++impl->built;
     impl->uploaded_bytes += entry->bytes;
-    book.pending.push_back(std::move(entry));
-    return TextureView{ book.pending.back()->view, book.pending.back() };
+    impl->addPending(entry->bytes);
+    const std::shared_ptr<Impl::Entry> recorded = entry;
+    book.pending.emplace(ref, std::move(entry));
+    return TextureView{ recorded->view, recorded };
 }
 
 VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, const ContentLock::Lock& held, vn::String* why)
 {
     (void)held;
+    ++impl->sampler_lookups;
     if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
         return VK_NULL_HANDLE;
     }
-    for (const auto& [cached, handle] : impl->samplers) {
-        if (cached == sampler) {
-            return handle;
-        }
+    if (const auto cached = impl->samplers.find(sampler); cached != impl->samplers.end()) {
+        return cached->second;
     }
 
     // A STATE THE DRIVER CANNOT BE HANDED IS REFUSED BY NAME, never mapped to the nearest legal one (see `Sampler`):
@@ -1354,7 +1440,7 @@ VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, const 
         }
         return VK_NULL_HANDLE;
     }
-    impl->samplers.emplace_back(sampler, handle);
+    impl->samplers.emplace(sampler, handle);
     return handle;
 }
 
@@ -1362,6 +1448,7 @@ ContentImages::StandInViews
 ContentImages::ensureStandIns(const VkCommandBuffer commands, const BatchId batch, const ContentLock::Lock& held, vn::String* why, BarrierTally* tally)
 {
     (void)held;
+    ++impl->stand_in_requests;
     StandInViews views;
     views.two_d = impl->ensureStandIn(Impl::StandInKind::D2, commands, batch, why, tally);
     if (views.two_d.view != VK_NULL_HANDLE) {
