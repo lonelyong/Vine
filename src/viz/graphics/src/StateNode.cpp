@@ -15,12 +15,18 @@ StateNode::~StateNode() = default;
 
 void StateNode::setDepth(const DepthState& state)
 {
+    if (state_.depth.has_value() && *state_.depth == state) {
+        return;
+    }
     announceContentChange();
     state_.depth = state;
 }
 
 void StateNode::clearDepth()
 {
+    if (!state_.depth.has_value()) {
+        return;
+    }
     announceContentChange();
     state_.depth.reset();
 }
@@ -32,12 +38,18 @@ std::optional<DepthState> StateNode::depth() const
 
 void StateNode::setCullMode(CullMode mode)
 {
+    if (state_.cullMode.has_value() && *state_.cullMode == mode) {
+        return;
+    }
     announceContentChange();
     state_.cullMode = mode;
 }
 
 void StateNode::clearCullMode()
 {
+    if (!state_.cullMode.has_value()) {
+        return;
+    }
     announceContentChange();
     state_.cullMode.reset();
 }
@@ -49,12 +61,18 @@ std::optional<CullMode> StateNode::cullMode() const
 
 void StateNode::setBlend(const BlendState& state)
 {
+    if (state_.blend.has_value() && *state_.blend == state) {
+        return;
+    }
     announceContentChange();
     state_.blend = state;
 }
 
 void StateNode::clearBlend()
 {
+    if (!state_.blend.has_value()) {
+        return;
+    }
     announceContentChange();
     state_.blend.reset();
 }
@@ -66,12 +84,18 @@ std::optional<BlendState> StateNode::blend() const
 
 void StateNode::setPolygonMode(PolygonMode mode)
 {
+    if (state_.polygonMode.has_value() && *state_.polygonMode == mode) {
+        return;
+    }
     announceContentChange();
     state_.polygonMode = mode;
 }
 
 void StateNode::clearPolygonMode()
 {
+    if (!state_.polygonMode.has_value()) {
+        return;
+    }
     announceContentChange();
     state_.polygonMode.reset();
 }
@@ -83,12 +107,18 @@ std::optional<PolygonMode> StateNode::polygonMode() const
 
 void StateNode::setPolygonOffset(const PolygonOffset& offset)
 {
+    if (state_.polygonOffset.has_value() && *state_.polygonOffset == offset) {
+        return;
+    }
     announceContentChange();
     state_.polygonOffset = offset;
 }
 
 void StateNode::clearPolygonOffset()
 {
+    if (!state_.polygonOffset.has_value()) {
+        return;
+    }
     announceContentChange();
     state_.polygonOffset.reset();
 }
@@ -100,12 +130,18 @@ std::optional<PolygonOffset> StateNode::polygonOffset() const
 
 void StateNode::setPointSize(float size)
 {
+    if (state_.pointSize.has_value() && *state_.pointSize == size) {
+        return;
+    }
     announceContentChange();
     state_.pointSize = size;
 }
 
 void StateNode::clearPointSize()
 {
+    if (!state_.pointSize.has_value()) {
+        return;
+    }
     announceContentChange();
     state_.pointSize.reset();
 }
@@ -117,12 +153,18 @@ std::optional<float> StateNode::pointSize() const
 
 void StateNode::setLineWidth(float width)
 {
+    if (state_.lineWidth.has_value() && *state_.lineWidth == width) {
+        return;
+    }
     announceContentChange();
     state_.lineWidth = width;
 }
 
 void StateNode::clearLineWidth()
 {
+    if (!state_.lineWidth.has_value()) {
+        return;
+    }
     announceContentChange();
     state_.lineWidth.reset();
 }
@@ -144,18 +186,27 @@ bool StateNode::hasRenderState() const
 
 void StateNode::clearRenderState()
 {
+    if (state_.empty()) {
+        return;
+    }
     announceContentChange();
     state_ = RenderState();
 }
 
 void StateNode::setProgram(sptr<ShaderProgram> program)
 {
+    if (program_.get() == program.get()) {
+        return;
+    }
     announceContentChange();
     program_ = std::move(program);
 }
 
 void StateNode::clearProgram()
 {
+    if (program_ == nullptr) {
+        return;
+    }
     announceContentChange();
     program_.reset();
 }
@@ -167,12 +218,18 @@ sptr<ShaderProgram> StateNode::program() const
 
 void StateNode::setMaterial(MaterialBinding material)
 {
+    if (material_ == material) {
+        return;
+    }
     announceContentChange();
     material_ = std::move(material);
 }
 
 void StateNode::clearMaterial()
 {
+    if (material_.empty()) {
+        return;
+    }
     announceContentChange();
     material_ = {};
 }

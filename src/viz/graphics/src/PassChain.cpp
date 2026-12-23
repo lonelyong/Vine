@@ -360,11 +360,6 @@ void PassChain::resize(int width, int height, double pixel_ratio)
     // written against (they apply their own ratio).
     const detail::PixelRatio ratio{ pixel_ratio };
     const detail::DeviceSize device = detail::toDeviceSize(detail::LogicalSize{ width, height }, ratio);
-    for (const NamedTarget& named : named_targets_) {
-        if (named.target != nullptr) {
-            named.target->setSize(device.width, device.height);
-        }
-    }
     // Each overlay lays ITSELF out (see addOverlay): the chain hands over the surface size and the ratio, and the
     // overlay restates its own content's box and ANSWERS the rectangle its pass draws into - the chain states that
     // rectangle, so a layout callback never writes pass state outside it. A third overlay therefore needs no change
@@ -391,7 +386,18 @@ void PassChain::resize(int width, int height, double pixel_ratio)
         }
         laid_out.push_back(std::move(desc));
     }
-    (void)restate(std::span<const PassDesc>(laid_out));
+    // THE COMMIT COMES FIRST, THE TARGETS AFTER IT: sizing a named target is a visible mutation too, and a refused
+    // plan must leave the chain exactly as the engine holds it - both the rows and the off-screen targets they draw
+    // into. A refused resize therefore resizes nothing and states nothing.
+    const ChainOutcome outcome = restate(std::span<const PassDesc>(laid_out));
+    if (!outcome.applied()) {
+        return;
+    }
+    for (const NamedTarget& named : named_targets_) {
+        if (named.target != nullptr) {
+            named.target->setSize(device.width, device.height);
+        }
+    }
 }
 
 void PassChain::addTarget(const String& name, sptr<RenderTarget> target)
@@ -569,10 +575,13 @@ ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
     plan.passes.reserve(rows_.size());
     for (const StatedPass& row : rows_) {
         const PassDesc* stated = &row.declaration;
+        // THE LAST REPLACEMENT FOR A NAME WINS, EXACTLY AS THE ROW WRITE BELOW DOES: a caller that states one row
+        // twice (restyle's rows beside a field the style also states) gets the same shape in the plan it commits and
+        // in the table that follows it - scanning past a match keeps the two in step instead of committing the first
+        // declaration while remembering the last.
         for (const PassDesc& desc : replacements) {
             if (desc.name == row.declaration.name) {
                 stated = &desc;
-                break;
             }
         }
         plan.passes.push_back(*stated);
@@ -580,13 +589,12 @@ ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
     // THE CHAIN'S ROWS ARE THE SHAPE IT STATES (`PlanScope::Replace`): a declaration this chain no longer has leaves
     // the frame with it. A MERGE here would keep a pass nobody states any more - which is what a rebuilt chain looked
     // like before `T95` gave the engine the removal half.
+    // ONE DIAGNOSTIC HOME: `PassRegistry::apply` reaches the engine's `applyPlan`, whose one route already reports
+    // every refused problem (`engine.compile.plan_refused`) and the Busy episode. The chain reports nothing a second
+    // time - its answer carries the engine's problems and refusal unchanged (`ChainOutcome`'s contract) - so one
+    // refused shape reads as one message, whichever layer the host called.
     PlanResult result = registry_.apply(plan, scope_, PlanScope::Replace);
     if (!result.applied()) {
-        for (const PlanProblem& problem : result.problems) {
-            diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning,
-                                vn::graphics::DiagnosticCategory::PassProtocolViolation,
-                                String(u8"chain pass refused [") + detail::planCodeText(problem.code) + String(u8"]: ") + problem.detail);
-        }
         if (result.refused()) {
             return ChainOutcome{ ChainOutcome::Status::Refused, {}, result.refusal };
         }

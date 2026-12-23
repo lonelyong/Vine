@@ -47,8 +47,11 @@ void FramePump::releaseInterval() noexcept
     // ONLY THE PHASE IS CLEARED HERE: the thread-local belongs to the BUILD that took the interval, which is the object
     // that knows what it displaced (see ~Build) - `takeInterval`'s refused-after-win path on the engine thread owns no
     // build and must not touch it (it never displaced anything: an open build of this pump would have failed the claim).
-    const std::lock_guard<std::mutex> gate(phase_mutex_);
-    compiling_.store(false, std::memory_order_release);
+    {
+        const std::lock_guard<std::mutex> gate(phase_mutex_);
+        compiling_.store(false, std::memory_order_release);
+    }
+    interval_cv_.notify_all();
 }
 
 bool FramePump::claimInterval() noexcept
@@ -120,6 +123,36 @@ FramePump::Build FramePump::beginBuild()
         return Build{ refusal };
     }
     return Build{ *this, *current_ };
+}
+
+FramePump::Build FramePump::beginLifecycle()
+{
+    // A CALL FROM THE INTERVAL'S OWN OWNER CANNOT WAIT FOR ITSELF: an inline hook holds the build, and the engine
+    // thread is the answer in flight - both are answered before the wait begins, so neither can park forever.
+    if (s_building_ == this || onEngineThread()) {
+        return Build{ Build::Refusal::Reentrant };
+    }
+    std::unique_lock<std::mutex> gate(phase_mutex_);
+    interval_cv_.wait(gate, [this] {
+        return !compiling_.load(std::memory_order_acquire) && !answering_.load(std::memory_order_acquire);
+    });
+    if (s_building_ == this || onEngineThread()) {
+        return Build{ Build::Refusal::Reentrant };
+    }
+    // THE CLAIM IS TAKEN UNDER THE PHASE GATE, exactly as claimInterval() takes it, so a frame arriving after the
+    // wait cannot start between "nothing is recording" and "this verb owns the interval".
+    compiling_.store(true, std::memory_order_release);
+    return Build{ *this, *current_ };
+}
+
+bool FramePump::shouldReportDeviceChangeRefusal() noexcept
+{
+    return device_change_refused_.shouldReport();
+}
+
+void FramePump::rearmDeviceChangeRefusal() noexcept
+{
+    device_change_refused_.rearm();
 }
 
 EngineFrame& FramePump::currentFrame() noexcept
@@ -280,8 +313,13 @@ void FramePump::publishAnswer(std::uint64_t number, PresentOutcome outcome, Fram
     }
     // ...AND THE FRAME IS ANSWERED LAST (what waitForFrame observes, and the release that publishes the two facts above
     // to a host that waited), together with the phase it closes: the engine half is over, so the shape may change again.
-    answering_.store(false, std::memory_order_release);
-    completed_.store(number, std::memory_order_release);
+    // The clear happens under the phase gate and wakes a lifecycle verb waiting for the interval to become free.
+    {
+        const std::lock_guard<std::mutex> gate(phase_mutex_);
+        answering_.store(false, std::memory_order_release);
+        completed_.store(number, std::memory_order_release);
+    }
+    interval_cv_.notify_all();
 }
 
 FrameResult FramePump::result() const
@@ -319,7 +357,11 @@ void FramePump::stop()
     // NOTHING IS ANSWERING ANY MORE: the phase this pump owns is left where the next frame may start from, whether the
     // pump was stopped between frames or from its own frame thread (the frame it was inside has been answered by the
     // time its job returned).
-    answering_.store(false, std::memory_order_release);
+    {
+        const std::lock_guard<std::mutex> gate(phase_mutex_);
+        answering_.store(false, std::memory_order_release);
+    }
+    interval_cv_.notify_all();
 }
 
 } // namespace detail

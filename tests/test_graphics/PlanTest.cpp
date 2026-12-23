@@ -766,7 +766,11 @@ TEST(PlanTest, AnExplicitTargetThatNamesNothingIsRefused)
     const std::vector<PlanProblem> problems = validatePlan(Plan{ { pass } });
     bool                           refused  = false;
     for (const PlanProblem& problem : problems) {
-        refused = refused || problem.code == PlanProblemCode::InvalidTarget;
+        if (problem.code == PlanProblemCode::InvalidTarget) {
+            refused = true;
+            EXPECT_NE(problem.detail.find(u8"explicit"), String::npos) << "the detail names the form that is missing its payload";
+            EXPECT_EQ(problem.detail.find(u8"transient"), String::npos) << "and does not blame a transient identity";
+        }
     }
     EXPECT_TRUE(refused) << "an explicit target with no target was accepted";
 }
@@ -904,6 +908,72 @@ TEST(PlanTest, OneTransientIdentityIsOneTargetAndTwoShapesAreRefused)
 }
 
 /*
+ * @brief A scoped plan cannot contradict a transient another surviving row already declares.
+ *
+ * A plan is validated on its own rows, but a transient identity is session-wide (the compile keys one table by the
+ * identity alone) while a scoped plan only sees the rows it states. A scoped declaration that disagrees with a
+ * sibling's shape or extent would replace and release the target the sibling still draws into, every frame - so the
+ * apply validates the RESULTING shape: rows the plan removes or replaces are checked by validatePlan, rows that
+ * survive beside it are checked here.
+ */
+TEST(PlanTest, AScopedPlanCannotContradictASurvivingTransientDeclaration)
+{
+    auto engine = vn::make_shared<RenderEngine>();
+    auto camera = vn::make_shared<Camera>();
+
+    TransientShape rgba8;
+    rgba8.colors = { RenderTarget::ColorFormat::RGBA8 };
+
+    PassDesc first;
+    first.name    = u8"first";
+    first.camera  = camera;
+    first.content = vn::test::emptySceneForTest();
+    first.target  = Target::transient(u8"temp", rgba8);
+
+    int mine   = 0;
+    int theirs = 0;
+    ASSERT_TRUE(engine->applyPlan(Plan{ { first } }, &mine, PlanScope::Replace, engine).applied());
+
+    TransientShape rgba16f;
+    rgba16f.colors = { RenderTarget::ColorFormat::RGBA16F };
+    PassDesc second = first;
+    second.name     = u8"second";
+    second.target   = Target::transient(u8"temp", rgba16f);
+
+    const PlanResult cross_scope = engine->applyPlan(Plan{ { second } }, &theirs, PlanScope::Merge, engine);
+    ASSERT_TRUE(cross_scope.invalid()) << "one transient identity across two scopes is still one target";
+    ASSERT_EQ(cross_scope.problems.size(), std::size_t{ 1 });
+    EXPECT_EQ(cross_scope.problems.front().code, PlanProblemCode::TransientConflict);
+    EXPECT_EQ(cross_scope.problems.front().pass, String(u8"second"));
+    EXPECT_NE(cross_scope.problems.front().detail.find(u8"temp"), String::npos);
+    EXPECT_NE(cross_scope.problems.front().detail.find(u8"first"), String::npos);
+    EXPECT_EQ(engine->passCount(), 1u) << "the refused scoped plan changed nothing";
+
+    // The same shape and extent across scopes IS the shared target the identity states.
+    second.target = Target::transient(u8"temp", rgba8);
+    const PlanResult shared = engine->applyPlan(Plan{ { second } }, &theirs, PlanScope::Merge, engine);
+    ASSERT_TRUE(shared.applied());
+    EXPECT_EQ(engine->passCount(), 2u);
+
+    // A MERGE row that survives beside an addition of its own owner is a survivor too.
+    PassDesc third = first;
+    third.name     = u8"third";
+    third.target   = Target::transient(u8"temp", rgba16f);
+    const PlanResult same_scope = engine->applyPlan(Plan{ { third } }, &mine, PlanScope::Merge, engine);
+    ASSERT_TRUE(same_scope.invalid());
+    ASSERT_EQ(same_scope.problems.size(), std::size_t{ 1 });
+    EXPECT_EQ(same_scope.problems.front().code, PlanProblemCode::TransientConflict);
+    EXPECT_EQ(engine->passCount(), 2u) << "and that refusal changed nothing either";
+
+    // REPLACE of one's own row still has to agree with the surviving sibling.
+    PassDesc changed = first;
+    changed.target   = Target::transient(u8"temp", rgba16f);
+    const PlanResult replace_conflict = engine->applyPlan(Plan{ { changed } }, &mine, PlanScope::Replace, engine);
+    ASSERT_TRUE(replace_conflict.invalid());
+    EXPECT_EQ(replace_conflict.problems.front().code, PlanProblemCode::TransientConflict);
+}
+
+/*
  * @brief "Being recorded" starts with the COMPILE, not with the frame thread - and inline there is no frame thread.
  *
  * The gate used to ask the runner, so it was closed only for the engine half: an inline frame never closed it, and a
@@ -1037,6 +1107,78 @@ TEST(PlanTest, TwoPassesPublishingOneNameAreReportedAndTheLastOneServesIt)
 
     // The LATEST publisher serves the name for the rest of the frame (the rule the table states).
     EXPECT_EQ(engine->resolve(u8"SceneColor"), engine->pass(u8"writer_b")->renderTarget());
+}
+
+/*
+ * @brief A pass' publication is cleared with the shape change that removed it.
+ *
+ * The publication table used to keep a borrowed pointer to the pass, so a host querying resolve() after the pass was
+ * removed read through a freed pass. The row is keyed by name now, and a shape change clears the last compile's
+ * publications before the next frame answers.
+ */
+TEST(PlanTest, ARemovedPassStopsResolvingItsPublicationBeforeTheNextFrame)
+{
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize());
+
+    auto camera = vn::make_shared<Camera>();
+    auto target = colourTarget();
+    Plan shape;
+    PassDesc writer = namedPass(u8"writer", target, 0, camera);
+    writer.output   = Output::nameOnly(u8"SceneColor");
+    shape.passes.push_back(std::move(writer));
+    ASSERT_TRUE(engine->applyPlan(shape, engine).applied());
+
+    ASSERT_TRUE(engine->frame(engine).ran());
+    EXPECT_EQ(engine->resolve(u8"SceneColor"), target.get()) << "the compiled frame publishes the pass' target";
+
+    ASSERT_TRUE(engine->applyPlan(Plan{}, engine).applied());
+    EXPECT_EQ(engine->pass(u8"writer"), nullptr);
+    EXPECT_EQ(engine->resolve(u8"SceneColor"), nullptr)
+        << "a removed pass' publication cannot outlive the shape that produced it";
+}
+
+/*
+ * @brief A scoped plan reads a sibling's OUTPUT name, not the sibling pass' own name.
+ *
+ * Inputs resolve through the publication/output table, so listing a sibling's pass name as external used to let a
+ * plan validate an input that could never resolve at run time.
+ */
+TEST(PlanTest, AScopedPlanReadsASiblingsOutputNameNotItsPassName)
+{
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize());
+
+    auto camera = vn::make_shared<Camera>();
+    int  sibling = 0;
+    int  consumer = 0;
+
+    Plan writer;
+    PassDesc sibling_pass = namedPass(u8"sibling_writer", colourTarget(), 0, camera);
+    sibling_pass.output   = Output::nameOnly(u8"SiblingColor");
+    writer.passes.push_back(std::move(sibling_pass));
+    ASSERT_TRUE(engine->applyPlan(writer, &sibling, PlanScope::Merge, engine).applied());
+
+    Plan by_pass;
+    PassDesc reads_pass = namedPass(u8"consumer_by_pass", colourTarget(), 10, camera);
+    reads_pass.inputs   = { ImageInput::byName(u8"sibling_writer") };
+    by_pass.passes.push_back(std::move(reads_pass));
+    const PlanResult refused = engine->applyPlan(by_pass, &consumer, PlanScope::Merge, engine);
+    EXPECT_TRUE(refused.invalid());
+    EXPECT_TRUE(carries(refused.problems, PlanProblemCode::UnknownInput))
+        << "a pass' own name is not a served input name";
+
+    Plan by_output;
+    PassDesc reads_output = namedPass(u8"consumer_by_output", colourTarget(), 10, camera);
+    reads_output.inputs   = { ImageInput::byName(u8"SiblingColor") };
+    by_output.passes.push_back(std::move(reads_output));
+    EXPECT_TRUE(engine->applyPlan(by_output, &consumer, PlanScope::Merge, engine).applied())
+        << "a sibling's output name is a valid external input";
+    EXPECT_NE(engine->passFor(u8"consumer_by_output", &consumer), nullptr);
 }
 
 /*

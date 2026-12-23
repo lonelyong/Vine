@@ -36,7 +36,7 @@ VN_GRAPHICS_NS_BEGIN
  *
  * @note
  * - Transparency is not a material value: `AlphaMode` says how alpha is USED, and the per-drawable opacity
- *   (`Geometry::setOpacity` / `Node::setOpacity`) is the only magnitude, because one material is shared by every
+ *   (`Node::setOpacity` / `Scene::setOpacity`) is the only magnitude, because one material is shared by every
  *   drawable that uses it (graphics-material.md §2.7).
  * - Emissive is HDR: its colour is linear and unbounded, and its ALPHA is the strength the colour is scaled by
  *   (`Colorf`'s fourth component is a scalar slot here, not an opacity, exactly as the block's `emissive.a`

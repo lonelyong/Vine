@@ -3,6 +3,8 @@
 #include <utility>
 #include <vector>
 
+#include "ScenePublisher.hpp"
+
 VN_GRAPHICS_NS_BEGIN
 
 namespace detail
@@ -24,7 +26,7 @@ SceneSnapshotPtr SnapshotSource::snapshot() const
 
 void SnapshotSource::beginFrame(std::uint64_t frame)
 {
-    // ONE FRAME OF GRACE, exactly like Scene's own memo: evict what the PREVIOUS frame asked for, then
+    // ONE FRAME OF GRACE, exactly like Scene's own memo: evict what the previous frame did NOT ask for, then
     // move to the new token. Evicting with the NEW frame would drop every list that was used last frame.
     memo_.beginFrame(frame_);
     frame_ = frame;
@@ -49,7 +51,7 @@ std::shared_ptr<const std::vector<vn::graphics::DrawItem>> SnapshotSource::colle
         snapshot = snapshot_;
     }
     if (snapshot == nullptr) {
-        return std::make_shared<const std::vector<vn::graphics::DrawItem>>();
+        return noCommands(); // the shared empty list, not a fresh allocation per call
     }
 
     if (DrawListMemo::Entry* entry = memo_.find(view.camera, view.viewport, view.layer_mask, snapshot->revision)) {

@@ -25,9 +25,9 @@ class Scene;
  *   digits), the static framing camera, the BOX (a device-pixel rectangle anchored to the bottom-right
  *   corner of the area it belongs to) and the measurement. It is deliberately NOT a pass - whoever
  *   shows it declares one (see PassDesc): `content` = content(), `camera` = camera(), `viewport` =
- *   boxViewport(), and registers this object with the chain as the overlay whose update() repaints it
+ *   boxViewport(), and registers this object with the chain as the overlay whose onFrame() repaints it
  *   (see FrameUpdate).
- * - update() feeds the frame delta the ENGINE measured (see FrameContext) to the @ref RateWindow, which counts FRAMES
+ * - onFrame() feeds the frame delta the ENGINE measured (see FrameContext) to the @ref RateWindow, which counts FRAMES
  *   over a window of wall time (default 0.5 s) and publishes a figure about twice a second; a new
  *   figure rewrites the row of bars. No source camera is needed: the digits stay pinned to their
  *   corner while the scene camera orbits.

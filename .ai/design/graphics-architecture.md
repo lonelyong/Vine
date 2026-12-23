@@ -356,6 +356,11 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     surface resize lays every overlay out in ONE apply instead of one per overlay. That apply is the same
     all-or-nothing statement every other live edit is (`restate`), so a refused surface change states NOTHING: the
     rows keep the rectangles the engine holds, instead of a layout a later, unrelated `apply()` would publish (`G4`).
+    The rows belong to the scope the chain was built in (its own scope by default; a view rebuild passes the view), and
+    a view that replaces its adopted chain with one of ANOTHER scope takes its own scope's rows back first - one view
+    never keeps two chains' passes in the frame - while a chain of the same scope replaces them in its own commit.
+    A duplicated row in one restatement states the LAST row to both the plan and the table, and a refused commit is
+    reported once by the engine's own route (the chain carries the problems; it does not report them a second time).
     The role-keyed switch is
     `setPassEnabled(role, on)` - named for what it does, because the background (also a leaf pass, also switched at
     runtime) goes through the same verb; a STRUCTURAL pass is chosen by the recipe's request value and never switched

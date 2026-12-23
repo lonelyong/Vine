@@ -51,6 +51,9 @@ DrawListDiff diffDrawLists(const std::vector<vn::graphics::DrawItem>& actual,
         if (lhs.program.get() != rhs.program.get()) {
             return mismatch(index, "program");
         }
+        if (lhs.program_description.get() != rhs.program_description.get()) {
+            return mismatch(index, "program_description");
+        }
         if (lhs.opacity != rhs.opacity) {
             return mismatch(index, "opacity");
         }

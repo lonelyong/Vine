@@ -1,9 +1,12 @@
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Camera.hpp>
+#include <vine/graphics/FrameDescription.hpp>
+#include <vine/graphics/RenderBackend.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/RenderArea.hpp>
 #include <vine/graphics/SceneView.hpp>
+#include <vine/graphics/WindowPresentTarget.hpp>
 
 #include <vine/Color.hpp>
 
@@ -50,6 +53,92 @@ sptr<SceneView> viewOn(const sptr<RenderEngine>& engine, const BuiltinPipelineDe
     buildFor(view, engine, options);
     return view;
 }
+
+/** @brief A window target that records what the world half tells it. */
+class RecordingWindowTarget final : public WindowPresentTarget {
+  public:
+    void setWindowHandle(vn::windowing::NativeWindowHandle handle) override
+    {
+        handle_ = handle;
+    }
+
+    vn::windowing::NativeWindowHandle nativeHandle() const override
+    {
+        return handle_;
+    }
+
+    void resize(int width, int height) override
+    {
+        ++resize_calls;
+        last_width  = width;
+        last_height = height;
+    }
+
+    PresentOutcome present() override
+    {
+        ++present_calls;
+        return PresentOutcome::Presented;
+    }
+
+  public:
+    int                              resize_calls  = 0;
+    int                              present_calls = 0;
+    int                              last_width    = 0;
+    int                              last_height   = 0;
+    vn::windowing::NativeWindowHandle handle_{};
+};
+
+/** @brief A device with one window target, enough for the area/ledger cases to drive a frame. */
+class AreaBackend final : public RenderBackend {
+  public:
+    bool initialize() override
+    {
+        up_ = true;
+        return true;
+    }
+
+    void shutdown() override
+    {
+        up_ = false;
+    }
+
+    bool initialized() const noexcept override
+    {
+        return up_;
+    }
+
+    RenderFrameExecutor& executor() override
+    {
+        return *this;
+    }
+
+    SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle handle) override
+    {
+        ++target_requests;
+        target_.setWindowHandle(handle);
+        return SurfaceTargetResult(SurfaceTargetStatus::Ok, &target_);
+    }
+
+    PresentOutcome executeFrame(const FrameDescription&, PresentTarget* present_to = nullptr) override
+    {
+        return present_to != nullptr ? present_to->present() : PresentOutcome::Skipped;
+    }
+
+    void setRenderTarget(RenderTarget*) override
+    {}
+
+    Capabilities capabilities() const noexcept override
+    {
+        return Capabilities{ .render_targets = true };
+    }
+
+  public:
+    RecordingWindowTarget target_;
+    int                   target_requests = 0;
+
+  private:
+    bool up_ = true;
+};
 
 } // namespace
 
@@ -142,6 +231,12 @@ TEST(RenderAreaTest, TheFrameContextCarriesTheAreasSizeAndRatio)
     EXPECT_EQ(smaller.area_width, 640);
     EXPECT_EQ(smaller.pixel_ratio, 2.0) << "an announcement without a ratio keeps the one the area last saw";
     EXPECT_EQ(smaller.renderHeight(), 960);
+
+    // THE ONE ROUNDING RULE IS TRUNCATING, like detail::toDeviceSize: fractional results lose the fraction.
+    surface->resize(201, 101, 1.5);
+    const FrameContext fractional = engine->frameContext();
+    EXPECT_EQ(fractional.renderWidth(), 301) << "201 * 1.5 = 301.5 truncates to 301";
+    EXPECT_EQ(fractional.renderHeight(), 151) << "101 * 1.5 = 151.5 truncates to 151";
 }
 
 TEST(RenderAreaTest, APassRegisteredOnTheEngineIsNotAPresentation)
@@ -468,6 +563,60 @@ TEST(RenderAreaTest, AViewThatOutlivesItsSurfaceDoesNotCallIntoIt)
     EXPECT_EQ(view->areaWidth(), 640);
     EXPECT_EQ(view->areaHeight(), 480);
     EXPECT_NE(view->chain(), nullptr) << "the pipeline is the view's, not the surface's";
+}
+
+TEST(RenderAreaTest, ADroppedChainStopsPresentingAndTakesItsRowsBack)
+{
+    // Dropping a view's chain while it is the area's presentation must end both: the view owns the rows (the chain did
+    // not clear them in its destructor), and hasPresentation() must resolve the live window pass rather than answer true
+    // for a view that no longer has one.
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto view    = viewOn(engine);
+    auto surface = engine->createArea(engine);
+    ASSERT_TRUE(surface->present(*view));
+    EXPECT_TRUE(surface->hasPresentation());
+    EXPECT_EQ(engine->passCount(), 1u);
+
+    view->setChain(nullptr);
+    EXPECT_EQ(engine->passCount(), 0u) << "the view's rows leave with the chain it dropped";
+    EXPECT_EQ(surface->presentingPass(), nullptr);
+    EXPECT_FALSE(surface->hasPresentation()) << "a view with no chain has nothing in the frame to present";
+    EXPECT_EQ(surface->presentedView(), view.get()) << "dropping the chain is not dismissing the view's presentation";
+}
+
+TEST(RenderAreaTest, ARepeatedInitializeKeepsTheDeviceTargetItWasGiven)
+{
+    // The no-area engine asks the device for its own window target once; a second initialize() must not request another.
+    auto backend = vn::make_shared<AreaBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize());
+    EXPECT_EQ(backend->target_requests, 1);
+}
+
+TEST(RenderAreaTest, ANewlyBoundTargetAtTheSameSizeReceivesTheFramesSize)
+{
+    // The applied-size cache belongs to the target it was told to. Binding a different target of the same extent must
+    // not skip its first resize: the new target has never heard the size.
+    auto backend = vn::make_shared<AreaBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    auto area = engine->createArea(engine);
+    area->resize(320, 200, 1.0);
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_EQ(backend->target_.resize_calls, 1);
+    EXPECT_EQ(area->target(), &backend->target_);
+
+    RecordingWindowTarget second;
+    area->bindTarget(&second);
+    ASSERT_TRUE(engine->frame(engine).ran());
+    EXPECT_EQ(second.resize_calls, 1) << "the new target receives the established size even though it matches the old one";
+    EXPECT_EQ(second.last_width, 320);
+    EXPECT_EQ(second.last_height, 200);
+    EXPECT_EQ(backend->target_.resize_calls, 1) << "the old target is no longer the frame's target";
+    area->bindTarget(nullptr);
 }
 
 TEST(RenderAreaTest, DismissingAViewStopsFeedingItTheSize)

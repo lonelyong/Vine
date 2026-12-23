@@ -57,9 +57,10 @@ enum class SurfaceTargetStatus : std::uint8_t
  * @brief The answer of createSurfaceTarget: the window target it handed out, with the status that classifies it.
  *
  * @details
- * - ONE VALUE, status and product together (the ReadbackResult shape): the target is non-null exactly when @ref status
- *   is #SurfaceTargetStatus::Ok, so a refusal carries no target and a caller cannot lose the reason or read a target
- *   and a status that disagree.
+ * - ONE VALUE, status and product together (the ReadbackResult shape): the device pairs #SurfaceTargetStatus::Ok
+ *   with the target and every refusal with a null target, so a refusal carries no target and the reason travels with
+ *   the value. The fields are public value members; use `ok()` before reading the target, and pair them the same way
+ *   when building a value by hand.
  * - EVERY ANSWER STATES ITS CLASSIFICATION: construction takes both, and there is no default constructor - a
  *   default-constructed answer would have to claim something the device never answered.
  * - The target is BORROWED, and the device that made it owns it: it lives until that device is DESTROYED or the area
@@ -73,7 +74,7 @@ enum class SurfaceTargetStatus : std::uint8_t
  */
 struct VN_GRAPHICS_API SurfaceTargetResult {
     /**
-     * @brief Answers @p status with @p target - the only way to make one, so every answer states its classification.
+     * @brief Answers @p status with @p target - the construction form, naming both together.
      *
      * @param status What the ask answered (see SurfaceTargetStatus).
      * @param target The window target, or null on every answer but #SurfaceTargetStatus::Ok.
@@ -83,9 +84,9 @@ struct VN_GRAPHICS_API SurfaceTargetResult {
       , target(target)
     {}
 
-    /// The classification: #SurfaceTargetStatus::Ok exactly when @ref target is non-null.
+    /// The classification: #SurfaceTargetStatus::Ok when @ref target is non-null on device answers.
     SurfaceTargetStatus status;
-    /// The borrowed window target (see the struct's own note); null on every answer but #SurfaceTargetStatus::Ok.
+    /// The borrowed window target (see the struct's own note); null on device answers other than #SurfaceTargetStatus::Ok.
     rptr<WindowPresentTarget> target;
 
     /**
@@ -192,8 +193,9 @@ struct VN_GRAPHICS_API DeviceDesc {
  *   - readColorImage / readDepthImage: a target's pixels (or depths), or the machine-readable reason there are none
  *     (see ReadbackResult - `Unsupported` is the expected answer for "this device cannot", which is what a host gates
  *     the feature on);
- *   - diagnosticCount() / diagnosticsClean(): what it had to say, counted on the ONE route the engine handed over
- *     (setDiagnosticsRoute), so the host's sink and this device's own evidence read the same numbers.
+ *   - diagnosticCount() / diagnosticCount(category): what it had to say, counted on its OWN route; every engine
+ *     that borrows this device installs its route too (setDiagnosticsRoute), so each engine's count and sink see
+ *     the device's reports as well, and the device keeps its own count for callers driving it directly.
  * - WHO DRIVES THE LIFECYCLE. The party that CREATED the device owns initialize()/shutdown(); an engine takes a
  *   SHARED REFERENCE to it (RenderEngine::setDevice) but never brings it up or takes it down. That is what makes one
  *   device serve several engines: two engines driving one device would otherwise tear each other's session down,
@@ -685,54 +687,58 @@ class VN_GRAPHICS_API RenderDevice {
      *   (diagnosticCount()).
      * - The sink is invoked synchronously from inside the device call that reported, so it must only record and
      *   return — calling back into the device from a sink is unsupported.
-     * - The sink belongs to the ACTIVE route, not to this object: once an engine has installed its route, this call
-     *   replaces the host's sink for the whole engine. A host that drives an engine installs it there instead
-     *   (RenderEngine::setDiagnosticSink).
+     * - The sink belongs to THIS device's OWN route: an engine that borrows the device installs its own route and
+     *   its own sink (RenderEngine::setDiagnosticSink), and this call does not replace it. Reports go to the
+     *   device's own route and to every borrowed engine route, so a sink set here only hears reports made on the
+     *   device while no engine sink claims the answer (see diagnosticSink()).
      *
-     * @param sink Callback invoked for every diagnostic, or empty to clear.
+     * @param sink Callback invoked for every diagnostic on this device's own route, or empty to clear.
      */
     virtual void setDiagnosticSink(DiagnosticSink sink);
 
-    /** @brief Gets a COPY of the installed diagnostic sink (empty when unset).
+    /** @brief Gets a COPY of the sink reports currently reach (empty when none).
      *
      * @details
-     * - A copy: the route may be replaced from another thread while this reads it, so a reference into its storage
-     *   would be a handle on something a report is writing (see Diagnostics).
+     * - A borrowed engine route's non-empty sink is preferred (the first such route in installation order); when no
+     *   borrowed route has one, this device's own sink answers.
+     * - A copy: the route may have its sink replaced from another thread while this reads it, so a reference into
+     *   its storage would be a handle on something a report is writing (see Diagnostics).
      *
-     * @return The sink a previous setDiagnosticSink() installed on the active route.
+     * @return The active sink, or an empty callback when none is installed.
      */
     DiagnosticSink diagnosticSink() const;
 
-    /** @brief Gets how many diagnostics were reported through the active route.
+    /** @brief Gets how many diagnostics were reported through this device's OWN route.
      *
      * @details
      * - Counted whether or not a sink is installed, so a host can gate on "did anything unexpected happen" without
-     *   listening. Once an engine has installed its route this is the engine's count as well: there is one route, so
-     *   there is one number.
-     * - THE SCOPE IS ENGINE + DEVICE (see DiagnosticOrigin), the same one RenderEngine::diagnosticCount() uses: a
-     *   report the host injected is not one of this device's findings.
+     *   listening. The device's own route receives every report this device (and the sessions it builds) makes, so
+     *   this is the device-side total; each borrowed engine's route keeps its own total too (RenderEngine::diagnosticCount).
+     * - THE SCOPE IS THE ORIGINS DEFINED BY DiagnosticOrigin: a host's injected report is not one of the device's
+     *   findings.
      *
-     * @return Total number of diagnostics reported by the engine and the device through the active route.
+     * @return Total number of diagnostics reported through this device's own route.
      */
     std::size_t diagnosticCount() const;
 
-    /** @brief Gets how many diagnostics of @p category the engine and the device reported through the active route.
+    /** @brief Gets how many diagnostics of @p category were reported through this device's own route.
      *
      * @param category Category to count.
-     * @return Number of reported diagnostics in that category.
+     * @return Number of reported diagnostics in that category on this device's own route.
      */
     std::size_t diagnosticCount(DiagnosticCategory category) const;
 
   protected:
     /**
-     * @brief Gets the route this device reports through (its own, or the engine's).
+     * @brief Gets the route this device reports through (its own).
      *
      * @details
      * - For a device that builds sub-objects which report on their own (a session, an executor): they must be handed
      *   this route rather than a second one, or their reports would be counted elsewhere and their sentences would
-     *   never reach the host's sink.
+     *   never reach the host's sink. Every borrowed engine route also receives what this route reports (see
+     *   setDiagnosticsRoute).
      *
-     * @return The active diagnostic route.
+     * @return This device's own diagnostic route.
      */
     Diagnostics& diagnosticsRoute() noexcept
     {

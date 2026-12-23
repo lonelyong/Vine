@@ -293,12 +293,18 @@ class VN_GRAPHICS_API RenderEngine {
      *   cannot die while this engine still uses it, but it never brings the device up or takes it down - the party
      *   that created the device owns initialize()/shutdown() (see RenderDevice::initialize). That split is what
      *   lets two engines drive one device. Call before initialize(); setting the same instance again is a no-op.
-     * - A frame already handed to the engine thread is FINISHED first: the driver it runs through is what this call
-     *   gives back, and every other session change waits or refuses rather than racing a frame.
+     * - A FRAME IN FLIGHT IS FINISHED FIRST: the driver this call gives back is what the engine half may be executing
+     *   through, and the session guard it replaces is what the content half compiles under - so a call from another
+     *   host thread waits for either half and keeps the interval for the swap. A call from the thread that already
+     *   holds the interval (a hook or a diagnostic sink on the frame thread) cannot wait for itself: it changes nothing
+     *   and reports `engine.device.refused_from_frame` once per episode.
      * - The default content program is announced here, so a device brought up afterwards already knows what
      *   program-less content is drawn with - the device's own order asks for that before it comes up.
      * - The new device is handed this engine's ONE diagnostic route (see Diagnostics.hpp), so a host's
      *   sink and its single diagnosticCount() cover the device too.
+     * - A DEVICE CHANGE ENDS THE OLD ATTACH: the borrowed surface target is unbound, the transients are released to
+     *   the old device, and the engine is left not initialized - call initialize() again to attach to the new device
+     *   (the target a new device makes, or the one bound to the area, is then resolved afresh).
      *
      * @param device Device used for drawing, or null to clear.
      * @param self The caller's own handle to this engine, kept alive for the call.
@@ -438,8 +444,9 @@ class VN_GRAPHICS_API RenderEngine {
      * - A device that is not up fails the attach and is reported ONCE per episode: a frame driven through it would
      *   look like a running engine drawing nothing.
      * - What the attach does: asks the device for a target when this engine's area holds none (the device's own
-     *   window, or "no presentation" for a display-less device), replays the announced area size to the area's
-     *   target, and marks the engine ready.
+     *   window, or "no presentation" for a display-less device), and marks the engine ready. The size announced
+     *   before attach is NOT replayed here: the first frame hands it to the target at its head, the same path every
+     *   later size takes (see frame()'s engine half).
      *
      * @return true when the engine is ready to render; false when it has no device or the device is not up.
      */
@@ -660,7 +667,9 @@ class VN_GRAPHICS_API RenderEngine {
      * - #PresentOutcome::Lost is the one answer a host must ACT on: the surface was there and the picture did not reach
      *   it for a reason a rebuild cannot fix (the window was destroyed under a frame, the platform refused the
      *   present), so the move is to re-attach - which must happen BETWEEN frames (the device verbs are the host's, and
-     *   they need it quiet).
+     *   they need it quiet). The engine still forgets the applied size on a Lost answer, so a presenter that cannot
+     *   tell Lost from Outdated gets its one next-frame re-announcement attempt; a surface that is really gone keeps
+     *   answering Lost and the host re-attach remains the move.
      * - #PresentOutcome::Outdated is the one answer that needs NO host move and must not be read as a loss: the chain
      *   stopped matching the surface (a resize landed between a frame's acquire and its present), so the engine forgot
      *   the size it announced and the next frame presents the same content into the rebuilt chain. A host that re-acted
@@ -765,8 +774,8 @@ class VN_GRAPHICS_API RenderEngine {
      *   `frame()` - the value a consumer of "how fast is the loop running" wants, and the price of keeping this call
      *   free of side effects. It is wall-clock; a host that needs a fixed step keeps its own clock.
      *
-     * @return The frame's context; `frame_number` is 0 before any frame ran, and the fields are empty when no host
-     *         announced a surface yet.
+     * @return The frame's context; `frame_number` is the next frame id (`frameNumber() + 1`, 1 before any frame
+     *         ran), and the area fields are empty when no host announced a surface yet.
      */
     FrameContext frameContext() const noexcept;
 
@@ -875,8 +884,14 @@ class VN_GRAPHICS_API RenderEngine {
      *   them, so this scope's rows become exactly the plan's rows - which is what a rebuild needs (a recipe that drops
      *   an overlay must leave no pass drawing it, backlog `T95`). Removal of a whole owner is still
      *   RenderEngine::removePassesOwnedBy (a destructor's take-back).
-     * - A NAME ANOTHER OWNER HAS IS REFUSED (`DuplicatePassName`): one table, one row per name, so a scoped plan
-     *   cannot take a pass somebody else draws.
+     * - A NAME IS SCOPED BY ITS OWNER: a plan is refused with `DuplicatePassName` when it names one pass twice, while
+     *   another contributor's row of the same name is a different identity `(owner, name)` - two views on one engine
+     *   may each state their own "main". `pass(name)` answers the first matching row; `passFor(name, owner)` names
+     *   one contributor's row unambiguously.
+     * - THE WHOLE RESULTING SHAPE IS VALIDATED: a scoped plan is checked against itself (`validatePlan`) AND against
+     *   the rows that survive beside it for session-wide identities - a transient target is shared by name across
+     *   every owner, so a scoped declaration with another shape or extent than a surviving row is refused with
+     *   `TransientConflict` before anything is removed or replaced.
      *
      * @warning
      * - A plan is still a shape change: refused with `PlanRefusal::Busy` while this engine is building or answering a
@@ -1148,9 +1163,12 @@ class VN_GRAPHICS_API RenderEngine {
      */
     rptr<RenderTarget> resolve(const String& name) const;
 
-    /** @brief Removes an output slot (a host binding and this frame's publication alike).
+    /** @brief Removes a HOST binding: the standing target published under @p name is withdrawn.
      *
      * @details
+     * - A PASS' PUBLICATION IS NOT A HOST BINDING: it lives only for the frame that compiled it and is replaced or
+     *   dropped at the next compile, so unpublishing a name only removes the host's standing binding; a pass output
+     *   of the same name still serves this frame until the next frame is built.
      * - ANY THREAD, INCLUDING DURING A FRAME: the same rule as `publish` (C23) - a withdrawal is a table edit, and
      *   the frame that already took its bindings keeps answering them until it is answered.
      *
@@ -1192,12 +1210,13 @@ class VN_GRAPHICS_API RenderEngine {
      */
     bool drivesArea(rptr<const RenderArea> area) const noexcept;
 
-    /** @brief Records the area's size for the frame and replays it to the target once a session can honour it.
+    /** @brief Records the area's size for the frame; the next frame's head hands it to the target.
      *
      * @details
      * - The engine's ONE size announcement (see RenderArea::resize): recorded even with no device yet
-     *   (the frame context is what the passes read), replayed by initialize(). Only the engine's own area is
-     *   heard (see createArea) - a frame laid out on another window's size would be a silent disagreement.
+     *   (the frame context is what the passes read), and applied at the frame head when it changed. Only the
+     *   engine's own area is heard (see createArea) - a frame laid out on another window's size would be a silent
+     *   disagreement.
      *
      * @param from   Area announcing (the engine's own is the only one it acts on).
      * @param width  Area width in pixels (> 0; the caller refuses the rest).
@@ -1216,17 +1235,7 @@ class VN_GRAPHICS_API RenderEngine {
      */
     void compileFrame(detail::EngineFrame& frame);
 
-    /** @brief Runs the frame's CONTENT half: the token, the compile, its reports, and the described passes.
-     *
-     * @details
-     * - Everything here reads or writes CONTENT (hooks, `Scene` rows, `Scene::setContentFrame`) and the declarations,
-     *   and nothing here touches the device or a publication's state - which is what lets the other half run elsewhere.
-     * - It ends with the frame being a complete value (see `detail::EngineFrame`): a target, a size and a list of
-     *   described passes.
-     */
-    void buildContentHalf();
-
-    /** @brief Builds ONE frame's content half into @p frame (also the slot `frame_` names while it runs). */
+    /** @brief Builds ONE frame's content half into @p frame (the pump's slot for this frame). */
     void buildContentHalf(detail::EngineFrame& frame);
 
     /** @brief Runs the frame's ENGINE half: the window half of the size, the expansion of every draw, execute/present.
@@ -1234,7 +1243,7 @@ class VN_GRAPHICS_API RenderEngine {
      * @details
      * - The seam `buildContentHalf` hands over (see `.ai/design/graphics-threading.md` 2.12): it touches the publications,
      *   the target and the device - never the content - so it is what runs on the engine thread.
-     * - It takes the frame EXPLICITLY instead of reading `frame_`: by the time it runs, the content half may already
+     * - It takes the frame EXPLICITLY instead of reading a member: by the time it runs, the content half may already
      *   be filling the other slot.
      * - The size it hands the window half is the one the frame was LAID OUT on, not the surface's current size: an
      *   announcement that arrived while the frame was being built belongs to the next frame.
@@ -1419,11 +1428,9 @@ class VN_GRAPHICS_API RenderEngine {
      * @return The gate to hold while applying (empty: refused, and the episode has been reported if it should speak).
      */
     [[nodiscard]] std::optional<std::unique_lock<std::mutex>> beginShapeChange(const char* verb);
-    /// A frame whose engine half finished on the frame thread and whose per-pass cost still has to reach the plan.
-    /// The pump keeps this (see detail::FramePump): the plan is the content half's, so it is written at the one moment
-    /// nobody else is in it, right after the next beginFrame waited.
-    /// The last ANSWERED frame's whole answer and its lock live with the pump too, beside the completion number they
-    /// are published with - one unit owns "what a host reads about the frame that just finished".
+    /// The last ANSWERED frame's whole answer and its per-pass cost live with the pump (see detail::FramePump), beside
+    /// the completion number they are published with - one unit owns "what a host reads about the frame that just
+    /// finished".
     // THE PUBLICATION CHANNEL. Its verbs are the content side's (see detail::PublicationStore): publish, bind, and the
     // lookup the frame's bind step does - so a frame value crosses with publications in it, never with live content
     // (G2/G12), and the engine half's only call on it is `beginFrame` (the token the per-view memos share).

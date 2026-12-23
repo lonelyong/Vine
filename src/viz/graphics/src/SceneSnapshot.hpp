@@ -66,7 +66,7 @@ struct RowsVersion {
  * - CONTENT VALUES TRAVEL IN THE ROWS. `Row::description` / `material_description` are immutable values carrying
  *   their revision, so a snapshot keeps the values it was copied with when a material or geometry is edited later.
  *
- * @warning Content-thread publication. `SceneRows::snapshot` reads the live graph; the returned snapshot is
+ * @warning Content-thread publication. `ScenePublisher::snapshot()` reads the live graph; the returned snapshot is
  * immutable and may be read from any thread afterwards.
  */
 struct SceneSnapshot {

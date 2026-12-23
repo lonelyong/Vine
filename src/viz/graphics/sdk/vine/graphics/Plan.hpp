@@ -30,7 +30,7 @@ enum class PlanProblemCode : std::uint8_t
 {
     EmptyPassName,     // A pass has no name, so a plan cannot diff it against the shape it replaces.
     DuplicatePassName, // Two passes answer the same name: one plan, one pass of that name.
-    InvalidTarget,     // A pass' Target value states two forms at once (or a form without its payload).
+    InvalidTarget,     // A pass' Target form is missing its payload (an explicit null target or an empty transient name).
     FieldUnusedByKind, // A pass states a field the execution its kind names never reads.
     UnknownInput,      // A named input no pass of the plan (and no host binding) publishes.
     DependencyCycle,   // The named inputs form a cycle: no execution order satisfies it.
@@ -225,9 +225,9 @@ struct VN_GRAPHICS_API Plan {
  * @details
  * - Pure: same plan (and same externally published names) answers the same problems, which is what makes a
  *   refused plan reproducible in a test and in a bug report.
- * - What it checks, in the order a host reads them: `TooManyPasses`, `EmptyPassName`, `DuplicatePassName`,
- *   `UnknownInput`, `DependencyCycle`. It returns EVERY problem, not the first, so one call tells a host
- *   everything that has to change.
+ * - What it checks: `TooManyPasses`, `EmptyPassName`, `DuplicatePassName`, `InvalidTarget`,
+ *   `FieldUnusedByKind`, `UnknownInput`, `TransientConflict` and `DependencyCycle`. It returns EVERY problem,
+ *   not the first, so one call tells a host everything that has to change.
  * - Inputs are matched BY NAME: an `ImageInput::byName` entry is checked against `PassDesc::output.name()`
  *   (and against @p external_outputs); a #Kind::Image / #Kind::Target entry is an IDENTITY, and an
  *   identity is checked by the compile that resolves it (see RenderEngine::frameTable) - it is

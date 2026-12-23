@@ -336,6 +336,9 @@ Point3d AutoTransform::position() const
 
 void AutoTransform::setPosition(const Point3d& position)
 {
+    if (position_ == position) {
+        return;
+    }
     position_ = position;
     recompose();
 }
@@ -347,6 +350,9 @@ Quatd AutoTransform::rotation() const
 
 void AutoTransform::setRotation(const Quatd& rotation)
 {
+    if (rotation_ == rotation) {
+        return;
+    }
     rotation_ = rotation;
     recompose();
 }
@@ -358,6 +364,9 @@ Vec3d AutoTransform::scale() const
 
 void AutoTransform::setScale(const Vec3d& scale)
 {
+    if (scale_ == scale) {
+        return;
+    }
     scale_ = scale;
     recompose();
 }
@@ -369,6 +378,9 @@ Point3d AutoTransform::pivot() const
 
 void AutoTransform::setPivot(const Point3d& pivot)
 {
+    if (pivot_ == pivot) {
+        return;
+    }
     pivot_ = pivot;
     recompose();
 }
@@ -380,6 +392,9 @@ AutoTransform::AutoRotateMode AutoTransform::autoRotateMode() const
 
 void AutoTransform::setAutoRotateMode(AutoRotateMode mode)
 {
+    if (mode_ == mode) {
+        return;
+    }
     mode_ = mode;
     recompose();
 }
@@ -394,7 +409,11 @@ void AutoTransform::setAxis(const Vec3d& axis)
     if (!(axis.length2() > 0.0)) {
         return;
     }
-    axis_        = axis.normalized();
+    const Vec3d normalized = axis.normalized();
+    if (normalized == axis_) {
+        return;
+    }
+    axis_        = normalized;
     // The front direction must stay in the plane perpendicular to the axis; re-project it.
     Vec3d normal = normal_ - axis_ * normal_.dot(axis_);
     if (!(normal.length2() > 0.0)) {
@@ -417,7 +436,11 @@ void AutoTransform::setNormal(const Vec3d& normal)
     if (!(flat.length2() > 0.0)) {
         return; // zero or parallel to the axis: no in-plane direction to turn toward
     }
-    normal_ = flat.normalized();
+    const Vec3d normalized = flat.normalized();
+    if (normalized == normal_) {
+        return;
+    }
+    normal_ = normalized;
     recompose();
 }
 
@@ -444,10 +467,13 @@ double AutoTransform::minimumScale() const
 
 void AutoTransform::setMinimumScale(double scale)
 {
-    minimum_scale_ = std::max(0.0, scale);
-    if (maximum_scale_ < minimum_scale_) {
-        maximum_scale_ = minimum_scale_;
+    const double minimum = std::max(0.0, scale);
+    const double maximum = std::max(maximum_scale_, minimum);
+    if (minimum == minimum_scale_ && maximum == maximum_scale_) {
+        return;
     }
+    minimum_scale_ = minimum;
+    maximum_scale_ = maximum;
     recompose();
 }
 
@@ -458,10 +484,13 @@ double AutoTransform::maximumScale() const
 
 void AutoTransform::setMaximumScale(double scale)
 {
-    maximum_scale_ = std::max(0.0, scale);
-    if (minimum_scale_ > maximum_scale_) {
-        minimum_scale_ = maximum_scale_;
+    const double maximum = std::max(0.0, scale);
+    const double minimum = std::min(minimum_scale_, maximum);
+    if (minimum == minimum_scale_ && maximum == maximum_scale_) {
+        return;
     }
+    minimum_scale_ = minimum;
+    maximum_scale_ = maximum;
     recompose();
 }
 

@@ -128,30 +128,40 @@ void FpsOverlay::onSurfaceResized(int width, int height)
     surface_w_ = width;
     surface_h_ = height;
     if (surface_w_ <= 0 || surface_h_ <= 0) {
+        box_ = Viewport{};
         return;
     }
     // Convert the host's logical surface size into device pixels, the space the backend's native surface
     // uses for viewports.
     const detail::DeviceSize device = detail::toDeviceSize(detail::LogicalSize{ surface_w_, surface_h_ }, detail::PixelRatio{ pixel_ratio_ });
     if (!device.isValid()) {
+        box_ = Viewport{};
         return;
     }
 
-    // Fit the readout box into the surface (minus the margin), preserving its
-    // aspect so the digits are never stretched or clipped.
+    // Fit the readout box into the surface (minus the margin), preserving its aspect so the digits are never
+    // stretched or clipped. A surface that cannot hold the margins at all is a zero-area box: keeping the previous
+    // rectangle would leave a stale viewport on screen after the area shrank.
+    const int available_width  = device.width - 2 * margin_px_;
+    const int available_height = device.height - 2 * margin_px_;
+    if (available_width <= 0 || available_height <= 0) {
+        box_ = Viewport{};
+        return;
+    }
     int w = box_width_px_;
     int h = box_height_px_;
-    if (w > device.width - 2 * margin_px_) {
-        const double scale = static_cast<double>(device.width - 2 * margin_px_) / w;
+    if (w > available_width) {
+        const double scale = static_cast<double>(available_width) / w;
         w                  = static_cast<int>(w * scale);
         h                  = static_cast<int>(h * scale);
     }
-    if (h > device.height - 2 * margin_px_) {
-        const double scale = static_cast<double>(device.height - 2 * margin_px_) / h;
+    if (h > available_height) {
+        const double scale = static_cast<double>(available_height) / h;
         w                  = static_cast<int>(w * scale);
         h                  = static_cast<int>(h * scale);
     }
     if (w <= 0 || h <= 0) {
+        box_ = Viewport{};
         return;
     }
 
@@ -179,7 +189,7 @@ void FpsOverlay::setAreaOrigin(int x, int y)
 void FpsOverlay::onFrame(const FrameContext& context)
 {
     // The readout's edits land as ONE publication at the end of this hook: the frame takes the scene's latest
-    // publication (see detail::PublicationStore), so a hook that wrote content has to post it (see AxisGizmo::update).
+    // publication (see detail::PublicationStore), so a hook that wrote content has to post it (see AxisGizmo::onFrame).
 
     // The interval is the ENGINE's, measured once per frame (see FrameContext): this overlay used to read the clock
     // itself, which meant two overlays could window the same frame differently. 0 is the first frame - nothing was

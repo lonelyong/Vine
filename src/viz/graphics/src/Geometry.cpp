@@ -527,14 +527,17 @@ Aabbd Geometry::localBounds() const
     const std::uint64_t     buffer_revision   = positions != nullptr && positions->values != nullptr ? positions->values->revision() : 0u;
     const std::size_t       positions_offset  = positions != nullptr ? positions->offset : 0u;
     const std::size_t       positions_scalars = positions != nullptr ? positions->scalarCount : 0u;
+    const std::uint32_t     positions_components = positions != nullptr ? positions->components : 0u;
 
     const bool cached = local_bounds_.valid && local_bounds_.buffer == buffer_ptr && local_bounds_.revision == buffer_revision &&
-                        local_bounds_.offset == positions_offset && local_bounds_.scalars == positions_scalars && local_bounds_.geometry_revision == revision_;
+                        local_bounds_.offset == positions_offset && local_bounds_.scalars == positions_scalars &&
+                        local_bounds_.components == positions_components && local_bounds_.geometry_revision == revision_;
     if (!cached) {
         local_bounds_.buffer            = buffer_ptr;
         local_bounds_.revision          = buffer_revision;
         local_bounds_.offset            = positions_offset;
         local_bounds_.scalars           = positions_scalars;
+        local_bounds_.components        = positions_components;
         local_bounds_.geometry_revision = revision_;
         local_bounds_.box               = scanLocalBounds(this);
         local_bounds_.valid             = true;

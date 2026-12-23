@@ -86,7 +86,7 @@ engine.compile.plan_refused             — the plan statement was refused (see 
 
 # --- engine: a pass declaration the engine could not honour ---
 engine.pass.layer_mask_empty          — a content pass' layer mask selects nothing, so it draws an empty picture
-engine.pass.target_invalid            — a pass' Target value states two forms at once (or a form without its payload)
+engine.pass.target_invalid            — a pass' Target value is missing its payload (an explicit null target or an empty transient name)
 engine.pass.output_target_mismatch    — a pass promises a whole target it does not render into
 engine.pass.output_image_mismatch     — a pass promises one image of a target it does not render into
 engine.pass.output_collision          — two passes claim one image as their output
@@ -103,6 +103,7 @@ engine.screen.no_program              — a FullscreenPass named no program, so 
 engine.screen.no_input                — a FullscreenPass declared no input at all, so it samples nothing
 engine.screen.no_camera               — a FullscreenPass with a fullscreen program has no camera to build its view from
 engine.device.not_up                  — the device an engine borrows is not initialized: the party that created it brings it up
+engine.device.refused_from_frame     — setDevice() was asked on the thread that holds the engine's frame interval: the swap cannot wait for itself, so nothing changed
 engine.target.unsupported_offscreen   — the backend reports no off-screen target support, so a pass staged through one lands in the window
 engine.target.publish_refused         — publishing a named target was refused (the name is taken or the target is unusable)
 engine.area.second_refused            — an engine already drives one render area: a second one was refused

@@ -131,8 +131,9 @@ There is exactly one answer to "when does this copy expire": the publication val
   and a call from inside a frame body is refused (`vk.device.reentry`); `releaseRenderTarget` / `releaseContent` park instead of waiting (`R6`).
   Two duties stay with the host, each because the framework has no object to gate: `device->initialize()` is the creator's and happens before any frame,
   and a window target's `setWindowHandle` belongs to the surface the host owns (call it between frames - `waitForFrame()` first, P3).
-  `RenderEngine::setDevice` waits on its own before it hands the old driver back, because that driver is what the engine half is executing through - the rule
-  `applyPlan` (refuse while busy) and `setFrameThreading` (refuse while the interval is held, 2.17) already followed.
+  `RenderEngine::setDevice` takes the frame interval for its whole swap (`FramePump::beginLifecycle`): from another host thread it waits for a build or an answer to finish and keeps the interval while it releases the old driver,
+  the session guard and the surface target, so no frame starts half-swapped; from the thread that already holds the interval (a hook/sink on the frame thread or the engine thread) it changes nothing and reports
+  `engine.device.refused_from_frame` once per episode - the rule `applyPlan` (refuse while busy) and `setFrameThreading` (refuse while the interval is held, 2.17) already followed.
 
 ### 2.7 Parallelism lives only in the derivation layer
 

@@ -109,11 +109,10 @@ struct VN_GRAPHICS_API PassRow {
  *   once, in the engine's announcement order, with the facts about it - a test asserts on the SHAPE of a frame
  *   instead of on a count, and a host can print one line per pass without reaching into the engine's slots.
  * - This is the HOST-FACING snapshot (names, the last answered frame's record cost), not the backend-facing value it
- *   is compiled from: executeFrame takes a FrameDescription, whose pointers are borrowed and whose order is
- *   the announced priority. Both come from the same compile, so they cannot disagree about which pass ran;
- *   they differ in what each audience needs. A dependency-resolving executor may still reorder the entries
- *   (see RenderEngine::frameDescription), so this is a view of the engine's own scheduling input, not a
- *   second schedule.
+ *   is compiled from: executeFrame takes a FrameDescription, whose pointers are borrowed and whose order is the
+ *   engine's execution order. Both come from the same compile, so they cannot disagree about which pass ran;
+ *   they differ in what each audience needs. The order is the scheduler's already dependency-resolved result
+ *   (see RenderEngine::frameDescription), so this is a view of that one schedule, not a second schedule.
  *
  * @see RenderEngine::frameTable
  */

@@ -14,8 +14,8 @@ VN_GRAPHICS_NS_BEGIN
  *   the same separation at the SDK's level: one texture can be read with one state by a pass that previews it and
  *   another state by a pass that tiles it, without re-uploading anything.
  * - The defaults are the common scene-texture state - linear min/mag, linear mip interpolation, repeat on every
- *   axis, no anisotropy, no LOD bias - which is also what a pass input that states nothing keeps using (the
- *   backend's own input sampler, so an existing declaration does not silently change).
+ *   axis, no anisotropy, no LOD bias - and a pass input that states no sampler uses this SAME `Sampler{}` value
+ *   (the backend's input sampler is constructed from it), so an existing declaration does not silently change.
  * - The fields are deliberately the ones a 3D renderer's sampler description carries (Filament's
  *   `SamplerParams`, three.js' texture filters/wrap modes): `min_filter` / `mag_filter`,
  *   `mipmap_mode`, the three address modes, `anisotropy`, `lod_bias` and the LOD range. Compare samplers

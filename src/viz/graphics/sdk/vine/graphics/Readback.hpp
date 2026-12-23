@@ -82,10 +82,12 @@ enum class ReadbackStatus : std::uint8_t
  *
  * @details
  * - ONE QUESTION, ONE ANSWER (`G3`, `G4`). The pixels / depths are this value's PRODUCT, not an out-parameter beside
- *   a bool, so a refusal carries no picture at all and a caller cannot read stale bytes a refused call never wrote.
- * - `values` is populated exactly when `status` is #ReadbackStatus::Ok, one element per texel of the source image in
- *   the verb's own packing (see `RenderDevice::readColorImage` for the byte family and `RenderDevice::readDepthImage`
- *   for the normalised floats), row-major, first row at the top.
+ *   a bool: the device answers a refusal with an empty `values` vector, so a refused call never hands back stale
+ *   bytes. The fields are public value members for inspection; use `ok()` (or the conversion) before reading
+ *   `values`, and pair them the same way when building one by hand.
+ * - `values` holds one element per texel of the source image in the verb's own packing (see
+ *   `RenderDevice::readColorImage` for the byte family and `RenderDevice::readDepthImage` for the normalised floats),
+ *   row-major, first row at the top, when the device answers #ReadbackStatus::Ok.
  * - `ColorReadback` and `DepthReadback` are the two products the device verbs answer with. `ReadbackResult` is NOT a
  *   general `expected` (`G8`): it has no error alternative, no monadic operations and no other consumer, and the
  *   element type is the only thing the two products do not share.
@@ -95,12 +97,13 @@ enum class ReadbackStatus : std::uint8_t
 template <class T>
 struct ReadbackResult {
     /**
-     * @brief Answers @p status with @p values - the only way to make one, so every answer states its classification.
+     * @brief Answers @p status with @p values - the device's construction form, naming both together.
      *
      * @details
      * - A DEFAULT-CONSTRUCTED answer would have to claim something it did not do (a copy was attempted? this device
      *   cannot?), so there is none: every construction site names the classification it measured. The member order is
-     *   the reading order - what happened, then what came of it.
+     *   the reading order - what happened, then what came of it. The device pairs #ReadbackStatus::Ok with the
+     *   picture and every refusal with an empty vector; a hand-built value should follow the same pairing.
      *
      * @param status What the read answered (see ReadbackStatus).
      * @param values The picture, or an empty vector on every answer but #ReadbackStatus::Ok.
@@ -110,9 +113,9 @@ struct ReadbackResult {
       , values(std::move(values))
     {}
 
-    /// The classification: #ReadbackStatus::Ok exactly when @ref values holds a picture.
+    /// The classification: #ReadbackStatus::Ok when @ref values holds a picture.
     ReadbackStatus status;
-    /// The picture (see the struct's own note); empty on every answer but #ReadbackStatus::Ok.
+    /// The picture (see the struct's own note); empty on device answers other than #ReadbackStatus::Ok.
     std::vector<T> values;
 
     /**

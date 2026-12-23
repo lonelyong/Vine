@@ -24,13 +24,14 @@ namespace detail
  * @brief One publication a pass made this frame: the name it serves and the target that serves it.
  *
  * @details
- * - The pass is kept (borrowed) rather than its name copied: `RenderPass::outputName()` is stable while the pass
- *   is alive, and a steady frame must not allocate for a question it already answered. The engine owns the pass
- *   for at least as long as the frame, so the pointer is valid for the compile's lifetime.
+ * - The NAME is copied rather than the pass kept borrowed: a host may query `resolve()` between frames, and a
+ *   shape change may remove the pass (and release its target) before the next compile clears this table; a raw
+ *   pass pointer here would be a dangling read. The table is cleared on a shape change (`clearPublications`) and
+ *   at every frame head, so no row outlives the pass shape that produced it.
  */
 struct FramePublication {
-    rptr<const RenderPass> pass{ nullptr };   // The pass that published (borrowed; its `outputName()` is the key).
-    rptr<RenderTarget>     target{ nullptr }; // The target the name serves this frame.
+    String        name;                         // Output name this row serves.
+    rptr<RenderTarget> target{ nullptr };       // The target the name serves this frame.
 };
 
 /**
@@ -142,7 +143,8 @@ class FrameResources {
      *
      * @details
      * - The LATEST publisher serves the name for the rest of the frame, so recording a second pass' target under one
-     *   name replaces the first (and keeps the first pass as the row's subject).
+     *   name replaces the first. The row carries the output name and the target, never a borrowed pass: a shape change
+     *   may remove the pass before the next compile, and `clearPublications()` drops these rows with it.
      * - The previous target is returned rather than exposed as a row reference: the collision report is the compile's
      *   (it owns the wording and the episode rule), and the table stays inside this type's lock.
      *
@@ -152,6 +154,9 @@ class FrameResources {
      *         publication (or it serves the same target again).
      */
     rptr<RenderTarget> recordPublication(rptr<const RenderPass> pass, rptr<RenderTarget> target);
+
+    /** @brief Drops every pass publication of the last compile (a shape change invalidates its rows). */
+    void clearPublications() noexcept;
 
     /** @brief Resolves a name as the HOST asks it now: a pass' publication, else the live standing binding.
      *

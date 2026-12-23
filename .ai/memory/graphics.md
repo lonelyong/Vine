@@ -5696,3 +5696,56 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Verified**: `vn_plugin_gfx_backend_vk` + `test_vk` build clean; `test_vk` 365 cases / 54 suites (363 pass, 2 skips);
   the 18 listed static gates green; validation layer active in device cases.
 
+
+## 2026-12-23 — review 58: graphics module contracts, caches and frame lifetime
+
+- **Page**: `.ai/research/graphics-2026-12-23-review-58-module-contracts-and-lifetime-audit.md`. All findings in the
+  accepted batch fixed; no public SDK API/ABI change; no `gfx_backend_vk` change; `test_graphics` 826 cases (826 pass),
+  12 static gates green.
+- **F1** frame expansion: `EngineFrame::engine_order` now stores `OrderedPass{slot, entry}` so no-op passes do not
+  shift later drawing-pass expansion (`ADrawingPassAfterAPassThatIssuesNothingStillExpands`).
+- **F2** publication lifetime: `FramePublication` stores the output name and `clearPublications()` runs on shape
+  changes / owner take-backs (`ARemovedPassStopsResolvingItsPublicationBeforeTheNextFrame`).
+- **F3** plan scope: sibling pass names are no longer valid external inputs (only output names); header corrected to
+  the `(owner, name)` identity rule (`AScopedPlanReadsASiblingsOutputNameNotItsPassName`).
+- **F4** device swap: `setDevice` releases transients, detaches the old surface target and clears `initialized_`
+  (`ADeviceChangeDetachesTheOldSurfaceAndNeedsAnotherInitialize`).
+- **F5** view/surface lifecycle: dropping a view's chain takes its rows back; `RenderArea::hasPresentation()` follows
+  the live presenting pass; `SurfaceLedger` keys applied size by target and repeated `initialize()` does not re-ask
+  for the no-area target (`ADroppedChainStopsPresentingAndTakesItsRowsBack`,
+  `ANewlyBoundTargetAtTheSameSizeReceivesTheFramesSize`, `ARepeatedInitializeKeepsTheDeviceTargetItWasGiven`).
+- **F6** atomic mutations: `PassChain::resize` and `BuiltinPipeline::setBackgroundMap` commit first, mutate targets /
+  material only on success (`ARefusedResizeLeavesEveryNamedTargetAtItsSize`,
+  `ARefusedBackgroundSwitchLeavesTheMaterialUntouched`).
+- **F7** routing/layout/caches: InputRouter pending release cancels once and per-owner motion routing; AxisGizmo
+  width clamp and FpsOverlay zero box; hidden-root publication steady; scene opacity predicate rebuild; setRoot
+  reattach and rooted pick; whole-viewport memo key; Geometry local-bounds components; DrawListDiff program
+  description; same-value setter guards; orthographic near-plane ray; transient depth-view compile application;
+  `FrameContext` truncates like `toDeviceSize`.
+- **Docs**: corrected stale SDK contracts in RenderFrameExecutor/FrameTable/RenderDevice/BuiltinShaders/Texture/
+  ImageInput/Sampler/RenderPass/AxisGizmo/Plan/Readback/Topology and internal ScenePublisher/SceneRows/
+  SnapshotSource/DrawListBake descriptions; removed dead `buildContentHalf()` declaration.
+
+## 2026-12-23 — review 59: framework invariants, scope ownership and the frame interval
+
+- **Page**: `.ai/research/graphics-2026-12-23-review-59-framework-invariants-scope-and-interval.md`. All accepted
+  findings fixed; no function signature/type layout change; no `gfx_backend_vk` change; one new registered diagnostic
+  code `engine.device.refused_from_frame`; `test_graphics` 832 cases (832 pass); 12 static gates green.
+- **F1** session-wide shape validation: `SessionShape::applyPlan` calls `appendSurvivingTransientConflicts` after
+  `validatePlan` for scoped plans, refusing a transient row that contradicts a surviving sibling row with
+  `TransientConflict` before mutation (`PlanTest.AScopedPlanCannotContradictASurvivingTransientDeclaration`).
+- **F2** one commit, one declaration: `PassChain::commit` takes the LAST replacement per name in both the plan and
+  the row table (`ChainRegistrationTest.ADuplicateRowInOneRestatementStatesTheLastOneEverywhere`).
+- **F3** one diagnostic home: `PassChain::commit` no longer re-reports refused plan problems; the engine route's
+  `engine.compile.plan_refused` is the one message (`ChainRegistrationTest.AnInvalidChainCommitIsReportedOnceOnTheOneRoute`).
+- **F4** view scope release: `SceneView::setChain` (friend of `PassChain`) clears view-owned rows when the incoming
+  chain has another scope, while a same-scope rebuild already replaced them in its commit
+  (`SceneViewTest.ReplacingAViewScopedChainWithAnotherScopeTakesTheViewsRowsBack`).
+- **F5** interval lifecycle: `FramePump::beginLifecycle()` waits under `phase_mutex_` for compiling/answering clear and
+  claims the interval; `releaseInterval` / `publishAnswer` / `stop` notify `interval_cv_`; `setDevice` holds the lease
+  across teardown/rebind and refuses a re-entrant caller with `engine.device.refused_from_frame`
+  (`RenderEngineTest.ADeviceSwapFromInsideTheFrameIntervalChangesNothingAndSaysSoOnce`,
+  `ADeviceSwapWaitsForTheContentHalfOfAFrameBeingBuilt`).
+- **Docs**: fixed `engine.pass.target_invalid` wording (closed `Target` can only miss a payload), `recordPublication`
+  row description, and updated `graphics-architecture.md` 2.21 / `graphics-frame-pipeline.md` 2.8, 3.6 /
+  `graphics-threading.md` 2.6.

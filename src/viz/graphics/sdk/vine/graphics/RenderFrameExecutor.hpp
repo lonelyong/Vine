@@ -28,8 +28,9 @@ VN_GRAPHICS_NS_BEGIN
  *   The engine compiles the frame and hands that value over (see RenderEngine::frameDescription); a host that drives
  *   one pass itself builds the same shape (RenderPass::execute -> singlePassFrame).
  * - THE ORDER IS THE ENGINE'S, AND IT IS KEPT. Dependency ordering (producer before consumer, borrowed depth
- *   before its borrower) happens in the engine's scheduler, so the order the value carries IS the order to run; an
- *   executor materializes it and never reorders. A host that drives one pass sees one entry and nothing to order.
+ *   before its borrower) happens in the engine's scheduler, so the order the value carries IS the execution order;
+ *   an executor records the entries as given and never reorders them. A host that drives one pass sees one entry
+ *   and nothing to order.
  * - A FRAME IS A PARAMETER, NOT AN INTERVAL, and it NAMES ITS TARGET. executeFrame() does the frame's whole body: it
  *   acquires the next presentable image of @p present_to when the frame has one (that is what "this is a frame" means
  *   to a windowed device), records the value, presents it through @p present_to, and returns. The row of a frame that
@@ -44,13 +45,15 @@ VN_GRAPHICS_NS_BEGIN
  *   that presents nothing serves only such frames, and it is the answer a display-less run gets instead of an error.
  * - WHAT A FRAME OWNS AND WHAT IT BORROWS - two rules, because a FrameDescription is both, and a value that mixes them
  *   without saying which is which is a lifetime bug waiting for its second reader.
- *   - BORROWED for the duration of executeFrame() and never owned: `camera` and `light_values` (values, copied into the
- *     description), the pass' `target` / `viewport` / `clear` / `state`, the `DrawPacket::content` source,
- *     `source`, and every resolved input. The producer keeps them alive while the call runs, and the engine reuses its
- *     own storage for them (a pass' resolved input vector, a scene's command list) as soon as it returns - so a
- *     backend that needs the data later copies what it keeps, at the moment it is called.
- *   - OWNED, and these three members are the whole list: `DrawPacket::commands` (a `shared_ptr`),
- *     `DrawPacket::program_description` and `PassDraw::program_override_description` (both `sptr`). They
+ *   - BORROWED for the duration of executeFrame() and never owned: the description's value fields are copied into the
+ *     frame (camera snapshots, state, viewport, clear and resolved input views), while its raw handles and spans point
+ *     into storage the producer keeps alive for the call - the pass' `target`, `DrawPacket::content` / `source`, and
+ *     every resolved input's target. The engine reuses its own storage for them (a pass' resolved input vector, a
+ *     scene's command list) as soon as the call returns, so a backend that needs a borrowed handle later copies what
+ *     it keeps while it is called.
+ *   - OWNED, and these are the shared handles on the value: `DrawPacket::commands` (`shared_ptr`),
+ *     `DrawPacket::light_values` (`sptr<const LightSet>`), `DrawPacket::program_description`, and
+ *     `PassDraw::program_override_description` (both `sptr`), plus the imported `ImageSource::texture` share. They
  *     keep what they name alive for as long as the value that holds them lives - which is what lets a described frame
  *     outlive the edit that produced it - so a backend MAY keep them across the call without copying, and doing so is
  *     not a leak: the reference is the value's.
@@ -84,11 +87,11 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      *   that is about the frame - the acquisition of the next presentable image happens inside it for the target the
      *   frame names, and presenting that image is this call's last step (`PresentTarget::present` is the mechanism; the
      *   executor is the one that makes the call). A host that drives a frame therefore never presents it afterwards.
-     * - WHAT IT MUST DO, in the order a frame means: record the value's passes in the order given (that order is the
-     *   announced priority), resolve the dependencies their declarations state, and execute the resulting schedule.
-     *   An entry with a null pass is nothing to run; an entry whose description is empty is a pass that ran and issued
-     *   nothing - the executor keys per-pass retained state by its identity, so that is a fact it must not confuse
-     *   with "the pass was not in the frame". Then make the frame's content reach the target each pass names. How is
+     * - WHAT IT MUST DO, in the order a frame means: record the value's passes in the execution order given (already
+     *   dependency-resolved by the engine's scheduler) and execute them without reordering. An entry with a null pass
+     *   is nothing to run; an entry whose description is empty is a pass that ran and issued nothing - the executor
+     *   keys per-pass retained state by its identity, so that is a fact it must not confuse with "the pass was not in
+     *   the frame". Then make the frame's content reach the target each pass names. How is
      *   the executor's business: an immediate-mode backend walks the value into its own command stream, a
      *   retained renderer builds a graph from it, an offline renderer traverses it - the value says what ran, never
      *   how.

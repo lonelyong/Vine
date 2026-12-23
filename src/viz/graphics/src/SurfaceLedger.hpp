@@ -85,7 +85,8 @@ class SurfaceLedger {
      * - An AREA that holds a target keeps it (a host that bound one is never overridden); an area with none is asked
      *   for the device's own window, or told there is no presentation - which is a first-class answer.
      * - An engine with NO area keeps the device's own target here, because its frames still have to name one when the
-     *   device presents through a window of its own.
+     *   device presents through a window of its own. Asking is IDEMPOTENT while that target is held: a repeated
+     *   initialize() does not ask a device that already gave one for a second target.
      *
      * @param device The device this engine borrows (must be up; the caller checked).
      */
@@ -120,8 +121,12 @@ class SurfaceLedger {
      * @brief Forgets what the target was told, so the next frame hands it the size again.
      *
      * @details
-     * - THE LOST-PICTURE REPAIR: a swapchain is rebuilt by re-announcing its extent, so a `PresentOutcome::Lost`
-     *   frame forgets the applied size and the next frame re-applies it - one repair, on the side that owns the size.
+     * - THE FAILED-PICTURE REPAIR: a swapchain that no longer matches the surface (`Outdated`) or a frame whose
+     *   picture did not reach it (`Lost`) is rebuilt by re-announcing the extent, so either frame forgets the applied
+     *   size and the next frame re-applies it - one repair attempt, on the side that owns the size; a presenter that
+     *   cannot distinguish the two still gets that attempt, while a surface that is really gone keeps answering
+     *   `Lost` until the host re-attaches. Also called when a different target is bound to the area (that target has
+     *   received nothing yet).
      */
     void forgetFrameSize() noexcept;
 
@@ -156,6 +161,8 @@ class SurfaceLedger {
     int applied_width_{ 0 };
     /// What the target was LAST told: the swapchain half, applied at a frame's head when the number moved.
     int applied_height_{ 0 };
+    /// WHICH target the applied size was handed to: a newly bound target at the same extent still needs its resize.
+    rptr<PresentTarget> applied_target_{ nullptr };
     /// "A second area was asked for" is one condition, not a per-call event (see createArea).
     ReportOnce area_refused_{};
 };

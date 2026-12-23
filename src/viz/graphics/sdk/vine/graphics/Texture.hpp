@@ -34,10 +34,11 @@ VN_GRAPHICS_NS_BEGIN
  *   `layerCount()` means for it.
  *
  * @note
- * - This is the IMPORTED / SAMPLED side of an image. An image PRODUCED by a pass and consumed by another is
- *   an ImageRef (a RenderTarget plus an attachment): the two are different roots with different lifetimes,
- *   and they are not interchangeable today - a Texture is not a pass input and an ImageRef is not a material
- *   texture (see ImageRef's own note).
+ * - This is the IMPORTED / SAMPLED side of an image: a pass reads it through `ImageInput::byTexture` (with an
+ *   optional Sampler) and a material can sample it through a texture slot. An image PRODUCED by a pass is an
+ *   ImageRef (a RenderTarget plus an attachment) and is read through `ImageInput::byImage` / `byTarget` or by name;
+ *   the two are different roots with different lifetimes and are not interchangeable where a `Texture` is required
+ *   (a material texture slot or `byTexture`).
  * - IT NAMES ITSELF, AND ITS OWN END. A `Texture` mints a `TextureId` at construction and carries `(id, revision)`
  *   (`ref()`), which is what a backend keys its uploaded image by: the id never names a later object, so a texture
  *   the allocator places at a recycled address is a different key rather than a row that has to be re-validated.

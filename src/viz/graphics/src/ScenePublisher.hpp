@@ -47,9 +47,9 @@ std::shared_ptr<const std::vector<vn::graphics::DrawItem>> noCommands();
  *   builds it. The immutable results (`SceneSnapshotPtr`, the shared command lists) are what may leave the thread.
  *
  * @note
- * - The door for the publication value is `snapshot()`, which `detail::SceneRows::snapshot` forwards to: the row
- *   layout stays an implementation type the public SDK does not name, and the algorithm lives next to the rows it
- *   reads (`G1`).
+ * - The publication value is `snapshot()`: the row layout stays an implementation type the public SDK does not
+ *   name, and the algorithm lives next to the rows it reads (`G1`). `detail::SceneRows::snapshot` forwards to it as
+ *   the private test door; production reaches it through Scene::publish / collectDrawItems.
  */
 class ScenePublisher final
 {
@@ -122,7 +122,8 @@ class ScenePublisher final
      * @details
      * - The one snapshot builder: it brings the rows up to date (boxes and material values included), shares unchanged
      *   chunks with the previous publication, and returns the cached value when its `RowsVersion` still equals the
-     *   published one (see `detail::SceneRows`, its one caller).
+     *   published one (this is the builder Scene::publish and the content query share; detail::SceneRows is the
+     *   private test door that forwards here).
      * - INSIDE AN EDIT BATCH it answers the PREVIOUS PUBLICATION - the very value `publish()` answers `InsideBatch`
      *   with - so a query that lands mid-batch draws what a frame mid-batch draws, whatever the batch has edited so
      *   far (review 22 `Z31`; building from the live rows there made the answer depend on whether a publication had

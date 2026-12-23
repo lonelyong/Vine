@@ -111,17 +111,23 @@ rptr<RenderTarget> FrameResources::recordPublication(rptr<const RenderPass> pass
     if (pass == nullptr) {
         return nullptr;
     }
-    const String                      name = pass->outputName(); // asked once: the key of this row
+    String                            name = pass->outputName(); // asked once: the key of this row
     const std::lock_guard<std::mutex> lock(tables_mutex_);
     for (FramePublication& publication : publications_) {
-        if (publication.pass != nullptr && publication.pass->outputName() == name) {
+        if (publication.name == name) {
             rptr<RenderTarget> previous = publication.target; // what the collision report compares against
-            publication.target             = target;             // the latest publisher serves the name from here on
+            publication.target          = target;             // the latest publisher serves the name from here on
             return previous;
         }
     }
-    publications_.push_back(FramePublication{ pass, target });
+    publications_.push_back(FramePublication{ std::move(name), target });
     return nullptr;
+}
+
+void FrameResources::clearPublications() noexcept
+{
+    const std::lock_guard<std::mutex> lock(tables_mutex_);
+    publications_.clear();
 }
 
 rptr<RenderTarget> FrameResources::resolve(const String& name) const noexcept
@@ -130,7 +136,7 @@ rptr<RenderTarget> FrameResources::resolve(const String& name) const noexcept
     // standing binding - a host that just published asks what it just published.
     const std::lock_guard<std::mutex> lock(tables_mutex_);
     for (const FramePublication& publication : publications_) {
-        if (publication.pass != nullptr && publication.pass->outputName() == name) {
+        if (publication.name == name) {
             return publication.target;
         }
     }
@@ -144,7 +150,7 @@ rptr<RenderTarget> FrameResources::resolveForFrame(const String& name) const noe
     // mid-compile answers on the next frame instead of answering one row of this one.
     const std::lock_guard<std::mutex> lock(tables_mutex_);
     for (const FramePublication& publication : publications_) {
-        if (publication.pass != nullptr && publication.pass->outputName() == name) {
+        if (publication.name == name) {
             return publication.target;
         }
     }

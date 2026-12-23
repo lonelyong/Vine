@@ -552,11 +552,13 @@ RayIntersectionResult RayIntersection::intersectScene(const vn::geom::spatial::R
     }
     // A HIDDEN SCENE IS NOT PICKED (review 17 W4): the collection prunes the whole picture of a scene whose
     // `isVisible()` is false (Scene::collectDrawItems), so a query that ignored it would answer for content nobody
-    // can see - a selection and a picture disagreeing about whether there is anything there at all.
+    // can see - a selection and a picture disagreeing about whether there is anything there at all. A ROOT THAT IS
+    // NO LONGER A ROOT is the same empty picture (see Scene::hasRootedRoot), so the ray walks use the scene's own
+    // root test rather than merely "a root pointer exists".
     if (!scene->isVisible()) {
         return best;
     }
-    if (const sptr<Node> root = scene->root(); root != nullptr) {
+    if (const sptr<Node> root = scene->root(); root != nullptr && root->parent() == nullptr) {
         intersectNode(ray, root, kDefaultLayer, layer_mask, scene->opacity(), best);
     }
     return best;
@@ -568,11 +570,12 @@ std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::
     if (scene == nullptr) {
         return results;
     }
-    // The same rule as the nearest-hit entry: a hidden scene has no picture to answer about (see above).
+    // The same rule as the nearest-hit entry: a hidden scene or a root that is no longer a root has no picture to
+    // answer about (see above).
     if (!scene->isVisible()) {
         return results;
     }
-    if (const sptr<Node> root = scene->root(); root != nullptr) {
+    if (const sptr<Node> root = scene->root(); root != nullptr && root->parent() == nullptr) {
         if (mode == Mode::Nearest) {
             collectNodeNearest(ray, root, kDefaultLayer, layer_mask, scene->opacity(), results);
         }

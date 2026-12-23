@@ -271,16 +271,13 @@ std::optional<vn::geom::spatial::Rayd> CameraSnapshot::screenRay(const vn::math:
     const double length = std::sqrt(squared_length_of_segment);
     const Vec3d  unit(along.x / length, along.y / length, along.z / length);
 
-    // PERSPECTIVE OR ORTHOGRAPHIC, answered by geometry rather than by a flag: a perspective's ray passes through the
-    // eye (so it starts there), an orthographic one does not (so it starts where the pixel crosses the near plane).
-    const Vec3d  to_near       = offset(eye, near_point);
-    const double along_to_near = dot(to_near, unit);
-    const Vec3d  perpendicular =
-        Vec3d(to_near.x - (unit.x * along_to_near), to_near.y - (unit.y * along_to_near), to_near.z - (unit.z * along_to_near));
-    const double scale        = std::max(1.0, std::sqrt(squared_length(to_near)));
-    const bool   eye_on_the_ray = squared_length(perpendicular) <= (1e-18 * scale * scale);
-
-    const Vec3d origin = eye_on_the_ray ? eye : near_point;
+    // PERSPECTIVE OR ORTHOGRAPHIC: the projection's own bottom row says which. A perspective matrix projects to a
+    // homogeneous depth (its (3,2) entry is non-zero), so every ray starts AT the eye; an orthographic projection is
+    // affine (the (3,2) entry is zero), so every ray starts WHERE THE PIXEL CROSSES THE NEAR PLANE - including the
+    // centre pixel, whose line happens to pass through the eye, which a geometric "is the eye on the ray" guess got
+    // wrong and started clipped geometry behind the near plane.
+    const bool  orthographic = std::abs(projection.element(3, 2)) <= 1e-12;
+    const Vec3d origin       = orthographic ? near_point : eye;
     return vn::geom::spatial::Rayd(vn::math::Point3d(origin.x, origin.y, origin.z), unit);
 }
 

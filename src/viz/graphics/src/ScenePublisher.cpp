@@ -72,7 +72,7 @@ ScenePublisher::collectDrawItems(const vn::graphics::View& view) const
     //
     // NOT INSIDE AN EDIT BATCH: there the answer is the previous PUBLICATION (see snapshot), whatever the live flags
     // say - the batch holds every edit back, a root swap and a hide included, exactly as `publish()` reports it.
-    if (edit_depth_ == 0 && (!scene_.visible_ || !scene_.hasRootedRoot())) {
+    if (edit_depth_ == 0 && (!scene_.visible_ || !scene_.hasRootedRoot() || !scene_.root_->isVisible())) {
         return noCommands();
     }
 
@@ -105,14 +105,7 @@ ScenePublisher::collectDrawItems(const vn::graphics::View& view) const
     // Into the shared list by MOVE: the selection's result is the only copy that ever exists.
     auto shared = std::make_shared<const std::vector<vn::graphics::DrawItem>>(std::move(selection.commands));
     if (memoising) {
-        if (DrawListMemo::Entry* entry = content_memo_->find(view.camera, view.viewport, view.layer_mask, current->revision)) {
-            entry->commands           = shared;
-            entry->viewport_sensitive = selection.viewport_used;
-            entry->last_used_frame    = content_frame_;
-        }
-        else {
-            (void)content_memo_->store(view.camera, view.viewport, view.layer_mask, selection.viewport_used, current->revision, shared, content_frame_);
-        }
+        (void)content_memo_->store(view.camera, view.viewport, view.layer_mask, selection.viewport_used, current->revision, shared, content_frame_);
     }
     return shared;
 }
@@ -191,7 +184,7 @@ void ScenePublisher::invalidateContent()
 SceneSnapshotPtr ScenePublisher::snapshot() const
 {
     // INSIDE AN EDIT BATCH THE ANSWER IS THE PREVIOUS PUBLICATION - one value, the one `publish()` answers
-    // `InsideBatch` with - so a query, a mirror and a frame agree on "the state the batch started from" no matter
+    // `InsideBatch` with - so a query, a frame source and a frame agree on "the state the batch started from" no matter
     // what the batch has edited so far (review 22 `Z31`). Building from the live rows here used to let a clear or a
     // root swap inside the batch discard the cache, and the query then answered the half-edited tree.
     if (edit_depth_ > 0) {
@@ -225,7 +218,7 @@ const SceneBake& ScenePublisher::ensureRows() const
     // table is built - so the publication a frame draws and the content query say the same thing about it: a hidden
     // scene's next publication is empty, and because the live objects keep their own share of every description,
     // becoming visible again retransmits nothing (graphics-content-lifecycle.md F27 / F28).
-    if (!scene_.visible_ || !scene_.hasRootedRoot()) {
+    if (!scene_.visible_ || !scene_.hasRootedRoot() || !scene_.root_->isVisible()) {
         return resetToEmpty();
     }
 
@@ -236,7 +229,10 @@ const SceneBake& ScenePublisher::ensureRows() const
     // generations below cover the edits no node announced.
     const NodeId        root  = scene_.root_->id();
     const std::uint64_t epoch = scene_.root_->contentEpoch();
-    if (content_bake_ == nullptr || baked_root_ != root) {
+    // THE SCENE'S OWN OPACITY IS A FOLD INPUT THAT NO NODE EPOCH CARRIES: Scene::setOpacity bumps the tree's epochs
+    // (invalidateContent), so an incremental refresh would re-fold rows from the old parent_opacity. A change in the
+    // root's opacity therefore takes the rebuild path, which re-seeds bake.parent_opacity from the scene.
+    if (content_bake_ == nullptr || baked_root_ != root || content_bake_->parent_opacity != scene_.opacity_) {
         // A DIFFERENT TREE IS A DIFFERENT TABLE: there is nothing to bring up to date in place, so the incremental
         // path is not even asked (its node record describes the old tree).
         rebuildRows();

@@ -23,7 +23,7 @@ VN_GRAPHICS_NS_BEGIN
 namespace detail
 {
 class ScenePublisher; // The derived side: baked rows, the per-view memo and the publication (src/ScenePublisher.hpp).
-class SceneRows;      // The one door onto those rows, for the engine side's publication (see src/SceneRows.hpp).
+class SceneRows;      // The private test/diagnostic door onto those rows (see src/SceneRows.hpp).
 }
 
 using vn::geom::spatial::Aabbd;
@@ -518,7 +518,7 @@ class VN_GRAPHICS_API Scene : public Object {
 
   private:
     friend class detail::ScenePublisher; // the derived side reads the authored tree and owns the publication state
-    friend class detail::SceneRows;      // the engine side's publish: version + a copy of the rows (see SceneRows.hpp)
+    friend class detail::SceneRows;      // tests read the immutable snapshot through this private door
 
   private:
     SceneId               id_; // This scene's identity (see id()): a handle, not an address.

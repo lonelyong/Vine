@@ -173,7 +173,7 @@ sptr<Node> Scene::root() const
 
 void Scene::setRoot(sptr<Node> root)
 {
-    if (root_ == root) {
+    if (root_ == root && (root == nullptr || root->parent() == nullptr)) {
         return; // no content change: keep the frame's memo usable
     }
     // A root must be a ROOT (see the class note): a node that is still a child of a Group is detached first,

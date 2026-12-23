@@ -16,6 +16,7 @@
 #include "FrameResources.hpp"
 #include "PassScheduler.hpp"
 #include "PublicationStore.hpp"
+#include "TransientIdentity.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -167,9 +168,9 @@ PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, PlanScop
             if (slot.pass == nullptr || slot.owner == owner) {
                 continue;
             }
-            // A sibling's PASS name is a valid input name, and so is the OUTPUT name it publishes: a scoped plan may
-            // read either without owning the row.
-            external.push_back(slot.pass->name());
+            // A sibling's OUTPUT name is a valid input name (a consumer resolves names through the publication table,
+            // never a pass' own name): a scoped plan may read what a sibling publishes without owning the row. A
+            // sibling's PASS name is not a served input and must not be listed as one.
             if (!slot.pass->outputName().empty()) {
                 external.push_back(slot.pass->outputName());
             }
@@ -177,7 +178,16 @@ PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, PlanScop
     }
 
     PlanResult result;
+    // A PLAN'S NAMES ARE ITS OWN: validation checks one row per name INSIDE this plan. Another owner's row of the
+    // same name is a different identity - `(owner, name)` is the table's key - so two contributors (two views, each
+    // with its own "main") may coexist; `pass(name)` answers the first row and `passFor(name, owner)` is unambiguous.
     result.problems = validatePlan(plan, std::span<const String>(external.data(), external.size()));
+    if (result.problems.empty() && owner != nullptr) {
+        // THE RESULTING SHAPE, NOT ONLY THE PLAN: a sibling row that survives this scoped apply shares the
+        // session-wide transient table with the rows this plan states, so a contradicting declaration is refused
+        // before anything is removed or replaced (see appendSurvivingTransientConflicts).
+        appendSurvivingTransientConflicts(plan, owner, scope, result.problems);
+    }
     if (!result.problems.empty()) {
         // ALL OR NOTHING: a half-applied shape would be a shape nobody declared. The answer is the return value; the
         // diagnostic is for the log, one per problem per CALL (a host call, not a frame, so the call is the episode).
@@ -194,8 +204,54 @@ PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, PlanScop
     return result;
 }
 
+
+void SessionShape::appendSurvivingTransientConflicts(const Plan& plan, const void* owner, PlanScope scope, std::vector<PlanProblem>& problems) const
+{
+    if (owner == nullptr) {
+        return; // a whole-session plan replaces every row; validatePlan checked its own table
+    }
+    const auto named_by_plan = [&plan](const String& name) {
+        return std::any_of(plan.passes.begin(), plan.passes.end(), [&name](const PassDesc& desc) { return desc.name == name; });
+    };
+    // A ROW THIS PLAN WILL NOT REPLACE IS A SURVIVOR: every other owner's row, plus (for a Merge) this owner's
+    // row that the plan does not name. A Replace plan removes this owner's unnamed rows and validatePlan checked
+    // every row the plan itself states.
+    for (const PassDesc& desc : plan.passes) {
+        if (!desc.target.isTransient() || !desc.target.isValid()) {
+            continue;
+        }
+        for (const Slot& slot : slots_) {
+            if (slot.pass == nullptr) {
+                continue;
+            }
+            const bool mine = slot.owner == owner;
+            if (mine && (scope == PlanScope::Replace || named_by_plan(slot.pass->name()))) {
+                continue; // removed, or replaced by this plan (its own rows were already compared by validatePlan)
+            }
+            const Target& existing = slot.pass->declaration().target;
+            if (!existing.isTransient() || !existing.isValid() || existing.name() != desc.target.name()) {
+                continue;
+            }
+            if (detail::sameTransientTarget(existing, desc.target)) {
+                continue;
+            }
+            problems.push_back(PlanProblem{
+                PlanProblemCode::TransientConflict,
+                desc.name,
+                String(u8"pass '") + desc.name + String(u8"' declares the transient target '") + desc.target.name() +
+                    String(u8"' with a different shape or extent than pass '") + slot.pass->name() +
+                    String(u8"', which already declares it in this session: one identity names ONE target across every "
+                           u8"scope, so both declarations must state the same shape and extent - or each its own name") });
+            break; // one problem per contradicting plan row: the fix is the row's declaration
+        }
+    }
+}
+
 void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device)
 {
+    // A SHAPE CHANGE INVALIDATES THE LAST COMPILE'S PASS PUBLICATIONS: their passes may be removed, re-pointed or
+    // renamed here, so `resolve()` must not read a row through a stale identity until the next frame compiles.
+    resources_.clearPublications();
     // PHASE 1 - REMOVE what the plan no longer names. Collected first: removePass() mutates the table and releases
     // backend state, so it must run once per pass and never while the table is being walked.
     //
@@ -333,6 +389,7 @@ void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, Rend
     if (owner == nullptr) {
         return; // unowned passes belong to whoever added them; no chain can take them back
     }
+    resources_.clearPublications();
     // Collected first: removePass() mutates the table, and the release path it takes (backend state, an owned
     // target) must run once per pass - which is exactly what removePass does for a handle.
     std::vector<sptr<RenderPass>> doomed;

@@ -27,7 +27,7 @@ inline constexpr int kAxisGizmoBoxSize = 128;
  *   into. It is deliberately NOT a pass: a pass is a DECLARATION now (see PassDesc), so whoever shows this gizmo
  *   declares one -
  *   `content` = this object's scene, `camera` = this object's camera, `viewport` = boxViewport() -
- *   and registers this object with the chain as the overlay whose update() mirrors the source camera's
+ *   and registers this object with the chain as the overlay whose onFrame() mirrors the source camera's
  *   orientation (MirrorMode::Orientation) onto the framing one (see FrameUpdate).
  * - Surface layout is creator-managed: the object's owner reports the surface size on every resize
  *   (onSurfaceResized) and points it at the corner of the area it lays out in (setAreaOrigin). The
@@ -44,7 +44,7 @@ inline constexpr int kAxisGizmoBoxSize = 128;
  * hud.camera          = gizmo->camera();
  * hud.content         = gizmo->content();
  * hud.viewport        = gizmo->boxViewport();
- * hud.attachments     = AttachmentPolicy::depthOnly(); // the picture it is drawn over stays; the box' depth is the marker's own
+ * hud.attachments     = AttachmentPolicy::depthOnly(); // reset the whole depth attachment; the colour picture stays
  * hud.state.depth     = DepthPolicy::TestAndWrite;     // so the arrows occlude each other like solids
  * chain->addOverlay(u8"gizmo", gizmo.get(), hud);   // the layout below keeps it alive
  * (void)chain->apply();                              // ...and one commit states every row of the chain
@@ -57,9 +57,10 @@ class VN_GRAPHICS_API AxisGizmo : public Object, public FrameUpdate {
     /** @brief Constructs a gizmo with one unit coordinate-frame marker.
      *
      * @details
-     * - The declaration a caller writes for it clears DEPTH only (see the class example): the marker owns the depth
-     *   inside its box and never clears the colour it is drawn over. Its sub-viewport defaults to a 128px box at the
-     *   origin corner until its owner reports a surface size (see onSurfaceResized).
+     * - The declaration a caller writes for it clears the WHOLE DEPTH ATTACHMENT and keeps the colour picture it is
+     *   drawn over (see the class example and AttachmentPolicy: a clear is an attachment load op, not scoped to the
+     *   box' viewport). Its sub-viewport defaults to a 128px box at the origin corner until its owner reports a
+     *   surface size (see onSurfaceResized).
      */
     AxisGizmo();
 

@@ -108,7 +108,7 @@ Node::Node()
 
 Node::~Node()
 {
-    // The id leaves with the object: a row, a mirror or a backend table that still names it afterwards reads
+    // The id leaves with the object: a row, a snapshot or a backend table that still names it afterwards reads
     // "gone" instead of resolving to whatever the slot holds next (see ContentId.hpp).
     ContentRegistry::instance().release(id_.handle());
 }
@@ -135,6 +135,9 @@ bool Node::isVisible() const
 
 void Node::setVisible(bool visible)
 {
+    if (visible_ == visible) {
+        return; // re-stating the same flag is not an edit: keep the memo and publication stable
+    }
     announceContentChange();
     visible_ = visible;
 }
@@ -171,12 +174,18 @@ std::optional<int> Node::drawOrder() const
 
 void Node::setDrawOrder(int order)
 {
+    if (draw_order_.has_value() && *draw_order_ == order) {
+        return;
+    }
     announceContentChange();
     draw_order_ = order;
 }
 
 void Node::clearDrawOrder()
 {
+    if (!draw_order_.has_value()) {
+        return;
+    }
     announceContentChange();
     draw_order_.reset();
 }
@@ -192,7 +201,11 @@ void Node::setOpacity(float opacity)
     // statement - and two NEGATIVE multipliers down one fold used to come back out positive, which made the picture
     // depend on how many nodes somebody happened to fade (review 17 W9). Clamping here also makes the fold's clamp
     // a no-op instead of the only guard.
-    opacity_ = std::clamp(opacity, 0.0f, 1.0f);
+    const float clamped = std::clamp(opacity, 0.0f, 1.0f);
+    if (opacity_ == clamped) {
+        return;
+    }
+    opacity_ = clamped;
     announceContentChange();
 }
 

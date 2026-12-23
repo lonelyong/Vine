@@ -84,12 +84,32 @@ void RenderEngine::setDevice(sptr<RenderBackend> device, const sptr<RenderEngine
     if (device_ == device) {
         return;
     }
-    // A FRAME IN FLIGHT IS FINISHED FIRST. The driver about to go back is the one the engine half may be executing
-    // through, and `session_` is about to be replaced: every other session change already obeys this rule
-    // (`applyPlan` refuses while busy, `setFrameThreading` refuses while the interval is held, `shutdown` waits for the
-    // pump), so the one lifecycle swap that frees a driver must not be the exception (design `graphics-threading.md`
-    // §2.6).
-    pump_->waitIdle();
+    // A FRAME IN FLIGHT IS FINISHED FIRST - BOTH HALVES. The driver about to go back is the one the engine half may be
+    // executing through, and the session guard `session_` is about to be replaced while the content half may be
+    // compiling under it: `beginLifecycle` waits for a build or an answer on another thread and keeps the interval for
+    // the whole swap, so no frame can start between the wait and the mutation (design `graphics-threading.md` §2.6).
+    // A call from the thread that already holds the interval (a hook or a sink on the frame thread, or the engine
+    // thread itself) cannot wait for itself: it changes nothing and says so once.
+    const detail::FramePump::Build lease = pump_->beginLifecycle();
+    if (!lease) {
+        if (pump_->shouldReportDeviceChangeRefusal()) {
+            reportEngineProblem(detail::engineProblem(
+                u8"engine.device.refused_from_frame", DiagnosticCategory::PassProtocolViolation,
+                u8"setDevice() was called while this engine's frame interval is held by the calling thread; the device swap "
+                u8"cannot wait for itself - nothing was changed, call it after the frame returns"));
+        }
+        return;
+    }
+    pump_->rearmDeviceChangeRefusal();
+    // A DEVICE CHANGE IS A SESSION TEARDOWN: the borrowed surface target and the transients belong to the OLD
+    // device, so they are released / unbound before the device is let go, and the engine must initialize() against
+    // the new device before it drives another frame. Leaving them would pass an old device's target to the new one.
+    if (device_ != nullptr) {
+        shape_->applyDeferredTakeBacks(device_.get());
+        resources_->releaseAll(device_.get());
+        surface_->detach();
+    }
+    initialized_ = false;
     // The route this engine installed on the OLD device goes with the old device: it was borrowed there (see
     // RenderDevice::setDiagnosticsRoute) and is about to stop being valid for it.
     // THE OLD DRIVER GOES BACK TO THE OLD DEVICE, before that reference is replaced.
@@ -574,7 +594,6 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
     frame.height        = surface_->height();
     frame.target        = surface_->frameTarget();
     frame.pixel_ratio   = surface_->area() != nullptr ? surface_->area()->pixelRatio() : 1.0;
-    frame.content_frame = content_frame_;
     // THE CAMERA THE USER WILL BE LOOKING AT, taken now as the same value `describe` puts in the frame's draws: the pass
     // that presents this engine's area is the picture, so its camera is the one a pointer query must aim with once this
     // frame is answered (design N17). Nothing presents the area (an offline bake, a device with no window) => empty,
@@ -682,20 +701,16 @@ void RenderEngine::runEngineHalf(detail::EngineFrame& frame)
     // does not present afterwards - presenting twice would be presenting somebody else's frame (or nothing at all).
     frame.outcome = session_->executeFrame(frame.description, frame.target);
 
-    // A LOST PICTURE IS THE SURFACE ASKING TO BE REBUILT, and the size is how that request is made: a swapchain is
+    // A FAILED PICTURE IS THE SURFACE ASKING TO BE REBUILT, and the size is how that request is made: a swapchain is
     // rebuilt by re-announcing the extent it hangs off (PresentTarget::resize -> the session follows the surface and
     // builds a new one, counted as a device wait). So the engine FORGETS what it told the target, and the next frame
-    // hands it the same numbers again - one repair, on the side that owns the swapchain's size. If that repair does
-    // not take (the window itself is gone), the next frame answers Lost again, and the HOST's move is the attach
-    // (a new handle, a new target) - never both at once, and never a repair loop inside the frame.
-    //
-    // AN OUT-OF-DATE CHAIN IS THE SAME REPAIR FOR A DIFFERENT REASON: the surface moved under a frame that had already
-    // acquired its image, so the chain no longer matches it and the backend has already asked for a replacement (see
-    // WindowTarget::present). The size is forgotten for the same reason as above - the announcement is what a rebuild
-    // hangs off - and nothing is lost: the next frame draws the same content into the new chain. There is NO retry
-    // here on purpose. A retry after the present would mean recording and submitting the frame a second time, which is
-    // a new frame by every number this engine reports (frame count, per-pass cost, the books the driver closes), to win
-    // one display tick; the host's frame drive is already the retry, and it costs 16 ms.
+    // hands it the same numbers again - one repair, on the side that owns the swapchain's size. This applies to
+    // `Outdated` and to `Lost` alike: a presenter that cannot tell the two apart answers `Lost`, and the one repair
+    // attempt must still happen. If that repair does not take (the window itself is gone), the next frame answers
+    // Lost again, and the HOST's move is the attach (a new handle, a new target) - never both at once, and never a
+    // repair loop inside the frame. There is NO retry inside this frame on purpose: it would mean recording and
+    // submitting the frame a second time, a new frame by every number this engine reports, to win one display tick;
+    // the host's frame drive is already the retry.
     if (frame.outcome == PresentOutcome::Lost || frame.outcome == PresentOutcome::Outdated) {
         surface_->forgetFrameSize();
     }
@@ -996,17 +1011,19 @@ void RenderEngine::expandFrameValue(detail::EngineFrame& frame)
     // record_micros keeps meaning "describe + collect": the content half measured its part per pass while it described
     // the frame, and the expansion adds its own share to the SAME frame value here - one clock read per pass, not per
     // draw. Nothing is written into the plan: the number travels with the frame's answer (see publishFrameAnswer).
-    std::size_t entry = 0;
-    for (const std::uint32_t index : frame.engine_order) {
-        FrameDescription::Pass& described = frame.description.passes[entry++];
+    for (const detail::EngineFrame::OrderedPass& ordered : frame.engine_order) {
+        if (ordered.entry >= frame.description.passes.size()) {
+            continue;
+        }
+        FrameDescription::Pass& described = frame.description.passes[ordered.entry];
         const auto              started   = std::chrono::steady_clock::now();
         if (described.draw.has_value()) {
             detail::expandPass(*described.draw);
         }
         const std::uint64_t micros =
             static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());
-        if (index < frame.pass_costs.size()) {
-            frame.pass_costs[index].micros += micros;
+        if (ordered.slot < frame.pass_costs.size()) {
+            frame.pass_costs[ordered.slot].micros += micros;
         }
     }
 }

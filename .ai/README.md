@@ -1077,6 +1077,23 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   creation handle, a dead XCB connection was reused and the present transition was uncounted; F10 P3 pipeline-cache
   writers shared one temp name and an unreadable directory read as `Missing`. All fixed; no public SDK API or ABI
   change; `test_vk` 365 cases / 54 suites (363 pass, 2 environment skips), 18 static gates green.
+- `graphics-2026-12-23-review-58-module-contracts-and-lifetime-audit.md` — the fifty-eighth pass, an audit of the
+  graphics SDK/private module excluding the Vulkan backend: frame expansion entry alignment (`OrderedPass`),
+  publication lifetime across shape changes (names copied, cleared on shape edits), scoped plan external names and
+  `(owner, name)` identity docs, device-swap teardown, dropped view chain/area liveness, per-target applied-size
+  cache, `FrameContext` truncation, commit-before-mutation for chain resize / background switch, input-router
+  terminal and per-button motion routing, small-surface layout, hidden-root/opacity publication predicates, memo
+  and local-bounds cache keys, diff `program_description`, same-value setter guards, orthographic near-plane rays,
+  transient depth-view application/conflict, and SDK contract/documentation corrections. `test_graphics` 826/826
+  cases, no public API/ABI change, 12 static gates green.
+- `graphics-2026-12-23-review-59-framework-invariants-scope-and-interval.md` — the fifty-ninth pass, a
+  framework-level audit of the graphics SDK/private module (excluding the Vulkan backend): scoped plans validate the
+  resulting session shape against surviving transient declarations (`TransientConflict`), `PassChain::commit`
+  normalizes duplicate restatement rows last-wins and leaves the engine's route as the one diagnostic home for a
+  refused commit, `SceneView::setChain` releases view-scoped rows when replaced by another scope, and `setDevice`
+  becomes a frame-interval lifecycle verb (waits for the content half too, refuses the interval's own thread with
+  `engine.device.refused_from_frame`). `test_graphics` 832/832 cases, no signature/layout change, 12 static gates
+  green.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

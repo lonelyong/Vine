@@ -18,6 +18,7 @@
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/View.hpp>
+#include <vine/graphics/ViewPlacement.hpp>
 #include <vine/graphics/AutoTransform.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
@@ -122,6 +123,61 @@ View viewFrom(const Vec3d& eye, const Vec3d& target, const Viewport& viewport)
     view.viewport   = viewport;
     return view;
 }
+
+/**
+ * @brief A placement that visibly reads the viewport's ORIGIN (its x) as well as its extent.
+ *
+ * Used to prove the memo keys on the whole viewport: a list built for one same-sized rectangle at another origin
+ * must not be served from the first one.
+ */
+class ViewportOriginPlacement final : public vn::graphics::ViewPlacement {
+  public:
+    vn::graphics::ViewDependence declaredDependence() const noexcept override
+    {
+        return vn::graphics::ViewDependence::ViewAndViewport;
+    }
+
+    vn::graphics::ViewDependence dependence(const View& view) const noexcept override
+    {
+        return view.hasViewport() ? vn::graphics::ViewDependence::ViewAndViewport : vn::graphics::ViewDependence::None;
+    }
+
+    Mat4d localMatrix(const Mat4d& parent_world, const View& view) const override
+    {
+        (void)parent_world;
+        return vn::math::translate(static_cast<double>(view.viewport.x), 0.0, -3.0);
+    }
+
+    Aabbd conservativeParentBox(const Aabbd& own_box) const override
+    {
+        (void)own_box;
+        Aabbd box = Aabbd::empty();
+        box.expandBy(Point3d(-10.0, -10.0, -5.0));
+        box.expandBy(Point3d(100.0, 10.0, -1.0));
+        return box;
+    }
+
+    bool isBounded() const noexcept override
+    {
+        return true;
+    }
+};
+
+/// A group whose per-view placement is @ref ViewportOriginPlacement.
+class ViewportOriginNode final : public vn::graphics::Group {
+  public:
+    ViewportOriginNode()
+      : placement_(vn::make_shared<ViewportOriginPlacement>())
+    {}
+
+    sptr<const vn::graphics::ViewPlacement> viewPlacement() const override
+    {
+        return placement_;
+    }
+
+  private:
+    sptr<const vn::graphics::ViewPlacement> placement_;
+};
 
 } // namespace
 
@@ -347,6 +403,77 @@ TEST(SelectTest, AViewportlessCollectionIsNotReusedForAViewportView)
         EXPECT_EQ(source.memoHits(), 1U) << "a rotation-only placement declares View: the rectangle is not part of its key";
         EXPECT_EQ(source.memoStores(), 1U);
     }
+}
+
+/*
+ * @brief A viewport-sensitive placement that reads the rectangle's ORIGIN is not shared with a same-sized rectangle
+ *        at another origin.
+ *
+ * The memo compared only width/height for a viewport-sensitive list, so two 640x480 rectangles at x=0 and x=20 shared
+ * one entry and the placement read the wrong origin. The whole Viewport is the key.
+ */
+TEST(SelectTest, AViewportSensitivePlacementDistinguishesTheViewportOrigin)
+{
+    Scene scene;
+    auto  root   = vn::make_shared<vn::graphics::Group>();
+    scene.setRoot(root);
+    auto marker = vn::make_shared<ViewportOriginNode>();
+    marker->addChild(triangleGeometry());
+    root->addChild(marker);
+    const vn::graphics::detail::SceneSnapshotPtr snapshot = SceneRows::snapshot(scene);
+
+    const View base    = viewFrom(Vec3d(0.0, 0.0, 10.0), Vec3d(0.0, 0.0, 0.0), Viewport{ 0, 0, 640, 480 });
+    View       shifted = base;
+    shifted.viewport   = Viewport{ 1, 0, 640, 480 };
+    ASSERT_EQ(base.viewport.width, shifted.viewport.width);
+    ASSERT_EQ(base.viewport.height, shifted.viewport.height);
+
+    SnapshotSource source;
+    source.setSnapshot(snapshot);
+
+    source.beginFrame(1U);
+    const auto first = source.collectDrawItems(base);
+    ASSERT_EQ(first->size(), 1U);
+    EXPECT_NEAR((*first)[0].model_matrix.element(0, 3), 0.0, 1e-9);
+    EXPECT_EQ(source.memoStores(), 1U);
+
+    source.beginFrame(2U);
+    const auto same = source.collectDrawItems(base);
+    EXPECT_EQ(same.get(), first.get()) << "the same rectangle is still a hit";
+    EXPECT_EQ(source.memoHits(), 1U);
+
+    const auto second = source.collectDrawItems(shifted);
+    ASSERT_EQ(second->size(), 1U);
+    EXPECT_EQ(source.memoHits(), 1U) << "a different origin with the same extent must miss";
+    EXPECT_EQ(source.memoStores(), 2U);
+    EXPECT_NEAR((*second)[0].model_matrix.element(0, 3), 1.0, 1e-9)
+        << "the placement reads viewport.x, so the second rectangle's list has its own placement";
+}
+
+/*
+ * @brief The shadow comparison is field-exact for the program description too.
+ *
+ * A live program edit that changes its description value while the program pointer stays the same has to read as a
+ * difference; omitting the field let a shadow check call two different frames the same picture.
+ */
+TEST(SelectTest, TheDrawListDiffSeesAChangedProgramDescription)
+{
+    const auto first = vn::make_shared<vn::graphics::ShaderProgramDescription>(
+        vn::graphics::ProgramId{}, 0U, vn::String(u8"first"), std::vector<vn::graphics::ShaderStage>{});
+    const auto second = vn::make_shared<vn::graphics::ShaderProgramDescription>(
+        vn::graphics::ProgramId{}, 0U, vn::String(u8"second"), std::vector<vn::graphics::ShaderStage>{});
+
+    DrawItem a;
+    a.program_description = first;
+    DrawItem b = a;
+    EXPECT_TRUE(diffDrawLists(std::vector<DrawItem>{ a }, std::vector<DrawItem>{ b }).same);
+
+    b.program_description = second;
+    const vn::graphics::detail::DrawListDiff diff = diffDrawLists(std::vector<DrawItem>{ b }, std::vector<DrawItem>{ a });
+    EXPECT_FALSE(diff.same);
+    EXPECT_EQ(diff.index, 0U);
+    ASSERT_NE(diff.field, nullptr);
+    EXPECT_STREQ(diff.field, "program_description");
 }
 
 /*

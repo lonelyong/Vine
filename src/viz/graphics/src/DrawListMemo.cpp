@@ -37,8 +37,12 @@ DrawListMemo::Entry* DrawListMemo::find(const CameraSnapshot& camera, const View
     // compared whole - the eye alone and the projection-times-view product once omitted the view basis and the up, and
     // two views whose products agreed answered each other's billboard (see the class note).
     for (Entry& entry : entries_) {
-        if (entry.revision == revision && entry.layer_mask == layer_mask &&
-            (!entry.viewport_sensitive || (entry.viewport.width == viewport.width && entry.viewport.height == viewport.height)) &&
+        // The whole viewport is the key when the list depends on it: a placement receives the full View and may read
+        // its origin as well as its extent, so width/height alone would share a list between two same-sized rectangles
+        // at different positions.
+        const bool same_viewport = entry.viewport.x == viewport.x && entry.viewport.y == viewport.y &&
+                                   entry.viewport.width == viewport.width && entry.viewport.height == viewport.height;
+        if (entry.revision == revision && entry.layer_mask == layer_mask && (!entry.viewport_sensitive || same_viewport) &&
             sameCamera(entry.camera, camera))
         {
             ++hits_;

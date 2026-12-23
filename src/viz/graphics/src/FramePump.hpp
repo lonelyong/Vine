@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -13,6 +14,7 @@
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/FrameResult.hpp>
 #include <vine/graphics/PresentTarget.hpp>
+#include <vine/graphics/ReportOnce.hpp>
 #include <vine/graphics/graphics_global.hpp>
 
 #include "EngineFrame.hpp"
@@ -167,6 +169,28 @@ class FramePump {
      *         interval is already held (see `refusal`).
      */
     [[nodiscard]] Build beginBuild();
+
+    /**
+     * @brief Takes the interval for a lifecycle verb that WAITS for a frame in flight (`RenderEngine::setDevice`).
+     *
+     * @details
+     * - TWO HALVES, ONE LEASE: a device swap releases what both halves use (the driver the engine thread executes
+     *   through, the session guard the content thread compiles under), so it waits until neither a build nor an answer
+     *   is outstanding and then claims the interval for its whole mutation - a frame that arrives while the swap is in
+     *   progress is refused like any other concurrent entry, never half-swapped.
+     * - WAITING IS ONLY LEGAL FROM A THREAD THAT DOES NOT HOLD THE INTERVAL: a call from inside a frame (a hook, a
+     *   diagnostic sink on the frame thread) or from the engine thread would wait for itself, so it is answered with
+     *   #Build::Refusal::Reentrant and nothing is taken.
+     *
+     * @return The build lease, or a refused build whose `refusal()` is #Build::Refusal::Reentrant.
+     */
+    [[nodiscard]] Build beginLifecycle();
+
+    /** @brief Gets whether a refused device swap should be reported (one episode per condition). */
+    bool shouldReportDeviceChangeRefusal() noexcept;
+
+    /** @brief Re-arms the refused-device-swap episode after a swap actually ran. */
+    void rearmDeviceChangeRefusal() noexcept;
 
     /** @brief Gets the frame value the next `prepare()` would fill (no rotation, no number taken).
      *
@@ -358,6 +382,10 @@ class FramePump {
     std::atomic<bool> answering_{ false };
     /// The gate a shape change holds across its decision and its change, against the phase flip that starts a build.
     mutable std::mutex phase_mutex_;
+    /// Wakes a lifecycle verb waiting for the interval (see beginLifecycle); notified when a build or answer ends.
+    std::condition_variable interval_cv_;
+    /// "A device swap was asked from inside the frame interval" is one condition, not a per-call event.
+    ReportOnce device_change_refused_{};
     /// The id of the last frame whose engine half finished (read by wait).
     std::atomic<std::uint64_t> completed_{ 0 };
     /// Where the engine half runs; null means inline - the thread exists only when a host asked for one. PUBLISHED BY

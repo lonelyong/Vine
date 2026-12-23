@@ -93,7 +93,22 @@ void SceneView::setChain(sptr<PassChain> pipeline)
         return;
     }
     const bool adopting = pipeline != nullptr;
+    const bool dropping = pipeline_ != nullptr && pipeline == nullptr;
+    // WHOSE SCOPE THE OUTGOING ROWS LIVE IN (`G1` / `G4`): a chain built with this view as its scope (the rebuild
+    // shape, see BuiltinPipeline::build) does not own its rows, so its destructor leaves them for the scope. Dropping
+    // the chain must take them back, AND SO MUST REPLACING IT WITH A CHAIN OF ANOTHER SCOPE (a self-owned chain): that
+    // chain only replaces rows under ITS scope, so the view's rows would otherwise survive beside it and draw twice.
+    // A chain that carries this view's scope has already replaced those rows in its own apply(), so nothing is
+    // cleared for it.
+    const bool releases_view_scope = pipeline_ != nullptr && pipeline_->scope_ == this &&
+                                     (pipeline == nullptr || pipeline->scope_ != this);
     pipeline_ = std::move(pipeline);
+    // The take-back is the same accepted/deferred one the destructor uses, so it is safe inside a frame as well.
+    if (dropping || releases_view_scope) {
+        if (const sptr<RenderEngine> engine = engine_.lock()) {
+            engine->passes(engine).clearOwnedBy(this);
+        }
+    }
     // ADOPTING A CHAIN SIZES IT AT ONCE: the view brings what a chain cannot know - the surface size it comes out of
     // and the pixel ratio - and everything else (which passes exist, the shading mode, the overlays) is the chain's,
     // which is why adopting one is one call and why a chain change never has to re-state any of it.

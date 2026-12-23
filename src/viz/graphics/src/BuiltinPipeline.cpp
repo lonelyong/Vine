@@ -999,10 +999,16 @@ bool BuiltinPipeline::setBackgroundMap(PassChain& chain, sptr<CubeMap> map)
         (void)chain.setPassEnabled(String(kBackgroundRole), false);
         return false;
     }
-    // Read BEFORE the handle is moved into the scene: the answer is what this call states about the pass.
+    // THE COMMIT COMES FIRST, THE MATERIAL AFTER IT: the map and the pass' enabled flag are one answer, so a
+    // refused switch must leave both untouched (setting the material first would leave a map nobody draws or a draw
+    // with no map while the caller was told nothing changed).
     const bool draws = map != nullptr;
+    const ChainOutcome outcome = chain.setPassEnabled(String(kBackgroundRole), draws);
+    if (!outcome.applied()) {
+        return false;
+    }
     backdrop->setEnvironment(std::move(map));
-    return chain.setPassEnabled(String(kBackgroundRole), draws).applied();
+    return true;
 }
 
 sptr<PassChain> BuiltinPipeline::build(const sptr<RenderEngine>& engine, const BuiltinPipelineDesc& desc, const void* owner)

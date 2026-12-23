@@ -6,6 +6,7 @@
 #include <vine/graphics/SceneView.hpp>
 
 #include "EngineDiagnostics.hpp"
+#include "SurfaceLedger.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -199,14 +200,11 @@ bool RenderArea::dismiss(const sptr<RenderPass>& pass)
 
 bool RenderArea::hasPresentation() const noexcept
 {
-    // "Declared" is not "drawn": a host-declared pass that has left the frame presents nothing, and answering true
-    // for it would keep a default path from building its own picture (see Viewer::takeArea) while the window stays
-    // empty. A view's presentation is its live pipeline's window pass, which is in the frame by construction.
-    if (view_ != nullptr) {
-        return true;
-    }
-    const sptr<RenderEngine> engine = engine_.lock();
-    return pass_ != nullptr && engine != nullptr && engine->passOrder(pass_).has_value();
+    // "Declared" is not "drawn": a host-declared pass that has left the frame, or a view whose chain was dropped,
+    // presents nothing, and answering true would keep a default path from building its own picture while the window
+    // stays empty. Both forms resolve through `presentingPass()` - a view's chain resolves its live window pass on
+    // each read, so a rebuilt chain is followed and a missing one answers none.
+    return presentingPass() != nullptr;
 }
 
 sptr<RenderPass> RenderArea::presentingPass() const
@@ -261,7 +259,15 @@ void RenderArea::bindTarget(rptr<WindowPresentTarget> target)
     // The area holds the object its device made (see RenderDevice::createSurfaceTarget): nothing has to be handed
     // on, refused or reported here - a device that presents nothing never made one, and said so where it was
     // asked. What a recreated window is announced on is the target itself (WindowPresentTarget::setWindowHandle).
+    if (target_ == target) {
+        return;
+    }
     target_ = target;
+    // A DIFFERENT TARGET HAS RECEIVED NOTHING YET: the ledger's applied-size cache is per target, so resetting it
+    // here makes the next frame announce the established extent to the new target instead of skipping on an equal size.
+    if (const sptr<RenderEngine> engine = engine_.lock()) {
+        engine->surface_->forgetFrameSize();
+    }
 }
 
 rptr<WindowPresentTarget> RenderArea::target() const noexcept

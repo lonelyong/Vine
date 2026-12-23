@@ -10,12 +10,14 @@
 #include <vine/graphics/RenderEngine.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/RenderPass.hpp>
+#include <vine/graphics/Viewport.hpp>
 #include <vine/graphics/Scene.hpp>
 
 #include <vine/String.hpp>
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <utility>
 
 #include "PlanTestSupport.hpp"
@@ -201,6 +203,31 @@ TEST(ChainRegistrationTest, ARefusedRestateLeavesTheChainStatingWhatTheEngineHol
         repairTheShape(*chain);
         EXPECT_EQ(chain->pass(String(u8"hud"))->declaration().program, nullptr) << "a refused mode was published by a later apply()";
     }
+}
+
+/*
+ * @brief A refused resize leaves this chain's named targets exactly as they were.
+ *
+ * Sizing the off-screen targets is a visible mutation of the chain, so it must happen only after the engine took the
+ * restated shape - otherwise a refused plan left the targets at the new size while the passes kept the old rectangle.
+ */
+TEST(ChainRegistrationTest, ARefusedResizeLeavesEveryNamedTargetAtItsSize)
+{
+    auto engine = vn::make_shared<RenderEngine>();
+    auto chain  = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
+
+    auto target = vn::make_shared<RenderTarget>();
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->setSize(64, 48);
+    chain->addTarget(String(u8"baked"), target);
+
+    PassDesc broken = overlayDeclaration(u8"hud_pass");
+    broken.target   = Target::transient(String()); // an invalid row makes the whole restatement fail
+    ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, broken, [](int, int, double) { return Viewport{ 0, 0, 64, 64 }; }));
+
+    chain->resize(800, 600, 2.0);
+    EXPECT_EQ(target->width(), 64) << "a refused resize must not resize the named targets";
+    EXPECT_EQ(target->height(), 48);
 }
 
 /*
@@ -531,4 +558,64 @@ TEST(ChainRegistrationTest, TheRecipeIsAddressedByItsOwnConstants)
     EXPECT_NE(deferred_chain->target(String(BuiltinPipeline::kGBufferTarget)), nullptr) << "the deferred picture's output is a named target";
     ASSERT_NE(deferred_chain->picturePass(), nullptr);
     EXPECT_EQ(deferred_chain->setShadingMode(ShadingMode::Unlit).applied(), false) << "a full-screen picture has no geometry to shade";
+}
+
+
+/*
+ * @brief One restatement that names a row twice states the SAME last declaration to the plan and to the table.
+ *
+ * `commit()` builds the plan from the row declarations with the replacement rows applied, then writes the chain's
+ * rows from the same replacements. It used to take the FIRST replacement when building the plan and the LAST one
+ * when writing the table, so `restyle(style, rows)` with a duplicated name committed one shape to the engine while
+ * the chain remembered another - and the next unrelated `apply()` published the difference.
+ */
+TEST(ChainRegistrationTest, ADuplicateRowInOneRestatementStatesTheLastOneEverywhere)
+{
+    auto engine = vn::make_shared<RenderEngine>();
+    auto chain  = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
+
+    ASSERT_TRUE(chain->addOverlay(String(u8"hud"), nullptr, overlayDeclaration(u8"hud_pass")));
+    ASSERT_TRUE(chain->addOverlay(String(u8"other"), nullptr, overlayDeclaration(u8"other_pass")));
+    chain->setWindowPass(String(u8"hud_pass"));
+    ASSERT_TRUE(chain->apply().applied());
+    const sptr<RenderPass> other = chain->pass(String(u8"other"));
+    ASSERT_NE(other, nullptr);
+    ASSERT_TRUE(other->isEnabled());
+
+    PassDesc off = other->declaration();
+    off.enabled  = false;
+    PassDesc on  = other->declaration();
+    on.enabled   = true;
+    const std::array<PassDesc, 2> rows{ off, on };
+
+    PictureStyle style;
+    style.mode = ShadingMode::Lit;
+    const ChainOutcome outcome = chain->restyle(style, rows);
+    ASSERT_TRUE(outcome.applied());
+    EXPECT_TRUE(other->isEnabled()) << "the last statement for a row is what the plan committed";
+    EXPECT_TRUE(chain->isPassEnabled(String(u8"other"))) << "and what the chain states afterwards";
+}
+
+/*
+ * @brief One refused chain commit is ONE message on the engine's route, not two.
+ *
+ * `PassRegistry::apply` reaches `applyPlan`, whose route reports every refused problem with
+ * `engine.compile.plan_refused`. The chain used to translate the same problems into a second report on the same
+ * route, so a host saw two diagnostics for one refused row; `ChainOutcome` already carries the engine's problems.
+ */
+TEST(ChainRegistrationTest, AnInvalidChainCommitIsReportedOnceOnTheOneRoute)
+{
+    auto engine = vn::make_shared<RenderEngine>();
+    auto chain  = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
+
+    PassDesc broken = overlayDeclaration(u8"broken_pass");
+    broken.target   = Target::transient(String());
+    ASSERT_TRUE(chain->addPass(broken));
+
+    const std::size_t before = engine->diagnosticCount();
+    const ChainOutcome outcome = chain->apply();
+    ASSERT_TRUE(outcome.invalid());
+    ASSERT_FALSE(outcome.problems.empty());
+    EXPECT_EQ(engine->diagnosticCount(), before + outcome.problems.size())
+        << "each refused problem is reported once by the engine, not repeated by the chain";
 }

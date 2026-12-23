@@ -181,7 +181,8 @@ class VN_GRAPHICS_API RenderPass final {
      * - A REQUEST, not the state - hence "should" rather than the is/has prefix: what a target can express is the
      *   target's fact, and a backend that cannot honour the request reports it (see DiagnosticCategory).
      * - The DEPTH half of the pass' clear; the colour half is isClearEnabled, and the two are INDEPENDENT, so a HUD
-     *   overlay clears its own depth region and keeps the picture underneath (see AttachmentPolicy::depthOnly).
+     *   overlay can reset the whole depth attachment and keep the colour picture underneath (see
+     *   AttachmentPolicy::depthOnly - a clear covers the whole attachment, not only the pass' viewport).
      * - Unstated, the KIND's policy answers: a Scene pass clears both attachments, a Fullscreen pass neither. A pass
      *   that states a policy answers its own flag - clearing no colour does NOT imply clearing no depth.
      *
@@ -510,8 +511,10 @@ class VN_GRAPHICS_API RenderPass final {
      * @details
      * - Everything the pass stated before is replaced - this is "I am this descriptor", not a merge.
      * - A resolved transient belonged to the declaration that asked for it, so it is dropped.
-     * - A STATED depth view is applied to the declared target; an absent (or invalid) one is not a statement about
-     *   the target, so re-stating a declaration never un-says another pass' edge.
+     * - A STATED depth view is applied to the declared explicit target: a valid view installs the edge, and the
+     *   engaged-invalid form (`DepthView{}`) is the explicit "no borrowed depth" statement that clears the target's
+     *   shared depth. An ABSENT view is not a statement about the target, so re-stating a declaration never un-says
+     *   another pass' edge. (A layered view - layer != 0 - is refused by the compile before adoption.)
      *
      * @param desc Declaration to adopt (moved in).
      */

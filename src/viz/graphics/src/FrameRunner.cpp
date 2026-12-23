@@ -119,9 +119,11 @@ void FrameRunner::run(Job job)
 {
     submit(std::move(job));
     // WAIT FOR WHAT WAS HANDED OVER, whatever the state is by now: a stop landing between the two must not make the
-    // caller return before its own job ran (the loop drains the request it was woken for).
+    // caller return before its own job ran (the loop drains the request it was woken for). `waitIdle` rather than
+    // the bounded `wait()`: the contract of run() is "returns when done", and a job slower than the default wait
+    // timeout must not look finished while it still runs.
     if (mode_ == RunnerMode::Threaded && !onRunnerThread()) {
-        (void)wait();
+        waitIdle();
     }
 }
 

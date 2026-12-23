@@ -110,11 +110,11 @@ class VN_GRAPHICS_API ImageInput {
         return input;
     }
 
-    /** @brief Declares an imported texture, read with an explicit sampler state.
+    /** @brief Declares an imported texture, read with an optional sampler state.
      *
      * @param texture Texture the host owns, or null for an empty declaration.
-     * @param sampler How this pass reads the texture (see Sampler), or an empty optional for the backend's
-     *                own input sampler.
+     * @param sampler How this pass reads the texture (see Sampler); an empty optional means the default
+     *                `Sampler{}` state (the same value the backend uses for an input that states none).
      * @return The declaration.
      */
     static ImageInput byTexture(sptr<Texture> texture, std::optional<Sampler> sampler = {})
@@ -178,9 +178,9 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @details
      * - Only a #Kind::Texture declaration can carry state; every other kind answers an empty optional.
-     * - An absent value is not "linear repeat": it is "the backend's input sampler", which is what every
-     *   imported input used before sampler state existed. Stating `Sampler{}` explicitly asks for that value's
-     *   own fields, which differ from the backend default in the default anisotropy.
+     * - An absent value means the default sampler state, equal to `Sampler{}` (linear min/mag, linear mip
+     *   interpolation, repeat on every axis, anisotropy 1 = off, no LOD bias); the backend constructs its input
+     *   sampler from that same value, so omitting the field and stating `Sampler{}` are the same read.
      *
      * @return The declared state, or an empty optional.
      */
@@ -304,8 +304,7 @@ struct VN_GRAPHICS_API ImageSource {
     bool                   depth{ false };     // Whether the produced image is the target's depth.
     sptr<const Texture>    texture{};          // Imported texture (empty for produced/none).
     std::uint64_t          revision{ 0 };      // Texture revision the upload is built from.
-    std::optional<Sampler> sampler{};          // Imported texture's sampler state; absent = the
-                                               // backend's input sampler.
+    std::optional<Sampler> sampler{};          // Imported texture's sampler state; absent = Sampler{}.
 
     /** @brief Builds a resolved one-attachment produced image.
      *

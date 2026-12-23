@@ -80,10 +80,18 @@ struct EngineFrame {
     std::uint64_t content_frame = 0;
     /// This frame's id: what a host names to `RenderEngine::waitForFrame`. Monotonic, one per frame the engine built.
     std::uint64_t number = 0;
-    /// The passes whose description issued something, in run order (indices into the engine's slots): what the engine
-    /// half has to answer, and nothing else. It lives HERE rather than in the engine so the two halves share no
-    /// mutable state at all - the content half fills it, the engine half walks it.
-    std::vector<std::uint32_t> engine_order;
+    /// One pass the engine half has to answer: its slot (the pass-cost row) and its entry in the description's
+    /// pass list. The two indices differ because a pass that issued nothing still keeps its description entry
+    /// (see FrameDescription::Pass) while it has nothing to expand; carrying both here keeps a later drawing pass
+    /// aligned with the entry it actually described.
+    struct OrderedPass {
+        std::uint32_t slot{ 0 };  ///< Index into the engine's slots (the pass_costs row).
+        std::uint32_t entry{ 0 }; ///< Index into description.passes (the entry this pass described).
+    };
+    /// The passes whose description issued something, in run order: what the engine half has to answer, and nothing
+    /// else. It lives HERE rather than in the engine so the two halves share no mutable state at all - the content
+    /// half fills it, the engine half walks it.
+    std::vector<OrderedPass> engine_order;
     /// What each pass cost in THIS frame, one entry per registered slot in slot order: the content half adds its
     /// describe share while it fills the frame, the engine half adds its expansion share while it answers it, and the
     /// two numbers travel with the frame's answer (see FramePump::publishAnswer) - never into the session's tables.

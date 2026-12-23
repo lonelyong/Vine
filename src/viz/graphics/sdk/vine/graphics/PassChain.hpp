@@ -34,6 +34,7 @@ class RenderEngine;
 class RenderPass;
 class RenderTarget;
 class Scene;
+class SceneView;
 
 /**
  * @brief What one chain commit answered: applied, a name this chain does not state, a style it cannot express,
@@ -46,7 +47,8 @@ class Scene;
  *   requested style; #Status::Invalid carries the plan's problems; #Status::Refused is the between-frames rule and
  *   the same call works later (see PlanRefusal).
  * - THE ENGINE'S HALF IS NOT REPEATED: `problems` and `refusal` are the PlanResult fields the commit received, so
- *   a caller reads the reason the engine already answered instead of a second diagnostic parse.
+ *   a caller reads the reason the engine already answered instead of a second diagnostic parse - and the route's
+ *   refusal report is the engine's one message, never translated a second time by the chain.
  */
 struct VN_GRAPHICS_API ChainOutcome {
     /**
@@ -612,7 +614,9 @@ class VN_GRAPHICS_API PassChain {
      *   the content's own word applies.
      * - @p rows states the OTHER rows - an overlay's enabled flag above all. A row naming a pass the style already
      *   states does not get to contradict it: the style IS the statement about that pass.
-     * - Refused exactly as setShadingMode is, once per episode, and nothing is stated when it is (`G4`).
+     * - Refused exactly as setShadingMode is, once per episode, and nothing is stated when it is (`G4`). If
+     *   @p rows names one pass twice, the LAST row for that name is the statement for both the committed plan and the
+     *   chain's row table.
      *
      * @param style What the picture is to mean (see PictureStyle): the shading mode and whether the picture's
      *              geometry passes cull BACK faces (true states `CullMode::Back` on them, false resets their cull
@@ -625,6 +629,8 @@ class VN_GRAPHICS_API PassChain {
     [[nodiscard]] ChainOutcome restyle(const PictureStyle& style, std::span<const PassDesc> rows = {});
 
   private:
+    friend class SceneView; // reads scope_ to release the view-owned rows when a chain of another scope replaces it
+
     /**
      * @brief ONE ROW of this chain's shape: the declaration it hands over, the role it is asked for by, and the
      *        overlay half when it has one.

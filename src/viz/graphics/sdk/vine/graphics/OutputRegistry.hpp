@@ -54,7 +54,7 @@ class VN_GRAPHICS_API OutputRegistry {
      */
     rptr<RenderTarget> resolve(const String& name) const;
 
-    /** @brief Removes an output slot (a host binding and this frame's publication alike).
+    /** @brief Removes a host binding (a pass' publication lives for the compiled frame and is untouched).
      *
      * @param name Slot name to remove (no-op when not published).
      */

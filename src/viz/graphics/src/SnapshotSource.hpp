@@ -22,13 +22,15 @@ namespace detail
  * @details
  * - WHAT IT IS. The snapshot half of the one question every draw source answers: "what would this view draw".
  *   It reads only the snapshot value, so it answers on the engine thread while the content keeps editing.
- * - WHERE THE VALUE COMES FROM. `Scene::publish()` builds the value and `detail::PublicationStore::publish` /
+ * - WHERE THE VALUE COMES FROM. `Scene::publish()` builds the value and `detail::PublicationStore::sourceFor` /
  *   `bindSnapshot` hand it over; the source never asks the content for anything. That is what makes a frame's draws
  *   portable across threads: after the bind, they name nothing the content owns (`.ai/design/graphics-threading.md`
  *   §2.2).
- * - THE MEMO IS THE SAME ONE THE SCENE USES. A list is a pure function of (snapshot, view, mask);
- *   two passes that draw the same view must select once. The snapshot's `revision` is the memo's state key.
- * - THREADS. `setSnapshot` runs on the content thread (inside `detail::PublicationStore::publish`);
+ * - ITS OWN MEMO, THE SAME RULE. A list is a pure function of (snapshot, view, mask), so two passes that draw the
+ *   same view select once; the source owns one `DrawListMemo` instance keyed by the snapshot's `revision` (the scene
+ *   owns its own instance for its content-thread queries).
+ * - THREADS. `setSnapshot` runs on the content thread (inside `detail::PublicationStore::sourceFor`, when a new
+ *   publication gets its source);
  *   `collectDrawItems` and `beginFrame` run on the engine thread. Only the shared pointer is shared, under one
  *   mutex; the snapshot is immutable and the memo is engine-thread-only.
  */

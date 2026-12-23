@@ -386,7 +386,7 @@ void SessionShape::buildFrameValue(CompileContext& context)
             // write is already published); asking that source for the list is the ENGINE half's step, which runs
             // over the whole described frame (see expandFrameValue) - that is the seam a thread crosses, and it is
             // why it is a function of its own rather than a line in this loop.
-            context.frame.engine_order.push_back(index);
+            context.frame.engine_order.push_back(detail::EngineFrame::OrderedPass{ index, static_cast<std::uint32_t>(used - 1U) });
         }
         if (index < context.frame.pass_costs.size()) {
             context.frame.pass_costs[index].micros +=
@@ -504,6 +504,35 @@ void SessionShape::resolveTransientTarget(Slot& slot, CompileContext& context)
     }
 
     slot.transient = resources_.resolveTransient(declared.name(), shape, width, height, context.device);
+    // THE PASS' DEPTH EDGE APPLIES TO THE TARGET IT ACTUALLY DRAWS INTO (`PassDesc::depth_view`): an explicit target
+    // received it when the node adopted the declaration (RenderPass::adoptDesc), but a transient target exists only
+    // here, and a shape change replaces it - so the edge is applied to the resolved instance on every compile, and a
+    // second, different declaration for the same transient target is refused once per pair exactly like an explicit
+    // target's (the first declaration stands).
+    if (slot.transient != nullptr && slot.pass->declaration().depth_view.has_value()) {
+        const DepthView declared_view = *slot.pass->declaration().depth_view;
+        if (declared_view.isValid()) {
+            const DepthView current = slot.transient->sharedDepth();
+            if (current.isValid() && current.target() != declared_view.target()) {
+                if (depth_view_conflicts_.insert(std::make_pair(slot.transient.get(), declared_view.target())).second) {
+                    diagnostics_.report(detail::engineProblem(u8"engine.compile.depth_view_conflict",
+                                                              vn::graphics::DiagnosticCategory::UnsupportedRequest,
+                                                              u8"two passes name different depth views for one target; the first "
+                                                              u8"declaration stands and this one is refused"));
+                }
+                PassDesc adopted = slot.pass->declaration();
+                adopted.depth_view.reset();
+                detail::PassNode::adopt(*slot.pass, std::move(adopted));
+            }
+            else {
+                slot.transient->shareDepth(declared_view);
+            }
+        }
+        else {
+            // An engaged invalid view is the explicit "draw against no borrowed depth" statement.
+            slot.transient->shareDepth(declared_view);
+        }
+    }
     // THE RESOLUTION IS EXECUTION STATE, not a rewrite of the declaration: the pass keeps saying "I asked for this
     // identity" while the frame that resolved it answers `renderTarget()` (see detail::PassNode::resolveTarget).
     detail::PassNode::resolveTarget(*slot.pass, slot.transient);
@@ -631,11 +660,11 @@ void SessionShape::noteProblem(const vn::graphics::RenderDiagnostic& diagnostic)
     // One problem per sentence per frame: the checks visit a subject once, but a subject can be reached from
     // more than one direction (a second and a third claimant of one image), and one mistake should read as one
     // message. The episode rule decides whether it is said out loud at all (see reportPlanProblems).
-    const auto known = std::find_if(plan_problems_.begin(), plan_problems_.end(), [&diagnostic](const CompileProblem& problem) {
-        return problem.diagnostic.message == diagnostic.message;
+    const auto known = std::find_if(plan_problems_.begin(), plan_problems_.end(), [&diagnostic](const vn::graphics::RenderDiagnostic& problem) {
+        return problem.message == diagnostic.message;
     });
     if (known == plan_problems_.end()) {
-        plan_problems_.push_back(CompileProblem{ diagnostic });
+        plan_problems_.push_back(diagnostic);
     }
 }
 
@@ -652,16 +681,16 @@ bool SessionShape::unusableInputReported(rptr<const RenderPass> pass, const Outp
 
 void SessionShape::reportPlanProblems()
 {
-    for (const CompileProblem& problem : plan_problems_) {
-        const auto previous = std::find_if(previous_problems_.begin(), previous_problems_.end(), [&problem](const CompileProblem& earlier) {
-            return problem.diagnostic.message == earlier.diagnostic.message;
+    for (const vn::graphics::RenderDiagnostic& problem : plan_problems_) {
+        const auto previous = std::find_if(previous_problems_.begin(), previous_problems_.end(), [&problem](const vn::graphics::RenderDiagnostic& earlier) {
+            return problem.message == earlier.message;
         });
         if (previous != previous_problems_.end()) {
             continue; // the same problem, in the same words: this episode has already been said
         }
         // THE WHOLE DIAGNOSTIC IS RE-EMITTED: the code, the category and the subject the check stated survive the
         // episode rule - flattening them here is what used to turn every compiled problem into "content skipped".
-        diagnostics_.report(problem.diagnostic);
+        diagnostics_.report(problem);
     }
     // What this compile found becomes what the next compile compares against: a problem that is gone drops out,
     // so the same breakage later is a new episode.
@@ -897,15 +926,15 @@ void SessionShape::collectOutputClaims()
             continue;
         }
 
-        // THE DECLARATION'S OWN SHAPE (see Target): a value that states two forms at once is a declaration mistake,
-        // reported here instead of letting one of them win silently. `Output` needs no such check - its Kind says
-        // which promise is live, so "promises both" is not a shape it can hold.
+        // THE DECLARATION'S OWN SHAPE (see Target): `Target` is closed, so the only missing fact it can still state
+        // is a payload - an explicit form with a null target, or a transient with an empty identity; reported here
+        // instead of letting a row draw into a target nobody named.
         if (!pass->declaration().target.isValid()) {
             noteProblem(compileProblem(u8"engine.pass.target_invalid",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
                                        String(u8"pass '") + reportedPassName(pass) +
-                                           String(u8"' states a target that mixes its forms: a Target is the "
-                                                  u8"window, one explicit target, or one transient name - not several"),
+                                           String(u8"' states a Target with no usable payload: an explicit target with no "
+                                                  u8"RenderTarget, or a transient target with no identity"),
                                        reportedPassName(pass)));
         }
 
@@ -926,7 +955,7 @@ void SessionShape::collectOutputClaims()
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
                                        String(u8"pass '") + reportedPassName(pass) +
                                            String(u8"' has a layer mask of 0, so no layer of its content is selected —"
-                                                  u8" state the layers it draws (RenderPass::setLayerMask / Node::setLayers)"),
+                                                  u8" state the layers it draws (PassDesc::layer_mask / Node::setLayers)"),
                                        reportedPassName(pass)));
         }
 

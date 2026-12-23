@@ -19,12 +19,11 @@ VN_GRAPHICS_NS_BEGIN
  *   (compilation, the binding ABI, the pipeline states). Every program here is assembled from the
  *   GLSL in src/viz/graphics/shaders/, embedded at build time (see cmake/VineShaders.cmake) — so
  *   editing that file, and nothing else, is how the built-in shading changes.
- * - A PROGRAM IS THE ONLY WAY TO SELECT SHADING. There is no shading-model enum: "which shading" is
- *   answered by which program a drawable is shaded with — an explicit choice (DrawItem::program
- *   / StateNode::setProgram / Geometry::setProgram, or the engine's default content program), never an
- *   implicit lookup. Two
- *   built-in programs exist because they differ in the TEXT (one define), not because the engine has
- *   two "modes".
+ * - WHICH PROGRAM SHADES A DRAW IS ITS DECLARATION. A drawable names a program explicitly (DrawItem::program
+ *   / StateNode::setProgram / Geometry::setProgram, or the engine's default content program), never an implicit
+ *   lookup. The built-in shading modes (see ShadingMode) are PROGRAM OVERRIDES on the picture pass: the forward
+ *   shading family below is the same GLSL text with a different define, and `PassChain::setShadingMode` switches
+ *   between them without recompiling the pipeline variants.
  * - A backend materialises whatever program it is handed; the SDK never compiles.
  * - ONE OBJECT PER TEXT, FOR THE PROCESS (backlog `T93`): every factory below answers the same handle on every call.
  *   A backend keys its compiled-program cache by the program's description, and a description belongs to one object

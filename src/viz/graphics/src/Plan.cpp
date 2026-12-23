@@ -134,11 +134,15 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
         // it CAN still state is a transient identity nobody could key (an empty String, the same emptiness
         // `EmptyPassName` reports one line above). `Output` has neither hole: its Kind says which promise is live.
         if (!pass.target.isValid()) {
+            const bool transient = pass.target.isTransient();
             problems.push_back(PlanProblem{ PlanProblemCode::InvalidTarget,
                                             name,
                                             String(u8"pass '") + name +
-                                                String(u8"' declares a transient target with no identity, so nothing "
-                                                       u8"can key it: a transient names ONE target by a non-empty name") });
+                                                (transient
+                                                     ? String(u8"' declares a transient target with no identity, so nothing "
+                                                              u8"can key it: a transient names ONE target by a non-empty name")
+                                                     : String(u8"' declares an explicit target with no RenderTarget, so nothing "
+                                                              u8"can draw into it - state a target or use the window form")) });
         }
         // A KIND READS ITS OWN FIELDS. The values below are documented as belonging to one execution, so stating
         // one on the other kind is a declaration nothing consumes - refused here instead of being left to look like

@@ -72,7 +72,7 @@ changing the cache or the publication meant touching the author's class (`G1` / 
 (the publisher reads the author's tree, the reverse does not hold). Boundary: `Scene` is **not** the frame's source (W9a deleted its `DrawListSource` base) —
 a frame draws a publication (`SnapshotSource`), `Scene::collectDrawItems` answers "what does the current publication draw for this view" (the same
 `selectSnapshot` rule as the frame's source, only read on its own thread); the public API and test semantics are unchanged;
-`detail::SceneRows::snapshot` is still the module's one-line gate, forwarding to the publisher.
+`detail::SceneRows::snapshot` remains the private test door forwarding to the publisher; production builds its publication through `Scene::publish()`, and a frame's `SnapshotSource` reads the published value.
 
 2.12 **Three derivation verbs, one meaning each** (naming, `G12`): the state a draw finally uses is reached
 through three named steps, and a helper is spelled by **which inputs it takes**, never by what it returns —

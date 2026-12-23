@@ -66,13 +66,15 @@ void SurfaceLedger::attach(RenderBackend& device)
     // path then presents nowhere. An AREA that holds one keeps it (a host that bound a target is never overridden);
     // an engine with no area at all keeps the answer here, because its frames still have to name a target when the
     // device presents through a window of its own.
-    if (area_ != nullptr && !area_->hasTarget()) {
-        const SurfaceTargetResult own = device.createSurfaceTarget({});
-        if (own.ok()) {
-            area_->bindTarget(own.target);
+    if (area_ != nullptr) {
+        if (!area_->hasTarget()) {
+            const SurfaceTargetResult own = device.createSurfaceTarget({});
+            if (own.ok()) {
+                area_->bindTarget(own.target);
+            }
         }
     }
-    else if (area_ == nullptr) {
+    else if (own_target_ == nullptr) {
         own_target_ = device.createSurfaceTarget({}).target;
     }
 }
@@ -85,6 +87,7 @@ void SurfaceLedger::detach()
         area_->bindTarget(nullptr);
     }
     own_target_     = nullptr;
+    applied_target_ = nullptr;
     applied_width_  = 0;
     applied_height_ = 0;
 }
@@ -118,16 +121,18 @@ void SurfaceLedger::applyFrameSize(rptr<PresentTarget> target, int width, int he
     if (target == nullptr || width <= 0 || height <= 0) {
         return;
     }
-    if (width == applied_width_ && height == applied_height_) {
+    if (target == applied_target_ && width == applied_width_ && height == applied_height_) {
         return;
     }
     target->resize(width, height);
+    applied_target_ = target;
     applied_width_  = width;
     applied_height_ = height;
 }
 
 void SurfaceLedger::forgetFrameSize() noexcept
 {
+    applied_target_ = nullptr;
     applied_width_  = 0;
     applied_height_ = 0;
 }

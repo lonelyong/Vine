@@ -1102,6 +1102,7 @@ class VN_GRAPHICS_API Geometry : public Node {
         std::uint64_t revision          = 0;       // That buffer's revision at the time.
         std::size_t   offset            = 0;       // First scalar of the positions segment.
         std::size_t   scalars           = 0;       // Scalars the positions segment covered (0 = to the end).
+        std::uint32_t components        = 0;       // Components per vertex (the stride the box scan reads).
         std::uint64_t geometry_revision = 0;       // This geometry's revision at the time.
         Aabbd         box;                         // The box those keys describe.
         bool          valid = false;               // False until something was computed.

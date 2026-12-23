@@ -2738,6 +2738,26 @@ TEST(RayIntersectionTest, AFadedOutSubtreeIsNeitherDrawnNorPicked)
     EXPECT_TRUE(scene->collectDrawItems(&cam)->empty());
 }
 
+TEST(RayIntersectionTest, ASceneWhoseRootMovedUnderAnotherTreeHasNoPictureToPick)
+{
+    auto scene = vn::make_shared<Scene>();
+    auto root  = setIdentityRoot(*scene);
+    root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr, u8"tri"));
+    const vn::geom::spatial::Rayd ray(vn::math::Point3d(0.25, 0.25, 1.0), Vec3d(0.0, 0.0, -1.0));
+    ASSERT_TRUE(RayIntersection::intersectScene(ray, scene.get()).hit);
+
+    auto host = vn::make_shared<Group>();
+    host->addChild(root);
+    ASSERT_NE(root->parent(), nullptr) << "the node is no longer a root";
+    EXPECT_FALSE(RayIntersection::intersectScene(ray, scene.get()).hit) << "a scene whose root is attached elsewhere has no picture";
+    EXPECT_TRUE(RayIntersection::intersectSceneAll(ray, scene.get(), RayIntersection::Mode::AllHits).empty());
+
+    // Re-stating the same node as the scene's root detaches it again, and the picture (and the pick) returns.
+    scene->setRoot(root);
+    EXPECT_EQ(root->parent(), nullptr);
+    EXPECT_TRUE(RayIntersection::intersectScene(ray, scene.get()).hit) << "the same root re-attached is the root again";
+}
+
 // ============ Material ============
 
 TEST(MaterialTest, Defaults)
@@ -3731,6 +3751,19 @@ TEST(AutoTransformTest, ThePlacementKeepsItsIdentityUntilItsOwnFactsChange)
     // A FACT THE MATRIX DOES NOT HOLD IS ONE OF ITS FACTS TOO: the axis is part of the value, so it must move with it.
     billboard.setAxis(Vec3d(1, 0, 0));
     EXPECT_NE(billboard.viewPlacement().get(), moved.get()) << "an axis edit left the cached placement standing";
+
+    // Re-stating every fact with the value it already holds is not an edit: the placement keeps its identity.
+    const sptr<const ViewPlacement> stable = billboard.viewPlacement();
+    billboard.setPosition(billboard.position());
+    billboard.setRotation(billboard.rotation());
+    billboard.setScale(billboard.scale());
+    billboard.setPivot(billboard.pivot());
+    billboard.setAutoRotateMode(billboard.autoRotateMode());
+    billboard.setAxis(billboard.axis());
+    billboard.setNormal(billboard.normal());
+    billboard.setMinimumScale(billboard.minimumScale());
+    billboard.setMaximumScale(billboard.maximumScale());
+    EXPECT_EQ(billboard.viewPlacement().get(), stable.get()) << "same-value setters must not rebuild the placement";
 
     // Back to a view-independent mode answers null, never the stale value.
     billboard.setAutoRotateMode(AutoTransform::AutoRotateMode::NoRotation);
@@ -4786,6 +4819,44 @@ TEST(RenderEngineTest, AnEngineBorrowsADriverAndReturnsItWhenTheDeviceChangesOrI
     EXPECT_EQ(backend->sessions_released, 1) << "a dying engine kept the driver it borrowed";
 }
 
+TEST(RenderEngineTest, ADeviceChangeDetachesTheOldSurfaceAndNeedsAnotherInitialize)
+{
+    // A device swap is a session teardown: the old device's borrowed surface target is unbound, its transients are
+    // released, and the engine needs initialize() against the new device before it can drive a frame. Without that,
+    // the new device's frame would present through the old device's target or run while "not attached".
+    auto first  = vn::make_shared<MockBackend>();
+    auto second = vn::make_shared<MockBackend>();
+    auto engine = vn::make_shared<RenderEngine>();
+    engine->setDevice(first, engine);
+
+    auto area = engine->createArea(engine);
+    area->resize(400, 300, 1.0);
+    ASSERT_TRUE(engine->initialize());
+    EXPECT_EQ(area->target(), &first->surface_half);
+    ASSERT_TRUE(engine->frame(engine).ran());
+    EXPECT_EQ(first->surface_half.resize_calls, 1);
+    EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
+
+    engine->setDevice(second, engine);
+    EXPECT_EQ(engine->device(), second.get());
+    EXPECT_EQ(area->target(), nullptr) << "the old device's target must not stay bound to the area";
+    EXPECT_EQ(first->sessions_released, 1) << "the old device got its frame driver back";
+
+    const FrameCallOutcome not_attached = engine->frame(engine);
+    EXPECT_FALSE(not_attached.ran());
+    EXPECT_EQ(not_attached.reason, EngineNotReadyReason::NotInitialized) << "a device change ends the old attach";
+
+    ASSERT_TRUE(engine->initialize());
+    EXPECT_EQ(area->target(), &second->surface_half) << "the new device supplies the window target";
+    ASSERT_TRUE(engine->frame(engine).ran());
+    EXPECT_EQ(first->surface_half.resize_calls, 1) << "the old target is never touched again";
+    EXPECT_EQ(second->surface_half.resize_calls, 1) << "the frame head hands the size to the new target";
+    EXPECT_EQ(second->surface_half.last_surface_width, 400);
+    EXPECT_EQ(second->surface_half.last_surface_height, 300);
+    EXPECT_EQ(second->surface_half.present_calls, 1);
+    EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
+}
+
 TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbsent)
 {
     // A backend that keeps numbers: the engine hands over exactly ITS report. A backend that keeps none
@@ -5394,6 +5465,20 @@ TEST(RenderEngineTest, InitializeAttachesToTheDeviceItsCreatorBroughtUp)
     EXPECT_EQ(engine->device(), backend.get());
 }
 
+TEST(RenderEngineTest, ARepeatedInitializeKeepsTheDeviceTargetItWasGiven)
+{
+    // An engine with no area keeps the device's own window target here; asking again on a second initialize() must not
+    // request a second target from the device.
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize());
+    EXPECT_EQ(backend->target_creations, 1) << "the target already held is kept across initialize";
+    ASSERT_TRUE(engine->frame(engine).ran());
+}
+
 TEST(RenderEngineTest, AnAttachToADeviceThatIsNotUpIsRefusedOnce)
 {
     auto backend = vn::make_shared<MockBackend>();
@@ -5931,6 +6016,55 @@ TEST(SceneViewTest, AViewDrawsThePipelineItAdopted)
     // Adopting the chain it already has is one chain, and nothing is re-registered.
     view->setChain(pipeline);
     EXPECT_EQ(engine->passCount(), 1u);
+
+    // DROPPING a chain built with the view as its OWNER takes the rows its scope owns back: such a chain does not
+    // clear them in its destructor, so setChain(nullptr) itself has to.
+    view->setChain(nullptr);
+    pipeline = nullptr;
+    ASSERT_EQ(engine->passCount(), 0u) << "the chain owns its rows and released them with its last handle";
+
+    BuiltinPipelineDesc owned_desc;
+    owned_desc.camera  = view->camera();
+    owned_desc.content = view->scene();
+    auto owned         = BuiltinPipeline::build(engine, owned_desc, view.get());
+    ASSERT_NE(owned, nullptr);
+    view->setChain(owned);
+    ASSERT_EQ(engine->passCount(), 1u);
+
+    view->setChain(nullptr);
+    EXPECT_EQ(view->chain(), nullptr);
+    EXPECT_EQ(engine->passCount(), 0u) << "no pass may keep drawing for a view that adopted no chain";
+    owned = nullptr;
+}
+
+TEST(SceneViewTest, ReplacingAViewScopedChainWithAnotherScopeTakesTheViewsRowsBack)
+{
+    // A chain built with the view as its scope files its rows under that scope and does not clear them itself (the
+    // view owns the scope so a rebuild can restate it). Replacing it with a chain of ANOTHER scope must still release
+    // the view-owned rows: the new chain only replaces its own scope's rows, so without the take-back both chains'
+    // passes would stay in the frame and draw beside each other.
+    auto engine = vn::make_shared<RenderEngine>();
+    auto view   = vn::make_shared<SceneView>();
+    view->setEngine(engine);
+
+    BuiltinPipelineDesc desc;
+    desc.camera  = view->camera();
+    desc.content = view->scene();
+
+    auto owned = BuiltinPipeline::build(engine, desc, view.get());
+    ASSERT_NE(owned, nullptr);
+    view->setChain(owned);
+    ASSERT_EQ(engine->passCount(), 1u);
+    ASSERT_NE(engine->passFor(String(u8"main"), view.get()), nullptr);
+
+    auto independent = BuiltinPipeline::build(engine, desc); // its own scope
+    ASSERT_NE(independent, nullptr);
+    EXPECT_EQ(engine->passCount(), 2u) << "the independent chain registers its own row beside the view's";
+
+    view->setChain(independent);
+    EXPECT_EQ(engine->passCount(), 1u) << "the view's old scope must not keep drawing beside the chain it adopted";
+    EXPECT_EQ(engine->passFor(String(u8"main"), view.get()), nullptr) << "no row is left under the view's scope";
+    EXPECT_NE(engine->passFor(String(u8"main"), independent.get()), nullptr) << "the adopted chain's row is the one left";
 }
 
 TEST(SceneViewTest, AChainBuiltForOtherContentIsReportedOnceAndIsANewEpisodeOnceTheWireIsRight)
@@ -9607,6 +9741,56 @@ TEST(DepthViewTest, TwoDifferentDepthViewsForOneTargetAreRefusedOnce)
 }
 
 /*
+ * @brief A TRANSIENT target receives its pass' depth edge at compile, and a second, different edge is refused once.
+ *
+ * The transient target exists only during the frame compile, so the declaration is applied to the resolved target
+ * then instead of at pass registration (when there is no target to apply it to).
+ */
+TEST(DepthViewTest, ATransientTargetReceivesAndRefusesDepthEdgesAtCompile)
+{
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize());
+
+    auto first_lender  = vn::make_shared<RenderTarget>();
+    first_lender->attachDepth(RenderTarget::DepthFormat::D24);
+    first_lender->setSize(64, 64);
+    auto second_lender = vn::make_shared<RenderTarget>();
+    second_lender->attachDepth(RenderTarget::DepthFormat::D24);
+    second_lender->setSize(64, 64);
+
+    auto camera = vn::make_shared<Camera>();
+    PassDesc first;
+    first.name       = u8"first_transient";
+    first.kind       = DrawKind::Scene;
+    first.order      = 0;
+    first.camera     = camera;
+    first.content    = vn::test::emptySceneForTest();
+    first.target     = Target::transient(u8"temp");
+    first.depth_view = depthViewOf(first_lender);
+    PassDesc second = first;
+    second.name       = u8"second_transient";
+    second.order      = 10;
+    second.depth_view = depthViewOf(second_lender);
+
+    Plan plan;
+    plan.passes.push_back(first);
+    plan.passes.push_back(second);
+    ASSERT_TRUE(engine->applyPlan(plan, engine).applied());
+    ASSERT_TRUE(engine->frame(engine).ran());
+
+    RenderTarget* const transient = engine->transientTarget(u8"temp");
+    ASSERT_NE(transient, nullptr);
+    EXPECT_EQ(transient->sharedDepth().target(), first_lender.get()) << "the first declaration's edge is applied";
+    EXPECT_FALSE(engine->pass(u8"second_transient")->depthView().has_value()) << "the conflicting declaration is refused";
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u) << "and said once";
+
+    ASSERT_TRUE(engine->frame(engine).ran());
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u) << "not repeated on the next frame";
+}
+
+/*
  * @brief An OWNED frame keeps everything its producers held, and borrows into the shape an executor takes.
  *
  * This is the case the borrowed frame cannot serve: the producers are released before the frame is read, which is
@@ -9956,6 +10140,51 @@ TEST(PassChainTest, ABackgroundMakesTheDeferredChainCompositeAndInstallsItsMap)
     ASSERT_NE(without, nullptr);
     EXPECT_EQ(without->pass(BuiltinPipeline::kBackgroundRole), nullptr);
     EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(*without, cube));
+}
+
+TEST(PassChainTest, ARefusedBackgroundSwitchLeavesTheMaterialUntouched)
+{
+    // The map and the pass' enabled flag are ONE statement: a refused commit must not leave the material carrying a
+    // map that no pass draws.
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto content = vn::make_shared<Scene>();
+    auto cam     = vn::make_shared<Camera>();
+    BuiltinPipelineDesc opts;
+    opts.camera           = cam;
+    opts.content          = content;
+    opts.path             = ShadingPath::Deferred;
+    opts.offscreen_width  = 64;
+    opts.offscreen_height = 64;
+    opts.background       = BackgroundOptions{};
+    auto pipeline         = BuiltinPipeline::build(engine, opts);
+    ASSERT_NE(pipeline, nullptr);
+
+    const sptr<RenderPass> sky = pipeline->pass(BuiltinPipeline::kBackgroundRole);
+    ASSERT_NE(sky, nullptr);
+    const Scene* const backdrop = sky->content();
+    ASSERT_NE(backdrop, nullptr);
+    auto* root = dynamic_cast<StateNode*>(backdrop->root().get());
+    ASSERT_NE(root, nullptr);
+    ASSERT_EQ(root->children().size(), 1u);
+    auto* geometry = dynamic_cast<Geometry*>(root->children().front().get());
+    ASSERT_NE(geometry, nullptr);
+    const sptr<Material> material = geometry->material().asset();
+    ASSERT_NE(material, nullptr);
+    ASSERT_EQ(material->resolved().textures[static_cast<std::size_t>(TextureSlot::BaseColor)].texture, nullptr);
+
+    // Make the chain's whole row set invalid: the background switch is refused.
+    PassDesc broken;
+    broken.name   = u8"broken_row";
+    broken.stage  = PassStage::Shading;
+    broken.kind   = DrawKind::Scene;
+    broken.target = Target::transient(String());
+    ASSERT_TRUE(pipeline->addPass(broken));
+
+    auto cube = vn::make_shared<CubeMap>(4, PixelFormat::Rgba8Unorm);
+    EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(*pipeline, cube));
+    EXPECT_FALSE(sky->isEnabled());
+    EXPECT_EQ(material->resolved().textures[static_cast<std::size_t>(TextureSlot::BaseColor)].texture, nullptr)
+        << "a refused switch must not install the environment";
 }
 
 /**
@@ -10600,6 +10829,12 @@ TEST(FpsOverlayTest, TheReadoutCameraIsShapedForTheBoxItDrawsInto)
     ASSERT_GT(fitted.height, 0);
     EXPECT_NE(fitted.width, box.width) << "the narrow surface really did refit the box";
     EXPECT_DOUBLE_EQ(overlay->camera()->aspect(), static_cast<double>(fitted.width) / fitted.height);
+
+    // A surface that cannot even hold the margins is a ZERO-AREA box, not the previous rectangle left behind.
+    overlay->onSurfaceResized(10, 10);
+    const Viewport none = overlay->boxViewport();
+    EXPECT_EQ(none.width, 0);
+    EXPECT_EQ(none.height, 0);
 }
 
 TEST(FpsOverlayTest, TheFigureAveragesFramesOverWallTimeAndPublishesAtAboutTwoHertz)
@@ -10957,12 +11192,26 @@ TEST(AxisGizmoTest, ASurfaceTooSmallForTheBoxNeverYieldsANegativeViewport)
     EXPECT_EQ(vp.width, 0);
     EXPECT_EQ(vp.height, 0);
 
-    // A surface that DOES fit the box still gets it: the clamp only bites where the box cannot fit.
+    // THE WIDTH CLAMPS TOO: the box is square and anchored bottom-left, so 100 logical pixels minus both margins leaves 68
+    // pixels of side - the old height-only clamp kept 128 and pushed the right edge outside the surface.
     gizmo->onSurfaceResized(100, 200);
+    const Viewport narrow = gizmo->boxViewport();
+    EXPECT_EQ(narrow.width, 68);
+    EXPECT_EQ(narrow.height, 68);
+    EXPECT_EQ(narrow.x, 16);
+    EXPECT_EQ(narrow.y, 200 - 16 - 68);
+
+    // A surface that DOES fit the box in both directions still gets the full box.
+    gizmo->onSurfaceResized(200, 200);
     const Viewport fitted = gizmo->boxViewport();
     EXPECT_EQ(fitted.width, kAxisGizmoBoxSize);
     EXPECT_EQ(fitted.height, kAxisGizmoBoxSize);
     EXPECT_EQ(fitted.y, 200 - 16 - kAxisGizmoBoxSize);
+
+    // A degenerate surface clears the old rectangle instead of leaving it standing.
+    gizmo->onSurfaceResized(0, 200);
+    EXPECT_EQ(gizmo->boxViewport().width, 0);
+    EXPECT_EQ(gizmo->boxViewport().height, 0);
 }
 
 TEST(AxisGizmoTest, OrientationMirrorTracksSource)
@@ -11313,6 +11562,102 @@ TEST(StateNodeTest, SettersAndClears)
     EXPECT_FALSE(state.hasRenderState());
     EXPECT_FALSE(state.blend().has_value());
     EXPECT_FALSE(state.polygonMode().has_value());
+}
+
+TEST(StateNodeTest, ReStatingTheSameValueIsNotAContentChange)
+{
+    StateNode state;
+    const auto unchanged = [&state](const char* what, const auto& mutate) {
+        const std::uint64_t before = state.contentEpoch();
+        mutate();
+        EXPECT_EQ(state.contentEpoch(), before) << what << " should not bump the content epoch";
+    };
+    const auto changed = [&state](const char* what, const auto& mutate) {
+        const std::uint64_t before = state.contentEpoch();
+        mutate();
+        EXPECT_GT(state.contentEpoch(), before) << what << " should bump the content epoch";
+    };
+
+    const DepthState depth{ true, true, CompareOp::Less };
+    unchanged("clearing an unset depth", [&] { state.clearDepth(); });
+    changed("setting depth", [&] { state.setDepth(depth); });
+    unchanged("re-setting the same depth", [&] { state.setDepth(depth); });
+    changed("clearing depth", [&] { state.clearDepth(); });
+    unchanged("clearing depth again", [&] { state.clearDepth(); });
+
+    unchanged("clearing an unset cull mode", [&] { state.clearCullMode(); });
+    changed("setting cull mode", [&] { state.setCullMode(CullMode::Back); });
+    unchanged("re-setting the same cull mode", [&] { state.setCullMode(CullMode::Back); });
+    changed("clearing cull mode", [&] { state.clearCullMode(); });
+    unchanged("clearing cull mode again", [&] { state.clearCullMode(); });
+
+    const BlendState blend{ true, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha };
+    changed("setting blend", [&] { state.setBlend(blend); });
+    unchanged("re-setting the same blend", [&] { state.setBlend(blend); });
+    changed("clearing blend", [&] { state.clearBlend(); });
+    unchanged("clearing blend again", [&] { state.clearBlend(); });
+
+    changed("setting polygon mode", [&] { state.setPolygonMode(PolygonMode::Line); });
+    unchanged("re-setting the same polygon mode", [&] { state.setPolygonMode(PolygonMode::Line); });
+    changed("clearing polygon mode", [&] { state.clearPolygonMode(); });
+    unchanged("clearing polygon mode again", [&] { state.clearPolygonMode(); });
+
+    const PolygonOffset offset{ 1.0F, 2.0F };
+    changed("setting polygon offset", [&] { state.setPolygonOffset(offset); });
+    unchanged("re-setting the same polygon offset", [&] { state.setPolygonOffset(offset); });
+    changed("clearing polygon offset", [&] { state.clearPolygonOffset(); });
+    unchanged("clearing polygon offset again", [&] { state.clearPolygonOffset(); });
+
+    changed("setting point size", [&] { state.setPointSize(4.0F); });
+    unchanged("re-setting the same point size", [&] { state.setPointSize(4.0F); });
+    changed("clearing point size", [&] { state.clearPointSize(); });
+    unchanged("clearing point size again", [&] { state.clearPointSize(); });
+
+    changed("setting line width", [&] { state.setLineWidth(2.0F); });
+    unchanged("re-setting the same line width", [&] { state.setLineWidth(2.0F); });
+    changed("clearing line width", [&] { state.clearLineWidth(); });
+    unchanged("clearing line width again", [&] { state.clearLineWidth(); });
+
+    changed("setting depth before clearRenderState", [&] { state.setDepth(depth); });
+    changed("clearRenderState", [&] { state.clearRenderState(); });
+    unchanged("clearRenderState on an empty state", [&] { state.clearRenderState(); });
+
+    auto program = vn::make_shared<ShaderProgram>();
+    changed("setting program", [&] { state.setProgram(program); });
+    unchanged("re-setting the same program", [&] { state.setProgram(program); });
+    changed("clearing program", [&] { state.clearProgram(); });
+    unchanged("clearing program again", [&] { state.clearProgram(); });
+
+    auto material = vn::make_shared<Material>();
+    changed("setting material", [&] { state.setMaterial(material); });
+    unchanged("re-setting the same material", [&] { state.setMaterial(material); });
+    changed("clearing material", [&] { state.clearMaterial(); });
+    unchanged("clearing material again", [&] { state.clearMaterial(); });
+}
+
+TEST(NodeTest, ReStatingTheSameValueIsNotAContentChange)
+{
+    auto node = vn::make_shared<Node>();
+    const std::uint64_t initial = node->contentEpoch();
+    node->setVisible(true);
+    EXPECT_EQ(node->contentEpoch(), initial) << "the default visibility re-stated is not an edit";
+    node->setOpacity(1.0F);
+    EXPECT_EQ(node->contentEpoch(), initial) << "the default opacity re-stated is not an edit";
+    node->setOpacity(2.0F);
+    EXPECT_EQ(node->contentEpoch(), initial) << "a clamped value equal to the current one is not an edit";
+    node->clearDrawOrder();
+    EXPECT_EQ(node->contentEpoch(), initial) << "clearing an unset draw order is not an edit";
+
+    node->setDrawOrder(3);
+    EXPECT_GT(node->contentEpoch(), initial);
+    const std::uint64_t ordered = node->contentEpoch();
+    node->setDrawOrder(3);
+    EXPECT_EQ(node->contentEpoch(), ordered);
+    node->clearDrawOrder();
+    EXPECT_GT(node->contentEpoch(), ordered);
+    const std::uint64_t cleared = node->contentEpoch();
+    node->clearDrawOrder();
+    EXPECT_EQ(node->contentEpoch(), cleared);
 }
 
 TEST(StateNodeTest, ThePointSizeIsStateForTheContentAndDataForTheBackend)
@@ -13062,6 +13407,24 @@ TEST(SceneTest, TheLocalDataBoxIsComputedOnceAndRecomputedWhenTheDataChanges)
     EXPECT_EQ(geometry->localBoundsComputationCount(), 4u);
 }
 
+TEST(SceneTest, TheLocalDataBoxCacheKeysOnTheChannelStride)
+{
+    // The same buffer segment can be read with a different stride: the local-box cache key must include the channel's
+    // components, or a geometry whose position channel changed width reuses the box computed for the old width.
+    auto buffer   = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0F, 0.0F, 0.0F, 1.0F, 1.0F, 1.0F });
+    auto geometry = vn::make_shared<Geometry>();
+    geometry->addBuffer(0U, AttributeChannel::shared(buffer, 3U));
+
+    const Aabbd three = geometry->localBounds();
+    EXPECT_NEAR(three.max().x, 1.0, 1e-9) << "two 3-component vertices span 0..1";
+    ASSERT_EQ(geometry->localBoundsComputationCount(), 1u);
+
+    geometry->addBuffer(0U, AttributeChannel::shared(buffer, 4U));
+    const Aabbd four = geometry->localBounds();
+    EXPECT_EQ(geometry->localBoundsComputationCount(), 2u) << "a changed stride is a different channel shape";
+    EXPECT_NEAR(four.max().x, 0.0, 1e-9) << "as one 4-component vertex its xyz is only the first point";
+}
+
 TEST(SceneTest, TheFoldedStateAgreesWithTheUpWalkingHelpers)
 {
     // The collection folds the shading state a subtree inherits on the way DOWN (one pass, O(1) per node,
@@ -13464,12 +13827,42 @@ TEST(SceneContentCacheTest, EachCallerGetsItsOwnCopyOfTheMemoisedList)
     EXPECT_EQ(scene.contentCollectReuseCount(), 1u);
 }
 
+/**
+ * @brief A scene-level opacity edit is re-folded through the transforms it covers.
+ *
+ * The scene's opacity is folded into every row as the root's parent opacity, and no node epoch carries it. The
+ * incremental refresh used to re-fold from the stale baked parent opacity, so the list kept the old scene factor;
+ * the scene opacity change takes the rebuild path and the picture follows both the factor and the transform.
+ */
+TEST(SceneContentCacheTest, ASceneOpacityEditRefoldsThroughTheContentTransforms)
+{
+    Scene scene;
+    auto  root = setIdentityRoot(scene);
+    root->setOpacity(0.5F);
+    root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr, u8"tri"));
+    Camera cam;
+    setupLookAtCamera(cam);
+
+    scene.setContentFrame(1);
+    const auto first = scene.collectDrawItems(&cam);
+    ASSERT_EQ(first->size(), 1u);
+    EXPECT_NEAR((*first)[0].opacity, 0.5F, 1e-5F);
+
+    scene.setOpacity(0.25F);
+    scene.setContentFrame(2);
+    const auto second = scene.collectDrawItems(&cam);
+    ASSERT_EQ(second->size(), 1u);
+    EXPECT_NEAR((*second)[0].opacity, 0.125F, 1e-5F) << "scene opacity x root opacity must both be folded";
+    const vn::math::Point3d placed((*second)[0].model_matrix * vn::math::Point3d(0.0, 0.0, 0.0));
+    EXPECT_NEAR(placed.z, -3.0, 1e-9) << "and the child's transform still places it where the tree says";
+}
+
 // ============ Content layers (which layers a pass draws) ============
 
 /**
  * @brief The mask decides which nodes reach a picture: one AND per node, and a pass is free to draw a part.
  *
- * Layers are the content selection a pass draws with (see Node::setLayers / RenderPass::setLayerMask and
+ * Layers are the content selection a pass draws with (see Node::setLayers / PassDesc::layer_mask and
  * `.ai/design/graphics-scene.md`): the mask names layers, a node declares which it is in, and a node that
  * declares none is in kDefaultLayer - so declaring the FEW items of a named layer is enough to keep them out
  * of a pass that draws the rest (a shadow pass drawing casters, two passes showing different parts).
@@ -14164,6 +14557,49 @@ TEST(RenderEngineTest, AFrameLandedInsideAnEditBatchDrawsTheStateTheBatchStarted
     EXPECT_NEAR(joint_x(), 0.2, 1e-9);
 }
 
+TEST(RenderEngineTest, ADrawingPassAfterAPassThatIssuesNothingStillExpands)
+{
+    // A pass that issues nothing still has a description entry (it ran and has no draw). The engine half's expansion
+    // must index each described pass by the entry the content half actually wrote, not by position in a dense list:
+    // otherwise a drawing pass after a silent one is never expanded and draws nothing.
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize());
+
+    auto scene = vn::make_shared<Scene>();
+    setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
+    ASSERT_TRUE(scene->publish().posted());
+    auto camera = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera);
+
+    PassDesc silent;
+    silent.name    = u8"silent";
+    silent.kind    = DrawKind::Scene;
+    silent.order   = 0;
+    silent.camera  = camera;
+    silent.content = nullptr; // issues nothing at all
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(silent), 0), nullptr);
+
+    PassDesc drawing;
+    drawing.name    = u8"drawing";
+    drawing.kind    = DrawKind::Scene;
+    drawing.order   = 10;
+    drawing.camera  = camera;
+    drawing.content = scene;
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(drawing), 10), nullptr);
+
+    ASSERT_TRUE(engine->frame(engine).ran());
+    const FrameDescription& frame = engine->frameDescription();
+    ASSERT_EQ(frame.passes.size(), 2u);
+    EXPECT_FALSE(frame.passes[0].draw.has_value()) << "the silent pass still has its entry, with no description";
+    ASSERT_TRUE(frame.passes[1].draw.has_value());
+    ASSERT_FALSE(frame.passes[1].draw->packets.empty());
+    ASSERT_NE(frame.passes[1].draw->packets[0].commands, nullptr)
+        << "the drawing pass after the silent one must be expanded";
+    EXPECT_EQ(frame.passes[1].draw->packets[0].commands->size(), 1u);
+}
+
 TEST(RenderEngineTest, AHiddenScenePublishesAnEmptyPicture)
 {
     // REVIEW 22 `Z29`. The scene's own visibility gated the collection, the box and the ray walks but never the
@@ -14212,6 +14648,51 @@ TEST(RenderEngineTest, AHiddenScenePublishesAnEmptyPicture)
     EXPECT_TRUE(scene->publish().posted());
     ASSERT_TRUE(engine->frame(engine).ran());
     EXPECT_EQ(command_count(), 1u) << "showing it again draws the content it never lost";
+}
+
+TEST(RenderEngineTest, AHiddenRootPublishesAnEmptyPictureAndStaysSteady)
+{
+    // A ROOT's own visibility prunes the whole tree just like the scene's flag: the collection, the publication and
+    // the frame all answer the same empty picture, and a steady hidden root is one posted empty snapshot, not a
+    // rebuild per frame.
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize());
+
+    auto scene = vn::make_shared<Scene>();
+    auto root  = setIdentityRoot(*scene);
+    root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
+    auto camera = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera);
+    PassDesc pass_desc;
+    pass_desc.camera  = camera;
+    pass_desc.content = scene;
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
+
+    const auto command_count = [&engine]() -> std::size_t {
+        const auto& draws = engine->frameDescription().passes.at(0).draw;
+        if (!draws.has_value() || draws->packets.empty() || draws->packets[0].commands == nullptr) {
+            return 0;
+        }
+        return draws->packets[0].commands->size();
+    };
+
+    ASSERT_TRUE(scene->publish().posted());
+    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_EQ(command_count(), 1u);
+
+    root->setVisible(false);
+    EXPECT_TRUE(scene->collectDrawItems(camera.get())->empty()) << "a hidden root draws nothing";
+    ASSERT_TRUE(scene->publish().posted()) << "the first hidden publication posts the empty picture";
+    EXPECT_EQ(scene->publish().status, ScenePublishStatus::Unchanged) << "and the steady hidden root is not rebuilt";
+    ASSERT_TRUE(engine->frame(engine).ran());
+    EXPECT_EQ(command_count(), 0u);
+
+    root->setVisible(true);
+    ASSERT_TRUE(scene->publish().posted());
+    ASSERT_TRUE(engine->frame(engine).ran());
+    EXPECT_EQ(command_count(), 1u) << "showing the root restores the content it never lost";
 }
 
 TEST(RenderEngineTest, TheAnsweredFramesCameraIsWhatAPointerQueryShouldAimWith)
@@ -14351,15 +14832,18 @@ TEST(CameraSnapshotTest, TheSnapshotsRayIsTheCamerasOwnRay)
         EXPECT_NEAR(ray->origin.z, own.origin.z, 1e-9);
         const Vec3d origin(ray->origin.x, ray->origin.y, ray->origin.z);
         const Vec3d direction(ray->direction.x, ray->direction.y, ray->direction.z);
-        // And the starting point is NO FARTHER THAN THE NEAR PLANE: everything the picture shows is in FRONT of the
-        // ray, which is what a pick needs (a clip-depth guess put the origin at the MIDDLE of the range instead, and
-        // a fitted model sat behind it). An off-centre pixel starts on the near plane; a centre pixel's line passes
-        // through the eye, and the ray then starts there - also in front of everything drawn.
+        // And the starting point is EXACTLY ON THE NEAR PLANE: everything the picture shows is in FRONT of the ray,
+        // which is what a pick needs (a clip-depth guess put the origin at the MIDDLE of the range instead, and a
+        // fitted model sat behind it). The centre pixel starts there too - its line happens to pass through the eye,
+        // but geometry between the eye and the near plane is clipped out of the picture, so a ray from the eye would
+        // pick what the picture does not show.
         const Vec3d eye = camera->eye();
         const double along = ((origin.x - eye.x) * direction.x) + ((origin.y - eye.y) * direction.y) + ((origin.z - eye.z) * direction.z);
-        EXPECT_LE(along, camera->nearPlane() + 1e-9) << "an orthographic ray starts where the pixel crosses the near plane";
-        EXPECT_GE(along, -1e-9) << "and never behind the eye";
+        EXPECT_NEAR(along, camera->nearPlane(), 1e-9) << "an orthographic ray starts where the pixel crosses the near plane";
     }
+    const std::optional<vn::geom::spatial::Rayd> centre = ortho.screenRay(Vec2d(0.5, 0.5));
+    ASSERT_TRUE(centre.has_value());
+    EXPECT_NEAR(centre->origin.z, camera->eye().z - camera->nearPlane(), 1e-9) << "the centre pixel starts on the near plane, not at the eye";
 
     // An empty snapshot answers nothing, which is how a query knows to keep the live camera.
     EXPECT_FALSE(CameraSnapshot{}.screenRay(Vec2d(0.5, 0.5)).has_value());
@@ -14372,10 +14856,9 @@ TEST(CameraSnapshotTest, AnOrthographicPicturePicksWhatItShows)
     // distance sat BEHIND the ray's origin and every pick answered "nothing" on the default GUI path
     // (SurfaceWindow hands the answered frame's snapshot to the manipulator).
     //
-    // AN OFF-CENTRE PIXEL, deliberately: a CENTRE pixel's ray passes through the eye, so the old code fell back to the
-    // eye as the origin and was accidentally right there - measured, that mutation leaves the centre case green while
-    // the origin sits 50.05 deep (half of 0.1..100). An off-centre line has no eye on it, so the origin is whatever the
-    // projection says, which is what makes this case discriminate.
+    // AN OFF-CENTRE PIXEL, where the projection's near-plane crossing is clearly away from the eye; the centre case
+    // is pinned beside it too because a geometric "is the eye on the ray" guess treated it differently even though the
+    // orthographic origin rule is the same for every pixel.
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
     // The unit triangle spans +x/+y from its node's origin. Screen (0.2, 0.8) of this window is the view-space point
@@ -15222,6 +15705,119 @@ TEST(RenderEngineTest, SwappingTheDeviceWaitsForTheFrameInFlight)
     swapper.join();
     EXPECT_TRUE(returned.load());
     EXPECT_EQ(engine->device(), later.get()) << "then the new device is in place";
+}
+
+TEST(RenderEngineTest, ADeviceSwapFromInsideTheFrameIntervalChangesNothingAndSaysSoOnce)
+{
+    // A device swap cannot wait for the frame it is called from: in an inline frame the calling thread holds the
+    // interval, so waiting would wait for itself. It refuses as a value-less verb with one report per episode and
+    // leaves the old device attached; the same call works between frames.
+    auto first  = vn::make_shared<MockBackend>();
+    auto second = vn::make_shared<MockBackend>();
+    auto engine = vn::make_shared<RenderEngine>();
+    engine->setDevice(first, engine);
+    ASSERT_TRUE(engine->initialize());
+
+    auto unpublished = vn::make_shared<Scene>(); // never published, so the compile reports from inside the frame
+    auto camera      = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera);
+    PassDesc pass_desc;
+    pass_desc.name    = u8"main";
+    pass_desc.camera  = camera;
+    pass_desc.content = unpublished;
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(pass_desc), 0), nullptr);
+
+    std::vector<RenderDiagnostic> received;
+    bool                          swapped_inside = false;
+    engine->setDiagnosticSink([&](const RenderDiagnostic& diagnostic) {
+        received.push_back(diagnostic);
+        if (!swapped_inside && diagnostic.code == String(u8"engine.compile.unpublished_scene")) {
+            swapped_inside = true;
+            engine->setDevice(second, engine);
+        }
+    });
+
+    const FrameCallOutcome outcome = engine->frame(engine);
+    EXPECT_TRUE(outcome.ran());
+    ASSERT_TRUE(swapped_inside) << "the case rests on the compile reporting from inside its own frame";
+    EXPECT_EQ(engine->device(), first.get()) << "the refused swap left the old device attached";
+    EXPECT_EQ(first->sessions_released, 0);
+    EXPECT_EQ(second->sessions_created, 0);
+    bool refusal_reported = false;
+    for (const RenderDiagnostic& diagnostic : received) {
+        if (diagnostic.code == String(u8"engine.device.refused_from_frame")) {
+            refusal_reported = true;
+        }
+    }
+    EXPECT_TRUE(refusal_reported) << "the refusal is a named report, once per episode";
+
+    // Between frames the same swap is accepted.
+    engine->setDevice(second, engine);
+    EXPECT_EQ(engine->device(), second.get());
+    EXPECT_EQ(first->sessions_released, 1);
+    EXPECT_EQ(second->sessions_created, 1);
+}
+
+TEST(RenderEngineTest, ADeviceSwapWaitsForTheContentHalfOfAFrameBeingBuilt)
+{
+    // The old swap waited only for the engine thread; the content half compiles under the same session guard and is
+    // the other obligation of a device change. Another host thread's swap therefore waits for it too - and keeps the
+    // interval so no new frame starts between the wait and the swap.
+    auto first  = vn::make_shared<MockBackend>();
+    auto second = vn::make_shared<MockBackend>();
+    auto engine = vn::make_shared<RenderEngine>();
+    engine->setDevice(first, engine);
+    ASSERT_TRUE(engine->initialize());
+
+    auto unpublished = vn::make_shared<Scene>();
+    auto camera      = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera);
+    PassDesc pass_desc;
+    pass_desc.name    = u8"main";
+    pass_desc.camera  = camera;
+    pass_desc.content = unpublished;
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(pass_desc), 0), nullptr);
+
+    std::mutex              gate;
+    std::condition_variable changed;
+    bool                    entered = false;
+    bool                    release = false;
+    engine->setDiagnosticSink([&](const RenderDiagnostic& diagnostic) {
+        if (diagnostic.code != String(u8"engine.compile.unpublished_scene")) {
+            return;
+        }
+        std::unique_lock<std::mutex> lock(gate);
+        entered = true;
+        changed.notify_all();
+        changed.wait(lock, [&] { return release; });
+    });
+
+    std::thread builder([engine] { (void)engine->frame(engine); });
+    {
+        std::unique_lock<std::mutex> lock(gate);
+        changed.wait(lock, [&] { return entered; });
+    }
+
+    std::atomic<bool> returned{ false };
+    std::thread       swapper([&engine, &second, &returned] {
+        engine->setDevice(second, engine);
+        returned.store(true);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_FALSE(returned.load()) << "the swap waits for the content half still compiling against the old session";
+
+    {
+        const std::lock_guard<std::mutex> lock(gate);
+        release = true;
+    }
+    changed.notify_all();
+    builder.join();
+    swapper.join();
+
+    EXPECT_TRUE(returned.load());
+    EXPECT_EQ(engine->device(), second.get());
+    EXPECT_EQ(first->sessions_released, 1);
+    EXPECT_EQ(second->sessions_created, 1);
 }
 
 TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)

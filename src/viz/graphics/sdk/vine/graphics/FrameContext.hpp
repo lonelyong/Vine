@@ -1,7 +1,6 @@
 #pragma once
 #include "graphics_global.hpp"
 
-#include <cmath>
 #include <cstdint>
 
 VN_GRAPHICS_NS_BEGIN
@@ -17,7 +16,7 @@ VN_GRAPHICS_NS_BEGIN
  *   the engine - an object that needs more asks the object that owns it.
  * - THE SIZE IS THE HOST'S ANNOUNCEMENT (`RenderArea::resize`), in LOGICAL pixels, with the ratio beside it, so
  *   `renderWidth()` / `renderHeight()` answer device pixels the same way the engine lays a frame out
- *   (`std::lround(logical * ratio)` - one rounding rule, not two).
+ *   (`static_cast<int>(logical * ratio)` - TRUNCATING, like `detail::toDeviceSize`; one rounding rule, not two).
  * - THE TIME IS THE ENGINE'S MEASUREMENT of the interval between the two most recent frames, not a per-object clock
  *   read: one clock in the system, so two overlays cannot window the same frame differently. It is WALL-CLOCK and it
  *   describes the frame BEFORE the one being prepared - a host that needs a fixed step or a replay keeps its own
@@ -48,7 +47,7 @@ struct VN_GRAPHICS_API FrameContext {
      */
     int renderWidth() const noexcept
     {
-        return static_cast<int>(std::lround(static_cast<double>(area_width) * pixel_ratio));
+        return static_cast<int>(static_cast<double>(area_width) * pixel_ratio);
     }
 
     /**
@@ -58,7 +57,7 @@ struct VN_GRAPHICS_API FrameContext {
      */
     int renderHeight() const noexcept
     {
-        return static_cast<int>(std::lround(static_cast<double>(area_height) * pixel_ratio));
+        return static_cast<int>(static_cast<double>(area_height) * pixel_ratio);
     }
 
     /**

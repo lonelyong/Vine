@@ -304,8 +304,8 @@ struct SceneBake {
  * - Invisible subtrees produce no rows at all: the walk skipped them before, and a row that can never be drawn is
  *   memory nobody reads.
  * - A node that DECLARES a per-view placement answers `viewPlacement()`; the value goes on the row, and the select
- *   resolves it from the view it is drawing (see ViewPlacement). No run is handed back to a graph walk, so a mirror
- *   (which owns no node) draws a billboard exactly like content does.
+ *   resolves it from the view it is drawing (see ViewPlacement). No run is handed back to a graph walk, so a
+ *   snapshot (which owns no node) draws a billboard exactly like content does.
  *
  * @param root    Subtree root to build (kept by the table so every row's content stays owned).
  * @param bake    Receives the rows (its previous contents are dropped).
@@ -364,7 +364,7 @@ std::uint32_t refreshBoxes(SceneBake& bake);
  *   that may read the objects) walks its own rows, takes `MaterialBinding::description()` and
  *   `ShaderProgram::description()` - a pointer compare in a steady frame, one new value when a revision moved - and
  *   reports what moved. The caller turns a non-zero answer into a version bump, and every consumer keyed on that
- *   version (the list memo, a mirror) then re-derives.
+ *   version (the list memo, a snapshot source) then re-derives.
  * - ONE FUNCTION FOR BOTH because they share the rule (no epoch, new value at the next publication) and the version a
  *   publication compares; splitting them would be two spellings of one boundary (G1).
  * - A MIRROR has no live objects (see the class note), so it does not refresh: its rows carry the values they were

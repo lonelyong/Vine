@@ -325,6 +325,77 @@ TEST(InputRouterTest, AClickThatBecomesADragCancelsAndOrbits)
     EXPECT_EQ(manipulator.releases.size(), 1U);
 }
 
+// A release beyond the slop with NO move event still ends the armed click once, then plays the drag for navigation.
+TEST(InputRouterTest, AReleaseBeyondSlopWithoutMotionCancelsTheArmedClick)
+{
+    RecordingManipulator      manipulator;
+    RecordingTool             tool(vn::graphics::Tool::Claim::OnRelease);
+    NullContext               context;
+    vn::graphics::InputRouter router(&manipulator);
+    ASSERT_TRUE(router.activateTool(&tool, &context));
+
+    router.pushEvent(pressAt(100.0, 100.0));
+    router.pushEvent(releaseAt(160.0, 100.0)); // no move was delivered between press and release
+
+    ASSERT_EQ(tool.cancels.size(), 1U);
+    EXPECT_EQ(tool.cancels[0], vn::graphics::Tool::CancelReason::Abandoned);
+    EXPECT_TRUE(tool.releases.empty()) << "the gesture ended once with onCancel, not also with onRelease";
+    EXPECT_EQ(manipulator.presses.size(), 1U) << "the drag is replayed from the press pixel";
+    EXPECT_DOUBLE_EQ(manipulator.presses[0].first, 100.0);
+    ASSERT_EQ(manipulator.releases.size(), 1U);
+    EXPECT_DOUBLE_EQ(manipulator.releases[0].first, 160.0);
+}
+
+// A captured tool gesture on one button and a navigation drag on another both see their motion.
+TEST(InputRouterTest, AToolGestureAndANavigationDragEachSeeTheMotion)
+{
+    RecordingManipulator      manipulator;
+    RecordingTool             tool(vn::graphics::Tool::Claim::OnPress, MouseButton::Left);
+    NullContext               context;
+    vn::graphics::InputRouter router(&manipulator);
+    ASSERT_TRUE(router.activateTool(&tool, &context));
+
+    router.pushEvent(pressAt(100.0, 100.0, MouseButton::Right)); // navigation's drag
+    router.pushEvent(pressAt(120.0, 120.0, MouseButton::Left));  // tool captures its own button
+    ASSERT_EQ(manipulator.presses.size(), 1U);
+    ASSERT_TRUE(router.isGestureRunning());
+
+    router.pushEvent(moveTo(140.0, 130.0));
+    ASSERT_EQ(tool.moves.size(), 1U) << "the captured tool sees every move";
+    EXPECT_DOUBLE_EQ(tool.moves[0].first, 140.0);
+    ASSERT_EQ(manipulator.moves.size(), 1U) << "navigation's drag also sees its motion";
+    EXPECT_DOUBLE_EQ(manipulator.moves[0].first, 140.0);
+
+    router.pushEvent(releaseAt(140.0, 130.0, MouseButton::Right));
+    EXPECT_EQ(manipulator.releases.size(), 1U);
+    router.pushEvent(releaseAt(140.0, 130.0, MouseButton::Left));
+    EXPECT_EQ(tool.releases.size(), 1U);
+}
+
+// A held button owned by nobody is never a navigation move and never hover, even when a manipulator exists.
+TEST(InputRouterTest, AButtonOwnedByNobodyIsNeitherHoverNorANavigationMove)
+{
+    RecordingManipulator      manipulator;
+    RecordingTool             tool(vn::graphics::Tool::Claim::OnPress, MouseButton::Left);
+    NullContext               context;
+    vn::graphics::InputRouter router(&manipulator);
+    ASSERT_TRUE(router.activateTool(&tool, &context));
+
+    router.pushEvent(pressAt(100.0, 100.0, MouseButton::Left)); // tool captures
+    router.pushEvent(pressAt(100.0, 100.0, MouseButton::Right)); // second button while a gesture is in flight: nobody's
+    ASSERT_TRUE(router.isGestureRunning());
+
+    router.pushEvent(moveTo(130.0, 110.0));
+    ASSERT_EQ(tool.moves.size(), 1U) << "the captured tool still receives the move";
+    EXPECT_TRUE(manipulator.moves.empty()) << "a held button nobody owns is not hover or a navigation drag";
+    EXPECT_TRUE(manipulator.presses.empty());
+
+    router.pushEvent(releaseAt(130.0, 110.0, MouseButton::Right));
+    EXPECT_TRUE(manipulator.releases.empty()) << "nobody's press owes no release";
+    router.pushEvent(releaseAt(130.0, 110.0, MouseButton::Left));
+    EXPECT_EQ(tool.releases.size(), 1U);
+}
+
 // Escape cancels the gesture the router is holding, and the release that follows reaches nobody: the gesture ended
 // exactly once, with nothing committed (T5, C4).
 TEST(InputRouterTest, EscapeCancelsAndChangesNothing)

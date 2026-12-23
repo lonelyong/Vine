@@ -147,6 +147,9 @@ void InputRouter::pushEvent(const vn::windowing::MouseEvent& event)
 
 void InputRouter::onMove(const vn::windowing::MouseEvent& event)
 {
+    // MOTION IS ROUTED PER OWNER, NOT ONE GESTURE AT A TIME: a tool gesture on one button and a navigation drag on
+    // another can be in flight together, so a captured tool sees every move AND navigation sees its own drag's moves.
+    bool tool_sees_move = false;
     const vn::windowing::MouseButton tool_button = toolButton();
     if (tool_button != vn::windowing::MouseButton::None) {
         const ButtonOwner held_by = owner(tool_button);
@@ -155,18 +158,37 @@ void InputRouter::onMove(const vn::windowing::MouseEvent& event)
             // committed nothing must not be able to paint one.
             if (beyondSlop(event.x, event.y)) {
                 abandonPending(event);
+                return;
             }
-            return;
         }
-        if (held_by == ButtonOwner::ToolCaptured && tool_ != nullptr) {
+        else if (held_by == ButtonOwner::ToolCaptured && tool_ != nullptr) {
             tool_->onMove(event);
+            tool_sees_move = true;
+        }
+    }
+
+    bool navigation_drag = false;
+    for (std::size_t index = 1; index < buttons_.size(); ++index) {
+        if (buttons_[index] == ButtonOwner::Navigation) {
+            navigation_drag = true;
+            break;
+        }
+    }
+    if (navigation_drag) {
+        // A HELD BUTTON IS A DRAG SOMEBODY OWNS, not hover: only the manipulator's own drag receives the motion,
+        // and a press nobody accepted does not make the tool and manipulator both steer.
+        if (manipulator_ != nullptr) {
+            manipulator_->onMouseMove(event);
         }
         return;
     }
 
-    // NO TOOL GESTURE: hover is the tool first (a handle-shaped tool must know what the cursor is over before any
-    // press), then navigation. A button down is a drag somebody owns - even when that is nobody - so it is not hover.
-    if (!anyButtonDown() && tool_ != nullptr) {
+    // NO BUTTON DOWN: hover is the tool first (a handle-shaped tool must know what the cursor is over before any
+    // press), then navigation. A held button owned by nobody is a drag nobody steers and is never hover.
+    if (anyButtonDown()) {
+        return;
+    }
+    if (tool_ != nullptr && !tool_sees_move) {
         tool_->onMove(event);
     }
     if (manipulator_ != nullptr) {
@@ -221,7 +243,12 @@ void InputRouter::onRelease(const vn::windowing::MouseEvent& event)
         return;
     case ButtonOwner::ToolPending:
         if (beyondSlop(event.x, event.y)) {
-            // A drag nobody sent a move for: it is navigation's, stated the way the user made it.
+            // A drag nobody sent a move for: it is navigation's, stated the way the user made it. The armed tool
+            // gesture ends once with its one terminal call before navigation takes over (a gesture never ends twice
+            // or not at all).
+            if (tool_ != nullptr) {
+                tool_->onCancel(Tool::CancelReason::Abandoned);
+            }
             if (manipulator_ != nullptr) {
                 manipulator_->onMousePress(press_);
                 manipulator_->onMouseRelease(event);

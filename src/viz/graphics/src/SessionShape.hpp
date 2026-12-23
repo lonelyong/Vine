@@ -152,7 +152,9 @@ class SessionShape {
      *   field a PassDesc states is adopted as the pass' new declaration.
      * - A pass whose KIND changed cannot become the other object: that name is remove + added.
      * - THE WHOLE PLAN IS CHECKED FIRST and a plan with ANY problem is applied entirely or not at all (see
-     *   validatePlan).
+     *   validatePlan). A SCOPED plan is also checked against the rows that will survive beside it for the
+     *   session-wide transient identities (see appendSurvivingTransientConflicts), because one compile keys one
+     *   transient table by identity across every owner.
      * - The caller has already asked whether a shape change is allowed (the engine owns that rule, because the pump
      *   knows whether a frame is recording).
      *
@@ -260,11 +262,6 @@ class SessionShape {
         std::vector<ImageSource> inputs;
     };
 
-    /** @brief One problem a compile found, as the diagnostic a report would carry (its message is its identity). */
-    struct CompileProblem {
-        vn::graphics::RenderDiagnostic diagnostic;
-    };
-
     /** @brief One pass whose rectangle and camera disagreed, and whether that episode was said. */
     struct ShapeMismatchEpisode {
         rptr<const RenderPass> pass = nullptr;
@@ -281,7 +278,7 @@ class SessionShape {
     /** @brief Assembles the frame's value from this compile's rows (see FrameDescription). */
     void buildFrameValue(CompileContext& context);
 
-    /** @brief Collects the problems this frame's declarations carry (see CompileProblem). */
+    /** @brief Collects the problems this frame's declarations carry (each as its RenderDiagnostic). */
     void collectPlanProblems();
 
     /** @brief Phase 1: what each pass fills and claims, and the declaration mistakes a pass states itself. */
@@ -323,7 +320,7 @@ class SessionShape {
     /** @brief Reports the problems the compile found, once per episode, then remembers them. */
     void reportPlanProblems();
 
-    /** @brief Records a problem the compile found, once per sentence (see CompileProblem). */
+    /** @brief Records a problem the compile found, once per sentence (its message is its identity). */
     void noteProblem(const vn::graphics::RenderDiagnostic& diagnostic);
 
     /** @brief Inserts a slot in the pass list, keeping it ascending by order. */
@@ -331,6 +328,25 @@ class SessionShape {
 
     /** @brief Turns a declaration into its execution node, adjudicating the depth edge first. */
     [[nodiscard]] sptr<RenderPass> makePassNode(const PassDesc& desc);
+
+    /**
+     * @brief Refuses transient declarations that contradict a surviving row of the session.
+     *
+     * @details
+     * - A `Plan` is validated on its own rows (see `validatePlan`): a scoped plan speaks for ONE owner's rows, while a
+     *   transient identity is session-wide (the compile's transient table keys by the identity alone). A scoped plan
+     *   that declares an identity with another shape or extent than a sibling row would therefore replace and release
+     *   the target the sibling still draws into, every frame.
+     * - The check is one half of the resulting shape's invariant: rows this plan removes or replaces are validated by
+     *   `validatePlan`, and rows that SURVIVE beside it are compared here. A whole-session plan replaces every row, so
+     *   it has no surviving neighbour to contradict.
+     *
+     * @param plan    The plan about to be applied (already valid on its own rows).
+     * @param owner   The contributor whose rows the plan states, or null for the whole session.
+     * @param scope   What the scoped apply does with unstated rows of @p owner.
+     * @param problems Append one `TransientConflict` per contradicting plan row.
+     */
+    void appendSurvivingTransientConflicts(const Plan& plan, const void* owner, PlanScope scope, std::vector<PlanProblem>& problems) const;
 
     /** @brief Applies a plan that has already been validated (update, add, remove, re-order). */
     void applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device);
@@ -346,9 +362,8 @@ class SessionShape {
     PublicationStore&  publications_;
     FrameResources&    resources_;
 
-    // THE COMPILE'S TWO BORROWED FACTS, set for the length of one compile() call: the frame value being filled and
-    // the device transients are released through. Neither outlives the call.
-    std::vector<Slot> slots_; // uniform ordered pass registry
+    /// Uniform ordered pass registry: one row per registered pass, in announced order.
+    std::vector<Slot> slots_;
 
     /// The ticket the next inserted row takes. Monotonic, and moved only under the engine's phase gate (a
     /// registration is a shape change), which is why a take-back may read it there.
@@ -372,8 +387,8 @@ class SessionShape {
     /// The scheduler's working memory (see PassScheduler): one per engine, reused every frame.
     std::unique_ptr<PassScheduler> scheduler_;
     /// This frame's problems and the previous frame's, swapped after each compile: the episode rule.
-    std::vector<CompileProblem> plan_problems_;
-    std::vector<CompileProblem> previous_problems_;
+    std::vector<vn::graphics::RenderDiagnostic> plan_problems_;
+    std::vector<vn::graphics::RenderDiagnostic> previous_problems_;
     /// The declared inputs the structural check spoke about in THIS compile (see unusableInputReported).
     std::set<std::pair<rptr<const RenderPass>, OutputIdentity>> unusable_inputs_this_frame_;
     /// The passes whose picture shape was reported, and this compile's rebuild of that list (the episode rule).
