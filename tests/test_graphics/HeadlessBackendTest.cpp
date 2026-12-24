@@ -400,7 +400,7 @@ TEST(HeadlessBackendTest, AFrameIsCompleteWithoutATarget)
 
     area->resize(320, 240); // a size the passes lay themselves out on - not a surface to follow
     const int asks_before_attach = backend->targets_asked;
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
     EXPECT_EQ(backend->targets_asked, asks_before_attach + 1) << "the engine asked the device for a target of its own (the area held none)";
     EXPECT_FALSE(area->hasTarget()) << "this device makes none, so the area has nothing to present through";
     EXPECT_EQ(engine->areaWidth(), 320) << "the size stays in the frame context: there is no window half to take it";
@@ -448,7 +448,7 @@ TEST(HeadlessBackendTest, PrepareHandsOverTheSameFrameTheNextFrameRunsAndRunsNot
     engine->setDevice(backend, engine);
     auto area = engine->createArea(engine);
     area->resize(320, 240);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -568,7 +568,7 @@ TEST(HeadlessBackendTest, ADeviceThatPresentsNothingAnswersNoTargetSilently)
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "a first-class state is answered, not reported";
     EXPECT_TRUE(reported.empty());
 
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
     engine->frame(engine);
     EXPECT_EQ(backend->frames, 1) << "the frame is what the device is for: the window was never part of it";
     EXPECT_EQ(engine->diagnosticCount(), 0u);
@@ -641,7 +641,7 @@ TEST(HeadlessBackendTest, ATargetTheHostMadeReachesTheFrameUnreported)
     area->resize(640, 480);
 
     const int creations_before_attach = backend->target_creations;
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     EXPECT_EQ(backend->target_creations, creations_before_attach) << "the area held a target: the device was not asked for a second one";
     EXPECT_EQ(backend->adopted_handle, handle) << "the window was a creation input, not a later announcement";
@@ -680,7 +680,7 @@ TEST(HeadlessBackendTest, AStoppedEngineUnbindsTheAreasTargetFirst)
     engine->setDevice(backend, engine);
 
     auto area = engine->createArea(engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
     ASSERT_TRUE(area->hasTarget()) << "the engine asked its device for the area's window target";
 
     area->resize(320, 240);
@@ -701,7 +701,7 @@ TEST(HeadlessBackendTest, AStoppedEngineUnbindsTheAreasTargetFirst)
     // out once (see createSurfaceTarget), so the second ask is refused - what the host does about that is its own
     // decision (SurfaceWindow asks its device at every attach).
     const int creations_before = backend->target_creations;
-    EXPECT_TRUE(engine->initialize());
+    EXPECT_TRUE(engine->initialize(engine));
     EXPECT_EQ(backend->target_creations, creations_before + 1) << "the engine asks again instead of keeping the old one";
 }
 
@@ -728,7 +728,7 @@ TEST(HeadlessBackendTest, AReAnnouncedWindowMovesTheTargetAndTheDeviceStays)
     ASSERT_TRUE(first_answer.ok());
     area->bindTarget(first_answer.target);
     ASSERT_TRUE(backend->initialize()); // the creator brings the device up (RenderDevice::initialize)
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
     engine->frame(engine);
     EXPECT_EQ(backend->presents, 1);
 
@@ -737,7 +737,7 @@ TEST(HeadlessBackendTest, AReAnnouncedWindowMovesTheTargetAndTheDeviceStays)
     // The host re-attaches, and THE DEVICE IS THE HOST'S TO DRIVE (RenderDevice::initialize): bringing it up again
     // is what follows the re-announced window, and the engine - which only borrows it - attaches afterwards.
     ASSERT_TRUE(backend->initialize());
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
     engine->frame(engine);
 
     EXPECT_EQ(backend->nativeHandle(), testHandle(&second)) << "the target moved onto the new window";
@@ -782,8 +782,8 @@ TEST(HeadlessBackendTest, OneDeviceServesSeveralAreasWithoutCrossingThem)
     ASSERT_NE(area_b->target(), nullptr);
     EXPECT_NE(area_a->target(), area_b->target()) << "one target per window, both made by the same device";
 
-    ASSERT_TRUE(engine_a->initialize());
-    ASSERT_TRUE(engine_b->initialize());
+    ASSERT_TRUE(engine_a->initialize(engine_a));
+    ASSERT_TRUE(engine_b->initialize(engine_b));
     area_a->resize(320, 200);
     area_b->resize(640, 400);
 
@@ -815,11 +815,11 @@ TEST(HeadlessBackendTest, TheEngineForwardsAContentReleaseToItsDevice)
     engine->setDevice(device, engine);
 
     const auto material = vn::make_shared<Material>();
-    EXPECT_TRUE(engine->releaseContent(*material));
+    EXPECT_TRUE(engine->releaseContent(*material, engine));
     EXPECT_EQ(device->released, 1U) << "the engine's entry is the device's entry, not a second cache";
     EXPECT_EQ(device->last_released_material, material.get());
 
-    EXPECT_FALSE(engine->releaseContent(nullptr));
+    EXPECT_FALSE(engine->releaseContent(nullptr, engine));
     EXPECT_EQ(device->released, 1U) << "null never becomes a release announcement";
 }
 
@@ -840,7 +840,7 @@ TEST(HeadlessBackendTest, TheDeviceIsAskedForItsOwnTargetOnlyWhenTheAreaHoldsNon
     ASSERT_NE(area->target(), nullptr);
     area->target()->setWindowHandle(testHandle(&second)); // the host follows a window the platform recreated before the attach
 
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
     EXPECT_EQ(backend->target_creations, 1) << "the area held a target: the device was not asked for another";
     EXPECT_EQ(backend->nativeHandle(), testHandle(&second)) << "the attach hands over what the TARGET says now, never a copy of the engine's";
     // Whatever target the frame ends up naming gets the size the frame was laid out on, at its head (design 2.12).

@@ -6,7 +6,7 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 40u; appfw plugin ABI is 50u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 41u; appfw plugin ABI is 50u.
 - **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - **The SDK defines the contract; the backend owns its device state (2026-12-20; `ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md`)**: the frame gate, device clock / frame timeline, retirement queue, target plan, refusal draft and the pipeline-key half of `DrawState` live in `include/vine/backend_vk/internal/` + `src/internal/` (namespace `vn::backend_vk`, `VN_BACKEND_VK_API`); the SDK keeps interfaces, values, the host model, `Readback` and the shader ABI packers, with `LoadOp` / `StoreOp` / `AttachmentOps` in `AttachmentPolicy.hpp`. `tests/BackendSeamTest.cpp` keeps the readback contract values and `tests/test_vk/BackendMechanismTest.cpp` holds the mechanism cases; `SEAM_SHARED_HEADERS` is the measured SDK contract headers the shipped backend includes.
@@ -5781,3 +5781,58 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `check_export_annotations`, `check_header_symbols`, `check_api_style`, `check_include_hygiene`, `check_backend_abi`,
   `vk_exposure`, `vk_layout_literals`, `vk_buffer_creation`, `vk_image_creation`, `vk_bindings`, `vk_dynamic_states`,
   `check_vk_limits`, `check_diagnostic_formats`.
+
+
+## 2026-12-24 — review 60: quality conventions, copy semantics and one-row recipes
+
+- **Page**: `.ai/research/graphics-2026-12-24-review-60-elegance-conventions-clarity-maintainability-extensibility.md`.
+  No public signature/layout change; `test_graphics` 833 cases / 85 suites (833 pass); 12 static gates green; `vnAppfw`
+  and `vn_plugin_gfx_backend_vk` build clean.
+- **Conventions**: `[[nodiscard]]` is now only on misuse guards (removed from `ImageInput::texture`,
+  `PassChain::pass`, `PassRegistry::find/findFor`, `RenderArea::presentingPass`, `RenderEngine::diagnostics/pass/passFor`).
+  The six hand-written equality pairs (`DepthRange`, `DepthState`, `BlendState`, `PolygonOffset`, `RenderState`,
+  `ResolvedRenderState`) are defaulted `noexcept`; `ProgramVariant::operator==` compares `bits()`; internal row/value
+  comparisons are `noexcept`; `OutputIdentity::operator==` is defaulted. `PassStateTest` static_asserts their
+  `noexcept`.
+- **Handles**: `PassChain` and `RenderArea` delete copy construction/assignment (destructors own scope/view
+  side-effects); `PassChain::commit`'s unreachable `scope_ == nullptr` belt is deleted; static_asserted in
+  `ChainRegistrationTest` / `RenderAreaTest`.
+- **Recipes**: `BuiltinPipelineBuilder` shares `presentPassDesc` / `transparentPassDesc` / `lightingPassDesc` between
+  the forward and deferred paths (one home per row).
+- **Registry**: `RenderBackendRegistry::create` and `entries` snapshot under `d->mutex` and call virtual factory
+  methods after releasing it; `RenderBackendRegistryTest.AFactoryMayQueryTheRegistryWhileItsVirtualCallsRun` pins it.
+- **Comments/includes**: review/audit/batch identifiers removed from SDK/src/shaders/tests comments (rationale kept);
+  unused standard includes removed from `RenderEngine.hpp`, `SceneView.hpp`, `PassDesc.hpp`, `ShaderProgram.hpp`,
+  `Primitive.hpp`.
+- **Carried into review 61**: the missing `self` guard on `RenderEngine::initialize()` / `reportEngineProblem` (and
+  the same gap on `releaseContent` / `createArea`) was completed there, with attach/refusal/release/host witnesses
+  and the route/destructor cleanup.
+
+
+## 2026-12-24 — review 61: self guards, shared diagnostic routes and callback boundaries
+
+- **Page**: `.ai/research/graphics-2026-12-24-review-61-lifetime-routes-and-callback-boundaries.md`.
+  Public API changed where the C26 rule required it; `VN_RENDER_BACKEND_ABI_VERSION` 40u -> 41u (`scripts/backend_abi_baseline.txt`
+  appended 41u); `test_graphics` 843 cases / 85 suites (843 pass); `test_vk` 369 cases / 56 suites (367 pass, 2 environment
+  skips); full `build-rel` clean; static gates green; targeted ASan PASS.
+- **Self guards**: `RenderEngine::initialize(self)`, both `reportEngineProblem(..., self)`, all five
+  `releaseContent(..., self)` overloads and `createArea(self)` copy `const auto keep = self;` first; engine-internal
+  helpers under an entry's guard report through `Diagnostics::report` directly. All in-tree call sites, guide example,
+  appfw integration and tests updated; review 60 §4 closed.
+- **Host callbacks**: `Diagnostics` holds shared `detail::DiagnosticsState`; `RenderDevice` stores an immutable
+  lock-guarded snapshot of shared route states and copies it before invoking routes; `setSink` destroys the replaced
+  sink outside the lock; `~RenderEngine` clears its sink and detaches its route before teardown's device releases.
+  Witnesses: attach-path / createArea / host-report / content-release self-release tests, destructor sink test and
+  shared-device sink-destroys-other-engine test.
+- **Shape gate**: `SessionShape::PendingEffects` collects plan/depth refusals and removed pass/target releases; the
+  engine releases `phaseGate` before `flushShapeChange`. `APlanRefusalSinkMayApplyAShapeChangeWithoutDeadlocking`
+  pins re-entry.
+- **Design consolidation**: `SurfaceLedger` reads the single size owner `RenderArea` (second copy and
+  `announceAreaSize` removed); `applyStateDefaults` delegates to `resolveRenderState`; `SceneView::setScene(nullptr)`
+  clears to a non-null empty scene and `CameraManipulator::setScene` is the base hook for scene-aware manipulators;
+  `ResizeParticipant` ignores empty steps and dispatches a snapshot; `PassChain::update`/`resize` copy callbacks out;
+  `RenderArea` gives each refusal cause its own `ReportOnce`; dead `Slot::role` removed.
+- **Remaining (reported, not fixed)**: borrowed overlay content/worker lifetime in `PassChain`, per-handler resize
+  removal token, `DiagnosticsHandle` coded-report overload, `EngineCompile` subject metadata, `SessionShape` stale
+  pointer-keyed episodes, `BuiltinPipeline` background RTTI, `MaterialBinding` accessor asymmetry and
+  `ShaderProgram::setName()` cached description name; details in the review page §3.

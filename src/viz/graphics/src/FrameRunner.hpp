@@ -126,7 +126,7 @@ class FrameRunner {
      *   instead of waiting for a thread that is gone.
      * - THE INLINE ANSWER LANDS BEFORE THIS RETURNS, on every path (`accepting()`, and `submit` with it): a stop asked
      *   from the frame thread cannot join itself, but the loop takes no new job from that moment, so the runner must
-     *   not keep advertising a thread that will never run one (review 19 `Z21`: a job handed to a loop that had left
+     *   not keep advertising a thread that will never run one (: a job handed to a loop that had left
      *   was accepted, never run, and left the one-in-flight handshake set for ever). The JOIN is what a later call
      *   from another thread completes.
      */

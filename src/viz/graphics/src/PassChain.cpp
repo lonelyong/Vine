@@ -307,9 +307,15 @@ void PassChain::update(const FrameContext& context)
     // what it publishes is the value that frame describes. A row with no worker (a static content, a pass stated by
     // addPass, or a nullptr stated through setOverlayUpdater) is skipped. ONE context for the whole call: an overlay
     // cannot see a different frame than the one next to it.
-    for (const StatedPass& row : rows_) {
-        if (row.worker != nullptr) {
-            row.worker->onFrame(context);
+    //
+    // THE WORKER IS COPIED OUT BEFORE THE CALL: an overlay's callback may edit this chain (a rebuilt overlay adds or
+    // removes rows), and a reference into `rows_` would then dangle across the call. The event walks the rows that
+    // existed when it began; rows added by a callback are seen by the next update.
+    const std::size_t count = rows_.size();
+    for (std::size_t index = 0; index < count && index < rows_.size(); ++index) {
+        const rptr<FrameUpdate> worker = rows_[index].worker;
+        if (worker != nullptr) {
+            worker->onFrame(context);
         }
     }
 }
@@ -372,12 +378,16 @@ void PassChain::resize(int width, int height, double pixel_ratio)
     // rectangles nobody accepted.
     std::vector<PassDesc> laid_out;
     laid_out.reserve(rows_.size());
-    for (const StatedPass& row : rows_) {
-        if (!row.layout) {
+    const std::size_t count = rows_.size();
+    for (std::size_t index = 0; index < count && index < rows_.size(); ++index) {
+        // A layout callback is host code and may edit this chain; copy the callable and declaration before invoking
+        // it so neither reference can outlive a vector rebuild (same rule as update()).
+        const auto layout = rows_[index].layout;
+        if (!layout) {
             continue;
         }
-        PassDesc       desc = row.declaration;
-        const Viewport box  = row.layout(width, height, ratio.value);
+        PassDesc       desc = rows_[index].declaration;
+        const Viewport box  = layout(width, height, ratio.value);
         if (box.isValid()) {
             desc.viewport = box;
         }
@@ -554,9 +564,6 @@ ChainOutcome PassChain::apply()
 
 ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
 {
-    if (scope_ == nullptr) {
-        scope_ = this; // the constructor states it; this is the belt for a moved-from chain
-    }
     if (!registry_.isValid()) {
         // The handle's engine is gone: the same answer PassRegistry::apply gives, so a caller has one spelling.
         return ChainOutcome{ ChainOutcome::Status::Refused, {}, PlanRefusal::EngineGone };

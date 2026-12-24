@@ -50,18 +50,15 @@ struct VN_GRAPHICS_API DepthRange {
     {
         return min >= 0.0F && max <= 1.0F && min <= max;
     }
+
+    /**
+     * @brief Compares every field exactly.
+     *
+     * @param lhs First range.
+     * @param rhs Second range.
+     * @return true when both bounds are equal.
+     */
+    friend bool operator==(const DepthRange& lhs, const DepthRange& rhs) noexcept = default;
 };
-
-/** @brief Returns whether two depth ranges are equal. */
-inline bool operator==(const DepthRange& lhs, const DepthRange& rhs)
-{
-    return lhs.min == rhs.min && lhs.max == rhs.max;
-}
-
-/** @brief Returns whether two depth ranges differ. */
-inline bool operator!=(const DepthRange& lhs, const DepthRange& rhs)
-{
-    return !(lhs == rhs);
-}
 
 VN_GRAPHICS_NS_END

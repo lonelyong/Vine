@@ -94,7 +94,7 @@ TEST(ShaderAbiTest, GeometryAttachesCanonicalChannelsWhereTheAbiSays)
 
 TEST(ShaderAbiTest, ThePushRangeIsTwoMatricesAndTheHostProgramContract)
 {
-    // REVIEW 17 W5: what a HOST-authored stage may rely on is stated where the layout lives - in the SDK - so the size
+    // what a HOST-authored stage may rely on is stated where the layout lives - in the SDK - so the size
     // and the two offsets are the contract, not a backend detail. Two matrices is also the device's guaranteed minimum
     // push-constant size, which is why the range is not larger.
     EXPECT_EQ(sizeof(VinePushRange), 128u);
@@ -200,7 +200,7 @@ TEST(ShaderAbiTest, TheAlphaModeDecidesWhatTheMaterialsAlphaMeans)
     // WHERE THE RULE LIVES: `vine_alpha.glsl`, inlined into every stage that needs it by the build
     // (cmake/VineEmbedShaders.cmake), so each shipped stage carries ONE copy of it. The forward stage, the G-buffer
     // writer and the depth stage are three CALLERS of one rule - which is what stops a leaf's shadow from having the
-    // shape of its quad (review 18 Y7). A stage that grows a second threshold of its own is the drift this pins.
+    // shape of its quad. A stage that grows a second threshold of its own is the drift this pins.
     const std::string forward_fs = asByteString(shaders::kBuiltinForwardFrag);
     const std::string gbuffer_fs = asByteString(shaders::kBuiltinGbufferFrag);
     const std::string depth_fs   = asByteString(shaders::kBuiltinDepthFrag);

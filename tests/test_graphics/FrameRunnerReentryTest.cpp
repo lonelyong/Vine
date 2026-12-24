@@ -94,7 +94,7 @@ TEST(FrameRunnerReentryTest, AHandleReleasedOnTheFrameThreadDetachesInsteadOfTer
 
 TEST(FrameRunnerReentryTest, ARunnerAStopHasLeftRunsTheNextJobOnTheCaller)
 {
-    // REVIEW 19 Z21. A stop asked from the frame thread cannot join itself, so the loop leaves after its last job - but
+    // A stop asked from the frame thread cannot join itself, so the loop leaves after its last job - but
     // the runner used to keep advertising a live thread (`live_` was cleared only by the join from another thread).
     // `submit` then took the threaded branch and handed the job to a loop that had exited: accepted, never run, and
     // `has_request_` stayed set, so every later submit (and `waitIdle`) blocked for ever. "Where does my job run" is ONE

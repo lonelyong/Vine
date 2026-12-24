@@ -215,6 +215,7 @@ removed again because a preference is not a ribbon state and the shell's render 
 | `orbitCenter` / `setOrbitCenter` | The world point the camera aims at. |
 | `orbitDistance` / `setOrbitDistance` | Eye-to-centre: the perspective scale and the orbit radius (a clipping placement for a parallel picture). |
 | `setMinOrbitDistance` | The nearest a perspective zoom may come to the centre. |
+| `CameraManipulator::setScene(scene)` / `OrbitCameraManipulator::scene()` | The view binds the current content scene to every manipulator (the base hook is a default no-op; an orbit manipulator overrides it for picking, anchoring and fitting). |
 | `fitToBox` | Frame one world box: centre, distance and clip planes as `fitToScreen` does for the scene. |
 | `fitToScreen` / `home` | Fit the content; restore the construction view. |
 | `pickAt` / `setCenterFromScreen` | The pointer-to-world route as a public query and a command. |
@@ -346,6 +347,11 @@ still the default, so an unmodified host navigates exactly as before.
 keys in `FirstPerson` now LOOK where they orbited: the same turn direction, a different path, because the eye no longer
 travels (`2.10`). A host that relied on the arrows orbiting had the one mode's metaphor broken anyway - it reaches
 `orbit()` directly for a turntable, or maps its own keys.
+
+2026-12-24: `CameraManipulator` gained a virtual `setScene(rptr<Scene>)` hook (default no-op; `OrbitCameraManipulator`
+overrides it). Existing subclasses inherit the no-op, so they compile unchanged; the class's vtable changed, so a
+prebuilt external subclass must be rebuilt. The view no longer downcasts to `OrbitCameraManipulator` when its scene
+changes.
 
 ## 10. References
 

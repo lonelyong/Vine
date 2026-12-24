@@ -35,7 +35,7 @@ class RenderTarget;
  *   so ownership and lifetime are explicit.
  *
  * @note
- * - THIS HEADER NAMES EXACTLY THE TWO CONTRACTS IT COMPOSES (review 24): the pass model, the frame value and the
+ * - THIS HEADER NAMES EXACTLY THE TWO CONTRACTS IT COMPOSES: the pass model, the frame value and the
  *   window target reach a host through their own headers (RenderPass.hpp, FrameDescription.hpp,
  *   WindowPresentTarget.hpp, each of which the base contracts already include where they use them). A host that
  *   drives a device without the pass model therefore does not have to compile it in - the same ordering caveat

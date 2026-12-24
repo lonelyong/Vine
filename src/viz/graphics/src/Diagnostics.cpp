@@ -2,23 +2,34 @@
 
 #include <utility>
 
+#include "DiagnosticsState.hpp"
+
 VN_GRAPHICS_NS_BEGIN
 
-void Diagnostics::setSink(vn::graphics::DiagnosticSink sink)
+namespace detail
+{
+
+void DiagnosticsState::setSink(vn::graphics::DiagnosticSink sink)
 {
     // The swap is a short critical section around the FUNCTION object only: a report copies the sink out and calls
-    // it after releasing the lock, so this never waits for a host's callback to finish (see the class note).
-    const std::lock_guard<std::mutex> lock(sink_mutex_);
-    sink_ = std::move(sink);
+    // it after releasing the lock, so this never waits for a host's callback to finish. The replaced sink is moved
+    // to a local and destroyed AFTER the lock is released: its captures are host-owned state whose destructors may
+    // re-enter the route (or the engine) without deadlocking on this mutex.
+    vn::graphics::DiagnosticSink previous;
+    {
+        const std::lock_guard<std::mutex> lock(sink_mutex_);
+        previous = std::move(sink_);
+        sink_    = std::move(sink);
+    }
 }
 
-vn::graphics::DiagnosticSink Diagnostics::sink() const
+vn::graphics::DiagnosticSink DiagnosticsState::sink() const
 {
     const std::lock_guard<std::mutex> lock(sink_mutex_);
     return sink_;
 }
 
-void Diagnostics::report(const vn::graphics::RenderDiagnostic& diagnostic)
+void DiagnosticsState::report(const vn::graphics::RenderDiagnostic& diagnostic)
 {
     // Counted first, and counted whether or not a sink is installed: the count is what a phase gates
     // on, and a host that never installed a sink must still be able to see that something happened.
@@ -55,7 +66,7 @@ void Diagnostics::report(const vn::graphics::RenderDiagnostic& diagnostic)
     }
 }
 
-void Diagnostics::report(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const vn::String& message)
+void DiagnosticsState::report(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const vn::String& message)
 {
     // THE MIGRATION FORM (see the header): no code, because the caller named no finer cause than the category.
     vn::graphics::RenderDiagnostic diagnostic;
@@ -65,7 +76,7 @@ void Diagnostics::report(vn::graphics::DiagnosticSeverity severity, vn::graphics
     report(diagnostic);
 }
 
-bool Diagnostics::reportOnce(ReportOnce& episode, const vn::graphics::RenderDiagnostic& diagnostic)
+bool DiagnosticsState::reportOnce(ReportOnce& episode, const vn::graphics::RenderDiagnostic& diagnostic)
 {
     if (!episode.shouldReport()) {
         return false;
@@ -74,10 +85,10 @@ bool Diagnostics::reportOnce(ReportOnce& episode, const vn::graphics::RenderDiag
     return true;
 }
 
-bool Diagnostics::reportOnce(ReportOnce&                      episode,
-                             vn::graphics::DiagnosticSeverity severity,
-                             vn::graphics::DiagnosticCategory category,
-                             const vn::String&                message)
+bool DiagnosticsState::reportOnce(ReportOnce&                      episode,
+                                  vn::graphics::DiagnosticSeverity severity,
+                                  vn::graphics::DiagnosticCategory category,
+                                  const vn::String&                message)
 {
     if (!episode.shouldReport()) {
         return false;
@@ -86,7 +97,7 @@ bool Diagnostics::reportOnce(ReportOnce&                      episode,
     return true;
 }
 
-std::uint64_t Diagnostics::total() const noexcept
+std::uint64_t DiagnosticsState::total() const noexcept
 {
     // THE ENGINE'S NUMBER, NOT THE ROUTE'S: Engine + Device, per DiagnosticOrigin. A host's injection is a
     // separate answer (total(DiagnosticOrigin::Host)), so a host bug cannot read as an engine problem.
@@ -94,13 +105,13 @@ std::uint64_t Diagnostics::total() const noexcept
            per_origin_[static_cast<std::size_t>(vn::graphics::DiagnosticOrigin::Device)].load(std::memory_order_relaxed);
 }
 
-std::uint64_t Diagnostics::total(const vn::graphics::DiagnosticOrigin origin) const noexcept
+std::uint64_t DiagnosticsState::total(const vn::graphics::DiagnosticOrigin origin) const noexcept
 {
     const auto index = static_cast<std::size_t>(origin);
     return index < per_origin_.size() ? per_origin_[index].load(std::memory_order_relaxed) : 0;
 }
 
-std::uint64_t Diagnostics::count(const vn::graphics::DiagnosticCategory category) const noexcept
+std::uint64_t DiagnosticsState::count(const vn::graphics::DiagnosticCategory category) const noexcept
 {
     const auto index = static_cast<std::size_t>(category);
     if (index >= per_category_[0].size()) {
@@ -111,9 +122,70 @@ std::uint64_t Diagnostics::count(const vn::graphics::DiagnosticCategory category
            per_category_[static_cast<std::size_t>(vn::graphics::DiagnosticOrigin::Device)][index].load(std::memory_order_relaxed);
 }
 
-bool Diagnostics::clean() const noexcept
+bool DiagnosticsState::clean() const noexcept
 {
     return total() == 0;
+}
+
+} // namespace detail
+
+Diagnostics::Diagnostics()
+  : state_(std::make_shared<detail::DiagnosticsState>())
+{}
+
+Diagnostics::~Diagnostics() = default;
+
+void Diagnostics::setSink(vn::graphics::DiagnosticSink sink)
+{
+    state_->setSink(std::move(sink));
+}
+
+vn::graphics::DiagnosticSink Diagnostics::sink() const
+{
+    return state_->sink();
+}
+
+void Diagnostics::report(const vn::graphics::RenderDiagnostic& diagnostic)
+{
+    state_->report(diagnostic);
+}
+
+void Diagnostics::report(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const vn::String& message)
+{
+    state_->report(severity, category, message);
+}
+
+bool Diagnostics::reportOnce(ReportOnce& episode, const vn::graphics::RenderDiagnostic& diagnostic)
+{
+    return state_->reportOnce(episode, diagnostic);
+}
+
+bool Diagnostics::reportOnce(ReportOnce&                      episode,
+                             vn::graphics::DiagnosticSeverity severity,
+                             vn::graphics::DiagnosticCategory category,
+                             const vn::String&                message)
+{
+    return state_->reportOnce(episode, severity, category, message);
+}
+
+std::uint64_t Diagnostics::total() const noexcept
+{
+    return state_->total();
+}
+
+std::uint64_t Diagnostics::total(const vn::graphics::DiagnosticOrigin origin) const noexcept
+{
+    return state_->total(origin);
+}
+
+std::uint64_t Diagnostics::count(const vn::graphics::DiagnosticCategory category) const noexcept
+{
+    return state_->count(category);
+}
+
+bool Diagnostics::clean() const noexcept
+{
+    return state_->clean();
 }
 
 VN_GRAPHICS_NS_END

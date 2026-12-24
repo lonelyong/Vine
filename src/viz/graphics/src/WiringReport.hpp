@@ -36,7 +36,8 @@ struct OutputIdentity {
     /// @brief The coarse form: a whole target, as a bundle declaration names it.
     static constexpr int kWholeTarget = -1;
 
-    bool operator==(const OutputIdentity& other) const noexcept;
+    /** @brief Compares every identity field (see the struct note). */
+    bool operator==(const OutputIdentity& other) const noexcept = default;
     bool operator<(const OutputIdentity& other) const noexcept;
     static OutputIdentity of(const ImageRef& image) noexcept;
     static OutputIdentity colorOf(const RenderTarget& target, int attachment) noexcept;

@@ -60,7 +60,7 @@ struct ResolvedDraw {
     std::uint32_t      instance_count{ 0 };                  ///< 0 for a plain draw (see DrawItem).
     bool               drawn{ true };
 
-    bool operator==(const ResolvedDraw& other) const = default;
+    bool operator==(const ResolvedDraw& other) const noexcept = default;
 };
 
 /**
@@ -126,7 +126,7 @@ struct ResolvedRow {
      * @param other The value to compare against.
      * @return true when every field is equal.
      */
-    bool operator==(const ResolvedRow& other) const = default;
+    bool operator==(const ResolvedRow& other) const noexcept = default;
 };
 
 /**
@@ -147,7 +147,7 @@ struct RowLinks {
     std::uint32_t end{ 0 };         ///< One past this row's subtree: the index a walk continues at after it.
     std::uint32_t child_count{ 0 }; ///< How many child rows this row has (an invisible child states none).
 
-    bool operator==(const RowLinks& other) const = default;
+    bool operator==(const RowLinks& other) const noexcept = default;
 };
 
 /**
@@ -179,13 +179,13 @@ struct RowOwn {
         /// The per-view half of the placement, or null when the row is placed by `local` alone.
         ///
         /// A VALUE (see ViewPlacement): the select resolves it from the view it is drawing, which is what lets a side
-        /// that owns no node draw a billboard without a graph walk. ITS IDENTITY IS PART OF THIS GROUP'S EQUALITY (`G4`,
-        /// review 19 `Z5`): an unchanged node answers the same object (see Node::viewPlacement), so two rows comparing
+        /// that owns no node draw a billboard without a graph walk. ITS IDENTITY IS PART OF THIS GROUP'S EQUALITY (`G4`):
+        /// an unchanged node answers the same object (see Node::viewPlacement), so two rows comparing
         /// equal here would read the same placement from the select - which the fold's own answer cannot say, because
         /// two placements can fold to the same box.
         sptr<const ViewPlacement> placement{};
 
-        bool operator==(const Fold& other) const = default;
+        bool operator==(const Fold& other) const noexcept = default;
     };
 
     /**
@@ -223,13 +223,13 @@ struct RowOwn {
         /// ONE entry per primitive, resolved at read time (see ResolvedDraw): what the select emits, with no arithmetic.
         std::vector<ResolvedDraw> draws{};
 
-        bool operator==(const Body& other) const = default;
+        bool operator==(const Body& other) const noexcept = default;
     };
 
     Fold fold{};
     Body body{};
 
-    bool operator==(const RowOwn& other) const = default;
+    bool operator==(const RowOwn& other) const noexcept = default;
 };
 
 /**
@@ -507,7 +507,7 @@ void sortCollected(std::vector<DrawItem>& commands, std::span<const SortKey> key
  *   placement the walk reached DECLARES `ViewDependence::ViewAndViewport`, not when one view happened to resolve the
  *   viewport. A caller that memoises the list has to key it by the viewport too when it is true, and may share it
  *   across rectangles when it is false (see DrawListMemo). Deriving it from the resolution is how a viewport-less
- *   collection was stored as viewport-insensitive and a later view with a viewport reused it (review 41 `V8`): the
+ *   collection was stored as viewport-insensitive and a later view with a viewport reused it: the
  *   declaration is the widest answer, which is what a cache key must cover.
  */
 struct Selection {
@@ -566,7 +566,7 @@ Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frust
         Mat4d world    = row.resolved.world;
         bool  resolved = false;
         if (row.own.fold.placement != nullptr) {
-            // THE MEMO'S KEY IS WHAT THE PLACEMENT **DECLARES**, NOT WHAT THIS VIEW RESOLVED (review 41 `V8`): a view
+            // THE MEMO'S KEY IS WHAT THE PLACEMENT **DECLARES**, NOT WHAT THIS VIEW RESOLVED: a view
             // without a viewport resolves an auto-scaled billboard like a camera-only one, so asking `dependence(view)`
             // keyed the list without the rectangle - and a later view with the same camera and a viewport reused the
             // billboards at their authored scale, silently. The declaration is the widest answer, which is what a cache
@@ -589,7 +589,7 @@ Selection selectRows(std::uint32_t row_count, RowAt row_at, const Frustum& frust
             index = row.links.end;
             continue;
         }
-        // AN OPACITY OF ZERO DRAWS NOTHING (review 17 W9). The fold multiplies the scene and every ancestor into this
+        // AN OPACITY OF ZERO DRAWS NOTHING. The fold multiplies the scene and every ancestor into this
         // value, so a zero here is zero for every drawable below it: the whole subtree leaves the list. The pick
         // applies the same rule (see RayIntersection), which is what keeps "faded out" one answer and not two.
         if (row.resolved.opacity <= 0.0F) {

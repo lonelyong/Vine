@@ -58,7 +58,7 @@ SceneSnapshotPtr makeSceneSnapshot(const SceneBake&        rows,
             // announced (a mutator on that node); the FOLD group is compared whole because the select reads it directly
             // (`local` for a view-independent row, `placement` for a per-view one) and the resolved side does not carry
             // the placement - two placements can fold to the same box, so the serial alone would serve the previous
-            // placement (review 19 `Z5`); the resolved serial moved when the FOLD wrote a different answer into the
+            // placement; the resolved serial moved when the FOLD wrote a different answer into the
             // row, which is what an edit does to the whole subtree BELOW the edited node, whose own epochs stay where
             // they were (`Node::announceContentChange` climbs to the ancestors, never down). Without the serial, a
             // chunk holding only descendants of an edited node would be served from the previous publication, and the

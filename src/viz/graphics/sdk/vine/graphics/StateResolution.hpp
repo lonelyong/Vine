@@ -38,20 +38,16 @@ struct VN_GRAPHICS_API ResolvedRenderState {
     /// backend's DYNAMIC STATE (it never enters a pipeline key either), capped by the device's lineWidthRange
     /// (see Capabilities::limits.max_line_width). It does not widen `PolygonMode::Line`.
     float lineWidth   = 1.0F;
+
+    /**
+     * @brief Compares every field exactly, so a field added here joins the comparison by construction.
+     *
+     * @param lhs First resolved state.
+     * @param rhs Second resolved state.
+     * @return true when every field is equal.
+     */
+    friend bool operator==(const ResolvedRenderState& lhs, const ResolvedRenderState& rhs) noexcept = default;
 };
-
-/** @brief Returns whether two resolved states are equal. */
-inline bool operator==(const ResolvedRenderState& lhs, const ResolvedRenderState& rhs)
-{
-    return lhs.depth == rhs.depth && lhs.cullMode == rhs.cullMode && lhs.blend == rhs.blend && lhs.polygonMode == rhs.polygonMode &&
-           lhs.polygonOffset == rhs.polygonOffset && lhs.pointSize == rhs.pointSize && lhs.lineWidth == rhs.lineWidth;
-}
-
-/** @brief Returns whether two resolved states differ. */
-inline bool operator!=(const ResolvedRenderState& lhs, const ResolvedRenderState& rhs)
-{
-    return !(lhs == rhs);
-}
 
 /**
  * @brief What a PASS says about the content it draws.
@@ -110,7 +106,7 @@ struct VN_GRAPHICS_API ResolvedCommandState {
  *   pipeline key reads both, and neither is guessed (`G1`).
  * - TRANSPARENCY IS THE OTHER SOURCE OF BLENDING, and it is merged here because this is the one place that holds
  *   both halves: `transparent` is `DrawItem::isTransparent()`'s answer - the SAME question the sort asks - so the
- *   order and the rasteriser cannot read two different classifications (review 17 W2). A draw in the transparent
+ *   order and the rasteriser cannot read two different classifications. A draw in the transparent
  *   queue whose content authored NO blend gets the default pair enabled (see BlendState); one that authored a blend
  *   - enabled or disabled - keeps that word, because an explicit `enabled = false` is a decision, not an omission.
  *

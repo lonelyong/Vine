@@ -65,7 +65,7 @@ void main()
 #endif
     vec4 vn_view_position = vn_model_view * vec4(vn_Vertex, 1.0);
     vn_view_pos = vn_view_position.xyz;
-    // THE NORMAL IS NOT A POSITION (review 11 V2): a placement that scales its axes unevenly turns a normal by the
+    // THE NORMAL IS NOT A POSITION: a placement that scales its axes unevenly turns a normal by the
     // inverse transpose, not by the matrix - and the one function that states that rule is vine_normal.glsl, which
     // the G-buffer writer includes too, so the two paths cannot disagree about one placement. The draw placement's
     // factor is packed once per draw (VineDrawBlock::normal); an instance matrix is per-instance vertex data and

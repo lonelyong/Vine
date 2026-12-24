@@ -221,7 +221,7 @@ TEST(FrameExpandTest, ABoundPublicationIsThePictureTheFrameDraws)
     expandFrame(cleared);
     EXPECT_TRUE(commandsOf(cleared).empty()) << "an empty publication draws nothing, and says so by drawing nothing";
 
-    // THE WITHDRAWAL HANDS THE FRAME BACK TO THE SCENE (review 19 Z6): binding an empty picture and withdrawing the
+    // THE WITHDRAWAL HANDS THE FRAME BACK TO THE SCENE: binding an empty picture and withdrawing the
     // override are two statements, and the frame built after the withdrawal draws what the scene last published.
     store.unbindSnapshot(scene);
     EXPECT_EQ(store.publicationFor(scene).revision(), second.snapshot.revision()) << "no override: the scene's latest";

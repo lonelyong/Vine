@@ -68,19 +68,16 @@ struct VN_GRAPHICS_API DepthState {
     bool      test    = true;            // Depth test enabled.
     bool      write   = true;            // Depth writes enabled.
     CompareOp compare = CompareOp::Less; // Depth comparison function.
+
+    /**
+     * @brief Compares every field exactly.
+     *
+     * @param lhs First state.
+     * @param rhs Second state.
+     * @return true when every field is equal.
+     */
+    friend bool operator==(const DepthState& lhs, const DepthState& rhs) noexcept = default;
 };
-
-/** @brief Returns whether two depth states are equal. */
-inline bool operator==(const DepthState& lhs, const DepthState& rhs)
-{
-    return lhs.test == rhs.test && lhs.write == rhs.write && lhs.compare == rhs.compare;
-}
-
-/** @brief Returns whether two depth states differ. */
-inline bool operator!=(const DepthState& lhs, const DepthState& rhs)
-{
-    return !(lhs == rhs);
-}
 
 /**
  * @brief Concrete blend state (defaults applied).
@@ -102,19 +99,16 @@ struct VN_GRAPHICS_API BlendState {
     bool        enabled = false;                         // Blending enabled.
     BlendFactor src     = BlendFactor::SrcAlpha;         // Source blend factor.
     BlendFactor dst     = BlendFactor::OneMinusSrcAlpha; // Destination blend factor.
+
+    /**
+     * @brief Compares every field exactly.
+     *
+     * @param lhs First state.
+     * @param rhs Second state.
+     * @return true when every field is equal.
+     */
+    friend bool operator==(const BlendState& lhs, const BlendState& rhs) noexcept = default;
 };
-
-/** @brief Returns whether two blend states are equal. */
-inline bool operator==(const BlendState& lhs, const BlendState& rhs)
-{
-    return lhs.enabled == rhs.enabled && lhs.src == rhs.src && lhs.dst == rhs.dst;
-}
-
-/** @brief Returns whether two blend states differ. */
-inline bool operator!=(const BlendState& lhs, const BlendState& rhs)
-{
-    return !(lhs == rhs);
-}
 
 /**
  * @brief Nudges the depth of a polygon towards the viewer or away from it before the depth test.
@@ -148,19 +142,16 @@ struct VN_GRAPHICS_API PolygonOffset {
     {
         return factor == 0.0F && units == 0.0F;
     }
+
+    /**
+     * @brief Compares every field exactly.
+     *
+     * @param lhs First offset.
+     * @param rhs Second offset.
+     * @return true when both coefficients are equal.
+     */
+    friend bool operator==(const PolygonOffset& lhs, const PolygonOffset& rhs) noexcept = default;
 };
-
-/** @brief Returns whether two polygon offsets are equal. */
-inline bool operator==(const PolygonOffset& lhs, const PolygonOffset& rhs)
-{
-    return lhs.factor == rhs.factor && lhs.units == rhs.units;
-}
-
-/** @brief Returns whether two polygon offsets differ. */
-inline bool operator!=(const PolygonOffset& lhs, const PolygonOffset& rhs)
-{
-    return !(lhs == rhs);
-}
 
 /**
  * @brief Optional render-state contributions declared on the content side (a StateNode).
@@ -228,19 +219,15 @@ struct VN_GRAPHICS_API RenderState {
      * @param other Source block to overlay.
      */
     void merge(const RenderState& other);
+
+    /**
+     * @brief Compares every item exactly, so a field added here joins the comparison by construction.
+     *
+     * @param lhs First state block.
+     * @param rhs Second state block.
+     * @return true when every item is equal (both unset counts as equal).
+     */
+    friend bool operator==(const RenderState& lhs, const RenderState& rhs) noexcept = default;
 };
-
-/** @brief Returns whether two optional state blocks are equal. */
-inline bool operator==(const RenderState& lhs, const RenderState& rhs)
-{
-    return lhs.depth == rhs.depth && lhs.cullMode == rhs.cullMode && lhs.blend == rhs.blend && lhs.polygonMode == rhs.polygonMode &&
-           lhs.polygonOffset == rhs.polygonOffset && lhs.pointSize == rhs.pointSize && lhs.lineWidth == rhs.lineWidth;
-}
-
-/** @brief Returns whether two optional state blocks differ. */
-inline bool operator!=(const RenderState& lhs, const RenderState& rhs)
-{
-    return !(lhs == rhs);
-}
 
 VN_GRAPHICS_NS_END

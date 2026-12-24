@@ -89,7 +89,7 @@ struct Viewer::Impl {
         diagnostic.category = vn::graphics::DiagnosticCategory::UnsupportedRequest;
         diagnostic.code     = code;
         diagnostic.message  = message;
-        engine->reportEngineProblem(diagnostic);
+        engine->reportEngineProblem(diagnostic, engine);
     }
 
     /**

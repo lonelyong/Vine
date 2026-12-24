@@ -230,7 +230,7 @@ class FramePump {
      * - THE FACT A FRAME READS to decide where its other half runs, and it is the RUNNER's own answer (`accepting`), not
      *   "a runner object is still stored": a stop asked for from the engine thread cannot join itself, so the object
      *   stays for the later join while its loop can no longer take a job - and a pump that kept answering true there
-     *   would hand the next frame to a loop that had left (review 19 `Z21`).
+     *   would hand the next frame to a loop that had left.
      *
      * @return true when the thread exists and no stop was asked for.
      */

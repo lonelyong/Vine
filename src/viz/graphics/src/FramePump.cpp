@@ -239,7 +239,7 @@ bool FramePump::threaded() const noexcept
     // replacing it) and then ANSWERS FOR ITSELF - "a job handed over now runs on my thread" (see FrameRunner::accepting),
     // not "a runner object is still stored". A runner whose stop was asked for from the engine thread stays stored for
     // the later join while it can no longer take a job, and a pump that answered true there would hand the next frame
-    // to a loop that has left (review 19 Z21).
+    // to a loop that has left.
     const std::shared_ptr<FrameRunner> runner = runner_.load(std::memory_order_acquire);
     return runner != nullptr && runner->accepting();
 }

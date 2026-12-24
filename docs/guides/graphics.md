@@ -376,7 +376,7 @@ area->resize(width, height, dpr);         // 帧上下文 + 目标（窗口那�
 // 设备**属于它的创建者**（RenderDevice::initialize）：引擎只借用，绝不 bring up / tear down —— 这正是两个引擎
 // 能共用一个设备的原因。目标与尺寸是设备的**创建输入**，所以它们排在前面。
 if (!engine->device()->initialize()) { return false; }   // 平台重建窗口后再调一次 = 跟随新句柄
-if (!engine->initialize()) { return false; }             // 引擎附着：就绪、记尺寸、向设备要它自己的目标
+if (!engine->initialize(engine)) { return false; }       // 引擎附着：就绪、记尺寸、向设备要它自己的目标
 
 BuiltinPipelineDesc options;                            // 默认 = forward 路径
 options.content = scene;

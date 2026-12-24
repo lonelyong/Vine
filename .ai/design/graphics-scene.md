@@ -85,7 +85,9 @@ a caller usually wants (`effectiveRenderState(node)` equals `applyStateDefaults(
 the first override because a program or a material replaces the shading wholesale rather than one item of it).
 The fourth spelling that used to exist here, a one-argument `resolveRenderState(state)`, is now
 `applyStateDefaults(state)` (**BC-24**): it fills what nobody stated and takes no context, so under this rule it
-was never a `resolve*` — and a reader could not tell the two apart without opening the header.
+was never a `resolve*` — and a reader could not tell the two apart without opening the header. It is the state half of
+the identity context, `resolveRenderState(state, PassRenderState{}, Topology::Triangles, transparent).state` — no
+second default table lives beside the priority table.
 Why: while the three words look interchangeable, a reader cannot tell whether a derived value has
 already walked the tree, so every call site is read twice (`G1`, `G4`). Boundary: a new derivation picks its verb
 by its **inputs** — node and context together is `effective*`, a node alone is `collect*`, a value plus a context

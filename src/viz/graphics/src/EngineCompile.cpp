@@ -790,11 +790,6 @@ OutputIdentity OutputIdentity::targetOf(const RenderTarget& target) noexcept
     return identity;
 }
 
-bool OutputIdentity::operator==(const OutputIdentity& other) const noexcept
-{
-    return target == other.target && attachment == other.attachment && depth == other.depth && declared == other.declared;
-}
-
 bool OutputIdentity::operator<(const OutputIdentity& other) const noexcept
 {
     if (target != other.target) {

@@ -18,6 +18,7 @@ VN_GRAPHICS_NS_BEGIN
 using vn::math::Vec3d;
 
 class Camera;
+class Scene;
 
 /**
  * @brief Abstract camera manipulator handling user interaction to update a camera.
@@ -202,6 +203,21 @@ class VN_GRAPHICS_API CameraManipulator {
      * @param event Resize event carrying the new surface size in pixels.
      */
     virtual void onResize(const vn::windowing::ResizeEvent& event) = 0;
+
+    /** @brief Binds the scene this manipulator may query for picking, anchoring or fitting.
+     *
+     * @details
+     * - A manipulator that uses scene content overrides this (an orbit manipulator's ray pick, centre anchor and
+     *   fit); one that only transforms the camera keeps the default no-op. The view calls it when a manipulator is
+     *   attached and whenever its content scene changes, so a custom manipulator gets the same current scene as the
+     *   built-in one without the view knowing its concrete type.
+     *
+     * @param scene Scene to query, or null when the view has no content to offer.
+     */
+    virtual void setScene(rptr<Scene> scene)
+    {
+        (void)scene;
+    }
 
   public:
     /** @brief Sets the camera the PICTURE the user is looking at was taken with, if that is not the live one.

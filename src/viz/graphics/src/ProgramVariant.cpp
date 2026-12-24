@@ -46,8 +46,7 @@ std::string ProgramVariant::describe() const
 
 bool operator==(const ProgramVariant& left, const ProgramVariant& right) noexcept
 {
-    return left.textured == right.textured && left.vertex_color == right.vertex_color &&
-           left.cube_texcoord == right.cube_texcoord && left.instanced == right.instanced;
+    return left.bits() == right.bits();
 }
 
 bool operator!=(const ProgramVariant& left, const ProgramVariant& right) noexcept

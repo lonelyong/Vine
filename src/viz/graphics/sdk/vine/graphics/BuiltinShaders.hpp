@@ -115,7 +115,7 @@ VN_GRAPHICS_API sptr<ShaderProgram> normalsForwardProgram();
  *   stage that goes on writing location 0 there draws with a text that disagrees with the pass - every validation
  *   layer that checks fragment outputs says so, and the per-fragment shading it does is work nobody reads.
  * - IT STILL READ A MATERIAL, because a depth map has to state what the picture states: a `Mask` material's alpha
- *   cuts a silhouette out of a quad, and a depth pass that ignored it would record the whole quad (Review 18 Y7: the
+ *   cuts a silhouette out of a quad, and a depth pass that ignored it would record the whole quad (the
  *   leaf's shadow was a rectangle). The fragment calls the same coverage rule the forward and G-buffer stages call
  *   (`vine_alpha.glsl`), so picture and shadow cut one silhouette; the block and the base slot are already in the
  *   content set, so this costs no binding, no ABI byte and no second program. Only a textured `Mask` caster pays a

@@ -139,3 +139,7 @@
 #      box cache key): a private member of a contract class, so `Geometry`'s layout changed. The batch that added it
 #      missed the bump and this gate caught the surface at 39u; no virtual slot moved.
 40 4b7e7086f2f061120172bfd0830012aa83ef2d61cdc892cf0e95f68aa1ae4887
+# 41 - `Diagnostics` moved its counters, sink lock and callback into one shared state and `RenderDevice` replaced its
+#      raw borrowed-route vector with a lock-guarded immutable snapshot of shared route states: layout moved for both
+#      (no virtual slot moved), and a route may be installed or removed while another engine's report is in flight.
+41 eaacdcf0103d003415afc6ddbff8b9221faa784024349e533cc03350173d8a5e

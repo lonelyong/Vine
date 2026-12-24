@@ -2,7 +2,6 @@
 #include "graphics_global.hpp"
 
 #include <cstdint>
-#include <functional>
 #include <optional>
 #include <vector>
 

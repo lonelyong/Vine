@@ -27,9 +27,10 @@ namespace detail
  * - ONE ENGINE, ONE AREA, ONE OWNER: the ledger owns the area the engine created (`createArea`), so the 1:1 relation
  *   has an owner instead of a paragraph, and a second area is refused once per episode - a second area would draw over
  *   the same frame and its size would silently drive the passes.
- * - TWO SIZES, deliberately: the size the host ANNOUNCED (what the passes lay themselves out on, recorded even before
- *   a device exists) and the size already handed to the TARGET (the window half, applied at a frame's head and only
- *   when it changed). The frame takes the announced size when it starts, so an announcement that lands while a frame
+ * - TWO ROLES, ONE ANNOUNCED SIZE: the size the host ANNOUNCED belongs to the AREA (RenderArea::resize - what the
+ *   passes lay themselves out on, recorded even before a device exists), and this ledger reads it from the area; the
+ *   size already handed to the TARGET (the window half) is this ledger's cache, applied at a frame's head and only
+ *   when it changed. The frame takes the announced size when it starts, so an announcement that lands while a frame
  *   is being answered belongs to the next one (design 2.12).
  * - The target itself is NOT owned: it is one of the device's objects (RenderDevice::createSurfaceTarget), so the
  *   ledger only borrows it and hands it back when the engine detaches (see `detach`).
@@ -64,19 +65,6 @@ class SurfaceLedger {
      * @return The area (also owned here), or null when one already exists.
      */
     [[nodiscard]] sptr<RenderArea> createArea(const sptr<RenderEngine>& engine);
-
-    /**
-     * @brief Records the size the host announced for this engine's own area.
-     *
-     * @details
-     * - ONLY the ledger's own area is heard: a frame laid out on another window's size would be a silent disagreement.
-     * - Recorded even before a device exists, because the passes and their targets are laid out on it.
-     *
-     * @param from   Area announcing.
-     * @param width  Surface width in logical pixels (> 0).
-     * @param height Surface height in logical pixels (> 0).
-     */
-    void announce(rptr<const RenderArea> from, int width, int height);
 
     /**
      * @brief Asks @p device for the window target the frame presents through (once, at attach).
@@ -130,10 +118,10 @@ class SurfaceLedger {
      */
     void forgetFrameSize() noexcept;
 
-    /** @brief Gets the width the host announced (logical pixels; 0 until the first resize). */
+    /** @brief Gets the width of the area this engine drives (logical pixels; 0 when it has no area or no resize). */
     int width() const noexcept;
 
-    /** @brief Gets the height the host announced (logical pixels; 0 until the first resize). */
+    /** @brief Gets the height of the area this engine drives (logical pixels; 0 when it has no area or no resize). */
     int height() const noexcept;
 
     /** @brief Gets the device pixel ratio the host announced (see RenderArea::pixelRatio).
@@ -153,10 +141,6 @@ class SurfaceLedger {
     sptr<RenderArea> area_;
     /// The target the device made for itself when this engine has no area (borrowed; null when it presents nothing).
     rptr<PresentTarget> own_target_{ nullptr };
-    /// What the host announced: the number the passes and their targets are laid out on.
-    int width_{ 0 };
-    /// What the host announced: the number the passes and their targets are laid out on.
-    int height_{ 0 };
     /// What the target was LAST told: the swapchain half, applied at a frame's head when the number moved.
     int applied_width_{ 0 };
     /// What the target was LAST told: the swapchain half, applied at a frame's head when the number moved.

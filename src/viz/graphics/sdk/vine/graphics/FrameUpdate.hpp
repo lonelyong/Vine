@@ -19,7 +19,7 @@ VN_GRAPHICS_NS_BEGIN
  * - WHAT IT IS GIVEN. One `FrameContext` per frame (see `FrameContext`), composed by the engine and handed to every
  *   object in that frame: the frame's id, what the previous frame cost, and the surface size in logical pixels with
  *   the ratio. It replaced "each object reads the clock itself" - one clock, and two overlays cannot disagree about
- *   which frame they are in (`BC-25`).
+ *   which frame they are in.
  * - WHAT IT MAY TOUCH. Content and its own state, never a backend: it runs on the thread that builds the frame's
  *   content half, before any pass is described, and a publication it posts is what that frame draws (see
  *   `Scene::publish`).
@@ -29,7 +29,7 @@ VN_GRAPHICS_NS_BEGIN
  *   content object a chain registered), not by a copyable value - which is what lets "which overlays update" be
  *   answered without copying a closure per pass per frame.
  * - A host that drives the engine from its own loop calls `SceneView::update(engine->frameContext())` (or the
- *   chain's) before `RenderEngine::frame()`; skipping it means the overlays simply do not update that frame (BC-08).
+ *   chain's) before `RenderEngine::frame()`; skipping it means the overlays simply do not update that frame.
  */
 class VN_GRAPHICS_API FrameUpdate {
   public:

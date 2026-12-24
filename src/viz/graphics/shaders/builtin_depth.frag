@@ -11,7 +11,7 @@
 // WHY IT READS THE MATERIAL ANYWAY. A depth map holds a DISTANCE per texel, so it can only describe a surface whose
 // coverage is all-or-nothing. A MASK material's coverage is not: its alpha cuts a silhouette out of a quad, and a depth
 // pass that ignored it would record the whole quad - the leaf's shadow would be a rectangle on the ground while the
-// picture showed a leaf (review 18 Y7). So this stage asks the same rule the colour pass asks (`vine_alpha.glsl`),
+// picture showed a leaf. So this stage asks the same rule the colour pass asks (`vine_alpha.glsl`),
 // which makes the silhouette one fact instead of two.
 //
 // WHAT IT DOES NOT DO. It does not shade, and it does not project a surface: `vine_alpha.glsl` is included INSTEAD of

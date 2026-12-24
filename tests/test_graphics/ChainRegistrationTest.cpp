@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <type_traits>
 #include <utility>
 
 #include "PlanTestSupport.hpp"
@@ -28,17 +29,20 @@ using vn::sptr;
 using vn::rptr;
 using vn::String;
 
+static_assert(!std::is_copy_constructible_v<PassChain>, "a chain owns its rows and its scope: it is not copyable");
+static_assert(!std::is_copy_assignable_v<PassChain>, "a chain owns its rows and its scope: it is not copy-assignable");
+
 /*
- * @brief REVIEW 42 F4: a take-back RECORDS ITSELF in a list that grows with the owners taken back during one frame, so
+ * @brief: a take-back RECORDS ITSELF in a list that grows with the owners taken back during one frame, so
  *        it may allocate - and a declaration claiming `noexcept` would turn memory exhaustion into a terminate whose
  *        message names nothing (`G10`). It cannot simply be skipped instead: a dropped take-back leaves the rows of a
- *        dead owner in the table and skips the backend release (review 19 `Z22`), which is why the growth is the
+ *        dead owner in the table and skips the backend release, which is why the growth is the
  *        stated cost rather than a fixed cap. No test can starve the allocator, so the witness is the declaration
  *        itself - re-adding the claim fails to compile.
  */
 static_assert(!noexcept(std::declval<detail::SessionShape&>().deferTakeBack(nullptr)),
               "deferTakeBack records the ask in a growable list: it must not claim noexcept");
-static_assert(!noexcept(std::declval<detail::SessionShape&>().removePassesOwnedBy(nullptr, nullptr)),
+static_assert(!noexcept(std::declval<detail::SessionShape&>().removePassesOwnedBy(nullptr, std::declval<detail::SessionShape::PendingEffects&>())),
               "removePassesOwnedBy records a take-back: it must not claim noexcept");
 
 namespace

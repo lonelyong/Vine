@@ -32,7 +32,7 @@ struct VN_GRAPHICS_API PictureStyle {
      * @param other Style to compare with.
      * @return true when every field is equal.
      */
-    bool operator==(const PictureStyle& other) const = default;
+    bool operator==(const PictureStyle& other) const noexcept = default;
 };
 
 VN_GRAPHICS_NS_END

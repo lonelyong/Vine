@@ -44,7 +44,7 @@ sptr<RenderPass> RenderArea::passOf(rptr<SceneView> view) const
 
 void RenderArea::reportSecondPresentation()
 {
-    if (const sptr<RenderEngine> engine = engine_.lock(); engine != nullptr && refused_.shouldReport()) {
+    if (const sptr<RenderEngine> engine = engine_.lock(); engine != nullptr && picture_declared_.shouldReport()) {
         // ONE condition, not a per-call event: a host that tries every frame must not be flooded, and the moment
         // it stops trying (or takes the first presentation away) is what arms the next report.
         engine->reportEngineProblem(detail::engineProblem(u8"engine.area.picture_already_declared",
@@ -52,7 +52,8 @@ void RenderArea::reportSecondPresentation()
                                                           u8"RenderArea::present: this area already draws a picture, and one area "
                                                           u8"draws one picture - dismiss the presentation that is there first (a second "
                                                           u8"one is a second pass writing the same window, which is neither an overlay "
-                                                          u8"nor a split)"));
+                                                          u8"nor a split)"),
+                                    engine);
     }
 }
 
@@ -79,7 +80,8 @@ bool RenderArea::present(SceneView& view)
                                       DiagnosticCategory::UnsupportedRequest,
                                       u8"RenderArea::present: this area is not the one its engine drives (an engine drives one area, "
                                       u8"see RenderEngine::createArea), so nothing it declares would reach the frame: give this window its "
-                                      u8"own engine"));
+                                      u8"own engine"),
+                engine);
         }
         return false;
     }
@@ -87,11 +89,14 @@ bool RenderArea::present(SceneView& view)
     // from there. A view bound to another engine (or to none) could present this area never, and "declared, but
     // nothing is drawn" is exactly the silence this area exists to end - so it is refused out loud.
     if (view.engine() != engine) {
-        engine->reportEngineProblem(detail::engineProblem(u8"engine.present.view_foreign",
-                                                          DiagnosticCategory::PassProtocolViolation,
-                                                          u8"RenderArea::present: this view is not bound to the engine of this area, so its window pass "
-                                                          u8"is registered on another frame and will never present this area; bind the view to the same "
-                                                          u8"engine first (SceneView::setEngine)"));
+        if (view_foreign_.shouldReport()) {
+            engine->reportEngineProblem(detail::engineProblem(u8"engine.present.view_foreign",
+                                                              DiagnosticCategory::PassProtocolViolation,
+                                                              u8"RenderArea::present: this view is not bound to the engine of this area, so its window pass "
+                                                              u8"is registered on another frame and will never present this area; bind the view to the same "
+                                                              u8"engine first (SceneView::setEngine)"),
+                                        engine);
+        }
         return false;
     }
     if (view_ != nullptr || pass_ != nullptr) {
@@ -114,15 +119,21 @@ bool RenderArea::present(SceneView& view)
     if (view.chain() == nullptr) {
         view_ = nullptr;
         view.setSurface(nullptr);
-        if (refused_.shouldReport()) {
+        if (no_chain_.shouldReport()) {
             engine->reportEngineProblem(detail::engineProblem(u8"engine.present.no_chain",
                                                               DiagnosticCategory::PassProtocolViolation,
                                                               u8"RenderArea::present: this view has no pipeline to draw with, so nothing could declare this "
-                                                              u8"area: build one (BuiltinPipeline::build) and adopt it (SceneView::setChain) first"));
+                                                              u8"area: build one (BuiltinPipeline::build) and adopt it (SceneView::setChain) first"),
+                                        engine);
         }
         return false;
     }
-    refused_.rearm(); // the condition is over: the next refusal is a new episode
+    // The declaration is valid, so every refusal condition this entry can state is over: a later break is a new
+    // episode. Each cause owns its own ReportOnce, so one refusal cannot hide another distinct one.
+    picture_declared_.rearm();
+    no_chain_.rearm();
+    view_foreign_.rearm();
+    unregistered_.rearm();
     // The size this area last saw reaches the new presentation AT ONCE (the view reads it from here): a view
     // added to a running surface is sized without the host feeding it (that is what makes the surface the ONE owner
     // of the size), and its geometry follows from it - its window pass keeps no viewport of its own, so a full-area
@@ -159,7 +170,8 @@ bool RenderArea::present(sptr<RenderPass> pass)
                                       DiagnosticCategory::PassProtocolViolation,
                                       u8"RenderArea::present: this pass is not registered on the engine of this area, so it draws "
                                       u8"nothing here; state it first (RenderEngine::applyPlan - a chain states its own when it is "
-                                      u8"built) and declare it again"));
+                                      u8"built) and declare it again"),
+                engine);
         }
         return false;
     }
@@ -168,7 +180,10 @@ bool RenderArea::present(sptr<RenderPass> pass)
         return false;
     }
     pass_ = std::move(pass);
-    refused_.rearm();
+    picture_declared_.rearm();
+    no_chain_.rearm();
+    view_foreign_.rearm();
+    unregistered_.rearm();
     return true;
 }
 
@@ -231,12 +246,8 @@ void RenderArea::resize(int width, int height, double pixel_ratio)
     if (pixel_ratio > 0.0) {
         pixel_ratio_ = pixel_ratio;
     }
-    // The frame hears the same ONE announcement: the engine records it, and its frame context is what passes lay
-    // themselves out on (the engine owns no size of its own - see RenderEngine). An area its engine does not drive
-    // is NOT heard (see createArea): its size is not what this frame lays out on.
-    if (const sptr<RenderEngine> engine = engine_.lock(); engine != nullptr) {
-        engine->announceAreaSize(this, width, height);
-    }
+    // The frame hears the same ONE announcement because the area IS its single owner: the engine reads the width and
+    // height from the area it drives (see detail::SurfaceLedger), so there is no second copy to push to it.
     // The WINDOW's own half of it is NOT told here: that is the swapchain, the one place a frame waits on the device,
     // and it belongs to the frame (`RenderEngine` hands the recorded size to the target at the frame's head - see
     // design 2.12). Telling it from this call would be the UI thread writing engine-side state, one call away from

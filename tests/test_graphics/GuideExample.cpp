@@ -157,7 +157,7 @@ bool guideHelloTriangle(vn::windowing::NativeWindowHandle window_handle, int wid
     area->resize(width, height, dpr);
 
     if (!engine->device()->initialize()) { return false; }
-    if (!engine->initialize()) { return false; }
+    if (!engine->initialize(engine)) { return false; }
 
     BuiltinPipelineDesc options;
     options.content = scene;

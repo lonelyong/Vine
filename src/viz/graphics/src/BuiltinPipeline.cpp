@@ -333,7 +333,7 @@ void BuiltinPipelineBuilder::reportBuildRefusal(const char8_t* code, String mess
     // at that call site), and the route only carries what was built (see DiagnosticsHandle::report).
     const RenderDiagnostic diagnostic =
         detail::engineProblem(code, vn::graphics::DiagnosticCategory::UnsupportedRequest, std::move(message), String(), std::move(limit));
-    engine_->reportEngineProblem(diagnostic);
+    engine_->reportEngineProblem(diagnostic, engine_);
 }
 
 BuiltinPipelineBuilder::OffscreenExtent BuiltinPipelineBuilder::offscreenExtent(const BuiltinPipelineDesc& request) const
@@ -657,28 +657,7 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
     // main content in the SAME render pass, so it occludes against the
     // opaque depth the main pass just wrote (see PassChain::addOwnedScene).
     if (request.transparent != nullptr) {
-        PassDesc transparent_desc;
-        transparent_desc.name          = u8"forward_transparent";
-        transparent_desc.stage         = PassStage::Transparent;
-        transparent_desc.camera          = request.camera;
-        transparent_desc.content         = request.transparent;
-        transparent_desc.layer_mask      = request.layer_mask;
-        // Translucent / overlay content: depth-TESTS against the opaque depth
-        // the main content pass just wrote, but does NOT write depth (standard
-        // alpha-blend rule) and clears nothing.
-        transparent_desc.attachments   = AttachmentPolicy::drawOver();
-        transparent_desc.state.depth    = DepthPolicy::TestOnly;
-        if (picture != nullptr) {
-            transparent_desc.target = Target::explicitTarget(picture);
-        }
-        // THE SHADOW REACHES THIS PASS TOO: transparent content is lit by the forward program like any other, so a
-        // pane standing in the opaque scene's shadow has to be dimmed by the same map. The block switches itself off
-        // when the casting light is not one of THIS scene's (the backend matches the map's light by identity), which
-        // is the honest answer for a transparent scene with lights of its own.
-        if (shadow_map != nullptr) {
-            transparent_desc.inputs = { ImageInput::byTarget(shadow_map) };
-        }
-        pipeline.addPass(transparent_desc, String(BuiltinPipeline::kTransparentRole));
+        pipeline.addPass(transparentPassDesc(request, picture, nullptr, shadow_map), String(BuiltinPipeline::kTransparentRole));
         // The chain owns the extra scene from here on (see PassChain::publishContent): the content the HOST owns is
         // the host's to publish, and this one has no other owner.
         pipeline.addOwnedScene(request.transparent);
@@ -691,15 +670,7 @@ bool BuiltinPipelineBuilder::buildForwardPath(PassChain& pipeline, const Builtin
     // one full-screen pass - the shape the Deferred recipe uses for its composite (the same program, the same
     // statement of camera / content / selection on the pass a `frameResult().query.view` / `query.snapshot` statement
     // describes).
-    PassDesc present_desc;
-    present_desc.name       = u8"present";
-    present_desc.stage      = PassStage::Present;
-    present_desc.kind       = DrawKind::Fullscreen;
-    present_desc.camera     = request.camera;
-    present_desc.content    = request.content;
-    present_desc.layer_mask = request.layer_mask;
-    present_desc.program    = fullscreenCopyProgram();
-    present_desc.inputs     = { ImageInput::byTarget(picture) };
+    PassDesc present_desc = presentPassDesc(request, picture);
     pipeline.addPass(present_desc);
     pipeline.addTarget(String(BuiltinPipeline::kPictureTarget), std::move(picture));
     pipeline.setWindowPass(present_desc.name);
@@ -733,6 +704,91 @@ PassDesc BuiltinPipelineBuilder::backgroundPassDesc(const BuiltinPipelineDesc&  
         // The composite has no depth of its own (see DepthView): what this pass tests against is the G-buffer's - the
         // same edge the lighting pass and the transparent pass state.
         desc.depth_view = depthViewOf(depth_owner);
+    }
+    return desc;
+}
+
+PassDesc BuiltinPipelineBuilder::presentPassDesc(const BuiltinPipelineDesc& request, const sptr<RenderTarget>& source) const
+{
+    // THE PICTURE `frameResult().query.view` / `query.snapshot` DESCRIBE IS THE ONE THIS PASS SHOWS: the row states the
+    // view camera, selection and content even though a fullscreen pass walks nothing, so a query against a baked or
+    // multisampled picture aims at the content the picture showed. The copy program is the SDK's own
+    // (BuiltinShaders::fullscreenCopyProgram), since the SDK's passes have no implicit shading (see PassDesc::program).
+    PassDesc desc;
+    desc.name       = u8"present";
+    desc.stage      = PassStage::Present;
+    desc.kind       = DrawKind::Fullscreen;
+    desc.camera     = request.camera;
+    desc.content    = request.content;
+    desc.layer_mask = request.layer_mask;
+    desc.program    = fullscreenCopyProgram();
+    desc.inputs     = { ImageInput::byTarget(source) };
+    return desc;
+}
+
+PassDesc BuiltinPipelineBuilder::transparentPassDesc(const BuiltinPipelineDesc& request,
+                                                      const sptr<RenderTarget>&  target,
+                                                      const sptr<RenderTarget>&  depth_owner,
+                                                      const sptr<RenderTarget>&  shadow_map) const
+{
+    // TRANSLUCENT / OVERLAY CONTENT: depth-TESTS against the opaque depth the content pass wrote, does NOT write depth
+    // (the standard alpha-blend rule) and clears nothing. The shadow map reaches this pass too, for the same reason it
+    // reaches the opaque content: a pane standing in the scene's shadow is dimmed by the same map, and the block
+    // switches itself off when the casting light is not one of THIS scene's.
+    PassDesc desc;
+    desc.name        = u8"forward_transparent";
+    desc.stage       = PassStage::Transparent;
+    desc.camera      = request.camera;
+    desc.content     = request.transparent;
+    desc.layer_mask  = request.layer_mask;
+    if (target != nullptr) {
+        desc.target = Target::explicitTarget(target);
+    }
+    desc.attachments = AttachmentPolicy::drawOver();
+    desc.state.depth = DepthPolicy::TestOnly;
+    if (depth_owner != nullptr) {
+        // The composite has no depth of its own: what it tests against is the G-buffer's (see DepthView).
+        desc.depth_view = depthViewOf(depth_owner);
+    }
+    if (shadow_map != nullptr) {
+        desc.inputs = { ImageInput::byTarget(shadow_map) };
+    }
+    return desc;
+}
+
+PassDesc BuiltinPipelineBuilder::lightingPassDesc(const BuiltinPipelineDesc& request,
+                                                   const sptr<RenderTarget>&  gbuffer,
+                                                   const sptr<RenderTarget>&  shadow_map,
+                                                   sptr<ShaderProgram>        program,
+                                                   const sptr<RenderTarget>&  composite) const
+{
+    // THE PICTURE'S SELECTION IS STATED EVEN THOUGH A FULLSCREEN PASS WALKS NO CONTENT: the presenting pass is what
+    // `frameResult().query.view` / `query.snapshot` describe, so a picture built for a layer mask must say so here or
+    // a query against it would aim at every layer. It reads the WHOLE G-buffer (byTarget): a fullscreen program
+    // receives every colour attachment of its source and picks by binding. THE MAP IS AN ORDINARY INPUT whose target
+    // names its light and how to read it (RenderTarget::setShadowOf / setProducerViewProjection), so the plan has no
+    // shadow field to fill. THE PICTURE'S EMPTY COLOUR IS THIS PASS' CLEAR: the lighting program writes nothing where
+    // the G-buffer says no geometry was drawn, so an untouched pixel keeps this clear - the same declaration the
+    // forward path's window pass clears to instead of a shader literal. The depth is the G-buffer's (see depth_view)
+    // on the composite path, so the policy clears colour only.
+    PassDesc desc;
+    desc.name       = u8"deferred_lighting";
+    desc.stage      = PassStage::Shading;
+    desc.kind       = DrawKind::Fullscreen;
+    desc.camera     = request.camera;
+    desc.content    = request.content;
+    desc.layer_mask = request.layer_mask;
+    if (composite != nullptr) {
+        desc.target = Target::explicitTarget(composite);
+    }
+    desc.inputs = { ImageInput::byTarget(gbuffer) };
+    if (shadow_map != nullptr) {
+        desc.inputs.push_back(ImageInput::byTarget(shadow_map));
+    }
+    desc.program     = std::move(program);
+    desc.attachments = AttachmentPolicy::colorOnly();
+    if (composite != nullptr) {
+        desc.depth_view = depthViewOf(gbuffer);
     }
     return desc;
 }
@@ -831,33 +887,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // instead.
     const bool has_forward_only = request.transparent != nullptr || request.background.has_value();
     if (!has_forward_only) {
-        PassDesc light_desc;
-        light_desc.name          = u8"deferred_lighting";
-        light_desc.stage         = PassStage::Shading;
-        light_desc.kind          = DrawKind::Fullscreen;
-        light_desc.camera        = request.camera;
-        light_desc.content       = request.content;
-        // THE PICTURE'S SELECTION, even though a fullscreen pass walks no content: the presenting pass is what
-        // `frameResult().query.view` / `query.snapshot` describe (RenderEngine), so a picture built for a layer mask must
-        // say so here or a query against it would aim at every layer.
-        light_desc.layer_mask    = request.layer_mask;
-        // It reads the WHOLE G-buffer: a fullscreen program receives every colour attachment of its
-        // source (plus its depth while that one is sampleable) and picks by binding, so the unit it
-        // consumes is the target - one declaration (byTarget), and the first produced input is the source.
-        light_desc.inputs        = { ImageInput::byTarget(gbuffer) };
-        if (shadow_map != nullptr) {
-            // The map goes in as an ordinary INPUT, and its own statement is what makes it a shadow: the
-            // target names its light and publishes how to read it (`RenderTarget::setShadowOf` /
-            // `setProducerViewProjection`). The shadow ABI puts its two bindings right after the source's own
-            // (see BuiltinShaders::deferredLightProgram), and the engine's plan has no shadow field to fill.
-            light_desc.inputs.push_back(ImageInput::byTarget(shadow_map));
-        }
-        light_desc.program                    = std::move(light_program);
-        // THE PICTURE'S EMPTY COLOUR IS THIS PASS' CLEAR (review 41 V6): the lighting program writes nothing where
-        // the G-buffer says no geometry was drawn, so an untouched pixel keeps this clear - the same declaration the
-        // forward path's window pass answers its background with, instead of a literal inside the shader. The DEPTH is
-        // not this pass' (it reads the G-buffer's, see depth_view), so the policy clears colour only.
-        light_desc.attachments                = AttachmentPolicy::colorOnly();
+        PassDesc light_desc = lightingPassDesc(request, gbuffer, shadow_map, std::move(light_program), nullptr);
         pipeline.addPass(light_desc);
 
         pipeline.addTarget(String(BuiltinPipeline::kGBufferTarget), std::move(gbuffer));
@@ -880,34 +910,9 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
 
     // Fullscreen deferred lighting (order 0) INTO the composite: a depth-off
     // program that overwrites every pixel with the lit opaque result.
-    PassDesc light_desc;
-    light_desc.name          = u8"deferred_lighting";
-    light_desc.stage         = PassStage::Shading;
-    light_desc.kind          = DrawKind::Fullscreen;
-    light_desc.camera        = request.camera;
-    light_desc.content       = request.content;
-    // It presents the composite, so it is the pass `frameResult().query.view` / `query.snapshot` describe: the picture's
-    // camera, selection and content live here even though a fullscreen pass walks nothing (see the other lighting
-    // pass above).
-    light_desc.layer_mask    = request.layer_mask;
-    light_desc.target        = Target::explicitTarget(composite);
-    light_desc.inputs        = { ImageInput::byTarget(gbuffer) }; // reads the whole G-buffer (see the comment on the program path)
-    if (shadow_map != nullptr) {
-        light_desc.inputs.push_back(ImageInput::byTarget(shadow_map));
-    }
-    light_desc.program    = std::move(light_program);
-    // THE PICTURE'S EMPTY COLOUR IS THIS PASS' CLEAR (review 41 V6): a pixel the G-buffer marks as background is not
-    // written by the lighting program, so it keeps this clear - one owner, the same declaration the forward path's
-    // window pass clears to, and a stated clear is honoured on every frame (not only when the composite is fresh). The
-    // depth is the G-buffer's (see depth_view below), so the policy clears colour only.
-    light_desc.attachments = AttachmentPolicy::colorOnly();
-    // The edge, stated by the pass that draws against it (see DepthView): the composite has no depth of its
-    // own, so what it tests against is the G-buffer's.
-    light_desc.depth_view = depthViewOf(gbuffer);
-
     // The forward-only passes that stack over the lit result, in the order they are drawn.
     std::vector<PassDesc> composite_writers;
-    composite_writers.push_back(std::move(light_desc));
+    composite_writers.push_back(lightingPassDesc(request, gbuffer, shadow_map, std::move(light_program), composite));
     // WHICH WRITER IS WHICH IS STATED, NOT GUESSED FROM AN INDEX THAT MAY NOT EXIST: the recipe registers two of these rows
     // under a role (a live map switch finds the background, a host finds the blended pass), and a sentinel is what keeps
     // "no background" from colliding with "the blended pass happened to land at the same index".
@@ -922,24 +927,8 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // Forward transparent / overlay content: depth-TESTS against the G-buffer depth the composite loaded (TestOnly -
     // it never writes depth, the standard translucent rule) and blends per material over the lit result.
     if (request.transparent != nullptr) {
-        PassDesc transparent_desc;
-        transparent_desc.name          = u8"forward_transparent";
-        transparent_desc.stage         = PassStage::Transparent;
-        transparent_desc.camera        = request.camera;
-        transparent_desc.content       = request.transparent;
-        transparent_desc.layer_mask    = request.layer_mask;
-        transparent_desc.target        = Target::explicitTarget(composite);
-        transparent_desc.attachments   = AttachmentPolicy::drawOver();
-        transparent_desc.state.depth  = DepthPolicy::TestOnly;
-        transparent_desc.depth_view    = depthViewOf(gbuffer);
-        // The same map the main picture shades with, for the same reason (see the forward path's transparent pass):
-        // blended content standing in the opaque scene's shadow is dimmed by it, and a scene whose lights it does not
-        // share simply finds no matching light slot and shades unshadowed.
-        if (shadow_map != nullptr) {
-            transparent_desc.inputs = { ImageInput::byTarget(shadow_map) };
-        }
         transparent_writer = composite_writers.size();
-        composite_writers.push_back(std::move(transparent_desc));
+        composite_writers.push_back(transparentPassDesc(request, composite, gbuffer, shadow_map));
     }
     // The composite's LAST writer owns the hand-off (the passes above draw into the same target but promise nothing):
     // promising on two would be a collision report, and the collision report is exactly about two passes both claiming
@@ -962,21 +951,7 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // that built this pipeline declares it as the surface's presentation
     // (RenderArea::present), which is what keeps a default forward pass from
     // being added beside it. The HUD overlays (orders 10 / 30) stack above it.
-    PassDesc present_desc;
-    present_desc.name                       = u8"present";
-    present_desc.stage                      = PassStage::Present;
-    present_desc.kind                       = DrawKind::Fullscreen;
-    present_desc.camera                     = request.camera;
-    // The picture `frameResult().query.view` / `query.snapshot` describe is the one this pass shows: state its camera,
-    // selection and content here, not only on the passes below (a fullscreen pass walks no content, so the mask
-    // changes no draw - it is what a query against the picture aims with).
-    present_desc.content                    = request.content;
-    present_desc.layer_mask                 = request.layer_mask;
-    // The recipe names the copy program: the SDK's own passes have no implicit shading either, so
-    // "present the baked target" is an SDK program (BuiltinShaders::fullscreenCopyProgram) rather than a
-    // backend-side default (see PassDesc::program).
-    present_desc.program                    = fullscreenCopyProgram();
-    present_desc.inputs                     = { ImageInput::byTarget(composite) }; // it presents the whole baked target
+    PassDesc present_desc = presentPassDesc(request, composite);
     pipeline.addPass(present_desc);
 
     pipeline.addTarget(String(BuiltinPipeline::kGBufferTarget), std::move(gbuffer));

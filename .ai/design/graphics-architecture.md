@@ -71,7 +71,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 
 2.8 **`RenderEngine` is the composition root, not a home for features**: it owns and composes three mechanisms — the frame pump (`detail::FramePump`: frame number, one frame in flight,
     `waitForFrame`, `presentRecord`), the session shape (`detail::SessionShape`: pass declarations, `plan` / `applyPlan`, frame compilation and wiring checks),
-    the surface ledger (`detail::SurfaceLedger`: the one area, announced size, window target) — and keeps only composition and lifetime (`initialize` /
+    the surface ledger (`detail::SurfaceLedger`: the one area, its window target and the last applied size; the announced size lives on the area) — and keeps only composition and lifetime (`initialize` /
     `shutdown` / `device` / `createArea` and the forwarding of reports). Why: these mechanisms each have their own state and failure modes; inside the composition root,
     changing the threading policy touched 9 files and adding one wiring check meant a paragraph in a 1500-line header (`G5` / `G12`). Boundary: a new **mechanism** belongs to `detail::`,
     not to `RenderEngine`; `FramePump` only answers "where does the other half run, when does it answer", `SessionShape` only "what does this frame run, in what order,
@@ -558,7 +558,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 
 | Interface | Purpose |
 |---|---|
-| `SceneView::setEngine()` / `setScene()` / `camera()` | Binding and the view's own camera handle; `setScene()` answers `SceneBindOutcome` and commits only after its chain re-binds (2.7) |
+| `SceneView::setEngine()` / `setScene()` / `camera()` | Binding and the view's own camera handle; `setScene()` answers `SceneBindOutcome` and commits only after its chain re-binds (2.7); a null scene is a fresh empty scene, so the view's scene is never null and a later setScene re-binds cleanly |
 | `SceneView::setChain()` / `chain()` | Adopt the recipe |
 | `SceneView::presentingPass()` | Forward the surface's question |
 | `SceneView::resize()` / `addSurfaceResizeHandler()` | Follow the size |

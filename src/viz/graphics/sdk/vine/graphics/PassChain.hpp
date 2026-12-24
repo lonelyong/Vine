@@ -173,6 +173,10 @@ class VN_GRAPHICS_API PassChain {
      */
     ~PassChain();
 
+    /** @brief A chain owns its rows and its scope: copying would leave two handles releasing one scope. */
+    PassChain(const PassChain&) = delete;
+    PassChain& operator=(const PassChain&) = delete;
+
   public:
     /**
      * @brief Declares one pass of this chain (see apply for the commit).
@@ -466,7 +470,7 @@ class VN_GRAPHICS_API PassChain {
      * @param role Role the pass was added under.
      * @return The pass, or an empty handle when this chain has no row under that role.
      */
-    [[nodiscard]] sptr<RenderPass> pass(const String& role) const noexcept;
+    sptr<RenderPass> pass(const String& role) const noexcept;
 
     /** @brief Gets an overlay's CONTENT object (see addOverlay).
      *

@@ -89,7 +89,7 @@ struct VN_GRAPHICS_API Sampler {
      * @param other The other description.
      * @return true when every field agrees.
      */
-    friend bool operator==(const Sampler&, const Sampler&) = default;
+    friend bool operator==(const Sampler&, const Sampler&) noexcept = default;
 };
 
 VN_GRAPHICS_NS_END

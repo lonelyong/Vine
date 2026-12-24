@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 #include <vine/Buffer.hpp>
@@ -660,16 +662,20 @@ class VN_GRAPHICS_API RenderDevice {
      * - A device driven without an engine (a test, a tool) is never handed one and answers every accessor below from
      *   the private route it was born with - so such a user sees no change at all.
      *
-     * @param route Route to report through; borrowed, must outlive this device's reports, and is removed with
-     *              @ref removeDiagnosticsRoute when the engine that installed it goes away.
+     * - INSTALLING AND REMOVING ARE SYNCHRONIZED WITH REPORTS: the device keeps a shared snapshot of the route
+     *   states, so a report already in flight on another engine's thread holds its state alive and finishes even
+     *   when this route is removed or its engine is destroyed.
+     *
+     * @param route Route to report through; the device shares the route's state until it is removed with
+     *              @ref removeDiagnosticsRoute.
      */
     virtual void setDiagnosticsRoute(Diagnostics& route);
 
     /** @brief Stops reporting into a route a previous @ref setDiagnosticsRoute installed.
      *
      * @details
-     * - Called by the engine that installed the route when it stops driving this device: the device borrows the
-     *   route (it is a member of the engine), so it must not keep pointing at one that is about to be destroyed.
+     * - Called by the engine that installed the route when it stops driving this device. A report already in flight
+     *   keeps the route's shared state alive until it returns; no later report sees the removed route.
      * - Removing a route nobody installed changes nothing; the device's own route is never removed.
      *
      * @param route Route to stop reporting into.
@@ -742,7 +748,7 @@ class VN_GRAPHICS_API RenderDevice {
      */
     Diagnostics& diagnosticsRoute() noexcept
     {
-        return *route_;
+        return owned_route_;
     }
 
     /**
@@ -793,12 +799,13 @@ class VN_GRAPHICS_API RenderDevice {
   private:
     /// The route used when no engine handed one over (see setDiagnosticsRoute).
     Diagnostics owned_route_;
-    /// The route this device's own accessors answer from: its own, always - every report also reaches it, so its
-    /// count is the whole truth about what this device said (see setDiagnosticsRoute).
-    Diagnostics* route_ = &owned_route_;
-    /// The routes the engines that borrowed this device installed (see setDiagnosticsRoute), each of which receives
-    /// every report. Borrowed, and removed by the engine that installed it.
-    std::vector<Diagnostics*> borrowed_routes_;
+    /// The shared states of the routes the engines that borrowed this device installed (see setDiagnosticsRoute),
+    /// each of which receives every report. Immutable snapshot replaced under routes_mutex_; a report copies the
+    /// shared pointer under the lock and invokes the states after releasing it, so a callback may re-enter the
+    /// device and a concurrent removal cannot invalidate a call already in flight.
+    using BorrowedRoutes = std::vector<std::shared_ptr<detail::DiagnosticsState>>;
+    mutable std::mutex                       routes_mutex_;
+    std::shared_ptr<const BorrowedRoutes>    borrowed_routes_{ std::make_shared<const BorrowedRoutes>() };
 };
 
 VN_GRAPHICS_NS_END

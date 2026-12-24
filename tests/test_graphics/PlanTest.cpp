@@ -212,7 +212,7 @@ TEST(PlanTest, APassIsAddedWithoutAnyAddCall)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
 
@@ -243,7 +243,7 @@ TEST(PlanTest, TheShapeReadBackIsTheShapeThatReproducesIt)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
 
@@ -274,7 +274,7 @@ TEST(PlanTest, ARenamedPassLeavesExactlyTheDeclaredNames)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
 
@@ -306,7 +306,7 @@ TEST(PlanTest, AScopedReplaceDropsTheRowsItNoLongerStatesAndOnlyThose)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
 
@@ -349,7 +349,7 @@ TEST(PlanTest, AChangedTargetUpdatesTheSameNodeInPlace)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     auto first  = colourTarget();
@@ -488,7 +488,7 @@ TEST(PlanTest, ARefusedPlanLeavesTheShapeUntouched)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
 
@@ -518,7 +518,7 @@ TEST(PlanTest, AnUnnamedPassIsNotRoundTrippable)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     PassDesc unnamed;
     unnamed.camera                          = vn::make_shared<Camera>();
@@ -626,7 +626,7 @@ TEST(PlanTest, ABusyEngineRefusesThePlanInsteadOfBlamingItsShape)
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
 
@@ -669,7 +669,7 @@ TEST(PlanTest, AChainCommitInsideAFrameAnswersBusyInsteadOfBareFalse)
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     auto chain  = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
@@ -788,7 +788,7 @@ TEST(PlanTest, ThePlanReadsBackTheFormEachPassWasDeclaredWith)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera   = vn::make_shared<Camera>();
     auto explicit_target = colourTarget();
@@ -988,7 +988,7 @@ TEST(PlanTest, AFrameRefusesAPlanFromInsideItsOwnCompile)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera      = vn::make_shared<Camera>();
     // NEVER PUBLISHED, so this frame's compile reports it - from inside itself, which is the hook this case needs.
@@ -1025,15 +1025,14 @@ TEST(PlanTest, AFrameRefusesAPlanFromInsideItsOwnCompile)
  *
  * `applyPlan` refused a change from inside a compile and `bindPassContent` did not, although it rewrites
  * `PassDesc::content` - "the same one storage a plan writes and the compile reads". A host re-binding a pass' scene at
- * the moment a frame was compiled got a silent race where the same host re-stating the plan got a value back (review 19
- * `Z2`): the two doors onto one storage answered the same question differently.
+ * the moment a frame was compiled got a silent race where the same host re-stating the plan got a value back: the two doors onto one storage answered the same question differently.
  */
 TEST(PlanTest, AFrameRefusesAContentBindFromInsideItsOwnCompile)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera      = vn::make_shared<Camera>();
     // NEVER PUBLISHED, so this frame's compile reports it - from inside itself, which is the hook this case needs.
@@ -1078,7 +1077,7 @@ TEST(PlanTest, TwoPassesPublishingOneNameAreReportedAndTheLastOneServesIt)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
 
@@ -1121,7 +1120,7 @@ TEST(PlanTest, ARemovedPassStopsResolvingItsPublicationBeforeTheNextFrame)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     auto target = colourTarget();
@@ -1151,7 +1150,7 @@ TEST(PlanTest, AScopedPlanReadsASiblingsOutputNameNotItsPassName)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     int  sibling = 0;
@@ -1182,7 +1181,7 @@ TEST(PlanTest, AScopedPlanReadsASiblingsOutputNameNotItsPassName)
 }
 
 /*
- * @brief A pass that announces NOTHING does not fill the target it names, so its reader is reported (review 19 Z11).
+ * @brief A pass that announces NOTHING does not fill the target it names, so its reader is reported.
  *
  * "Who fills this target" has to be one answer: the scheduler orders by it, the produced table resolves a declared
  * input by it, and the wiring check reports a wire nobody serves by it. A declared target is not a written one - a
@@ -1194,7 +1193,7 @@ TEST(PlanTest, APassThatAnnouncesNothingDoesNotFillItsTarget)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
 
@@ -1232,7 +1231,7 @@ TEST(PlanTest, APassThatAnnouncesNothingDoesNotFillItsTarget)
 }
 
 /*
- * @brief A take-back asked from inside a frame is ACCEPTED and lands at the next frame head (review 19 Z22).
+ * @brief A take-back asked from inside a frame is ACCEPTED and lands at the next frame head.
  *
  * The one shape change whose caller cannot retry is the take-back (`~PassChain` / `~SceneView`), so it may not be
  * refused: a destructor asks once, and "refused" would mean the rows stay in the frame with a dead owner and the
@@ -1245,7 +1244,7 @@ TEST(PlanTest, ATakeBackAskedInsideAFrameLandsOnTheNextFrame)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     // NEVER PUBLISHED, so this frame's compile reports it - and the sink below runs INSIDE that compile.
@@ -1294,7 +1293,7 @@ TEST(PlanTest, ATakeBackThatWaitedLeavesRowsRegisteredAfterTheAskAlone)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     auto scene  = vn::make_shared<Scene>();
@@ -1346,7 +1345,7 @@ TEST(PlanTest, ATakeBackStillWaitingWhenTheEngineStopsIsApplied)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     auto scene  = vn::make_shared<Scene>();
@@ -1387,7 +1386,7 @@ TEST(PlanTest, ATakeBackWhileAFrameIsAnsweredWaitsForTheNextHead)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<GatedBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
     engine->setFrameThreading(FrameThreading::EngineThread, engine);
 
     auto camera = vn::make_shared<Camera>();
@@ -1428,7 +1427,7 @@ TEST(PlanTest, APrepareRefusesAPlanFromInsideItsOwnCompile)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera      = vn::make_shared<Camera>();
     auto unpublished = vn::make_shared<Scene>();
@@ -1470,7 +1469,7 @@ TEST(PlanTest, APlanFromAnotherThreadIsRefusedWhileThisOneCompiles)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera      = vn::make_shared<Camera>();
     auto unpublished = vn::make_shared<Scene>();

@@ -258,7 +258,7 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
      *
      * @param scene Scene, or null to disable scene features.
      */
-    void setScene(rptr<Scene> scene);
+    void setScene(rptr<Scene> scene) override;
 
     /** @brief Gets the bound scene (may be null). */
     rptr<Scene> scene() const;

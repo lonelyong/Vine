@@ -68,7 +68,7 @@ const uint VN_ALPHA_MODE_BLEND  = 2u;
 // per drawable costs one small write instead of a vertex-stream pass.
 // `model` is the drawable's world matrix (object -> world, column-major). It is the one place the world model is
 // published: the push range carries `view * model` only, so a HOST stage that needs the world matrix declares this
-// block and reads it. NO BUILT-IN STAGE READS `model` (review 18 Y8): the built-in vertex stages read the push
+// block and reads it. NO BUILT-IN STAGE READS `model`: the built-in vertex stages read the push
 // range's `model_view` and the normal matrix below.
 // `params.x` is the drawable's effective opacity (scene x node x geometry); `params.y` is the point size in framebuffer
 // pixels (the vertex stages write it to gl_PointSize; 1.0 when nobody authored one); z and w are reserved for the user

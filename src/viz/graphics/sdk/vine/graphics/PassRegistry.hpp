@@ -28,7 +28,7 @@ struct Plan;
  * - THE SAME RULE AS A PLAN, not a cheaper door: the bind rewrites `PassDesc::content`, the one storage a plan writes
  *   and a compile reads, so it takes the same gate (`RenderEngine::beginShapeChange`) and reports the same episode
  *   (`engine.pass.changed_during_frame`). It used to answer a plain bool without the gate, i.e. a silent no-op from a
- *   host's point of view and a race with the compile from the engine's (review 19 `Z2`).
+ *   host's point of view and a race with the compile from the engine's.
  * - A refused bind still reports ONE PassProtocolViolation per episode; the return value is the programmatic half of
  *   the same fact, so a caller does not have to read a diagnostic to learn that it must retry.
  */
@@ -122,7 +122,7 @@ class VN_GRAPHICS_API PassRegistry {
      * @param name Pass name (a plan's identity).
      * @return The registered node, or an empty handle when no row carries that name.
      */
-    [[nodiscard]] sptr<RenderPass> find(const String& name) const;
+    sptr<RenderPass> find(const String& name) const;
 
     /**
      * @brief Finds the pass @p owner stated under @p name (see RenderEngine::passFor).
@@ -131,7 +131,7 @@ class VN_GRAPHICS_API PassRegistry {
      * @param owner The scope that stated it.
      * @return The node, or an empty handle.
      */
-    [[nodiscard]] sptr<RenderPass> findFor(const String& name, const void* owner) const;
+    sptr<RenderPass> findFor(const String& name, const void* owner) const;
 
     /** @brief Gets how many passes are registered.
      *

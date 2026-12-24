@@ -7,8 +7,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <set>
-#include <vector>
 
 #include <vine/Buffer.hpp>
 #include <vine/Object.hpp>
@@ -146,7 +144,7 @@ struct VN_GRAPHICS_API FrameCallOutcome {
  *   asks, and a host that only needs the mode does not.
  * - A refusal still reports ONE PassProtocolViolation per episode (`engine.threading.refused_from_frame` /
  *   `refused_in_flight`); this value is the programmatic half of the same fact, so a host does not have to read a
- *   diagnostic to learn that its frames did not move (review 19 `Z3`).
+ *   diagnostic to learn that its frames did not move.
  * - No `operator bool`: a refusal is an ordinary answer here, and the conversion would let a caller read it as "nothing
  *   happened" without deciding whether to retry - the same reasoning `ContentBindOutcome` carries.
  */
@@ -277,7 +275,7 @@ class VN_GRAPHICS_API RenderEngine {
      * @param self The caller's own handle to this engine, kept alive for the call.
      * @return A handle over this engine's diagnostic route.
      */
-    [[nodiscard]] DiagnosticsHandle diagnostics(const sptr<RenderEngine>& self) noexcept;
+    DiagnosticsHandle diagnostics(const sptr<RenderEngine>& self) noexcept;
 
   public:
     /** @brief Gets the bound device.
@@ -369,7 +367,7 @@ class VN_GRAPHICS_API RenderEngine {
      *   not serve are counted in the same place.
      * - THE HOST IS NOT PART OF IT (see DiagnosticOrigin): a report the layer above injected through
      *   reportEngineProblem is counted by the route but not here, so "how many problems did the engine find"
-     *   stays decidable - a host bug and a wiring bug no longer read as one number (A-06 / CAP-87).
+     *   stays decidable - a host bug and a wiring bug no longer read as one number.
      * - Counted whether or not a sink is installed, so a host can gate on "did anything unexpected
      *   happen" without listening.
      *
@@ -411,28 +409,34 @@ class VN_GRAPHICS_API RenderEngine {
      * - THE HOST'S ENTRY, and that is what the origin records: a problem the layer above noticed is real
      *   and belongs on the same route (so the host's sink and the engine's log agree), but it is not an
      *   engine finding - diagnosticCount() leaves it out and diagnosticCount(DiagnosticOrigin::Host) counts
-     *   it (A-06).
+     *   it.
      * - NAMING NO CODE: the caller's sentence is all there is, so this is the migration form the gate
      *   ratchets; a report whose cause is known carries it as a RenderDiagnostic instead.
+     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21 / C26): the sink runs on the caller's thread and
+     *   may release its last reference, so the teardown lands when this call returns - never underneath the report.
      *
      * @param severity How bad the situation is.
      * @param category What it is about.
      * @param message  Human-readable detail, naming the object it is about.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message);
+    void reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message, const sptr<RenderEngine>& self);
 
     /** @brief Reports one problem as a whole diagnostic (see RenderDiagnostic).
      *
      * @details
      * - THE FORM THAT CARRIES A CODE: a compile problem names its cause (`engine.compile.*`), its subject (the pass)
      *   and its own severity, so a host can act on it and a test can assert on it rather than on the sentence.
-     * - DURING A COMPILE the value is COLLECTED, not emitted: the episode rule decides what is said out loud, and it
-     *   now keeps the whole diagnostic - so a problem the compile found is no longer flattened to one category on the
-     *   way out.
+     * - DURING A COMPILE the compile's own checks collect their findings in the session shape and its episode rule
+     *   emits the survivors (see `detail::SessionShape::reportPlanProblems`); this entry is the host / borrowed-handle
+     *   door and reports the diagnostic as it is called.
+     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21 / C26): the sink runs on the caller's thread and
+     *   may release its last reference, so the teardown lands when this call returns - never underneath the report.
      *
      * @param diagnostic What to report.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic);
+    void reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic, const sptr<RenderEngine>& self);
 
 
     /** @brief Attaches this engine to the device it borrows: ready to drive frames.
@@ -447,10 +451,14 @@ class VN_GRAPHICS_API RenderEngine {
      *   window, or "no presentation" for a display-less device), and marks the engine ready. The size announced
      *   before attach is NOT replayed here: the first frame hands it to the target at its head, the same path every
      *   later size takes (see frame()'s engine half).
+     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21 / C26): the device may report through this engine's
+     *   route while it is asked for its target, and the host's sink may release its last reference there; the teardown
+     *   lands when this call returns, after the engine's own ready state is written.
      *
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the engine is ready to render; false when it has no device or the device is not up.
      */
-    bool initialize();
+    bool initialize(const sptr<RenderEngine>& self);
 
     /** @brief Detaches from the device: unbinds the area's target and stops driving frames.
      *
@@ -465,8 +473,8 @@ class VN_GRAPHICS_API RenderEngine {
      *   a frame is using, and it joins the thread an answer runs on, so it takes the same lease `prepare()` takes. A
      *   call from a frame body (a diagnostic sink on the frame thread, a hook) or from another host thread mid-build
      *   tears NOTHING down and says why once (`engine.shutdown.refused_from_frame` / `refused_in_flight`) - a frame
-     *   asked for its own teardown cannot wait for itself, and a half-stopped pump is the state that wedged the engine
-     *   (review 19 `Z21`). A frame ANSWERED on the thread is waited for, as before.
+     *   asked for its own teardown cannot wait for itself, and a half-stopped pump is the state that wedged the engine.
+     *   A frame ANSWERED on the thread is waited for, as before.
      * - THE DESTRUCTOR DOES NOT GO THROUGH THIS VERB (`graphics-threading.md` 2.21): a destructor cannot be refused
      *   and has no later call to retry with, so it tears the session down directly (`teardown`). It can, because
      *   the frame's entries hold a reference (see `frame` / `prepare`): the last release always happens outside a
@@ -768,8 +776,7 @@ class VN_GRAPHICS_API RenderEngine {
      *   so two calls separated by a `frame()` or a resize CAN answer differently. What a host relies on is the other
      *   half: it asks once at the head of its per-frame update and hands that ONE value to `SceneView::update` /
      *   `PassChain::update`, which is what makes every object of one frame see the same context. Only
-     *   `elapsed_seconds` moves with the frame clock, once per `frame()` (review 19 `Z4`: the sentence here used to
-     *   say "the same answer all frame" while the fields were read live).
+     *   `elapsed_seconds` moves with the frame clock, once per `frame()`.
      * - THE TIME IS ONE FRAME BEHIND: it is the interval between the two most recent frames, measured at the head of
      *   `frame()` - the value a consumer of "how fast is the loop running" wants, and the price of keeping this call
      *   free of side effects. It is wall-clock; a host that needs a fixed step keeps its own clock.
@@ -916,7 +923,7 @@ class VN_GRAPHICS_API RenderEngine {
      * @param name Pass name (a plan's identity).
      * @return The registered node, or an empty handle when no row carries that name.
      */
-    [[nodiscard]] sptr<RenderPass> pass(const String& name) const;
+    sptr<RenderPass> pass(const String& name) const;
 
     /**
      * @brief Finds the pass @p owner stated under @p name.
@@ -930,7 +937,7 @@ class VN_GRAPHICS_API RenderEngine {
      * @param owner The scope that stated it (null: any row, as pass(name)).
      * @return The node, or an empty handle.
      */
-    [[nodiscard]] sptr<RenderPass> passFor(const String& name, const void* owner) const;
+    sptr<RenderPass> passFor(const String& name, const void* owner) const;
 
     /** @brief Answers the session shape this engine runs, as a value (the inverse of applyPlan).
      *
@@ -1054,28 +1061,34 @@ class VN_GRAPHICS_API RenderEngine {
      * - It names the value the object has CACHED (`Geometry::cachedDescription()` / `ShaderProgram::cachedDescription()`)
      *   and never builds one, so it allocates nothing and writes no cache: a revision nobody has described has nothing
      *   resident, and a superseded revision ends at the frame end that finds its value ended.
+     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21 / C26): the backend may report through this engine's
+     *   route while it releases, and the host's sink may release its last reference there; the teardown lands when
+     *   this call returns.
      *
      * @param content Content object to evict; null is refused.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the object was recognized and the release was accepted; false when it is not content,
      *         no device is bound, or the backend cannot park the release safely.
      */
-    bool releaseContent(rptr<const Object> content);
+    bool releaseContent(rptr<const Object> content, const sptr<RenderEngine>& self);
 
     /**
      * @brief Releases the GPU residency of a material asset (recognized no-op: materials keep no GPU table).
      *
      * @param material The material asset.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the release was accepted; false when no device is bound.
      */
-    bool releaseContent(const Material& material);
+    bool releaseContent(const Material& material, const sptr<RenderEngine>& self);
 
     /**
      * @brief Releases the GPU residency of a material instance (recognized no-op: materials keep no GPU table).
      *
      * @param instance The material instance.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the release was accepted; false when no device is bound.
      */
-    bool releaseContent(const MaterialInstance& instance);
+    bool releaseContent(const MaterialInstance& instance, const sptr<RenderEngine>& self);
 
     /** @brief Releases the GPU residency of the streams a geometry reads from @p buffer (see RenderDevice).
      *
@@ -1084,16 +1097,18 @@ class VN_GRAPHICS_API RenderEngine {
      *   it uploads the stream again. To drop every stream of a geometry, release the Geometry.
      *
      * @param buffer Vertex or instance stream buffer.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the buffer was recognized and the release was accepted.
      */
-    bool releaseContent(const vn::Buffer<float>& buffer);
+    bool releaseContent(const vn::Buffer<float>& buffer, const sptr<RenderEngine>& self);
 
     /** @brief Releases the GPU residency of the index stream read from @p buffer (see RenderDevice).
      *
      * @param buffer Index buffer.
+     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the buffer was recognized and the release was accepted.
      */
-    bool releaseContent(const vn::Buffer<std::uint32_t>& buffer);
+    bool releaseContent(const vn::Buffer<std::uint32_t>& buffer, const sptr<RenderEngine>& self);
 
     /** @brief Gets the number of registered passes.
      *
@@ -1109,7 +1124,7 @@ class VN_GRAPHICS_API RenderEngine {
      * - A SHAPE CHANGE LIKE A PLAN (`G4` / C20): refused with `ContentBindOutcome::Status::Refused` while this engine
      *   is building or answering a frame, reported once per episode as `engine.pass.changed_during_frame`. The
      *   declaration is what a compile walks, so the two doors onto it answer the same rule instead of one of them
-     *   being the unstated exception (review 19 `Z2`); the same call is accepted between frames.
+     *   being the unstated exception; the same call is accepted between frames.
      *
      * @param pass    Pass in the engine's table (an empty handle answers NotRegistered).
      * @param content New content scene; null clears the binding (a base scene pass then draws nothing).
@@ -1209,20 +1224,6 @@ class VN_GRAPHICS_API RenderEngine {
      * @return true when @p area is this engine's own.
      */
     bool drivesArea(rptr<const RenderArea> area) const noexcept;
-
-    /** @brief Records the area's size for the frame; the next frame's head hands it to the target.
-     *
-     * @details
-     * - The engine's ONE size announcement (see RenderArea::resize): recorded even with no device yet
-     *   (the frame context is what the passes read), and applied at the frame head when it changed. Only the
-     *   engine's own area is heard (see createArea) - a frame laid out on another window's size would be a silent
-     *   disagreement.
-     *
-     * @param from   Area announcing (the engine's own is the only one it acts on).
-     * @param width  Area width in pixels (> 0; the caller refuses the rest).
-     * @param height Area height in pixels (> 0).
-     */
-    void announceAreaSize(rptr<const RenderArea> from, int width, int height);
 
     /** @brief Compiles this frame's declarations into the table the frame runs from (see FrameTable).
      *
@@ -1328,7 +1329,7 @@ class VN_GRAPHICS_API RenderEngine {
      *   frame no longer announces them.
      * - A DEFERRED TAKE-BACK RECORDS ITSELF IN A LIST THAT CAN GROW (`G10`), so this call may allocate and is not
      *   `noexcept`: its caller is a destructor (`~PassChain`, `~SceneView`) with no later call to retry, so under
-     *   memory exhaustion that destructor terminates - the cost of never dropping a take-back (review 19 `Z22`).
+     *   memory exhaustion that destructor terminates - the cost of never dropping a take-back.
      *
      * @param owner Owner whose passes are taken back (null is a no-op: unowned passes belong to whoever added them).
      * @param self The caller's own handle to this engine, kept alive for the call.
@@ -1370,7 +1371,7 @@ class VN_GRAPHICS_API RenderEngine {
     bool          initialized_         = false;
     // The frame clock (see frameContext): the head of frame() takes one reading and keeps the interval between the two
     // most recent frames in `frame_context_`, which is what a consumer asking "how fast is this loop running" wants.
-    // Measured here and nowhere else, so two overlays cannot window the same frame differently (BC-25).
+    // Measured here and nowhere else, so two overlays cannot window the same frame differently.
     FrameContext                           frame_context_{};
     std::chrono::steady_clock::time_point   last_frame_tick_{};
     bool                                    frame_tick_taken_ = false;

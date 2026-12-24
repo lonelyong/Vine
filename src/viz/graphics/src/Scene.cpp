@@ -146,7 +146,7 @@ void Scene::setVisible(bool visible)
     // NO ANNOUNCEMENT, AND NO WALK. The flag is read where the derived table is built (ScenePublisher::ensureRows), so
     // hiding a scene empties its next publication by the same call that would have rebuilt it, and showing it again
     // rebuilds from the tree that never left - while an announcement here would invalidate every node's box for a
-    // switch no node states (review 22 `Z29`).
+    // switch no node states.
 }
 
 float Scene::opacity() const
@@ -156,7 +156,7 @@ float Scene::opacity() const
 
 void Scene::setOpacity(float opacity)
 {
-    // Clamped where it is authored, like Node::setOpacity (review 17 W9): the fold is a product of fractions, and a
+    // Clamped where it is authored, like Node::setOpacity: the fold is a product of fractions, and a
     // multiplier outside the range has no meaning the picture could express.
     opacity = std::clamp(opacity, 0.0f, 1.0f);
     if (opacity_ == opacity) {
@@ -189,7 +189,7 @@ void Scene::setRoot(sptr<Node> root)
     detail::announceLayerChange();
     // NO CONTENT ANNOUNCEMENT: the derived table records WHICH root it describes (`ScenePublisher::baked_root_`), so
     // the swap is caught by identity on the next collect - and announcing on the new tree would invalidate every box
-    // of a tree that is only now being adopted (review 22 `Z30`).
+    // of a tree that is only now being adopted.
 }
 
 bool Scene::hasRootedRoot() const
@@ -211,7 +211,7 @@ void Scene::clear()
         return;
     }
     // The table follows the root by IDENTITY (see ScenePublisher::ensureRows): dropping the share here is all it takes
-    // for the next collect to answer an empty picture, and the publication cache is reset then (review 22 `Z30`).
+    // for the next collect to answer an empty picture, and the publication cache is reset then.
     root_.reset();
     detail::announceLayerChange();
 }

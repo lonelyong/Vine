@@ -19,9 +19,10 @@
  * - ORIGIN IS ENGINE, SEVERITY IS WARNING: these reports describe a declaration the engine could not honour,
  *   not a failure of the device. A site that really cannot draw at all still reports through this builder -
  *   the picture it describes is the missing part, not the whole frame.
- * - NOT A PUBLIC BUILDER. `RenderEngine::reportEngineProblem(const RenderDiagnostic&)` is the public door;
- *   the values handed to it are built by this header and by `detail::compileProblem` (which differs only in
- *   the defaults it carries for the compile's own call sites).
+ * - NOT A PUBLIC BUILDER. `RenderEngine::reportEngineProblem(const RenderDiagnostic&, self)` is the public door
+ *   for a host or a borrowed handle; engine-internal sites already under their public entry's `self` guard hand
+ *   the same value to `Diagnostics::report` directly. The values are built by this header and by
+ *   `detail::compileProblem` (which differs only in the defaults it carries for the compile's own call sites).
  */
 namespace VN_ROOT_NS
 {

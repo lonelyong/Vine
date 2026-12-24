@@ -20,6 +20,8 @@
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/FrameDescription.hpp>
 #include <vine/graphics/PassDesc.hpp>
+#include <vine/graphics/PictureStyle.hpp>
+#include <vine/graphics/Sampler.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/RenderTarget.hpp>
@@ -34,6 +36,15 @@
 
 using namespace vn::graphics;
 using vn::sptr;
+
+static_assert(noexcept(DepthRange{} == DepthRange{}));
+static_assert(noexcept(DepthState{} == DepthState{}));
+static_assert(noexcept(BlendState{} == BlendState{}));
+static_assert(noexcept(PolygonOffset{} == PolygonOffset{}));
+static_assert(noexcept(RenderState{} == RenderState{}));
+static_assert(noexcept(ResolvedRenderState{} == ResolvedRenderState{}));
+static_assert(noexcept(Sampler{} == Sampler{}));
+static_assert(noexcept(PictureStyle{} == PictureStyle{}));
 
 namespace
 {

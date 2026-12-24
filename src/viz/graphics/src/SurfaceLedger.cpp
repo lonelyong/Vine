@@ -41,22 +41,6 @@ sptr<RenderArea> SurfaceLedger::createArea(const sptr<RenderEngine>& engine)
     return area;
 }
 
-void SurfaceLedger::announce(rptr<const RenderArea> from, int width, int height)
-{
-    if (width <= 0 || height <= 0) {
-        return;
-    }
-    // ONLY the engine's own area feeds the frame context (see createArea): letting anything else through would lay
-    // this frame's passes out on another window's size.
-    if (from == nullptr || area_ == nullptr || area_.get() != from) {
-        return;
-    }
-    // Recorded even when there is no device yet: the frame context is what the passes lay themselves out on, and the
-    // first frame hands it to the target at its head (see applyFrameSize) - one place that resizes a swapchain.
-    width_  = width;
-    height_ = height;
-}
-
 void SurfaceLedger::attach(RenderBackend& device)
 {
     // A device that brings up a window of its OWN (the host named none) is asked for that target here, once: the
@@ -139,12 +123,14 @@ void SurfaceLedger::forgetFrameSize() noexcept
 
 int SurfaceLedger::width() const noexcept
 {
-    return width_;
+    // The AREA owns the announcement (RenderArea::resize): one fact, one home. Read it from there rather than keep
+    // a second copy the two could drift on.
+    return area_ != nullptr ? area_->width_ : 0;
 }
 
 int SurfaceLedger::height() const noexcept
 {
-    return height_;
+    return area_ != nullptr ? area_->height_ : 0;
 }
 
 double SurfaceLedger::pixelRatio() const noexcept

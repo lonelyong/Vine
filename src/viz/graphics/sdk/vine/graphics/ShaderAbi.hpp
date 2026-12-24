@@ -148,7 +148,7 @@ inline constexpr float kFarClipZ = 0.0F;
  *   PUBLISHED: the push range carries `view * model` and no separate model matrix (see VinePushRange), so a host stage
  *   that needs the world matrix declares this block and reads `vn_draw.model`. The backend packs it for every
  *   recorded command (`packDrawBlock`).
- * - NO BUILT-IN STAGE READS `model` (review 18 Y8). The built-in vertex stages need the push range's `model_view` and
+ * - NO BUILT-IN STAGE READS `model`. The built-in vertex stages need the push range's `model_view` and
  *   the normal matrix below; the member is the host-facing half the block publishes. It is packed for every draw
  *   either way - removing it is a decision for the batch that changes this block's shape (an ABI change), not a
  *   per-frame saving invented here.

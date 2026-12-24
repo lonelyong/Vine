@@ -156,7 +156,7 @@ FrameTable SessionShape::frameTable(std::span<const PassCost> answered) const
     return table;
 }
 
-PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device)
+PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects)
 {
     // The host's own bindings serve names too (see RenderEngine::publish), so validation must know them or it would
     // refuse a plan that reads a picture the host hands in. A SCOPED plan also reads names its siblings publish: those
@@ -190,17 +190,18 @@ PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, PlanScop
     }
     if (!result.problems.empty()) {
         // ALL OR NOTHING: a half-applied shape would be a shape nobody declared. The answer is the return value; the
-        // diagnostic is for the log, one per problem per CALL (a host call, not a frame, so the call is the episode).
+        // diagnostic is for the log, one per problem per CALL (a host call, not a frame, so the call is the episode) -
+        // collected here and emitted after the engine releases the phase gate (see PendingEffects).
         for (const PlanProblem& problem : result.problems) {
-            diagnostics_.report(detail::engineProblem(u8"engine.compile.plan_refused",
-                                                      vn::graphics::DiagnosticCategory::PassProtocolViolation,
-                                                      String(u8"plan refused [") + planCodeText(problem.code) + String(u8"]: ") + problem.detail));
+            effects.reports.push_back(detail::engineProblem(u8"engine.compile.plan_refused",
+                                                            vn::graphics::DiagnosticCategory::PassProtocolViolation,
+                                                            String(u8"plan refused [") + planCodeText(problem.code) + String(u8"]: ") + problem.detail));
         }
         result.outcome = PlanResult::Outcome::Invalid;
         return result;
     }
 
-    applyPlanRows(plan, owner, scope, device);
+    applyPlanRows(plan, owner, scope, effects);
     return result;
 }
 
@@ -247,7 +248,7 @@ void SessionShape::appendSurvivingTransientConflicts(const Plan& plan, const voi
     }
 }
 
-void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device)
+void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects)
 {
     // A SHAPE CHANGE INVALIDATES THE LAST COMPILE'S PASS PUBLICATIONS: their passes may be removed, re-pointed or
     // renamed here, so `resolve()` must not read a row through a stale identity until the next frame compiles.
@@ -276,7 +277,7 @@ void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope 
     // already lets go of its own copy on return), so dropping it here ends the node before phase 2 allocates the
     // replacement - the same lifetime the borrowed-pointer list had.
     for (sptr<RenderPass>& pass : doomed) {
-        removePass(pass, device);
+        removePass(pass, effects);
         pass.reset();
     }
 
@@ -309,11 +310,11 @@ void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope 
         const void* existing_owner = nullptr;
         if (existing != nullptr) {
             existing_owner = existing->owner;
-            removePass(existing->pass, device);
+            removePass(existing->pass, effects);
         }
 
         Slot slot;
-        slot.pass  = makePassNode(desc);
+        slot.pass  = makePassNode(desc, effects);
         slot.order = order;
         slot.owner = owner != nullptr ? owner : existing_owner;
         insertSlot(std::move(slot));
@@ -351,11 +352,11 @@ rptr<Scene> SessionShape::contentOf(const sptr<RenderPass>& pass) const
     return nullptr;
 }
 
-void SessionShape::removePassesOwnedBy(const void* owner, RenderBackend* device)
+void SessionShape::removePassesOwnedBy(const void* owner, PendingEffects& effects)
 {
     // EVERY row of that owner: the bound is the ticket not handed out yet, so every row that exists now is inside
     // it. (A deferred take-back passes the ticket it recorded when it was asked, see applyDeferredTakeBacks.)
-    removeOwnedRows(owner, next_registration_, device);
+    removeOwnedRows(owner, next_registration_, effects);
 }
 
 void SessionShape::deferTakeBack(const void* owner)
@@ -380,11 +381,33 @@ void SessionShape::applyDeferredTakeBacks(RenderBackend* device)
         asked.swap(deferred_take_backs_);
     }
     for (const DeferredTakeBack& request : asked) {
-        removeOwnedRows(request.owner, request.registration, device);
+        PendingEffects effects;
+        removeOwnedRows(request.owner, request.registration, effects);
+        flushShapeChange(effects, device);
     }
 }
 
-void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, RenderBackend* device)
+void SessionShape::flushShapeChange(const PendingEffects& effects, RenderBackend* device)
+{
+    // THE EFFECTS RUN OUTSIDE THE GATE (see PendingEffects): releases first, matching the order a removal took before
+    // it was split, then the collected reports. A sink may therefore re-enter the engine without deadlocking.
+    if (device != nullptr) {
+        for (const PendingEffects::Release& release : effects.releases) {
+            if (release.pass == nullptr) {
+                continue;
+            }
+            device->releasePass(release.pass.get());
+            if (release.target != nullptr) {
+                device->releaseRenderTarget(release.target);
+            }
+        }
+    }
+    for (const RenderDiagnostic& diagnostic : effects.reports) {
+        diagnostics_.report(diagnostic);
+    }
+}
+
+void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, PendingEffects& effects)
 {
     if (owner == nullptr) {
         return; // unowned passes belong to whoever added them; no chain can take them back
@@ -399,7 +422,7 @@ void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, Rend
         }
     }
     for (sptr<RenderPass>& pass : doomed) {
-        removePass(pass, device);
+        removePass(pass, effects);
         pass.reset();
     }
 }
@@ -437,7 +460,7 @@ sptr<RenderPass> SessionShape::insertSlot(Slot slot)
     return registered->pass;
 }
 
-sptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
+sptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc, PendingEffects& effects)
 {
     // The declaration is turned into the engine's ONE node type ONCE, and the node then IS the declaration
     // (RenderPass::declaration): a descriptor-declared pass and a hand-built one cannot drift apart, because by the
@@ -459,10 +482,10 @@ sptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
         const DepthView declared = *adopted.depth_view;
         if (declared.isValid() && declared.layer() != 0) {
             if (layered_depth_reported_.shouldReport()) {
-                diagnostics_.report(detail::engineProblem(u8"engine.compile.layered_depth_refused",
-                                                          vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                                          u8"a pass names a layered depth view; layered targets are not built yet, so "
-                                                          u8"the declaration is refused"));
+                effects.reports.push_back(detail::engineProblem(u8"engine.compile.layered_depth_refused",
+                                                                vn::graphics::DiagnosticCategory::UnsupportedRequest,
+                                                                u8"a pass names a layered depth view; layered targets are not built yet, so "
+                                                                u8"the declaration is refused"));
             }
             adopted.depth_view.reset();
         }
@@ -470,10 +493,10 @@ sptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
             const DepthView current = adopted.target.target()->sharedDepth();
             if (current.isValid() && current.target() != declared.target()) {
                 if (depth_view_conflicts_.insert(std::make_pair(adopted.target.target(), declared.target())).second) {
-                    diagnostics_.report(detail::engineProblem(u8"engine.compile.depth_view_conflict",
-                                                              vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                                              u8"two passes name different depth views for one target; the first "
-                                                              u8"declaration stands and this one is refused"));
+                    effects.reports.push_back(detail::engineProblem(u8"engine.compile.depth_view_conflict",
+                                                                    vn::graphics::DiagnosticCategory::UnsupportedRequest,
+                                                                    u8"two passes name different depth views for one target; the first "
+                                                                    u8"declaration stands and this one is refused"));
                 }
                 adopted.depth_view.reset();
             }
@@ -483,7 +506,7 @@ sptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc)
     return node;
 }
 
-void SessionShape::removePass(const sptr<RenderPass>& pass, RenderBackend* device)
+void SessionShape::removePass(const sptr<RenderPass>& pass, PendingEffects& effects)
 {
     // THE INVOCATION MAY BE THE PASS' LAST REFERENCE (its slot is one, and a host that just added a pass and forgot
     // its handle has nothing else), so hold it for the length of this call: the erase below can drop the last count,
@@ -504,16 +527,18 @@ void SessionShape::removePass(const sptr<RenderPass>& pass, RenderBackend* devic
     slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&keep_alive](const Slot& slot) { return slot.pass == keep_alive; }), slots_.end());
 
     // A pass is registered at most once, so any removal drops its only user:
-    // release the backend state it retained — keyed by the pass itself (see
+    // record the backend state it retained — keyed by the pass itself (see
     // RenderDevice::releasePass) — plus any off-screen target the pass owns. A
     // TRANSIENT it declared is not its own (this engine owns it, and the next compile lets it go when nothing
     // declares it any more), so it is not released here: that would hand the backend a target the engine still
-    // holds for another pass declaring the same one.
-    if (device != nullptr && keep_alive != nullptr && slots_.size() != old_size) {
-        device->releasePass(keep_alive.get());
-        if (rptr<RenderTarget> target = keep_alive->renderTarget(); target != nullptr && target != transient_owned) {
-            device->releaseRenderTarget(target);
+    // holds for another pass declaring the same one. The handle travels in @p effects, keeping the pass (and the
+    // borrowed target) alive until the caller runs the release after unlocking the phase gate.
+    if (keep_alive != nullptr && slots_.size() != old_size) {
+        rptr<RenderTarget> owned_target = keep_alive->renderTarget();
+        if (owned_target == transient_owned) {
+            owned_target = nullptr;
         }
+        effects.releases.push_back(PendingEffects::Release{ keep_alive, owned_target });
     }
 }
 

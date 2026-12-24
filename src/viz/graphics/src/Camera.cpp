@@ -80,7 +80,7 @@ void Camera::lookAt(const Vec3d& eye, const Vec3d& target, const Vec3d& up)
 
 void Camera::setPerspective(double fovy, double zNear, double zFar)
 {
-    // A PROJECTION THAT CANNOT EXIST IS REFUSED HERE, NOT COMPILED INTO A BLACK FRAME (`G4`, review 42 `F6`): the
+    // A PROJECTION THAT CANNOT EXIST IS REFUSED HERE, NOT COMPILED INTO A BLACK FRAME (`G4`): the
     // matrix takes `1 / tan(fovy / 2)`, which is zero or infinite at 0 and 180 degrees, and divides by
     // `(z_near - z_far)`, which is zero when the planes meet - so each of those states produced a matrix of NaNs, and a
     // frame drew nothing at all without a report (a camera is a value; the throw is the `Texture` precedent).
@@ -102,7 +102,7 @@ void Camera::setPerspective(double fovy, double zNear, double zFar)
 
 void Camera::setOrthographic(double left, double right, double bottom, double top, double zNear, double zFar)
 {
-    // THE SAME RULE AS setPerspective (`G4`, review 42 `F6`): `vn::math::ortho` divides by `(right - left)`,
+    // THE SAME RULE AS setPerspective (`G4`): `vn::math::ortho` divides by `(right - left)`,
     // `(top - bottom)` and `(z_far - z_near)`, so a window with no width or height, or two planes that meet, builds an
     // infinite matrix that draws nothing with no report. A MIRRORED window (left > right, bottom > top) is LEGAL - it
     // flips that axis, which is how a flipped picture is stated - so the test is "not degenerate", not a range, and
@@ -233,7 +233,7 @@ std::optional<vn::geom::spatial::Rayd> CameraSnapshot::screenRay(const vn::math:
     // nowhere else - is what makes the segment between the two points the pixel's whole ray for a PERSPECTIVE and an
     // ORTHOGRAPHIC camera alike. A clip depth of 0 is not an end: for an orthographic projection it is the MIDDLE of
     // the range, so a ray starting there puts everything nearer than half the frustum behind its own origin, and
-    // `Ray::intersectTriangle` rejects `t < 0` (review 17 W1).
+    // `Ray::intersectTriangle` rejects `t < 0`.
     //
     // Nothing here reads the DEVICE convention (reverse-Z, near at 1): a snapshot never carries one - the backend
     // folds into it at the one boundary (see Camera::projectionMatrix's note). Which of the two points is NEAR is

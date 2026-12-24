@@ -161,7 +161,7 @@ TEST(PublicationStoreTest, ABindingOverridesTheScenesLatestPublication)
     EXPECT_EQ(store.sourceFor(scene, store.publicationFor(scene)), nullptr) << "nothing published or bound names no source";
 
     // "DRAW NOTHING" IS NOT "NO OVERRIDE": the withdrawal is its own verb, and it hands the scene's latest picture
-    // back. One spelling for the two facts would make the override a one-way door (review 19 Z6).
+    // back. One spelling for the two facts would make the override a one-way door.
     store.unbindSnapshot(scene);
     EXPECT_EQ(store.publicationFor(scene).revision(), second.revision()) << "with no override, a frame takes the scene's latest publication again";
     EXPECT_EQ(store.bindingCount(), 0U);

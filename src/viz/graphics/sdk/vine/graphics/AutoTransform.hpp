@@ -234,7 +234,7 @@ class VN_GRAPHICS_API AutoTransform : public Group {
      *   cancelled by it and a parent scale is inherited (see the class note).
      * - With autoScaleToScreen() the scale is uniform and derived from the viewport; otherwise the authored scale()
      *   is used. A view without a viewport keeps the authored scale.
-     * - IT KEEPS ITS IDENTITY UNTIL THE NODE CHANGES (`G4`, review 19 `Z5`): every mutator of a fact this value carries
+     * - IT KEEPS ITS IDENTITY UNTIL THE NODE CHANGES (`G4`): every mutator of a fact this value carries
      *   rebuilds it, so an unchanged node answers the SAME object on every call - which is what lets a publication
      *   compare two rows' placements by identity instead of re-reading the node. The value itself never changes.
      *

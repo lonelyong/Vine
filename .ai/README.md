@@ -1096,6 +1096,24 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   becomes a frame-interval lifecycle verb (waits for the content half too, refuses the interval's own thread with
   `engine.device.refused_from_frame`). `test_graphics` 832/832 cases, no signature/layout change, 12 static gates
   green.
+- `graphics-2026-12-24-review-60-elegance-conventions-clarity-maintainability-extensibility.md` — the sixtieth pass,
+  a quality pass over the graphics SDK/src/shaders/tests: `[[nodiscard]]` removed from pure query getters, hand-written
+  equality lists defaulted `noexcept` (six SDK values, `Sampler`/`PictureStyle`, internal rows; `ProgramVariant`
+  compares `bits()`), `PassChain`/`RenderArea` made non-copyable and the unreachable `PassChain::commit` belt removed,
+  `BuiltinPipelineBuilder`'s present/transparent/lighting rows extracted to one helper each, the backend registry's
+  virtual factory calls moved outside its lock (with a re-entrant factory case), historical review/audit identifiers
+  stripped from comments and shaders, and unused public-header includes removed. `test_graphics` 833/833 cases, no
+  public signature/layout change; the missing `self` guard on `RenderEngine::initialize()`/`reportEngineProblem` was
+  carried into review 61.
+- `graphics-2026-12-24-review-61-lifetime-routes-and-callback-boundaries.md` — the sixty-first pass, completing the
+  deferred `self`-guard API batch and consolidating lifetime/callback design: `RenderEngine::initialize`,
+  `reportEngineProblem`, `releaseContent` and `createArea` keep the caller's handle for the call; plan/take-back
+  effects (`PendingEffects`) report and release backend state after the phase gate is released; `Diagnostics` holds
+  one shared state and `RenderDevice` walks a lock-guarded route snapshot (ABI 41u); `~RenderEngine` silences its
+  sink and detaches its route before teardown; `SurfaceLedger` reads the area's single size and `applyStateDefaults`
+  delegates to `resolveRenderState`; `SceneView` null-scene rebind and `CameraManipulator::setScene` hook; callback
+  snapshots in `ResizeParticipant`/`PassChain` and per-cause `RenderArea` episodes. `test_graphics` 843/843 cases,
+  `test_vk` 367/369 (2 environment skips), `VN_RENDER_BACKEND_ABI_VERSION` 41u.
 - `async-2026-11-27-review-1.md` — the first async pass: **what `Destroy` assumes, who owns a completion, and which thread
   the continuation runs on** (the 28 headers read line by line against the design page's contracts; the suite read by its
   index; three standalone ASan probes outside the tree are the evidence the suite does not carry). Six findings -

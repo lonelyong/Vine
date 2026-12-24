@@ -51,7 +51,6 @@ class SurfaceLedger; // the ONE creator (createArea), which owns the result (see
  */
 class VN_GRAPHICS_API RenderArea {
   public:
-    friend class RenderEngine;        // answers whether this area is the one its engine drives
     friend class detail::SurfaceLedger; // the ONE creator (createArea), which owns the result
 
     /** @brief Destroys the area: the view stops naming it; the pass stays registered and the view keeps its
@@ -63,6 +62,10 @@ class VN_GRAPHICS_API RenderArea {
      * control keeps an area whose lease is empty (see engine()), which reports no presentation instead of failing.
      */
     ~RenderArea();
+
+    /** @brief An area is the engine's one surface proxy: copying would leave two handles detaching one view. */
+    RenderArea(const RenderArea&) = delete;
+    RenderArea& operator=(const RenderArea&) = delete;
 
   public:
     /** @brief Declares that @p view presents this area: the pass of the chain the view adopted.
@@ -138,7 +141,7 @@ class VN_GRAPHICS_API RenderArea {
      * @return The presenting pass, or an empty handle (nothing presents this area, the view has no window pass yet,
      *         or the declared pass left the frame).
      */
-    [[nodiscard]] sptr<RenderPass> presentingPass() const;
+    sptr<RenderPass> presentingPass() const;
 
     /** @brief Gets the view this area is presented by, or null.
      *
@@ -265,7 +268,9 @@ class VN_GRAPHICS_API RenderArea {
     int                          width_       = 0;
     int                          height_      = 0;
     double                       pixel_ratio_ = 1.0;
-    ReportOnce                   refused_{};
+    ReportOnce                   picture_declared_{};
+    ReportOnce                   no_chain_{};
+    ReportOnce                   view_foreign_{};
     ReportOnce                   unregistered_{};
     ReportOnce                   not_the_engines_{};
 };

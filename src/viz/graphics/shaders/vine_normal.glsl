@@ -8,7 +8,7 @@
 // shear left by a non-uniform parent scale, an instance matrix that carries one) turns a normal by the INVERSE
 // TRANSPOSE. Multiplying the normal by the matrix itself keeps the direction only while the placement is rigid or
 // uniformly scaled; under a non-uniform scale it sends the normal toward the stretched axis instead of away from it,
-// and the surface is lit from a direction it does not have, with nothing reported (review 11 V2, review 18 Y8).
+// and the surface is lit from a direction it does not have, with nothing reported.
 //
 // THE TWO FACTORS, AND WHERE EACH LIVES (ADR-2026-12-21, graphics-shader-params.md 2.9):
 //   - the DRAW factor - transpose(inverse(mat3(view * model))) - is constant per draw, so the backend packs it once

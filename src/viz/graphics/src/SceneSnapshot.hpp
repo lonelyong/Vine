@@ -25,8 +25,7 @@ namespace detail
  * - `table` makes the version a TABLE IDENTITY rather than a clock. `epoch` and the two generations are counters the
  *   described tree (or the publisher's own refresh steps) owns, and two different trees reach the same number -
  *   a tree built by the same builder counts the same announcements. `table` moves on every rebuild and every reset
- *   instead, so a replaced or cleared root is a different table even when its epoch happens to agree (review 22
- *   `Z30`).
+ *   instead, so a replaced or cleared root is a different table even when its epoch happens to agree.
  * - `epoch` still carries what a rebuild cannot see for free: the INCREMENTAL edit path re-folds rows in place, and
  *   that path bumps the root's epoch without replacing the table.
  */
@@ -46,7 +45,7 @@ struct RowsVersion {
      * @param other The value to compare against.
      * @return true when every part is equal.
      */
-    bool operator==(const RowsVersion& other) const = default;
+    bool operator==(const RowsVersion& other) const noexcept = default;
 };
 
 /**

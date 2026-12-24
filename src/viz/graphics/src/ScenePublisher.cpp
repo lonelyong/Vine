@@ -185,7 +185,7 @@ SceneSnapshotPtr ScenePublisher::snapshot() const
 {
     // INSIDE AN EDIT BATCH THE ANSWER IS THE PREVIOUS PUBLICATION - one value, the one `publish()` answers
     // `InsideBatch` with - so a query, a frame source and a frame agree on "the state the batch started from" no matter
-    // what the batch has edited so far (review 22 `Z31`). Building from the live rows here used to let a clear or a
+    // what the batch has edited so far. Building from the live rows here used to let a clear or a
     // root swap inside the batch discard the cache, and the query then answered the half-edited tree.
     if (edit_depth_ > 0) {
         return published_snapshot_.valid() ? published_snapshot_.published() : emptyPublication();
@@ -213,7 +213,7 @@ SceneSnapshotPtr ScenePublisher::snapshot() const
 
 const SceneBake& ScenePublisher::ensureRows() const
 {
-    // A SCENE THAT DRAWS NOTHING HAS AN EMPTY TABLE, and "nothing" is two states with ONE answer (review 22 `Z29`):
+    // A SCENE THAT DRAWS NOTHING HAS AN EMPTY TABLE, and "nothing" is two states with ONE answer:
     // no rooted root (see Scene::setRoot) and a scene whose own visibility is off. The flag is read HERE - where the
     // table is built - so the publication a frame draws and the content query say the same thing about it: a hidden
     // scene's next publication is empty, and because the live objects keep their own share of every description,
@@ -222,7 +222,7 @@ const SceneBake& ScenePublisher::ensureRows() const
         return resetToEmpty();
     }
 
-    // WHICH TABLE IS THIS - THE ROOT'S IDENTITY, NOT ITS COUNTER (review 22 `Z30`). A content epoch is a number the
+    // WHICH TABLE IS THIS - THE ROOT'S IDENTITY, NOT ITS COUNTER. A content epoch is a number the
     // described tree owns: it starts at 0 for every node, and two trees built by the same builder reach the same value
     // - so a scene that adopts a new tree would be served the previous tree's rows, through raw node pointers that
     // tree no longer owns. With the identity matched, the epoch is the cheap "did a node announce" clock, and the two
@@ -289,7 +289,7 @@ const SceneBake& ScenePublisher::resetToEmpty() const
     publication_cache_.reset();
     // AN EMPTY TABLE IS A TABLE OF ITS OWN: the generation moves and the recorded root is forgotten, so a scene that
     // is cleared (or hidden) and then re-rooted cannot inherit "nothing to draw" - the identity guard in ensureRows
-    // rebuilds, and the version moves for every reader (review 22 `Z30`'s cleared-scene variant).
+    // rebuilds, and the version moves for every reader (the cleared-scene variant).
     ++table_generation_;
     baked_root_ = NodeId{};
     return *content_bake_;
@@ -298,7 +298,7 @@ const SceneBake& ScenePublisher::resetToEmpty() const
 ScenePublisher::GraphScan ScenePublisher::rowsStillMatchTheGraph() const
 {
     GraphScan scan;
-    // THE TABLE'S ROOT is not re-checked here: `ensureRows` owns that answer (`baked_root_`, review 22 `Z30`), so
+    // THE TABLE'S ROOT is not re-checked here: `ensureRows` owns that answer (`baked_root_`), so
     // this scan only asks whether the SHAPE below that root still lines up with the graph.
     if (content_bake_ == nullptr || content_bake_->rows.empty() ||
         content_bake_->nodes.size() != content_bake_->rows.size() ||
@@ -405,7 +405,7 @@ void ScenePublisher::rebuildRows() const
 {
     // A FRESH TABLE SAYS SO TWICE: its generation moves, so a publication built from it can never be mistaken for the
     // previous table's (see RowsVersion); and it records WHICH root it describes, so the next collect can tell "the
-    // same tree, edited" from "a different tree" (review 22 `Z30`).
+    // same tree, edited" from "a different tree".
     ++table_generation_;
     baked_root_ = scene_.root_->id();
     // The serial counter is carried across the rebuild: a fresh table must not hand out numbers the last publication

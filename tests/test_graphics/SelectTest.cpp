@@ -344,7 +344,7 @@ TEST(SelectTest, SameInputSameList)
 }
 
 /*
- * @brief REVIEW 41 `V8`: the memo's key is what a placement DECLARES, not what one view happened to resolve.
+ * @brief: the memo's key is what a placement DECLARES, not what one view happened to resolve.
  *
  * An auto-scaled billboard collected for a view WITHOUT a device-pixel rectangle resolves at its authored scale, so
  * the old key (built from the resolved dependence) omitted the rectangle - and a later view with the same camera and

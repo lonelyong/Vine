@@ -72,12 +72,14 @@ class VN_GRAPHICS_API DiagnosticsHandle {
     /** @brief Reports one diagnostic through the engine's route: the cause is the ENGINE's finding.
      *
      * @details
-     * - The call is counted and forwarded to the sink exactly as a report from the engine itself; during a compile
-     *   it is collected and the episode rule decides whether it is said out loud. The origin is Engine, because
-     *   the handle is how a RECIPE (a chain, a layout) reports what it could not express on the engine's behalf -
-     *   a host's own findings go through RenderEngine::reportEngineProblem, which marks them Host (A-06).
+     * - The call is counted and forwarded to the sink exactly as a report from the engine itself, when it is called.
+     *   The compile's own findings are collected separately by the session shape and emitted once per episode (see
+     *   `detail::SessionShape::reportPlanProblems`); this handle is the immediate recipe/engine-door report. The
+     *   origin is Engine, because the handle is how a RECIPE (a chain, a layout) reports what it could not express on
+     *   the engine's behalf - a host's own findings go through RenderEngine::reportEngineProblem, which marks them
+     *   Host.
      * - NAMING NO CODE: the caller's sentence is all there is, so this is the migration form the diagnostic gate
-     *   ratchets; a report whose cause is known carries it as a RenderDiagnostic through the engine.
+     *   ratchets; the engine's own coded findings are built as RenderDiagnostic values by its internal route.
      *
      * @param severity How bad it is.
      * @param category Machine-matchable category the host can switch on.

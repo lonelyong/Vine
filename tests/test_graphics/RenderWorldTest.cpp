@@ -185,7 +185,7 @@ TEST(SnapshotTest, ThePureSelectMatchesTheScene)
 
 TEST(SnapshotTest, AnOlderSnapshotKeepsTheMaterialDescriptionItWasPublishedWith)
 {
-    // AUDIT A1 / K7. A material is edited through a live object, so nothing on the graph announces it. A snapshot
+    // A material is edited through a live object, so nothing on the graph announces it. A snapshot
     // copied before the edit must keep the immutable MaterialDescription value it was published with; a snapshot
     // taken after the edit must carry the new revision. Without this, an in-flight frame would silently read the
     // new values and R9/I1 would be false.
@@ -287,7 +287,7 @@ TEST(SnapshotTest, MeasureWhatOneEditCostsToPublishAndSelect)
 
 TEST(SnapshotTest, APlacementThatMovedOutsideTheFoldIsNotShared)
 {
-    // REVIEW 19 / Z5. A chunk is shared only while the select would read the same row: the fold's answer deliberately
+    // A chunk is shared only while the select would read the same row: the fold's answer deliberately
     // does not carry the per-view placement, because two placement values can fold to the same box - so the share test
     // compares the row's own Fold input beside it. This case builds a bake by hand, swaps ONE row's placement WITHOUT
     // moving its folded answer (what a node that forgot to announce would look like), and asks for a publication: the
@@ -376,7 +376,7 @@ TEST(SnapshotTest, AnEditedTransformRepublishesAndMatchesTheScene)
 
 TEST(SnapshotTest, AnEditRefoldsEveryDescendantAcrossChunkBoundaries)
 {
-    // REVIEW 6 / P0-1. An edit re-folds the edited node's WHOLE subtree, but only the edited node and its ANCESTORS
+    // An edit re-folds the edited node's WHOLE subtree, but only the edited node and its ANCESTORS
     // see their content epoch move (Node::announceContentChange climbs up, never down). A chunk holding nothing but
     // descendants therefore passed the share test and was served from the previous publication, so part of a moved
     // subtree was drawn where it used to be - and the staleness persisted across later publications.
@@ -424,7 +424,7 @@ TEST(SnapshotTest, AnEditRefoldsEveryDescendantAcrossChunkBoundaries)
 
 TEST(SnapshotTest, AnEditBelowAStateNodeKeepsWhatTheStateNodeContributes)
 {
-    // REVIEW 6 / P0-2. The fold used to store the inherited state / material / program only on rows that DRAW, so a
+    // The fold used to store the inherited state / material / program only on rows that DRAW, so a
     // container row held nothing - while the incremental path reads the parent's row back as the seed of a re-fold.
     // Editing a transform under a StateNode therefore dropped everything the StateNode contributed for the whole
     // edited subtree, and the command lost the state, the material and the program it was drawn with.

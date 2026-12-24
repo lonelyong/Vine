@@ -61,7 +61,7 @@ TEST(FrameResourcesTest, TheFrameAnswersTheBindingsItsHeadTook)
 
 TEST(FrameResourcesTest, AHostSwappingBindingsWhileAFrameCompilesNeverTearsTheTables)
 {
-    // THE DOORS THAT MISSED THE RULE (review 19 Z1): a host publishes, withdraws and asks for a name - and reads the
+    // THE DOORS THAT MISSED THE RULE: a host publishes, withdraws and asks for a name - and reads the
     // transients - while a frame is being built. Every table such a verb can reach is locked, so a missing lock is a
     // torn container or a lost update here; under `scripts/tsan_check.sh` it is also the report that says so.
     FrameResources resources;

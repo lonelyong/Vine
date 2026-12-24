@@ -220,14 +220,25 @@ def code_sinks(text):
     return sinks
 
 
-def forwards_a_diagnostic(args):
+def forwards_a_diagnostic(args, name):
     """Answers whether a report call HANDS OVER a whole diagnostic instead of building one.
 
     A `RenderDiagnostic` carries its code as a member, so `reportDiagnostic(value)` cannot drop the cause - the call is
     the sink or the route, and the cause was named where the value was built. What must stay checked is the other
     shape: `reportDiagnostic(backendDiagnostic(...))` is a CONSTRUCTION the gate can look inside (and a literal must be
     there), while `reportDiagnostic(diagnostic)` and `reportDiagnostic(entry->diagnostic)` are plain expressions.
+
+    `RenderEngine::reportEngineProblem(const RenderDiagnostic&, const sptr<RenderEngine>& self)` carries the caller's
+    handle after the value (the C26 lifetime guard), so the diagnostic form has two arguments: the first is the
+    forwarded value and the trailing `self` is a plain handle expression. The uncoded severity/category/message form
+    has four arguments and is still counted.
     """
+    if name == "reportEngineProblem":
+        if len(args) != 2:
+            return False
+        value, self = args
+        plain = lambda arg: "(" not in arg and "{" not in arg and '"' not in arg
+        return plain(value) and plain(self)
     if len(args) != 1:
         return False
     single = args[0]
@@ -298,7 +309,7 @@ def check_codes(root):
                 if start >= 2 and text[start - 2:start] == "::":
                     continue
                 args = split_top(body, ",")
-                if forwards_a_diagnostic(args):
+                if forwards_a_diagnostic(args, name):
                     # A FORWARDED VALUE ALREADY CARRIES ITS CODE (`RenderDiagnostic::code` is a member), so a report
                     # that hands one over cannot drop it: `reportDiagnostic(diagnostic)` is the sink and the route,
                     # not a place where a cause is named. Its code is stated where the value was built, which the

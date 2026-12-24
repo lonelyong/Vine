@@ -55,7 +55,7 @@ void DiagnosticsHandle::report(vn::graphics::DiagnosticSeverity severity, vn::gr
         diagnostic.severity = severity;
         diagnostic.category = category;
         diagnostic.message  = message;
-        engine->reportEngineProblem(diagnostic);
+        engine->reportEngineProblem(diagnostic, engine);
     }
 }
 

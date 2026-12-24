@@ -160,7 +160,7 @@ class VN_GRAPHICS_API ImageInput {
      *
      * @return The Texture, or an empty handle.
      */
-    [[nodiscard]] sptr<Texture> texture() const noexcept
+    sptr<Texture> texture() const noexcept
     {
         return texture_;
     }

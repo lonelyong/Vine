@@ -116,7 +116,7 @@ TEST(PassScheduleTest, PassesWithoutDependenciesKeepTheAnnouncedOrder)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
 
@@ -141,7 +141,7 @@ TEST(PassScheduleTest, AProducerRunsBeforeAConsumerAnnouncedEarlier)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     auto source = colourTarget();
@@ -169,7 +169,7 @@ TEST(PassScheduleTest, ACycleIsSkippedAndTheRestOfTheFrameStillRuns)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     auto first  = colourTarget();
@@ -206,7 +206,7 @@ TEST(PassScheduleTest, ThePlanKeepsTheDeclarationOrderAndTheFrameTheExecutionOrd
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera = vn::make_shared<Camera>();
     auto source = colourTarget();
@@ -245,7 +245,7 @@ TEST(PassScheduleTest, ATargetsSampleCountTravelsWithItAndDefaultsToOne)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto target = colourTarget();
     EXPECT_EQ(target->samples(), 1u) << "a target nobody configured is single-sample: the default cannot be 0";
@@ -270,7 +270,7 @@ TEST(PassScheduleTest, ATargetsSampleCountTravelsWithItAndDefaultsToOne)
 
 /*
  * @brief A pass with no camera still CLEARS what it targets, so it is a producer: the consumer that samples that
- * target runs after it (review 19 Z11).
+ * target runs after it.
  *
  * The frame's schedule is decided before any pass is described, so "does this pass write its target" is asked of the
  * DECLARATION. The old answer here was "a clear is part of a draw, not a substitute for one", which let a composite
@@ -283,7 +283,7 @@ TEST(PassScheduleTest, AClearOnlyPassRunsBeforeTheConsumerThatSamplesItsTarget)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera  = vn::make_shared<Camera>();
     auto cleared = colourTarget();
@@ -313,7 +313,7 @@ TEST(PassScheduleTest, AClearOnlyPassRunsBeforeTheConsumerThatSamplesItsTarget)
 
 /*
  * @brief ONE PREDICATE, checked against the announcement itself: `writesTarget()` equals "the entry this pass
- * announces changes its target", shape by shape (review 19 Z11).
+ * announces changes its target", shape by shape.
  *
  * The question is asked twice by construction - of the declaration, because the order is decided before any
  * description exists, and of the value, which is what the backend records - so the two answers are compared here for
@@ -325,7 +325,7 @@ TEST(PassScheduleTest, TheWriterPredicateIsTheShapeOfTheAnnouncement)
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
 
     auto camera  = vn::make_shared<Camera>();
     auto content = vn::test::emptySceneForTest();

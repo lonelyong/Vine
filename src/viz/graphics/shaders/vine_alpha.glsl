@@ -4,7 +4,7 @@
 // WHY A FRAGMENT. THREE stages apply this rule and they have to agree: the forward content stage (which outputs the
 // alpha), the G-buffer writer (which refuses a blended surface and cuts a masked one) and the DEPTH stage of a
 // depth-only pass (which must leave the SAME holes, or an object's shadow has the shape of its quad instead of its
-// silhouette - review 18 Y7). Two copies of a threshold is how a picture and its shadow come to disagree about one
+// silhouette -). Two copies of a threshold is how a picture and its shadow come to disagree about one
 // leaf, and nothing in the engine would report it: the frame draws, the shadow lands, and the leaf is a rectangle on
 // the ground.
 //

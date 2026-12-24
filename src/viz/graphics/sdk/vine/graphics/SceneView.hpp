@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <vector>
 
 #include <vine/Ptr.hpp>
 #include <vine/windowing/windowing_global.hpp>
@@ -141,7 +140,8 @@ class VN_GRAPHICS_API SceneView {
      *   naming the previous scene (see SceneBindOutcome::chain for why), so a retry with the same scene reaches the
      *   chain instead of being a no-op.
      *
-     * @param scene Content scene, or null to clear (draws nothing).
+     * @param scene Content scene, or null to clear to a fresh empty scene (`scene()` still answers non-null, and a
+     *              later setScene re-binds the chain from that empty scene).
      * @return What the call did (see SceneBindOutcome); `NotBound` means nothing changed and the call may be
      *         retried between frames.
      */
@@ -156,7 +156,7 @@ class VN_GRAPHICS_API SceneView {
      *   before the frame that should show the result.
      * - `SurfaceWindow::renderFrame` already does this once per frame; a host driving the engine from its own loop
      *   calls this (or `PassChain::update()` for a chain it drives directly) itself, handing it
-     *   `RenderEngine::frameContext()`. Skipping it means the overlays do not update that frame (BC-08) - nothing
+     *   `RenderEngine::frameContext()`. Skipping it means the overlays do not update that frame - nothing
      *   updates them behind the host's back.
      *
      * @param context This frame's context (see FrameContext); forwarded unchanged to every overlay.

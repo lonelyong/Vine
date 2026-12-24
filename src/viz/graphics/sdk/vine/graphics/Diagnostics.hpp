@@ -2,11 +2,8 @@
 
 #include "graphics_global.hpp"
 
-#include <array>
-#include <atomic>
-#include <cstddef>
 #include <cstdint>
-#include <mutex>
+#include <memory>
 
 #include <vine/String.hpp>
 
@@ -34,8 +31,16 @@
  *   (`RenderDiagnostic.hpp`) because the host switches on them.
  * - "Report once per episode" is the type next door (`ReportOnce.hpp`): the rule is shared, the episode's boundary is
  *   each site's decision.
+ * - SHARED STATE: the route handle owns its counters and sink through one shared state, and a device snapshots the
+ *   state handles of its borrowed routes before reporting, so a route may be installed or removed while another
+ *   engine's report is in flight without invalidating that call.
  */
 VN_GRAPHICS_NS_BEGIN
+
+namespace detail
+{
+struct DiagnosticsState;
+}
 
 /**
  * @brief The diagnostic route: counting, and forwarding to the host's sink (see the file note).
@@ -45,11 +50,23 @@ VN_GRAPHICS_NS_BEGIN
  *          while the other side may be reporting too: the counters are atomics, and the sink is copied out under a
  *          lock and invoked with none held - so a sink may itself report, and it MAY be entered by two threads at
  *          once. A sink that touches shared state has to serialise it. `setSink` may run while a report is in
- *          flight; it never blocks a frame (the sink is not called under the lock). A SINK'S EXCEPTION IS SWALLOWED:
+ *          flight; it never blocks a frame (the sink is not called under the lock, and the replaced sink's captures
+ *          are destroyed after the lock is released). A SINK'S EXCEPTION IS SWALLOWED:
  *          the report is counted first, and the throw is the host's to keep rather than the framework's to propagate
  *          - otherwise a diagnostic would be able to cost a frame its answer (design 2.12).
  */
 class VN_GRAPHICS_API Diagnostics {
+  public:
+    /** @brief Constructs an empty route (no sink, all counters zero). */
+    Diagnostics();
+    /** @brief Destroys the route handle; a state still snapshotted by an in-flight device report finishes that call. */
+    ~Diagnostics();
+
+    Diagnostics(const Diagnostics&) = delete;
+    Diagnostics& operator=(const Diagnostics&) = delete;
+    Diagnostics(Diagnostics&&) = delete;
+    Diagnostics& operator=(Diagnostics&&) = delete;
+
   public:
     /** @brief Installs the host's sink, or clears it with an empty one.
      *
@@ -114,7 +131,7 @@ class VN_GRAPHICS_API Diagnostics {
      * @details
      * - THE SCOPE IS THE POINT (see DiagnosticOrigin): a report the layer above injected through
      *   RenderEngine::reportEngineProblem is counted, but not here - "how many problems did the engine find"
-     *   has to stay decidable, and a host bug is not one of them (A-06).
+     *   has to stay decidable, and a host bug is not one of them.
      *
      * @return The total of the Engine and Device origins.
      */
@@ -151,18 +168,11 @@ class VN_GRAPHICS_API Diagnostics {
 
 
   private:
-    /// One counter per (origin, category); `DiagnosticOrigin::Count` sizes the first dimension, the SDK's `Count` the
-    /// second. ATOMIC because a backend reports from the engine thread while the host reports its own findings: a
-    /// plain counter here is the cross-thread shape `graphics-threading.md` §2.14 names as the one class of real UB.
-    std::array<std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(vn::graphics::DiagnosticCategory::Count)>,
-               static_cast<std::size_t>(vn::graphics::DiagnosticOrigin::Count)>
-        per_category_{};
-    /// One counter per origin; `DiagnosticOrigin::Count` is its size.
-    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(vn::graphics::DiagnosticOrigin::Count)> per_origin_{};
-    /// Guards `sink_` only: a report copies the sink out under it and calls it after releasing, so a sink is never
-    /// invoked with this lock held (see the class note).
-    mutable std::mutex                                                               sink_mutex_;
-    vn::graphics::DiagnosticSink                                                     sink_;
+    friend class RenderDevice;
+
+    /// The shared route state: counters, the sink lock and the host's sink (see detail::DiagnosticsState). Shared so
+    /// a device report already on its way can finish after the owning engine removes its route or is destroyed.
+    std::shared_ptr<detail::DiagnosticsState> state_;
 };
 
 VN_GRAPHICS_NS_END

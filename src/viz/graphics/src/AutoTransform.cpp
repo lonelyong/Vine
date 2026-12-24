@@ -506,7 +506,7 @@ Mat4d AutoTransform::localTransformMatrix() const
 
 sptr<const ViewPlacement> AutoTransform::viewPlacement() const
 {
-    // THE CACHED VALUE, REBUILT BY recompose() (review 19 Z5): every mutator of a fact this value carries goes through
+    // THE CACHED VALUE, REBUILT BY recompose(): every mutator of a fact this value carries goes through
     // recompose, so an unchanged node answers the SAME object every call - the identity a publication compares to know
     // nothing moved (`RowOwn::Fold`) - and a changed node answers a fresh value holding the new facts. Building one per
     // call made every bake look like a new placement, which is what made the placement lie outside the share test's

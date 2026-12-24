@@ -330,7 +330,7 @@ TEST(SceneBuildTest, ACyclicNodeReferenceIsCutInsteadOfRecursingForever)
 
 TEST(SceneBuildTest, ASourceThatStatesItsSidesCullsTheOtherOne)
 {
-    // REVIEW 17 W3: glTF's `material.doubleSided` defaults to false, so a single-sided surface is the format's DEFAULT -
+    // glTF's `material.doubleSided` defaults to false, so a single-sided surface is the format's DEFAULT -
     // and the importer carries the statement (models::Material) to the one place that turns it into render state.
     // THREE ANSWERS, and "nothing" is not "false": true -> both sides, false -> back faces gone, unstated -> the engine
     // default (no culling), which is what a tessellated sheet needs and what an unstated MTL keeps.

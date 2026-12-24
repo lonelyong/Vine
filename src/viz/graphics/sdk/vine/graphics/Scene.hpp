@@ -152,7 +152,7 @@ class VN_GRAPHICS_API Scene : public Object {
      * @details
      * - ONE SWITCH, and every reader of the scene obeys it: the collection, the bounding box and the ray walks answer
      *   nothing while it is off, AND the publication a frame draws is empty (`publish` posts the empty picture on its
-     *   next call) - the query and the picture cannot disagree about it (review 22 `Z29`).
+     *   next call) - the query and the picture cannot disagree about it.
      * - IT RELEASES NOTHING: the content keeps its GPU residency, so becoming visible again retransmits nothing
      *   (graphics-content-lifecycle.md F27 / F28). Use `releaseContent` to give residency back.
      *
@@ -201,7 +201,7 @@ class VN_GRAPHICS_API Scene : public Object {
      *   serving the list memoised while the node was still a root (see collectDrawItems).
      * - A NEW ROOT IS A NEW PICTURE, and the derived state says so by IDENTITY: the rows, the list memo and the
      *   publication describe the tree they were built from, and a replaced tree is never served from the previous
-     *   one's answer (review 22 `Z30`).
+     *   one's answer.
      *
      * @param root Root node to render; null empties the scene.
      */
@@ -368,7 +368,7 @@ class VN_GRAPHICS_API Scene : public Object {
      * - A second call with nothing changed answers `Unchanged`; no new snapshot is built and the previous one stays.
      * - A scene that draws nothing - no root, a root that is no longer a root, or `setVisible(false)` - publishes the
      *   EMPTY picture: there is no "stale last picture" state, because the readers that answer "nothing to draw" are
-     *   the same flag the table is built under (review 22 `Z29`).
+     *   the same flag the table is built under.
      * - The answer CARRIES the publication (see @ref ScenePublishResult::snapshot): a host that drives its own frames
      *   hands that value to the engine it draws through (`RenderEngine::bindSnapshot`), and a frame then draws exactly
      *   the picture that was published - not whatever the content happened to say when the frame ran.
@@ -414,7 +414,7 @@ class VN_GRAPHICS_API Scene : public Object {
      * @details
      * - The scene invalidates itself when its own folded content changes (opacity) and every built-in node mutator
      *   announces one too (see Node::announceContentChange) - while the ROOT and the scene's own VISIBILITY are read
-     *   where the derived table is built, so neither needs an announcement (review 22 `Z29` / `Z30`). What this call
+     *   where the derived table is built, so neither needs an announcement. What this call
      *   reaches is the edit no setter could see: bytes written through a buffer, a custom node's own state, a
      *   hand-built geometry change. Call it after such an edit - it is the ONLY way the collection learns about it.
      * - The CACHED BOUNDS (Node::invalidateBounds) are reset with it: the built-in setters announce

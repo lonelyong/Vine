@@ -230,7 +230,7 @@ TEST(FrameRunnerTest, StoppedRunnerRunsFramesOnTheCallerInsteadOfWaiting)
 
 TEST(FrameRunnerTest, AJobThatThrowsDoesNotTakeTheRunnerDownWithIt)
 {
-    // REVIEW 6 / P1-4. An exception leaving a thread function calls `std::terminate` - one bad job would end the
+    // An exception leaving a thread function calls `std::terminate` - one bad job would end the
     // process - and one leaving `has_request_` set would block every later submit forever. The one-in-flight
     // handshake is the RUNNER's promise, so it holds whatever the job did; who the failure belongs to is the job's
     // business (RenderEngine::answerEngineHalf turns it into a frame answer).
@@ -560,7 +560,7 @@ TEST(FramePumpTest, AThreadModeChangeIsAnIntervalVerb)
 }
 
 /*
- * @brief A stop asked from the engine thread leaves an INLINE pump - before the join, not after it (review 19 Z21).
+ * @brief A stop asked from the engine thread leaves an INLINE pump - before the join, not after it.
  *
  * `threaded()` is the fact `frame()` reads to decide where its other half runs. It used to be "a runner object is
  * stored", and a stop from the engine thread cannot join itself: the object stayed, its loop had left, and the next

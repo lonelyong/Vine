@@ -37,7 +37,7 @@ void main()
     // NOTHING IS WRITTEN THERE: a pixel no geometry wrote keeps the PASS' CLEAR COLOUR, which is the one
     // declaration the forward path's background already answers from - so the two paths present one colour
     // instead of two constants that disagree. Discarding writes nothing; the attachment keeps its clear value,
-    // alpha included, exactly as a forward pass' untouched pixel does (review 41 V6).
+    // alpha included, exactly as a forward pass' untouched pixel does.
     if (vn_pos4.a < 0.5) { discard; }
     vec3 vn_pos = vn_pos4.xyz;
     // The surface, rebuilt exactly as the forward stage built it: base colour from attachment 0, the shading

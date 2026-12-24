@@ -222,7 +222,7 @@ class VN_GRAPHICS_API FpsOverlay : public Object, public FrameUpdate {
      * @details
      * - Feeds @p context's `elapsed_seconds` (the engine's interval between the two most recent frames) to the
      *   rate window, then writes the figures that changed. It reads no clock of its own: one clock in the system is what
-     *   makes this readout agree with anything else that reports a frame rate (BC-25). It touches no backend, which
+     *   makes this readout agree with anything else that reports a frame rate. It touches no backend, which
      *   is why it is a FrameUpdate the chain (or a host driving the engine) calls before each frame.
      *
      * @param context This frame's context (see FrameContext); its first frame carries no interval and repaints

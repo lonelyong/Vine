@@ -35,7 +35,7 @@ namespace detail
  *   different lists (a shadow pass drawing only casters), and a node whose placement DECLARES `ViewAndViewport`
  *   produces a different list per rectangle - so a list built with such a node is only reused for the same one. A list
  *   without one is shared across rectangles (see `viewport_sensitive`). The flag is the DECLARATION's answer, not one
- *   view's: a viewport-less collection still answers "this list depends on the rectangle" (review 41 `V8`).
+ *   view's: a viewport-less collection still answers "this list depends on the rectangle".
  * - IT IS BOUNDED BY THE VIEWS DRAWN, NOT BY FRAMES: an entry nothing asked for in the previous frame is dropped by
  *   `beginFrame`, so a closed pane or a camera that went away releases its storage instead of owning it forever.
  * - THE `revision` IS THE CALLER'S. It says which state the list was built from (a scene's content revision, a
@@ -64,7 +64,7 @@ class DrawListMemo {
         /// Layers this list draws - part of the key, not only a parameter (see the class note).
         std::uint32_t layer_mask = kAllLayers;
         /// True when the list was built by a content whose placement DECLARES dependence on the device-pixel viewport
-        /// (`ViewDependence::ViewAndViewport`) - the declaration, not one view's resolution (review 41 `V8`).
+        /// (`ViewDependence::ViewAndViewport`) - the declaration, not one view's resolution.
         bool viewport_sensitive = false;
         /// SHARED and immutable once built: every pass of a frame hands the same list around.
         std::shared_ptr<const std::vector<DrawItem>> commands;

@@ -1,7 +1,6 @@
 #pragma once
 #include "graphics_global.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>

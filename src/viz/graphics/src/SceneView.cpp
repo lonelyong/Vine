@@ -145,7 +145,8 @@ void SceneView::checkChainContent()
                               u8"this view adopted a pipeline whose passes draw other content: none of them draws the view's scene, so the"
                               u8" view's content never reaches the surface - build the chain for the view's scene"
                               u8" (BuiltinPipelineDesc::content), or bind the pass that should draw it"
-                              u8" (RenderEngine::bindPassContent)"));
+                              u8" (RenderEngine::bindPassContent)"),
+        engine);
 }
 
 int SceneView::areaWidth() const noexcept
@@ -239,6 +240,12 @@ sptr<Scene> SceneView::scene() const
 
 SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
 {
+    // THE VIEW ALWAYS NAMES A SCENE (see scene()): null clears the picture to a fresh empty one, which a later
+    // setScene can re-bind like any other scene. Keeping the empty scene non-null is what makes the rebind chain
+    // (previous -> requested) continuous instead of losing the passes at the null step.
+    if (scene == nullptr) {
+        scene = vn::make_shared<Scene>();
+    }
     if (scene_ == scene) {
         return SceneBindOutcome{ SceneBindOutcome::Status::Bound };
     }
@@ -270,7 +277,8 @@ SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
                                                   u8"this view's scene was not changed: its chain refused the rebind because the shape"
                                                   u8" is invalid (see the chain's own report). The view keeps the previous scene;"
-                                                  u8" repair the chain's declarations and call setScene again"));
+                                                  u8" repair the chain's declarations and call setScene again"),
+                            engine);
                     }
                     else {
                         engine->reportEngineProblem(
@@ -279,7 +287,8 @@ SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
                                                   u8"this view's scene was not changed: its chain could not be rebound while a frame"
                                                   u8" was being recorded, and another one after waiting for it. The view keeps the"
                                                   u8" previous scene; retry between frames (wait for them with"
-                                                  u8" RenderEngine::waitForFrame)"));
+                                                  u8" RenderEngine::waitForFrame)"),
+                            engine);
                     }
                 }
                 return SceneBindOutcome{ SceneBindOutcome::Status::NotBound, rebound };
@@ -288,13 +297,10 @@ SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
         }
     }
     scene_ = std::move(scene);
-    // A scene-aware manipulator (the lazily created orbit default) holds a
-    // NON-OWNING pointer to the scene it was given, for ray picking and
-    // fitToScreen(). Re-point it, or it would keep navigating the replaced
-    // scene — a dangling pointer once the host drops its last reference to it.
-    // A manipulator that is not scene-aware has nothing to re-point.
-    if (auto* orbit = dynamic_cast<OrbitCameraManipulator*>(manipulator_.get()); orbit != nullptr) {
-        orbit->setScene(scene_.get());
+    // A scene-aware manipulator (the lazily created orbit default or a host's own) holds a non-owning view of the
+    // scene for picking and fitting; the base hook reaches every kind, so the view never inspects the concrete type.
+    if (manipulator_ != nullptr) {
+        manipulator_->setScene(scene_.get());
     }
     // Rebinding may have been exactly what the adopted chain drew: the wire is right again, so a later break is a
     // new episode (see checkChainContent).
@@ -320,6 +326,9 @@ rptr<CameraManipulator> SceneView::manipulator()
 void SceneView::setManipulator(sptr<CameraManipulator> manipulator)
 {
     manipulator_ = std::move(manipulator);
+    if (manipulator_ != nullptr) {
+        manipulator_->setScene(scene_.get());
+    }
     applyPresentedCamera();
     input_router_.setManipulator(manipulator_.get());
 }

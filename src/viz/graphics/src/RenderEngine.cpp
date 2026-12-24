@@ -54,21 +54,23 @@ RenderEngine::~RenderEngine()
     // after the answer was published. The interval is therefore free here, and the teardown runs - on whichever
     // thread released the last reference, which is `FrameRunner`'s business to survive (it is the thread the job
     // ran on; see its ownership note).
+    //
+    // NO HOST CALLBACK RUNS FROM THIS BODY. The device releases teardown performs may report through borrowed routes,
+    // and the route this engine installed is one of them: detach it and silence its sink BEFORE any device call, so a
+    // release report cannot reach the host's callback while the engine is half-destroyed.
+    diagnostics_.setSink({});
+    if (device_ != nullptr) {
+        device_->removeDiagnosticsRoute(diagnostics_);
+    }
     teardown();
     // The area is the SURFACE LEDGER's (createArea), and the ledger outlives this destructor's body by design: the area
     // is released while the engine is still an object, its lease reads empty, and a host still holding a handle keeps
     // a surface whose engine is gone rather than a dangling one.
-    // THE FRAME DRIVER GOES BACK FIRST: the device owns it (RenderDevice::createFrameDriver) and may destroy its
-    // machinery at once, so the borrowed reference must not outlive this engine.
+    // THE FRAME DRIVER GOES BACK AFTER TEARDOWN: the device owns it (RenderDevice::createFrameDriver) and may destroy
+    // its machinery at once, so the borrowed reference must not outlive this engine.
     if (device_ != nullptr && session_ != nullptr) {
         device_->releaseFrameDriver(*session_);
         session_ = nullptr;
-    }
-    // The route this engine installed on the device goes with it: the device BORROWS it (see
-    // RenderDevice::setDiagnosticsRoute), so a route that outlived its engine would be a dangling pointer the next
-    // report walks into.
-    if (device_ != nullptr) {
-        device_->removeDiagnosticsRoute(diagnostics_);
     }
 }
 
@@ -96,7 +98,7 @@ void RenderEngine::setDevice(sptr<RenderBackend> device, const sptr<RenderEngine
             reportEngineProblem(detail::engineProblem(
                 u8"engine.device.refused_from_frame", DiagnosticCategory::PassProtocolViolation,
                 u8"setDevice() was called while this engine's frame interval is held by the calling thread; the device swap "
-                u8"cannot wait for itself - nothing was changed, call it after the frame returns"));
+                u8"cannot wait for itself - nothing was changed, call it after the frame returns"), self);
         }
         return;
     }
@@ -166,20 +168,22 @@ bool RenderEngine::diagnosticsClean() const noexcept
     return diagnostics_.clean();
 }
 
-void RenderEngine::reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message)
+void RenderEngine::reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message, const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
     // THE HOST'S FORM (see the header): the caller named no finer cause than the category, and the report is
-    // marked Host so the engine's own count (diagnosticCount) stays decidable (A-06).
+    // marked Host so the engine's own count (diagnosticCount) stays decidable.
     vn::graphics::RenderDiagnostic diagnostic;
     diagnostic.origin   = vn::graphics::DiagnosticOrigin::Host;
     diagnostic.severity = severity;
     diagnostic.category = category;
     diagnostic.message  = message;
-    reportEngineProblem(diagnostic);
+    diagnostics_.report(diagnostic);
 }
 
-void RenderEngine::reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic)
+void RenderEngine::reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic, const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
     // ONE DOOR: the host's own reports and the engine's land on the same route. The compile's checks do not come
     // through here - they collect their findings in the session shape, which decides what becomes an episode (see
     // detail::SessionShape::reportPlanProblems) and emits the survivors through this same route.
@@ -206,8 +210,9 @@ FrameReport RenderEngine::frameReport() const noexcept
     return session_ != nullptr ? session_->frameReport() : FrameReport{};
 }
 
-bool RenderEngine::initialize()
+bool RenderEngine::initialize(const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
     if (device_ == nullptr) {
         return false;
     }
@@ -222,7 +227,8 @@ bool RenderEngine::initialize()
                                                       DiagnosticCategory::UnsupportedRequest,
                                                       u8"RenderEngine::initialize(): the device this engine borrows is not up - the party "
                                                       u8"that created it brings it up (RenderDevice::initialize); this engine only drives "
-                                                      u8"frames through it"));
+                                                      u8"frames through it"),
+                                self);
         }
         return false;
     }
@@ -253,7 +259,7 @@ void RenderEngine::shutdown(const sptr<RenderEngine>& self)
     // a call from a frame body (a diagnostic sink ON THE FRAME THREAD - where the vk backend reports a lost device - or
     // a hook) cannot wait for itself, and a call from another host thread mid-build belongs between frames. Either
     // way NOTHING is torn down: the half-stopped pump a refusal used to produce left a runner the next frame was handed
-    // to and never ran (review 19 Z21).
+    // to and never ran.
     //
     // THE LEASE IS HELD ACROSS THE WHOLE TEARDOWN: the interval is what keeps a second host thread from starting a
     // frame against the tables being released below.
@@ -267,13 +273,13 @@ void RenderEngine::shutdown(const sptr<RenderEngine>& self)
                     u8"engine.shutdown.refused_from_frame", DiagnosticCategory::PassProtocolViolation,
                     u8"shutdown() was called from inside this engine's own frame (a hook or a diagnostic sink running on "
                     u8"the frame thread); the frame is using what the teardown would release, and a thread cannot join "
-                    u8"itself - nothing was torn down, shut the engine down after the frame returns"));
+                    u8"itself - nothing was torn down, shut the engine down after the frame returns"), self);
             }
             else {
                 reportEngineProblem(detail::engineProblem(
                     u8"engine.shutdown.refused_in_flight", DiagnosticCategory::PassProtocolViolation,
                     u8"shutdown() was called from another host thread while a frame was being built; the teardown "
-                    u8"releases the tables that compile is walking, so nothing was torn down - ask between frames"));
+                    u8"releases the tables that compile is walking, so nothing was torn down - ask between frames"), self);
             }
         }
         return;
@@ -296,7 +302,7 @@ void RenderEngine::teardown()
     //
     // A TAKE-BACK THAT WAS WAITING FOR A FRAME LANDS NOW: nothing records after the pump stopped, and the rows' backend
     // state belongs to a device this engine is about to stop naming - leaving them for a frame that will never come
-    // would lose the release exactly the way the refusal did (review 19 Z22).
+    // would lose the release exactly the way the refusal did.
     shape_->applyDeferredTakeBacks(device_.get());
     // THE TRANSIENT TARGETS THIS ENGINE DECLARED GO BACK TOO. The device owns their GPU storage and may outlive this
     // engine (it is borrowed, and one device may serve several engines), so a table dropped in silence would leave
@@ -477,7 +483,7 @@ FrameThreadingOutcome RenderEngine::setFrameThreading(FrameThreading mode, const
     const auto keep                                 = self;
     // A SWITCH IS AN ENTRY LIKE A FRAME'S (see FramePump::setThreaded): it takes the same interval and answers the same
     // two refusals, because it changes the fact a frame asks before it builds and ends by joining the thread an answer
-    // runs on. THE ANSWER LEAVES AS A VALUE, ALWAYS (`G4`, review 19 Z3): the pump's refusal used to be reported only
+    // runs on. THE ANSWER LEAVES AS A VALUE, ALWAYS (`G4`): the pump's refusal used to be reported only
     // as a diagnostic, so a host had to poll frameThreading() and correlate a string to learn that nothing moved.
     const detail::FramePump::Build::Refusal refusal = pump_->setThreaded(mode == FrameThreading::EngineThread);
     if (refusal == detail::FramePump::Build::Refusal::None) {
@@ -495,14 +501,16 @@ FrameThreadingOutcome RenderEngine::setFrameThreading(FrameThreading mode, const
             reportEngineProblem(detail::engineProblem(u8"engine.threading.refused_from_frame",
                                                       DiagnosticCategory::PassProtocolViolation,
                                                       u8"setFrameThreading() was called from this engine's own frame thread; the mode a "
-                                                      u8"frame is running under cannot be changed from inside it - ask between frames"));
+                                                      u8"frame is running under cannot be changed from inside it - ask between frames"),
+                                self);
         }
         else {
             reportEngineProblem(detail::engineProblem(u8"engine.threading.refused_in_flight",
                                                       DiagnosticCategory::PassProtocolViolation,
                                                       u8"setFrameThreading() was called from another host thread while a frame was being "
                                                       u8"built; switching the mode ends by joining the frame thread, so it is an entry that "
-                                                      u8"belongs between frames - the frame in flight was left alone"));
+                                                      u8"belongs between frames - the frame in flight was left alone"),
+                                self);
         }
     }
     return FrameThreadingOutcome{ status };
@@ -537,7 +545,7 @@ FrameContext RenderEngine::frameContext() const noexcept
     // THE THREE FACTS ARE READ LIVE AND THE TIME IS THE HEAD OF THE LAST FRAME: the size is the one the passes are
     // laid out on right now rather than the one the previous frame used, and the frame id names the frame a frame()
     // call would build next. Two calls are therefore NOT promised the same answer across a frame or a resize - the
-    // guarantee is that a host takes ONE value per frame and hands it to the whole update (review 19 Z4).
+    // guarantee is that a host takes ONE value per frame and hands it to the whole update.
     FrameContext context = frame_context_;
     context.frame_number = frameNumber() + 1;
     context.area_width   = areaWidth();
@@ -665,7 +673,7 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
     // the host is told that the pipeline it built cannot mean what it says.
     if (rptr<const RenderPass> unsupported = passNeedingAnUnsupportedTarget(); unsupported != nullptr) {
         if (unsupported_target_reported_.shouldReport()) {
-            reportEngineProblem(detail::engineProblem(u8"engine.target.unsupported_offscreen",
+            diagnostics_.report(detail::engineProblem(u8"engine.target.unsupported_offscreen",
                                                       vn::graphics::DiagnosticCategory::TargetBuildFailed,
                                                       String(u8"the backend reports no off-screen render target support, so pass '") +
                                                           detail::reportedPassName(unsupported) +
@@ -848,7 +856,7 @@ std::optional<std::unique_lock<std::mutex>> RenderEngine::beginShapeChange(const
     // made while holding the gate would make that a self-deadlock instead of the refusal it deserves.
     gate.unlock();
     if (session_change_episode_.shouldReport()) {
-        reportEngineProblem(detail::engineProblem(u8"engine.pass.changed_during_frame",
+        diagnostics_.report(detail::engineProblem(u8"engine.pass.changed_during_frame",
                                                   DiagnosticCategory::PassProtocolViolation,
                                                   String(u8"a session's passes cannot change while a frame is being built or answered: ") +
                                                       String::fromUtf8(verb) +
@@ -861,7 +869,7 @@ std::optional<std::unique_lock<std::mutex>> RenderEngine::beginShapeChange(const
 void RenderEngine::removePassesOwnedBy(const void* owner, const sptr<RenderEngine>& self)
 {
     const auto keep                   = self;
-    // A TAKE-BACK IS THE ONE SHAPE CHANGE ITS CALLER CANNOT RETRY (review 19 Z22): a destructor asks for it
+    // A TAKE-BACK IS THE ONE SHAPE CHANGE ITS CALLER CANNOT RETRY: a destructor asks for it
     // (`~PassChain`, `~SceneView`) and there is no later call. So it is never REFUSED - between frames it is applied
     // now, and inside one it is DEFERRED to the next frame head (see SessionShape::deferTakeBack). The gate's
     // refusal used to mean "dropped", which left the rows in the frame with a dead owner and skipped the backend
@@ -870,11 +878,15 @@ void RenderEngine::removePassesOwnedBy(const void* owner, const sptr<RenderEngin
     // THE DECISION AND THE TICKET ARE ONE CRITICAL SECTION: the ask records the registration count under the gate a
     // registration takes, so the drain later removes the rows this owner had NOW and never a row a new object at the
     // same address registers in between.
-    std::unique_lock<std::mutex> gate = pump_->phaseGate();
+    detail::SessionShape::PendingEffects effects;
+    std::unique_lock<std::mutex>          gate = pump_->phaseGate();
     if (!pump_->recording()) {
         // The gate stays held across the change, as it does for a plan (see beginShapeChange): the table a frame
-        // would walk must not start being walked between the decision and the walk.
-        shape_->removePassesOwnedBy(owner, device_.get());
+        // would walk must not start being walked between the decision and the walk. It is released before the
+        // collected device releases run, so a backend report cannot deadlock a sink that asks for a shape change.
+        shape_->removePassesOwnedBy(owner, effects);
+        gate.unlock();
+        shape_->flushShapeChange(effects, device_.get());
         return;
     }
     // NO REPORT: `engine.pass.changed_during_frame` tells a caller to wait or to change between frames, and a
@@ -890,10 +902,11 @@ PlanResult RenderEngine::applyPlan(const Plan& plan, const sptr<RenderEngine>& s
 
 PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope, const sptr<RenderEngine>& self)
 {
-    const auto keep                                     = self;
+    const auto keep = self;
     // THE SHAPE IS A VALUE, so applying it is one call - but the table it replaces is what a frame may be walking, so
     // the one rule every shape change obeys still holds here (see beginShapeChange). A busy engine is a REFUSAL, not a
     // problem with the shape: the plan was not even examined, and the same call works between frames.
+    detail::SessionShape::PendingEffects        effects;
     std::optional<std::unique_lock<std::mutex>> allowed = beginShapeChange("applyPlan");
     if (!allowed.has_value()) {
         PlanResult refused;
@@ -901,35 +914,45 @@ PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScop
         refused.refusal = PlanRefusal::Busy;
         return refused;
     }
-    return shape_->applyPlan(plan, owner, scope, device_.get());
+    PlanResult result = shape_->applyPlan(plan, owner, scope, effects);
+    // THE GATE PROTECTS THE TABLE, NOT THE HOST: release it before running a refusal report, a backend release or any
+    // other effect a sink may re-enter the engine from (see SessionShape::PendingEffects).
+    allowed.reset();
+    shape_->flushShapeChange(effects, device_.get());
+    return result;
 }
 
-bool RenderEngine::releaseContent(rptr<const Object> content)
+bool RenderEngine::releaseContent(rptr<const Object> content, const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
     rptr<RenderBackend> target = device();
     return target != nullptr && target->releaseContent(content);
 }
 
-bool RenderEngine::releaseContent(const Material& material)
+bool RenderEngine::releaseContent(const Material& material, const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
     rptr<RenderBackend> target = device();
     return target != nullptr && target->releaseContent(material);
 }
 
-bool RenderEngine::releaseContent(const MaterialInstance& instance)
+bool RenderEngine::releaseContent(const MaterialInstance& instance, const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
     rptr<RenderBackend> target = device();
     return target != nullptr && target->releaseContent(instance);
 }
 
-bool RenderEngine::releaseContent(const vn::Buffer<float>& buffer)
+bool RenderEngine::releaseContent(const vn::Buffer<float>& buffer, const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
     rptr<RenderBackend> target = device();
     return target != nullptr && target->releaseContent(buffer);
 }
 
-bool RenderEngine::releaseContent(const vn::Buffer<std::uint32_t>& buffer)
+bool RenderEngine::releaseContent(const vn::Buffer<std::uint32_t>& buffer, const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
     rptr<RenderBackend> target = device();
     return target != nullptr && target->releaseContent(buffer);
 }
@@ -945,7 +968,7 @@ ContentBindOutcome RenderEngine::bindPassContent(const sptr<RenderPass>& pass, s
     // A CONTENT BIND IS A SHAPE CHANGE (see beginShapeChange): it rewrites the pass' declaration - "the same one
     // storage a plan writes and the compile reads" - so it takes the same gate and answers the same refusal. It used
     // to be the one door that skipped the gate, which is a race against the compile rather than a value the host can
-    // act on (review 19 Z2).
+    // act on.
     std::optional<std::unique_lock<std::mutex>> allowed = beginShapeChange("bindPassContent");
     if (!allowed.has_value()) {
         ContentBindOutcome refused;
@@ -1033,7 +1056,7 @@ void RenderEngine::publish(const String& name, sptr<RenderTarget> target, const 
     const auto   keep    = self;
     const String problem = resources_->publish(name, std::move(target));
     if (!problem.empty()) {
-        reportEngineProblem(detail::engineProblem(u8"engine.target.publish_refused", vn::graphics::DiagnosticCategory::ContentSkipped, problem));
+        reportEngineProblem(detail::engineProblem(u8"engine.target.publish_refused", vn::graphics::DiagnosticCategory::ContentSkipped, problem), self);
     }
 }
 
@@ -1068,13 +1091,6 @@ sptr<const ShaderProgram> RenderEngine::defaultContentProgram() const
     return default_content_program_;
 }
 
-void RenderEngine::announceAreaSize(rptr<const RenderArea> from, int width, int height)
-{
-    // The rules (only the engine's own area is heard, the number is recorded even before a device exists) live with
-    // the ledger that owns the size: this is the door the area knocks on (see RenderArea::resize).
-    surface_->announce(from, width, height);
-}
-
 bool RenderEngine::drivesArea(rptr<const RenderArea> area) const noexcept
 {
     // The question RenderArea::present asks before it lets a declaration through (see RenderArea): one engine drives
@@ -1084,9 +1100,10 @@ bool RenderEngine::drivesArea(rptr<const RenderArea> area) const noexcept
 
 sptr<RenderArea> RenderEngine::createArea(const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
     // ONE engine drives ONE area, and the ledger owns it (see detail::SurfaceLedger): the relation has an owner
     // instead of a paragraph of documentation, so "the area must die first" and "a second area is refused" stop
-    // being conventions.
+    // being conventions. The second-area report runs host code, so the guard is held for the whole call.
     return surface_->createArea(self);
 }
 

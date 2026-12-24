@@ -316,7 +316,7 @@ TEST(EmbeddedShadersTest, TheContentVertexStagesSizeTheirPointsFromTheDrawBlock)
 
 TEST(EmbeddedShadersTest, TheContentVertexStagesTransformNormalsThroughTheOneFragment)
 {
-    // REVIEW 11 V2 / ADR-2026-12-21: a placement may scale its axes unevenly (a scale vector is legal, and an
+    //  / ADR-2026-12-21: a placement may scale its axes unevenly (a scale vector is legal, and an
     // instance matrix can carry one), and then a normal turns by the INVERSE TRANSPOSE of the placement. The draw
     // placement's factor is packed once per draw (`VineDrawBlock::normal`, packDrawBlock) and the stages apply it
     // with `vnTransformNormal`; the instance factor composes FIRST through the same fragment, because an instance

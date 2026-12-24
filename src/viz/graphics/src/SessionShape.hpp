@@ -86,8 +86,6 @@ class SessionShape {
         /// Monotonic ticket taken when the row was inserted: a take-back that had to wait removes only the rows that
         /// were already here when it was asked for, so an address a later object reuses keeps its own rows.
         std::uint64_t registration{ 0 };
-        /// The role that owner gave this pass (empty = anonymous).
-        String role;
         /// The transient the compile allocated for this pass (null when it declares none).
         sptr<RenderTarget> transient;
     };
@@ -106,6 +104,28 @@ class SessionShape {
 
     SessionShape(const SessionShape&)            = delete;
     SessionShape& operator=(const SessionShape&) = delete;
+
+  public:
+    /**
+     * @brief Host-visible effects a shape change collected while the engine's phase gate was held.
+     *
+     * @details
+     * - THE GATE PROTECTS ONLY THE TABLE, NEVER HOST CODE. A plan refusal, a depth-edge report and a removed pass'
+     *   backend release all call out of the engine: a diagnostic sink may ask for a shape change itself, and a
+     *   backend may report through the same route. Collecting them here lets the engine release the phase gate and
+     *   then run them, so "the decision and the change are one critical section" stays true without holding the
+     *   gate across a callback.
+     * - Released passes are kept alive here until the backend has been told, so an address cannot be recycled between
+     *   the removal and the release announcement.
+     */
+    struct PendingEffects {
+        struct Release {
+            sptr<RenderPass>   pass;
+            rptr<RenderTarget> target;
+        };
+        std::vector<vn::graphics::RenderDiagnostic> reports;
+        std::vector<Release>                        releases;
+    };
 
   public:
     /** @brief Gets the registered passes, in engine order. */
@@ -158,12 +178,13 @@ class SessionShape {
      * - The caller has already asked whether a shape change is allowed (the engine owns that rule, because the pump
      *   knows whether a frame is recording).
      *
-     * @param plan   The shape to apply.
-     * @param owner  The contributor the rows belong to (null: the whole session, which may remove).
-     * @param device Device to tell about released backend state / an owned target (may be null).
+     * @param plan    The shape to apply.
+     * @param owner   The contributor the rows belong to (null: the whole session, which may remove).
+     * @param scope   What the scoped apply does with unstated rows of @p owner.
+     * @param effects Collects reports and releases the caller runs after releasing the phase gate.
      * @return What the call did (applied, invalid with every problem).
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects);
 
     /** @brief Rebinds which scene a registered pass renders (the declaration's one storage). */
     bool bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content);
@@ -181,10 +202,10 @@ class SessionShape {
      *   decision (`RenderEngine::removePassesOwnedBy`); a take-back that meets a frame is accepted through
      *   `deferTakeBack` instead of being refused (see `graphics-threading.md` 2.19).
      *
-     * @param owner  Owner whose passes are taken back (null is a no-op: unowned passes belong to whoever added them).
-     * @param device Device to tell about the state the removed passes retained (may be null).
+     * @param owner   Owner whose passes are taken back (null is a no-op: unowned passes belong to whoever added them).
+     * @param effects Collects the removed passes' backend releases for the caller to run after releasing the gate.
      */
-    void removePassesOwnedBy(const void* owner, RenderBackend* device);
+    void removePassesOwnedBy(const void* owner, PendingEffects& effects);
 
     /**
      * @brief Accepts a take-back the frame interval would not allow now, to be applied at the next frame head.
@@ -201,7 +222,7 @@ class SessionShape {
      * - THIS CALL MAY ALLOCATE, and its declaration says so (`G10`): the record is a list that grows with the
      *   number of owners taken back during one frame, and that number is the host's, not the table's - so it has no
      *   capacity a fixed buffer could state. The caller is a destructor (`~PassChain`, `~SceneView`) and therefore
-     *   terminates if memory is exhausted, which is the stated cost of never dropping a take-back (review 19 `Z22`).
+     *   terminates if memory is exhausted, which is the stated cost of never dropping a take-back.
      *
      * @param owner The scope whose rows are taken back (null is a no-op, as removePassesOwnedBy).
      */
@@ -220,6 +241,13 @@ class SessionShape {
      * @param device Device to tell about the state the removed passes retained (may be null).
      */
     void applyDeferredTakeBacks(RenderBackend* device);
+
+    /** @brief Runs the reports and backend releases collected by a shape change, after the phase gate is released.
+     *
+     * @param effects The effects a just-finished shape change collected (borrowed; keeps released passes alive).
+     * @param device  Device to release removed pass / target state on (may be null).
+     */
+    void flushShapeChange(const PendingEffects& effects, RenderBackend* device);
 
     /** @brief Gets the first enabled pass that names a render target, or null (the engine's capability check). */
     rptr<const RenderPass> firstEnabledPassWithATarget() const noexcept;
@@ -326,8 +354,8 @@ class SessionShape {
     /** @brief Inserts a slot in the pass list, keeping it ascending by order. */
     sptr<RenderPass> insertSlot(Slot slot);
 
-    /** @brief Turns a declaration into its execution node, adjudicating the depth edge first. */
-    [[nodiscard]] sptr<RenderPass> makePassNode(const PassDesc& desc);
+    /** @brief Turns a declaration into its execution node, collecting any depth-edge refusal in @p effects. */
+    [[nodiscard]] sptr<RenderPass> makePassNode(const PassDesc& desc, PendingEffects& effects);
 
     /**
      * @brief Refuses transient declarations that contradict a surviving row of the session.
@@ -349,13 +377,13 @@ class SessionShape {
     void appendSurvivingTransientConflicts(const Plan& plan, const void* owner, PlanScope scope, std::vector<PlanProblem>& problems) const;
 
     /** @brief Applies a plan that has already been validated (update, add, remove, re-order). */
-    void applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, RenderBackend* device);
+    void applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects);
 
-    /** @brief Drops one registered pass and releases what the backend retained for it. */
-    void removePass(const sptr<RenderPass>& pass, RenderBackend* device);
+    /** @brief Drops one registered pass and records what the backend retained for it in @p effects. */
+    void removePass(const sptr<RenderPass>& pass, PendingEffects& effects);
 
     /** @brief Removes every row @p owner registered before ticket @p before (the one walk both take-back forms use). */
-    void removeOwnedRows(const void* owner, std::uint64_t before, RenderBackend* device);
+    void removeOwnedRows(const void* owner, std::uint64_t before, PendingEffects& effects);
 
   private:
     Diagnostics&       diagnostics_;

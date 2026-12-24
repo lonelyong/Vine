@@ -845,7 +845,7 @@ bool SurfaceWindow::init()
     // also what FOLLOWS a re-announced window (the engine, which only borrows the device, never drives this).
     // A device that does not come up is a RETRYABLE refusal, not a verdict: the reason is on the diagnostics channel
     // and the surface stays Pending, which is the same answer this attach gave when the engine drove the session.
-    d->backend_live = d->engine->device()->initialize() && d->engine->initialize();
+    d->backend_live = d->engine->device()->initialize() && d->engine->initialize(d->engine);
 
     if (!d->backend_live) {
         // This platform will not attach to a surface that is not on screen (Wayland): ask the control to show the

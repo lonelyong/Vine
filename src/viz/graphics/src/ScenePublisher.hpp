@@ -126,7 +126,7 @@ class ScenePublisher final
      *   private test door that forwards here).
      * - INSIDE AN EDIT BATCH it answers the PREVIOUS PUBLICATION - the very value `publish()` answers `InsideBatch`
      *   with - so a query that lands mid-batch draws what a frame mid-batch draws, whatever the batch has edited so
-     *   far (review 22 `Z31`; building from the live rows there made the answer depend on whether a publication had
+     *   far (; building from the live rows there made the answer depend on whether a publication had
      *   ever been cached).
      * - Const because a query (see collectDrawItems) reads it too: everything it maintains is a mutable cache.
      *
@@ -211,7 +211,7 @@ class ScenePublisher final
     // the table: a rebuild replaces the table and must not orphan the publication, and a query that reads the table
     // has no business owning the picture a frame draws (see `SceneBake`).
     mutable SceneSnapshotPtr publication_cache_;
-    // WHICH ROOT THE TABLE DESCRIBES (review 22 `Z30`): the one fact that says "these rows are this scene's". A
+    // WHICH ROOT THE TABLE DESCRIBES: the one fact that says "these rows are this scene's". A
     // content epoch is a counter the described tree owns, and a tree built by the same builder reaches the same
     // number - so an epoch alone would let a replaced or re-rooted scene be served from the previous tree's rows,
     // through raw node pointers that tree no longer owns. Invalid until a table is built; cleared by resetToEmpty.

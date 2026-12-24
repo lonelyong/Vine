@@ -56,35 +56,11 @@ void takeFloor(const std::optional<float>& authored, float& resolved, float floo
 
 ResolvedRenderState applyStateDefaults(const RenderState& state, bool transparent)
 {
-    ResolvedRenderState resolved;
-    if (state.depth) {
-        resolved.depth = *state.depth;
-    }
-    if (state.cullMode) {
-        resolved.cullMode = *state.cullMode;
-    }
-    if (state.blend) {
-        resolved.blend = *state.blend;
-    }
-    else if (transparent) {
-        // The second source of blending (see BlendState): a draw the sort puts in the transparent queue is drawn
-        // blended, with the pair this struct already defaults to. An AUTHORED blend - enabled or disabled - is the
-        // content's word and keeps it (the `if` above).
-        resolved.blend.enabled = true;
-    }
-    if (state.polygonMode) {
-        resolved.polygonMode = *state.polygonMode;
-    }
-    if (state.polygonOffset) {
-        resolved.polygonOffset = *state.polygonOffset;
-    }
-    if (state.pointSize) {
-        resolved.pointSize = std::max(*state.pointSize, kMinimumPointSize);
-    }
-    if (state.lineWidth) {
-        resolved.lineWidth = std::max(*state.lineWidth, kMinimumLineWidth);
-    }
-    return resolved;
+    // THE SAME PRIORITY TABLE, NOT A SECOND COPY OF IT (see StateResolution.hpp): a pass that overrides nothing is
+    // the identity context, and the assembly is the one data fact this content-only spelling has no layer for - it
+    // is not part of the returned state. Delegating keeps every default, floor and transparent-blend rule in one
+    // place, so adding an item to RenderState cannot leave one spelling behind.
+    return resolveRenderState(state, PassRenderState{}, Topology::Triangles, transparent).state;
 }
 
 ResolvedCommandState resolveRenderState(const RenderState& authored, const PassRenderState& pass, Topology data_topology, bool transparent)
@@ -94,7 +70,7 @@ ResolvedCommandState resolveRenderState(const RenderState& authored, const PassR
     // The content's word first, item by item: what a StateNode authored is kept; everything it did not author
     // is still the "nobody said" case the defaults below answer.
     take(authored.cullMode, resolved.state.cullMode);
-    // Blending has a SECOND source, merged here because this is the one place holding both halves (review 17 W2):
+    // Blending has a SECOND source, merged here because this is the one place holding both halves:
     // the sort puts a command in the transparent queue by `transparent` (DrawItem::isTransparent - material alpha
     // mode and effective opacity), and a command there that authored NO blend is drawn with the default pair ON.
     // An authored blend keeps its word either way, so an explicit disable stays an opaque draw.

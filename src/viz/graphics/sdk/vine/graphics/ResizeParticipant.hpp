@@ -26,6 +26,8 @@ VN_GRAPHICS_NS_BEGIN
  * @note
  * - A step is a plain `std::function`: the participant does not own what a step touches, exactly like the callbacks it
  *   replaces. Registering the same step twice runs it twice (the list is a sequence, not a set).
+ * - An EMPTY step is ignored (registering it changes nothing); a resize dispatch runs the steps that were
+ *   registered when the event began, so a step may register or clear steps for the next event.
  */
 class VN_GRAPHICS_API ResizeParticipant {
   public:

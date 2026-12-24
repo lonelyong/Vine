@@ -275,7 +275,7 @@ class VN_GRAPHICS_API Node : public Object {
      *   world's rows, or a side that takes a draw list across a thread - resolves it from the view alone.
      * - The default answers null: the node is placed by localTransformMatrix(). `AutoTransform` answers a value whose
      *   declaredDependence() is View or ViewAndViewport depending on its configuration.
-     * - IT KEEPS ITS IDENTITY UNTIL THIS NODE'S OWN FACTS CHANGE (`G4`, review 19 `Z5`): an implementation answers the
+     * - IT KEEPS ITS IDENTITY UNTIL THIS NODE'S OWN FACTS CHANGE (`G4`): an implementation answers the
      *   SAME object while what the value carries is unchanged, so a publication can compare two rows' placements by
      *   identity (`RowOwn::Fold`) - the fold's answer cannot stand in for it, because two placements can fold to the
      *   same box. The value itself never changes, and a mutator that changes those facts rebuilds it AND announces

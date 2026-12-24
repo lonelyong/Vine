@@ -359,7 +359,7 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
  * @param inherited_layers   Layers @p node inherits from its ancestors (kDefaultLayer at the top).
  * @param layer_mask         Layers this query picks (see Node::setLayers).
  * @param inherited_opacity  Opacity folded above @p node (Scene::opacity() at the top); a subtree that multiplies to
- *                           zero is not picked, exactly as it is not drawn (review 17 W9).
+ *                           zero is not picked, exactly as it is not drawn.
  * @param best               Closest intersection found so far (in/out).
  */
 void intersectNode(const vn::geom::spatial::Rayd& ray,
@@ -550,7 +550,7 @@ RayIntersectionResult RayIntersection::intersectScene(const vn::geom::spatial::R
     if (scene == nullptr) {
         return best;
     }
-    // A HIDDEN SCENE IS NOT PICKED (review 17 W4): the collection prunes the whole picture of a scene whose
+    // A HIDDEN SCENE IS NOT PICKED: the collection prunes the whole picture of a scene whose
     // `isVisible()` is false (Scene::collectDrawItems), so a query that ignored it would answer for content nobody
     // can see - a selection and a picture disagreeing about whether there is anything there at all. A ROOT THAT IS
     // NO LONGER A ROOT is the same empty picture (see Scene::hasRootedRoot), so the ray walks use the scene's own

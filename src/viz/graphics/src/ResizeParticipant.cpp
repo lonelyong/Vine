@@ -18,6 +18,9 @@ void ResizeParticipant::resize(int width, int height, double pixel_ratio)
 
 void ResizeParticipant::addStep(Step step)
 {
+    if (!step) {
+        return; // an empty callback is no step, not a bad_function_call on the next resize
+    }
     // One list: a logical-pixel step is the ratio-aware step that ignores the ratio, so registration order is
     // the run order whatever spelling a host used.
     steps_.push_back([step = std::move(step)](int width, int height, double) { step(width, height); });
@@ -25,6 +28,9 @@ void ResizeParticipant::addStep(Step step)
 
 void ResizeParticipant::addStep(StepWithRatio step)
 {
+    if (!step) {
+        return;
+    }
     steps_.push_back(std::move(step));
 }
 
@@ -46,7 +52,14 @@ void ResizeParticipant::applySize(int width, int height, double pixel_ratio, con
     if (view_step) {
         view_step(width, height, pixel_ratio);
     }
-    for (const StepWithRatio& step : steps_) {
+    if (steps_.empty()) {
+        return;
+    }
+    // THE EVENT RUNS THE LIST IT STARTED WITH: a step may register or clear steps (a pane rebuilding its layout),
+    // which would mutate the vector being walked. The copy is made before the first host callback, and resize is a
+    // geometry event, not a per-frame path.
+    const std::vector<StepWithRatio> steps = steps_;
+    for (const StepWithRatio& step : steps) {
         step(width, height, pixel_ratio);
     }
 }

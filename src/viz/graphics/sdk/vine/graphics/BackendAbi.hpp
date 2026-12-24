@@ -38,19 +38,19 @@
  *      frozen here.
  *      A module built before this header states no revision at all and is refused as such, which is the one
  *      compatibility event this batch carries (every in-tree backend is rebuilt with it).
- * 2u - `BC-43`: `ResolvedCommandState` lost the `origin` table and `topology_origin` (the seven-field provenance
+ * 2u - `ResolvedCommandState` lost the `origin` table and `topology_origin` (the seven-field provenance
  *      value had no consumer outside the tests, see `graphics-rendering.md` 9.3), so a backend built against 1u reads
  *      a different layout of a value it is handed per command.
  * 3u - `PrepareReport`'s `passes` / `draw_packets` / `draws` widened from `std::uint32_t` to `std::uint64_t` so the
  *      asked workload and the recorded frame's `FrameCounters` use one width; a backend built against 2u reads a
  *      different layout of the report it returns from `prepareFrame`.
- * 4u - `Limits` (the type of `Capabilities::limits`) gained `max_target_extent` (review 28). `capabilities()` returns the struct BY VALUE,
+ * 4u - `Limits` (the type of `Capabilities::limits`) gained `max_target_extent`. `capabilities()` returns the struct BY VALUE,
  *      so a backend built against 3u writes the shorter layout into a 4u host's return slot, and the field the host
  *      reads past it is whatever the caller's memory held - a garbage extent ceiling, never a refusal. The revision
  *      was FORGOTTEN in the batch that added the field, which is the failure this number exists to prevent; the
  *      answer is the gate `scripts/check_backend_abi.py` (ctest `backend_abi`): it hashes the contract surface and
  *      refuses a changed surface at an unchanged revision, so the two cannot move apart silently again.
- * 5u - `Limits` (the type of `Capabilities::limits`) gained `max_texture_extent` (review 40), the same by-value hazard as 4u: a module built
+ * 5u - `Limits` (the type of `Capabilities::limits`) gained `max_texture_extent`, the same by-value hazard as 4u: a module built
  *      against 4u writes the shorter layout into a 5u host's return slot, and the texture ceiling the host reads is
  *      garbage. The gate refuses that move at 4u now, which is why this bump is the field's own commit and not a
  *      later repair.
@@ -65,8 +65,7 @@
  *      resolve into a picture the host never created and hand a sample buffer to whoever samples the depth.
  *      `LightValue::shadow_strength` is appended (the shadow block's strength field stopped being the constant 1 a
  *      backend wrote): a 6u module reads the shorter value and dims every shadow completely whatever the light states.
- * 8u - `Limits` (the type of `Capabilities::limits`) gained `max_sampler_lod_bias` and `max_sampler_count` (review 42
- *      `R42-2`), the same by-value hazard as 4u and 5u: a module built against 7u writes the shorter layout into an 8u
+ * 8u - `Limits` (the type of `Capabilities::limits`) gained `max_sampler_lod_bias` and `max_sampler_count`, the same by-value hazard as 4u and 5u: a module built against 7u writes the shorter layout into an 8u
  *      host's return slot, and both sampler numbers would read whatever the caller's memory held. A host reads them to
  *      bound the sampler states it authors; a backend clamps `lod_bias` and refuses past the count against the same
  *      two numbers (the limit census its own design page states).
@@ -231,8 +230,14 @@
  *      part of `Geometry`'s layout, so the members after it sit at new offsets and `Geometry` itself grew. The batch
  *      that added it missed the bump; `scripts/check_backend_abi.py` caught the changed surface at 39u. No virtual
  *      slot moved - a 39u module was compiled against the shorter `Geometry` layout.
+ * 41u - `Diagnostics` holds its counters, sink lock and callback in one shared `detail::DiagnosticsState`, and
+ *      `RenderDevice` holds its borrowed routes as a lock-guarded immutable snapshot of shared route states instead
+ *      of a raw-pointer vector. A route may now be installed or removed (or its engine destroyed) while another
+ *      engine's report is in flight on a shared device. LAYOUT MOVED for both classes: `Diagnostics` is one shared
+ *      handle, and `RenderDevice` gained a mutex and the snapshot member (the raw `route_` indirection is gone). No
+ *      virtual slot moved - a 40u module still holds the old inline route list and must be rebuilt.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 40u
+#define VN_RENDER_BACKEND_ABI_VERSION 41u
 
 VN_GRAPHICS_NS_BEGIN
 

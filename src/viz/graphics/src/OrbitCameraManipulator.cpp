@@ -594,7 +594,7 @@ void OrbitCameraManipulator::onKeyDown(const vn::windowing::KeyEvent& event)
     case vn::windowing::KeyCode::Q: moveUp(-move_step_); break;
     // The arrows LOOK, through the one look verb the left-drag reaches. They used to call `orbit()` - the turntable's
     // verb - so the keyboard carried the eye round an arc of the orbit radius while the drag in the same mode turned
-    // about it: one mode, two pictures of "look" (review 19 Z8).
+    // about it: one mode, two pictures of "look".
     case vn::windowing::KeyCode::Left: look(rotate_step_, 0.0); break;
     case vn::windowing::KeyCode::Right: look(-rotate_step_, 0.0); break;
     case vn::windowing::KeyCode::Up: look(0.0, rotate_step_); break;
@@ -640,7 +640,7 @@ void OrbitCameraManipulator::makeScreenRay(double screenX, double screenY, Vec3d
     }
     const double w = viewport_w_ > 0 ? static_cast<double>(viewport_w_) : 1.0;
     const double h = viewport_h_ > 0 ? static_cast<double>(viewport_h_) : 1.0;
-    // A POINTER NAMES A PIXEL, NOT A CORNER (review 17 W4): the position a window reports is the pixel's INDEX and
+    // A POINTER NAMES A PIXEL, NOT A CORNER: the position a window reports is the pixel's INDEX and
     // the picture is normalised 0..1 across its extent, so the index's centre sits half a pixel further along. Without
     // the half the ray is biased up-left by half a texel everywhere, which a pick at a silhouette answers from the
     // wrong side. The picture's own centre is therefore (w/2 - 0.5, h/2 - 0.5) in this spelling.

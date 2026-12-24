@@ -162,12 +162,19 @@ BackendRegistrationResult RenderBackendRegistry::registerFactory(rptr<RenderBack
 
 vn::sptr<RenderBackend> RenderBackendRegistry::create(const String& name, const DeviceDesc& desc) const
 {
-    std::lock_guard<std::mutex> lock(d->mutex);
-    const auto                  it = d->factories.find(name);
-    if (it == d->factories.end()) {
-        return {};
+    rptr<RenderBackendFactory> factory;
+    {
+        const std::lock_guard<std::mutex> lock(d->mutex);
+        const auto                        it = d->factories.find(name);
+        if (it == d->factories.end()) {
+            return {};
+        }
+        factory = it->second;
     }
-    return it->second->create(desc);
+    // THE LOCK IS NOT HELD ACROSS THE HOST CALL: a factory is a plugin object whose create() may query the registry or
+    // report through its route; serialising that against the map would deadlock a re-entrant factory and stall every
+    // other backend's registration for the length of a device creation.
+    return factory->create(desc);
 }
 
 std::vector<String> RenderBackendRegistry::names() const
@@ -183,10 +190,20 @@ std::vector<String> RenderBackendRegistry::names() const
 
 std::vector<RenderBackendRegistry::Entry> RenderBackendRegistry::entries() const
 {
-    std::lock_guard<std::mutex> lock(d->mutex);
-    std::vector<Entry>          result;
-    result.reserve(d->factories.size());
-    for (const auto& [name, factory] : d->factories) {
+    std::vector<rptr<RenderBackendFactory>> factories;
+    {
+        const std::lock_guard<std::mutex> lock(d->mutex);
+        factories.reserve(d->factories.size());
+        for (const auto& [name, factory] : d->factories) {
+            (void)name;
+            factories.push_back(factory);
+        }
+    }
+    // THE MAP IS ORDERED BY NAME, so the snapshot keeps its order; each factory's metadata is read outside the lock
+    // because info() is host code and may query the registry (see create).
+    std::vector<Entry> result;
+    result.reserve(factories.size());
+    for (const rptr<RenderBackendFactory>& factory : factories) {
         result.push_back(Entry{ factory->info(), factory });
     }
     return result;

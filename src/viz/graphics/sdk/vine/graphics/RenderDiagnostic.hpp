@@ -89,7 +89,7 @@ struct VN_GRAPHICS_API DiagnosticLimit
  *   the engine's public entry, and once that is counted the same way, "how many problems did the engine
  *   find" stops being decidable - a host bug reads exactly like a wiring bug (`G4` / `G11`).
  * - THE COUNTS THAT SAY "the engine" (RenderEngine::diagnosticCount, Diagnostics::total) cover Engine +
- *   Device and nothing else; a party that wants the host's number asks for it (A-06 / CAP-87).
+ *   Device and nothing else; a party that wants the host's number asks for it.
  * - Append a new value before Count so existing tables keep their meaning.
  */
 enum class DiagnosticOrigin : std::uint8_t

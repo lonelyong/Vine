@@ -12,11 +12,16 @@
 
 #include <gtest/gtest.h>
 
+#include <type_traits>
+
 #include "PlanTestSupport.hpp"
 
 using namespace vn::graphics;
 using vn::Color;
 using vn::sptr;
+
+static_assert(!std::is_copy_constructible_v<RenderArea>, "an area is the engine's one surface proxy: it is not copyable");
+static_assert(!std::is_copy_assignable_v<RenderArea>, "an area is the engine's one surface proxy: it is not copy-assignable");
 
 namespace
 {
@@ -190,7 +195,7 @@ TEST(RenderAreaTest, PresentingAViewDeclaresWhatItDraws)
 }
 
 /**
- * @brief The frame context carries the area's size and ratio, and the engine states the frame id (BC-25).
+ * @brief The frame context carries the area's size and ratio, and the engine states the frame id.
  *
  * The area owns the announcement (RenderArea::resize); the context is how the per-frame work reads it without asking a
  * view or a camera - and the device-pixel answer here is the same rounding the engine lays a frame out with.
@@ -514,8 +519,7 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
            "invents nothing either way";
 
     // Deferred: the picture is a fullscreen pass, and its recipe STATES the clear it owns - a pixel the G-buffer marks
-    // as background is not written by the lighting program, so the pass' clear is the picture's empty colour (review 41
-    // V6). The area still invents nothing: it presents the pass, and the pass' own declaration states the clear.
+    // as background is not written by the lighting program, so the pass' clear is the picture's empty colour. The area still invents nothing: it presents the pass, and the pass' own declaration states the clear.
     auto      deferred_engine = vn::make_shared<RenderEngine>();
     BuiltinPipelineDesc deferred;
     deferred.path      = ShadingPath::Deferred;
@@ -524,7 +528,7 @@ TEST(RenderAreaTest, TheAreaDoesNotTouchTheClearPolicyOfItsPicture)
     ASSERT_TRUE(deferred_area->present(*deferred_view));
     ASSERT_NE(deferred_view->chain()->presentingPass(), nullptr);
     EXPECT_TRUE(deferred_view->chain()->presentingPass()->isClearEnabled())
-        << "the deferred picture owns its background through its own clear (review 41 V6)";
+        << "the deferred picture owns its background through its own clear ";
 }
 
 TEST(RenderAreaTest, APresentedViewThatDiesLeavesTheSurface)
@@ -590,8 +594,8 @@ TEST(RenderAreaTest, ARepeatedInitializeKeepsTheDeviceTargetItWasGiven)
     auto backend = vn::make_shared<AreaBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
     engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize());
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize(engine));
     EXPECT_EQ(backend->target_requests, 1);
 }
 
@@ -604,7 +608,7 @@ TEST(RenderAreaTest, ANewlyBoundTargetAtTheSameSizeReceivesTheFramesSize)
     engine->setDevice(backend, engine);
     auto area = engine->createArea(engine);
     area->resize(320, 200, 1.0);
-    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize(engine));
     ASSERT_TRUE(engine->frame(engine).ran());
     ASSERT_EQ(backend->target_.resize_calls, 1);
     EXPECT_EQ(area->target(), &backend->target_);

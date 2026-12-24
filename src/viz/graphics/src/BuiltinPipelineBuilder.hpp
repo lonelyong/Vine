@@ -72,6 +72,61 @@ class BuiltinPipelineBuilder {
     PassDesc
     backgroundPassDesc(const BuiltinPipelineDesc& request, const sptr<RenderTarget>& target, const sptr<RenderTarget>& depth_owner) const;
 
+    /**
+     * @brief Declares the full-screen copy that shows a baked picture on the window.
+     *
+     * @details
+     * - BOTH BAKED PICTURES USE IT (the multisampled forward picture and the deferred composite): the row states the
+     *   view camera, content, selection and copy program of the picture a `frameResult().query.view` / `query.snapshot`
+     *   describes, and reads @p source as its only input. One declaration, so a field a picture row needs cannot reach
+     *   one path and miss the other.
+     *
+     * @param request The build's request (its camera, content and layer mask are what the row states).
+     * @param source  The off-screen picture to show (the composite or the multisampled picture).
+     * @return The declaration (see PassDesc).
+     */
+    PassDesc presentPassDesc(const BuiltinPipelineDesc& request, const sptr<RenderTarget>& source) const;
+
+    /**
+     * @brief Declares the forward-only transparent content pass over an opaque picture.
+     *
+     * @details
+     * - The pass TESTS depth and writes none, blends over what is there (`drawOver`), and is lit by the same shadow
+     *   map as the opaque content when @p shadow_map is present. The differences between the forward and deferred
+     *   paths are only the target and the borrowed depth edge; the rest of the row has one spelling here.
+     *
+     * @param request     The build's request (its camera, accessible content and layer mask are what the row states).
+     * @param target      The target it draws into; null draws into the window.
+     * @param depth_owner The target whose depth it tests against, or null for its own target's depth.
+     * @param shadow_map  The shadow map it binds, or null when the build casts no shadow.
+     * @return The declaration (see PassDesc).
+     */
+    PassDesc transparentPassDesc(const BuiltinPipelineDesc& request,
+                                 const sptr<RenderTarget>&  target,
+                                 const sptr<RenderTarget>&  depth_owner,
+                                 const sptr<RenderTarget>&  shadow_map) const;
+
+    /**
+     * @brief Declares the full-screen deferred lighting pass that shades a G-buffer.
+     *
+     * @details
+     * - ONE ROW FOR BOTH DEFERRED SHAPES: with @p composite null the pass shades straight into the window; with a
+     *   composite it writes the off-screen target the forward-only content stacks over, against the G-buffer's depth.
+     *   The colour clear, the shadow input and the lighting program are the same statements either way.
+     *
+     * @param request     The build's request (its camera, content and layer mask are what the row states).
+     * @param gbuffer     The G-buffer it samples.
+     * @param shadow_map  The shadow map it samples, or null when the build casts no shadow.
+     * @param program     The lighting program the pass draws.
+     * @param composite   The off-screen composite to draw into, or null for the window.
+     * @return The declaration (see PassDesc).
+     */
+    PassDesc lightingPassDesc(const BuiltinPipelineDesc& request,
+                              const sptr<RenderTarget>&  gbuffer,
+                              const sptr<RenderTarget>&  shadow_map,
+                              sptr<ShaderProgram>        program,
+                              const sptr<RenderTarget>&  composite) const;
+
     /** @brief Declares the optional HUD overlays into @p chain (see addOverlay). */
     bool attachOverlays(PassChain& chain, const BuiltinPipelineDesc& request);
 
