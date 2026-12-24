@@ -35,7 +35,7 @@ VN_ASYNC_NS_BEGIN
 class ThreadPoolScheduler {
   public:
     explicit ThreadPoolScheduler(vn::ThreadPool& pool) noexcept
-      : pool_(&pool)
+      : pool_(pool)
     {}
 
     ThreadPoolScheduler(const ThreadPoolScheduler&)            = delete;
@@ -134,20 +134,23 @@ class ThreadPoolScheduler {
     [[nodiscard]]
     ScheduleAwaiter schedule() noexcept
     {
-        return ScheduleAwaiter{ *pool_ };
+        return ScheduleAwaiter{ pool_ };
     }
 
   private:
-    vn::ThreadPool* pool_{ nullptr };
+    /// Pool every hop is scheduled on; the constructor requires one and the pool must outlive this.
+    vn::ThreadPool& pool_;
 };
 
 /**
  * @brief Runs a callable on a thread pool; the C# Task.Run equivalent.
  *
  * @details
+ * - Unlike scheduleOn(), the target is a raw vn::ThreadPool rather than a Scheduler concept; the
+ *   work itself is queued on the pool and the returned task waits for its result.
  * - The callable runs on a worker and the returned task completes from it: the awaiting coroutine is
  *   parked on the pool's completion for the whole call, so a composition that owns this task owns a
- *   **suspended** frame even while the callable runs. That is what makes `CancelPolicy::Destroy`
+ *   **suspended** frame even while the callable runs. That is what makes `CompositionPolicy::Destroy`
  *   bounded here: abandoning the task frees the frame and drops the value, and the callable finishes
  *   on its own thread (see `async-design.md` 2.10).
  * - The work is queued when the task first runs, so a lazy task that is never awaited enqueues

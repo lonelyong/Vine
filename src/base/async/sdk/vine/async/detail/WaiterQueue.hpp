@@ -3,6 +3,7 @@
 #include <vine/async/async_global.hpp>
 
 #include <cassert>
+#include <type_traits>
 
 VN_ASYNC_NS_BEGIN
 
@@ -152,7 +153,7 @@ class WaiterQueue {
      * @param fn Callback to invoke per node.
      */
     template <typename Fn>
-    void forEach(Fn&& fn) noexcept
+    void forEach(Fn&& fn) noexcept(std::is_nothrow_invocable_v<Fn&, Node&>)
     {
         for (Node* node = head_; node != nullptr; node = linkOf(*node).next_) {
             fn(*node);

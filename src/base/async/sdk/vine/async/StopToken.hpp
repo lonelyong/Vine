@@ -45,7 +45,7 @@ inline detail::StopTokenRequest currentStopToken() noexcept
  *   token and passes it on (`co_await sleepFor(d, co_await currentStopToken())`).
  * - The task is returned as-is after writing its environment: a Task is lazy, so the promise is still
  *   open at call time and no forwarding coroutine frame is needed (the same rule the compositional
- *   forwarders follow, e.g. whenAll(std::vector<AnyTask>)).
+ *   forwarders follow, e.g. whenAll(std::vector<Task<void>>)).
  *
  * @note
  * - Nothing is inherited automatically: a task created inside another task starts with an empty

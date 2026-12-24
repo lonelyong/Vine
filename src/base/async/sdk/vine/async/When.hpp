@@ -28,14 +28,14 @@ struct CompositionOptions {
     /// Cancellation token for the composition; empty means no cancellation.
     CancellationToken token{};
     /// What to do with children the composition is done with; nullopt keeps the combinator's default.
-    std::optional<CancelPolicy> policy{};
+    std::optional<CompositionPolicy> policy{};
 };
 
 /**
  * @brief Awaits all tasks concurrently with explicit options.
  *
  * @details
- * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - `options.policy` defaults to CompositionPolicy::StopAndWait when unset.
  * - Every task is started immediately and handed the composition's environment token.
  * - The driver is already lazy and owns the children, so this returns its task directly: no
  *   forwarding coroutine frame is created.
@@ -45,9 +45,9 @@ struct CompositionOptions {
  * @return A task that completes when every input task completes.
  */
 [[nodiscard]]
-inline Task<void> whenAll(CompositionOptions options, std::vector<AnyTask> tasks)
+inline Task<void> whenAll(CompositionOptions options, std::vector<Task<void>> tasks)
 {
-    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    const CompositionPolicy policy = options.policy.value_or(CompositionPolicy::StopAndWait);
     return detail::whenVoidDriver(detail::WhenMode::All, std::move(tasks), std::move(options.token), policy);
 }
 
@@ -63,7 +63,7 @@ inline Task<void> whenAll(CompositionOptions options, std::vector<AnyTask> tasks
  * @return A task that completes when every input task completes.
  */
 [[nodiscard]]
-inline Task<void> whenAll(std::vector<AnyTask> tasks)
+inline Task<void> whenAll(std::vector<Task<void>> tasks)
 {
     return whenAll(CompositionOptions{}, std::move(tasks));
 }
@@ -72,7 +72,7 @@ inline Task<void> whenAll(std::vector<AnyTask> tasks)
  * @brief Awaits until the first task completes, with explicit options.
  *
  * @details
- * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - `options.policy` defaults to CompositionPolicy::Destroy when unset.
  * - Every task is started immediately and handed the composition's environment token.
  * - The driver is already lazy and owns the children, so this returns its task directly: no
  *   forwarding coroutine frame is created.
@@ -82,9 +82,9 @@ inline Task<void> whenAll(std::vector<AnyTask> tasks)
  * @return A task that completes when the first input task completes.
  */
 [[nodiscard]]
-inline Task<void> whenAny(CompositionOptions options, std::vector<AnyTask> tasks)
+inline Task<void> whenAny(CompositionOptions options, std::vector<Task<void>> tasks)
 {
-    const CancelPolicy policy = options.policy.value_or(CancelPolicy::Destroy);
+    const CompositionPolicy policy = options.policy.value_or(CompositionPolicy::Destroy);
     return detail::whenVoidDriver(detail::WhenMode::Any, std::move(tasks), std::move(options.token), policy);
 }
 
@@ -100,7 +100,7 @@ inline Task<void> whenAny(CompositionOptions options, std::vector<AnyTask> tasks
  * @return A task that completes when the first input task completes.
  */
 [[nodiscard]]
-inline Task<void> whenAny(std::vector<AnyTask> tasks)
+inline Task<void> whenAny(std::vector<Task<void>> tasks)
 {
     return whenAny(CompositionOptions{}, std::move(tasks));
 }
@@ -109,7 +109,7 @@ inline Task<void> whenAny(std::vector<AnyTask> tasks)
  * @brief Awaits heterogeneous tasks concurrently and returns all results, with explicit options.
  *
  * @details
- * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - `options.policy` defaults to CompositionPolicy::StopAndWait when unset.
  * - `options.token` is checked before any task starts and observed while the composition runs.
  * - The returned task produces a std::tuple holding every result in argument order.
  *
@@ -123,7 +123,7 @@ requires(sizeof...(Ts) > 0) && (std::conjunction_v<std::negation<std::is_void<Ts
 [[nodiscard]]
 Task<detail::TupleResults<Ts...>> whenAll(CompositionOptions options, Task<Ts>... tasks)
 {
-    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    const CompositionPolicy policy = options.policy.value_or(CompositionPolicy::StopAndWait);
     return detail::whenAllTupleDriver(std::move(options.token), policy, std::move(tasks)...);
 }
 
@@ -152,9 +152,9 @@ Task<detail::TupleResults<Ts...>> whenAll(Task<Ts>... tasks)
  * @brief Awaits void tasks concurrently with explicit options; variadic form.
  *
  * @details
- * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - `options.policy` defaults to CompositionPolicy::StopAndWait when unset.
  * - Every task is started and handed the composition's environment token; the container is not
- *   built, so this is the direct form of whenAll(CompositionOptions, std::vector<AnyTask>).
+ *   built, so this is the direct form of whenAll(CompositionOptions, std::vector<Task<void>>).
  *
  * @tparam Ts Task types; every one of them must be void.
  * @param options Cancellation token and policy overrides.
@@ -166,8 +166,8 @@ requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
 [[nodiscard]]
 Task<void> whenAll(CompositionOptions options, Task<Ts>... tasks)
 {
-    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
-    return detail::whenVoidDriver(detail::WhenMode::All, detail::toAnyTasks(std::move(tasks)...), std::move(options.token), policy);
+    const CompositionPolicy policy = options.policy.value_or(CompositionPolicy::StopAndWait);
+    return detail::whenVoidDriver(detail::WhenMode::All, detail::toVoidTasks(std::move(tasks)...), std::move(options.token), policy);
 }
 
 /**
@@ -175,7 +175,7 @@ Task<void> whenAll(CompositionOptions options, Task<Ts>... tasks)
  *
  * Equivalent to `whenAll(CompositionOptions{}, tasks)`: the default StopAndWait policy and no
  * cancellation token. The void counterpart of the tuple form above and the direct form of
- * whenAll(std::vector<AnyTask>): pass Task<void> values without building a container. Semantics
+ * whenAll(std::vector<Task<void>>): pass Task<void> values without building a container. Semantics
  * match the container form - every task is started and handed the composition's environment token,
  * the first failure by completion order is rethrown after every task has finished (the survivors
  * having been asked to stop), and the children are owned by the composition.
@@ -196,7 +196,7 @@ Task<void> whenAll(Task<Ts>... tasks)
  * @brief Awaits same-typed tasks concurrently and returns all results, with explicit options.
  *
  * @details
- * - `options.policy` defaults to CancelPolicy::StopAndWait when unset.
+ * - `options.policy` defaults to CompositionPolicy::StopAndWait when unset.
  * - The returned task produces a std::vector with results in input order; every task is handed
  *   the composition's environment token.
  * - If a task throws, the first exception observed by completion order is rethrown after every
@@ -213,14 +213,14 @@ requires(!std::is_void_v<T>)
 [[nodiscard]]
 Task<typename detail::VectorResult<T>::type> whenAll(CompositionOptions options, std::vector<Task<T>> tasks)
 {
-    const CancelPolicy policy = options.policy.value_or(CancelPolicy::StopAndWait);
+    const CompositionPolicy policy = options.policy.value_or(CompositionPolicy::StopAndWait);
     return detail::whenAllVectorDriver(std::move(options.token), policy, std::move(tasks));
 }
 
 /**
  * @brief Awaits same-typed tasks concurrently and returns all results.
  *
- * Equivalent to whenAll(std::vector<AnyTask>) but preserves each result, with the default
+ * Equivalent to whenAll(std::vector<Task<void>>) but preserves each result, with the default
  * StopAndWait policy and no cancellation token. The container is consumed.
  *
  * @tparam T Result type of the tasks (non-void).
@@ -239,7 +239,7 @@ Task<typename detail::VectorResult<T>::type> whenAll(std::vector<Task<T>> tasks)
  * @brief Awaits same-typed tasks and returns the first result, with explicit options.
  *
  * @details
- * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - `options.policy` defaults to CompositionPolicy::Destroy when unset.
  * - Every task is started immediately and handed the composition's environment token; the
  *   returned task completes with the result of whichever task finishes first.
  * - If the first task threw, its exception is rethrown; the losers are destroyed (or, under
@@ -256,7 +256,7 @@ requires(!std::is_void_v<T>)
 [[nodiscard]]
 Task<T> whenAny(CompositionOptions options, std::vector<Task<T>> tasks)
 {
-    const CancelPolicy policy = options.policy.value_or(CancelPolicy::Destroy);
+    const CompositionPolicy policy = options.policy.value_or(CompositionPolicy::Destroy);
     return detail::whenAnyVectorDriver(std::move(options.token), policy, std::move(tasks));
 }
 
@@ -282,7 +282,7 @@ Task<T> whenAny(std::vector<Task<T>> tasks)
  * @brief Awaits same-typed tasks and returns the first result, with explicit options; variadic form.
  *
  * @details
- * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - `options.policy` defaults to CompositionPolicy::Destroy when unset.
  * - Shorthand for whenAny(std::vector<Task<T>>): pass tasks directly without building a container.
  *   All tasks must share the same non-void result type.
  *
@@ -330,9 +330,9 @@ Task<T> whenAny(Task<T> first, Task<Ts>... rest)
  * @brief Awaits void tasks and completes with the first of them, with explicit options; variadic form.
  *
  * @details
- * - `options.policy` defaults to CancelPolicy::Destroy when unset.
+ * - `options.policy` defaults to CompositionPolicy::Destroy when unset.
  * - The void counterpart of the same-typed form above and the direct form of
- *   whenAny(CompositionOptions, std::vector<AnyTask>): pass Task<void> values without building a
+ *   whenAny(CompositionOptions, std::vector<Task<void>>): pass Task<void> values without building a
  *   container.
  *
  * @tparam Ts Task types; every one of them must be void.
@@ -345,8 +345,8 @@ requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
 [[nodiscard]]
 Task<void> whenAny(CompositionOptions options, Task<Ts>... tasks)
 {
-    const CancelPolicy policy = options.policy.value_or(CancelPolicy::Destroy);
-    return detail::whenVoidDriver(detail::WhenMode::Any, detail::toAnyTasks(std::move(tasks)...), std::move(options.token), policy);
+    const CompositionPolicy policy = options.policy.value_or(CompositionPolicy::Destroy);
+    return detail::whenVoidDriver(detail::WhenMode::Any, detail::toVoidTasks(std::move(tasks)...), std::move(options.token), policy);
 }
 
 /**
@@ -354,7 +354,7 @@ Task<void> whenAny(CompositionOptions options, Task<Ts>... tasks)
  *
  * Equivalent to `whenAny(CompositionOptions{}, tasks)`: the default Destroy policy and no
  * cancellation token. The void counterpart of the same-typed form above and the direct form of
- * whenAny(std::vector<AnyTask>): pass Task<void> values without building a container.
+ * whenAny(std::vector<Task<void>>): pass Task<void> values without building a container.
  *
  * @tparam Ts Task types; every one of them must be void.
  * @param tasks Tasks to await; each must be non-empty.

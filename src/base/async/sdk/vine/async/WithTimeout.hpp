@@ -73,18 +73,17 @@ Task<T> timeoutTask(std::chrono::milliseconds timeout)
  * @brief Runs a task under explicit composition options, failing with TimeoutException if it exceeds a duration.
  *
  * Races the task against a timer; if the timer wins, the still-running task is
- * destroyed (cooperative cancellation via structured concurrency) and
- * TimeoutException is thrown. If the task wins, its result or exception is
- * returned unchanged. The token cancels the race (checked before any child
- * starts; while the race runs it asks the composition to stop).
- * CancelPolicy::StopAndWait makes the race's loser be asked to stop and waited
- * for instead of destroyed - a task that ignores its environment token would
- * then hold the composition until it finishes on its own, while the internal
- * timer retires at once when the task wins.
+ * destroyed (the default CompositionPolicy::Destroy) and TimeoutException is thrown.
+ * If the task wins, its result or exception is returned unchanged. The token
+ * cancels the race (checked before any child starts; while the race runs it asks
+ * the composition to stop). CompositionPolicy::StopAndWait makes the race's loser be
+ * asked to stop and waited for instead of destroyed - a task that ignores its
+ * environment token would then hold the composition until it finishes on its
+ * own, while the internal timer retires at once when the task wins.
  *
  * @tparam T Result type of the task (non-void).
  * @param options Cancellation token and policy overrides; the policy defaults to Destroy.
- * @param task Task to run.
+ * @param task Task to run; must be non-empty.
  * @param timeout Maximum duration allowed.
  * @return A task yielding the result or throwing TimeoutException.
  */
@@ -102,7 +101,7 @@ Task<T> withTimeout(CompositionOptions options, Task<T> task, std::chrono::milli
  * The void counterpart of the options form above; see it for what the policy does.
  *
  * @param options Cancellation token and policy overrides; the policy defaults to Destroy.
- * @param task Void task to run.
+ * @param task Void task to run; must be non-empty.
  * @param timeout Maximum duration allowed.
  * @return A task completing on success or throwing TimeoutException.
  */
@@ -122,13 +121,13 @@ inline Task<void> withTimeout(CompositionOptions options, Task<void> task, std::
  * @brief Runs a task, failing with TimeoutException if it exceeds a duration.
  *
  * Races the task against a timer; if the timer wins, the still-running task is
- * destroyed (cooperative cancellation via structured concurrency) and
- * TimeoutException is thrown. If the task wins, its result or exception is
- * returned unchanged. This overload states no options: the race runs without a
- * cancellation token under the default Destroy policy.
+ * destroyed (the default CompositionPolicy::Destroy) and TimeoutException is thrown.
+ * If the task wins, its result or exception is returned unchanged. This overload
+ * states no options: the race runs without a cancellation token under the
+ * default Destroy policy.
  *
  * @tparam T Result type of the task (non-void).
- * @param task Task to run.
+ * @param task Task to run; must be non-empty.
  * @param timeout Maximum duration allowed.
  * @return A task yielding the result or throwing TimeoutException.
  */
@@ -145,7 +144,7 @@ Task<T> withTimeout(Task<T> task, std::chrono::milliseconds timeout)
  *
  * The void counterpart of the form above; see it for what the policy does.
  *
- * @param task Void task to run.
+ * @param task Void task to run; must be non-empty.
  * @param timeout Maximum duration allowed.
  * @return A task completing on success or throwing TimeoutException.
  */

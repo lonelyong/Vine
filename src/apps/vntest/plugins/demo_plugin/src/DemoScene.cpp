@@ -1626,7 +1626,7 @@ vn::async::Task<DemoCubeImages> loadDemoCubeImagesAsync()
     // no shared state), so the wall clock is one face's work rather than twelve. This is the "heavy work on
     // another thread" half of the split; the caller awaits it from the boot's second phase, which keeps the
     // loop turning and the order on the application thread.
-    std::vector<vn::async::AnyTask> jobs;
+    std::vector<vn::async::Task<void>> jobs;
     jobs.reserve(staged->box.size() + staged->sky.size());
     for (std::size_t i = 0; i < staged->box.size(); ++i) {
         jobs.push_back(vn::async::run([staged, images, i] { staged->box[i] = readDemoFace(images / kBoxCubeFaces[i].file, kBoxCubeSide); }));

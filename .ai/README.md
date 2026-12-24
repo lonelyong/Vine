@@ -1155,6 +1155,31 @@ the seventeenth and the eighteenth reviews compare against the peer engines at a
   local is `wait_event` (no Clang `-Wshadow`); `completeWithValue`, `QueuePushAwaiter` and the `SharedTask` cache path
   drop one move each; §2.13's `complete*` helper wording is corrected. Debug 212/212, `test_asyncqt` 2/2, ASan/TSan
   211/211 excluding the same pre-existing report, no public API/ABI change.
+- `async-2026-12-24-review-5.md` — the fifth async pass, a boundary/exception-spec/contract follow-up:
+  `StorableValue` now requires `std::move_constructible` for non-void values, so an immovable result is rejected at
+  every value-bearing template boundary instead of failing in `std::optional::emplace`; `AsyncConditionVariable()` is
+  no longer `noexcept` (its shared state is `std::make_shared`, so allocation failure throws instead of terminating);
+  `resumeOn()` regains `[[nodiscard]]`; `withTimeout` states its task must be non-empty, `runToCompletion` states
+  `pump()` must not throw, `TaskCompletionSource::setException(exception_ptr)` states the null rejection,
+  `SharedTask::isCompleted()` qualifies `value()` as non-void, `WaiterQueue::forEach` has conditional `noexcept`, and
+  backlog A5 records `TimerService`'s allocation exposure. Debug 212/212, `test_asyncqt` 2/2, ASan/TSan 211/211
+  excluding the same pre-existing report, no public API shape/ABI change (the concept narrows to already-required
+  movable values; the constructor's `noexcept` is widened only).
+- `async-2026-12-24-review-6.md` — the sixth async pass, a structure/naming follow-up: all intrusive waiters and the
+  resume claim use `handle_` for their coroutine handle; `TaskCompletionSourceBase`'s state member is `state_` instead
+  of `impl_`; `ThreadPoolScheduler` holds its pool by reference; lock-required helpers are `dequeueReaderLocked` and
+  `takeFromLocked`; `detail::WaitTask` hides `handle_` behind `start()`/`promise()`; `HandOff` constructor parameters
+  drop field-style underscores; `Task` and `Generator` collapse repeated `public:` blocks; `withTimeout`'s no-option
+  doc matches the default `Destroy` policy. Debug 212/212, `test_asyncqt` 2/2, ASan/TSan 211/211 excluding the same
+  pre-existing report, no public API/ABI or behavior change.
+- `async-2026-12-24-review-7.md` — the seventh async pass, a public naming/concept alignment evaluation and change:
+  `CancelPolicy` becomes `CompositionPolicy` (composition child disposition, paired with `CompositionOptions`);
+  `AnyTask` is removed in favor of `std::vector<Task<void>>` (`detail::toAnyTasks` -> `detail::toVoidTasks`);
+  `AsyncLatch::isReady()` becomes `try_wait()` to mirror `std::latch`; `AsyncReaderWriterLock`'s private try helpers
+  use `tryAcquireRead`/`tryAcquireWrite` and their `Locked` forms; `resumeOn`/`scheduleOn` and the cancel/stop
+  vocabulary are documented against cppcoro/P2300/P3149 rather than renamed. `Task::result()` is deliberately
+  unchanged. No behavior or layout change; Debug 212/212, `test_asyncqt` 2/2, ASan/TSan 211/211 excluding the same
+  pre-existing report.
 - `appfw-progress-2026-12-06-review.md` — the progress round, on the bar's host vs the operation's host, the
   foreground slot and the background role, and the meshstudio consumer. One P0: a `LongRunning` command admitted as
   a background task takes the foreground host from `ProgressHost::current()`, resets its indicator and overwrites its
@@ -1265,6 +1290,7 @@ its history marker, an unfixed one states its status.
 - `async-queue-pop-throw-strands-producer.md`
 - `async-blocking-drive-event-lifetime.md`
 - `async-timer-posted-owner-under-lock.md`
+- `async-condition-variable-noexcept-constructor.md`
 - `appfw-commandmanager-shutdown-drain-timeout.md`
 - `appfw-commandmanager-exclusive-admission-race.md`
 - `appfw-commandmanager-admission-exception-safety.md`

@@ -68,7 +68,7 @@ struct AsyncQueueState {
      * @return The waiter's coroutine, or an empty handle when the list is empty.
      */
     template <typename Awaiter>
-    static std::coroutine_handle<> takeFrom(WaiterQueue<Awaiter>& queue) noexcept
+    static std::coroutine_handle<> takeFromLocked(WaiterQueue<Awaiter>& queue) noexcept
     {
         if (queue.empty()) {
             return {};
@@ -153,12 +153,12 @@ class WakePeerAwaiter {
         /**
          * @brief Binds one hand-off to its queue state and waiter list.
          *
-         * @param state_ Queue state whose waiter list is woken.
-         * @param kind_ Which waiter list to wake when the action runs.
+         * @param queue_state Queue state whose waiter list is woken.
+         * @param peer_kind Which waiter list to wake when the action runs.
          */
-        HandOff(std::shared_ptr<AsyncQueueState<T>> state_, PeerKind kind_) noexcept
-          : state(std::move(state_))
-          , kind(kind_)
+        HandOff(std::shared_ptr<AsyncQueueState<T>> queue_state, PeerKind peer_kind) noexcept
+          : state(std::move(queue_state))
+          , kind(peer_kind)
         {}
 
         HandOff(const HandOff&)            = delete;
@@ -562,7 +562,7 @@ class QueuePushAwaiter : public WaiterLink<QueuePushAwaiter<T>> {
 template <typename T>
 std::coroutine_handle<> AsyncQueueState<T>::takeWaiterLocked(PeerKind kind) noexcept
 {
-    return kind == PeerKind::Poppers ? takeFrom(poppers) : takeFrom(pushers);
+    return kind == PeerKind::Poppers ? takeFromLocked(poppers) : takeFromLocked(pushers);
 }
 
 /**

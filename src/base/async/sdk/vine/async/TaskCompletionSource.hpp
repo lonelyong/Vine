@@ -318,18 +318,19 @@ class TaskCompletionSourceBase {
      */
     bool isCompleted() const
     {
-        std::lock_guard<std::mutex> lock(impl_->mutex);
-        return impl_->completed;
+        std::lock_guard<std::mutex> lock(state_->mutex);
+        return state_->completed;
     }
 
     /**
      * @brief Completes the source with a failure.
      *
      * @param exception Exception to rethrow from every awaiting task.
+     * @throws std::invalid_argument when exception is null.
      */
     void setException(std::exception_ptr exception)
     {
-        if (!completeWithException(impl_, std::move(exception))) {
+        if (!completeWithException(state_, std::move(exception))) {
             throw std::logic_error("async::TaskCompletionSource: already completed");
         }
     }
@@ -360,7 +361,7 @@ class TaskCompletionSourceBase {
     [[nodiscard]]
     bool trySetException(std::exception_ptr exception)
     {
-        return completeWithException(impl_, std::move(exception));
+        return completeWithException(state_, std::move(exception));
     }
 
     /**
@@ -391,15 +392,15 @@ class TaskCompletionSourceBase {
     [[nodiscard]]
     Task<T> task()
     {
-        return taskOnState<T>(impl_);
+        return taskOnState<T>(state_);
     }
 
   protected:
     TaskCompletionSourceBase()
-      : impl_(std::make_shared<TaskCompletionSourceState<T>>())
+      : state_(std::make_shared<TaskCompletionSourceState<T>>())
     {}
 
-    std::shared_ptr<TaskCompletionSourceState<T>> impl_;
+    std::shared_ptr<TaskCompletionSourceState<T>> state_;
 };
 
 } // namespace detail
@@ -449,7 +450,7 @@ class TaskCompletionSource : public detail::TaskCompletionSourceBase<T> {
      */
     void setResult(T value)
     {
-        if (!detail::completeWithValue(this->impl_, std::move(value))) {
+        if (!detail::completeWithValue(this->state_, std::move(value))) {
             throw std::logic_error("async::TaskCompletionSource: already completed");
         }
     }
@@ -463,7 +464,7 @@ class TaskCompletionSource : public detail::TaskCompletionSourceBase<T> {
     [[nodiscard]]
     bool trySetResult(T value)
     {
-        return detail::completeWithValue(this->impl_, std::move(value));
+        return detail::completeWithValue(this->state_, std::move(value));
     }
 };
 
@@ -483,7 +484,7 @@ class TaskCompletionSource<void> : public detail::TaskCompletionSourceBase<void>
      */
     void setResult()
     {
-        if (!detail::completeWithoutValue(this->impl_)) {
+        if (!detail::completeWithoutValue(this->state_)) {
             throw std::logic_error("async::TaskCompletionSource: already completed");
         }
     }
@@ -496,7 +497,7 @@ class TaskCompletionSource<void> : public detail::TaskCompletionSourceBase<void>
     [[nodiscard]]
     bool trySetResult()
     {
-        return detail::completeWithoutValue(this->impl_);
+        return detail::completeWithoutValue(this->state_);
     }
 };
 

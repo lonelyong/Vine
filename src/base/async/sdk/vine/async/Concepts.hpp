@@ -121,16 +121,16 @@ concept Awaitable = detail::Awaiter<detail::AwaiterType<T&&>>;
 /**
  * @brief Constrains a type the module can carry as a result value.
  *
- * Task and SharedTask cache their result in a std::optional, which
- * cannot hold a reference, an array or a function type (and std::destructible
- * is false for void, which the result-less forms do need). Requiring this at
- * the template's own boundary turns what would be an error deep inside
- * <optional> ("union member has reference type") into a constraint the caller
- * can read. Use a pointer or a std::reference_wrapper to return a reference
- * target.
+ * Task and SharedTask cache their result in a std::optional, which cannot hold a reference, an
+ * array or a function type (and std::destructible is false for void, which the result-less forms
+ * do need). Every producing surface also moves its value into and out of that slot, so a type
+ * that cannot be move-constructed is rejected here as well (the result-less void form is the one
+ * exception). Requiring this at the template's own boundary turns what would be an error deep
+ * inside <optional> or the coroutine promise into a constraint the caller can read. Use a
+ * pointer or a std::reference_wrapper to return a reference target.
  */
 template <typename T>
-concept StorableValue = std::is_void_v<T> || (std::destructible<T> && !std::is_reference_v<T> && !std::is_array_v<T> && !std::is_function_v<T>);
+concept StorableValue = std::is_void_v<T> || (std::move_constructible<T> && !std::is_reference_v<T> && !std::is_array_v<T> && !std::is_function_v<T>);
 
 /**
  * @brief Constrains a non-void storable value produced by a coroutine surface.

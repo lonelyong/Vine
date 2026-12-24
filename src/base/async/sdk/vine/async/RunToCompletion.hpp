@@ -38,8 +38,11 @@ VN_ASYNC_NS_BEGIN
  * @tparam T    Result type of the task.
  * @tparam Pump Callable invoked while waiting; takes no arguments.
  * @param task  Task to run to completion; must be non-empty.
- * @param pump  Callable to run between waits, so the task can make progress.
+ * @param pump  Callable to run between waits, so the task can make progress; must not throw.
  * @return The task's result.
+ * @warning
+ * - A throwing pump unwinds the blocking drive and destroys the in-flight task frame; that is only
+ *   safe when the task is suspended at a module awaiter, so pump must not throw.
  */
 template <typename T, typename Pump>
 T runToCompletion(Task<T>&& task, Pump pump)

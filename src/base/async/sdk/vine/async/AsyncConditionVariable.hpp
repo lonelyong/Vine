@@ -208,7 +208,14 @@ inline Task<void> waitOnCondition(std::shared_ptr<ConditionVariableState> state,
  */
 class AsyncConditionVariable {
   public:
-    AsyncConditionVariable() noexcept = default;
+    /**
+     * @brief Creates a condition variable with no pending notification.
+     *
+     * @note Allocates the shared waiter state, so construction can throw std::bad_alloc.
+     */
+    AsyncConditionVariable()
+      : state_(std::make_shared<detail::ConditionVariableState>())
+    {}
 
     AsyncConditionVariable(const AsyncConditionVariable&)            = delete;
     AsyncConditionVariable& operator=(const AsyncConditionVariable&) = delete;
@@ -340,7 +347,7 @@ class AsyncConditionVariable {
     }
 
   private:
-    std::shared_ptr<detail::ConditionVariableState> state_{ std::make_shared<detail::ConditionVariableState>() };
+    std::shared_ptr<detail::ConditionVariableState> state_;
 };
 
 VN_ASYNC_NS_END

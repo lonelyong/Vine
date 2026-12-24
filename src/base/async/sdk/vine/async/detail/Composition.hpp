@@ -165,7 +165,7 @@ class CompositionBaton {
 struct CompositionState {
     std::atomic<std::size_t> remaining{ 0 };
     std::atomic<bool>        cancelled{ false };
-    CancelPolicy             policy{ CancelPolicy::Destroy };
+    CompositionPolicy        policy{ CompositionPolicy::Destroy };
     std::exception_ptr       first_exception{};
     std::stop_source         source{};
     /// Children currently inside their final `await_suspend`; the last one out may hand the driver back.
@@ -315,7 +315,7 @@ struct WhenState : CompositionState {
  */
 inline Task<void> finishComposition(std::shared_ptr<CompositionState> state)
 {
-    if (state->policy == CancelPolicy::StopAndWait) {
+    if (state->policy == CompositionPolicy::StopAndWait) {
         state->source.request_stop();
         while (state->remaining.load() != 0) {
             co_await ParkAwaiter{ state };
@@ -348,7 +348,7 @@ inline Task<void> finishComposition(std::shared_ptr<CompositionState> state)
  *   resume or destroy it before this function returns; from the moment the handle is published
  *   the child's frame must not be touched again. Clearing `in_await_suspend` and decrementing
  *   `finalizing` are the last frame accesses; the driver's load of zero synchronizes with the
- *   release decrement and may then destroy the frame.
+ *   seq_cst decrement and may then destroy the frame.
  * - The last finalizer hands the driver back by returning its handle (symmetric transfer), so
  *   the driver cannot run and destroy the child while this function's stack frame is alive.
  * - `finalizing` / `waiting_for_finalizers` is a two-variable handshake on which both sides use
@@ -430,7 +430,7 @@ class WhenChild {
                     // only under StopAndWait, where it is the cue to ask the survivors to stop and
                     // then keep waiting; under Destroy waking early would make the composition
                     // abandon and destroy them, which is the behaviour that policy exists to keep.
-                    finish          = last || (first_failure && shared_state->policy == CancelPolicy::StopAndWait);
+                    finish          = last || (first_failure && shared_state->policy == CompositionPolicy::StopAndWait);
                 }
                 else {
                     // Only the first child to finish publishes its failure.
@@ -441,7 +441,7 @@ class WhenChild {
                     const bool last = (--shared_state->remaining == 0);
                     // Under StopAndWait the losers are still on their way out after the first one
                     // won, so the composition has to be woken again when the last of them reports.
-                    finish          = first || (last && shared_state->policy == CancelPolicy::StopAndWait);
+                    finish          = first || (last && shared_state->policy == CompositionPolicy::StopAndWait);
                 }
 
                 // A child frame may be destroyed only after every child that reached its
@@ -533,7 +533,7 @@ class WhenChild {
  * @param token Environment token handed to the task.
  * @return The child to start.
  */
-inline WhenChild composeVoidChild(AnyTask task, CancellationToken token)
+inline WhenChild composeVoidChild(Task<void> task, CancellationToken token)
 {
     TaskEnvironment::setToken(task, token);
     co_await std::move(task);
@@ -554,7 +554,7 @@ inline WhenChild composeVoidChild(AnyTask task, CancellationToken token)
  * @return A task completing per mode, rethrowing the first child failure.
  */
 [[nodiscard]]
-inline Task<void> whenVoidDriver(WhenMode mode, std::vector<AnyTask> tasks, CancellationToken token, CancelPolicy policy)
+inline Task<void> whenVoidDriver(WhenMode mode, std::vector<Task<void>> tasks, CancellationToken token, CompositionPolicy policy)
 {
     throwIfCancelled(token);
 
@@ -601,8 +601,8 @@ inline Task<void> whenVoidDriver(WhenMode mode, std::vector<AnyTask> tasks, Canc
  * here for the result, it is here for the declaration: substituting T=void into it must stay
  * well-formed. std::vector<void> is a hard error rather than a substitution failure, and a compiler
  * may form the return type before it looks at the requires-clause (MSVC does), which would break the
- * overload set of a call it is not even meant to win - whenAll(std::vector<AnyTask>), where AnyTask
- * is Task<void> and the plain non-template overload is the one that should be chosen.
+ * overload set of a call it is not even meant to win - whenAll(std::vector<Task<void>>), where the
+ * plain non-template overload is the one that should be chosen.
  */
 template <typename T, bool IsVoid = std::is_void_v<T>>
 struct VectorResult {
@@ -675,7 +675,7 @@ WhenChild composeResultChild(Task<T> task, std::optional<T>* slot, CancellationT
  */
 template <typename... Ts>
 [[nodiscard]]
-Task<std::tuple<Ts...>> whenAllTupleDriver(CancellationToken token, CancelPolicy policy, Task<Ts>... tasks)
+Task<std::tuple<Ts...>> whenAllTupleDriver(CancellationToken token, CompositionPolicy policy, Task<Ts>... tasks)
 {
     throwIfCancelled(token);
 
@@ -780,7 +780,7 @@ class WhenAnyChild {
                 // StopAndWait keeps waiting after the winner has published, so the composition has
                 // to be woken again when the last of the losers reports.
                 const bool last   = (--shared_state->remaining == 0);
-                const bool finish = first || (last && shared_state->policy == CancelPolicy::StopAndWait);
+                const bool finish = first || (last && shared_state->policy == CompositionPolicy::StopAndWait);
                 return leaveFinalSuspend(*shared_state, p.in_await_suspend, finish);
             }
 
@@ -890,9 +890,9 @@ WhenAnyChild<T> composeAnyChild(Task<T> task, CancellationToken token)
  */
 template <typename... Ts>
 requires(sizeof...(Ts) > 0) && (std::is_void_v<Ts> && ...)
-std::vector<AnyTask> toAnyTasks(Task<Ts>... tasks)
+std::vector<Task<void>> toVoidTasks(Task<Ts>... tasks)
 {
-    std::vector<AnyTask> all;
+    std::vector<Task<void>> all;
     all.reserve(sizeof...(tasks));
     (all.push_back(std::move(tasks)), ...);
     return all;
@@ -909,7 +909,7 @@ std::vector<AnyTask> toAnyTasks(Task<Ts>... tasks)
  */
 template <typename T>
 [[nodiscard]]
-Task<std::vector<T>> whenAllVectorDriver(CancellationToken token, CancelPolicy policy, std::vector<Task<T>> tasks)
+Task<std::vector<T>> whenAllVectorDriver(CancellationToken token, CompositionPolicy policy, std::vector<Task<T>> tasks)
 {
     throwIfCancelled(token);
 
@@ -960,7 +960,7 @@ Task<std::vector<T>> whenAllVectorDriver(CancellationToken token, CancelPolicy p
  */
 template <typename T>
 [[nodiscard]]
-Task<T> whenAnyVectorDriver(CancellationToken token, CancelPolicy policy, std::vector<Task<T>> tasks)
+Task<T> whenAnyVectorDriver(CancellationToken token, CompositionPolicy policy, std::vector<Task<T>> tasks)
 {
     throwIfCancelled(token);
 

@@ -442,10 +442,20 @@ static_assert(async::Scheduler<TaskReturningScheduler>);
 // a reference result is rejected at the template boundary instead of failing
 // deep inside std::optional (naming Task<int&> itself is a hard error, so the
 // class-template constraint is pinned through a declaration-only helper).
+struct ImmovableValue {
+    ImmovableValue()                                 = default;
+    ImmovableValue(const ImmovableValue&)            = delete;
+    ImmovableValue(ImmovableValue&&)                 = delete;
+    ImmovableValue& operator=(const ImmovableValue&) = delete;
+    ImmovableValue& operator=(ImmovableValue&&)      = delete;
+};
+
 static_assert(async::StorableValue<int>);
 static_assert(async::StorableValue<void>);
 static_assert(!async::StorableValue<int&>);
 static_assert(!async::StorableValue<int[3]>);
+static_assert(!async::StorableValue<ImmovableValue>); // every producing surface moves its result
+static_assert(!std::is_nothrow_default_constructible_v<async::AsyncConditionVariable>); // allocates its shared state
 
 template <typename T>
 async::Task<T> taskOfType(); // Declared only: substitution, no coroutine created.
@@ -458,6 +468,7 @@ concept TaskAcceptsResult = requires { taskOfType<T>(); };
 static_assert(TaskAcceptsResult<int>);
 static_assert(TaskAcceptsResult<void>);
 static_assert(!TaskAcceptsResult<int&>);
+static_assert(!TaskAcceptsResult<ImmovableValue>);
 
 template <typename T>
 async::TaskCompletionSource<T> completionSourceOfType(); // Declared only: substitution, no value stored.
@@ -470,6 +481,7 @@ static_assert(TaskCompletionSourceAcceptsResult<int>);
 static_assert(TaskCompletionSourceAcceptsResult<void>);
 static_assert(!TaskCompletionSourceAcceptsResult<int&>);
 static_assert(!TaskCompletionSourceAcceptsResult<int[3]>);
+static_assert(!TaskCompletionSourceAcceptsResult<ImmovableValue>);
 
 template <typename T>
 async::AsyncQueue<T> queueOfType(); // Declared only: substitution, no queue created.
@@ -483,12 +495,14 @@ static_assert(AsyncQueueAcceptsElement<std::unique_ptr<int>>);
 static_assert(!AsyncQueueAcceptsElement<void>);
 static_assert(!AsyncQueueAcceptsElement<int&>);
 static_assert(!AsyncQueueAcceptsElement<int[3]>);
+static_assert(!AsyncQueueAcceptsElement<ImmovableValue>);
 
 // ProducedValue is what a generator needs: storable, but void produces nothing at all.
 static_assert(async::ProducedValue<int>);
 static_assert(async::ProducedValue<std::unique_ptr<int>>);
 static_assert(!async::ProducedValue<void>);
 static_assert(!async::ProducedValue<int&>);
+static_assert(!async::ProducedValue<ImmovableValue>);
 
 template <typename T>
 async::Generator<T> generatorOfType(); // Declared only: substitution, no coroutine created.
@@ -499,6 +513,7 @@ concept GeneratorAcceptsResult = requires { generatorOfType<T>(); };
 static_assert(GeneratorAcceptsResult<int>);
 // Generator<void> must be rejected at the template boundary, not inside std::optional<void>.
 static_assert(!GeneratorAcceptsResult<void>);
+static_assert(!GeneratorAcceptsResult<ImmovableValue>);
 
 // andThen reads its result type from the task the continuation returns, so a
 // continuation that returns a plain value is rejected at the call site.
@@ -852,7 +867,7 @@ async::Task<void> eventLoser(async::AsyncManualResetEvent& event, std::atomic<in
 
 async::Task<void> eventMakeAny(async::AsyncManualResetEvent& event, std::atomic<int>& registered, std::atomic<int>& woken)
 {
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     for (int i = 0; i < 2; ++i) {
         tasks.push_back(async::discard(eventLoser(event, registered, woken)));
     }
@@ -868,7 +883,7 @@ async::Task<void> semLoser(async::AsyncSemaphore& sem, std::atomic<int>& registe
 
 async::Task<void> semMakeAny(async::AsyncSemaphore& sem, std::atomic<int>& registered, std::atomic<int>& acquired)
 {
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     for (int i = 0; i < 2; ++i) {
         tasks.push_back(async::discard(semLoser(sem, registered, acquired)));
     }
@@ -888,7 +903,7 @@ async::Task<void> queueLoser(async::AsyncQueue<int>& queue, std::atomic<int>& re
 
 async::Task<void> queueMakeAny(async::AsyncQueue<int>& queue, std::atomic<int>& registered, std::atomic<int>& popped)
 {
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     for (int i = 0; i < 2; ++i) {
         tasks.push_back(async::discard(queueLoser(queue, registered, popped)));
     }
@@ -905,7 +920,7 @@ async::Task<void> rwReaderLoser(async::AsyncReaderWriterLock& lock, std::atomic<
 
 async::Task<void> rwReaderMakeAny(async::AsyncReaderWriterLock& lock, std::atomic<int>& registered, std::atomic<int>& acquired)
 {
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     for (int i = 0; i < 2; ++i) {
         tasks.push_back(async::discard(rwReaderLoser(lock, registered, acquired)));
     }
@@ -966,7 +981,7 @@ async::Task<void> tcsLoser(async::TaskCompletionSource<int>& tcs, std::atomic<in
 
 async::Task<void> tcsMakeAny(async::TaskCompletionSource<int>& tcs, std::atomic<int>& registered, std::atomic<int>& completed)
 {
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     for (int i = 0; i < 2; ++i) {
         tasks.push_back(async::discard(tcsLoser(tcs, registered, completed)));
     }
@@ -984,7 +999,7 @@ async::Task<void> cvLoser(async::AsyncMutex& mutex, async::AsyncConditionVariabl
 
 async::Task<void> cvMakeAny(async::AsyncMutex& mutex, async::AsyncConditionVariable& cv, std::atomic<int>& registered, std::atomic<int>& woken)
 {
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     for (int i = 0; i < 2; ++i) {
         tasks.push_back(async::discard(cvLoser(mutex, cv, registered, woken)));
     }
@@ -1003,14 +1018,14 @@ std::atomic<bool> s_scopeChildFinished{ false };
  * it can read wake_thread without a race.
  */
 async::DetachedTask
-cancellationProbe(std::vector<async::AnyTask> tasks, CancellationToken token, std::atomic<bool>& cancelled_seen, std::thread::id& wake_thread)
+cancellationProbe(std::vector<async::Task<void>> tasks, CancellationToken token, std::atomic<bool>& cancelled_seen, std::thread::id& wake_thread)
 {
     try {
         // Destroy, explicitly: the probe's children park on a task that never reads its environment
         // token, so under the default StopAndWait the composition would wait for that child forever
         // (the price pinned by WhenAllStopAndWaitIsHeldByAChildThatIgnoresTheToken). This probe is
         // about where the cancellation is observed, not about the policy.
-        co_await async::whenAll(async::CompositionOptions{ .token = token, .policy = async::CancelPolicy::Destroy }, std::move(tasks));
+        co_await async::whenAll(async::CompositionOptions{ .token = token, .policy = async::CompositionPolicy::Destroy }, std::move(tasks));
     }
     catch (const async::TaskCancelledException&) {
         wake_thread = std::this_thread::get_id();
@@ -1293,7 +1308,7 @@ TEST(AsyncManualResetEventTest, WaiterDestroyedWhileQueued)
 
     // A waiter queued on the event, then destroyed by whenAny while queued;
     // its awaiter must unregister so set() never resumes a dead frame.
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.push_back(async::discard(awaitEvent(event)));
     race.push_back(noop());
     async::whenAny(std::move(race)).result();
@@ -1469,7 +1484,7 @@ TEST(CancellationTest, TokenAliases)
 
 TEST(TaskTest, DiscardErasesResultType)
 {
-    std::vector<async::AnyTask> pending;
+    std::vector<async::Task<void>> pending;
     pending.push_back(async::discard(answer()));  // Task<int> -> Task<void>
     pending.push_back(async::discard(noop()));    // Task<void> -> Task<void>
     pending.push_back(async::discard(addOne(1))); // Task<int> -> Task<void>
@@ -1490,7 +1505,7 @@ TEST(TaskTest, WhenAllAwaitsAll)
 {
     int done = 0;
 
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(async::discard(markDone(done)));
     tasks.push_back(async::discard(markDone(done)));
     tasks.push_back(async::discard(markDone(done)));
@@ -1501,7 +1516,7 @@ TEST(TaskTest, WhenAllAwaitsAll)
 
 TEST(TaskTest, WhenAllPropagatesFirstException)
 {
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(async::discard(failTask()));
     tasks.push_back(noop());
 
@@ -1541,7 +1556,7 @@ TEST(TaskTest, WhenAnyCompletesOnFirst)
 {
     bool ran = false;
 
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(async::discard(neverFlag(ran)));
     tasks.push_back(noop());
 
@@ -1571,7 +1586,7 @@ TEST(TaskTest, WhenAllAlreadyCancelled)
     vn::CancellationSource source;
     source.request_stop();
 
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(async::discard(never()));
 
     EXPECT_THROW(async::whenAll(async::CompositionOptions{ .token = source.get_token() }, std::move(tasks)).result(), async::TaskCancelledException);
@@ -1586,7 +1601,7 @@ TEST(TaskTest, WhenAllCancellation)
     // returns once the callbacks have run, not once the cancelled work has finished.
     vn::CancellationSource source;
 
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(async::discard(never()));
 
     std::atomic<bool> cancelled_seen{ false };
@@ -1746,7 +1761,7 @@ TEST(AsyncMutexTest, WaiterDestroyedWhileQueued)
 
     // A waiter queued on the mutex, destroyed by whenAny while queued; its
     // awaiter must unregister so unlock never resumes a dead frame.
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.push_back(async::discard(mutexLockUnlock(mutex)));
     race.push_back(noop());
     async::whenAny(std::move(race)).result();
@@ -2151,7 +2166,7 @@ TEST(TypedWhenAnyTest, StopAndWaitWaitsForTheLoserItAskedToStop)
 
     std::thread runner([&] {
         try {
-            value.store(async::whenAny(async::CompositionOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
+            value.store(async::whenAny(async::CompositionOptions{ .token = source.get_token(), .policy = async::CompositionPolicy::StopAndWait }, std::move(tasks)).result(),
                         std::memory_order_release);
         }
         catch (const async::TaskCancelledException&) {
@@ -2192,7 +2207,7 @@ TEST(TypedWhenAnyTest, StopAndWaitIsHeldByALoserItCannotAskToStop)
 
     std::thread runner([&] {
         try {
-            value.store(async::whenAny(async::CompositionOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
+            value.store(async::whenAny(async::CompositionOptions{ .token = source.get_token(), .policy = async::CompositionPolicy::StopAndWait }, std::move(tasks)).result(),
                         std::memory_order_release);
         }
         catch (const async::TaskCancelledException&) {
@@ -2236,7 +2251,7 @@ TEST(WhenLifetimeTest, AStopAndWaitWinnerAndItsLastLoserBothWakeAParkedDriver)
 
     // StopAndWait wakes the driver twice - once when the winner publishes, once when the last
     // loser reports - and both go through the same hand-off.
-    async::whenAny(async::CompositionOptions{ .policy = async::CancelPolicy::StopAndWait }, async::sleepFor(1ms), async::sleepFor(10ms)).result();
+    async::whenAny(async::CompositionOptions{ .policy = async::CompositionPolicy::StopAndWait }, async::sleepFor(1ms), async::sleepFor(10ms)).result();
     SUCCEED();
 }
 
@@ -2373,11 +2388,11 @@ TEST(AsyncQueueTest, CloseThrowsOnDrainedPop)
 TEST(AsyncLatchTest, CountDownReleases)
 {
     async::AsyncLatch latch(2);
-    EXPECT_FALSE(latch.isReady());
+    EXPECT_FALSE(latch.try_wait());
     latch.count_down();
-    EXPECT_FALSE(latch.isReady());
+    EXPECT_FALSE(latch.try_wait());
     latch.count_down();
-    EXPECT_TRUE(latch.isReady());
+    EXPECT_TRUE(latch.try_wait());
     latch.wait().result();
 }
 
@@ -2470,7 +2485,7 @@ TEST(AsyncRwLockTest, WaiterDestroyedWhileQueued)
 
     // A waiter queued on the write lock, then destroyed by whenAny while
     // queued; its awaiter must unregister so release never resumes a dead frame.
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.push_back(async::discard(rwWriterLockUnlock(lock)));
     race.push_back(noop());
     async::whenAny(std::move(race)).result();
@@ -2553,7 +2568,7 @@ TEST(AsyncConditionVariableTest, WaiterDestroyedWhileWaiting)
     // A waiter that acquires the mutex and waits on the CV, then is destroyed
     // by whenAny while suspended; its node must unregister so a later notify
     // never resumes a dead frame.
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.push_back(async::discard(cvWait(mutex, cv)));
     race.push_back(noop());
     async::whenAny(std::move(race)).result();
@@ -3000,7 +3015,7 @@ TEST(SharedTaskTest, WaiterDestroyedBeforeCompletion)
 
     // An abandoned waiter: whenAny destroys it while it is suspended awaiting
     // st; its awaiter must unregister so completion never resumes a dead frame.
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.push_back(async::discard(sharedAwaitInt(st)));
     race.push_back(noop());
     async::whenAny(std::move(race)).result();
@@ -3012,7 +3027,7 @@ TEST(SharedTaskTest, WaiterDestroyedBeforeCompletion)
 
 TEST(TaskTest, WhenAllEmptyVectorSucceeds)
 {
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     async::whenAll(std::move(tasks)).result();
     SUCCEED();
 }
@@ -3290,7 +3305,7 @@ async::Task<void> eventRaceReArmWithBoundarySibling(async::AsyncManualResetEvent
                                                     std::atomic<int>&  gen2_is_set,
                                                     std::atomic<int>&  boundary_ran)
 {
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.push_back(async::discard(eventReArmAndFinish(event, scope, registered, gen2_woken, gen2_is_set)));
     race.push_back(async::discard(eventBoundaryWaiter(event, registered, boundary_ran)));
     co_await async::whenAny(std::move(race));
@@ -3302,10 +3317,10 @@ TEST(AsyncDefectRegressionTest, ZeroCountLatchWaitReturnsImmediately)
 {
     // Invariant: a latch whose count is already zero is released, so wait() must
     // complete without suspending. Before the fix the done event was armed only
-    // by count_down(), so wait() hung forever while isReady() reported true.
+    // by count_down(), so wait() hung forever while try_wait() reported true.
     // withTimeout turns that hang into a plain test failure.
     async::AsyncLatch latch(0);
-    ASSERT_TRUE(latch.isReady());
+    ASSERT_TRUE(latch.try_wait());
 
     EXPECT_NO_THROW(async::withTimeout(latch.wait(), std::chrono::milliseconds(200)).result());
 }
@@ -3476,7 +3491,7 @@ TEST(AsyncDefectRegressionTest, SharedTaskResumesWaitersOneAtATime)
     auto             st = async::sharedTask(sharedSourceSlow(runs)); // sleeps 30 ms, then yields 7
 
     std::atomic<int>            resumed{ 0 };
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.reserve(2);
     race.push_back(async::discard(sharedAwaitCounted(st, resumed)));
     race.push_back(async::discard(sharedAwaitCounted(st, resumed)));
@@ -3689,7 +3704,7 @@ TEST(SleepTimerTest, AbandonedSleepIsDroppedWithoutResuming)
     // A resume here is a use-after-free, which the ASan gate sees as a crash.
     std::atomic<bool> abandoned_ran{ false };
 
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.push_back(async::discard(sleepFlag(std::chrono::milliseconds(60), abandoned_ran)));
     race.push_back(async::discard(async::sleepFor(std::chrono::milliseconds(5))));
     async::whenAny(std::move(race)).result(); // the 60 ms sleep is destroyed here
@@ -3987,7 +4002,7 @@ TEST(TaskTest, WhenAllAsksTheSurvivorsToStopAndWaitsForThem)
     std::atomic<bool> cancelled{ false };
     std::atomic<bool> finished{ false };
 
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(failTask());
     tasks.push_back(sleepInEnvironment(std::chrono::milliseconds(2000), cancelled, finished));
 
@@ -4009,12 +4024,12 @@ TEST(TaskTest, WhenAllDestroyPolicyNeverAsksTheSurvivorsToStop)
     std::atomic<bool> cancelled{ false };
     std::atomic<bool> finished{ false };
 
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(failTask());
     tasks.push_back(sleepInEnvironment(std::chrono::milliseconds(200), cancelled, finished));
 
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_THROW(async::whenAll(async::CompositionOptions{ .policy = async::CancelPolicy::Destroy }, std::move(tasks)).result(), std::runtime_error);
+    EXPECT_THROW(async::whenAll(async::CompositionOptions{ .policy = async::CompositionPolicy::Destroy }, std::move(tasks)).result(), std::runtime_error);
     const auto elapsed = std::chrono::steady_clock::now() - start;
 
     EXPECT_FALSE(cancelled.load()) << "Destroy must not ask anyone to stop";
@@ -4031,7 +4046,7 @@ TEST(TaskTest, WhenAllStopAndWaitOnCancellationAsksAndWaits)
     std::atomic<bool> cancelled{ false };
     std::atomic<bool> finished{ false };
 
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(sleepInEnvironment(std::chrono::milliseconds(2000), cancelled, finished));
 
     vn::CancellationSource source;
@@ -4041,7 +4056,7 @@ TEST(TaskTest, WhenAllStopAndWaitOnCancellationAsksAndWaits)
     });
 
     const auto start = std::chrono::steady_clock::now();
-    EXPECT_THROW(async::whenAll(async::CompositionOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result(),
+    EXPECT_THROW(async::whenAll(async::CompositionOptions{ .token = source.get_token(), .policy = async::CompositionPolicy::StopAndWait }, std::move(tasks)).result(),
                  async::TaskCancelledException);
     const auto elapsed = std::chrono::steady_clock::now() - start;
     canceller.join();
@@ -4070,7 +4085,7 @@ TEST(TaskTest, WhenAllStopAndWaitIsHeldByAChildThatIgnoresTheToken)
     std::atomic<bool> child_finished{ false };
     std::atomic<bool> returned{ false };
 
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(async::discard(failTask()));
     tasks.push_back(async::discard(childThatIgnoresItsToken(release, child_finished)));
 
@@ -4106,13 +4121,13 @@ TEST(TaskTest, WhenAnyStopAndWaitIsHeldByALoserItCannotAskToStop)
     vn::CancellationSource source;
     bool                   needed_escape{ false };
 
-    std::vector<async::AnyTask> tasks;
+    std::vector<async::Task<void>> tasks;
     tasks.push_back(noop());
     tasks.push_back(childThatIgnoresItsToken(release, loser_finished));
 
     std::thread runner([&] {
         try {
-            async::whenAny(async::CompositionOptions{ .token = source.get_token(), .policy = async::CancelPolicy::StopAndWait }, std::move(tasks)).result();
+            async::whenAny(async::CompositionOptions{ .token = source.get_token(), .policy = async::CompositionPolicy::StopAndWait }, std::move(tasks)).result();
         }
         catch (const async::TaskCancelledException&) {
         }
@@ -4397,7 +4412,7 @@ TEST(AsyncConditionVariableTest, AbandonedGuardWaitDoesNotUnlockTwice)
     async::AsyncConditionVariable cv;
     std::atomic<bool>             woken{ false };
 
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.push_back(async::discard(guardWaiter(mutex, cv, woken)));
     race.push_back(async::sleepFor(std::chrono::milliseconds(2)));
     async::whenAny(std::move(race)).result(); // destroys the parked guard waiter
@@ -4499,7 +4514,7 @@ TEST(AsyncQueueTest, PopWakingAProducerDoesNotDestroyTheExecutingPop)
         ASSERT_TRUE(queue.tryPush(1));
 
         std::atomic<bool>           pushed{ false };
-        std::vector<async::AnyTask> race;
+        std::vector<async::Task<void>> race;
         race.push_back(blockedProducer(queue, 2, pushed));
         race.push_back(async::discard(delayedPop(queue)));
 
@@ -4708,7 +4723,7 @@ TEST(ThreadPoolSchedulerTest, AnAbandonedHopIsNeverResumed)
     auto released = gate->get_future().share();
     (void)pool.enqueue([released] { released.wait(); }); // the only worker is busy
 
-    std::vector<async::AnyTask> race;
+    std::vector<async::Task<void>> race;
     race.push_back(hopThenRecord(pool, resumed));
     race.push_back(noop());
 
@@ -4723,11 +4738,11 @@ TEST(WhenAnyTest, AnEmptyListHasOneAnswerForBothOverloads)
 {
     // "First of none" has no answer. It used to complete as a success on the void overload while the typed
     // one threw - two answers to one question.
-    EXPECT_THROW(async::whenAny(std::vector<async::AnyTask>{}).result(), std::invalid_argument);
+    EXPECT_THROW(async::whenAny(std::vector<async::Task<void>>{}).result(), std::invalid_argument);
     EXPECT_THROW(async::whenAny(std::vector<async::Task<int>>{}).result(), std::invalid_argument);
 
     // whenAll only ever waits, so an empty list is already satisfied.
-    EXPECT_NO_THROW(async::whenAll(std::vector<async::AnyTask>{}).result());
+    EXPECT_NO_THROW(async::whenAll(std::vector<async::Task<void>>{}).result());
 }
 
 TEST(TaskCompletionSourceTest, AWaiterThatDestroysTheSourceInsideTheResume)
@@ -4763,7 +4778,7 @@ TEST(WithTimeoutTest, StopAndWaitRetiresTheTimerWhenTheTaskWins)
     // children to stop when the task wins, and the timer sleeps on that environment token so it
     // retires at once instead of holding the race for the whole timeout.
     const auto start = std::chrono::steady_clock::now();
-    auto       task  = async::withTimeout(async::CompositionOptions{ .policy = async::CancelPolicy::StopAndWait }, answer(), std::chrono::milliseconds(1000));
+    auto       task  = async::withTimeout(async::CompositionOptions{ .policy = async::CompositionPolicy::StopAndWait }, answer(), std::chrono::milliseconds(1000));
     EXPECT_EQ(std::move(task).result(), 42);
     const auto elapsed = std::chrono::steady_clock::now() - start;
     EXPECT_LT(elapsed, std::chrono::milliseconds(500)) << "withTimeout waited out the timer after the task had already won";

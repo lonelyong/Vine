@@ -287,10 +287,10 @@ class SharedTask {
     SharedTask& operator=(const SharedTask&) = default;
 
     /**
-     * @brief Returns whether the source has completed and value() may be read.
+     * @brief Returns whether the source has completed and its outcome is available.
      *
-     * @return true once the cached outcome is available to value() (and to co_await); false
-     *         before completion and for an empty task.
+     * @return true once the cached outcome is available to co_await (and to value() for a non-void
+     *         task); false before completion and for an empty task.
      */
     bool isCompleted() const noexcept
     {
@@ -324,9 +324,11 @@ class SharedTask {
      *   a copy of the result has to be made before the last SharedTask handle goes away.
      * - Unlike Task::result(), this only reads the cache: it never starts the source and never
      *   blocks (before completion it throws std::logic_error instead).
+     * - If the source failed, its stored exception is rethrown.
      *
      * @return The shared result (const reference), valid as long as a SharedTask for this
      *         computation is alive.
+     * @throws std::logic_error when the task is empty or has not completed.
      */
     decltype(auto) value() const requires(!std::is_void_v<T>)
     {

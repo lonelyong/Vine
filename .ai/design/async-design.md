@@ -1,7 +1,7 @@
 # the async module (`src/base/async`)
 
 > **Status**: current
-> **Last verified**: 2026-12-23
+> **Last verified**: 2026-12-24
 > **Scope**: the lifetime, combinators, cancellation and blocking drive of a header-only coroutine runtime.
 > **Sources**: `src/base/async/sdk/vine/async/**`, `tests/test_async`.
 > **Backlog**: `../backlog/async.md`
@@ -44,7 +44,7 @@ asked reports that instead of dropping the request.
 - A suspended coroutine **cannot** be destroyed by another thread while the object it awaits is completing it.
 - **Abandoning a wait is supported**: before destroying a waiting coroutine, the awaiter unregisters itself in its destructor; the library guarantees that “a destroyed waiter is never resumed”.
 - Every awaiter carries its own unregister logic (`AsyncManualResetEvent::Awaiter::queued_`, `ConditionVariableAwaiter::queued_`,
-  `AsyncMutex::LockAwaiter::waiter_`、`TaskCompletionSourceAwaiter::handle_`、`SharedTaskAwaiter::handle_`、
+  `AsyncMutex::LockAwaiter::handle_`, `TaskCompletionSourceAwaiter::handle_`, `SharedTaskAwaiter::handle_`,
   `SleepAwaiter::scheduled_` and so on).
 - The duty covers a slot that is not a list. A composition has exactly one waiter, so its park slot (`detail::CompositionBaton`) is a borrowed
   handle in shared state, and `~ParkAwaiter` withdraws it (§2.6). Without that, a posted cancellation wake arriving after the driver was
@@ -122,7 +122,7 @@ In a composition child the returned handle is the driver's, which is also what l
 | `Task<T&>` | not supported; `StorableValue` refuses to wrap it at the template boundary | the result is cached in an `std::optional`; supporting a reference would change three places for little gain. |
 | the `Awaitable` concept | additionally checks that `await_ready` converts to bool and that `await_suspend` is only `void`/`bool`/a handle value | only a concept that looks up “like co_await” can accept this module's own awaitables. |
 | `Generator`'s ranges contract | adds `iterator_concept` + postfix `++` + `operator->` | C++20 ranges only requires postfix `++`, and without it `weakly_incrementable` fails. |
-| the cancellation model | an explicit `CancellationToken` + `CancelPolicy` (`StopAndWait` / `Destroy`) | both camps — P2300's environment token and C#'s explicit token — are served; the default follows the wider use. |
+| the cancellation model | an explicit `CancellationToken` + `CompositionPolicy` (`StopAndWait` / `Destroy`) | both camps — P2300's environment token and C#'s explicit token — are served; the default follows the wider use. |
 | a notify with no waiter | `AsyncConditionVariable` keeps it with a sticky flag | “release the AsyncMutex + register a wait” cannot be atomic, and dropping it deadlocks; `folly::coro::Baton::post` on an unawaited baton also wakes the next waiter, so the deviation has a mainstream precedent. |
 | a composition waking its driver | the child hands the driver's handle back and returns it (§2.6), with the `finalizing` counter as its last frame access | [expr.await] suspends the coroutine before `await_suspend` is entered and allows another thread to resume or destroy it while `await_suspend` runs; `await_suspend` must then not touch the coroutine frame or the awaiter again. Returning the handle makes the compiler transfer only after `await_suspend` returns. |
 | semaphore fairness | waiters are FIFO and `try_acquire()` / a new `acquire()` refuse while a waiter is queued | `tokio::sync::Semaphore` is fair (permits in request order); `std::counting_semaphore` allows barging. The queue-first policy matches `AsyncMutex` and makes a released permit reach the waiter it was promised to. |
@@ -206,7 +206,7 @@ Serves G4 (the position rule is stated and enforced) and G12 (the constraint nam
 
 ### 2.10 A composition frees only a suspended child
 
-`CancelPolicy::Destroy` frees the children a composition is done with. A coroutine frame may only be destroyed while it
+`CompositionPolicy::Destroy` frees the children a composition is done with. A coroutine frame may only be destroyed while it
 is **suspended** (`[coroutine.handle.destroy]`), and a child some thread is executing is not suspended even though its
 owner holds nothing but a handle. Three consequences, and the module's answer to each:
 
@@ -221,7 +221,7 @@ owner holds nothing but a handle. Three consequences, and the module's answer to
   `detail::WakePeerAwaiter::HandOff` (`AsyncQueue.hpp`) both hold one.
 - **What is left is the caller's contract, stated where the choice is made.** A child that runs its own code between
   suspensions is not suspended while it works, and nothing in the language lets a composition tell the two apart from a
-  handle. So `CancelPolicy::Destroy` says which children it may free (`Cancellation.hpp`), and a coroutine that hopped
+  handle. So `CompositionPolicy::Destroy` says which children it may free (`Cancellation.hpp`), and a coroutine that hopped
   with `scheduleOn` and then kept working is not one of them.
 
 The cost, stated: `Destroy` frees an abandoned `runOn` task's frame but not the work - the callable runs to its end on
@@ -264,7 +264,7 @@ not carried forward.
   explicit-options call is the default call with `CompositionOptions` prepended (`whenAll(options, tasks...)`,
   `whenAny(options, std::vector<...>)`, `withTimeout(options, task, timeout)`), as `std::async(std::launch, F, Args...)` puts
   its policy first.
-- `policy` is `std::optional<CancelPolicy>`: unset means the operation's own default (`StopAndWait` for `whenAll`, `Destroy` for
+- `policy` is `std::optional<CompositionPolicy>`: unset means the operation's own default (`StopAndWait` for `whenAll`, `Destroy` for
   `whenAny` and `withTimeout`). That is the one place where the two functions' defaults differ, and it avoids duplicating four overloads
   per shape and an option-order flip (`(tasks, token, policy)` vs `(policy, token, tasks...)`).
 - The option type follows `std::async(std::launch, F, Args...)`'s options-first convention, while the container/variadic default forms
@@ -278,11 +278,11 @@ state the same option order). The breaking migration is recorded in §9.3.
 The 2026-12-16 structural pass removed duplicated implementations of the module's own rules. Each is now stated once and reused:
 
 - **One intrusive waiter queue.** `detail::WaiterQueue<Node>` / `detail::WaiterLink<Node>` (`detail/WaiterQueue.hpp`) is the doubly-linked FIFO queue shared by `AsyncManualResetEvent`, `AsyncConditionVariable`, `AsyncMutex`, `AsyncSemaphore` and both waiter lists of `AsyncReaderWriterLock`; the 2026-12-17 pass moved `SharedTask`, `TaskCompletionSource` and `AsyncQueue` onto it as well, so every waiter list in the module is intrusive (`2.14`). The link rule (detaching the old head from its successor so a later unlink cannot write through a freed frame) lives in one `unlink`, and a node is by contract queued when unlinked (an assert, not a silent "not in the queue" return). tokio's sync primitives share one intrusive list the same way. `QueuePushAwaiter::await_suspend` drops the unreachable `capacity == 0` arm because `await_ready()` already returned true for an unbounded queue.
-- **One admission predicate per primitive.** `AsyncMutex::tryAcquireLocked`, `AsyncSemaphore::tryAcquireLocked` and `AsyncReaderWriterLock::tryAcquireReaderLocked` / `tryAcquireWriterLocked` hold the condition used by both the non-suspending `try*` call and `await_suspend`, so a permitted waiter cannot diverge between the two paths.
-- **One finalizer hand-off and one finish phase.** `detail::leaveFinalSuspend` holds the final_suspend protocol (clear the debug flag, release-decrement `finalizing`, last finalizer hands the driver back) for both child types; `detail::finishComposition` holds the StopAndWait wait, the finalizer drain and the outcome report (cancellation first, then the first child failure) for all four drivers (2.16). `dequeueReader` returns a `WakeBatch` instead of a bool plus an out-parameter: an empty batch is the no-wake answer `resume()` already ignores. The shared finish coroutine costs one frame per composition (G10): a `Destroy` composition pays one it did not pay before, `StopAndWait` pays the frame `waitForChildren` already cost.
+- **One admission predicate per primitive.** `AsyncMutex::tryAcquireLocked`, `AsyncSemaphore::tryAcquireLocked` and `AsyncReaderWriterLock::tryAcquireReadLocked` / `tryAcquireWriteLocked` hold the condition used by both the non-suspending `try*` call and `await_suspend`, so a permitted waiter cannot diverge between the two paths.
+- **One finalizer hand-off and one finish phase.** `detail::leaveFinalSuspend` holds the final_suspend protocol (clear the debug flag, seq_cst-decrement `finalizing`, last finalizer hands the driver back) for both child types; `detail::finishComposition` holds the StopAndWait wait, the finalizer drain and the outcome report (cancellation first, then the first child failure) for all four drivers (2.16). `dequeueReaderLocked` returns a `WakeBatch` instead of a bool plus an out-parameter: an empty batch is the no-wake answer `resume()` already ignores. The shared finish coroutine costs one frame per composition (G10): a `Destroy` composition pays one it did not pay before, `StopAndWait` pays the frame `waitForChildren` already cost.
 - **One blocking drive.** `detail::driveBlocking(task, wait)` is the body of both `Task::result()` and `runToCompletion()`; only the wait callback differs (block on the `WaitEvent`, or pump between slices).
 - **One completion surface per source.** `detail::TaskCompletionSourceBase<T>` holds the state, the exception setters and `task()`; `TaskCompletionSource<T>` and `TaskCompletionSource<void>` add only `setResult()` / `trySetResult()`. The throwing and `try*` spellings call one internal `complete*` helper each, so the completion answer and the null-exception rejection cannot diverge; the public split mirrors .NET `TaskCompletionSource<T>`, where `SetResult` throws `InvalidOperationException` only when `TrySetResult` returned false.
-- **A token wrapper is not a coroutine.** `withEnvironmentToken()` writes the task's environment and returns the task itself; a lazy task is still un-started, so no forwarding frame is needed (the same rule `whenAll(std::vector<AnyTask>)` states).
+- **A token wrapper is not a coroutine.** `withEnvironmentToken()` writes the task's environment and returns the task itself; a lazy task is still un-started, so no forwarding frame is needed (the same rule `whenAll(std::vector<Task<void>>)` states).
 - **No defence without a contract.** Checks for states the documented contract excludes are gone: `TaskEnvironment::setToken` asserts its task is non-empty instead of silently ignoring an empty one, `TimerService::postWake` documents a non-null action (the queue is never handed anything else), `WaitTask`'s finalizer asserts its event pointer, and the waiters' unlink paths assert membership instead of returning. Where a caller can violate a precondition the debug assert is the answer, not a silent branch that turns the violation into a different outcome.
 
 Serves G1 (one definition of each internal rule), G4 (signatures and headers state the contract), G6 (the same pattern on every primitive) and G12 (the shared mechanisms name their role). Pays G10 once: a `Destroy` composition now pays the one `finishComposition` frame it did not pay before (`StopAndWait` paid a frame already). Not G8: every extraction here replaced two or more live copies.
@@ -386,8 +386,8 @@ The third 2026-12-17 pass closes the places where a header, a comment or an inva
   current fields (`writer_waiters_`, `waiting_readers_`, `granted_`, `tryAcquireLocked`). `AsyncQueue::tryPop` no longer
   claims the element "has left the queue" on a throwing move (it may still be there, moved from - §6.7 was already
   right); `Scope::join`'s note no longer claims cancellation "never leaves the internal event armed" (a deferred wake can
-  arm it; the next `join()` re-arms before parking); `SharedTask::isCompleted()`'s note no longer mentions `value()` for a
-  void task, which has none.
+  arm it; the next `join()` re-arms before parking); `SharedTask::isCompleted()`'s note names `value()` as the non-void
+  accessor rather than claiming it for a void task.
 - **`resumeOn()` carries `[[nodiscard]]` like `schedule()`**, because discarding the returned awaitable skips the hop.
   `Task::result()` and `runToCompletion()` deliberately do not: their result is a blocking wait's value, and the suite's
   `EXPECT_THROW(task.result(), ...)` cases (or a caller that only waits) discard it legitimately - the `[[nodiscard]]`
@@ -425,7 +425,7 @@ the template noise around the composition state:
   races through the variadic `whenAny` overload rather than building a vector, and every default `whenAll` / `whenAny`
   overload delegates to its `CompositionOptions{}` overload, so the defaults live in one place. `AsyncQueue` reports a
   closed queue through one `throwQueueClosed()` message for push and pop; `TimerNode::queued` becomes `early_queued`;
-  `AsyncQueueState::takeWaiterLocked` shares one `takeFrom` helper. Stale comments (the "compiler miscompiles coroutine
+  `AsyncQueueState::takeWaiterLocked` shares one `takeFromLocked` helper. Stale comments (the "compiler miscompiles coroutine
   lambdas" claim in the tests and `WithTimeout.hpp`, and a remaining `When.hpp` reference in `Concepts.hpp`) are corrected
   to the closure-lifetime rule and the current header (`G1`, `G6`, `G11`).
 
@@ -490,6 +490,100 @@ public API/ABI:
 Serves `G1`, `G4`, `G6`, `G10`, `G11` and `G12`; no public API/ABI change (unsupported result and element types are
 now rejected at the template boundary instead of inside a container).
 
+### 2.20 A move-only value boundary, constructor exception specs and the restored misuse guards
+
+The 2026-12-24 boundary and contract pass closes the remaining gaps around the review-4 batch:
+
+- **A value carried by `Task`, `SharedTask`, `Generator`, `AsyncQueue` or `TaskCompletionSource` must be
+  move-constructible.** `StorableValue` previously checked only destructibility and shape, so an immovable type passed
+  every template boundary and failed deep inside `std::optional::emplace` or the coroutine promise. It now requires
+  `std::move_constructible<T>` for the non-void form (`G4`, `G12`).
+- **`AsyncConditionVariable` construction is not `noexcept`.** Its shared waiter state is allocated with
+  `std::make_shared` in the constructor; the explicit `noexcept` turned an allocation failure into `std::terminate`
+  (the same defect class review 3 fixed for `AsyncQueue`). The constructor is defined explicitly and documents the
+  allocation (`G4`, `G10`).
+- **`resumeOn()` keeps its `[[nodiscard]]`.** The mechanical marker sweep removed it although design 2.16 and D15
+  require it: discarding the returned awaitable silently skips the hop. It is restored (`G4`).
+- **Contract notes that were missing or stale.** `withTimeout`'s four overloads now state that the task must be
+  non-empty (the composition's `TaskEnvironment::setToken` asserts it); `runToCompletion` states that `pump()` must
+  not throw; `TaskCompletionSource::setException(exception_ptr)` documents the null rejection; `SharedTask::isCompleted()`
+  qualifies `value()` as the non-void accessor and `SharedTask::value()` documents its `std::logic_error` and stored
+  exception; `detail::WaiterQueue::forEach` has a conditional `noexcept` matching its callback (`G4`, `G11`).
+- **`TimerService`'s allocation exposure is recorded in the backlog.** §6.2 said the queue allocation failure is owed
+  to the backlog while the backlog had no item; A5 now carries it.
+
+Serves `G1` (boundaries and contracts say what the code does), `G4` (failure modes and requirements appear at the
+signature), `G10` (a constructor that allocates does not claim `noexcept`) and `G12` (the constraints name what the
+value must support). No public API shape, layout or ABI changed. `StorableValue` narrows the accepted type set to
+types every producing surface already required (an immovable value failed inside them before), and
+`AsyncConditionVariable()` loses its `noexcept` specification (a wider caller contract).
+
+### 2.21 One handle word, one state word, and a contract in the helper name
+
+The 2026-12-24 structure and naming follow-up aligns detail storage and helper names with the module's existing
+vocabulary without changing behavior or the public surface:
+
+- **Every intrusive waiter spells its coroutine handle `handle_`.** `AsyncSemaphore::AcquireAwaiter`,
+  `AsyncMutex::LockAwaiter`, `AsyncReaderWriterLock::ReaderAwaiter`/`WriterAwaiter` and `detail::ResumeClaim` used
+  `waiter_`, while `SharedTaskAwaiter`, `TaskCompletionSourceAwaiter`, the queue awaiters, `AsyncManualResetEvent::Awaiter`
+  and `ConditionVariableAwaiter` used `handle_`; all now use `handle_`. Role-specific names stay where the role is the
+  identity (`ParkAwaiter::driver_`), and `Task::Awaiter` keeps `handle_` as the owning frame handle (`G1`, `G6`).
+- **`TaskCompletionSourceBase` owns its `state_`.** The protected member was named `impl_`, which suggested a PImpl
+  hidden from callers; it is the shared completion state, and every other state-owning primitive member is `state_`.
+  The base member and the derived `setResult()`/`trySetResult()` call sites now agree (`G1`, `G12`).
+- **`ThreadPoolScheduler` holds its pool by reference.** Its only constructor takes `vn::ThreadPool&` and there is no
+  default constructor, so `vn::ThreadPool* pool_{ nullptr }` was a second state that could never be null; the member is
+  now `vn::ThreadPool& pool_`, matching `ScheduleAwaiter` (`G4`, `G12`).
+- **A helper that requires the lock says `Locked`.** `AsyncReaderWriterLock::dequeueReader()` and
+  `AsyncQueueState::takeFrom()` both document that the caller holds the mutex; they are now `dequeueReaderLocked()` and
+  `takeFromLocked()`, matching `tryAcquire*Locked`, `takeWaitersLocked`, `takeWaiterLocked` and `enqueueLocked`
+  (`G4`, `G6`).
+- **`WaitTask` owns its frame through `start()` and `promise()`.** The detail wrapper exposed its public `handle` field
+  to `driveBlocking`, unlike every other owning task wrapper; `handle_` is now private and the drive uses `start(event)`
+  to store the event and resume the frame and `promise()` to read the outcome (`G4`, `G12`).
+- **Smaller cleanups.** `WakePeerAwaiter::HandOff`'s constructor parameters (`queue_state`, `peer_kind`) no longer carry
+  field-style trailing underscores; `Task` and `Generator` no longer repeat `public:` without an intervening access
+  change; `withTimeout`'s no-option overload states its default `Destroy` policy instead of the stale "cooperative
+  cancellation" wording (`G6`).
+
+Serves `G1`, `G4`, `G6` and `G12`; no public signature, memory layout or behavior changed.
+
+### 2.22 Public names align with their concepts and mainstream vocabulary
+
+The 2026-12-24 naming alignment pass keeps `Task::result()` (the .NET-style blocking read is
+documented and D4 already chose it) and closes the remaining public-name mismatches:
+
+- **`CancelPolicy` becomes `CompositionPolicy`.** The enum decides what a composition does with the
+  children it is no longer waiting for (`Destroy` / `StopAndWait`); a `whenAny` winner or a timeout
+  uses it without any cancellation token. `CompositionPolicy` states that subject and pairs with
+  `CompositionOptions::policy`; `Scope::join` keeps its separate `JoinPolicy` because a scope's
+  children are self-owned (`G1`, `G4`, `G12`).
+- **`AnyTask` is removed.** The alias was only `Task<void>` and its name suggested type erasure or an
+  arbitrary result. Container overloads spell `std::vector<Task<void>>`; the detail helper
+  `toAnyTasks` becomes `toVoidTasks`. `discard(Task<T>) -> Task<void>` remains the conversion from a
+  result-bearing task (`G6`, `G12`).
+- **`AsyncLatch::isReady()` becomes `try_wait()`.** The latch already mirrors `std::latch`'s
+  `count_down()` and `wait()`; `try_wait()` completes that vocabulary with the same "count reached
+  zero" answer (`G4`, `G6`).
+- **`AsyncReaderWriterLock`'s internal try helpers use the read/write vocabulary.** The private
+  predicates are `tryAcquireRead()` / `tryAcquireWrite()` and their locked forms
+  `tryAcquireReadLocked()` / `tryAcquireWriteLocked()`, matching the public `readLock()` /
+  `writeLock()` / `unlockRead()` / `unlockWrite()` family (`G6`, `G12`).
+- **Scheduling and cancellation terms are mapped, not renamed.** `resumeOn()` is the
+  single-coroutine hop (`co_await s.schedule()`, P2300's `schedule`/`transfer` act), unlike cppcoro's
+  `resume_on(scheduler, awaitable)`; `scheduleOn(scheduler, task)` is the start-on shape (P2300's
+  `on`). Token-level operations keep the standard `stop` vocabulary (`currentStopToken()`,
+  `withEnvironmentToken()`, `requestStop()`, `StopAndWait`) while async touch points keep
+  `CancellationToken` / `TaskCancelledException` (`withCancellation()`, `throwIfCancelled()`); the
+  layer word is intentional, not a third concept (`G4`).
+
+Serves `G4` (a name says what the entity is), `G6` (one spelling per concept) and `G12` (names show
+ownership and vocabulary). The changes are source-level renames and alias removal; no behavior,
+layout or ABI changed. `Task::result()` is unchanged; the sticky condition-variable notification,
+`AsyncQueue`'s `capacity == 0` unbounded convention, `Scope`'s cancellation defaults and
+`TaskCompletionSource`'s exception-based cancellation (no `setCanceled()`, D7) remain documented
+deviations (`2.5`, `2.17`). `ScopeExit::dismiss()` keeps folly's verb (`2.14`).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -500,7 +594,7 @@ now rejected at the template boundary instead of inside a container).
 | F2 | combinators | `whenAll` / `whenAny` / `withTimeout` / `retry` / `transform` / `andThen` / `makeScopeExit` | landed |
 | F3 | synchronisation primitives | event/latch/mutex/cv/semaphore/rwlock/queue/TCS/sleep/yield | landed |
 | F4 | scheduling and generator | `InlineScheduler` / `resumeOn` / `scheduleOn` / `ThreadPoolScheduler` / `Generator` | landed |
-| F5 | cancellation policy | `CancelPolicy::StopAndWait` / `Destroy` | landed |
+| F5 | composition policy | `CompositionPolicy::StopAndWait` / `Destroy` | landed |
 | F6 | blocking drive | `Task::result()` / `runToCompletion(task, pump)` | landed |
 
 ### 3.1.1 F1 task types
@@ -517,7 +611,7 @@ now rejected at the template boundary instead of inside a container).
 - **Behaviour**: `whenAll` waits for all, `whenAny` for the first, `withTimeout` cancels on timeout, and `retry`/`transform`/`andThen`/`makeScopeExit`
   compose results. `whenAll` / `whenAny` / `withTimeout` take explicit `CompositionOptions{token, policy}`; `policy` unset uses the function's
   default.
-- **Constraints** (C2): `whenAll` defaults to `CancelPolicy::StopAndWait`; `whenAny` / `withTimeout` default to `CancelPolicy::Destroy`. `Scope::join` has its own `JoinPolicy`: `Abandon` (the default) ends the wait and leaves the self-owned children running, `StopAndWait` asks them to stop and waits for them (`Scope.hpp`).
+- **Constraints** (C2): `whenAll` defaults to `CompositionPolicy::StopAndWait`; `whenAny` / `withTimeout` default to `CompositionPolicy::Destroy`. `Scope::join` has its own `JoinPolicy`: `Abandon` (the default) ends the wait and leaves the self-owned children running, `StopAndWait` asks them to stop and waits for them (`Scope.hpp`).
 - **Requirements** (R2): a child that does not read the environment token holds `StopAndWait` up; pick `Destroy` explicitly when "never hang" matters. A cancellation is never retried: `retry` checks its token before each attempt, forwards it to the delay and rethrows `TaskCancelledException` at once.
 - **Acceptance** (T2): `TaskTest.WhenAllStopAndWaitIsHeldByAChildThatIgnoresTheToken` and others.
 - **Caveats** (N2): `Destroy` does not "request, then destroy"; a request only fires its own `stop_callback` when the frame is destroyed a few microseconds later. Which children it may free is 2.10's rule.
@@ -553,7 +647,7 @@ now rejected at the template boundary instead of inside a container).
 
 ### 3.1.5 F5 cancellation policy
 
-- **Behaviour**: an external cancel triggers `CancelPolicy`; `StopAndWait` calls `request_stop()` first and then waits for the last child to finish;
+- **Behaviour**: an external cancel triggers `CompositionPolicy`; `StopAndWait` calls `request_stop()` first and then waits for the last child to finish;
   `Destroy` destroys directly. `Scope::join` uses `JoinPolicy` instead: `Abandon` ends the wait and leaves the self-owned children
   running, `StopAndWait` asks them to stop and waits for them.
 - **Constraints** (C5): cancellation is a **request** that the operation reports; `Destroy` does not “request, then destroy”.
@@ -580,7 +674,7 @@ now rejected at the template boundary instead of inside a container).
 | `AsyncManualResetEvent.hpp` / `AsyncLatch.hpp` / `AsyncMutex.hpp` / `AsyncConditionVariable.hpp` / `AsyncSemaphore.hpp` / `AsyncReaderWriterLock.hpp` / `AsyncQueue.hpp` / `TaskCompletionSource.hpp` | synchronisation primitives (`detail/LockGuard.hpp` holds the shared guard implementation, `detail/WaiterQueue.hpp` the shared intrusive waiter queue) | see F3 |
 | `Scheduler.hpp` / `ThreadPoolScheduler.hpp` / `Generator.hpp` / `Concepts.hpp` | scheduling / generator / concepts (`detail/ResumeClaim.hpp` holds the shared queued-resume claim) | see F4 |
 | `Sleep.hpp` / `Yield.hpp` | sleep and cooperative yield (`detail/TimerService.hpp` holds the process-wide timer service) | see F3 |
-| `Cancellation.hpp` / `StopToken.hpp` / `CancelPolicy` | cancellation policy and task environment token (`StopToken.hpp` holds `currentStopToken()` and `withEnvironmentToken()`) | see F5 |
+| `Cancellation.hpp` / `StopToken.hpp` / `CompositionPolicy` | composition child policy and task environment token (`StopToken.hpp` holds `currentStopToken()` and `withEnvironmentToken()`) | see F5 |
 | `async_global.hpp` | namespace macros and the lifetime contract | see §2.1 |
 
 ## 5. Constraints, Requirements and Invariants
@@ -590,7 +684,7 @@ now rejected at the template boundary instead of inside a container).
 | # | Constraint |
 | --- | --- |
 | C1 | a `Task` must be driven; a `SharedTask` result is cached once; `Task<T&>` is not supported. |
-| C2 | `whenAll` defaults to `CancelPolicy::StopAndWait`; `whenAny`/`withTimeout` default to `CancelPolicy::Destroy`; `Scope::join` uses `JoinPolicy`, whose default is `Abandon`. |
+| C2 | `whenAll` defaults to `CompositionPolicy::StopAndWait`; `whenAny`/`withTimeout` default to `CompositionPolicy::Destroy`; `Scope::join` uses `JoinPolicy`, whose default is `Abandon`. |
 | C3 | one completion waking several waiters: one out of the queue per round under the lock, resume outside. |
 | C4 | no resume under a lock; no resume on the canceller's stack; a cross-thread wake goes through `TimerService::postWake()` to the owner's deferred wake. |
 | C5 | cancellation is a request; `Destroy` does not “request, then destroy”. |
@@ -636,7 +730,7 @@ now rejected at the template boundary instead of inside a container).
 
 - How it fails: `postWake`'s `deque::push_back` fails inside a `noexcept` callback.
 - How to detect it: inject an allocation failure; it is the same spot as `requestStop()`'s `early_.push_back`.
-- How to prevent it: switch to an intrusive queue when it must be zero-allocation; currently owed to the backlog.
+- How to prevent it: switch to an intrusive queue when it must be zero-allocation; tracked as `../backlog/async.md` A5.
 
 ### 6.3 A `Scope` destructor does not wait
 
@@ -666,13 +760,13 @@ now rejected at the template boundary instead of inside a container).
 ### 6.5 A granted reader destroyed before resuming must hand the lock on
 
 - How it fails: `AsyncReaderWriterLock::takeWaitersLocked` grants every queued reader at once (`readers_ += waiting_readers_`) and lets
-  `resume()` wake them one at a time. A writer that arrives after the grant queues, because `tryAcquireWriter` sees `readers_ > 0`.
+  `resume()` wake them one at a time. A writer that arrives after the grant queues, because `tryAcquireWrite` sees `readers_ > 0`.
   A resumed reader whose completion is a `whenAny` winner destroys its still-suspended granted sibling through `~ReaderAwaiter`;
   if that drops `readers_` to zero, the mutex is free with the writer still queued. `unlockRead()` is not called on that path.
 - How to detect it: `AsyncRwLockTest.AGrantedReaderDestroyedBeforeResumeHandsTheLockOn` holds a writer, queues two readers inside a
   `whenAny`, trips a writer waiter from the winner while the winner still holds its read lock, then completes: the loser is
   destroyed as a granted reader and the queued writer must run before the scenario returns.
-- How to prevent it: `AsyncReaderWriterLock::dequeueReader` returns the `WakeBatch` from `takeWaitersLocked()` when the granted
+- How to prevent it: `AsyncReaderWriterLock::dequeueReaderLocked` returns the `WakeBatch` from `takeWaitersLocked()` when the granted
   reader it subtracts was the last holder (`readers_ == 0 && !writer_`), and `~ReaderAwaiter` calls `resume(batch)` outside the lock.
   This is the same hand-off `unlockRead()` performs; deleting it turns the test above red.
 
@@ -719,7 +813,7 @@ now rejected at the template boundary instead of inside a container).
 | D4 | `SyncWait.hpp` / `syncWait()` | a duplicate of `Task::result()`; the mechanism moved into `Task.hpp` and one name remains. <!-- drift-ok --> | — |
 | D5 | `appfw::async::sleep()` | a duplicate of `vn::async::sleepFor()` with no caller. | — |
 | D6 | turning `try_lock`/`try_acquire`/`owns_lock` into camelCase | they mirror `std::mutex`/`std::counting_semaphore`/`std::unique_lock`, and the rename would be a breaking change. | — |
-| D7 | a `set_stopped` cancellation result channel (a three-state `Task` result) | it would make cancellation not-an-error, but `Task<T>`'s result, every combinator, `result()` and the cancellation cases all change, while the layers above already classify `TaskCancelledException` as "cancelled"; the local tightening of `withTimeout` is the change to make instead, and `CancelPolicy` already expresses it. | — |
+| D7 | a `set_stopped` cancellation result channel (a three-state `Task` result) | it would make cancellation not-an-error, but `Task<T>`'s result, every combinator, `result()` and the cancellation cases all change, while the layers above already classify `TaskCancelledException` as "cancelled"; the local tightening of `withTimeout` is the change to make instead, and `CompositionPolicy` already expresses it. | — |
 | D8 | an executor or thread-affinity parameter on `Task` (P2300's scheduler environment, asio's bound executor, folly's executor that propagates through every continuation) | it would make every coroutine carry a context most of them never use, and move the choice from the call site into the library. cppcoro chose the same absence and offers `resume_on` only, which is exactly `resumeOn` / `scheduleOn`; a caller that must land somewhere says so with a `co_await` (G8: no call site needs it today). | — |
 | D9 | keeping `bool tryPop(T& out)` | G4: it requires move-assignment the API never states, and reports a stranded element as “nothing there”. `std::optional<T> tryPop()` carries the same information with fewer requirements and no lie (§2.8). | — |
 | D10 | resuming inline when the pool refuses a hop | G4: it would silently drop the awaiter's only promise, the thread it lands on. A throw keeps the promise and turns a teardown race into a reported error (§2.7). | — |
@@ -757,6 +851,8 @@ now rejected at the template boundary instead of inside a container).
 | T24 | a task completed from another thread leaves its blocking drive's completion event alive | `TaskTest.RunToCompletionPumpsUntilTheTaskFinishesElsewhere`, `ThreadPoolSchedulerTest.RunOnPool` |
 | T25 | a move-only `TaskCompletionSource` result is consumed once and a second consumer throws | `TaskCompletionSourceTest.MoveOnlyValueThrowsOnSecondConsumer` |
 | T26 | value-bearing public templates reject unrepresentable types at their boundary | the `TaskCompletionSourceAcceptsResult` / `AsyncQueueAcceptsElement` `static_assert`s in `tests/test_async/AsyncTest.cpp` |
+| T27 | `StorableValue` and every value-bearing template reject an immovable value at the boundary | the `ImmovableValue` `static_assert`s in `tests/test_async/AsyncTest.cpp` |
+| T28 | `AsyncConditionVariable` construction is not `noexcept` | the `is_nothrow_default_constructible_v` `static_assert` in `tests/test_async/AsyncTest.cpp` |
 
 ## 9. Status and Evolution
 
@@ -774,7 +870,9 @@ Tasks, combinators, primitives and schedulers are in place; the cancellation pol
   yields `T&&` for such a `T`). It waits for a consumer.
 - The composition wake-up frame-access rule (§2.6, §6.4) and the granted-reader hand-off (§6.5) are covered by T12 and the
   `WhenLifetimeTest` cases; both were fixed in the 2026-12-16 pass. The naming and layout passes of 2026-12-17 are 2.14-2.17;
-  the 2026-12-23 audit is 2.18 (T21-T24), and its structure/naming/main-body follow-up is 2.19 (T25-T26).
+  the 2026-12-23 audit is 2.18 (T21-T24), its structure/naming/main-body follow-up is 2.19 (T25-T26), the
+  2026-12-24 boundary/contract pass is 2.20 (T27-T28), the 2026-12-24 structure/naming follow-up is 2.21,
+  and the 2026-12-24 naming alignment pass is 2.22.
 
 ### 9.3 Compatibility and Migration
 
@@ -799,6 +897,10 @@ There is no `appfw::async::sleep()`; use `vn::async::sleepFor()`. New code follo
   `detail::whenVoidDriver`, `detail::whenAllDriver` to `detail::whenAllTupleDriver`, `detail::composeChild` to
   `detail::composeVoidChild`, `detail::composeChildResult` to `detail::composeResultChild`; `detail::ParkAwaiter` is no
   longer a template.
+- The 2026-12-24 naming alignment pass renames `CancelPolicy` to `CompositionPolicy`, removes the `AnyTask` alias
+  (use `Task<void>`; `detail::toAnyTasks` became `detail::toVoidTasks`), renames `AsyncLatch::isReady()` to
+  `try_wait()`, and aligns the private `AsyncReaderWriterLock` try helpers with the read/write vocabulary
+  (`tryAcquireRead` / `tryAcquireWrite` and their `Locked` forms). `Task::result()` is unchanged.
 
 ## 10. References
 
@@ -815,6 +917,9 @@ There is no `appfw::async::sleep()`; use `vn::async::sleepFor()`. New code follo
 - `../bugs/shared-task-batch-resume-uaf.md`
 - `.ai/research/async-2026-12-23-review-3.md`
 - `.ai/research/async-2026-12-23-review-4.md`
+- `.ai/research/async-2026-12-24-review-5.md`
+- `.ai/research/async-2026-12-24-review-6.md`
+- `.ai/research/async-2026-12-24-review-7.md`
 
 ### 10.3 External Sources
 

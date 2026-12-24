@@ -89,7 +89,6 @@ class Generator {
         std::exception_ptr exception_{};
     };
 
-  public:
     /**
      * @brief Single-pass iterator over the produced values.
      *
@@ -162,7 +161,6 @@ class Generator {
         std::coroutine_handle<promise_type> coro_{};
     };
 
-  public:
     Generator() noexcept = default;
 
     explicit Generator(std::coroutine_handle<promise_type> coro) noexcept

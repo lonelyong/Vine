@@ -114,13 +114,13 @@ class WaitTask {
     using handle_type = std::coroutine_handle<promise_type>;
 
     explicit WaitTask(handle_type h) noexcept
-      : handle(h)
+      : handle_(h)
     {}
 
     ~WaitTask()
     {
-        if (handle) {
-            handle.destroy();
+        if (handle_) {
+            handle_.destroy();
         }
     }
 
@@ -128,12 +128,34 @@ class WaitTask {
     WaitTask& operator=(const WaitTask&) = delete;
 
     WaitTask(WaitTask&& other) noexcept
-      : handle(std::exchange(other.handle, {}))
+      : handle_(std::exchange(other.handle_, {}))
     {}
 
     WaitTask& operator=(WaitTask&&) = delete;
 
-    handle_type handle;
+    /**
+     * @brief Stores the completion event and starts the wrapped task.
+     *
+     * @param event Completion signal kept alive by the promise frame.
+     */
+    void start(const std::shared_ptr<WaitEvent>& event) noexcept
+    {
+        handle_.promise().event = event;
+        handle_.resume();
+    }
+
+    /**
+     * @brief Returns the promise so the drive can read the wrapped task's outcome.
+     *
+     * @return The promise living in the coroutine frame.
+     */
+    promise_type& promise() noexcept
+    {
+        return handle_.promise();
+    }
+
+  private:
+    handle_type handle_;
 };
 
 /**
@@ -174,14 +196,12 @@ WaitTask<T> makeWaitTask(Task<T> task)
 template <typename T, typename Wait>
 T driveBlocking(Task<T>&& task, Wait&& wait)
 {
-    auto event                    = std::make_shared<WaitEvent>();
-    auto driver                   = makeWaitTask(std::move(task));
-    driver.handle.promise().event = event;
-
-    driver.handle.resume();
+    auto event  = std::make_shared<WaitEvent>();
+    auto driver = makeWaitTask(std::move(task));
+    driver.start(event);
     wait(*event);
 
-    auto& promise = driver.handle.promise();
+    auto& promise = driver.promise();
     if (promise.exception) {
         std::rethrow_exception(std::move(promise.exception));
     }

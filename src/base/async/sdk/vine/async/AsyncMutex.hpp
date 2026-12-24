@@ -86,7 +86,7 @@ class AsyncMutex {
         AsyncMutex& mutex_;
 
         /// The queued coroutine; non-null while waiting or being resumed.
-        std::coroutine_handle<> waiter_{};
+        std::coroutine_handle<> handle_{};
     };
 
     /**
@@ -211,10 +211,10 @@ inline bool AsyncMutex::LockAwaiter::await_suspend(std::coroutine_handle<> h) no
     // await_ready() is only an optimistic fast path; the state must be
     // re-checked under mutex_ here, or a release between the two checks could
     // be lost and this coroutine would never wake.
-    waiter_ = h;
+    handle_ = h;
     std::lock_guard lock(mutex_.mutex_);
     if (mutex_.tryAcquireLocked()) {
-        waiter_ = {};
+        handle_ = {};
         return false; // do not suspend
     }
     mutex_.waiters_.pushBack(*this);
@@ -223,7 +223,7 @@ inline bool AsyncMutex::LockAwaiter::await_suspend(std::coroutine_handle<> h) no
 
 inline AsyncMutex::LockAwaiter::~LockAwaiter() noexcept
 {
-    if (waiter_) {
+    if (handle_) {
         std::lock_guard lock(mutex_.mutex_);
         mutex_.waiters_.unlink(*this);
     }
@@ -241,8 +241,8 @@ inline void AsyncMutex::unlock() noexcept
         }
     }
     if (popped) {
-        auto h          = popped->waiter_;
-        popped->waiter_ = {}; // ownership transfers to the waiter
+        auto h          = popped->handle_;
+        popped->handle_ = {}; // ownership transfers to the waiter
         h.resume();
     }
 }

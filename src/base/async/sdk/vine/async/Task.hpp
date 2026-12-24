@@ -37,8 +37,9 @@ VN_ASYNC_NS_BEGIN
  * A task can be awaited exactly once, after which it is empty. Destroying an
  * un-awaited task destroys the frame without running the body.
  *
- * The result type must be storable (see StorableValue): references, arrays and
- * function types are rejected here rather than inside std::optional.
+ * The result type must be storable (see StorableValue): references, arrays,
+ * function types and immovable types are rejected here rather than inside
+ * std::optional or the coroutine promise.
  *
  * The type itself is [[nodiscard]]: calling a coroutine that returns a Task only builds the frame,
  * so discarding the result means the body never runs at all - a silent no-op that a warning at
@@ -194,7 +195,6 @@ class [[nodiscard]] Task {
     /// Result type of the task; useful for generic combinators.
     using value_type = T;
 
-  public:
     Task() noexcept = default;
 
     explicit Task(handle_type h) noexcept
@@ -258,7 +258,6 @@ class [[nodiscard]] Task {
         return detail::driveBlocking<T>(std::move(*this), [](detail::WaitEvent& event) { event.wait(); });
     }
 
-  public:
     /**
      * @brief Awaitable that starts the task and yields its result.
      *
@@ -440,19 +439,12 @@ void TaskEnvironment::setToken(Task<T>& task, CancellationToken token) noexcept
 } // namespace detail
 
 /**
- * @brief Task with no result value; the C#-style non-generic Task.
- *
- * Alias of Task<void>; use it as the common container element so any Task<T>
- * can be stored after its result is discarded with discard().
- */
-using AnyTask = Task<void>;
-
-/**
  * @brief Converts any task to a Task<void>, discarding its result.
  *
  * The returned task runs the source task to completion; the result is
  * discarded while exceptions still propagate. This lets heterogeneous tasks
- * be stored together, for example in a std::vector<Task<void>>.
+ * be stored together as Task<void> values, for example in a
+ * std::vector<Task<void>>.
  *
  * @tparam T Result type of the source task.
  * @param task Task to run; its result is ignored.

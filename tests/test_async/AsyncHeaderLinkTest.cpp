@@ -9,6 +9,6 @@
 // or linking test_async fails with duplicate symbols.
 TEST(AsyncHeaderLinkTest, WhenHeaderCanBeIncludedFromASecondTranslationUnit)
 {
-    std::vector<vn::async::AnyTask> tasks;
+    std::vector<vn::async::Task<void>> tasks;
     EXPECT_NO_THROW(vn::async::whenAll(std::move(tasks)).result());
 }

@@ -46,7 +46,7 @@ inline Task<void> waitOnLatch(std::shared_ptr<LatchState> state)
  * wait() suspends until the initial count reaches zero via count_down(); once
  * released it returns immediately forever (manual-reset semantics). A latch
  * constructed with a count of zero is already released: wait() completes
- * without suspending and isReady() reports true from the start. Thread-safe.
+ * without suspending and try_wait() reports true from the start. Thread-safe.
  *
  * Threading: count_down() may be called from any thread, and the waiters it releases are
  * resumed on the thread that called it. A destroyed waiter unregisters itself (see AsyncManualResetEvent),
@@ -66,7 +66,7 @@ class AsyncLatch {
         state_->count = count;
         if (count == 0) {
             // A latch that starts at zero is already released: wait() must not
-            // suspend, otherwise it would hang forever (isReady() already
+            // suspend, otherwise it would hang forever (try_wait() already
             // reports true for it, and no count_down() is pending).
             state_->done.set();
         }
@@ -102,11 +102,11 @@ class AsyncLatch {
     }
 
     /**
-     * @brief Returns whether the count has reached zero.
+     * @brief Returns whether the count has reached zero; mirrors std::latch::try_wait().
      *
      * @return true if wait() would not suspend.
      */
-    bool isReady() const
+    bool try_wait() const
     {
         std::lock_guard<std::mutex> lock(state_->mutex);
         return state_->count == 0;

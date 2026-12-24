@@ -30,8 +30,9 @@ class TaskCancelledException : public vn::Exception {
 /**
  * @brief What a composition does with children it is no longer waiting for.
  *
- * Both poles are legitimate, and they differ in what they ask of the child - which is the contract
- * that matters, not the name:
+ * The name states its subject: a composition's completion or cancellation decides what happens to
+ * the children it owns, not only what a cancellation token requests. Both poles are legitimate,
+ * and they differ in what they ask of the child - which is the contract that matters:
  *
  * - Destroy: the unfinished children are destroyed as soon as the composition completes. This is
  *   what Rust's tokio::select! does ("cancelling the remaining branches", implemented as drop).
@@ -54,7 +55,7 @@ class TaskCancelledException : public vn::Exception {
  * - Scope::join() uses JoinPolicy (Scope.hpp), not this type: a scope's children are self-owned, so
  *   its policy names what happens to the wait rather than what happens to the children.
  */
-enum class CancelPolicy : std::uint8_t
+enum class CompositionPolicy : std::uint8_t
 {
     Destroy,    // Destroy the unfinished children once the composition completes.
     StopAndWait // Ask the unfinished children to stop, then wait for them to finish.

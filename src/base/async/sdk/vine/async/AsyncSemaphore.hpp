@@ -93,7 +93,7 @@ class AsyncSemaphore {
         friend class AsyncSemaphore;
 
         AsyncSemaphore&         semaphore_;
-        std::coroutine_handle<> waiter_{};
+        std::coroutine_handle<> handle_{};
     };
 
     /**
@@ -136,10 +136,10 @@ inline bool AsyncSemaphore::try_acquire() noexcept
 
 inline bool AsyncSemaphore::AcquireAwaiter::await_suspend(std::coroutine_handle<> h) noexcept
 {
-    waiter_ = h;
+    handle_ = h;
     std::lock_guard lock(semaphore_.mutex_);
     if (semaphore_.tryAcquireLocked()) {
-        waiter_ = {};
+        handle_ = {};
         return false; // do not suspend
     }
     semaphore_.waiters_.pushBack(*this);
@@ -148,7 +148,7 @@ inline bool AsyncSemaphore::AcquireAwaiter::await_suspend(std::coroutine_handle<
 
 inline AsyncSemaphore::AcquireAwaiter::~AcquireAwaiter() noexcept
 {
-    if (waiter_) {
+    if (handle_) {
         std::lock_guard lock(semaphore_.mutex_);
         semaphore_.waiters_.unlink(*this);
     }
@@ -180,8 +180,8 @@ inline void AsyncSemaphore::release(std::ptrdiff_t n) noexcept
             if (!waiters_.empty() && count_ > 0) {
                 auto* a = waiters_.popFront();
                 --count_;
-                h          = a->waiter_;
-                a->waiter_ = {};
+                h          = a->handle_;
+                a->handle_ = {};
             }
         }
         if (!h) {

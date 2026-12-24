@@ -32,12 +32,12 @@ class ResumeClaim {
     /**
      * @brief Arms the claim with the coroutine the queued work should resume.
      *
-     * @param waiter Coroutine to resume; must be non-empty.
+     * @param handle Coroutine to resume; must be non-empty.
      */
-    void arm(std::coroutine_handle<> waiter) noexcept
+    void arm(std::coroutine_handle<> handle) noexcept
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        waiter_ = waiter;
+        handle_ = handle;
     }
 
     /**
@@ -48,7 +48,7 @@ class ResumeClaim {
     std::coroutine_handle<> take() noexcept
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        return std::exchange(waiter_, {});
+        return std::exchange(handle_, {});
     }
 
     /**
@@ -57,12 +57,12 @@ class ResumeClaim {
     void withdraw() noexcept
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        waiter_ = {};
+        handle_ = {};
     }
 
   private:
     std::mutex              mutex_;
-    std::coroutine_handle<> waiter_{};
+    std::coroutine_handle<> handle_{};
 };
 
 } // namespace detail
