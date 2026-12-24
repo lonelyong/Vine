@@ -18,6 +18,7 @@
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
 #include <vine/backend_vk/internal/ContentUploadBatch.hpp>
 #include <vine/backend_vk/internal/HostBuffer.hpp>
+#include <vine/backend_vk/internal/ImageResource.hpp>
 #include <vine/backend_vk/internal/SamplerCache.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -257,17 +258,8 @@ struct ContentImages::Impl {
     /** @brief Destroys one uploaded image entry (idempotent). */
     void destroyEntry(Entry& entry) const noexcept
     {
-        if (entry.view != VK_NULL_HANDLE) {
-            table->vkDestroyImageView(device, entry.view, nullptr);
-            entry.view = VK_NULL_HANDLE;
-        }
-        if (entry.image != VK_NULL_HANDLE) {
-            table->vkDestroyImage(device, entry.image, nullptr);
-            entry.image = VK_NULL_HANDLE;
-        }
-        if (allocator != nullptr) {
-            allocator->release(entry.memory);
-        }
+        detail::destroyImageView(*table, device, entry.view);
+        detail::destroyImage(*table, device, *allocator, entry.image, entry.memory);
     }
 
     /**
@@ -306,8 +298,8 @@ struct ContentImages::Impl {
      *
      * @details
      * - THE ONE IMAGE-CREATION BODY for a texture revision and both 1x1 stand-ins: the extent, layer count, mip count
-     *   and format are the caller's facts; the birth layout, usage, cube flag and view shape are decided here once so
-     *   a texture and a stand-in cannot disagree about how an image is born.
+     *   and format are the caller's facts; the shared birth rules and the memory/view mechanics come from
+     *   `ImageResource` (`G1` / `G6`), so a texture and a stand-in cannot disagree about how an image is born.
      * - EVERY FALLIBLE STEP IS IN THE PREPARE PHASE: the image, its memory and its view are built before any command
      *   records a copy, so a refused view destroys an image no command names yet.
      *
@@ -344,65 +336,39 @@ struct ContentImages::Impl {
                 return false;
             }
         }
-        VkImageCreateInfo info{};
-        info.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        info.imageType     = VK_IMAGE_TYPE_2D;
-        info.extent.width  = width;
-        info.extent.height = height;
-        info.extent.depth  = 1U;
-        info.mipLevels     = mips;
-        info.arrayLayers   = layers;
-        info.format        = format;
-        info.tiling        = VK_IMAGE_TILING_OPTIMAL;
-        // A NEW IMAGE IS BORN IN THE TABLE'S Undefined ROW (see BarrierPlan): the record the upload starts from states
-        // the same usage, so creation and the first barrier cannot disagree.
-        info.initialLayout = stateOf(ImageLayout::Undefined).layout;
-        info.usage         = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        info.samples       = VK_SAMPLE_COUNT_1_BIT;
-        info.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
+        detail::ImageSpec image_spec{};
+        image_spec.width        = width;
+        image_spec.height       = height;
+        image_spec.format       = format;
+        image_spec.usage        = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        image_spec.mip_levels   = mips;
+        image_spec.array_layers = layers;
         if (cube) {
-            info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+            image_spec.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
         }
-
-        if (table->vkCreateImage(device, &info, nullptr, &entry.image) != VK_SUCCESS) {
-            entry.image = VK_NULL_HANDLE;
+        const detail::ImageCreateError creation = detail::createImage(*table, device, *allocator, image_spec, entry.image, entry.memory);
+        if (creation != detail::ImageCreateError::None) {
             if (why != nullptr) {
-                *why = vn::String(u8"vk: ") + what + u8" could not be created";
+                if (creation == detail::ImageCreateError::CreateFailed) {
+                    *why = vn::String(u8"vk: ") + what + u8" could not be created";
+                }
+                else if (creation == detail::ImageCreateError::MemoryRefused) {
+                    *why = vn::String(u8"vk: the pool could not serve ") + what;
+                }
+                else {
+                    *why = vn::String(u8"vk: ") + what + u8"'s memory could not be bound";
+                }
             }
             return false;
         }
 
-        VkMemoryRequirements requirements{};
-        table->vkGetImageMemoryRequirements(device, entry.image, &requirements);
-
-        entry.memory = allocator->allocate(requirements, MemoryPurpose::DeviceLocal, MemoryTiling::Optimal);
-        if (!entry.memory.valid()) {
-            destroyEntry(entry);
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: the pool could not serve ") + what;
-            }
-            return false;
-        }
-        if (table->vkBindImageMemory(device, entry.image, entry.memory.memory, entry.memory.offset) != VK_SUCCESS) {
-            destroyEntry(entry);
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: ") + what + u8"'s memory could not be bound";
-            }
-            return false;
-        }
-
-        VkImageViewCreateInfo view{};
-        view.sType                           = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        view.image                           = entry.image;
-        view.viewType                        = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
-        view.format                          = format;
-        view.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-        view.subresourceRange.baseMipLevel   = 0U;
-        view.subresourceRange.levelCount     = mips;
-        view.subresourceRange.baseArrayLayer = 0U;
-        view.subresourceRange.layerCount     = layers;
-        if (table->vkCreateImageView(device, &view, nullptr, &entry.view) != VK_SUCCESS) {
-            entry.view = VK_NULL_HANDLE;
+        detail::ImageViewSpec view_spec{};
+        view_spec.image        = entry.image;
+        view_spec.view_type    = cube ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+        view_spec.format       = format;
+        view_spec.mip_levels   = mips;
+        view_spec.array_layers = layers;
+        if (!detail::createImageView(*table, device, view_spec, entry.view)) {
             destroyEntry(entry);
             if (why != nullptr) {
                 *why = vn::String(u8"vk: ") + what + u8"'s view could not be created";

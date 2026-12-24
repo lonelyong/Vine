@@ -4,88 +4,10 @@
 #include <cstring>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
+#include <vine/backend_vk/internal/ImageResource.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
-
-namespace
-{
-
-/**
- * @brief Creates one image, carves its memory out of the device's pool and binds it.
- *
- * @details
- * - THE IMAGE IS CREATED BEFORE THE MEMORY IS ASKED FOR: `vkGetImageMemoryRequirements` is the only thing that knows
- *   the size, the alignment, and - through the type bits - which memory types may serve the image.
- * - A FAILED BIND GIVES THE SLICE BACK: a range must not stay live in the pool for an image that does not name it.
- *   The image stays in @p image so the caller's `destroyAttachments` destroys it like any other partial object.
- *
- * @param table     Device entry points.
- * @param device    Logical device.
- * @param allocator The device's memory pool.
- * @param create    Fully filled create info.
- * @param image     Receives the image.
- * @param storage   Receives the slice of the pool the image is bound into.
- * @return true when the image exists and names its memory.
- */
-[[nodiscard]] bool createImage(const VolkDeviceTable&   table,
-                               const VkDevice           device,
-                               MemoryAllocator&         allocator,
-                               const VkImageCreateInfo& create,
-                               VkImage&                 image,
-                               MemorySlice&             storage)
-{
-    if (table.vkCreateImage(device, &create, nullptr, &image) != VK_SUCCESS) {
-        image = VK_NULL_HANDLE;
-        return false;
-    }
-
-    VkMemoryRequirements requirements{};
-    table.vkGetImageMemoryRequirements(device, image, &requirements);
-
-    storage = allocator.allocate(requirements, MemoryPurpose::DeviceLocal, MemoryTiling::Optimal);
-    if (!storage.valid()) {
-        return false;
-    }
-    if (table.vkBindImageMemory(device, image, storage.memory, storage.offset) != VK_SUCCESS) {
-        allocator.release(storage);
-        return false;
-    }
-    return true;
-}
-
-/**
- * @brief Creates a 2D view over @p image.
- *
- * @param table  Device entry points.
- * @param device Logical device.
- * @param image  Image to view.
- * @param format The image's format.
- * @param aspect The aspect the view exposes.
- * @param view   Receives the view.
- * @return true when the view exists.
- */
-[[nodiscard]] bool createView(const VolkDeviceTable& table,
-                              VkDevice               device,
-                              VkImage                image,
-                              VkFormat               format,
-                              VkImageAspectFlags     aspect,
-                              VkImageView&           view)
-{
-    VkImageViewCreateInfo create{};
-    create.sType                           = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-    create.image                           = image;
-    create.viewType                        = VK_IMAGE_VIEW_TYPE_2D;
-    create.format                          = format;
-    create.subresourceRange.aspectMask     = aspect;
-    create.subresourceRange.baseMipLevel   = 0U;
-    create.subresourceRange.levelCount     = 1U;
-    create.subresourceRange.baseArrayLayer = 0U;
-    create.subresourceRange.layerCount     = 1U;
-    return table.vkCreateImageView(device, &create, nullptr, &view) == VK_SUCCESS;
-}
-
-} // namespace
 
 bool TargetObjects::built() const noexcept
 {
@@ -213,49 +135,21 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
     if (device == VK_NULL_HANDLE) {
         return;
     }
-    if (images.depth_resolve_view != VK_NULL_HANDLE) {
-        table.vkDestroyImageView(device, images.depth_resolve_view, nullptr);
-        images.depth_resolve_view = VK_NULL_HANDLE;
+    detail::destroyImageView(table, device, images.depth_resolve_view);
+    detail::destroyImage(table, device, allocator, images.depth_resolve, images.depth_resolve_memory);
+    detail::destroyImageView(table, device, images.depth_view);
+    detail::destroyImage(table, device, allocator, images.depth, images.depth_memory);
+    for (VkImageView& view : images.multisample_color_views) {
+        detail::destroyImageView(table, device, view);
     }
-    if (images.depth_resolve != VK_NULL_HANDLE) {
-        table.vkDestroyImage(device, images.depth_resolve, nullptr);
-        images.depth_resolve = VK_NULL_HANDLE;
+    for (std::size_t index = 0; index < images.multisample_colors.size(); ++index) {
+        detail::destroyImage(table, device, allocator, images.multisample_colors[index], images.multisample_color_memory[index]);
     }
-    allocator.release(images.depth_resolve_memory);
-    if (images.depth_view != VK_NULL_HANDLE) {
-        table.vkDestroyImageView(device, images.depth_view, nullptr);
-        images.depth_view = VK_NULL_HANDLE;
+    for (VkImageView& view : images.color_views) {
+        detail::destroyImageView(table, device, view);
     }
-    if (images.depth != VK_NULL_HANDLE) {
-        table.vkDestroyImage(device, images.depth, nullptr);
-        images.depth = VK_NULL_HANDLE;
-    }
-    allocator.release(images.depth_memory);
-    for (const VkImageView view : images.multisample_color_views) {
-        if (view != VK_NULL_HANDLE) {
-            table.vkDestroyImageView(device, view, nullptr);
-        }
-    }
-    for (const VkImage image : images.multisample_colors) {
-        if (image != VK_NULL_HANDLE) {
-            table.vkDestroyImage(device, image, nullptr);
-        }
-    }
-    for (MemorySlice& memory : images.multisample_color_memory) {
-        allocator.release(memory);
-    }
-    for (const VkImageView view : images.color_views) {
-        if (view != VK_NULL_HANDLE) {
-            table.vkDestroyImageView(device, view, nullptr);
-        }
-    }
-    for (const VkImage image : images.colors) {
-        if (image != VK_NULL_HANDLE) {
-            table.vkDestroyImage(device, image, nullptr);
-        }
-    }
-    for (MemorySlice& memory : images.color_memory) {
-        allocator.release(memory);
+    for (std::size_t index = 0; index < images.colors.size(); ++index) {
+        detail::destroyImage(table, device, allocator, images.colors[index], images.color_memory[index]);
     }
     images.multisample_colors.clear();
     images.multisample_color_memory.clear();
@@ -305,44 +199,38 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
     const VkSampleCountFlagBits sample_count = StateMapping::sampleCount(images.samples());
     const bool                  resolved     = images.isMultisampled();
 
-    VkImageCreateInfo image_create{};
-    image_create.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-    image_create.imageType     = VK_IMAGE_TYPE_2D;
-    image_create.extent.width  = width;
-    image_create.extent.height = height;
-    image_create.extent.depth  = 1U;
-    image_create.mipLevels     = 1U;
-    image_create.arrayLayers   = 1U;
-    image_create.tiling        = VK_IMAGE_TILING_OPTIMAL;
-    // THE CREATION LAYOUT IS THE TABLE'S Undefined ROW: the records below start at the same usage, so an image is born
-    // where its record says it is (see BarrierPlan).
-    image_create.initialLayout = stateOf(ImageLayout::Undefined).layout;
-    image_create.usage         = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-    image_create.samples       = VK_SAMPLE_COUNT_1_BIT;
-    image_create.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
+    detail::ImageSpec image_spec{};
+    image_spec.width   = width;
+    image_spec.height  = height;
+    image_spec.usage   = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    image_spec.samples = VK_SAMPLE_COUNT_1_BIT;
+
+    const auto create_attachment_view = [&](const VkImage image, const VkFormat format, const VkImageAspectFlags aspect, VkImageView& view) {
+        detail::ImageViewSpec view_spec{};
+        view_spec.image  = image;
+        view_spec.format = format;
+        view_spec.aspect = aspect;
+        return detail::createImageView(table, device, view_spec, view);
+    };
 
     // THE SAMPLE BUFFERS, when the shape asks for them: one per colour attachment, at the shape's sample count.
     if (resolved) {
-        image_create.samples = sample_count;
-        image_create.usage   = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        image_spec.samples = sample_count;
+        image_spec.usage   = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         images.multisample_colors.resize(images.colorCount());
         images.multisample_color_memory.resize(images.colorCount());
         images.multisample_color_views.resize(images.colorCount());
         for (std::size_t index = 0; index < images.colorCount(); ++index) {
-            image_create.format = images.colorFormat(index);
-            if (!createImage(table,
-                             device,
-                             allocator,
-                             image_create,
-                             images.multisample_colors[index],
-                             images.multisample_color_memory[index]) ||
-                !createView(table, device, images.multisample_colors[index], image_create.format, VK_IMAGE_ASPECT_COLOR_BIT, images.multisample_color_views[index])) {
+            image_spec.format = images.colorFormat(index);
+            if (detail::createImage(table, device, allocator, image_spec, images.multisample_colors[index], images.multisample_color_memory[index]) !=
+                    detail::ImageCreateError::None ||
+                !create_attachment_view(images.multisample_colors[index], image_spec.format, VK_IMAGE_ASPECT_COLOR_BIT, images.multisample_color_views[index])) {
                 destroyAttachments(table, device, allocator, images);
                 return false;
             }
         }
-        image_create.samples = VK_SAMPLE_COUNT_1_BIT;
-        image_create.usage   = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        image_spec.samples = VK_SAMPLE_COUNT_1_BIT;
+        image_spec.usage   = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     }
 
     // THE PICTURES: drawn into directly on a single-sampled target, RESOLVED into on a multisampled one.
@@ -350,9 +238,9 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
     images.color_memory.resize(images.colorCount());
     images.color_views.resize(images.colorCount());
     for (std::size_t index = 0; index < images.colorCount(); ++index) {
-        image_create.format = images.colorFormat(index);
-        if (!createImage(table, device, allocator, image_create, images.colors[index], images.color_memory[index]) ||
-            !createView(table, device, images.colors[index], image_create.format, VK_IMAGE_ASPECT_COLOR_BIT, images.color_views[index])) {
+        image_spec.format = images.colorFormat(index);
+        if (detail::createImage(table, device, allocator, image_spec, images.colors[index], images.color_memory[index]) != detail::ImageCreateError::None ||
+            !create_attachment_view(images.colors[index], image_spec.format, VK_IMAGE_ASPECT_COLOR_BIT, images.color_views[index])) {
             destroyAttachments(table, device, allocator, images);
             return false;
         }
@@ -362,15 +250,15 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
     // whole reason this target borrows. So every pass LOADs it (see `beginPass`), and the borrower owns no depth image
     // of its own.
     if (!images.depth_borrowed && images.hasDepth()) {
-        image_create.format  = images.depthFormat();
+        image_spec.format  = images.depthFormat();
         // A MULTISAMPLED depth is a DRAW target only (the API forbids sampling or copying it); the single-sample one
         // IS the picture, and it carries the same pair the colour pictures carry: SAMPLED (the shadow path reads it -
         // see DeviceCore::resolveShadowSource) and TRANSFER_SRC (a readDepthImage copy reads it).
-        image_create.usage   = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                             (resolved ? 0U : (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
-        image_create.samples = sample_count;
-        if (!createImage(table, device, allocator, image_create, images.depth, images.depth_memory) ||
-            !createView(table, device, images.depth, image_create.format, VK_IMAGE_ASPECT_DEPTH_BIT, images.depth_view)) {
+        image_spec.usage   = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
+                           (resolved ? 0U : (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
+        image_spec.samples = sample_count;
+        if (detail::createImage(table, device, allocator, image_spec, images.depth, images.depth_memory) != detail::ImageCreateError::None ||
+            !create_attachment_view(images.depth, image_spec.format, VK_IMAGE_ASPECT_DEPTH_BIT, images.depth_view)) {
             destroyAttachments(table, device, allocator, images);
             return false;
         }
@@ -381,10 +269,10 @@ void destroyAttachments(const VolkDeviceTable& table, const VkDevice device, Mem
         // it, a borrower attaches it), SAMPLED (a shader samples it) and TRANSFER_SRC (a readback copies it) - at one
         // sample per texel. A picture nobody reads keeps its sample buffer and creates nothing here.
         if (resolved && images.desc.sampled_depth) {
-            image_create.samples = VK_SAMPLE_COUNT_1_BIT;
-            image_create.usage   = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            if (!createImage(table, device, allocator, image_create, images.depth_resolve, images.depth_resolve_memory) ||
-                !createView(table, device, images.depth_resolve, image_create.format, VK_IMAGE_ASPECT_DEPTH_BIT, images.depth_resolve_view)) {
+            image_spec.samples = VK_SAMPLE_COUNT_1_BIT;
+            image_spec.usage   = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            if (detail::createImage(table, device, allocator, image_spec, images.depth_resolve, images.depth_resolve_memory) != detail::ImageCreateError::None ||
+                !create_attachment_view(images.depth_resolve, image_spec.format, VK_IMAGE_ASPECT_DEPTH_BIT, images.depth_resolve_view)) {
                 destroyAttachments(table, device, allocator, images);
                 return false;
             }

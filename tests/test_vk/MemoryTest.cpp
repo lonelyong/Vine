@@ -45,6 +45,7 @@
 #include <vine/backend_vk/internal/Device.hpp>
 #include <vine/backend_vk/internal/DeviceCore.hpp>
 #include <vine/backend_vk/internal/HostBuffer.hpp>
+#include <vine/backend_vk/internal/ImageResource.hpp>
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
 
 #include "PlanTestSupport.hpp"
@@ -1061,6 +1062,61 @@ TEST(VkMemoryAllocatorTest, AnUnstatedBufferCeilingRefusesNothing)
     vn::backend_vk::MemoryRefusal refusal = vn::backend_vk::MemoryRefusal::OutOfMemory;
     EXPECT_TRUE(allocator.acceptsBufferSize(4ULL * 1024ULL * 1024ULL * 1024ULL, vn::backend_vk::MemoryPurpose::HostVisible, &refusal));
     EXPECT_EQ(refusal, vn::backend_vk::MemoryRefusal::Ok) << "an unstated buffer ceiling was read as a ceiling of zero";
+}
+
+TEST(VkImageResourceTest, ImageFactoryBindsASliceAndCleansUpARefusedAllocation)
+{
+    // THE ONE IMAGE FACTORY (`ImageResource.hpp`): the success path binds a device-local slice and a view; a pool
+    // refusal destroys the image it just created and leaves neither handle nor slice behind, so a caller cannot keep
+    // a half-built image. The device is real; the allocation failure is injected through the pool's block creator.
+    AllocationDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    vn::backend_vk::detail::ImageSpec spec{};
+    spec.width  = 4U;
+    spec.height = 4U;
+    spec.format = VK_FORMAT_R8G8B8A8_UNORM;
+    spec.usage  = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+    VkImage                      image = VK_NULL_HANDLE;
+    vn::backend_vk::MemorySlice memory{};
+    ASSERT_EQ(vn::backend_vk::detail::createImage(fixture.table, fixture.handles.device, fixture.allocator, spec, image, memory),
+              vn::backend_vk::detail::ImageCreateError::None);
+    ASSERT_NE(image, VK_NULL_HANDLE);
+    ASSERT_TRUE(memory.valid());
+
+    VkImageView                           view = VK_NULL_HANDLE;
+    vn::backend_vk::detail::ImageViewSpec view_spec{};
+    view_spec.image  = image;
+    view_spec.format = spec.format;
+    ASSERT_TRUE(vn::backend_vk::detail::createImageView(fixture.table, fixture.handles.device, view_spec, view));
+    ASSERT_NE(view, VK_NULL_HANDLE);
+    vn::backend_vk::detail::destroyImageView(fixture.table, fixture.handles.device, view);
+    EXPECT_EQ(view, VK_NULL_HANDLE);
+    vn::backend_vk::detail::destroyImage(fixture.table, fixture.handles.device, fixture.allocator, image, memory);
+    EXPECT_EQ(image, VK_NULL_HANDLE);
+    EXPECT_FALSE(memory.valid());
+
+    vn::backend_vk::MemoryAllocator refusing;
+    ASSERT_TRUE(refusing.open(fixture.table, fixture.handles.device, fixture.memory, fixture.max_allocation, fixture.max_buffer,
+                              AllocationDevice::kGranularity,
+                              vn::backend_vk::MemoryBlockSizes{ AllocationDevice::kBlockBytes, AllocationDevice::kBlockBytes }));
+    std::size_t block_requests = 0;
+    refusing.setBlockCreator([&block_requests](VkDevice, const VkMemoryAllocateInfo&, VkDeviceMemory*) {
+        ++block_requests;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    });
+    image = VK_NULL_HANDLE;
+    memory = {};
+    EXPECT_EQ(vn::backend_vk::detail::createImage(fixture.table, fixture.handles.device, refusing, spec, image, memory),
+              vn::backend_vk::detail::ImageCreateError::MemoryRefused);
+    EXPECT_EQ(image, VK_NULL_HANDLE) << "a memory refusal left the created image behind";
+    EXPECT_FALSE(memory.valid());
+    EXPECT_EQ(block_requests, 1U) << "the refused image did not reach the pool exactly once";
+    EXPECT_EQ(refusing.stats().allocations, 0U) << "a refused image left a pool allocation behind";
+    refusing.close();
 }
 
 TEST(VkMemoryAllocatorTest, TheBufferCeilingRefusalReachesTheSinkWithItsNumbers)

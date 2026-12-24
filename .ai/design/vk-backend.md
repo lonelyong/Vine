@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **368 cases / 55 suites** (2026-12-24).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **369 cases / 56 suites** (2026-12-24).
 
 ### 1.2 Goals
 
@@ -74,8 +74,8 @@ and every cache has a witness a test can read.**
 - **Boundary**: `scripts/check_vk_exposure.py` is the gate (V2 the SDK's backend face, V4 the plugin shell, V5 the SDK's prose, V6 the
   plugin-internal unit names, E1 the frame path, E2 the seam-free low-level units) and it
   runs with ctest.
-- **The low-level half**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging`, `HostBuffer`, `Handles` and `BarrierPlan` **do not include
-  `vine/graphics` at all** (~3.3k lines) — they are candidates for "a tool may use them without the seam", and E2 pins exactly that. No **external** consumer uses
+- **The low-level half**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging`, `HostBuffer`, `ImageResource`, `Handles` and `BarrierPlan` **do not include
+  `vine/graphics` at all** (~3.7k lines) — they are candidates for "a tool may use them without the seam", and E2 pins exactly that. No **external** consumer uses
   them today (`G8`), so they are **not pulled out into a library**: pulling them out would only move code, the boundary is already here; once a consumer that bypasses
   `graphics` exists, cutting them out is a move rather than an excavation. `ShaderCompiler` includes one seam header (`ShaderAbi` for `ShaderStage`), so it is not
   in this group - and `ImageLayout`, the one Vulkan-flavoured input `BarrierPlan` used to take from the SDK, is **this module's own type** since 2026-11-23
@@ -1211,6 +1211,35 @@ and every cache has a witness a test can read.**
 - **Cases**: `CoreReportEpisodesTest.EveryCauseHasOneEpisodeAndRearmAllCoversTheWholeSet`,
   `CoreReportEpisodesTest.WindowCreationAndWindowEpisodesRearmApart` (`test_vk`, device-free).
 
+### 2.32 One factory creates every image and view (`G1` / `G6` / `G10`)
+
+- **What it is**: `detail::createImage` / `destroyImage` and `detail::createImageView` / `destroyImageView` in
+  `internal/ImageResource.hpp` are the only code that spells `VkImageCreateInfo` / `vkCreateImage` and
+  `VkImageViewCreateInfo` / `vkCreateImageView`. The factory fixes the birth rules every image shares - 2D, optimal
+  tiling, exclusive sharing, the barrier table's `Undefined` layout, device-local memory - and binds a
+  `MemoryAllocator` slice; a caller states only its own facts (`ImageSpec`: extent, format, usage, mip/layer/sample
+  counts, flags; `ImageViewSpec`: type, format, aspect, exposed counts). A failed create, memory refusal or bind
+  leaves `image == VK_NULL_HANDLE` and an invalid slice, destroying the image and returning the slice it could not
+  bind; a failed view leaves the view null.
+- **Why**: `TargetObjects` (target attachments and depth pictures), `ContentImages` (texture revisions and 1x1
+  stand-ins) and `WindowTarget` (swapchain views and the depth image) each repeated create -> requirements ->
+  allocate -> bind -> view and carried their own partial-failure cleanup. The rules were already the same, so the
+  copies were a place for a new image kind (a layered target, a new attachment) to miss one of them or to leak on a
+  refusal. One factory keeps the birth rules, the slice ownership and the cleanup in step (`G1` one definition,
+  `G6` one mechanism for three callers, `G10` no half-built image or slice can survive a failure).
+- **Boundary**: the factory decides only the shared birth rules and allocation/binding mechanics; extent, format,
+  usage, samples, mips, layers and flags stay the owner's policy, and the device-limit / format-feature checks and
+  their diagnostics stay with `TargetTable` / `ContentImages` (`G4`). The pool still reports its own refusal through
+  its failure sink (`MemoryAllocator`); the returned `ImageCreateError` lets a caller keep its own sentence. The
+  unit is low-level and seam-free (`C10`), so it can move with `HostBuffer` / `MemoryAllocator` when a consumer needs
+  them beside the plugin (`G8`).
+- **Gate**: `scripts/check_vk_image_creation.py` (ctest `vk_image_creation`) fails on `VkImageCreateInfo` /
+  `vkCreateImage` / `VkImageViewCreateInfo` / `vkCreateImageView` outside the factory and asserts the factory still
+  names all four entry points.
+- **Cases**: `VkImageResourceTest.ImageFactoryBindsASliceAndCleansUpARefusedAllocation` (`test_vk`: success binds
+  a slice and view; an injected block refusal returns `MemoryRefused` with a null image, invalid slice and no live
+  allocation) and `T36`.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -1596,6 +1625,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `Handles` (`internal/` + `support/`) | the escape hatch | F15 |
 | `ContentAbi.hpp` | the content block layout this backend packs (offsets are the SDK's ABI) AND the binding table every set layout / descriptor write / offset order reads; the GLSL side is checked against it (ctest `vk_bindings`) | F5 / F6 / §2.26, `graphics-material.md` |
 | `HostBuffer.hpp` | the ONE buffer factory and destroyer: the two creation ceilings, the zero-size rule, the binding; a second `VkBufferCreateInfo` in code reddens ctest `vk_buffer_creation` | F10 / §2.12 |
+| `ImageResource.hpp` | the ONE image / image-view factory and destroyer: shared birth rules, device-local slice binding, failure cleanup and the `ImageSpec` / `ImageViewSpec` values; a second `VkImageCreateInfo` / `VkImageViewCreateInfo` in code reddens ctest `vk_image_creation` | F3 / F4 / F7 / §2.32 |
 | `SampleCounts.hpp` | which sample counts this device builds, and the refusal when one is asked for | F4, `ADR-2026-11-14` |
 | `backend_vk_global.hpp` | the export macro and the namespace the plugin is built under | F15 |
 
@@ -1613,7 +1643,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **C7 Capability = actual**: every bit of `capabilities()` comes from a feature / limit actually enabled, not from "the device may support it".
 - **C8 Two trees**: Debug and Release both build and both run `test_vk`; Release's device cases are the same set as Debug's.
 - **C9 The cache trusts the same device only**: the cache file's key must match the current device; a mismatch is refused, never "used as far as possible".
-- **C10 The low-level units do not depend on the seam**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging`, `HostBuffer`, `Handles` and
+- **C10 The low-level units do not depend on the seam**: `MemoryAllocator`, `PipelineCacheFile`, `WindowSystem`, `ReadbackStaging`, `HostBuffer`, `ImageResource`, `Handles` and
   `BarrierPlan` must not `#include <vine/graphics/...>`; `check_vk_exposure.py`'s E2 checks it (a new unit is added to the list explicitly, which is exactly the
   step that decides which half it belongs to).
 - **C11 Allocation failure is classified in one place**: `MemoryAllocator` reports facts only (`MemoryRefusal` + `VkResult` + numbers), `DeviceCore::noteMemoryRefusal` is the
@@ -1644,7 +1674,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **R4** The witnesses are readable numbers: every conclusion about the cost model and the caches has a number on `Device`, and a test reads it instead of counting
   driver calls.
 - **R5** Every gate green: `check_ai_docs --strict`, `check_design_docs`, `check_cross_refs`, `check_doc_symbols`, `check_include_hygiene`, `check_api_style`,
-  `check_public_docs`, `check_header_symbols`, `check_comment_blocks`, `check_export_annotations`, `check_vk_exposure`, `check_vk_layout_literals`, `check_vk_bindings`, `check_diagnostic_formats`.
+  `check_public_docs`, `check_header_symbols`, `check_comment_blocks`, `check_export_annotations`, `check_vk_exposure`, `check_vk_layout_literals`, `check_vk_bindings`, `check_diagnostic_formats`, `check_vk_image_creation`.
 - **R6** Mutations are load-bearing: every guard has a record that "remove it and the matching case goes red".
 
 ### 5.3 Invariants (N#)
@@ -1992,12 +2022,13 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | D17 | naming every episode field and writing `rearmAll` by hand | `G1` / `G6` / `G11`: a new cause compiled without its re-arm line, reported once and stayed silent for the session; the cause enum now indexes and re-arms the set (§2.31). The cost is a cause enum ending in `Count` and a `ReportEpisodes` template, bought once for three owners | — |
 | D18 | one generic `Content*` table template over programs / streams+geometry / images | `G8` / `G1`: the shared protocols already have helpers (`ContentUploadBatch`, `ResidencyClaims`, `ContentBatch`, `ContentPark`); pipeline publication (compile → per-key refusal → variant index) is not upload publication, so a common base would either flatten those differences or become a pass-through layer. Revisit when a fourth content kind repeats the same pending → promote pair | — |
 | D19 | making `DeviceCore` a PImpl or splitting its header per subsystem to shrink the include fan-out | `G1` / `G14`: the shared device state (pool, caches, targets, timeline, windows, locks) is one owner by design; the layers that matter are already separate (`Device` facade, `DeviceCore` shared state, `FrameDriver` per-session machinery). The fan-out is compile-time only, while hiding the fields behind accessors would add forwarding on every frame and hide the lock pairing the class exists to state; revisit only if a second device type reuses part of it | — |
+| D20 | letting each owner keep its own image creation sequence, or wrapping images in a generic RAII `VkImage` / `VkImageView` handle template | `G8` / `G10`: the owners already state their destruction order (views before images, batch/park before destroy), and a handle template would hide the borrowed device/allocator pair and duplicate the owners' lifetime policy; free functions in `ImageResource.hpp` keep the birth rules and cleanup in one low-level place without adding a second lifetime layer (§2.32) | — |
 
 ## 8. Tests and Acceptance
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 368 cases / 55 suites on 2026-12-24, `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 369 cases / 56 suites on 2026-12-24, `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -2033,6 +2064,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T33 | a texture revision superseded without being drawn ends at the frame end; the current revision uploads once and reads back | `VkResidencyTest.AnEditNoFrameDrawsLeavesTheSupersededTextureBehindAtOnce` (draw, then `Texture::setImage` bumps `ref()`, then a frame that draws nothing else: the textures row reads 0 live / 0 bytes; the next draw uploads once and reads the new pixel - removing the key comparison reddens both readings - §2.5 / §2.25) |
 | T34 | a failed initialization clears its surfaces before the instance, clears the instance's entry points with it, and leaves a re-initializable device | `VkBackendTest.AFailedInitializationReleasesItsSurfacesBeforeTheInstance` (the test door fails the next `initialize()` after the instance and surfaces exist: with surfaces cleared after the instance the loader aborts on `VUID-vkDestroyInstance-instance-00629` / `VUID-vkDestroySurfaceKHR-instance-parameter`; leaving entry points non-null reddens `debugMarkers()` after shutdown in this case and `TheDeviceComesUpAndGoesDownCleanly` - §6.14 / §6.23) |
 | T35 | every refusal cause has one episode, and `rearmAll` is the cause-enum walk rather than a hand-kept list | `CoreReportEpisodesTest.EveryCauseHasOneEpisodeAndRearmAllCoversTheWholeSet`, `CoreReportEpisodesTest.WindowCreationAndWindowEpisodesRearmApart` (`test_vk`, device-free: each cause reports once and `rearmAll` ends them all; `rearmCreation` ends only the creation causes) - §2.31 |
+| T36 | every image and view is created by the one factory, and a refused allocation leaves no image or slice behind | `ctest -R vk_image_creation` (`scripts/check_vk_image_creation.py`: no `VkImageCreateInfo` / `vkCreateImage` / `VkImageViewCreateInfo` / `vkCreateImageView` outside `ImageResource.hpp`, and the factory still names all four); `VkImageResourceTest.ImageFactoryBindsASliceAndCleansUpARefusedAllocation` (success binds a view and slice; an injected pool refusal returns `MemoryRefused` with null image, invalid slice and zero live allocations) - §2.32 |
 
 ## 9. Status and Evolution
 
@@ -2041,7 +2073,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **368 cases / 55 suites** (2026-12-24; 366 pass, 2 environment skips), `test_graphics` **832 / 85** (2026-12-24, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
+- `test_vk` **369 cases / 56 suites** (2026-12-24; 367 pass, 2 environment skips), `test_graphics` **832 / 85** (2026-12-24, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).

@@ -5770,8 +5770,14 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `Geometry::LocalBoundsCache::components` without a bump (a private member of a contract class, so `Geometry`'s
   layout changed). `VN_RENDER_BACKEND_ABI_VERSION` is 40u (`BackendAbi.hpp`), `scripts/backend_abi_baseline.txt` carries
   `40 4b7e7086...`, and the gate is green.
-- **Verified**: `test_vk` 368 cases / 55 suites (366 pass, 2 environment skips); static gates green: `check_ai_docs
+- **Image factory**: `internal/ImageResource.hpp` (`detail::createImage` / `destroyImage` and `createImageView` /
+  `destroyImageView`) is the one place `VkImageCreateInfo` / `VkImageViewCreateInfo` are spelled; `TargetObjects`,
+  `ContentImages` and `WindowTarget` call it, and a failed create/memory/bind leaves a null image and invalid slice.
+  New gate `scripts/check_vk_image_creation.py` (ctest `vk_image_creation`) registered in `tests/test_vk/CMakeLists.txt`;
+  `ImageResource.hpp` added to E2 low-level units; new case
+  `VkImageResourceTest.ImageFactoryBindsASliceAndCleansUpARefusedAllocation`; design §2.32 / D20 / T36.
+- **Verified**: `test_vk` 369 cases / 56 suites (367 pass, 2 environment skips); static gates green: `check_ai_docs
   --strict`, `check_design_docs`, `check_cross_refs`, `check_doc_symbols`, `check_public_docs`, `check_comment_blocks`,
   `check_export_annotations`, `check_header_symbols`, `check_api_style`, `check_include_hygiene`, `check_backend_abi`,
-  `vk_exposure`, `vk_layout_literals`, `vk_buffer_creation`, `vk_bindings`, `vk_dynamic_states`, `check_vk_limits`,
-  `check_diagnostic_formats`.
+  `vk_exposure`, `vk_layout_literals`, `vk_buffer_creation`, `vk_image_creation`, `vk_bindings`, `vk_dynamic_states`,
+  `check_vk_limits`, `check_diagnostic_formats`.

@@ -9,6 +9,7 @@
 #include <volk.h>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
+#include <vine/backend_vk/internal/ImageResource.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/backend_vk/internal/WindowSystem.hpp>
 #include <vine/graphics/RenderTarget.hpp>
@@ -130,15 +131,10 @@ struct WindowTarget::Impl {
             }
         }
         for (std::size_t index = 0; index < images.size(); ++index) {
-            VkImageViewCreateInfo view{};
-            view.sType                           = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-            view.image                           = images[index];
-            view.viewType                        = VK_IMAGE_VIEW_TYPE_2D;
-            view.format                          = format;
-            view.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_COLOR_BIT;
-            view.subresourceRange.levelCount     = 1U;
-            view.subresourceRange.layerCount     = 1U;
-            if (device.table->vkCreateImageView(device.device, &view, nullptr, &views[index]) != VK_SUCCESS) {
+            detail::ImageViewSpec view_spec{};
+            view_spec.image  = images[index];
+            view_spec.format = format;
+            if (!detail::createImageView(*device.table, device.device, view_spec, views[index])) {
                 if (why != nullptr) {
                     *why = vn::String(u8"vk: a swapchain image view could not be created");
                 }
@@ -162,53 +158,33 @@ struct WindowTarget::Impl {
         }
 
         // THE DEPTH IMAGE: one image shared by every swapchain image (the first pass of every frame clears it).
-        VkImageCreateInfo depth_info{};        depth_info.sType         = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        depth_info.imageType     = VK_IMAGE_TYPE_2D;
-        depth_info.extent        = VkExtent3D{ extent.width, extent.height, 1U };
-        depth_info.mipLevels     = 1U;
-        depth_info.arrayLayers   = 1U;
-        depth_info.format        = kDepthFormat;
-        depth_info.tiling        = VK_IMAGE_TILING_OPTIMAL;
-        // THE CREATION LAYOUT IS THE TABLE'S Undefined ROW, the same value the depth record starts at (see BarrierPlan).
-        depth_info.initialLayout = stateOf(ImageLayout::Undefined).layout;
-        depth_info.usage         = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
-        depth_info.samples       = VK_SAMPLE_COUNT_1_BIT;
-        depth_info.sharingMode   = VK_SHARING_MODE_EXCLUSIVE;
-        if (device.table->vkCreateImage(device.device, &depth_info, nullptr, &depth) != VK_SUCCESS) {
-            depth = VK_NULL_HANDLE;
+        detail::ImageSpec depth_spec{};
+        depth_spec.width   = extent.width;
+        depth_spec.height  = extent.height;
+        depth_spec.format  = kDepthFormat;
+        depth_spec.usage   = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+        const detail::ImageCreateError depth_creation =
+            detail::createImage(*device.table, device.device, *device.allocator, depth_spec, depth, depth_memory);
+        if (depth_creation != detail::ImageCreateError::None) {
             if (why != nullptr) {
-                *why = vn::String(u8"vk: the window's depth image could not be created");
+                if (depth_creation == detail::ImageCreateError::CreateFailed) {
+                    *why = vn::String(u8"vk: the window's depth image could not be created");
+                }
+                else if (depth_creation == detail::ImageCreateError::MemoryRefused) {
+                    *why = vn::String(u8"vk: the pool could not serve the window's depth image");
+                }
+                else {
+                    *why = vn::String(u8"vk: the window's depth image memory could not be bound");
+                }
             }
             return false;
         }
 
-        VkMemoryRequirements requirements{};
-        device.table->vkGetImageMemoryRequirements(device.device, depth, &requirements);
-        depth_memory = device.allocator->allocate(requirements, MemoryPurpose::DeviceLocal, MemoryTiling::Optimal);
-        if (!depth_memory.valid()) {
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: the pool could not serve the window's depth image");
-            }
-            return false;
-        }
-        if (device.table->vkBindImageMemory(device.device, depth, depth_memory.memory, depth_memory.offset) != VK_SUCCESS) {
-            device.allocator->release(depth_memory);
-            if (why != nullptr) {
-                *why = vn::String(u8"vk: the window's depth image memory could not be bound");
-            }
-            return false;
-        }
-
-        VkImageViewCreateInfo depth_view_info{};
-        depth_view_info.sType                           = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
-        depth_view_info.image                           = depth;
-        depth_view_info.viewType                        = VK_IMAGE_VIEW_TYPE_2D;
-        depth_view_info.format                          = kDepthFormat;
-        depth_view_info.subresourceRange.aspectMask     = VK_IMAGE_ASPECT_DEPTH_BIT;
-        depth_view_info.subresourceRange.levelCount     = 1U;
-        depth_view_info.subresourceRange.layerCount     = 1U;
-        if (device.table->vkCreateImageView(device.device, &depth_view_info, nullptr, &depth_view) != VK_SUCCESS) {
-            depth_view = VK_NULL_HANDLE;
+        detail::ImageViewSpec depth_view_spec{};
+        depth_view_spec.image  = depth;
+        depth_view_spec.format = kDepthFormat;
+        depth_view_spec.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+        if (!detail::createImageView(*device.table, device.device, depth_view_spec, depth_view)) {
             if (why != nullptr) {
                 *why = vn::String(u8"vk: the window's depth view could not be created");
             }
@@ -256,21 +232,10 @@ struct WindowTarget::Impl {
         // nothing asking for one. Only a complete build (see createSwapchain) clears it.
         needs_recreate = true;
         if (device.device != VK_NULL_HANDLE && device.table != nullptr) {
-            if (depth_view != VK_NULL_HANDLE) {
-                device.table->vkDestroyImageView(device.device, depth_view, nullptr);
-                depth_view = VK_NULL_HANDLE;
-            }
-            if (depth != VK_NULL_HANDLE) {
-                device.table->vkDestroyImage(device.device, depth, nullptr);
-                depth = VK_NULL_HANDLE;
-            }
-            if (device.allocator != nullptr) {
-                device.allocator->release(depth_memory);
-            }
-            for (const VkImageView view : views) {
-                if (view != VK_NULL_HANDLE) {
-                    device.table->vkDestroyImageView(device.device, view, nullptr);
-                }
+            detail::destroyImageView(*device.table, device.device, depth_view);
+            detail::destroyImage(*device.table, device.device, *device.allocator, depth, depth_memory);
+            for (VkImageView& view : views) {
+                detail::destroyImageView(*device.table, device.device, view);
             }
             views.clear();
             for (const VkSemaphore semaphore : render_finished) {

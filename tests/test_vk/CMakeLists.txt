@@ -154,6 +154,14 @@ add_test(NAME vk_buffer_creation
 	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_buffer_creation.py --root ${CMAKE_SOURCE_DIR})
 set_tests_properties(vk_buffer_creation PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+# THE IMAGE AND VIEW ARE CREATED IN ONE PLACE (.ai/design/vk-backend.md 2.32): `detail::createImage` /
+# `createImageView` own the common birth rules and failure cleanup so target attachments, textures and the window
+# depth image cannot drift. A second `VkImageCreateInfo` / `VkImageViewCreateInfo` is a creation that skipped
+# those rules, so the check runs with ctest beside the buffer gate.
+add_test(NAME vk_image_creation
+	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_image_creation.py --root ${CMAKE_SOURCE_DIR})
+set_tests_properties(vk_image_creation PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
 # THE BINDING NUMBERS HAVE ONE C++ HOME AND THE GLSL SIDE IS CHECKED AGAINST IT (.ai/design/vk-backend.md 2.26): the
 # set layouts and the descriptor writes are built from `ContentAbi.hpp`, and the shader texts / the engine's shadow
 # generator cannot include it - a mismatch is a VUID at pipeline creation rather than a compile error.
