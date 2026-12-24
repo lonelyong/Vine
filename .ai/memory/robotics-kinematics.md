@@ -14,6 +14,10 @@ transform belongs to its FIRST dof only).
   slightly off unit used to fail `tryMdhFromTransform`'s `|q|² ≈ 1` check).
 - `DHTransformConverter` validates rotation AND translation: MDH needs `R(0,2)=0` and no residual of `t` along
   `(cosα, sinα)` in the yz plane; SDH needs `R(2,0)=0` and no residual along `(-sinθ, cosθ)` in xy.
+- The shared finite/unit-quaternion pose check is `detail::isValidPose` in the private
+  `src/robotics/core/src/kinematics/PoseValidation.hpp` (`kUnitQuaternionTolerance = 1e-6`), used by `IKSolver`
+  construction and both solvers. `IKSolver`'s protected constructor body lives in `IKSolver.cpp`, not the SDK
+  header.
 
 ## `PieperIKSolver` supported class (checked in the constructor; failing any means `isValid()==false`)
 

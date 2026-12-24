@@ -11,6 +11,7 @@
 #include <vine/math/Vector3.hpp>
 
 #include "JointLimitUtils.hpp"
+#include "PoseValidation.hpp"
 
 VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
@@ -556,7 +557,7 @@ bool JacobianIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& sol
     const size_t n = dofs_.size();
     if (!is_valid_ || n == 0 || maxSeeds() <= 0)
         return false;
-    if (!isValidPose(target))
+    if (!detail::isValidPose(target))
         return false;
     const auto& enabled = constraintMask();
     if (!std::any_of(enabled.begin(), enabled.end(), [](bool value) { return value; }))

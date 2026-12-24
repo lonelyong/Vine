@@ -13,6 +13,7 @@
 
 #include "JointLimitUtils.hpp"
 #include "MdhChainConverter.hpp"
+#include "PoseValidation.hpp"
 #include "ThreeAxisArmSolver.hpp"
 
 VN_ROBOTICS_KINEMATICS_NS_BEGIN
@@ -692,13 +693,13 @@ bool PieperIKSolver::solve(const math::Isometry3d& target, std::vector<Q>& solut
     // fixed 6-element indexing done below in case a future edit breaks that link.
     if (!is_valid_ || dofs().size() != 6)
         return false;
-    if (!isValidPose(target))
+    if (!detail::isValidPose(target))
         return false;
 
     // The MDH model has its own base frame and a fixed post-transform after the last joint: express the requested
     // chain pose in the model's base frame before the derivation sees it.
     const Isometry3d mdh_target = mdh_base_.inverted() * target * mdh_end_.inverted();
-    if (!isValidPose(mdh_target))
+    if (!detail::isValidPose(mdh_target))
         return false;
 
     const auto&        dof_list = dofs();
