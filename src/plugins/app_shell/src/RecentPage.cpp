@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
@@ -121,9 +122,10 @@ void RecentPage::rebuild()
         if (!reopen.has_value() || documents == nullptr) {
             continue;
         }
-        // The page lists a row only when the file flow resolves the source - the same resolver
-        // open_document asks, so the page never offers a click that would refuse.
-        if (!vn::appfw::DocumentFileFlow::readerForSource(*documents, reopen->type_id, reopen->source).has_value()) {
+        // The page lists a row only when the flow resolves the request - the same resolver open_document asks, so
+        // the page never offers a click that would refuse.
+        if (!vn::appfw::DocumentFileFlow::readerForOpen(*documents, reopen->source, reopen->type_id, reopen->format)
+               .has_value()) {
             continue;
         }
         if (!policy_.isShown(u8"open_document")) {
@@ -132,10 +134,15 @@ void RecentPage::rebuild()
         auto item = std::make_unique<vn::appfw::gui::RibbonAction>();
         item->setText(entry.title.empty() ? entry.source.address : entry.title);
         item->setIcon(vn::appfw::gui::Icon(kIcon));
-        item->setCommand(u8"open_document",
-                         vn::appfw::CommandArguments::fromValues({ { vn::String(u8"type"), vn::appfw::CommandValue(reopen->type_id) },
-                                                                   { vn::String(u8"input"),
-                                                                     vn::appfw::CommandValue(vn::appfw::sourceText(reopen->source)) } }));
+        std::vector<std::pair<vn::String, vn::appfw::CommandValue>> values;
+        values.emplace_back(vn::String(u8"type"), vn::appfw::CommandValue(reopen->type_id));
+        // The recorded format reproduces how the document was opened; an entry with none (older builds) resolves the
+        // source by its file suffix, exactly as open_document would.
+        if (!reopen->format.empty()) {
+            values.emplace_back(vn::String(u8"format"), vn::appfw::CommandValue(reopen->format));
+        }
+        values.emplace_back(vn::String(u8"input"), vn::appfw::CommandValue(vn::appfw::sourceText(reopen->source)));
+        item->setCommand(u8"open_document", vn::appfw::CommandArguments::fromValues(std::move(values)));
         page->addItem(item.get());
         items.push_back(std::move(item));
     }

@@ -416,8 +416,8 @@
         <translation>&apos; 只能由载荷打开，不能新建</translation>
     </message>
     <message>
-        <source>&apos; refused to create a document</source>
-        <translation>&apos; 拒绝创建文档</translation>
+        <source>The new document was closed again before it could be shown</source>
+        <translation>新文档在显示前又被关闭了</translation>
     </message>
     <message>
         <source>The new document could not be made current</source>

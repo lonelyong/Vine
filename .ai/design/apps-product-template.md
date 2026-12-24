@@ -169,7 +169,7 @@ src/apps/<id>/
   pages belong to the shell (`app_shell::FilePages`): the Open page is ONE file-first entry (some readable format
   with a file suffix exists) bound to the framework's open flow `open_document` with no fixed values - the shell's
   `OpenDocumentForm` presents the file picker with `openFilters(documents)` and the picked file's suffix resolves
-  the format and its type through `readerForSource(documents, source)` - and the Save
+  the format and its type through `readerForOpen(documents, source, {}, {})` - and the Save
   page exists from the save facts derived from the registered formats (`can_save` + `save_extensions`,
   `appfw-document-model.md` 2.12); `save_document_as` passes the type's writable formats as the dialog's named
   filters. A product states those facts by registering its document type (with its optional `content` callback)

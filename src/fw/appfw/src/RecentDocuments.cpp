@@ -25,8 +25,8 @@ namespace
  *
  * @details
  * - ONE ELEMENT OF THE CONFIGURATION'S STRING ARRAY IS ONE ENTRY: the configuration stores scalars and their arrays
- *   only (ConfigManager), so an entry with four fields is encoded as one self-describing text - a JSON object whose
- *   fields are named, so a field a later build adds is read back by name instead of by position.
+ *   only (ConfigManager), so an entry's fields are encoded as one self-describing text - a JSON object whose fields
+ *   are named, so a field a later build adds is read back by name instead of by position.
  *
  * @param entry Entry to encode.
  * @return The entry's compact JSON text.
@@ -37,6 +37,7 @@ String encodeEntry(const RecentDocument& entry)
     object.insert(QStringLiteral("scheme"), detail::toQString(entry.source.scheme));
     object.insert(QStringLiteral("address"), detail::toQString(entry.source.address));
     object.insert(QStringLiteral("type"), detail::toQString(entry.type_id));
+    object.insert(QStringLiteral("format"), detail::toQString(entry.format));
     object.insert(QStringLiteral("title"), detail::toQString(entry.title));
     return detail::fromQByteArray(QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
@@ -48,6 +49,8 @@ String encodeEntry(const RecentDocument& entry)
  * - A CONFIGURATION FILE IS A BOUNDARY (a user or another build wrote it): a text that is not an object, misses a
  *   field, holds a field of the wrong kind or names an invalid source is skipped by the caller with a warning instead
  *   of refusing the whole list.
+ * - `format` IS OPTIONAL ON READ: a record written before the format was recorded carries no such key and answers an
+ *   empty format, which the open flow resolves by the file suffix.
  *
  * @param text Element of the configuration's string array.
  * @return The decoded entry, or std::nullopt when the text does not hold one.
@@ -64,14 +67,17 @@ std::optional<RecentDocument> decodeEntry(const String& text)
     const QJsonValue  scheme  = object.value(QStringLiteral("scheme"));
     const QJsonValue  address = object.value(QStringLiteral("address"));
     const QJsonValue  type    = object.value(QStringLiteral("type"));
+    const QJsonValue  format  = object.value(QStringLiteral("format"));
     const QJsonValue  title   = object.value(QStringLiteral("title"));
-    if (!scheme.isString() || !address.isString() || !type.isString() || !title.isString()) {
+    if (!scheme.isString() || !address.isString() || !type.isString() || !title.isString() ||
+        (!format.isUndefined() && !format.isString())) {
         return std::nullopt;
     }
 
     RecentDocument entry;
     entry.source  = DocumentSource{ detail::fromQString(scheme.toString()), detail::fromQString(address.toString()) };
     entry.type_id = detail::fromQString(type.toString());
+    entry.format  = format.isString() ? detail::fromQString(format.toString()) : String{};
     entry.title   = detail::fromQString(title.toString());
     if (!entry.source.valid()) {
         return std::nullopt;
@@ -197,7 +203,7 @@ void RecentDocuments::remember(const Document& document)
     if (!source.valid()) {
         return;
     }
-    remember(RecentDocument{ source, document.typeId(), document.title() });
+    remember(RecentDocument{ source, document.typeId(), document.format(), document.title() });
 }
 
 void RecentDocuments::clear()
@@ -224,7 +230,7 @@ std::optional<RecentReopen> RecentDocuments::reopenFor(const RecentDocument& ent
         return std::nullopt;
     }
 
-    return RecentReopen{ entry.type_id, entry.source };
+    return RecentReopen{ entry.type_id, entry.source, entry.format };
 }
 
 String RecentDocuments::configKey(const String& product_id)

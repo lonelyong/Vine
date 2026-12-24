@@ -144,6 +144,18 @@ std::optional<DocumentFormatReader> DocumentFileFlow::readerForSource(const Docu
     return documents.readerForExtension(type_id, suffix);
 }
 
+std::optional<DocumentFormatReader> DocumentFileFlow::readerForOpen(const DocumentManager& documents,
+                                                                      const DocumentSource& source,
+                                                                      const String& type_id, const String& format)
+{
+    // A named format is the codec: the suffix is not read and the source's scheme is the format's to judge. A format
+    // name is unique within its type, so a named format without a type names no codec.
+    if (!format.empty()) {
+        return type_id.empty() ? std::nullopt : documents.readerForFormat(type_id, format);
+    }
+    return type_id.empty() ? readerForSource(documents, source) : readerForSource(documents, type_id, source);
+}
+
 std::optional<DocumentFormatInfo> DocumentFileFlow::writableFormatForPath(const DocumentManager& documents,
                                                                           const String& type_id,
                                                                           const std::filesystem::path& path)

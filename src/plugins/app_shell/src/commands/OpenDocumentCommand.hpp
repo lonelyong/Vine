@@ -23,7 +23,7 @@ namespace vn::app_shell
  *      format.
  *   2. Otherwise a `file` source's suffix selects the format: within `type` when it was named, or across every
  *      registered type when it was not (app-wide suffix uniqueness makes that answer unambiguous -
- *      `DocumentFileFlow::readerForSource()`). A non-`file` scheme, a file name with no suffix and a suffix no
+ *      `DocumentFileFlow::readerForOpen()`). A non-`file` scheme, a file name with no suffix and a suffix no
  *      readable format claims are each refused with a sentence (`appfw-document-model.md` 2.12, C16).
  * - The format's `read` is the party that accepts or refuses a source's scheme, and `open_document` passes the source
  *   as it is (`N15`). A payload already in memory (no source, no format) is opened through

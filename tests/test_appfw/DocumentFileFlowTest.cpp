@@ -5,7 +5,9 @@
 //      first for a save), and skip suffix-less or capability-mismatched formats;
 //   2. readerForSource / writableFormatForPath resolve a file source or path by its suffix, and refuse a non-file
 //      scheme, a missing suffix and a suffix no suitable format claims;
-//   3. the suffix texts and suffixOf name the same constraints for refusal sentences.
+//   3. the suffix texts and suffixOf name the same constraints for refusal sentences;
+//   4. readerForOpen() is the one open-request ladder: a named format first (any scheme, suffix not read), otherwise
+//      the file suffix (type-scoped or app-wide), with no suffix fallback for a named format that does not resolve.
 
 #include <gtest/gtest.h>
 
@@ -148,6 +150,49 @@ TEST(DocumentFileFlowTest, GlobalFiltersAndReaderFollowEveryType)
     EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForSource(manager, {}).has_value());
 
     EXPECT_EQ(vn::appfw::DocumentFileFlow::readableSuffixText(manager), vn::String(u8".af, .af2, .br, .bs"));
+}
+
+TEST(DocumentFileFlowTest, ReaderForOpenPrefersANamedFormatAndOtherwiseReadsTheFileSuffix)
+{
+    vn::appfw::DocumentManager manager;
+    ASSERT_TRUE(registerFlowType(manager, u8"open_first"));
+    ASSERT_TRUE(registerFlowType(manager, u8"open_second"));
+    ASSERT_TRUE(registerFlowFormat(manager, u8"open_first", u8"afmt", { vn::String(u8"af") }, true, false));
+    ASSERT_TRUE(registerFlowFormat(manager, u8"open_second", u8"bfmt", { vn::String(u8"bf") }, true, false));
+    ASSERT_TRUE(registerFlowFormat(manager, u8"open_second", u8"memfmt", {}, true, false));
+    ASSERT_TRUE(registerFlowFormat(manager, u8"open_second", u8"write_only", {}, false, true));
+
+    const vn::appfw::DocumentSource file = vn::appfw::fileSource(std::filesystem::path(u8"/tmp/cube.BF"));
+
+    // No type, no format: the app-wide suffix resolves the format and its type.
+    const std::optional<vn::appfw::DocumentFormatReader> global =
+      vn::appfw::DocumentFileFlow::readerForOpen(manager, file, {}, {});
+    ASSERT_TRUE(global.has_value());
+    EXPECT_EQ(global->type_id, vn::String(u8"open_second"));
+    EXPECT_EQ(global->name, vn::String(u8"bfmt"));
+
+    // A named type scopes the suffix to that type: another type's suffix does not resolve.
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForOpen(manager, file, u8"open_first", {}).has_value());
+    EXPECT_EQ(vn::appfw::DocumentFileFlow::readerForOpen(manager, file, u8"open_second", {})->name, vn::String(u8"bfmt"));
+
+    // A named format selects the codec by name: the suffix is not read and any scheme is the format's `read` to
+    // judge. It wins over a suffix another format claims too.
+    const std::optional<vn::appfw::DocumentFormatReader> memory = vn::appfw::DocumentFileFlow::readerForOpen(
+      manager, vn::appfw::DocumentSource{ u8"mem", u8"0x1234" }, u8"open_second", u8"memfmt");
+    ASSERT_TRUE(memory.has_value());
+    EXPECT_EQ(memory->name, vn::String(u8"memfmt"));
+    EXPECT_EQ(vn::appfw::DocumentFileFlow::readerForOpen(manager, file, u8"open_first", u8"afmt")->name,
+              vn::String(u8"afmt"));
+
+    // A format name is unique within its type: no type, no resolution. An unknown or non-readable format does NOT
+    // fall back to the suffix - the recorded format is how the document was opened.
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForOpen(manager, file, {}, u8"bfmt").has_value());
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForOpen(manager, file, u8"open_second", u8"absent").has_value());
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForOpen(manager, file, u8"open_second", u8"write_only").has_value());
+
+    // No format and no type: a non-file source has no file suffix to resolve.
+    EXPECT_FALSE(vn::appfw::DocumentFileFlow::readerForOpen(manager, vn::appfw::DocumentSource{ u8"mem", u8"0x1" }, {}, {})
+                   .has_value());
 }
 
 TEST(DocumentFileFlowTest, SourceAndPathResolutionUseTheFileSuffix)

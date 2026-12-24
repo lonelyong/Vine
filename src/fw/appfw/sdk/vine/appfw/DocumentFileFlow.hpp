@@ -26,8 +26,11 @@ VN_APPFW_NS_BEGIN
  *   that already knows the type (the save-as selector, an explicit `type`, the Recent page's reopen).
  * - A suffix is a hint of the FILE MEDIUM only, never a format's identity: a format declared without one is absent
  *   from every list here and is reached by its name (`DocumentManager::readerForFormat()` / `openFormat()`), which
- *   is how an in-memory or non-file source is opened. Only the `file` scheme is resolved by suffix: a non-`file`
- *   source answers std::nullopt from `readerForSource()`.
+ *   is how an in-memory or non-file source is opened.
+ * - ONE OPEN REQUEST, ONE RESOLVER: `readerForOpen(documents, source, type_id, format)` states the whole selection
+ *   ladder once - a named format first (any scheme, suffix not read), otherwise a `file` source's suffix (within the
+ *   named type, or app-wide) - so the shell's open flow and the Recent page cannot disagree about what opens a source
+ *   (`appfw-document-model.md` 2.12, `C16`).
  * - It is a rule over the registry, not an object with state: a static function set beside the `file` scheme's
  *   `fileSource()` / `fileSourcePath()` / `isFileSource()` helpers (`appfw-document-model.md` 2.8, 2.12).
  * - Only the `file` scheme is resolved here: a non-`file` source answers std::nullopt from `readerForSource()`, and
@@ -98,6 +101,30 @@ struct VN_APPFW_API DocumentFileFlow {
      */
     static std::optional<DocumentFormatReader> readerForSource(const DocumentManager& documents, const String& type_id,
                                                                const DocumentSource& source);
+
+    /**
+     * @brief Resolves one open request to the readable format that opens it: a named format first, else the file
+     *        suffix.
+     *
+     * @details
+     * - THE OPEN FLOW'S ONE RESOLUTION RULE, shared by the shell's `open_document` and the Recent page:
+     *   1. a non-empty `format` names the codec within `type_id` (the suffix is not read and the source's scheme is
+     *      the format's `read` to judge - an in-memory or non-`file` source, or a suffix-less format);
+     *   2. otherwise a `file` source's path suffix selects the format, within `type_id` when it is named and across
+     *      every registered type when it is empty (suffix uniqueness makes the app-wide answer unambiguous).
+     * - A named `format` without a `type_id` resolves to nothing: a format name is unique within its type only. A
+     *   recorded format that no longer answers a readable codec does NOT fall back to the suffix - the recorded
+     *   format is how the document was opened, so substituting another codec would be a different request.
+     *
+     * @param documents Manager whose format registry is read.
+     * @param source    Source the open request names.
+     * @param type_id   Document type id when the caller named one; empty leaves the choice to the file suffix.
+     * @param format    Format name when the caller named one; empty leaves the choice to the file suffix.
+     * @return The readable codec value, or std::nullopt when no readable format answers the request.
+     */
+    static std::optional<DocumentFormatReader> readerForOpen(const DocumentManager& documents,
+                                                             const DocumentSource& source, const String& type_id,
+                                                             const String& format);
 
     /**
      * @brief Resolves a picked save path to the writable format its suffix names.

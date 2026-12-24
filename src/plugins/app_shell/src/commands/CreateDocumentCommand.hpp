@@ -49,9 +49,14 @@ class CreateDocumentCommand : public vn::appfw::Command {
     /**
      * @brief Creates the document through DocumentManager::create() and selects it.
      *
+     * @details
+     * - The type's creation declaration is checked by the manager, and a refusal travels as the manager's sentence
+     *   (a required creation value is missing, the factory produced no document, ...); the command invents none of
+     *   its own.
+     *
      * @param context Execution context; its arguments carry the type id, its application the document manager.
      * @return Success when the document was created and is current; Failed when the type is unknown, cannot be
-     *         created from nothing, refused by its factory, or could not be selected.
+     *         created from nothing, refused by its creation declaration or factory, or could not be selected.
      */
     vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
 };

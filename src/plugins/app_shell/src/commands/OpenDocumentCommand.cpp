@@ -116,10 +116,13 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
                                                + *requested_type + u8"'");
     }
 
-    // HOW THE FORMAT IS CHOSEN - one selector, never a guess:
-    //  - a named `format` is the codec itself: no suffix is read and the format's `read` decides the scheme;
-    //  - otherwise a `file` source's suffix selects the format - within `type` when it was named, across every
-    //    registered type when it was not (app-wide suffix uniqueness makes that answer unambiguous).
+    // HOW THE FORMAT IS CHOSEN - the file flow's ONE ladder (`DocumentFileFlow::readerForOpen()`), never a guess:
+    //  - a named `format` is the codec itself: no suffix is read and the format's `read` decides the scheme. It is
+    //    validated here, before any prompt (so an unknown format never opens one), and its suffixes scope the
+    //    filters;
+    //  - otherwise a `file` source's suffix selects the format through `readerForOpen()` - within `type` when it was
+    //    named, across every registered type when it was not (app-wide suffix uniqueness makes that answer
+    //    unambiguous).
     // The picker offers the same scope's filters: the named format's own suffixes, the type's readable file formats,
     // or every type's.
     std::optional<vn::appfw::DocumentFormatReader> reader;
@@ -193,23 +196,24 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
     }
 
     if (!reader.has_value()) {
-        if (!vn::appfw::isFileSource(*source)) {
-            // No suffix exists to name a format on another scheme: the caller names it (type + format).
-            String message =
-              vn::appfw::translate("app_shell", "The open flow opens file sources, not '") + source->scheme + u8"'";
-            if (requested_type.has_value()) {
-                message += vn::appfw::translate("app_shell", "; name a format (--format) to open another scheme");
-            }
-            else {
-                message += vn::appfw::translate("app_shell", "; name a type and a format (--format) to open another scheme");
-            }
-            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(message));
-        }
-
-        reader = requested_type.has_value()
-                   ? vn::appfw::DocumentFileFlow::readerForSource(*documents, *requested_type, *source)
-                   : vn::appfw::DocumentFileFlow::readerForSource(*documents, *source);
+        // No named format: the flow's one resolver selects the format by the file suffix (type-scoped when a type
+        // was named, app-wide otherwise); a non-file scheme and an unknown suffix are each refused with a sentence.
+        reader = vn::appfw::DocumentFileFlow::readerForOpen(*documents, *source,
+                                                            requested_type.value_or(vn::String{}), vn::String{});
         if (!reader.has_value()) {
+            if (!vn::appfw::isFileSource(*source)) {
+                // No suffix exists to name a format on another scheme: the caller names it (type + format).
+                String message =
+                  vn::appfw::translate("app_shell", "The open flow opens file sources, not '") + source->scheme + u8"'";
+                if (requested_type.has_value()) {
+                    message += vn::appfw::translate("app_shell", "; name a format (--format) to open another scheme");
+                }
+                else {
+                    message +=
+                      vn::appfw::translate("app_shell", "; name a type and a format (--format) to open another scheme");
+                }
+                co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, std::move(message));
+            }
             const String suffix = vn::appfw::DocumentFileFlow::suffixOf(vn::appfw::fileSourcePath(*source));
             String       message;
             if (suffix.empty()) {

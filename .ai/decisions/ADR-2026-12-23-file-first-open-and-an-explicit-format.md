@@ -79,3 +79,8 @@ Adopt **A**.
 - Rejected options B-F above stay rejected: they either keep the type-first step (`G3`, `G7`), guess a format
   (`G4`), make the suffix answer depend on registration order (`G1`), or turn a naming ambiguity into a
   first-wins policy.
+
+> **Correction (2026-12-24)**: the Recent page no longer dispatches `{type, input}` alone - a recent entry now
+> records the format it was opened with and reopens through `DocumentFileFlow::readerForOpen()`, which carries
+> the recorded `format` when present and does not fall back to the suffix for it
+> (`ADR-2026-12-24-a-recent-entry-reopens-with-its-format.md`). The rest of this record stands.

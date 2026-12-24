@@ -19,13 +19,19 @@ class ConfigManager;
 class DocumentManager;
 
 /**
- * @brief One document the user opened recently: where it came from, what type it is and the title to show.
+ * @brief One document the user opened recently: where it came from, what type and format it was opened with, and the
+ *        title to show.
  *
  * @details
  * - A VALUE, NOT A DOCUMENT: the list outlives every open document - it is persisted and shown after a restart - so
- *   an entry holds what outlived the document (its source, its type and its title), never a pointer to it.
+ *   an entry holds what outlived the document (its source, its type, its recorded format and its title), never a
+ *   pointer to it.
  * - THE SOURCE IS THE ENTRY'S IDENTITY: opening the same source again moves its entry to the front instead of
- *   adding a second row, whichever title the document had that time.
+ *   adding a second row, whichever type, format and title the document had that time.
+ * - THE FORMAT IS HOW THE DOCUMENT WAS OPENED: `Document::format()` names the codec the bytes were read with, so an
+ *   entry opened through a named format (a suffix-less format, or a non-`file` source) can be reopened from the list.
+ *   An entry persisted before the format was recorded carries an empty name and is reopened by the file suffix
+ *   (`DocumentFileFlow::readerForOpen()`).
  */
 struct VN_APPFW_API RecentDocument {
     /// Where the document came from; a recorded entry carries a valid source (see DocumentSource::valid()).
@@ -34,11 +40,14 @@ struct VN_APPFW_API RecentDocument {
     /// The document type id (Document::typeId()); the type whose readable formats reopen the entry (`can_open`).
     String type_id;
 
+    /// Name of the format the document was opened in (`Document::format()`); empty = resolved by the file suffix.
+    String format;
+
     /// The document's title when it was recorded: what a surface shows without opening the file.
     String title;
 
     /**
-     * @brief Answers whether the two entries state the same document with the same title.
+     * @brief Answers whether the two entries state the same document with the same format and title.
      *
      * @param other Entry to compare with.
      * @return true when every field is equal.
@@ -47,12 +56,12 @@ struct VN_APPFW_API RecentDocument {
 };
 
 /**
- * @brief One click on a recent entry: the type the entry belongs to and the source it came from.
+ * @brief One click on a recent entry: the type, source and format the open request names.
  *
  * @details
- * - The file flow (`DocumentFileFlow`) resolves `{type_id, source}` through its open resolver and dispatches the
- *   open flow's values (`type`, `input: sourceText(source)`); the recent service names no command
- *   (`appfw-document-model.md` 2.12, `appfw-recent.md` F3).
+ * - The file flow (`DocumentFileFlow::readerForOpen()`) resolves `{type_id, source, format}` to a readable codec and
+ *   the page dispatches the open flow's values (`type`, `format` when recorded, `input: sourceText(source)`); the
+ *   recent service names no command (`appfw-document-model.md` 2.12, `appfw-recent.md` F3).
  */
 struct VN_APPFW_API RecentReopen {
     /// Id of the document type the entry belongs to (a type with `can_open`).
@@ -60,6 +69,9 @@ struct VN_APPFW_API RecentReopen {
 
     /// Where the document came from: the canonical source, scheme included.
     DocumentSource source;
+
+    /// Name of the format the document was opened in (`RecentDocument::format`); empty = resolved by the file suffix.
+    String format;
 };
 
 /**
@@ -69,10 +81,12 @@ struct VN_APPFW_API RecentReopen {
  * - ONE PRODUCT'S LIST, PERSISTED IN THE SHARED CONFIGURATION: every product of this tree shares `Vine.json`
  *   (AppConfig::name), so the list is stored under the product-scoped key of configKey().
  * - RECORDING IS AUTOMATIC: the service listens to `DocumentManager::opened` and records every document that carries
- *   a valid source; a host that writes a document to a new file states it again through remember(Document), which is
- *   what covers the save-as half (no manager event exists for a source that changes under a live document).
- * - REOPENING IS A TYPE FACT: reopenFor() answers the entry's `{type_id, source}` when the entry's type is registered
- *   and can be opened (a readable format exists); the file flow resolves the source and dispatches the open flow
+ *   a valid source (its source, type id, recorded format and title); a host that writes a document to a new file
+ *   states it again through remember(Document), which is what covers the save-as half (no manager event exists for a
+ *   source that changes under a live document).
+ * - REOPENING IS A TYPE FACT: reopenFor() answers the entry's `{type_id, source, format}` when the entry's type is
+ *   registered and can be opened (a readable format exists); whether that request resolves to a readable codec is the
+ *   file flow's question (`DocumentFileFlow::readerForOpen()`), and the page dispatches the open flow
  *   (`appfw-document-model.md` 2.12).
  * - BOUNDED, MOVED TO THE FRONT, DEDUPLICATED BY SOURCE: at most kMaxEntries entries; remembering an existing source
  *   moves it to the front instead of adding a second row.
@@ -136,11 +150,11 @@ class VN_APPFW_API RecentDocuments {
     void remember(const RecentDocument& entry);
 
     /**
-     * @brief Records a document the application holds: its source, its type id and its title.
+     * @brief Records a document the application holds: its source, its type id, its recorded format and its title.
      *
      * @details
-     * - THE SAVE-AS HALF: a document written to a new file keeps the same type and changes its source, and no manager
-     *   event announces that; the success path states the document here and it enters the list.
+     * - THE SAVE-AS HALF: a document written to a new file keeps the same type and changes its source and format, and
+     *   no manager event announces that; the success path states the document here and it enters the list.
      * - A document with no source (Document::source() not valid) is ignored.
      *
      * @param document Document to record.
@@ -157,18 +171,18 @@ class VN_APPFW_API RecentDocuments {
 
   public:
     /**
-     * @brief Answers what a recent entry reopens: its type and source, when the type can be opened.
+     * @brief Answers what a recent entry reopens: its type, source and recorded format, when the type can be opened.
      *
      * @details
-     * - Returns `{type_id, source}` when the entry's source is valid and its type is registered with `can_open` (some
-     *   format of the type is readable). Whether the source itself resolves to a readable format is the file flow's
-     *   question (`DocumentFileFlow::readerForSource()`), not this service's: a type may open other schemes than
-     *   `file`.
+     * - Returns `{type_id, source, format}` when the entry's source is valid and its type is registered with `can_open`
+     *   (some format of the type is readable). Whether that request resolves to a readable codec - and, for an entry
+     *   with no recorded format, the file suffix it names - is the file flow's question
+     *   (`DocumentFileFlow::readerForOpen()`), not this service's: a type may open other schemes than `file`.
      * - An entry whose source is invalid, whose type is not registered or whose type has no readable format answers
      *   std::nullopt.
      *
      * @param entry Entry to reopen.
-     * @return The type id and the source, or std::nullopt.
+     * @return The type id, the source and the recorded format, or std::nullopt.
      */
     std::optional<RecentReopen> reopenFor(const RecentDocument& entry) const;
 

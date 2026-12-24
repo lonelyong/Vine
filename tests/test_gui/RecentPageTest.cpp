@@ -170,3 +170,64 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     recent->clear();
     EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr);
 }
+
+TEST(RecentPageTest, ARecordedFormatReopensASuffixlessEntryAndAStaleFormatIsNotOffered)
+{
+    auto* app    = vn::appfw::Application::current();
+    auto* recent = app != nullptr ? app->recentDocuments() : nullptr;
+    ASSERT_NE(recent, nullptr);
+
+    recent->clear();
+    RecentStateRestore restore;
+
+    auto* documents = app->documentManager();
+    ASSERT_NE(documents, nullptr);
+    constexpr char8_t kType[] = u8"recent_page_test_format_model";
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = kType;
+    ASSERT_TRUE(documents->registerType(registration));
+
+    // A readable format with NO file suffix: a suffix-less source can only be reopened by NAMING the format.
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id = kType;
+    format.name    = u8"memfmt";
+    format.read    = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return nullptr;
+    };
+    ASSERT_TRUE(documents->registerFormat(format));
+
+    auto  wnd       = std::make_unique<guifw::MainWindow>();
+    auto* backstage = new guifw::Backstage(wnd.get());
+    wnd->setBackstage(backstage);
+
+    vn::app_shell::RecentPage page;
+    page.install(*wnd, vn::appfw::CommandPolicy{});
+
+    // An entry recorded with the format names type + format + canonical source in its open command.
+    recent->remember(vn::appfw::RecentDocument{ vn::appfw::DocumentSource{ u8"mem", u8"0x1234" }, vn::String(kType),
+                                                vn::String(u8"memfmt"), vn::String(u8"memory model") });
+
+    guifw::BackstagePage* recent_page = backstage->findPage(kRecentPageId);
+    ASSERT_NE(recent_page, nullptr);
+    ASSERT_EQ(recent_page->numItems(), 1);
+    guifw::RibbonAction* item = recent_page->itemAt(0);
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->text(), u8"memory model");
+    ASSERT_TRUE(item->arguments().value<vn::String>(u8"type").has_value());
+    EXPECT_EQ(*item->arguments().value<vn::String>(u8"type"), vn::String(kType));
+    ASSERT_TRUE(item->arguments().value<vn::String>(u8"format").has_value());
+    EXPECT_EQ(*item->arguments().value<vn::String>(u8"format"), vn::String(u8"memfmt"));
+    ASSERT_TRUE(item->arguments().value<vn::String>(u8"input").has_value());
+    EXPECT_EQ(*item->arguments().value<vn::String>(u8"input"), vn::String(u8"mem:0x1234"));
+
+    // A recorded format that no longer resolves is not offered, even for a source with a readable suffix: the
+    // recorded format is how the document was opened, so the flow substitutes no other codec.
+    recent->remember(vn::appfw::RecentDocument{ vn::appfw::DocumentSource{ u8"mem", u8"0x5678" }, vn::String(kType),
+                                                vn::String(u8"gonefmt"), vn::String(u8"stale") });
+    recent_page = backstage->findPage(kRecentPageId);
+    ASSERT_NE(recent_page, nullptr);
+    EXPECT_EQ(recent_page->numItems(), 1) << "the stale-format entry has no row";
+
+    recent->clear();
+    EXPECT_EQ(backstage->findPage(kRecentPageId), nullptr);
+}

@@ -345,6 +345,14 @@
  * shared cancel state, so presenters draw a `Cancelling…` state from `Snapshot::cancelSource.stop_requested()` without
  * polling. `ProgressHost`'s layout changed (the stop observer and the waiting count), so every plugin is rebuilt.
  *
+ * 50u: a recent document keeps the format it was opened with, and one resolver answers every open request.
+ * `RecentDocument` and `RecentReopen` gain `format` (the document's recorded format name; empty = resolved by the
+ * file suffix), `RecentDocuments::remember(Document)` records `Document::format()` and the persisted record carries
+ * the field (a record written before it is read back with an empty format). `DocumentFileFlow::readerForOpen(documents,
+ * source, type_id, format)` is the one ladder (`open_document` and the Recent page both ask it: a named format first,
+ * else the file suffix, with no suffix fallback for a recorded format that no longer resolves). The two struct layouts
+ * changed, so every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -354,7 +362,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 49u
+#define VN_APPFW_PLUGIN_ABI_VERSION 50u
 
 VN_APPFW_NS_BEGIN
 

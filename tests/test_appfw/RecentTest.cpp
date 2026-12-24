@@ -110,11 +110,13 @@ void registerOpenableType(vn::appfw::DocumentManager& documents)
 /**
  * @brief An entry for a file source: the shape remember() takes from a product.
  */
-vn::appfw::RecentDocument fileEntry(const vn::String& name, const vn::String& type_id = u8"model")
+vn::appfw::RecentDocument fileEntry(const vn::String& name, const vn::String& type_id = u8"model",
+                                    const vn::String& format = {})
 {
     vn::appfw::RecentDocument entry;
     entry.source  = vn::appfw::fileSource(std::filesystem::path(name.as_std_u8str()));
     entry.type_id = type_id;
+    entry.format  = format;
     entry.title   = name;
     return entry;
 }
@@ -216,7 +218,7 @@ TEST(RecentDocumentsTest, TheListIsPersistedPerProduct)
 
     {
         vn::appfw::RecentDocuments recent(&config, &documents, u8"meshstudio");
-        recent.remember(fileEntry(u8"a.stl"));
+        recent.remember(fileEntry(u8"a.stl", u8"model", u8"mesh"));
         recent.remember(fileEntry(u8"b.stl"));
     }
 
@@ -225,20 +227,28 @@ TEST(RecentDocumentsTest, TheListIsPersistedPerProduct)
     EXPECT_TRUE(config.getStringArray(vn::appfw::RecentDocuments::configKey(u8"robotstudio")).empty())
         << "another product's list is a different key";
 
-    // A new service over the same configuration reads back what the previous one wrote, in order.
+    // A new service over the same configuration reads back what the previous one wrote, in order - the recorded
+    // format included.
     vn::appfw::RecentDocuments restored(&config, nullptr, u8"meshstudio");
     ASSERT_EQ(restored.entries().size(), 2u);
     EXPECT_EQ(restored.entries()[0], fileEntry(u8"b.stl"));
-    EXPECT_EQ(restored.entries()[1], fileEntry(u8"a.stl"));
+    EXPECT_EQ(restored.entries()[1], fileEntry(u8"a.stl", u8"model", u8"mesh"));
 
     // An entry that does not read back as a recorded document is skipped; the rest of the list is still there.
-    const vn::String key = vn::appfw::RecentDocuments::configKey(u8"meshstudio");
+    const vn::String        key    = vn::appfw::RecentDocuments::configKey(u8"meshstudio");
     std::vector<vn::String> stored = config.getStringArray(key);
     stored.insert(stored.begin(), vn::String(u8"{ not a recorded entry"));
     config.setStringArray(key, stored);
 
     vn::appfw::RecentDocuments tolerant(&config, nullptr, u8"meshstudio");
     EXPECT_EQ(tolerant.entries().size(), 2u) << "the unreadable entry is skipped, the readable ones stay";
+
+    // A record written before the format was recorded carries no such field and reads back with an empty format.
+    config.setStringArray(key, { vn::String(
+                                u8R"JSON({"scheme":"file","address":"old.stl","type":"model","title":"old"})JSON") });
+    vn::appfw::RecentDocuments legacy(&config, nullptr, u8"meshstudio");
+    ASSERT_EQ(legacy.entries().size(), 1u);
+    EXPECT_TRUE(legacy.entries()[0].format.empty()) << "an old record has no recorded format";
 }
 
 TEST(RecentDocumentsTest, AnOpenedDocumentWithASourceIsRecorded)
@@ -263,6 +273,30 @@ TEST(RecentDocumentsTest, AnOpenedDocumentWithASourceIsRecorded)
     without_source.title = u8"scratch";
     ASSERT_NE(documents.open(&without_source), nullptr);
     EXPECT_EQ(recent.entries().size(), 1u);
+}
+
+TEST(RecentDocumentsTest, AFormatOpenedDocumentRecordsItsFormatAndReopenCarriesIt)
+{
+    vn::appfw::ConfigManager   config;
+    vn::appfw::DocumentManager documents;
+    registerOpenableType(documents);
+    vn::appfw::RecentDocuments recent(&config, &documents, u8"test");
+
+    // Opening through a format records the format the bytes were read with; the source and format come from the
+    // manager's origin record before `opened` fires, so the automatic recording sees both.
+    const vn::appfw::DocumentSource source = vn::appfw::fileSource(std::filesystem::path(u8"cube.mesh"));
+    ASSERT_NE(documents.openFormat(u8"model", u8"mesh", source), nullptr);
+
+    ASSERT_EQ(recent.entries().size(), 1u);
+    EXPECT_EQ(recent.entries()[0].type_id, u8"model");
+    EXPECT_EQ(recent.entries()[0].format, u8"mesh");
+    EXPECT_TRUE(recent.entries()[0].source == source);
+
+    const std::optional<vn::appfw::RecentReopen> reopened = recent.reopenFor(recent.entries()[0]);
+    ASSERT_TRUE(reopened.has_value());
+    EXPECT_EQ(reopened->type_id, u8"model");
+    EXPECT_TRUE(reopened->source == source);
+    EXPECT_EQ(reopened->format, u8"mesh") << "reopening names the format the document was opened with";
 }
 
 TEST(RecentDocumentsTest, RememberingADocumentRecordsItsSourceTypeAndTitle)
@@ -341,6 +375,7 @@ TEST(RecentDocumentsTest, ReopeningIsTheTypesRegisteredOpenCommand)
     ASSERT_TRUE(reopened.has_value());
     EXPECT_EQ(reopened->type_id, u8"model");
     EXPECT_TRUE(reopened->source == entry.source);
+    EXPECT_TRUE(reopened->format.empty()) << "an entry recorded without a format carries none";
     EXPECT_EQ(vn::appfw::sourceText(reopened->source), vn::String(u8"file:/data/cube.stl"))
       << "the source keeps its canonical scheme:address text";
 
