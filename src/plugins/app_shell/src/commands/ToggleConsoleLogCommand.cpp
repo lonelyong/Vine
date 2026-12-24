@@ -21,15 +21,15 @@ vn::async::Task<vn::appfw::CommandResult> ToggleConsoleLogCommand::execute(vn::a
                                            vn::appfw::translate("app_shell", "The configuration manager is unavailable"));
     }
 
-    const String key     = consoleLogConfigKey();
-    const bool   enabled = !cfg->getBool(key, true);
-    cfg->setBool(key, enabled); // 触发 changed，AppShellPlugin 同步 sink 的原子开关
+    const logging::LogLevel current    = consoleLogLevelFromConfig(*cfg);
+    const bool             turning_on = current == logging::LogLevel::Off;
+    setConsoleLogLevel(*cfg, turning_on ? logging::LogLevel::Info : logging::LogLevel::Off);
 
     // The state is already owned by the configuration key (`list_config` reads it); this sentence is the run's WORDS
     // about what it did, so it travels in `message` and every host shows it.
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success,
-                                       enabled ? vn::appfw::translate("app_shell", "Logging to the console: on")
-                                               : vn::appfw::translate("app_shell", "Logging to the console: off"));
+                                       turning_on ? vn::appfw::translate("app_shell", "Logging to the console: on")
+                                                  : vn::appfw::translate("app_shell", "Logging to the console: off"));
 }
 
 } // namespace vn::app_shell

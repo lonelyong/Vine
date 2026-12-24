@@ -79,6 +79,58 @@ TEST(LoggerTest, IsEnabledReflectsLevel)
     EXPECT_TRUE(logger.isEnabled(LogLevel::Error));
     EXPECT_FALSE(logger.isEnabled(LogLevel::Info));
     EXPECT_FALSE(logger.isEnabled(LogLevel::Debug));
+    EXPECT_FALSE(logger.isEnabled(LogLevel::Off));
+}
+
+TEST(LoggerTest, LevelIsTheMostVerboseDestinationThreshold)
+{
+    auto   sink_error = LogSink::function([](LogLevel, const std::string&) {});
+    auto   sink_debug = LogSink::function([](LogLevel, const std::string&) {});
+    Logger logger("unit", LogLevel::Info, { sink_error, sink_debug }, "%v");
+
+    sink_error.setLevel(LogLevel::Error);
+    sink_debug.setLevel(LogLevel::Debug);
+
+    EXPECT_EQ(logger.level(), LogLevel::Debug);
+    EXPECT_TRUE(logger.isEnabled(LogLevel::Debug));
+    EXPECT_TRUE(logger.isEnabled(LogLevel::Error));
+    EXPECT_FALSE(logger.isEnabled(LogLevel::Trace));
+}
+
+TEST(LoggerTest, EmptySinkListReportsOff)
+{
+    Logger logger("unit", LogLevel::Info, {}, "%v");
+    EXPECT_EQ(logger.level(), LogLevel::Off);
+    EXPECT_FALSE(logger.isEnabled(LogLevel::Critical));
+}
+
+TEST(LoggerTest, AddedSinkInheritsDefaultLevel)
+{
+    std::string seen;
+    Logger      logger("unit", LogLevel::Info, {}, "%v");
+    auto        sink = LogSink::function([&seen](LogLevel, const std::string& line) { seen = line; });
+    logger.addSink(sink);
+
+    EXPECT_EQ(sink.level(), LogLevel::Info);
+    logger.debug(VN_HERE, "hidden");
+    EXPECT_TRUE(seen.empty());
+    logger.info(VN_HERE, "visible");
+    EXPECT_EQ(seen, "visible");
+}
+
+TEST(LoggerTest, SetLevelResetsEveryDestination)
+{
+    auto   sink_error = LogSink::function([](LogLevel, const std::string&) {});
+    auto   sink_debug = LogSink::function([](LogLevel, const std::string&) {});
+    Logger logger("unit", LogLevel::Info, { sink_error, sink_debug }, "%v");
+    sink_error.setLevel(LogLevel::Error);
+    sink_debug.setLevel(LogLevel::Debug);
+
+    logger.setLevel(LogLevel::Warn);
+
+    EXPECT_EQ(logger.level(), LogLevel::Warn);
+    EXPECT_EQ(sink_error.level(), LogLevel::Warn);
+    EXPECT_EQ(sink_debug.level(), LogLevel::Warn);
 }
 
 TEST(LoggerTest, DefaultLoggerProducesNoOutput)
@@ -177,6 +229,50 @@ TEST(LoggerTest, FlushDoesNotThrow)
 {
     Logger logger("unit", LogLevel::Info);
     EXPECT_NO_THROW(logger.flush());
+}
+
+TEST(LogSinkTest, EmptyHandleAnswersOff)
+{
+    LogSink sink;
+    EXPECT_EQ(sink.level(), LogLevel::Off);
+    EXPECT_NO_THROW(sink.setLevel(LogLevel::Trace));
+    EXPECT_EQ(sink.level(), LogLevel::Off);
+}
+
+TEST(LogSinkTest, SinkThresholdFiltersOnlyThatSink)
+{
+    std::string error_seen;
+    std::string debug_seen;
+    auto        error_sink = LogSink::function([&error_seen](LogLevel, const std::string& line) { error_seen = line; });
+    auto        debug_sink = LogSink::function([&debug_seen](LogLevel, const std::string& line) { debug_seen = line; });
+    Logger      logger("unit", LogLevel::Trace, { error_sink, debug_sink }, "%v");
+    error_sink.setLevel(LogLevel::Error);
+    debug_sink.setLevel(LogLevel::Debug);
+
+    logger.info(VN_HERE, "info line");
+    EXPECT_TRUE(error_seen.empty());
+    EXPECT_EQ(debug_seen, "info line");
+
+    logger.error(VN_HERE, "error line");
+    EXPECT_EQ(error_seen, "error line");
+    EXPECT_EQ(debug_seen, "error line");
+}
+
+TEST(LogSinkTest, OffSinkIsSilentWhileAnotherLogs)
+{
+    std::string off_seen;
+    std::string info_seen;
+    auto        off_sink  = LogSink::function([&off_seen](LogLevel, const std::string& line) { off_seen = line; });
+    auto        info_sink = LogSink::function([&info_seen](LogLevel, const std::string& line) { info_seen = line; });
+    Logger      logger("unit", LogLevel::Info, { off_sink, info_sink }, "%v");
+    off_sink.setLevel(LogLevel::Off);
+
+    logger.info(VN_HERE, "only info sink");
+
+    EXPECT_TRUE(off_seen.empty());
+    EXPECT_EQ(info_seen, "only info sink");
+    EXPECT_EQ(off_sink.level(), LogLevel::Off);
+    EXPECT_EQ(logger.level(), LogLevel::Info);
 }
 
 TEST(LogSinkTest, StreamSinkWritesToStream)

@@ -200,6 +200,10 @@
         <translation>选择界面语言；启动时装载一次</translation>
     </message>
     <message>
+        <source>Clear</source>
+        <translation>清除</translation>
+    </message>
+    <message>
         <source>Clear setting</source>
         <translation>清除设置</translation>
     </message>

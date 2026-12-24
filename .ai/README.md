@@ -59,6 +59,7 @@ related documents**.
 - `appfw-config.md` — the configuration subsystem.
 - `appfw-progress.md` — ambient progress (`ProgressHost`): one foreground slot with its background role, the value snapshots presenters read, and the presenters themselves (status bar bar, headless console, task list).
 - `appfw-userio.md` — UserIO.
+- `appfw-console.md` — the console panel's output-view context menu, its entry provider hook, and the shell's console log routing (`ConsoleLogRouter`, `logging.console_level` and the level submenu).
 - `appfw-document-model.md` — the document model (identity + lifetime + type registration and its content payload, document source and storage medium, registered document formats - the open door and save facts of a type -, the framework's open flow and the save-as dialog).
 - `appfw-close-and-quit.md` — closing a document and quitting the application: one gate per act (the document close gate, and a window close gate a product installs to ask its quit question), a refusal that reaches the initiator and is presented through `UserIO`, a command that closes its own target after its frame, the two-phase quit (request then bounded teardown), the unattended answer (`QuitPolicy`: cancel the work or wait for it, with a truthful exit code), and the traps (the self-blocking close command, a refusal that looks like nothing happened, a question with no place to be asked, `WaitForWork` outliving the caller).
 - `appfw-ribbon.md` — Ribbon identity/roles/placement: id, role, placement, the drop zone and order resolution, plus the `RibbonComboBox` value-picker control.
@@ -80,6 +81,7 @@ related documents**.
 **base and the rest**
 - `async-design.md` — the `src/base/async` design (three rules that must hold).
 - `base-crash.md` — crash reporting: `vn::Crash` assembly / report format / handler symbolisation and the crash window.
+- `base-logging.md` — `vn::logging`: the level vocabulary, destinations (`LogSink`) and their per-destination threshold, the derived `Logger` level, the default logger and the `VN_LOG*` macros.
 - `base-progress.md` — progress primitives: one [0, 1] scale, the move-only reporting handle and the staged scope, coalesced notification, the destruction-order and restart traps, and what appfw adds on top.
 - `base-runtime.md` — dynamic library loading (identity is the file, retention is the owner's choice, `lastError` explains a failure) and the cache: one typed `Cache` seam with explicit `Ok`/`Miss`/`Failure` answers, the in-memory implementation that never serialises, one detached sweeper per stored type, and the persistent seam (`KeyValueStore` + `SerializedCache`) whose file/database/network backends live in their own modules.
 - `base-shared-ownership.md` — pointer vocabulary and shared ownership in `Ptr.hpp` (`rptr` / `sptr` / `wptr` / `make_shared`): a factory-owned control block in one allocation, 16-byte `{block, T*}` handles, exact type-erased destruction, self-keep through the caller's `const sptr<T>& self` handle, and the migration off the deleted legacy `RefCounted` family.

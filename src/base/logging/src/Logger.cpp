@@ -6,6 +6,7 @@
 #include <utility>
 
 #include <spdlog/pattern_formatter.h>
+#include <spdlog/sinks/sink.h>
 #include <spdlog/spdlog.h>
 
 #include "SpdlogInternal.hpp"
@@ -15,6 +16,7 @@ VN_LOGGING_NS_BEGIN
 struct Logger::Impl {
     std::string                     name;
     std::string                     pattern;
+    LogLevel                        default_level{ LogLevel::Info };
     std::shared_ptr<spdlog::logger> logger;
 };
 
@@ -39,7 +41,13 @@ Logger::Logger(std::string name, LogLevel level, std::vector<LogSink> sinks, std
     }
 
     d->logger = std::make_shared<spdlog::logger>(d->name, spd_sinks.begin(), spd_sinks.end());
-    d->logger->set_level(toSpdlogLevel(level));
+    d->default_level = level;
+    // The logger gate stays at Trace so each destination applies its own threshold. spdlog's per-sink should_log()
+    // check is then the only gate that can drop a record (the union is still checked in isEnabled() before formatting).
+    d->logger->set_level(spdlog::level::trace);
+    for (const auto& sink : d->logger->sinks()) {
+        sink->set_level(toSpdlogLevel(level));
+    }
     if (!pattern.empty()) {
         d->logger->set_pattern(pattern);
     }
@@ -53,13 +61,34 @@ const std::string& Logger::name() const
 
 LogLevel Logger::level() const
 {
-    return d->logger ? toLogLevel(d->logger->level()) : LogLevel::Off;
+    if (!d->logger) {
+        return LogLevel::Off;
+    }
+
+    LogLevel result = LogLevel::Off;
+    for (const auto& sink : d->logger->sinks()) {
+        if (!sink) {
+            continue;
+        }
+        const LogLevel candidate = toLogLevel(sink->level());
+        if (static_cast<int>(candidate) < static_cast<int>(result)) {
+            result = candidate;
+        }
+    }
+    return result;
 }
 
 void Logger::setLevel(LogLevel level)
 {
-    if (d->logger) {
-        d->logger->set_level(toSpdlogLevel(level));
+    if (!d->logger) {
+        return;
+    }
+
+    d->default_level = level;
+    for (const auto& sink : d->logger->sinks()) {
+        if (sink) {
+            sink->set_level(toSpdlogLevel(level));
+        }
     }
 }
 
@@ -83,6 +112,7 @@ void Logger::addSink(LogSink sink)
     // An empty pattern means the spdlog default ("%+"), mirroring the logger
     // constructor which leaves the default formatter in place.
     spd_sink->set_formatter(std::make_unique<spdlog::pattern_formatter>(d->pattern.empty() ? std::string("%+") : d->pattern));
+    spd_sink->set_level(toSpdlogLevel(d->default_level));
 
     d->logger->sinks().push_back(std::move(spd_sink));
 }
@@ -96,12 +126,22 @@ void Logger::flush()
 
 bool Logger::isEnabled(LogLevel level) const
 {
-    return d->logger && d->logger->should_log(toSpdlogLevel(level));
+    if (!d->logger || level == LogLevel::Off) {
+        return false;
+    }
+
+    const spdlog::level::level_enum target = toSpdlogLevel(level);
+    for (const auto& sink : d->logger->sinks()) {
+        if (sink && sink->should_log(target)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void Logger::log(LogLevel level, std::string message, const std::source_location& loc) noexcept
 {
-    if (!d->logger || !d->logger->should_log(toSpdlogLevel(level))) {
+    if (!d->logger || level == LogLevel::Off) {
         return;
     }
 

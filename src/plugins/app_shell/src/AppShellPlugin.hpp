@@ -8,6 +8,7 @@
 namespace vn::app_shell
 {
 
+class ConsoleLogRouter;
 class NavigationPreferenceLink;
 class RecentPage;
 class FilePages;
@@ -70,6 +71,9 @@ class AppShellPlugin : public vn::appfw::Plugin {
   private:
     /// Keeps the stored navigation preference and the live one in step; the shell owns it for the process.
     std::unique_ptr<NavigationPreferenceLink> navigation_link_;
+
+    /// Routes default-logger records to the console panel and owns the console log level; reset on unload.
+    std::unique_ptr<ConsoleLogRouter> console_log_router_;
 
     /// The Backstage "Recent" page: built from the recent-documents list and rebuilt whenever it changes.
     std::unique_ptr<RecentPage> recent_page_;

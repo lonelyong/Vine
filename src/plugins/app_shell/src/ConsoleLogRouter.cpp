@@ -1,7 +1,12 @@
 ﻿#include "ConsoleLogRouter.hpp"
 
+#include <array>
 #include <string>
 #include <utility>
+#include <vector>
+
+#include <QPointer>
+#include <QWidget>
 
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/ConfigItem.hpp>
@@ -20,37 +25,32 @@ namespace vn::app_shell
 namespace
 {
 
-/**
- * @brief Process-wide toggle, initialized to enabled.
- */
-std::shared_ptr<std::atomic<bool>>& consoleLogState()
-{
-    static std::shared_ptr<std::atomic<bool>> s_state = std::make_shared<std::atomic<bool>>(true);
-    return s_state;
-}
+/// Canonical level order shared by the configuration choices and the context-menu submenu.
+constexpr std::array<logging::LogLevel, 7> kConsoleLogLevels{
+    logging::LogLevel::Trace, logging::LogLevel::Debug, logging::LogLevel::Info,    logging::LogLevel::Warn,
+    logging::LogLevel::Error, logging::LogLevel::Critical, logging::LogLevel::Off,
+};
 
 /**
- * @brief Sink installed by installConsoleLogSink().
+ * @brief Config key of the removed boolean routing switch, read once for migration.
  *
- * The sink is intentionally leaked (heap-allocated, never freed): the default
- * logger owns a copy of it, and destroying a FunctionSink (which holds a user
- * callback capturing application objects) during static teardown crashes when
- * background logging threads race the logger destruction. Keeping it alive for
- * the process lifetime mirrors the previous plugin-member lifetime.
+ * @return The legacy key.
  */
-logging::LogSink*& installedConsoleSink()
+const String& legacyConsoleLogConfigKey()
 {
-    static logging::LogSink* s_sink = nullptr;
-    return s_sink;
+    static const String s_key(u8"logging.console_enabled");
+    return s_key;
 }
 
 /**
- * @brief ConfigManager::changed connection installed by installConsoleLogSink(); assigning to it cancels whatever was installed before.
+ * @brief Encodes a level as the stable configuration value (`logging::levelName()`).
+ *
+ * @param level Level to encode.
+ * @return The configuration string.
  */
-vn::Connection& installedConfigHandler()
+String consoleLogLevelValue(logging::LogLevel level)
 {
-    static vn::Connection s_subscription;
-    return s_subscription;
+    return String::fromUtf8(logging::levelName(level));
 }
 
 /**
@@ -69,89 +69,188 @@ vn::appfw::gui::ConsoleMessageType toConsoleType(logging::LogLevel level)
     }
 }
 
-} // namespace
-
-std::shared_ptr<std::atomic<bool>> consoleLogEnabledState()
+/**
+ * @brief Migrates `logging.console_enabled` to the level key once and removes the legacy key.
+ *
+ * @param config Configuration manager to migrate; a present level key wins over the legacy boolean.
+ */
+void migrateLegacyConsoleLogConfig(vn::appfw::ConfigManager& config)
 {
-    return consoleLogState();
-}
-
-const String& consoleLogConfigKey()
-{
-    static const String s_key = String(u8"logging.console_enabled");
-    return s_key;
-}
-
-void installConsoleLogSink(vn::appfw::gui::ConsolePanel* panel, vn::appfw::PluginLoadContext* context)
-{
-    if (panel == nullptr) {
+    const String& legacy_key = legacyConsoleLogConfigKey();
+    if (!config.contains(legacy_key)) {
         return;
     }
 
-    // Register the routing toggle so it appears in the configuration window
-    // (standard "logging" category -> "console" group).
-    if (context != nullptr) {
-        vn::appfw::ConfigItem item(consoleLogConfigKey(), vn::appfw::translate("app_shell", "Logging to the console"),
-                                   vn::appfw::ConfigItemType::Bool);
-        item.description(vn::appfw::translate("app_shell", "When on, the default log output goes to the console panel")).defaultValue(true);
-        context->registerConfigItem(vn::appfw::StandardCategory::Logging, vn::appfw::StandardGroup::Console, item);
+    if (!config.contains(consoleLogLevelConfigKey())) {
+        const bool enabled = config.getBool(legacy_key, true);
+        setConsoleLogLevel(config, enabled ? logging::LogLevel::Info : logging::LogLevel::Off);
+    }
+    config.remove(legacy_key);
+}
+
+} // namespace
+
+const String& consoleLogLevelConfigKey()
+{
+    static const String s_key(u8"logging.console_level");
+    return s_key;
+}
+
+String consoleLogLevelLabel(logging::LogLevel level)
+{
+    switch (level) {
+    case logging::LogLevel::Trace: return vn::appfw::translate("app_shell", "Trace");
+    case logging::LogLevel::Debug: return vn::appfw::translate("app_shell", "Debug");
+    case logging::LogLevel::Info: return vn::appfw::translate("app_shell", "Info");
+    case logging::LogLevel::Warn: return vn::appfw::translate("app_shell", "Warning");
+    case logging::LogLevel::Error: return vn::appfw::translate("app_shell", "Error");
+    case logging::LogLevel::Critical: return vn::appfw::translate("app_shell", "Critical");
+    case logging::LogLevel::Off: return vn::appfw::translate("app_shell", "Off");
+    }
+    return vn::appfw::translate("app_shell", "Info");
+}
+
+logging::LogLevel consoleLogLevelFromConfig(const vn::appfw::ConfigManager& config)
+{
+    const String value = config.getString(consoleLogLevelConfigKey(), consoleLogLevelValue(logging::LogLevel::Info));
+    return logging::parseLevel(value.std_str_view());
+}
+
+void setConsoleLogLevel(vn::appfw::ConfigManager& config, logging::LogLevel level)
+{
+    config.setString(consoleLogLevelConfigKey(), consoleLogLevelValue(level));
+}
+
+struct ConsoleLogRouter::Impl {
+    vn::appfw::gui::ConsolePanel* panel = nullptr;
+    QPointer<QWidget>             panel_guard;
+    logging::LogSink              sink;
+    vn::Connection                config_changed;
+
+    /**
+     * @brief Re-reads the configured level and applies it to the forwarding destination.
+     */
+    void applyLevelFromConfig()
+    {
+        const vn::appfw::ConfigManager* cfg = nullptr;
+        if (const auto* app = vn::appfw::Application::current(); app != nullptr) {
+            cfg = app->configManager();
+        }
+        sink.setLevel(cfg != nullptr ? consoleLogLevelFromConfig(*cfg) : logging::LogLevel::Info);
     }
 
-    // The toggle's "source of truth" is the ConfigManager (the configuration
-    // window edits it); the atomic is only the sink's lock-free cache. Initialize
-    // it from config and keep it in sync on every change.
-    auto* app = vn::appfw::Application::current();
-    if (app != nullptr && app->configManager() != nullptr) {
-        auto*        cfg = app->configManager();
-        const String key = consoleLogConfigKey();
-        if (!cfg->contains(key)) {
-            cfg->setBool(key, true);
+    /**
+     * @brief Builds the console-log-level submenu from the current configuration.
+     *
+     * @return One submenu entry, or empty when no configuration manager is available.
+     */
+    std::vector<vn::appfw::gui::ConsoleMenuEntry> buildMenuEntries() const
+    {
+        const vn::appfw::ConfigManager* cfg = nullptr;
+        if (const auto* app = vn::appfw::Application::current(); app != nullptr) {
+            cfg = app->configManager();
         }
-        consoleLogEnabledState()->store(cfg->getBool(key, true), std::memory_order_relaxed);
-        installedConfigHandler() =
-            cfg->changed.connect([alive = consoleLogEnabledState(), key](vn::appfw::ConfigManager& mgr, vn::appfw::ConfigChangedEventArgs& args) {
-                if (args.key() == key) {
-                    alive->store(mgr.getBool(key, true), std::memory_order_relaxed);
+        if (cfg == nullptr) {
+            return {};
+        }
+
+        const logging::LogLevel current = consoleLogLevelFromConfig(*cfg);
+        vn::appfw::gui::ConsoleMenuEntry submenu;
+        submenu.text = vn::appfw::translate("app_shell", "Console log level");
+        submenu.submenu.reserve(kConsoleLogLevels.size());
+        for (const logging::LogLevel level : kConsoleLogLevels) {
+            vn::appfw::gui::ConsoleMenuEntry entry;
+            entry.text    = consoleLogLevelLabel(level);
+            entry.checked = (level == current);
+            entry.on_trigger = [level] {
+                vn::appfw::ConfigManager* current_cfg = nullptr;
+                if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+                    current_cfg = app->configManager();
+                }
+                if (current_cfg != nullptr) {
+                    setConsoleLogLevel(*current_cfg, level);
+                }
+            };
+            submenu.submenu.push_back(std::move(entry));
+        }
+        return { std::move(submenu) };
+    }
+};
+
+ConsoleLogRouter::ConsoleLogRouter(vn::appfw::gui::ConsolePanel* panel, vn::appfw::PluginLoadContext* context)
+  : impl(std::make_unique<Impl>())
+{
+    impl->panel       = panel;
+    impl->panel_guard = panel->impl<QWidget>();
+
+    if (context != nullptr) {
+        // The choice list uses the canonical level order (the same order as the context-menu submenu).
+        vn::appfw::ConfigItem item(consoleLogLevelConfigKey(), vn::appfw::translate("app_shell", "Console log level"),
+                                   vn::appfw::ConfigItemType::Choice);
+        item.description(vn::appfw::translate("app_shell", "Minimum level of default-logger records shown in the console panel"))
+            .defaultValue(consoleLogLevelValue(logging::LogLevel::Info))
+            .choices({
+                { consoleLogLevelValue(logging::LogLevel::Trace), consoleLogLevelLabel(logging::LogLevel::Trace) },
+                { consoleLogLevelValue(logging::LogLevel::Debug), consoleLogLevelLabel(logging::LogLevel::Debug) },
+                { consoleLogLevelValue(logging::LogLevel::Info), consoleLogLevelLabel(logging::LogLevel::Info) },
+                { consoleLogLevelValue(logging::LogLevel::Warn), consoleLogLevelLabel(logging::LogLevel::Warn) },
+                { consoleLogLevelValue(logging::LogLevel::Error), consoleLogLevelLabel(logging::LogLevel::Error) },
+                { consoleLogLevelValue(logging::LogLevel::Critical), consoleLogLevelLabel(logging::LogLevel::Critical) },
+                { consoleLogLevelValue(logging::LogLevel::Off), consoleLogLevelLabel(logging::LogLevel::Off) },
+            });
+        static_cast<void>(context->registerConfigItem(vn::appfw::StandardCategory::Logging, vn::appfw::StandardGroup::Console, item));
+    }
+
+    if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+        if (auto* cfg = app->configManager(); cfg != nullptr) {
+            migrateLegacyConsoleLogConfig(*cfg);
+            impl->config_changed = cfg->changed.connect([this](vn::appfw::ConfigManager&, vn::appfw::ConfigChangedEventArgs& args) {
+                if (args.key() == consoleLogLevelConfigKey() || args.key().empty()) {
+                    impl->applyLevelFromConfig();
                 }
             });
+        }
     }
 
-    // Records may arrive from any thread; the callback only touches the lock-free
-    // toggle and marshals the actual UI update to the main thread.
-    auto* sink = installedConsoleSink();
-    if (sink == nullptr) {
-        sink = new logging::LogSink(logging::LogSink::function([panel, alive = consoleLogEnabledState()](logging::LogLevel level, const std::string& message) {
-            if (!alive->load(std::memory_order_relaxed)) {
+    // The forwarding destination marshals UI updates to the application thread; the QPointer guard turns a panel
+    // already destroyed by its owner into a no-op. The sink's own threshold (not a callback-side flag) filters records
+    // before this callback runs.
+    impl->sink = logging::LogSink::function(
+        [panel = panel, guard = impl->panel_guard](logging::LogLevel level, const std::string& message) {
+            if (guard.isNull() || vn::appfw::Application::current() == nullptr) {
                 return;
             }
-            String     text(message.begin(), message.end());
+            String     text = String::fromUtf8(std::string_view(message.data(), message.size()));
             const auto type = toConsoleType(level);
-            if (vn::appfw::Application::current() == nullptr) {
-                return; // the panel belongs to the application: without one there is nothing to append to
-            }
             if (vn::appfw::MainThreadDispatcher::isMainThread() || !vn::appfw::MainThreadDispatcher::hasEventLoop()) {
-                // Main-thread record, or no event loop to marshal onto:
-                // append synchronously so it stays in order relative to
-                // command output (e.g. "Executing ..." appears before the
-                // command prints its result).
+                // Main-thread record, or no event loop to marshal onto: append synchronously so it stays in order
+                // relative to command output (e.g. "Executing ..." appears before the command prints its result).
                 panel->append(type, text);
             }
             else {
-                static_cast<void>(
-                    vn::appfw::MainThreadDispatcher::postToMainThread([panel, type, text = std::move(text)]() mutable { panel->append(type, text); }));
+                static_cast<void>(vn::appfw::MainThreadDispatcher::postToMainThread(
+                    [panel, guard, type, text = std::move(text)]() mutable {
+                        if (!guard.isNull()) {
+                            panel->append(type, text);
+                        }
+                    }));
             }
-        }));
-        installedConsoleSink() = sink;
-    }
-    logging::defaultLogger().addSink(*sink);
+        });
+    logging::defaultLogger().addSink(impl->sink);
+    impl->applyLevelFromConfig();
+
+    impl->panel->setOutputContextMenuProvider([impl_ptr = impl.get()] { return impl_ptr->buildMenuEntries(); });
 }
 
-void uninstallConsoleLogSink()
+ConsoleLogRouter::~ConsoleLogRouter()
 {
-    // No need to find the application or the manager first: the handle cancels the
-    // subscription itself, and is inert if either of them is already gone.
-    installedConfigHandler().disconnect();
-    consoleLogEnabledState()->store(false, std::memory_order_relaxed);
+    if (impl->panel != nullptr && !impl->panel_guard.isNull()) {
+        impl->panel->setOutputContextMenuProvider({});
+    }
+    // Silence the forwarding destination while the logging module still exists; spdlog checks this threshold before
+    // calling the callback, so the callback code is never entered after the plugin is unloaded.
+    impl->sink.setLevel(logging::LogLevel::Off);
+    impl->config_changed.disconnect();
 }
 
 } // namespace vn::app_shell

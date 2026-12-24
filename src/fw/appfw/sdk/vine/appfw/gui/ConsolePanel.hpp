@@ -2,6 +2,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <vector>
 
 #include <vine/Signal.hpp>
@@ -62,6 +64,25 @@ struct ConsoleInputAction {
     String filter;
     /// Hover text and accessible name of the button, e.g. "Choose a file... (.stl .obj, multiple allowed)".
     String tooltip;
+};
+
+/**
+ * @brief One entry of the console output's context menu.
+ *
+ * @details
+ * - A non-empty `submenu` makes the entry a submenu; `on_trigger` is then unused.
+ * - A present `checked` makes the entry checkable and shows a check mark when true; absent leaves a plain action.
+ * - Entries are transient: the panel renders them into native actions for one menu open and discards them.
+ */
+struct ConsoleMenuEntry {
+    /// Display text (already translated).
+    String text;
+    /// Checkable state when it has a value; nullopt leaves a plain action.
+    std::optional<bool> checked;
+    /// Invoked on the application thread when a non-submenu entry is chosen.
+    std::function<void()> on_trigger;
+    /// Child entries; non-empty makes this entry a submenu.
+    std::vector<ConsoleMenuEntry> submenu;
 };
 
 /**
@@ -142,6 +163,19 @@ class VN_APPFW_API ConsolePanel : public Control {
      * @param entries Candidate commands.
      */
     void setCommandEntries(const std::vector<ConsoleCommandEntry>& entries);
+
+    /**
+     * @brief Sets the provider of extra entries for the output view's context menu.
+     *
+     * @details
+     * - Called on the application thread each time the output context menu opens; the returned entries are appended
+     *   after the built-in read-only actions and Clear, separated by a divider.
+     * - An empty provider (or an empty result) leaves only the built-ins; the input line keeps its own edit menu.
+     * - The provider is stored until replaced or cleared; clear it before anything it captures goes away.
+     *
+     * @param provider Callback returning the entries for one open; empty restores built-ins only.
+     */
+    void setOutputContextMenuProvider(std::function<std::vector<ConsoleMenuEntry>()> provider);
 
     /**
      * @brief Sets the color scheme.

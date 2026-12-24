@@ -187,7 +187,10 @@ vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context
 
     // 控制台日志路由：配置项注册、配置同步与 sink 安装（见 ConsoleLogRouter）。
     reportPhase(vn::appfw::translate("app_shell", "Connecting the console"));
-    installConsoleLogSink(console_panel, context);
+    console_log_router_.reset();
+    if (console_panel != nullptr) {
+        console_log_router_ = std::make_unique<ConsoleLogRouter>(console_panel, context);
+    }
     co_return;
 }
 
@@ -212,7 +215,7 @@ void AppShellPlugin::unload(vn::appfw::PluginLoadContext* context)
     (void)context;
     // The shell's own subscription goes with the shell; the presenter (and its widget) outlives the plugin.
     tasks_requested_.disconnect();
-    uninstallConsoleLogSink();
+    console_log_router_.reset();
 
     // The input-form factories name code in this module: unregister them before the library goes away, so a later
     // read cannot call into an unmapped page. The flags keep an unload after a refused registration from dropping

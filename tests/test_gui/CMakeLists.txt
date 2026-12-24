@@ -127,7 +127,11 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/SaveDocumentAsCommand.cpp
             # The navigation preference's vocabulary (`turntable` / `trackball` / `first_person`) is what the
             # View page's combo and the configuration item both name, so the cases need it here as well.
-            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/NavigationPreference.cpp)
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/NavigationPreference.cpp
+            # The console router and its toggle command: the cases drive the same routing object the plugin builds
+            # and the toggle command through a real command manager.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/ConsoleLogRouter.cpp
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/commands/ToggleConsoleLogCommand.cpp)
 
 # A plugin loaded from OUTSIDE the application directory (which is exactly what UserPluginSandbox
 # copies into /tmp/vn_test_plugins) cannot use its own RUNPATH to find anything: the loader only

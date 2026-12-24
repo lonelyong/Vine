@@ -86,6 +86,29 @@ class VN_LOGGING_API LogSink {
      */
     static LogSink function(std::function<void(LogLevel level, const std::string& message)> fn);
 
+    /**
+     * @brief Returns the minimum level this destination accepts.
+     *
+     * @details
+     * - Defaults to `Trace` (every record the logger passes); `Off` accepts none.
+     * - The read is atomic and safe while another thread logs; an empty handle answers `Off`.
+     *
+     * @return The destination threshold.
+     */
+    LogLevel level() const;
+
+    /**
+     * @brief Sets the minimum level this destination accepts.
+     *
+     * @details
+     * - The threshold belongs to the destination: copies of this handle, and every logger they are attached to,
+     *   share it.
+     * - The store is atomic and may be called while other threads log; `Off` silences this destination only.
+     *
+     * @param level Minimum accepted level.
+     */
+    void setLevel(LogLevel level);
+
   private:
     struct Impl;
     std::shared_ptr<Impl> d;

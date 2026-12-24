@@ -2,15 +2,19 @@
 
 #include <cstddef>
 #include <memory>
+#include <utility>
 
+#include <QAction>
 #include <QColor>
 #include <QFont>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPalette>
 #include <QVBoxLayout>
 #include <QWidget>
 
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
 
 #include "CommandHistory.hpp"
@@ -37,6 +41,32 @@ QColor toQColor(const Color& c)
     return QColor(c.r, c.g, c.b, c.a);
 }
 
+/**
+ * @brief Appends provider entries to a native menu, recursing into submenus.
+ *
+ * @param menu    Menu to append to.
+ * @param entries Entries for this level, in order.
+ */
+void appendMenuEntries(QMenu& menu, const std::vector<ConsoleMenuEntry>& entries)
+{
+    for (const ConsoleMenuEntry& entry : entries) {
+        if (!entry.submenu.empty()) {
+            QMenu* submenu = menu.addMenu(Convert::toQString(entry.text));
+            appendMenuEntries(*submenu, entry.submenu);
+            continue;
+        }
+
+        QAction* action = menu.addAction(Convert::toQString(entry.text));
+        if (entry.checked.has_value()) {
+            action->setCheckable(true);
+            action->setChecked(entry.checked.value());
+        }
+        if (entry.on_trigger) {
+            QObject::connect(action, &QAction::triggered, &menu, [trigger = entry.on_trigger] { trigger(); });
+        }
+    }
+}
+
 } // namespace
 
 VN_OBJECT_META_IMPL(ConsolePanel, Control)
@@ -60,6 +90,9 @@ struct ConsolePanel::Impl : public ControlData {
     /// The picker a read may offer inside the input line.
     std::unique_ptr<ConsoleInputPicker> picker;
 
+    /// Provider of extra entries for the output view's context menu; empty leaves built-ins only.
+    std::function<std::vector<ConsoleMenuEntry>()> context_menu_provider;
+
     /// Connection to the application theme; cancelling it is the handle's job.
     vn::Connection theme_handler_{};
 
@@ -71,6 +104,12 @@ struct ConsolePanel::Impl : public ControlData {
     void onHistoryUp();
     void onHistoryDown();
     void onTab();
+    /**
+     * @brief Opens the output view's context menu at one position.
+     *
+     * @param pos Position in the output view's coordinates.
+     */
+    void showOutputContextMenu(const QPoint& pos);
     /**
      * @brief Shows the accent while the line answers a read and hides it otherwise.
      */
@@ -115,6 +154,12 @@ ConsolePanel::ConsolePanel(QWidget* parent)
 
     data->picker = std::make_unique<ConsoleInputPicker>(
         data->input, [data](ConsoleMessageType type, const String& text) { data->output->append(type, text); });
+
+    // The output view's context menu: the standard read-only actions, Clear and caller-contributed entries. The input
+    // line keeps QLineEdit's own edit menu.
+    data->output->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(data->output, &QWidget::customContextMenuRequested, root,
+                     [data](const QPoint& pos) { data->showOutputContextMenu(pos); });
 
     QObject::connect(data->input, &QLineEdit::returnPressed, root, [data] { data->onReturnPressed(); });
     QObject::connect(data->input, &QLineEdit::textChanged, root, [data] { data->onTextChanged(); });
@@ -180,6 +225,11 @@ void ConsolePanel::setInputAction(const ConsoleInputAction& action)
 void ConsolePanel::setCommandEntries(const std::vector<ConsoleCommandEntry>& entries)
 {
     dptr()->completion->setEntries(entries);
+}
+
+void ConsolePanel::setOutputContextMenuProvider(std::function<std::vector<ConsoleMenuEntry>()> provider)
+{
+    dptr()->context_menu_provider = std::move(provider);
 }
 
 void ConsolePanel::setTheme(const ConsoleTheme& theme)
@@ -306,6 +356,25 @@ void ConsolePanel::Impl::onTab()
         return;
     }
     completion->acceptCurrent(input);
+}
+
+void ConsolePanel::Impl::showOutputContextMenu(const QPoint& pos)
+{
+    std::unique_ptr<QMenu> menu(output->createStandardContextMenu());
+    menu->addSeparator();
+
+    QAction* clear_action = menu->addAction(Convert::toQString(translate("appfw", "Clear")));
+    QObject::connect(clear_action, &QAction::triggered, menu.get(), [panel = panel] { panel->clear(); });
+
+    if (context_menu_provider) {
+        const std::vector<ConsoleMenuEntry> entries = context_menu_provider();
+        if (!entries.empty()) {
+            menu->addSeparator();
+            appendMenuEntries(*menu, entries);
+        }
+    }
+
+    menu->exec(output->viewport()->mapToGlobal(pos));
 }
 
 inline auto ConsolePanel::dptr() -> Impl*

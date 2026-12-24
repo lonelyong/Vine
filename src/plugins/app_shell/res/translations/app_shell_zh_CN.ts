@@ -132,8 +132,40 @@
         <translation>实面：环境光 + 主光 + 补光（默认）</translation>
     </message>
     <message>
-        <source>Logging to the console</source>
-        <translation>日志输出到控制台</translation>
+        <source>Console log level</source>
+        <translation>控制台日志级别</translation>
+    </message>
+    <message>
+        <source>Minimum level of default-logger records shown in the console panel</source>
+        <translation>控制台面板显示默认日志的最低级别</translation>
+    </message>
+    <message>
+        <source>Trace</source>
+        <translation>跟踪</translation>
+    </message>
+    <message>
+        <source>Debug</source>
+        <translation>调试</translation>
+    </message>
+    <message>
+        <source>Info</source>
+        <translation>信息</translation>
+    </message>
+    <message>
+        <source>Warning</source>
+        <translation>警告</translation>
+    </message>
+    <message>
+        <source>Error</source>
+        <translation>错误</translation>
+    </message>
+    <message>
+        <source>Critical</source>
+        <translation>严重</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>关闭</translation>
     </message>
     <message>
         <source>Logging to the console: off</source>
@@ -374,10 +406,6 @@
     <message>
         <source>Type a command name in the console and press Enter to run it</source>
         <translation>在控制台输入命令名并按回车即可执行</translation>
-    </message>
-    <message>
-        <source>When on, the default log output goes to the console panel</source>
-        <translation>开启后，默认日志输出到控制台面板</translation>
     </message>
     <message>
         <source>Wireframe</source>

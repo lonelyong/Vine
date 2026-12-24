@@ -1,7 +1,7 @@
 # appfw's UserIO
 
 > **Status**: current
-> **Last verified**: 2026-12-22
+> **Last verified**: 2026-12-24
 > **Scope**: the `UserIO` contract, the console and visual backends, file reading and the input protocol.
 > **Sources**: `UserIO.hpp`, `ConsoleUserIO.cpp`, `VisualUserIO.cpp`, `ConsolePanel.hpp`, `src/fw/appfw/src/gui/Console*.hpp`, `tests/test_gui`.
 > **Backlog**: none (open items are in `../backlog/`)
@@ -109,6 +109,8 @@ Throttling: `show_delay{500ms}` / `interval{200ms}` (the minimum gap between lin
 `ConsolePanel` keeps the two modes (`beginInput()` / `endInput()`), command history, the answering accent and the application-theme hook; every public method delegates. The panel's SDK header carries only the public vocabulary (`ConsoleCommandEntry`, `ConsoleInputKind`, `ConsoleInputAction`). `CommandCompleter` lives beside them in `src/gui/` and carries `VN_APPFW_API` only because `CommandCompleterTest` links the module's DLL (`scripts/check_export_annotations.py` lists it in `APPFW_TEST_HEADERS`).
 
 `ConsoleInputPicker` counts its `setAction()` calls (a generation): a dialog that returns after the action changed drops what it picked, so a path picked for a finished read - even one replaced by another read of the same kind - never lands in the new input line.
+
+The output view's context menu and the console log level are `appfw-console.md` §2.1–2.6; this page owns the panel's input/output protocol and its collaborators.
 
 ## 3. Features
 

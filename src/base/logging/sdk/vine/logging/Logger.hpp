@@ -21,6 +21,9 @@ VN_LOGGING_NS_BEGIN
  * @details
  * - Logger wraps an spdlog logger behind a private implementation, so no spdlog header leaks into this interface.
  * - A logger is a cheap shared value: copies refer to the same underlying spdlog logger.
+ * - Each destination (`LogSink`) carries its own threshold: the constructor's `level` is applied to every supplied
+ *   destination and becomes the default for `addSink()`; `level()` reports the most verbose destination threshold
+ *   and `isEnabled()` is the union of the destinations.
  * - The formatted level methods take the source location as a parameter because a member function cannot see its
  *   caller: a std::source_location::current() evaluated inside Logger would name this header. The macros in Log.hpp
  *   expand VN_HERE at the call site; a direct call passes the location it means to report.
@@ -44,7 +47,7 @@ class VN_LOGGING_API Logger {
      * @brief Creates a logger with the given sinks and pattern.
      *
      * @param name Logger name.
-     * @param level Initial level.
+     * @param level Initial threshold applied to every destination.
      * @param sinks Destinations; an empty list produces no output.
      * @param pattern Format pattern; an empty string uses the spdlog default.
      */
@@ -58,16 +61,25 @@ class VN_LOGGING_API Logger {
     const std::string& name() const;
 
     /**
-     * @brief Returns the minimum level of records passed to sinks.
+     * @brief Returns the most verbose threshold among the destinations, or LogLevel::Off when there are none.
      *
-     * @return The current level; LogLevel::Off for the silent logger.
+     * @details
+     * - Derived from the destinations on every call; a destination threshold changed through `LogSink::setLevel()`
+     *   is reflected immediately.
+     *
+     * @return The current effective level; LogLevel::Off for the silent logger or an empty destination list.
      */
     LogLevel level() const;
 
     /**
-     * @brief Sets the minimum level of records passed to sinks.
+     * @brief Sets every destination's threshold to the given level and makes it the default for later `addSink()` calls.
      *
-     * @param level Minimum level.
+     * @details
+     * - This is a whole-logger operation: per-destination overrides set through `LogSink::setLevel()` are reset.
+     * - Each store is atomic, but the loop across several destinations is not; a live single-destination switch uses
+     *   `LogSink::setLevel()`.
+     *
+     * @param level Threshold applied to every destination.
      */
     void setLevel(LogLevel level);
 
@@ -99,7 +111,7 @@ class VN_LOGGING_API Logger {
     /**
      * @brief Attaches an additional sink to this logger.
      *
-     * The sink inherits the logger's current format pattern. Adding a sink is
+     * The sink inherits the logger's current format pattern and default threshold. Adding a sink is
      * not synchronized with concurrent logging; attach sinks before the logger
      * is shared across threads.
      *
@@ -113,10 +125,10 @@ class VN_LOGGING_API Logger {
     void flush();
 
     /**
-     * @brief Returns whether a record at the given level would be written.
+     * @brief Returns whether at least one destination accepts a record at the given level.
      *
      * @param level Log level.
-     * @return true if the level is enabled.
+     * @return true if some destination's threshold is at or below the level; false for LogLevel::Off.
      */
     bool isEnabled(LogLevel level) const;
 

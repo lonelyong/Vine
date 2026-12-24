@@ -101,5 +101,15 @@ LogSink LogSink::function(std::function<void(LogLevel, const std::string&)> fn)
     result.d->sink = std::make_shared<FunctionSink>(std::move(fn));
     return result;
 }
+LogLevel LogSink::level() const
+{
+    return (d && d->sink) ? toLogLevel(d->sink->level()) : LogLevel::Off;
+}
 
+void LogSink::setLevel(LogLevel level)
+{
+    if (d && d->sink) {
+        d->sink->set_level(toSpdlogLevel(level));
+    }
+}
 VN_LOGGING_NS_END
