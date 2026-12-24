@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 #include "Math.hpp"
 #include "Vector3.hpp"
@@ -177,22 +178,30 @@ class Quaternion {
      * @brief Invert this quaternion in place: q⁻¹ = conj(q) / |q|².
      *
      * For a unit quaternion, this is equivalent to conjugation. Finite components are scaled by the largest
-     * magnitude before forming the norm, so tiny and huge quaternions do not underflow or overflow |q|².
+     * magnitude before forming the norm when the direct norm is not finite/normal, so tiny and huge quaternions
+     * do not underflow or overflow |q|². A non-finite component sets every component to quiet NaN.
      *
      * @note For a zero-length quaternion (|q| = 0), the quaternion is left unchanged.
      */
     constexpr void invert()
     {
         // q⁻¹ = conj(q) / |q|²
+        const T len2 = x * x + y * y + z * z + w * w;
+        if (math::isFinite(len2) && len2 >= std::numeric_limits<T>::min()) {
+            const T rcp = T(1) / len2;
+            x           = -x * rcp;
+            y           = -y * rcp;
+            z           = -z * rcp;
+            w           = w * rcp;
+            return;
+        }
+
         if (!math::isFinite(x) || !math::isFinite(y) || !math::isFinite(z) || !math::isFinite(w)) {
-            const auto len2 = length2();
-            if (len2 == T(0))
-                return;
-            const auto rcp = T(1) / len2;
-            x              = -x * rcp;
-            y              = -y * rcp;
-            z              = -z * rcp;
-            w              = w * rcp;
+            const T nan = std::numeric_limits<T>::quiet_NaN();
+            x           = nan;
+            y           = nan;
+            z           = nan;
+            w           = nan;
             return;
         }
 
@@ -200,21 +209,22 @@ class Quaternion {
         if (scale == T(0))
             return;
 
-        const T sx   = x / scale;
-        const T sy   = y / scale;
-        const T sz   = z / scale;
-        const T sw   = w / scale;
-        const T rcp  = (T(1) / scale) / (sx * sx + sy * sy + sz * sz + sw * sw);
-        x            = (sx == T(0)) ? T(0) : -sx * rcp;
-        y            = (sy == T(0)) ? T(0) : -sy * rcp;
-        z            = (sz == T(0)) ? T(0) : -sz * rcp;
-        w            = (sw == T(0)) ? T(0) : sw * rcp;
+        const T sx  = x / scale;
+        const T sy  = y / scale;
+        const T sz  = z / scale;
+        const T sw  = w / scale;
+        const T rcp = (T(1) / scale) / (sx * sx + sy * sy + sz * sz + sw * sw);
+        x           = -sx * rcp;
+        y           = -sy * rcp;
+        z           = -sz * rcp;
+        w           = sw * rcp;
     }
 
     /**
      * @brief Return an inverted copy without modifying the original quaternion.
      *
-     * For a zero-length quaternion, returns the identity (0, 0, 0, 1).
+     * For a zero-length quaternion, returns the identity (0, 0, 0, 1). A non-finite component is preserved as
+     * a NaN quaternion (not replaced with the identity).
      *
      * @return Inverted quaternion.
      */
@@ -230,20 +240,29 @@ class Quaternion {
     /**
      * @brief Normalise this quaternion in place to unit length.
      *
-     * Scales by the largest component before the square root, so huge and tiny finite quaternions do not overflow or
-     * underflow. A zero-length quaternion is left unchanged.
+     * Sums squares directly when that is finite and normal; otherwise scales by the largest component before the
+     * square root, so huge and tiny finite quaternions do not overflow or underflow. A zero-length quaternion is
+     * left unchanged; a non-finite component sets every component to quiet NaN.
      */
     constexpr void normalize()
     {
+        const T sum = x * x + y * y + z * z + w * w;
+        if (math::isFinite(sum) && sum >= std::numeric_limits<T>::min()) {
+            const T len = std::sqrt(sum);
+            const T inv = T(1) / len;
+            x           = x * inv;
+            y           = y * inv;
+            z           = z * inv;
+            w           = w * inv;
+            return;
+        }
+
         if (!math::isFinite(x) || !math::isFinite(y) || !math::isFinite(z) || !math::isFinite(w)) {
-            const auto len = length();
-            if (len > T(0)) {
-                const auto rcp = T(1) / len;
-                x *= rcp;
-                y *= rcp;
-                z *= rcp;
-                w *= rcp;
-            }
+            const T nan = std::numeric_limits<T>::quiet_NaN();
+            x           = nan;
+            y           = nan;
+            z           = nan;
+            w           = nan;
             return;
         }
 
@@ -265,7 +284,8 @@ class Quaternion {
     /**
      * @brief Return a normalised copy of this quaternion.
      *
-     * For a zero-length quaternion, returns the identity (0, 0, 0, 1).
+     * For a zero-length quaternion, returns the identity (0, 0, 0, 1). A non-finite component is preserved as a
+     * NaN quaternion (not replaced with the identity).
      *
      * @return Normalised unit quaternion.
      */
@@ -310,7 +330,8 @@ class Quaternion {
      *
      * @details
      * - `q` and `-q` represent the same rotation and return the same answer: the quaternion is canonicalized to
-     *   `w >= 0`, so the angle lands in `[0, π]`.
+     *   `w > 0`, or `w == 0` with its lexicographically first non-zero vector component positive. The angle lands
+     *   in `[0, π]`.
      * - The identity quaternion (0,0,0,1) and its negation return angle 0 and axis (1,0,0).
      * - A quaternion whose vector part is zero returns the identity axis; otherwise the axis is normalized.
      *

@@ -11,9 +11,9 @@
 VN_MATH_NS_BEGIN
 
 constexpr double PI         = 3.14159265358979323846;
-constexpr double PI_TWO     = 6.283185307179586;       // PI * 2
-constexpr double PI_HALF    = 1.57079632679489661923;  // PI / 2
-constexpr double PI_QUARTER = 0.785398163397448309616; // PI / 4
+constexpr double PI_TWO     = 2.0 * PI;
+constexpr double PI_HALF    = PI / 2.0;
+constexpr double PI_QUARTER = PI / 4.0;
 
 constexpr double E      = 2.71828182845904523536;  // e
 constexpr double LOG2E  = 1.44269504088896340736;  // log2(e)
@@ -175,8 +175,10 @@ constexpr TypeF<T> safeLengthSquared(T first, Rest... rest)
 /**
  * @brief Safe calculation of vector length.
  *
- * - For floating point types: scales by the largest component before squaring, so huge or tiny components
- *   neither overflow nor underflow the squared sum.
+ * - For floating point types: sums squares directly when that is finite and normal; otherwise scales by the
+ *   largest component so huge or tiny components neither overflow nor underflow the squared sum.
+ * - A non-finite component returns quiet NaN when any component is NaN, and infinity otherwise, regardless of
+ *   component order.
  * - For integer types: promoted to double first, then calculated.
  */
 template <Arithmetic T, Arithmetic... Rest>
@@ -185,25 +187,37 @@ constexpr TypeF<T> safeLength(T first, Rest... rest)
     if constexpr (FP<T>) {
         using ft = TypeF<T>;
         const ft values[] = { static_cast<ft>(first), static_cast<ft>(rest)... };
-        ft       scale    = ft(0);
+
+        ft sum = ft(0);
+        for (ft value : values)
+            sum += value * value;
+        if (math::isFinite(sum) && sum >= std::numeric_limits<ft>::min())
+            return std::sqrt(sum);
+
+        ft   scale   = ft(0);
+        bool has_inf = false;
         for (ft value : values) {
-            if (!isFinite(value)) {
-                if (std::isnan(value))
-                    return value;
-                return std::numeric_limits<ft>::infinity();
+            if (std::isnan(value))
+                return std::numeric_limits<ft>::quiet_NaN();
+            if (std::isinf(value)) {
+                has_inf = true;
+                continue;
             }
             const ft magnitude = (value < ft(0)) ? -value : value;
             if (magnitude > scale)
                 scale = magnitude;
         }
+        if (has_inf)
+            return std::numeric_limits<ft>::infinity();
         if (scale == ft(0))
             return ft(0);
-        ft sum = ft(0);
+
+        ft scaled_sum = ft(0);
         for (ft value : values) {
             const ft scaled = value / scale;
-            sum += scaled * scaled;
+            scaled_sum += scaled * scaled;
         }
-        return scale * std::sqrt(sum);
+        return scale * std::sqrt(scaled_sum);
     }
     else {
         return std::sqrt(safeLengthSquared(first, rest...));
@@ -306,22 +320,32 @@ constexpr T normalizeAngle(T angle)
     constexpr T pi     = static_cast<T>(PI);
     constexpr T two_pi = static_cast<T>(PI_TWO);
 
-    if (std::isnan(angle) || std::isinf(angle))
+    if (!math::isFinite(angle))
         return std::numeric_limits<T>::quiet_NaN();
 
-    // Keep compile-time evaluation usable while avoiding an angle-proportional runtime loop: large finite seeds
-    // (and after every refinement, values that have drifted by many turns) are reduced in O(1) via fmod.
+    if (angle >= -pi && angle <= pi)
+        return angle;
+
+    // Keep compile-time evaluation usable while avoiding an angle-proportional runtime loop.
     if (std::is_constant_evaluated()) {
-        while (angle > pi) angle -= two_pi;
-        while (angle < -pi) angle += two_pi;
+        while (angle > pi)
+            angle -= two_pi;
+        while (angle < -pi)
+            angle += two_pi;
         return angle;
     }
 
-    // For very large angles the rounded double 2π accumulates enough phase error to change sin/cos. The C library's
-    // sin/cos use high-precision argument reduction, and atan2 recovers the equivalent principal angle O(1).
-    if (std::abs(angle) > T(1e6)) {
+    // A T-precision 2π constant accumulates roughly |angle| * epsilon phase error in fmod. Reduce in double
+    // for float so the remainder keeps float precision across the useful range; once that bound could exceed
+    // EPS<T>(), use the library's high-precision sin/cos argument reduction instead.
+    using reduce_t                     = std::conditional_t<std::is_same_v<T, float>, double, T>;
+    constexpr reduce_t kMaxModuloAngle = static_cast<reduce_t>(EPS<T>()) / std::numeric_limits<reduce_t>::epsilon();
+    constexpr reduce_t wide_two_pi     = static_cast<reduce_t>(PI_TWO);
+
+    const reduce_t wide_angle = static_cast<reduce_t>(angle);
+    if (std::abs(wide_angle) > kMaxModuloAngle) {
         T reduced = std::atan2(std::sin(angle), std::cos(angle));
-        if (!std::isfinite(reduced))
+        if (!math::isFinite(reduced))
             return std::numeric_limits<T>::quiet_NaN();
         if (reduced < -pi)
             reduced = -pi;
@@ -330,7 +354,7 @@ constexpr T normalizeAngle(T angle)
         return reduced;
     }
 
-    T reduced = std::fmod(angle, two_pi);
+    T reduced = static_cast<T>(std::fmod(wide_angle, wide_two_pi));
     if (reduced > pi)
         reduced -= two_pi;
     else if (reduced < -pi)
@@ -348,30 +372,15 @@ constexpr T normalizeAnglePositive(T angle)
 {
     constexpr T two_pi = static_cast<T>(PI_TWO);
 
-    if (std::isnan(angle) || std::isinf(angle))
+    if (!math::isFinite(angle))
         return std::numeric_limits<T>::quiet_NaN();
-
-    if (std::is_constant_evaluated()) {
-        while (angle >= two_pi) angle -= two_pi;
-        while (angle < 0) angle += two_pi;
+    if (angle >= T(0) && angle < two_pi)
         return angle;
-    }
 
-    if (std::abs(angle) > T(1e6)) {
-        T reduced = std::atan2(std::sin(angle), std::cos(angle));
-        if (!std::isfinite(reduced))
-            return std::numeric_limits<T>::quiet_NaN();
-        if (reduced < 0)
-            reduced += two_pi;
-        if (reduced >= two_pi)
-            reduced = T(0);
-        return reduced;
-    }
-
-    T reduced = std::fmod(angle, two_pi);
-    if (reduced < 0)
+    T reduced = normalizeAngle(angle);
+    if (reduced < T(0))
         reduced += two_pi;
-    if (reduced >= two_pi)
+    if (reduced >= two_pi || reduced == T(0))
         reduced = T(0);
     return reduced;
 }

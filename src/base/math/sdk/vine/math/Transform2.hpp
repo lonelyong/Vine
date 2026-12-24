@@ -242,7 +242,7 @@ Vector2<T> operator*(const Matrix3x3<T, Order>& m, const Vector2<T>& v)
  * @brief Transform a point (w = 1, full affine with homogeneous divide).
  * @param m Transform matrix.
  * @param p Input point.
- * @return Transformed point.
+ * @return Transformed point divided by homogeneous w (w == 1 skips the division; w == 0 propagates non-finite).
  */
 template <typename T, typename Order>
 Point2<T> operator*(const Matrix3x3<T, Order>& m, const Point2<T>& p)
@@ -251,9 +251,9 @@ Point2<T> operator*(const Matrix3x3<T, Order>& m, const Point2<T>& p)
     const auto y = m(1, 0) * p.x + m(1, 1) * p.y + m(1, 2);
     const auto w = m(2, 0) * p.x + m(2, 1) * p.y + m(2, 2);
 
-    if (math::isEqual(w, T(1), T(1e-12)))
-        return Point2<T>(x, y);
-    if (math::isZero(w, T(1e-12)))
+    // Affine transforms have w == 1 exactly; any other w denotes a projective matrix and must divide.
+    // A degenerate w == 0 propagates as a non-finite coordinate rather than returning an undivided point.
+    if (w == T(1))
         return Point2<T>(x, y);
     return Point2<T>(x / w, y / w);
 }

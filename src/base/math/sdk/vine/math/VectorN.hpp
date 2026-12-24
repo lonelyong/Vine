@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 
 #include "Math.hpp"
 
@@ -59,45 +60,53 @@ class VectorN {
     /**
      * @brief Normalize the vector to unit length.
      *        only for floating point types.
+     *
+     * A zero vector stays zero and returns 0. A non-finite component sets every component to quiet NaN and
+     * returns NaN.
+     *
      * @return Original vector length before normalization.
      */
     constexpr T normalize() requires(FP<T>)
     {
-        bool    non_finite = false;
-        T       scale      = T(0);
+        T sum = T(0);
+        for (size_t i = 0; i < N; ++i)
+            sum += data[i] * data[i];
+        if (math::isFinite(sum) && sum >= std::numeric_limits<T>::min()) {
+            const T len = std::sqrt(sum);
+            const T inv = T(1) / len;
+            for (size_t i = 0; i < N; ++i)
+                data[i] *= inv;
+            return len;
+        }
+
         for (size_t i = 0; i < N; ++i) {
             if (!math::isFinite(data[i])) {
-                non_finite = true;
-                break;
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                for (size_t j = 0; j < N; ++j)
+                    data[j] = nan;
+                return nan;
             }
+        }
+
+        T scale = T(0);
+        for (size_t i = 0; i < N; ++i) {
             const T magnitude = std::abs(data[i]);
             if (magnitude > scale)
                 scale = magnitude;
         }
-
-        if (non_finite) {
-            T len2 = T(0);
-            for (size_t i = 0; i < N; ++i)
-                len2 += data[i] * data[i];
-            const T len = std::sqrt(len2);
-            for (size_t i = 0; i < N; ++i)
-                data[i] /= len;
-            return len;
-        }
-
         if (scale == T(0)) {
             for (size_t i = 0; i < N; ++i)
                 data[i] = T(0);
             return T(0);
         }
 
-        T sum = T(0);
+        T scaled_sum = T(0);
         for (size_t i = 0; i < N; ++i) {
             const T scaled = data[i] / scale;
-            sum += scaled * scaled;
+            scaled_sum += scaled * scaled;
         }
 
-        const T norm = std::sqrt(sum);
+        const T norm = std::sqrt(scaled_sum);
         const T inv  = T(1) / norm;
         for (size_t i = 0; i < N; ++i)
             data[i] = (data[i] / scale) * inv;

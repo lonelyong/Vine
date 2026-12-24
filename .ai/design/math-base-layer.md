@@ -78,6 +78,7 @@ There is no second category in `math`. The numeric procedures (`adaptiveSimpson`
 
 - **What it is**: `isZero` / `isEqual` handle `NaN` and `inf` explicitly (with `EPS` = `inf` every finite value counts as “zero / equal”, with `NaN` they degrade to an exact comparison), are inclusive at the tolerance boundary, and compare integers through an unsigned magnitude. `EPS<T>()` is specialised for `float` / `double` and answers `0` for any other `T`.
 - **Transform constructors**: degenerate inputs have explicit deterministic results rather than exceptions: zero axis/angle, zero direction, `lookAt(eye, eye, ...)` and zero reflection normal produce the identity matrix or quaternion; `decompose` and `invert` report failure and leave outputs unchanged. Non-finite transform inputs either propagate as non-finite values or are rejected by a `bool` return, as stated per function.
+- **Normalization and inversion**: a zero-length vector/quaternion keeps the documented zero/identity fallback; a non-finite component sets every component to quiet NaN (and returns NaN from `normalize()`) so an invalid value cannot silently normalize to a usable-looking direction.
 - **Why**: `G11`, `G4` — `math` sits at the very bottom, and throwing would turn “a predicate” into control flow; returning `NaN` silently would let an error spread until the caller's far end notices it. `isZero(NaN, eps) == false` is deliberate: a `NaN` is not zero.
 - **Boundary**: `EPS<T>()` answering 0 for an integer means integer “zero” is an exact comparison — which is right, because integers do not round.
 

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 
 #include <vine/math/Math.hpp>
 #include <vine/math/Quaternion.hpp>
@@ -384,4 +385,68 @@ TEST(Quaternion, NormalizeHandlesExtremeMagnitudes)
     EXPECT_TRUE(std::isfinite(tiny_inverse.x));
     EXPECT_NEAR(tiny_inverse.x / -1.0e300, 1.0, 1e-12);
     EXPECT_NEAR(tiny_inverse.w, 0.0, 1e-12);
+}
+
+TEST(Quaternion, GetRotateCanonicalizesHalfTurnsAcrossBothHemispheres)
+{
+    constexpr double PI_LOCAL = 3.14159265358979323846;
+
+    const Quatd z_half_positive(0.0, 0.0, 1.0, 0.0);
+    const Quatd z_half_negative(0.0, 0.0, -1.0, 0.0);
+
+    double angle_a = 0.0;
+    double angle_b = 0.0;
+    Vec3d  axis_a;
+    Vec3d  axis_b;
+    z_half_positive.getRotate(angle_a, axis_a);
+    z_half_negative.getRotate(angle_b, axis_b);
+
+    EXPECT_NEAR(angle_a, PI_LOCAL, 1e-15);
+    EXPECT_NEAR(angle_b, PI_LOCAL, 1e-15);
+    EXPECT_NEAR(axis_a.x, 0.0, 1e-15);
+    EXPECT_NEAR(axis_a.y, 0.0, 1e-15);
+    EXPECT_NEAR(axis_a.z, 1.0, 1e-15);
+    EXPECT_NEAR(axis_b.x, axis_a.x, 1e-15);
+    EXPECT_NEAR(axis_b.y, axis_a.y, 1e-15);
+    EXPECT_NEAR(axis_b.z, axis_a.z, 1e-15);
+
+    const Quatd x_half_negative(-1.0, 0.0, 0.0, 0.0);
+    x_half_negative.getRotate(angle_b, axis_b);
+    EXPECT_NEAR(angle_b, PI_LOCAL, 1e-15);
+    EXPECT_NEAR(axis_b.x, 1.0, 1e-15);
+    EXPECT_NEAR(axis_b.y, 0.0, 1e-15);
+    EXPECT_NEAR(axis_b.z, 0.0, 1e-15);
+}
+
+TEST(Quaternion, NonFiniteNormalizeAndInvertProduceNaN)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    const Quatd non_finite(inf, 0.0, 0.0, 1.0);
+    const Quatd normalized = non_finite.normalized();
+    EXPECT_TRUE(std::isnan(normalized.x));
+    EXPECT_TRUE(std::isnan(normalized.y));
+    EXPECT_TRUE(std::isnan(normalized.z));
+    EXPECT_TRUE(std::isnan(normalized.w));
+
+    Quatd to_normalize(inf, 0.0, 0.0, 1.0);
+    to_normalize.normalize();
+    EXPECT_TRUE(std::isnan(to_normalize.x));
+    EXPECT_TRUE(std::isnan(to_normalize.y));
+    EXPECT_TRUE(std::isnan(to_normalize.z));
+    EXPECT_TRUE(std::isnan(to_normalize.w));
+
+    const Quatd inverted = Quatd(0.0, 1.0, 0.0, nan).inverted();
+    EXPECT_TRUE(std::isnan(inverted.x));
+    EXPECT_TRUE(std::isnan(inverted.y));
+    EXPECT_TRUE(std::isnan(inverted.z));
+    EXPECT_TRUE(std::isnan(inverted.w));
+
+    Quatd to_invert(0.0, 0.0, inf, 0.0);
+    to_invert.invert();
+    EXPECT_TRUE(std::isnan(to_invert.x));
+    EXPECT_TRUE(std::isnan(to_invert.y));
+    EXPECT_TRUE(std::isnan(to_invert.z));
+    EXPECT_TRUE(std::isnan(to_invert.w));
 }

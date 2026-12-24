@@ -36,14 +36,17 @@ TMPL_PREFIX bool Matrix3x3<T, Order>::invert()
 
     // Hadamard ratio |det| / (|col0| |col1| |col2|) is 1 for orthogonal axes
     // and approaches 0 only as the columns become linearly dependent, so the
-    // check is independent of per-axis scale.
+    // check is independent of per-axis scale. The 16-epsilon floor covers the
+    // cofactor-product roundoff while rejecting matrices whose inverse would be
+    // dominated by that roundoff.
     const T col0 = std::sqrt(a * a + d * d + g * g);
     const T col1 = std::sqrt(b * b + e * e + h * h);
     const T col2 = std::sqrt(c * c + f * f + i * i);
     if (!(col0 > T(0)) || !(col1 > T(0)) || !(col2 > T(0)))
         return false;
     const T ratio = std::abs(det) / col0 / col1 / col2;
-    if (!(ratio > T(16) * std::numeric_limits<T>::epsilon()))
+    constexpr T kMinHadamardRatio = T(16) * std::numeric_limits<T>::epsilon();
+    if (!(ratio > kMinHadamardRatio))
         return false;
 
     const T inv_det = T(1) / det;

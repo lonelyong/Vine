@@ -87,3 +87,25 @@ TEST(Transform2, DecomposeFailureLeavesOutputsUnchanged)
     EXPECT_DOUBLE_EQ(s.x, 10.0);
     EXPECT_DOUBLE_EQ(s.y, 11.0);
 }
+
+TEST(Transform2, PointTransformDividesByHomogeneousW)
+{
+    Mat3d projective;
+    projective(2, 2) = 2.0;
+    const Point2d image = projective * Point2d(2.0, -4.0);
+    EXPECT_NEAR(image.x, 1.0, 1e-12);
+    EXPECT_NEAR(image.y, -2.0, 1e-12);
+
+    Mat3d near_identity;
+    near_identity(2, 2) = 1.0 + 1e-13;
+    const Point2d near_image = near_identity * Point2d(1.0, 2.0);
+    EXPECT_NEAR(near_image.x, 1.0 / (1.0 + 1e-13), 1e-15);
+    EXPECT_NEAR(near_image.y, 2.0 / (1.0 + 1e-13), 1e-15);
+
+    Mat3d singular;
+    singular(2, 0) = 1.0;
+    singular(2, 2) = 0.0;
+    const Point2d degenerate = singular * Point2d(0.0, 0.0);
+    EXPECT_FALSE(degenerate.isFinite());
+    EXPECT_TRUE(std::isnan(degenerate.x));
+}

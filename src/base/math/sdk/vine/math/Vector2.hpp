@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include "Math.hpp"
 
@@ -152,7 +153,8 @@ class Vector2 {
      * floating-point precision), preserving its original direction.
      *
      * When the vector is exactly zero, it is set to (0, 0) to avoid
-     * division by zero, and the returned length is 0.
+     * division by zero, and the returned length is 0. A non-finite
+     * component sets both components to quiet NaN and returns NaN.
      *
      * This operation is enabled only for floating-point types.
      *
@@ -160,11 +162,20 @@ class Vector2 {
      */
     constexpr T normalize() requires(FP<T>)
     {
-        if (!math::isFinite(x) || !math::isFinite(y)) {
-            const T len = length();
-            x /= len;
-            y /= len;
+        const T sum = x * x + y * y;
+        if (math::isFinite(sum) && sum >= std::numeric_limits<T>::min()) {
+            const T len = std::sqrt(sum);
+            const T inv = T(1) / len;
+            x           = x * inv;
+            y           = y * inv;
             return len;
+        }
+
+        if (!math::isFinite(x) || !math::isFinite(y)) {
+            const T nan = std::numeric_limits<T>::quiet_NaN();
+            x           = nan;
+            y           = nan;
+            return nan;
         }
 
         const T ax    = std::abs(x);

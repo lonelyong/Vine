@@ -92,13 +92,14 @@ TMPL_PREFIX void Quaternion<T>::makeRotate(const Vector3<T>& from, const Vector3
 
 TMPL_PREFIX void Quaternion<T>::getRotate(T& o_angle, Vector3<T>& o_axis) const
 {
-    // Canonicalize the double cover so w >= 0. The same rotation represented
-    // by -q then returns the same angle in [0, π] and the same axis.
+    // Canonicalize the double cover so w >= 0 and a w == 0 half-turn keeps a deterministic axis:
+    // negate only when q would otherwise precede -q by the (w, x, y, z) sign rule.
     T qx = x;
     T qy = y;
     T qz = z;
     T qw = w;
-    if (qw < T(0)) {
+    const bool flip = qw < T(0) || (qw == T(0) && (qx < T(0) || (qx == T(0) && (qy < T(0) || (qy == T(0) && qz < T(0))))));
+    if (flip) {
         qx = -qx;
         qy = -qy;
         qz = -qz;
@@ -165,11 +166,11 @@ TMPL_PREFIX Quaternion<T> Quaternion<T>::slerp(const Quaternion<T>& from, const 
         dot = T(1);
     }
 
-    // Threshold for switching to linear interpolation
-    // When quaternions are very close, sin(theta) becomes very small
-    constexpr T SLERP_THRESHOLD = T(0.9995);
+    // Above this dot product (~1.8° separation), sin(theta) is small enough that normalized
+    // linear interpolation is accurate and avoids the 1/sin(theta) amplification.
+    constexpr T kDotLinearThreshold = T(0.9995);
 
-    if (dot > SLERP_THRESHOLD) {
+    if (dot > kDotLinearThreshold) {
         // Quaternions are very close, use linear interpolation (LERP)
         // to avoid division by near-zero sin(theta)
         result.x = from.x + t * (to_adjusted.x - from.x);

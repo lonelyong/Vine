@@ -253,3 +253,41 @@ TEST(MathTest, VectorLengthAndNormalizationAreScaleSafe)
     EXPECT_NEAR(tiny_n.x, 1.0, 1e-12);
     EXPECT_NEAR(tiny_n.y, 0.0, 1e-12);
 }
+
+TEST(MathTest, SafeLengthIsOrderIndependentForNonFiniteInputs)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    EXPECT_TRUE(std::isnan(safeLength(nan, inf)));
+    EXPECT_TRUE(std::isnan(safeLength(inf, nan)));
+    EXPECT_TRUE(std::isnan(safeLength(1.0, nan, inf)));
+    EXPECT_TRUE(std::isnan(safeLength(nan, 1.0)));
+    EXPECT_TRUE(std::isnan(safeLength(1.0, nan)));
+
+    EXPECT_TRUE(std::isinf(safeLength(inf, 1.0)));
+    EXPECT_TRUE(std::isinf(safeLength(1.0, inf)));
+    EXPECT_EQ(safeLength(0.0, 0.0), 0.0);
+}
+
+TEST(MathTest, NormalizeAngleKeepsFloatPrecisionAcrossModerateAngles)
+{
+    for (const float value : { 100.0f, -100.0f, 1000.0f, 12345.0f }) {
+        const float reduced = normalizeAngle(value);
+        ASSERT_TRUE(std::isfinite(reduced));
+        EXPECT_LE(std::abs(reduced), static_cast<float>(PI));
+        EXPECT_NEAR(std::sin(static_cast<double>(reduced)), std::sin(static_cast<double>(value)), 1e-6) << value;
+        EXPECT_NEAR(std::cos(static_cast<double>(reduced)), std::cos(static_cast<double>(value)), 1e-6) << value;
+
+        const float positive = normalizeAnglePositive(value);
+        ASSERT_TRUE(std::isfinite(positive));
+        EXPECT_GE(positive, 0.0f);
+        EXPECT_LT(positive, static_cast<float>(PI_TWO));
+        EXPECT_NEAR(std::sin(static_cast<double>(positive)), std::sin(static_cast<double>(value)), 1e-6) << value;
+        EXPECT_NEAR(std::cos(static_cast<double>(positive)), std::cos(static_cast<double>(value)), 1e-6) << value;
+    }
+
+    const double negative_turn = normalizeAnglePositive(-2.0 * PI_TWO);
+    EXPECT_EQ(negative_turn, 0.0);
+    EXPECT_FALSE(std::signbit(negative_turn));
+}

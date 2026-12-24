@@ -180,3 +180,23 @@ TEST(Transform3, decomposeFailureLeavesOutputsUnchanged)
     EXPECT_DOUBLE_EQ(scale_out.x, 10.0);
     EXPECT_TRUE(rotation.isIdentity());
 }
+
+TEST(Transform3, DecomposeRejectsOverflowingColumnLengthsWithoutWritingOutputs)
+{
+    Vec3d translation(7.0, 8.0, 9.0);
+    Quatd rotation(0.0, 0.0, 0.0, 1.0);
+    Vec3d scale_out(10.0, 11.0, 12.0);
+
+    Mat4d huge;
+    huge(0, 0) = 1.7e308;
+    huge(1, 0) = 1.7e308;
+    EXPECT_TRUE(huge.isFinite());
+    EXPECT_FALSE(decompose(huge, translation, rotation, scale_out));
+    EXPECT_DOUBLE_EQ(translation.x, 7.0);
+    EXPECT_DOUBLE_EQ(translation.y, 8.0);
+    EXPECT_DOUBLE_EQ(translation.z, 9.0);
+    EXPECT_TRUE(rotation.isIdentity());
+    EXPECT_DOUBLE_EQ(scale_out.x, 10.0);
+    EXPECT_DOUBLE_EQ(scale_out.y, 11.0);
+    EXPECT_DOUBLE_EQ(scale_out.z, 12.0);
+}

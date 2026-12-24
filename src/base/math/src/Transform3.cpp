@@ -112,9 +112,10 @@ TMPL_PREFIX Matrix4x4<T, Order> lookAt(const Point3<T>& eye, const Point3<T>& ta
     m(2, 2) = f.z;
 
     // Translation part
-    m(0, 3) = -s.dot(Vector3<T>(eye.x, eye.y, eye.z));
-    m(1, 3) = -u.dot(Vector3<T>(eye.x, eye.y, eye.z));
-    m(2, 3) = -f.dot(Vector3<T>(eye.x, eye.y, eye.z));
+    const Vector3<T> eye_vec = eye.toVector();
+    m(0, 3)                  = -s.dot(eye_vec);
+    m(1, 3)                  = -u.dot(eye_vec);
+    m(2, 3)                  = -f.dot(eye_vec);
 
     m(3, 0) = T(0);
     m(3, 1) = T(0);
@@ -226,7 +227,8 @@ TMPL_PREFIX bool decompose(const Matrix4x4<T, Order>& m, Vector3<T>& t, Quaterni
     const T col0_len = safeLength(cx.x, cx.y, cx.z);
     const T col1_len = safeLength(cy.x, cy.y, cy.z);
     const T col2_len = safeLength(cz.x, cz.y, cz.z);
-    if (col0_len == T(0) || col1_len == T(0) || col2_len == T(0))
+    if (!math::isFinite(col0_len) || !math::isFinite(col1_len) || !math::isFinite(col2_len) || col0_len == T(0) || col1_len == T(0) ||
+        col2_len == T(0))
         return false;
 
     Vector3<T> scale_out(col0_len, col1_len, col2_len);
@@ -256,43 +258,9 @@ TMPL_PREFIX bool decompose(const Matrix4x4<T, Order>& m, Vector3<T>& t, Quaterni
         return false;
     }
 
-    // Orthonormal matrix → quaternion. The branch on the largest diagonal term
-    // keeps the divisor away from zero for rotations near 180°.
-    const auto trace = m00 + m11 + m22;
-
-    Quaternion<T> quat;
-    if (trace > T(0)) {
-        const auto factor = T(2) * std::sqrt(trace + T(1));
-        quat.w            = T(0.25) * factor;
-        quat.x            = (m21 - m12) / factor;
-        quat.y            = (m02 - m20) / factor;
-        quat.z            = (m10 - m01) / factor;
-    }
-    else if (m00 > m11 && m00 > m22) {
-        const auto factor = T(2) * std::sqrt(T(1) + m00 - m11 - m22);
-        quat.w            = (m21 - m12) / factor;
-        quat.x            = T(0.25) * factor;
-        quat.y            = (m01 + m10) / factor;
-        quat.z            = (m02 + m20) / factor;
-    }
-    else if (m11 > m22) {
-        const auto factor = T(2) * std::sqrt(T(1) + m11 - m00 - m22);
-        quat.w            = (m02 - m20) / factor;
-        quat.x            = (m01 + m10) / factor;
-        quat.y            = T(0.25) * factor;
-        quat.z            = (m12 + m21) / factor;
-    }
-    else {
-        const auto factor = T(2) * std::sqrt(T(1) + m22 - m00 - m11);
-        quat.w            = (m10 - m01) / factor;
-        quat.x            = (m02 + m20) / factor;
-        quat.y            = (m12 + m21) / factor;
-        quat.z            = T(0.25) * factor;
-    }
-
-    if (quat.length2() == T(0))
-        return false;
-    quat.normalize();
+    // Orthonormal matrix → quaternion through the same conversion used by toQuaternion().
+    const Matrix3x3<T, Order> rotation(m00, m01, m02, m10, m11, m12, m20, m21, m22);
+    const Quaternion<T>       quat = toQuaternion(rotation);
 
     t = translation;
     r = quat;

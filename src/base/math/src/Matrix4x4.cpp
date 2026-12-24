@@ -89,7 +89,10 @@ TMPL_PREFIX bool Matrix4x4<T, Order>::invert()
             return false;
     }
     const T ratio = std::abs(det) / col_norm[0] / col_norm[1] / col_norm[2] / col_norm[3];
-    if (!(ratio > T(16) * std::numeric_limits<T>::epsilon()))
+    // The 16-epsilon floor covers the cofactor-product roundoff while rejecting
+    // matrices whose inverse would be dominated by that roundoff.
+    constexpr T kMinHadamardRatio = T(16) * std::numeric_limits<T>::epsilon();
+    if (!(ratio > kMinHadamardRatio))
         return false;
 
     const T factor = (T(1) / det) / scale;

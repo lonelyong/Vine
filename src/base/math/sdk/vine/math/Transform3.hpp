@@ -358,7 +358,7 @@ Vector3<T> operator*(const Matrix4x4<T, Order>& m, const Vector3<T>& v)
  * @brief Transform a point (w = 1, full affine with perspective divide).
  * @param m Transform matrix.
  * @param p Input point.
- * @return Transformed point (perspective-divided if w != 1).
+ * @return Transformed point divided by homogeneous w (w == 1 skips the division; w == 0 propagates non-finite).
  */
 template <typename T, typename Order>
 Point3<T> operator*(const Matrix4x4<T, Order>& m, const Point3<T>& p)
@@ -368,9 +368,9 @@ Point3<T> operator*(const Matrix4x4<T, Order>& m, const Point3<T>& p)
     const auto z = m(2, 0) * p.x + m(2, 1) * p.y + m(2, 2) * p.z + m(2, 3);
     const auto w = m(3, 0) * p.x + m(3, 1) * p.y + m(3, 2) * p.z + m(3, 3);
 
-    if (math::isEqual(w, T(1), T(1e-12)))
-        return Point3<T>(x, y, z);
-    if (math::isZero(w, T(1e-12)))
+    // Affine transforms have w == 1 exactly; any other w denotes a projective matrix and must divide.
+    // A degenerate w == 0 propagates as a non-finite coordinate rather than returning an undivided point.
+    if (w == T(1))
         return Point3<T>(x, y, z);
     return Point3<T>(x / w, y / w, z / w);
 }

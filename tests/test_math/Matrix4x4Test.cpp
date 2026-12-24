@@ -204,3 +204,19 @@ TEST(Matrix4x4, invertRejectsNonFiniteAndLeavesTheMatrixUnchanged)
     EXPECT_FALSE(copy.invert());
     EXPECT_TRUE(copy == singular);
 }
+
+TEST(Matrix4x4, PointTransformDividesByExactHomogeneousW)
+{
+    Mat4d near_identity;
+    near_identity(3, 3) = 1.0 + 1e-13;
+    const Point3d image = near_identity * Point3d(1.0, 2.0, 3.0);
+    EXPECT_NEAR(image.x, 1.0 / (1.0 + 1e-13), 1e-15);
+    EXPECT_NEAR(image.y, 2.0 / (1.0 + 1e-13), 1e-15);
+    EXPECT_NEAR(image.z, 3.0 / (1.0 + 1e-13), 1e-15);
+
+    Mat4d singular;
+    singular(3, 3) = 0.0;
+    const Point3d degenerate = singular * Point3d(0.0, 0.0, 0.0);
+    EXPECT_FALSE(degenerate.isFinite());
+    EXPECT_TRUE(std::isnan(degenerate.x));
+}

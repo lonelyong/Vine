@@ -1,6 +1,7 @@
 ﻿#include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 
 #include <vine/math/Math.hpp>
 #include <vine/math/Vector2.hpp>
@@ -142,4 +143,34 @@ TEST(Vector, AngleToIsScaleIndependentAndAccurateNearParallel)
     const Vec4d near_parallel_4(1.0, 0.0, 0.0, 0.0);
     const Vec4d near_parallel_4b(std::cos(1e-9), std::sin(1e-9), 0.0, 0.0);
     EXPECT_NEAR(near_parallel_4.angleTo(near_parallel_4b), 1e-9, 1e-16);
+}
+
+TEST(Vector, NonFiniteNormalizationProducesNaNComponents)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    Vec2d v2(inf, 1.0);
+    EXPECT_TRUE(std::isnan(v2.normalize()));
+    EXPECT_TRUE(std::isnan(v2.x));
+    EXPECT_TRUE(std::isnan(v2.y));
+
+    Vec3d v3(1.0, nan, 2.0);
+    EXPECT_TRUE(std::isnan(v3.normalize()));
+    EXPECT_TRUE(std::isnan(v3.x));
+    EXPECT_TRUE(std::isnan(v3.y));
+    EXPECT_TRUE(std::isnan(v3.z));
+
+    Vec4d v4(1.0, 2.0, 3.0, -inf);
+    EXPECT_TRUE(std::isnan(v4.normalize()));
+    EXPECT_TRUE(std::isnan(v4.x));
+    EXPECT_TRUE(std::isnan(v4.y));
+    EXPECT_TRUE(std::isnan(v4.z));
+    EXPECT_TRUE(std::isnan(v4.w));
+
+    VectorN<double, 3> vn(1.0, inf, 2.0);
+    EXPECT_TRUE(std::isnan(vn.normalize()));
+    EXPECT_TRUE(std::isnan(vn.data[0]));
+    EXPECT_TRUE(std::isnan(vn.data[1]));
+    EXPECT_TRUE(std::isnan(vn.data[2]));
 }
