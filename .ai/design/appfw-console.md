@@ -1,9 +1,9 @@
 # The console panel's context menu and log routing
 
 > **Status**: living (the output context menu, its provider hook, the console log level and the router object are landed; see 9.1)
-> **Last verified**: 2026-12-24
+> **Last verified**: 2026-12-25
 > **Scope**: the console panel's output-view context menu, the provider hook a host uses to extend it, and the app shell's console log routing (the default-logger destination, the `logging.console_level` configuration and the level submenu). It excludes the panel's input/output protocol and collaborators (`appfw-userio.md` §2.7), the logging destination model (`base-logging.md` §2.1–2.2) and the shell's other contributions (`appfw-app-hosts.md`).
-> **Sources**: `src/fw/appfw/sdk/vine/appfw/gui/ConsolePanel.hpp`, `src/fw/appfw/src/gui/ConsolePanel.cpp`, `src/fw/appfw/src/gui/ConsoleOutputView.hpp`, `src/plugins/app_shell/src/ConsoleLogRouter.hpp`, `ConsoleLogRouter.cpp`, `src/plugins/app_shell/src/commands/ToggleConsoleLogCommand.hpp`, `ToggleConsoleLogCommand.cpp`, `src/plugins/app_shell/src/AppShellPlugin.cpp`, `src/base/logging/sdk/vine/logging/LogSink.hpp`, `tests/test_gui/test_gui.cpp`
+> **Sources**: `src/fw/appfw/sdk/vine/appfw/gui/ConsolePanel.hpp`, `src/fw/appfw/src/gui/ConsolePanel.cpp`, `src/fw/appfw/src/gui/ConsoleOutputView.hpp`, `src/plugins/app_shell/src/ConsoleLogRouter.hpp`, `ConsoleLogRouter.cpp`, `src/plugins/app_shell/src/commands/ToggleConsoleLogCommand.hpp`, `ToggleConsoleLogCommand.cpp`, `src/plugins/app_shell/src/AppShellPlugin.cpp`, `src/base/logging/sdk/vine/logging/LogSink.hpp`, `tests/test_gui/ConsoleMenuTest.cpp`
 > **Backlog**: none (the command-surface gap is stated in 9.2)
 
 ## 1. Overview
@@ -59,7 +59,7 @@ Two owners are involved and must stay apart. `ConsolePanel` is pure UI — it kn
 
 - What: configuration key `logging.console_level`, a `ConfigItemType::Choice` registered under `Logging / Console`:
   - values are `logging::levelName(level)` for the seven `LogLevel` enumerators in enum order (`trace`, `debug`, `info`, `warn`, `error`, `critical`, `off`);
-  - the default is `info`; display labels are translated (`Trace` … `Off`) through one `consoleLogLevelLabel()`, and the same `LogLevel` order and label/value helpers drive the configuration choices and the menu entries;
+  - the default is `info`; display labels are translated (`Trace` … `Off`) through one `consoleLogLevelLabel()`, and one ordered level list plus the same label/value helpers drive the configuration choices and the menu entries;
   - reading uses `logging::parseLevel()` (unknown or empty falls back to `Info`), writing uses `ConfigManager::setString(key, levelName(level))`;
   - `off` means "do not forward default-logger records to the console"; it is a value of the same concept, not a second switch.
 - Why: the current `logging.console_enabled` boolean and a level would be two answers to "what reaches the console" and could contradict each other (`G1`). A string vocabulary is stable across builds (a number would change meaning if `LogLevel` grew) and matches the existing `navigation_mode` preference.
@@ -74,7 +74,7 @@ Two owners are involved and must stay apart. `ConsolePanel` is pure UI — it kn
 ### 2.5 `ConsoleLogRouter` is an object owned by the shell (`G1`, `G10`, `G11`)
 
 - What: `src/plugins/app_shell/src/ConsoleLogRouter.hpp` defines a `ConsoleLogRouter` class (matching the unit's name) owned by `AppShellPlugin` as a `std::unique_ptr`; it replaces the file-scope statics and the `installConsoleLogSink()` / `uninstallConsoleLogSink()` free functions:
-  - construction (when a visual console panel exists): registers the configuration item when a load context is present, migrates the legacy key, creates the forwarding `LogSink` with a `QPointer<QWidget>` panel guard, attaches it to `defaultLogger()`, subscribes to `ConfigManager::changed` for the key **and for an empty key (whole-configuration replacement)**, applies the configured level, and installs the menu provider on the panel;
+  - construction (when a visual console panel exists): takes the host application's `ConfigManager` once and borrows it for the router's lifetime (null when the host has none), registers the configuration item when a load context is present, migrates the legacy key, creates the forwarding `LogSink` with a `QPointer<QWidget>` panel guard, attaches it to `defaultLogger()`, subscribes to `ConfigManager::changed` for the key **and for an empty key (whole-configuration replacement)**, applies the configured level, and installs the menu provider on the panel;
   - destruction / `unload()`, in order: clears the panel's context-menu provider (through the guard), sets the sink threshold to `Off`, disconnects the configuration subscription, and drops its `LogSink` handle. The sink's destination with its callback stays on the default logger (there is no synchronized sink removal), but at `Off` spdlog's `should_log()` drops every record before the callback runs, so no code in the unloaded plugin is entered;
   - the panel guard makes a panel that died before the router a no-op instead of a dangling access in the callback, the provider teardown and the destruction alike.
 - Why: the static globals of the old implementation mixed config sync, sink lifetime and toggle state in three translation units; an object gives install/uninstall one order and makes the lifetime of the subscriptions and the panel explicit (`G10`, `G11`). The sink-level `Off` moves the last filter into the logging module, where it can still run after the plugin is unloaded; the old atomic boolean was read inside the plugin's own callback.
@@ -82,7 +82,7 @@ Two owners are involved and must stay apart. `ConsolePanel` is pure UI — it kn
 
 ### 2.6 The level submenu and both other surfaces share one key (`G1`, `G9`, `G11`)
 
-- What: the provider installed by `ConsoleLogRouter` reads the application's `ConfigManager` at menu-open time through `consoleLogLevelFromConfig()` and returns one submenu labelled `Console log level`; its children are one `ConsoleMenuEntry` per `LogLevel` in the canonical order, with `checked = (level == current)` and `on_trigger` calling `setConsoleLogLevel(config, level)`. The original configuration window's Choice item and `ToggleConsoleLogCommand` (`log_to_console`) use the same helpers; the command keeps its name and toggles `Off` ↔ `Info`.
+- What: the provider installed by `ConsoleLogRouter` reads the borrowed `ConfigManager` at menu-open time through `consoleLogLevelFromConfig()` and returns one submenu labelled `Console log level`; its children are one `ConsoleMenuEntry` per `LogLevel` in the canonical order, with `checked = (level == current)` and `on_trigger` calling `setConsoleLogLevel(config, level)`. The original configuration window's Choice item and `ToggleConsoleLogCommand` (`log_to_console`) use the same helpers; the command keeps its name and toggles `Off` ↔ `Info`.
 - Why: the three surfaces are views of one setting, not three implementations: a pick in the menu is visible in the configuration window at once, and a change in the configuration window is the check mark the next time the menu opens. No surface holds a copy of the level.
 - Boundary: the framework's generated forms, completion and CLI help need no change; `log_to_console` remains the only command over this key. A command that takes an arbitrary level has no consumer today (`G8`, `9.2`), so the menu and the configuration item are the level-setting surfaces.
 
@@ -139,7 +139,7 @@ Two owners are involved and must stay apart. `ConsolePanel` is pure UI — it kn
 
 ### 3.1.5 F5 Level submenu
 
-- **Behaviour**: the router's provider returns a `Console log level` submenu when the application's `ConfigManager` exists; its children are one checkable entry per `LogLevel` in canonical order, checked when equal to `consoleLogLevelFromConfig()`. Choosing one calls `setConsoleLogLevel(config, level)`; the next open shows the new check mark, and a change made in the configuration window or by the command is seen on the next open.
+- **Behaviour**: the router's provider returns a `Console log level` submenu when the router has a borrowed `ConfigManager`; its children are one checkable entry per `LogLevel` in canonical order, checked when equal to `consoleLogLevelFromConfig()`. Choosing one calls `setConsoleLogLevel(config, level)`; the next open shows the new check mark, and a change made in the configuration window or by the command is seen on the next open.
 - **Constraints** (C2, C3): the levels, their order and their labels match the configuration item; the provider reads the key at open time and caches nothing; no config manager → no submenu.
 - **Requirements** (R3, R6): exactly one child is checked; selecting a level writes `levelName(level)` to `logging.console_level`; `Off` is one of the children.
 - **Acceptance** (T5): `ConsoleLogRouterTest.LevelSubmenuFollowsConfigAndWritesTheKey`.
@@ -308,7 +308,7 @@ Landed: the output context menu with `ConsoleMenuEntry` and `ConsolePanel::setOu
 - `src/plugins/app_shell/src/AppShellPlugin.cpp`
 - `src/plugins/app_shell/src/NavigationPreference.cpp` (the configuration/item helper pattern)
 - `src/base/logging/sdk/vine/logging/LogSink.hpp`, `LogLevel.hpp`, `Logger.hpp`
-- `tests/test_gui/test_gui.cpp`, `tests/test_logging/LoggingTest.cpp`
+- `tests/test_gui/ConsoleMenuTest.cpp`, `tests/test_logging/LoggingTest.cpp`
 
 ### 10.2 Documents and ADRs
 

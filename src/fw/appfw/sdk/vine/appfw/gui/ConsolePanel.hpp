@@ -70,7 +70,7 @@ struct ConsoleInputAction {
  * @brief One entry of the console output's context menu.
  *
  * @details
- * - A non-empty `submenu` makes the entry a submenu; `on_trigger` is then unused.
+ * - A non-empty `submenu` makes the entry a submenu; `on_trigger` and `checked` are then unused.
  * - A present `checked` makes the entry checkable and shows a check mark when true; absent leaves a plain action.
  * - Entries are transient: the panel renders them into native actions for one menu open and discards them.
  */

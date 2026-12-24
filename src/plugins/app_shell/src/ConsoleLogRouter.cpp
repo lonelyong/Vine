@@ -1,7 +1,9 @@
 ﻿#include "ConsoleLogRouter.hpp"
 
 #include <array>
+#include <cstddef>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -51,6 +53,25 @@ const String& legacyConsoleLogConfigKey()
 String consoleLogLevelValue(logging::LogLevel level)
 {
     return String::fromUtf8(logging::levelName(level));
+}
+
+/**
+ * @brief Fills a Choice item with the canonical console log level list.
+ *
+ * @details
+ * - Expands @p kConsoleLogLevels, so the configuration choices and the context-menu submenu share one ordered list.
+ * - Each value uses `levelName()` and each label uses consoleLogLevelLabel().
+ *
+ * @tparam Index Indices into `kConsoleLogLevels`.
+ * @param item Choice item to fill.
+ */
+template <std::size_t... Index>
+void setConsoleLogLevelChoices(vn::appfw::ConfigItem& item, std::index_sequence<Index...>)
+{
+    item.choices({ std::pair<vn::appfw::ConfigValue, String>{
+                      consoleLogLevelValue(kConsoleLogLevels[Index]),
+                      consoleLogLevelLabel(kConsoleLogLevels[Index]),
+                  }... });
 }
 
 /**
@@ -124,6 +145,7 @@ void setConsoleLogLevel(vn::appfw::ConfigManager& config, logging::LogLevel leve
 struct ConsoleLogRouter::Impl {
     vn::appfw::gui::ConsolePanel* panel = nullptr;
     QPointer<QWidget>             panel_guard;
+    vn::appfw::ConfigManager*     config = nullptr;
     logging::LogSink              sink;
     vn::Connection                config_changed;
 
@@ -132,11 +154,7 @@ struct ConsoleLogRouter::Impl {
      */
     void applyLevelFromConfig()
     {
-        const vn::appfw::ConfigManager* cfg = nullptr;
-        if (const auto* app = vn::appfw::Application::current(); app != nullptr) {
-            cfg = app->configManager();
-        }
-        sink.setLevel(cfg != nullptr ? consoleLogLevelFromConfig(*cfg) : logging::LogLevel::Info);
+        sink.setLevel(config != nullptr ? consoleLogLevelFromConfig(*config) : logging::LogLevel::Info);
     }
 
     /**
@@ -146,31 +164,19 @@ struct ConsoleLogRouter::Impl {
      */
     std::vector<vn::appfw::gui::ConsoleMenuEntry> buildMenuEntries() const
     {
-        const vn::appfw::ConfigManager* cfg = nullptr;
-        if (const auto* app = vn::appfw::Application::current(); app != nullptr) {
-            cfg = app->configManager();
-        }
-        if (cfg == nullptr) {
+        if (config == nullptr) {
             return {};
         }
 
-        const logging::LogLevel current = consoleLogLevelFromConfig(*cfg);
+        const logging::LogLevel current = consoleLogLevelFromConfig(*config);
         vn::appfw::gui::ConsoleMenuEntry submenu;
         submenu.text = vn::appfw::translate("app_shell", "Console log level");
         submenu.submenu.reserve(kConsoleLogLevels.size());
         for (const logging::LogLevel level : kConsoleLogLevels) {
             vn::appfw::gui::ConsoleMenuEntry entry;
-            entry.text    = consoleLogLevelLabel(level);
-            entry.checked = (level == current);
-            entry.on_trigger = [level] {
-                vn::appfw::ConfigManager* current_cfg = nullptr;
-                if (auto* app = vn::appfw::Application::current(); app != nullptr) {
-                    current_cfg = app->configManager();
-                }
-                if (current_cfg != nullptr) {
-                    setConsoleLogLevel(*current_cfg, level);
-                }
-            };
+            entry.text       = consoleLogLevelLabel(level);
+            entry.checked    = (level == current);
+            entry.on_trigger = [cfg = config, level] { setConsoleLogLevel(*cfg, level); };
             submenu.submenu.push_back(std::move(entry));
         }
         return { std::move(submenu) };
@@ -188,28 +194,24 @@ ConsoleLogRouter::ConsoleLogRouter(vn::appfw::gui::ConsolePanel* panel, vn::appf
         vn::appfw::ConfigItem item(consoleLogLevelConfigKey(), vn::appfw::translate("app_shell", "Console log level"),
                                    vn::appfw::ConfigItemType::Choice);
         item.description(vn::appfw::translate("app_shell", "Minimum level of default-logger records shown in the console panel"))
-            .defaultValue(consoleLogLevelValue(logging::LogLevel::Info))
-            .choices({
-                { consoleLogLevelValue(logging::LogLevel::Trace), consoleLogLevelLabel(logging::LogLevel::Trace) },
-                { consoleLogLevelValue(logging::LogLevel::Debug), consoleLogLevelLabel(logging::LogLevel::Debug) },
-                { consoleLogLevelValue(logging::LogLevel::Info), consoleLogLevelLabel(logging::LogLevel::Info) },
-                { consoleLogLevelValue(logging::LogLevel::Warn), consoleLogLevelLabel(logging::LogLevel::Warn) },
-                { consoleLogLevelValue(logging::LogLevel::Error), consoleLogLevelLabel(logging::LogLevel::Error) },
-                { consoleLogLevelValue(logging::LogLevel::Critical), consoleLogLevelLabel(logging::LogLevel::Critical) },
-                { consoleLogLevelValue(logging::LogLevel::Off), consoleLogLevelLabel(logging::LogLevel::Off) },
-            });
-        static_cast<void>(context->registerConfigItem(vn::appfw::StandardCategory::Logging, vn::appfw::StandardGroup::Console, item));
+            .defaultValue(consoleLogLevelValue(logging::LogLevel::Info));
+        setConsoleLogLevelChoices(item, std::make_index_sequence<kConsoleLogLevels.size()>{});
+        if (!context->registerConfigItem(vn::appfw::StandardCategory::Logging, vn::appfw::StandardGroup::Console, item)) {
+            VN_LOGW("app_shell: the console log level key is already registered by another owner");
+        }
     }
 
     if (auto* app = vn::appfw::Application::current(); app != nullptr) {
-        if (auto* cfg = app->configManager(); cfg != nullptr) {
-            migrateLegacyConsoleLogConfig(*cfg);
-            impl->config_changed = cfg->changed.connect([this](vn::appfw::ConfigManager&, vn::appfw::ConfigChangedEventArgs& args) {
+        impl->config = app->configManager();
+    }
+    if (impl->config != nullptr) {
+        migrateLegacyConsoleLogConfig(*impl->config);
+        impl->config_changed =
+            impl->config->changed.connect([this](vn::appfw::ConfigManager&, vn::appfw::ConfigChangedEventArgs& args) {
                 if (args.key() == consoleLogLevelConfigKey() || args.key().empty()) {
                     impl->applyLevelFromConfig();
                 }
             });
-        }
     }
 
     // The forwarding destination marshals UI updates to the application thread; the QPointer guard turns a panel
@@ -244,7 +246,7 @@ ConsoleLogRouter::ConsoleLogRouter(vn::appfw::gui::ConsolePanel* panel, vn::appf
 
 ConsoleLogRouter::~ConsoleLogRouter()
 {
-    if (impl->panel != nullptr && !impl->panel_guard.isNull()) {
+    if (!impl->panel_guard.isNull()) {
         impl->panel->setOutputContextMenuProvider({});
     }
     // Silence the forwarding destination while the logging module still exists; spdlog checks this threshold before
