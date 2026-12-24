@@ -81,7 +81,7 @@ class Point3 {
      * @brief Convert this point to a 3D vector.
      * @return Converted vector.
      */
-    Vector3<T> toVector() const
+    constexpr Vector3<T> toVector() const
     {
         return Vector3<T>(x, y, z);
     }
@@ -103,6 +103,17 @@ class Point3 {
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(x, eps) && math::isZero<T>(y, eps) && math::isZero<T>(z, eps);
+    }
+
+    /**
+     * @brief Check whether all coordinates are finite.
+     *
+     * For floating-point types, NaN and ±Inf are not finite; integral coordinates are always finite.
+     * @return True when x, y and z are finite.
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        return math::isFinite(x) && math::isFinite(y) && math::isFinite(z);
     }
 
     /**

@@ -93,6 +93,17 @@ class Isometry3 {
     Isometry3<T>& operator*=(const Isometry3<T>& right);
 
     /**
+     * @brief Check whether translation and rotation components are finite.
+     *
+     * This is a numeric predicate; it does not require the quaternion to be unit length.
+     * @return True when every translation and quaternion component is finite (not NaN or ±Inf).
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        return translation.isFinite() && rotation.isFinite();
+    }
+
+    /**
      * @brief Local X axis in parent coordinates.
       *
       * @return Local X axis in parent coordinates.

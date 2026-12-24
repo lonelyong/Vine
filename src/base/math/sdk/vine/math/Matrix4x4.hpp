@@ -2,7 +2,8 @@
 
 #include "math_global.hpp"
 
-#include <cstring>
+#include <cassert>
+#include <type_traits>
 
 #include "Types.hpp"
 #include "Vector4.hpp"
@@ -254,34 +255,23 @@ class Matrix4x4 {
     /**
      * @brief Invert the matrix in place.
      *
-     * Uses the adjugate method: M⁻¹ = adj(M) / det(M).
-     * Inverse exists only when the determinant is non-zero (det(M) != 0).
+     * @details
+     * - Runs the adjugate on a scale-normalized copy, so uniform scaling does not change whether the matrix is
+     *   considered invertible.
+     * - Singularity is tested by the Hadamard ratio `|det| / (|col0||col1||col2||col3|)`: 1 for orthogonal axes
+     *   and 0 as the columns become linearly dependent.
      *
-     * Typical invertible cases:
-     * - Rigid transforms (rotation + translation).
-     * - Affine transforms with non-zero scale on all axes.
-     * - Basis matrix with linearly independent x/y/z axes.
-     *
-     * Typical non-invertible cases:
-     * - Any axis scale is zero (matrix squashes dimension).
-     * - Basis axes are linearly dependent (determinant becomes zero).
-     * - Any transform that collapses 3D space into lower dimension.
-     *
-     * @note For singular matrices (det(M) == 0), the matrix is left unchanged.
-     * @return true if inversion succeeded (det != 0), false for singular matrices.
+     * @return True when a finite inverse was written; false for singular, non-finite or numerically rank-deficient
+     *         matrices, leaving the matrix unchanged.
      */
     bool invert();
 
     /**
-     * @brief Return an inverted copy without modifying the original matrix.
+     * @brief Return an inverted copy, or a copy of the original if inversion fails.
      *
-     * If the matrix is invertible (det != 0), returns the inverse.
-     * If the matrix is singular (det == 0), returns a copy of the original matrix unchanged.
+     * @note This method cannot report failure. Use invert() when the caller must distinguish a failed inversion.
      *
-     * @note This method cannot report failure. If you need to detect singular matrices,
-     *       either check determinant() beforehand or use invert() which returns a bool.
-     *
-     * @return Inverted matrix, or a copy of the original matrix if singular.
+     * @return Inverted matrix when invert() succeeds; otherwise an unchanged copy.
      */
     constexpr Matrix4x4 inverted() const
     {
@@ -352,6 +342,18 @@ class Matrix4x4 {
     }
 
     /**
+     * @brief Check whether all matrix elements are finite.
+     * @return True when no element is NaN or ±Inf.
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        for (int i = 0; i < 16; ++i)
+            if (!math::isFinite(data[i]))
+                return false;
+        return true;
+    }
+
+    /**
      * @brief Exact element-wise equality.
      *
      * @details
@@ -393,8 +395,8 @@ class Matrix4x4 {
      */
     T operator()(int row, int col) const
     {
-        assert(row < 4);
-        assert(col < 4);
+        assert(row >= 0 && row < 4);
+        assert(col >= 0 && col < 4);
         return element(row, col);
     }
 
@@ -406,8 +408,8 @@ class Matrix4x4 {
      */
     T& operator()(int row, int col)
     {
-        assert(row < 4);
-        assert(col < 4);
+        assert(row >= 0 && row < 4);
+        assert(col >= 0 && col < 4);
         return element(row, col);
     }
 

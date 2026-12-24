@@ -3,6 +3,7 @@
 #include "math_global.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 
 #include "Math.hpp"
@@ -62,23 +63,45 @@ class VectorN {
      */
     constexpr T normalize() requires(FP<T>)
     {
-        T len2 = T(0);
+        bool    non_finite = false;
+        T       scale      = T(0);
         for (size_t i = 0; i < N; ++i) {
-            len2 += data[i] * data[i];
+            if (!math::isFinite(data[i])) {
+                non_finite = true;
+                break;
+            }
+            const T magnitude = std::abs(data[i]);
+            if (magnitude > scale)
+                scale = magnitude;
         }
-        const T len = std::sqrt(len2);
-        if (len == T(0)) {
-            for (size_t i = 0; i < N; ++i) {
+
+        if (non_finite) {
+            T len2 = T(0);
+            for (size_t i = 0; i < N; ++i)
+                len2 += data[i] * data[i];
+            const T len = std::sqrt(len2);
+            for (size_t i = 0; i < N; ++i)
+                data[i] /= len;
+            return len;
+        }
+
+        if (scale == T(0)) {
+            for (size_t i = 0; i < N; ++i)
                 data[i] = T(0);
-            }
+            return T(0);
         }
-        else {
-            const T inv = T(1) / len;
-            for (size_t i = 0; i < N; ++i) {
-                data[i] *= inv;
-            }
+
+        T sum = T(0);
+        for (size_t i = 0; i < N; ++i) {
+            const T scaled = data[i] / scale;
+            sum += scaled * scaled;
         }
-        return len;
+
+        const T norm = std::sqrt(sum);
+        const T inv  = T(1) / norm;
+        for (size_t i = 0; i < N; ++i)
+            data[i] = (data[i] / scale) * inv;
+        return scale * norm;
     }
 
     /**
@@ -104,6 +127,20 @@ class VectorN {
     {
         for (size_t i = 0; i < N; ++i) {
             if (!math::isZero(data[i], eps)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * @brief Check whether all components are finite.
+     * @return True when every component is finite (not NaN or ±Inf).
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        for (size_t i = 0; i < N; ++i) {
+            if (!math::isFinite(data[i])) {
                 return false;
             }
         }

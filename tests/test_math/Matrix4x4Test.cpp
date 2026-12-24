@@ -1,5 +1,8 @@
 ﻿#include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
+
 #include <vine/math/Matrix4x4.hpp>
 #include <vine/math/Transform3.hpp>
 
@@ -168,4 +171,36 @@ TEST(Matrix4x4, perspectiveMapsPointWithHomogeneousDivide)
     // z in OpenGL NDC should be in [-1, 1] for point inside frustum.
     EXPECT_GE(clip_ndc.z, -1.0);
     EXPECT_LE(clip_ndc.z, 1.0);
+}
+
+TEST(Matrix4x4, invertHandlesSmallButInvertibleScale)
+{
+    Mat4d tiny = scale(1.0e-3);
+    Mat4d inv  = tiny;
+    ASSERT_TRUE(inv.invert());
+
+    const Mat4d id = tiny * inv;
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            EXPECT_NEAR(id(row, column), (row == column) ? 1.0 : 0.0, 1e-12);
+        }
+    }
+}
+
+TEST(Matrix4x4, invertRejectsNonFiniteAndLeavesTheMatrixUnchanged)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    Mat4d bad;
+    bad(0, 0) = nan;
+    EXPECT_FALSE(bad.invert());
+    EXPECT_TRUE(std::isnan(bad(0, 0)));
+    EXPECT_DOUBLE_EQ(bad(1, 1), 1.0);
+    EXPECT_DOUBLE_EQ(bad(3, 3), 1.0);
+
+    Mat4d singular;
+    singular(2, 2) = 0.0;
+    Mat4d copy = singular;
+    EXPECT_FALSE(copy.invert());
+    EXPECT_TRUE(copy == singular);
 }

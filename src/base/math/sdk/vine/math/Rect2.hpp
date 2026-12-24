@@ -151,7 +151,7 @@ class Rect2 {
     }
 
     /**
-     * @brief Check whether the rectangle has exactly zero area.
+     * @brief Check whether the rectangle is a zero-sized point rectangle (both extents exactly zero).
      */
     constexpr bool isZero() const
     {
@@ -159,11 +159,20 @@ class Rect2 {
     }
 
     /**
-     * @brief Check whether the rectangle has near-zero area.
+     * @brief Check whether both widths are near zero (a near-point rectangle).
      */
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(width(), eps) && math::isZero<T>(height(), eps);
+    }
+
+    /**
+     * @brief Check whether all four corner coordinates are finite.
+     * @return True when xmin, xmax, ymin and ymax are finite (not NaN or ±Inf).
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        return math::isFinite(xmin) && math::isFinite(xmax) && math::isFinite(ymin) && math::isFinite(ymax);
     }
 
     /**

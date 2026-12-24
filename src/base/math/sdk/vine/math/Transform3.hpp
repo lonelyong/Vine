@@ -2,7 +2,7 @@
 
 #include "math_global.hpp"
 
-#include <cstring>
+#include <cmath>
 
 #include "Isometry3.hpp"
 #include "Matrix3x3.hpp"
@@ -59,21 +59,11 @@ Matrix4x4<T, Order> translate(T x, T y, T z)
 template <typename T, typename Order = ColMajor>
 Matrix3x3<T, Order> rotate3x3(const Quaternion<T>& quat)
 {
-    auto       q      = quat;
-    const auto q_len2 = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-
-    // Zero quaternion → identity.
-    if (q_len2 == T(0))
+    Quaternion<T> q = quat;
+    if (q.x == T(0) && q.y == T(0) && q.z == T(0) && q.w == T(0))
         return Matrix3x3<T, Order>{ T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(1) };
 
-    // Normalize if not already unit length.
-    if (!math::isEqual(q_len2, T(1), T(1e-12))) {
-        const auto inv = T(1) / std::sqrt(q_len2);
-        q.x *= inv;
-        q.y *= inv;
-        q.z *= inv;
-        q.w *= inv;
-    }
+    q.normalize();
 
     const auto x = q.x, y = q.y, z = q.z, w = q.w;
     const auto xx = x * x, yy = y * y, zz = z * z;
@@ -141,7 +131,10 @@ Matrix4x4<T, Order> rotate(const Quaternion<T>& quat)
 
 /**
  * @brief Create an axis-angle rotation matrix.
- * @param axis  Rotation axis.
+ *
+ * Only the axis direction matters; a zero angle or zero axis returns the identity matrix.
+ *
+ * @param axis  Rotation axis (normalized internally).
  * @param angle Rotation angle in radians.
  * @return Rotation matrix.
  */
@@ -214,12 +207,19 @@ Matrix4x4<T, Order> scale(T factor)
 
 /**
  * @brief Build a look-at view matrix.
+ *
+ * Uses the backward-axis convention `backward = eye - target`, producing a view matrix for right-handed
+ * coordinates where the camera looks along negative Z in view space.
+ *
+ * @details
+ * - `eye == target` returns the identity matrix.
+ * - `up` is treated as a direction and normalized before use; scaling it does not affect classification.
+ * - If `up` is parallel to (or numerically within tolerance of) the view direction, the coordinate axis least
+ *   parallel to the view direction is used to rebuild the right vector.
+ *
  * @param eye Camera position.
  * @param target Camera target point.
  * @param up Up direction reference (does not need to be orthogonal).
- * @note Uses backward-axis convention: backward = eye - target. Produces a
- *       view matrix suitable for right-handed coordinates where the camera
- *       looks along the negative Z direction in view space.
  */
 template <typename T, typename Order = ColMajor>
 Matrix4x4<T, Order> lookAt(const Point3<T>& eye, const Point3<T>& target, const Vector3<T>& up);
@@ -298,6 +298,9 @@ Matrix4x4<T, Order> perspective(double fovy, double aspect_ratio, double z_near,
 
 /**
  * @brief Make a reflection matrix across a plane defined by its normal and offset.
+ *
+ * The normal is normalized internally; a zero-length normal yields the identity matrix.
+ *
  * @param plane_normal Normal vector of the mirror plane.
  * @param plane_offset Offset of the mirror plane from the origin.
  */
@@ -323,9 +326,12 @@ Matrix4x4<T, Order> reflect(const Vector3<T>& plane_normal, T plane_offset);
  *   Projection                → rejected (non-affine)
  *   Zero scale on any axis    → rejected (degenerate)
  *
+ * - Non-finite matrices, degenerate columns, shear, and determinants other than ±1 are rejected.
+ * - Outputs are written only on success; on failure they are left unchanged.
+ *
  * @param[in]  m   Input 4×4 affine matrix.
  * @param[out] t   Translation vector (column 3).
- * @param[out] r   Rotation quaternion.
+ * @param[out] r   Rotation quaternion (unit length).
  * @param[out] s   Per-axis scale factors (column vector lengths).
  * @return true if decomposition succeeded, false if the matrix is not
  *         expressible as a valid scale × rotation × translation.

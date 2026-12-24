@@ -3,7 +3,9 @@
 #include "math_global.hpp"
 
 #include <cmath>
-#
+#include <limits>
+#include <type_traits>
+
 #include "Types.hpp"
 
 VN_MATH_NS_BEGIN
@@ -43,7 +45,7 @@ constexpr double EPS<double>()
 constexpr double RAD_TO_DEG = 180.0 / PI;
 constexpr double DEG_TO_RAD = PI / 180.0;
 
-/**
+/*
  * Common cases that produce NaN (Not a Number):
  * 1. 0.0 / 0.0: undefined division result
  * 2. Inf / Inf: division of infinities has no defined result
@@ -54,32 +56,41 @@ constexpr double DEG_TO_RAD = PI / 180.0;
  * 7. Floating-point errors may cause acos/asin input to slightly exceed the valid range; clamp the value before use
  */
 
-/*
- * @brief Check if a value is zero within a given epsilon.
+/**
+ * @brief Check whether a scalar value is finite.
+ *
+ * - Floating point: false for NaN and ±Inf.
+ * - Integral: always true.
+ *
+ * @param val Scalar value to inspect.
+ * @return True when the value contains no NaN or infinity.
  */
 template <Real T>
-constexpr bool isZero(T val, T eps)
+constexpr bool isFinite(T val)
 {
     if constexpr (FP<T>) {
-        if (std::isnan(val) || std::isinf(val))
-            return false;
-        else if (std::isinf(eps))
-            return true;
-        else if (std::isnan(eps))
-            return val == T(0);
-    }
-
-    if constexpr (std::is_signed_v<T> || FP<T>) {
-        eps = std::abs(eps);
-        return val >= -eps && val <= eps;
+        return !std::isnan(val) && !std::isinf(val);
     }
     else {
-        return val <= eps;
+        (void)val;
+        return true;
     }
 }
 
-/*
- * @brief Check if two values are equal within a given epsilon.
+/**
+ * @brief Check whether two values are equal within an absolute tolerance.
+ *
+ * @details
+ * - The comparison is inclusive: a difference exactly equal to @p eps counts as equal.
+ * - For floating point, NaN and ±Inf inputs are never equal. An infinite @p eps makes every finite pair equal;
+ *   a NaN @p eps reduces the answer to exact equality.
+ * - @p eps is treated as a magnitude; negative tolerances use their absolute value.
+ * - Integral subtraction uses an unsigned magnitude so opposite-sign operands cannot overflow.
+ *
+ * @param a First value.
+ * @param b Second value.
+ * @param eps Absolute tolerance.
+ * @return True when the two values differ by no more than @p eps.
  */
 template <Real T>
 constexpr bool isEqual(T a, T b, T eps)
@@ -87,17 +98,37 @@ constexpr bool isEqual(T a, T b, T eps)
     if constexpr (FP<T>) {
         if (std::isnan(a) || std::isnan(b) || std::isinf(a) || std::isinf(b))
             return false;
-        else if (std::isinf(eps))
+        if (std::isinf(eps))
             return true;
-        else if (std::isnan(eps))
+        if (std::isnan(eps))
             return a == b;
-    }
 
-    if constexpr (std::is_signed_v<T> || FP<T>) {
         eps = std::abs(eps);
+        return (a >= b) ? (a - b <= eps) : (b - a <= eps);
     }
+    else {
+        using U = std::make_unsigned_t<T>;
+        const U tolerance = (std::is_signed_v<T> && eps < T(0)) ? U(0) - static_cast<U>(eps) : static_cast<U>(eps);
 
-    return (a > b) ? (a - b < eps) : (b - a < eps);
+        if (a >= b)
+            return static_cast<U>(a) - static_cast<U>(b) <= tolerance;
+        return static_cast<U>(b) - static_cast<U>(a) <= tolerance;
+    }
+}
+
+/**
+ * @brief Check whether a value is zero within an absolute tolerance.
+ *
+ * Same floating-point edge rules and tolerance boundary as isEqual(val, 0, eps).
+ *
+ * @param val Value to inspect.
+ * @param eps Absolute tolerance.
+ * @return True when @p val is within @p eps of zero.
+ */
+template <Real T>
+constexpr bool isZero(T val, T eps)
+{
+    return isEqual(val, T(0), eps);
 }
 
 /**
@@ -144,13 +175,39 @@ constexpr TypeF<T> safeLengthSquared(T first, Rest... rest)
 /**
  * @brief Safe calculation of vector length.
  *
- * - For floating point types: normal calculation.
+ * - For floating point types: scales by the largest component before squaring, so huge or tiny components
+ *   neither overflow nor underflow the squared sum.
  * - For integer types: promoted to double first, then calculated.
  */
 template <Arithmetic T, Arithmetic... Rest>
 constexpr TypeF<T> safeLength(T first, Rest... rest)
 {
-    return std::sqrt(safeLengthSquared(first, rest...));
+    if constexpr (FP<T>) {
+        using ft = TypeF<T>;
+        const ft values[] = { static_cast<ft>(first), static_cast<ft>(rest)... };
+        ft       scale    = ft(0);
+        for (ft value : values) {
+            if (!isFinite(value)) {
+                if (std::isnan(value))
+                    return value;
+                return std::numeric_limits<ft>::infinity();
+            }
+            const ft magnitude = (value < ft(0)) ? -value : value;
+            if (magnitude > scale)
+                scale = magnitude;
+        }
+        if (scale == ft(0))
+            return ft(0);
+        ft sum = ft(0);
+        for (ft value : values) {
+            const ft scaled = value / scale;
+            sum += scaled * scaled;
+        }
+        return scale * std::sqrt(sum);
+    }
+    else {
+        return std::sqrt(safeLengthSquared(first, rest...));
+    }
 }
 
 /**
@@ -239,7 +296,9 @@ constexpr T arithmeticNagate(T left)
 }
 
 /**
- * @brief Normalize angle to [-π, π].
+ * @brief Normalize an angle to [-π, π].
+ *
+ * Non-finite input returns quiet NaN, including during constant evaluation.
  */
 template <FP T>
 constexpr T normalizeAngle(T angle)
@@ -247,26 +306,74 @@ constexpr T normalizeAngle(T angle)
     constexpr T pi     = static_cast<T>(PI);
     constexpr T two_pi = static_cast<T>(PI_TWO);
 
-    while (angle > pi) angle -= two_pi;
+    if (std::isnan(angle) || std::isinf(angle))
+        return std::numeric_limits<T>::quiet_NaN();
 
-    while (angle < -pi) angle += two_pi;
+    // Keep compile-time evaluation usable while avoiding an angle-proportional runtime loop: large finite seeds
+    // (and after every refinement, values that have drifted by many turns) are reduced in O(1) via fmod.
+    if (std::is_constant_evaluated()) {
+        while (angle > pi) angle -= two_pi;
+        while (angle < -pi) angle += two_pi;
+        return angle;
+    }
 
-    return angle;
+    // For very large angles the rounded double 2π accumulates enough phase error to change sin/cos. The C library's
+    // sin/cos use high-precision argument reduction, and atan2 recovers the equivalent principal angle O(1).
+    if (std::abs(angle) > T(1e6)) {
+        T reduced = std::atan2(std::sin(angle), std::cos(angle));
+        if (!std::isfinite(reduced))
+            return std::numeric_limits<T>::quiet_NaN();
+        if (reduced < -pi)
+            reduced = -pi;
+        else if (reduced > pi)
+            reduced = pi;
+        return reduced;
+    }
+
+    T reduced = std::fmod(angle, two_pi);
+    if (reduced > pi)
+        reduced -= two_pi;
+    else if (reduced < -pi)
+        reduced += two_pi;
+    return reduced;
 }
 
 /**
- * @brief Normalize angle to [0, 2π).
+ * @brief Normalize an angle to [0, 2π).
+ *
+ * Non-finite input returns quiet NaN, including during constant evaluation.
  */
 template <FP T>
 constexpr T normalizeAnglePositive(T angle)
 {
     constexpr T two_pi = static_cast<T>(PI_TWO);
 
-    while (angle >= two_pi) angle -= two_pi;
+    if (std::isnan(angle) || std::isinf(angle))
+        return std::numeric_limits<T>::quiet_NaN();
 
-    while (angle < 0) angle += two_pi;
+    if (std::is_constant_evaluated()) {
+        while (angle >= two_pi) angle -= two_pi;
+        while (angle < 0) angle += two_pi;
+        return angle;
+    }
 
-    return angle;
+    if (std::abs(angle) > T(1e6)) {
+        T reduced = std::atan2(std::sin(angle), std::cos(angle));
+        if (!std::isfinite(reduced))
+            return std::numeric_limits<T>::quiet_NaN();
+        if (reduced < 0)
+            reduced += two_pi;
+        if (reduced >= two_pi)
+            reduced = T(0);
+        return reduced;
+    }
+
+    T reduced = std::fmod(angle, two_pi);
+    if (reduced < 0)
+        reduced += two_pi;
+    if (reduced >= two_pi)
+        reduced = T(0);
+    return reduced;
 }
 
 VN_MATH_NS_END

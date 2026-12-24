@@ -2,7 +2,9 @@
 
 #include "math_global.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 
 #include "Math.hpp"
@@ -106,12 +108,39 @@ class Quaternion {
     }
 
     /**
-     * @brief Check if this quaternion is an identity rotation.
+     * @brief Check whether this quaternion is the +identity quaternion (0, 0, 0, 1).
+     *
+     * @note The negated quaternion (0, 0, 0, -1) represents the same rotation but is not component-identical.
+     *
      * @param eps Tolerance used for comparison.
      */
     constexpr bool isIdentity(T eps = EPS<T>()) const
     {
         return math::isZero(x, eps) && math::isZero(y, eps) && math::isZero(z, eps) && math::isEqual(w, T(1), eps);
+    }
+
+    /**
+     * @brief Check whether all quaternion components are finite.
+     *
+     * This tests numeric finiteness only; it does not require unit length.
+     * @return True when x, y, z and w are finite (not NaN or ±Inf).
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        return math::isFinite(x) && math::isFinite(y) && math::isFinite(z) && math::isFinite(w);
+    }
+
+    /**
+     * @brief Check whether this quaternion has unit length within @p eps.
+     *
+     * Compares the squared norm directly: | |q|² − 1 | <= eps. Non-finite components are never unit.
+     * @param eps Tolerance on the squared-norm deviation from 1.
+     * @return True when the quaternion represents a unit (or near-unit) rotation.
+     */
+    constexpr bool isUnit(T eps = EPS<T>()) const
+    {
+        const T norm2 = length2();
+        return math::isFinite(norm2) && std::abs(norm2 - T(1)) <= eps;
     }
 
     /**
@@ -147,23 +176,39 @@ class Quaternion {
     /**
      * @brief Invert this quaternion in place: q⁻¹ = conj(q) / |q|².
      *
-     * For a unit quaternion, this is equivalent to conjugation.
+     * For a unit quaternion, this is equivalent to conjugation. Finite components are scaled by the largest
+     * magnitude before forming the norm, so tiny and huge quaternions do not underflow or overflow |q|².
      *
      * @note For a zero-length quaternion (|q| = 0), the quaternion is left unchanged.
      */
     constexpr void invert()
     {
         // q⁻¹ = conj(q) / |q|²
-        const auto len2 = length2();
-        if (len2 == T(0)) {
+        if (!math::isFinite(x) || !math::isFinite(y) || !math::isFinite(z) || !math::isFinite(w)) {
+            const auto len2 = length2();
+            if (len2 == T(0))
+                return;
+            const auto rcp = T(1) / len2;
+            x              = -x * rcp;
+            y              = -y * rcp;
+            z              = -z * rcp;
+            w              = w * rcp;
             return;
         }
-        const auto rcp = T(1) / len2;
 
-        x = -x * rcp;
-        y = -y * rcp;
-        z = -z * rcp;
-        w = w * rcp;
+        const T scale = (std::max)((std::max)(std::abs(x), std::abs(y)), (std::max)(std::abs(z), std::abs(w)));
+        if (scale == T(0))
+            return;
+
+        const T sx   = x / scale;
+        const T sy   = y / scale;
+        const T sz   = z / scale;
+        const T sw   = w / scale;
+        const T rcp  = (T(1) / scale) / (sx * sx + sy * sy + sz * sz + sw * sw);
+        x            = (sx == T(0)) ? T(0) : -sx * rcp;
+        y            = (sy == T(0)) ? T(0) : -sy * rcp;
+        z            = (sz == T(0)) ? T(0) : -sz * rcp;
+        w            = (sw == T(0)) ? T(0) : sw * rcp;
     }
 
     /**
@@ -175,28 +220,46 @@ class Quaternion {
      */
     constexpr Quaternion<T> inverted() const
     {
-        const auto len2 = length2();
-        if (len2 == T(0)) {
+        Quaternion<T> result = *this;
+        result.invert();
+        if (result.x == T(0) && result.y == T(0) && result.z == T(0) && result.w == T(0))
             return Quaternion<T>(T(0), T(0), T(0), T(1));
-        }
-        return conj() / len2;
+        return result;
     }
 
     /**
      * @brief Normalise this quaternion in place to unit length.
      *
-     * For a zero-length quaternion (|q| = 0), the quaternion is left unchanged.
+     * Scales by the largest component before the square root, so huge and tiny finite quaternions do not overflow or
+     * underflow. A zero-length quaternion is left unchanged.
      */
     constexpr void normalize()
     {
-        const auto len = length();
-        if (len > T(0)) {
-            const auto rcp = T(1) / len;
-            x *= rcp;
-            y *= rcp;
-            z *= rcp;
-            w *= rcp;
+        if (!math::isFinite(x) || !math::isFinite(y) || !math::isFinite(z) || !math::isFinite(w)) {
+            const auto len = length();
+            if (len > T(0)) {
+                const auto rcp = T(1) / len;
+                x *= rcp;
+                y *= rcp;
+                z *= rcp;
+                w *= rcp;
+            }
+            return;
         }
+
+        const T scale = (std::max)((std::max)(std::abs(x), std::abs(y)), (std::max)(std::abs(z), std::abs(w)));
+        if (scale == T(0))
+            return;
+
+        const T sx  = x / scale;
+        const T sy  = y / scale;
+        const T sz  = z / scale;
+        const T sw  = w / scale;
+        const T inv = T(1) / std::sqrt(sx * sx + sy * sy + sz * sz + sw * sw);
+        x           = sx * inv;
+        y           = sy * inv;
+        z           = sz * inv;
+        w           = sw * inv;
     }
 
     /**
@@ -208,31 +271,48 @@ class Quaternion {
      */
     constexpr Quaternion<T> normalized() const
     {
-        const auto len = length();
-        if (len > T(0)) {
-            const auto rcp = T(1) / len;
-            return Quaternion<T>(x * rcp, y * rcp, z * rcp, w * rcp);
-        }
-        return Quaternion<T>(T(0), T(0), T(0), T(1));
+        Quaternion<T> result = *this;
+        result.normalize();
+        if (result.x == T(0) && result.y == T(0) && result.z == T(0) && result.w == T(0))
+            return Quaternion<T>(T(0), T(0), T(0), T(1));
+        return result;
     }
 
     /**
      * @brief Set this quaternion from axis-angle: q = (sin(θ/2)·axis, cos(θ/2)).
+     *
+     * @details
+     * - The axis is normalized internally; only its direction matters.
+     * - A zero angle or zero axis sets the identity quaternion.
+     * - Non-finite inputs propagate through the components.
+     *
      * @param angle Rotation angle θ in radians.
-     * @param axis  Rotation axis (normalized internally, any non-zero vector is safe).
+     * @param axis  Rotation axis.
      */
     void makeRotate(T angle, const Vector3<T>& axis);
+
     /**
      * @brief Set this quaternion to the shortest-arc rotation from one direction to another.
-     * @param from Source direction (normalized internally, any non-zero vector is safe).
-     * @param to   Target direction (normalized internally, any non-zero vector is safe).
+     *
+     * @details
+     * - Both directions are normalized internally, so input magnitudes do not affect the result.
+     * - A zero-length direction sets the identity quaternion (as does a zero result from the other side).
+     * - Anti-parallel directions produce a 180° rotation around a deterministic perpendicular axis.
+     * - Non-finite inputs propagate through the components.
+     *
+     * @param from Source direction.
+     * @param to   Target direction.
      */
     void makeRotate(const Vector3<T>& from, const Vector3<T>& to);
 
     /**
      * @brief Extract axis-angle representation from this quaternion.
      *
-     * For the identity quaternion (0,0,0,1), returns angle = 0 and axis = (1,0,0).
+     * @details
+     * - `q` and `-q` represent the same rotation and return the same answer: the quaternion is canonicalized to
+     *   `w >= 0`, so the angle lands in `[0, π]`.
+     * - The identity quaternion (0,0,0,1) and its negation return angle 0 and axis (1,0,0).
+     * - A quaternion whose vector part is zero returns the identity axis; otherwise the axis is normalized.
      *
      * @param o_angle Output rotation angle in radians, in [0, π].
      * @param o_axis  Output rotation axis, normalized.

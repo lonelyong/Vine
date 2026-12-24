@@ -1,5 +1,7 @@
 ﻿#include <vine/math/Quaternion.hpp>
 
+#include <cmath>
+
 #include <vine/math/Point3.hpp>
 
 VN_MATH_NS_BEGIN
@@ -9,22 +11,17 @@ VN_MATH_NS_BEGIN
 TMPL_PREFIX void Quaternion<T>::makeRotate(T angle, const Vector3<T>& axis)
 {
     // q = axis * sin(angle/2), cos(angle/2)
-    if (angle) {
-        auto len = axis.length();
+    if (angle != T(0) && !axis.isZero()) {
+        Vector3<T> unit_axis = axis;
+        unit_axis.normalize();
 
-        // nan > 0 => false
-        if (len > 0) {
-            auto len_rcp = T(1) / len;
-
-            auto s    = sin(angle * 0.5);
-            auto c    = cos(angle * 0.5);
-            auto temp = s * len_rcp;
-            x         = axis.x * temp;
-            y         = axis.y * temp;
-            z         = axis.z * temp;
-            w         = c;
-            return;
-        }
+        const T s = std::sin(angle * T(0.5));
+        const T c = std::cos(angle * T(0.5));
+        x         = unit_axis.x * s;
+        y         = unit_axis.y * s;
+        z         = unit_axis.z * s;
+        w         = c;
+        return;
     }
 
     x = T(0);
@@ -35,152 +32,89 @@ TMPL_PREFIX void Quaternion<T>::makeRotate(T angle, const Vector3<T>& axis)
 
 TMPL_PREFIX void Quaternion<T>::makeRotate(const Vector3<T>& from, const Vector3<T>& to)
 {
-    /**
-     * Create a quaternion representing rotation from vector 'from' to vector 'to'
-     *
-     * Algorithm:
-     *   1. Normalize both vectors
-     *   2. Compute rotation axis: axis = from × to
-     *   3. Compute rotation angle using: cos(θ) = from · to
-     *
-     * Efficient construction without explicit angle calculation:
-     *   q.w = sqrt(|from|² * |to|²) + (from · to)
-     *   q.v = from × to
-     *   then normalize
-     *
-     * This avoids sqrt and trig functions in the common case.
-     *
-     * Special cases:
-     *   - Parallel vectors (same direction): identity quaternion
-     *   - Anti-parallel vectors (opposite direction): 180° rotation around any perpendicular axis
-     */
+    // Normalize both directions first so the construction depends only on
+    // direction, never on the input magnitudes.
+    Vector3<T> f = from;
+    Vector3<T> t = to;
+    f.normalize();
+    t.normalize();
 
-    auto from_len2 = from.length2();
-    auto to_len2   = to.length2();
+    T dot = f.dot(t);
+    if (dot > T(1))
+        dot = T(1);
+    else if (dot < T(-1))
+        dot = T(-1);
 
-    // Handle zero-length vectors
-    if (from_len2 == T(0) || to_len2 == T(0)) {
-        // Identity quaternion
-        x = T(0);
-        y = T(0);
-        z = T(0);
-        w = T(1);
+    const Vector3<T> cross  = f.cross(t);
+    const T          scalar = T(1) + dot;
+
+    // Exact anti-parallel directions need an arbitrary perpendicular axis.
+    // A zero-length input normalizes to zero, yielding dot = 0 and the identity
+    // through the general branch below.
+    const T len2 = cross.length2() + scalar * scalar;
+    if (len2 == T(0)) {
+        const T ax = std::abs(f.x);
+        const T ay = std::abs(f.y);
+        const T az = std::abs(f.z);
+
+        Vector3<T> axis;
+        if (ax <= ay && ax <= az)
+            axis = Vector3<T>(T(0), f.z, -f.y);
+        else if (ay <= az)
+            axis = Vector3<T>(-f.z, T(0), f.x);
+        else
+            axis = Vector3<T>(f.y, -f.x, T(0));
+
+        axis.normalize();
+        x = axis.x;
+        y = axis.y;
+        z = axis.z;
+        w = T(0);
         return;
     }
 
-    auto cross = from.cross(to);
-    auto dot   = from.dot(to);
-
-    // Check if vectors are parallel (cross product near zero)
-    auto cross_len2 = cross.length2();
-
-    // |from x to|^2 = |from|^2 * |to|^2 * sin^2(theta)
-    // So this checks sin^2(theta) < 1e-10, i.e. vectors are nearly parallel
-    // (theta close to 0 or pi). The right side scales with vector magnitudes.
-
-    if (cross_len2 < EPS<T>() * from_len2 * to_len2) {
-        // Vectors are nearly parallel
-        if (dot > T(0)) {
-            // Same direction: identity quaternion
-            x = T(0);
-            y = T(0);
-            z = T(0);
-            w = T(1);
-        }
-        else {
-            // Opposite direction: 180° rotation
-            // Find a perpendicular axis
-            Vector3<T> axis;
-            if (std::abs(from.x) < std::abs(from.y)) {
-                if (std::abs(from.x) < std::abs(from.z)) {
-                    // x is smallest, use (1,0,0)
-                    axis = Vector3<T>(T(0), from.z, -from.y);
-                }
-                else {
-                    // z is smallest, use (0,0,1)
-                    axis = Vector3<T>(from.y, -from.x, T(0));
-                }
-            }
-            else {
-                if (std::abs(from.y) < std::abs(from.z)) {
-                    // y is smallest, use (0,1,0)
-                    axis = Vector3<T>(-from.z, T(0), from.x);
-                }
-                else {
-                    // z is smallest, use (0,0,1)
-                    axis = Vector3<T>(from.y, -from.x, T(0));
-                }
-            }
-
-            auto axis_len = axis.length();
-            if (axis_len > T(0)) {
-                auto axis_rcp = T(1) / axis_len;
-                x             = axis.x * axis_rcp;
-                y             = axis.y * axis_rcp;
-                z             = axis.z * axis_rcp;
-                w             = T(0); // cos(180°/2) = cos(90°) = 0
-            }
-            else {
-                // Fallback to identity
-                x = T(0);
-                y = T(0);
-                z = T(0);
-                w = T(1);
-            }
-        }
+    if (math::isFinite(len2) && len2 > T(0)) {
+        const T inv = T(1) / std::sqrt(len2);
+        x           = cross.x * inv;
+        y           = cross.y * inv;
+        z           = cross.z * inv;
+        w           = scalar * inv;
         return;
     }
 
-    // General case: construct quaternion efficiently
-    // q.w = sqrt(|from|² * |to|²) + (from · to)
-    // q.v = from × to
-    // then normalize
-
-    w = std::sqrt(from_len2 * to_len2) + dot;
+    // Non-finite input propagates through the components rather than becoming a
+    // silent identity.
     x = cross.x;
     y = cross.y;
     z = cross.z;
-
-    // Normalize the quaternion
-    auto len = std::sqrt(x * x + y * y + z * z + w * w);
-    if (len > T(0)) {
-        auto len_rcp = T(1) / len;
-        x *= len_rcp;
-        y *= len_rcp;
-        z *= len_rcp;
-        w *= len_rcp;
-    }
-    else {
-        // Fallback to identity
-        x = T(0);
-        y = T(0);
-        z = T(0);
-        w = T(1);
-    }
+    w = scalar;
 }
 
 TMPL_PREFIX void Quaternion<T>::getRotate(T& o_angle, Vector3<T>& o_axis) const
 {
-    // sin^2(θ/2) + cos^2(θ/2) = 1
-    // w = cos(θ/2)
-    // x^2 + y^2 + z^2 + w^2 = 1
-    // x^2 + y^2 + z^2 = sin^2(θ/2)
+    // Canonicalize the double cover so w >= 0. The same rotation represented
+    // by -q then returns the same angle in [0, π] and the same axis.
+    T qx = x;
+    T qy = y;
+    T qz = z;
+    T qw = w;
+    if (qw < T(0)) {
+        qx = -qx;
+        qy = -qy;
+        qz = -qz;
+        qw = -qw;
+    }
 
-    // 2 * acos(w)，θ趋向于0时，误差变大
-    // 2 * atan2(sin(θ/2), w)更稳定
-
-    // sin(θ/2)
-    auto s  = sqrt(x * x + y * y + z * z);
-    o_angle = T(2) * atan2(s, w);
-
-    if (s) {
-        o_axis.x = x;
-        o_axis.y = y;
-        o_axis.z = z;
-        o_axis /= s;
+    // 2 * atan2(sin(θ/2), cos(θ/2)) stays accurate near identity, unlike acos(w).
+    const T s     = math::safeLength(qx, qy, qz);
+    o_angle       = T(2) * std::atan2(s, qw);
+    if (s > T(0)) {
+        o_axis.x = qx / s;
+        o_axis.y = qy / s;
+        o_axis.z = qz / s;
     }
     else {
-        o_axis.x = T(0);
+        o_axis.x = T(1);
         o_axis.y = T(0);
         o_axis.z = T(0);
     }

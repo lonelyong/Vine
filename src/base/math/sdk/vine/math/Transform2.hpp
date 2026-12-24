@@ -2,6 +2,9 @@
 
 #include "math_global.hpp"
 
+#include <cmath>
+#include <limits>
+
 #include "Isometry2.hpp"
 #include "Matrix3x3.hpp"
 #include "Point2.hpp"
@@ -66,18 +69,41 @@ Matrix3x3<T, Order> rotate(T angle)
 
 /**
  * @brief Create a 2D rotation matrix from start and end direction vectors.
+ *
+ * @details
+ * - Both directions are normalized by their magnitudes; only the angle between them matters.
+ * - A zero-length direction yields the identity matrix.
+ * - Non-finite components yield a matrix of NaN values so the invalid input is visible.
+ *
  * @param from Source direction vector.
  * @param to   Target direction vector.
- * @return Rotation matrix (from towards to).
+ * @return Rotation matrix taking the direction of @p from towards @p to.
  */
 template <typename T, typename Order = ColMajor>
 Matrix3x3<T, Order> rotate(const Vector2<T>& from, const Vector2<T>& to)
 {
-    // Rows of the rotation: cos = from·to, sin = fromₓ·to_y − from_y·toₓ
-    const auto c = from.dot(to);
-    const auto s = from.x * to.y - from.y * to.x;
-
     Matrix3x3<T, Order> m;
+    if (!math::isFinite(from.x) || !math::isFinite(from.y) || !math::isFinite(to.x) || !math::isFinite(to.y)) {
+        const T nan = std::numeric_limits<T>::quiet_NaN();
+        return Matrix3x3<T, Order>(nan, nan, nan, nan, nan, nan, nan, nan, nan);
+    }
+
+    const T from_scale = (std::abs(from.x) > std::abs(from.y)) ? std::abs(from.x) : std::abs(from.y);
+    const T to_scale   = (std::abs(to.x) > std::abs(to.y)) ? std::abs(to.x) : std::abs(to.y);
+    if (from_scale == T(0) || to_scale == T(0))
+        return m;
+
+    // Normalize by the largest component first so extreme magnitudes neither
+    // overflow nor underflow the direction vectors.
+    const T fx = from.x / from_scale;
+    const T fy = from.y / from_scale;
+    const T tx = to.x / to_scale;
+    const T ty = to.y / to_scale;
+
+    const T norm = std::sqrt(fx * fx + fy * fy) * std::sqrt(tx * tx + ty * ty);
+    const T c    = (fx * tx + fy * ty) / norm;
+    const T s    = (fx * ty - fy * tx) / norm;
+
     m(0, 0) = c;
     m(0, 1) = -s;
     m(0, 2) = T(0);
@@ -143,8 +169,9 @@ Matrix3x3<T, Order> scale(T factor)
  * Scale is column vector lengths; angle from atan2 after normalization.
  * Reflection is handled by moving the minus sign into s.x.
  *
- * Returns false when: non-affine, degenerate (zero-length column),
- * or sheared (non-orthogonal columns).
+ * - Non-finite matrices, degenerate columns, shear, and determinants other than ±1 are rejected.
+ * - Scale factors are column lengths, so any non-zero magnitude is accepted and reflection moves into `s.x`.
+ * - Outputs are written only on success; on failure they are left unchanged.
  *
  * @param[in]  m Input 3×3 affine matrix.
  * @param[out] t Translation vector (column 2).
@@ -157,47 +184,45 @@ bool decompose(const Matrix3x3<T, Order>& m, Vector2<T>& t, T& a, Vector2<T>& s)
 {
     using namespace math;
 
-    // ---- translation --------------------------------------------------------
-    t.x = m(0, 2);
-    t.y = m(1, 2);
+    // Write outputs only after the whole decomposition succeeds.
+    const Vector2<T> translation(m(0, 2), m(1, 2));
 
-    // ---- reject non-affine --------------------------------------------------
-    if (!m.isAffine(EPS<T>()))
+    if (!m.isFinite() || !m.isAffine(EPS<T>()))
         return false;
 
-    // ---- scale --------------------------------------------------------------
     const Vector2<T> cx(m(0, 0), m(1, 0));
     const Vector2<T> cy(m(0, 1), m(1, 1));
 
-    const T col0_len = std::sqrt(cx.length2());
-    const T col1_len = std::sqrt(cy.length2());
+    const T col0_len = safeLength(cx.x, cx.y);
+    const T col1_len = safeLength(cy.x, cy.y);
 
-    s.x = col0_len;
-    s.y = col1_len;
-
-    // ---- reject degenerate --------------------------------------------------
-    if (math::isZero(col0_len, EPS<T>()) || math::isZero(col1_len, EPS<T>()))
+    if (col0_len == T(0) || col1_len == T(0) || !math::isFinite(col0_len) || !math::isFinite(col1_len))
         return false;
 
-    // ---- normalize columns → orthonormal R ----------------------------------
     const T m00 = cx.x / col0_len, m10 = cx.y / col0_len;
     const T m01 = cy.x / col1_len, m11 = cy.y / col1_len;
 
-    // ---- reject shear -------------------------------------------------------
-    if (!math::isZero(m00 * m01 + m10 * m11, EPS<T>())) {
-        a = T(0);
+    if (!math::isZero(m00 * m01 + m10 * m11, EPS<T>()))
+        return false;
+
+    const T det = m00 * m11 - m10 * m01;
+    T          angle;
+    Vector2<T> scale_out(col0_len, col1_len);
+
+    if (math::isEqual(det, T(1), EPS<T>())) {
+        angle = std::atan2(m10, m00);
+    }
+    else if (math::isEqual(det, T(-1), EPS<T>())) {
+        scale_out.x = -scale_out.x;
+        angle       = std::atan2(-m10, -m00);
+    }
+    else {
         return false;
     }
 
-    // ---- rotation: atan2 of the first column --------------------------------
-    // Detect reflection (det < 0) and flip sign into s.x.
-    if (!math::isEqual(m00 * m11 - m10 * m01, T(1), EPS<T>())) {
-        s.x = -s.x;
-        a   = std::atan2(-m10, -m00);
-    }
-    else {
-        a = std::atan2(m10, m00);
-    }
+    t = translation;
+    a = angle;
+    s = scale_out;
     return true;
 }
 

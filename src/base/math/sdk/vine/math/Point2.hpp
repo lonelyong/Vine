@@ -58,7 +58,7 @@ class Point2 {
      * @brief Convert this point to a 2D vector.
      * @return Converted vector.
      */
-    Vector2<T> toVector() const
+    constexpr Vector2<T> toVector() const
     {
         return Vector2<T>(x, y);
     }
@@ -70,7 +70,9 @@ class Point2 {
      */
     constexpr TypeF<T> distanceTo(const Point2<T>& pt) const
     {
-        return std::sqrt((x - pt.x) * (x - pt.x) + (y - pt.y) * (y - pt.y));
+        using ft = TypeF<T>;
+
+        return safeLength(static_cast<ft>(x) - static_cast<ft>(pt.x), static_cast<ft>(y) - static_cast<ft>(pt.y));
     }
 
     /**
@@ -90,6 +92,17 @@ class Point2 {
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(x, eps) && math::isZero<T>(y, eps);
+    }
+
+    /**
+     * @brief Check whether both coordinates are finite.
+     *
+     * For floating-point types, NaN and ±Inf are not finite; integral coordinates are always finite.
+     * @return True when x and y are finite.
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        return math::isFinite(x) && math::isFinite(y);
     }
 
     /**

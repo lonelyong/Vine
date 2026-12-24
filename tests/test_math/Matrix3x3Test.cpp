@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
+
 #include <vine/math/Matrix3x3.hpp>
 #include <vine/math/Transform2.hpp>
 
@@ -118,6 +121,50 @@ TEST(Matrix3x3, isAffine)
 
     m(2, 0) = 0.5;
     ASSERT_FALSE(m.isAffine());
+}
+
+TEST(Matrix3x3, invertHandlesSmallButInvertibleScale)
+{
+    Mat3d tiny = scale(1.0e-4);
+    Mat3d inv  = tiny;
+    ASSERT_TRUE(inv.invert());
+
+    const Mat3d id = tiny * inv;
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            EXPECT_NEAR(id(row, column), (row == column) ? 1.0 : 0.0, 1e-12);
+        }
+    }
+}
+
+TEST(Matrix3x3, invertRejectsNonFiniteAndLeavesTheMatrixUnchanged)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    Mat3d bad;
+    bad(0, 0) = nan;
+    EXPECT_FALSE(bad.invert());
+    EXPECT_TRUE(std::isnan(bad(0, 0)));
+    EXPECT_DOUBLE_EQ(bad(1, 1), 1.0);
+    EXPECT_DOUBLE_EQ(bad(2, 2), 1.0);
+
+    const Mat3d singular(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    Mat3d       copy = singular;
+    EXPECT_FALSE(copy.invert());
+    EXPECT_TRUE(copy == singular);
+}
+
+TEST(Matrix3x3, equalityIsExact)
+{
+    const Mat3d a(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0);
+    const Mat3d b(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0);
+    Mat3d       c = a;
+    c(1, 2) += 1e-15;
+
+    EXPECT_TRUE(a == b);
+    EXPECT_FALSE(a != b);
+    EXPECT_FALSE(a == c);
+    EXPECT_TRUE(a != c);
 }
 
 TEST(Matrix3x3, rowMajorStorage)

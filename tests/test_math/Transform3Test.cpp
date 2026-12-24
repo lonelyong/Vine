@@ -80,3 +80,103 @@ TEST(Transform3, toQuaternionAgreesAcrossStorageOrders)
     expectSameRotation(toQuaternion(col_major), source, 1e-12);
     expectSameRotation(toQuaternion(row_major), source, 1e-12);
 }
+
+TEST(Transform3, rotateUsesDirectionNotAxisMagnitude)
+{
+    constexpr double half_pi = 1.5707963267948966;
+
+    const Mat4d tiny = rotate(Vec3d(1.0e-12, 0.0, 0.0), half_pi);
+    const Vec3d axis_y(0.0, 1.0, 0.0);
+    const Vec3d image = tiny * axis_y;
+    EXPECT_NEAR(image.x, 0.0, 1e-12);
+    EXPECT_NEAR(image.y, 0.0, 1e-12);
+    EXPECT_NEAR(image.z, 1.0, 1e-12);
+    EXPECT_TRUE(tiny.isRigid(1e-12));
+
+    const Mat4d huge = rotate(Vec3d(1.0e300, 0.0, 0.0), half_pi);
+    EXPECT_TRUE(huge.isFinite());
+    EXPECT_TRUE(huge.isRigid(1e-12));
+
+    EXPECT_TRUE(rotate(Vec3d(0.0, 0.0, 0.0), half_pi).isIdentity());
+}
+
+TEST(Transform3, lookAtHasExplicitDegenerateAndScaleIndependentBehavior)
+{
+    const Point3d eye(1.0, 2.0, 3.0);
+    const Vec3d   up(0.0, 1.0, 0.0);
+    EXPECT_TRUE(lookAt(eye, eye, up).isIdentity());
+
+    // A tiny but non-zero separation is still a valid view direction.
+    constexpr double tiny_separation = 1.0e-10;
+    const Mat4d view = lookAt(eye, Point3d(eye.x, eye.y, eye.z - tiny_separation), up);
+    EXPECT_FALSE(view.isIdentity());
+    EXPECT_TRUE(view.isRigid(1e-12));
+
+    // up is only a direction: scaling it down must not turn it into a degenerate input.
+    const Vec3d tiny_up(1.0e-150, 1.0e-150, 0.0);
+    const Mat4d tilted = lookAt(Point3d(0.0, 0.0, 0.0), Point3d(0.0, 0.0, -1.0), tiny_up);
+    EXPECT_NEAR(std::abs(tilted(0, 0)), std::sqrt(0.5), 1e-12);
+    EXPECT_NEAR(std::abs(tilted(0, 1)), std::sqrt(0.5), 1e-12);
+}
+
+TEST(Transform3, reflectWithZeroNormalIsIdentity)
+{
+    EXPECT_TRUE(reflect(Vec3d(0.0, 0.0, 0.0), 5.0).isIdentity());
+}
+
+TEST(Transform3, rotate3x3NormalizesExtremeQuaternionMagnitudes)
+{
+    const Quatd huge(0.0, 0.0, 1.0e300, 0.0);
+    const Mat3d rotation = rotate3x3(huge);
+    EXPECT_TRUE(rotation.isFinite());
+    EXPECT_TRUE(rotation.isRigid(1e-12));
+    EXPECT_NEAR(rotation(0, 0), -1.0, 1e-12);
+    EXPECT_NEAR(rotation(1, 1), -1.0, 1e-12);
+    EXPECT_NEAR(rotation(2, 2), 1.0, 1e-12);
+}
+
+TEST(Transform3, decomposeRoundTripsSmallScale)
+{
+    const Mat4d trs = translate(Vec3d(1.0, -2.0, 3.0)) * rotate(Vec3d(0.0, 0.0, 1.0), 0.5) * scale(Vec3d(1.0e-6, 2.0e-6, 3.0e-6));
+
+    Vec3d translation;
+    Quatd    rotation;
+    Vec3d scale_out;
+    ASSERT_TRUE(decompose(trs, translation, rotation, scale_out));
+    EXPECT_NEAR(translation.x, 1.0, 1e-12);
+    EXPECT_NEAR(translation.y, -2.0, 1e-12);
+    EXPECT_NEAR(translation.z, 3.0, 1e-12);
+    EXPECT_NEAR(scale_out.x, 1.0e-6, 1e-18);
+    EXPECT_NEAR(scale_out.y, 2.0e-6, 1e-18);
+    EXPECT_NEAR(scale_out.z, 3.0e-6, 1e-18);
+
+    const Mat4d rebuilt = translate(translation) * rotate(rotation) * scale(scale_out);
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            EXPECT_NEAR(rebuilt(row, column), trs(row, column), 1e-12);
+        }
+    }
+}
+
+TEST(Transform3, decomposeFailureLeavesOutputsUnchanged)
+{
+    Vec3d translation(7.0, 8.0, 9.0);
+    Quatd    rotation(0.0, 0.0, 0.0, 1.0);
+    Vec3d scale_out(10.0, 11.0, 12.0);
+
+    const Mat4d shear(1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+    EXPECT_FALSE(decompose(shear, translation, rotation, scale_out));
+    EXPECT_DOUBLE_EQ(translation.x, 7.0);
+    EXPECT_DOUBLE_EQ(translation.y, 8.0);
+    EXPECT_DOUBLE_EQ(translation.z, 9.0);
+    EXPECT_TRUE(rotation.isIdentity());
+    EXPECT_DOUBLE_EQ(scale_out.x, 10.0);
+    EXPECT_DOUBLE_EQ(scale_out.y, 11.0);
+    EXPECT_DOUBLE_EQ(scale_out.z, 12.0);
+
+    const Mat4d projection = perspective<double>(1.0, 1.0, 0.1, 100.0);
+    EXPECT_FALSE(decompose(projection, translation, rotation, scale_out));
+    EXPECT_DOUBLE_EQ(translation.x, 7.0);
+    EXPECT_DOUBLE_EQ(scale_out.x, 10.0);
+    EXPECT_TRUE(rotation.isIdentity());
+}

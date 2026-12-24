@@ -1,9 +1,9 @@
 # the math module: the base layer and its mathematical vocabulary
 
 > **Status**: current
-> **Last verified**: 2026-11-06
+> **Last verified**: 2026-12-24
 > **Scope**: `src/base/math` — the value types (vector, point, matrix, quaternion, isometry, rectangle), the mathematical constants and predicates, the concepts and tags, and the 3×3 symmetric eigen-decomposition. **No procedure at all** (root finding, integration and spline evaluation live in `geom/detail`), and no geometric vocabulary or representation convention.
-> **Sources**: the 18 headers under `src/base/math/sdk/vine/math/`; the 14 explicit-instantiation units in `src/base/math/src/`; `tests/test_math/` (7 case files, 36 cases). The decision is `../decisions/ADR-2026-11-06-math-keeps-only-vocabulary.md`.
+> **Sources**: the headers under `src/base/math/sdk/vine/math/`, the explicit-instantiation units in `src/base/math/src/`, and `tests/test_math/` (`CMakeLists.txt` lists the case files). The decision is `../decisions/ADR-2026-11-06-math-keeps-only-vocabulary.md`.
 > **Backlog**: none
 
 ## 1. Overview
@@ -70,14 +70,15 @@ There is no second category in `math`. The numeric procedures (`adaptiveSimpson`
 
 ### 2.6 `symmetricEigen` is the only iteration in the vocabulary, and it still counts as vocabulary
 
-- **What it is**: `symmetricEigen(matrix, eigenvalues, eigenvectors?)` computes the eigen-decomposition of a 3×3 real symmetric matrix with cyclic Jacobi: eigenvalues ascending, eigenvectors in the matching columns, each eigenvector's largest component made positive to remove the sign ambiguity, only the upper triangle read; the sweep budget is fixed and a `bool` reports whether it converged.
-- **Why it stays here**: the criterion is **who supplies the precision target**. Here the caller supplies none: the budget is fixed internally and the relative tolerance is `4 * EPS<T>()`. So it is not “I try to approach the target you gave” but “I compute to a fixed cost and tell you how it went” (`G4`). It **can** answer “it did not reach it” (`false`), but that only shows that the first half of the criterion is the decisive one.
-- **Boundary**: it does not fix the orientation of the eigenbasis (a caller building a rotation matrix crosses them for the third axis); with a repeated eigenvalue the basis is not unique.
+- **What it is**: `symmetricEigen(matrix, eigenvalues, eigenvectors?)` computes the eigen-decomposition of a 3×3 real symmetric matrix with cyclic Jacobi: eigenvalues ascending, eigenvectors in the matching columns, each eigenvector's largest component made positive to remove the sign ambiguity, only the upper triangle read. The matrix is scaled by its largest entry before iteration and the eigenvalues are scaled back afterward; the fixed budget is 32 sweeps and the relative off-diagonal target is `8 * numeric_limits<T>::epsilon()`. A `bool` reports convergence, while non-finite input returns `false` with outputs untouched.
+- **Why it stays here**: the criterion is **who supplies the precision target**. Here the caller supplies none: the budget and tolerance are fixed internally. So it is not “I try to approach the target you gave” but “I compute to a fixed cost and tell you how it went” (`G4`). It **can** answer “it did not reach it” (`false`), but that only shows that the first half of the criterion is the decisive one.
+- **Boundary**: it does not fix the orientation of the eigenbasis (a caller building a rotation matrix crosses them for the third axis); with a repeated eigenvalue the basis is not unique. The geometric comparison tolerance `EPS<T>()` is not the convergence target: it belongs to callers comparing values, while this process owns its accuracy target (`G1`, `G10`).
 
 ### 2.7 Degenerate input gives a checkable value, never an exception
 
-- **What it is**: `isZero` / `isEqual` handle `NaN` and `inf` explicitly (with `EPS` = `inf` every finite value counts as “zero / equal”, with `NaN` they degrade to an exact comparison); `EPS<T>()` is specialised for `float` / `double` and answers `0` for any other `T`.
-- **Why**: `G11`, `G4` — `math` sits at the very bottom, and throwing would turn “a predicate” into control flow; returning `NaN` would let an error spread silently until the caller's far end notices it. `isZero(NaN, eps) == false` is deliberate: a `NaN` is not zero.
+- **What it is**: `isZero` / `isEqual` handle `NaN` and `inf` explicitly (with `EPS` = `inf` every finite value counts as “zero / equal”, with `NaN` they degrade to an exact comparison), are inclusive at the tolerance boundary, and compare integers through an unsigned magnitude. `EPS<T>()` is specialised for `float` / `double` and answers `0` for any other `T`.
+- **Transform constructors**: degenerate inputs have explicit deterministic results rather than exceptions: zero axis/angle, zero direction, `lookAt(eye, eye, ...)` and zero reflection normal produce the identity matrix or quaternion; `decompose` and `invert` report failure and leave outputs unchanged. Non-finite transform inputs either propagate as non-finite values or are rejected by a `bool` return, as stated per function.
+- **Why**: `G11`, `G4` — `math` sits at the very bottom, and throwing would turn “a predicate” into control flow; returning `NaN` silently would let an error spread until the caller's far end notices it. `isZero(NaN, eps) == false` is deliberate: a `NaN` is not zero.
 - **Boundary**: `EPS<T>()` answering 0 for an integer means integer “zero” is an exact comparison — which is right, because integers do not round.
 
 ## 3. Features
@@ -91,19 +92,19 @@ There is no second category in `math`. The numeric procedures (`adaptiveSimpson`
 
 ### 3.1 F1 value types
 
-- **Behaviour**: `Vector2/3/4`, `Point2/3`, `Matrix3x3/4x4`, `Quaternion`, `Isometry2/3`, `Rect2`, `VectorN` are `constexpr`-friendly value types; `Isometry3` is a rigid transform of a translation plus a quaternion rotation, and `Transform3.hpp` provides `translate` / rotation / scale free functions that return a matrix.
+- **Behaviour**: `Vector2/3/4`, `Point2/3`, `Matrix3x3/4x4`, `Quaternion`, `Isometry2/3`, `Rect2`, `VectorN` are `constexpr`-friendly value types; `Isometry3` is a rigid transform of a translation plus a quaternion rotation, and `Transform2.hpp` / `Transform3.hpp` provide the transform constructors and `decompose` free functions. Normalization and vector angles are magnitude-safe (largest-component scaling / normalized-vector angle formula), matrix inversion is scale-relative, and transform decomposition is transactional on failure.
 - **Constraints** (C2, C3): a floating-point type is constrained by `FP`; a matrix's storage order is a type parameter with the column-vector convention; a geometric transform is a free function rather than a member (`G1`: a matrix does not know the purpose “transform”).
-- **Acceptance** (T1): `VectorTest`, `Matrix3x3Test`, `Matrix4x4Test`, `QuaternionTest`, `Rect2Test`, `Transform3Test`.
+- **Acceptance** (T1): `VectorTest`, `PointTest`, `Matrix3x3Test`, `Matrix4x4Test`, `QuaternionTest`, `Rect2Test`, `Transform2Test`, `Transform3Test`.
 
 ### 3.2 F2 constants and predicates
 
-- **Behaviour**: `PI` / `PI_TWO` / `PI_HALF` / `PI_QUARTER`, `E` / `LOG2E` / `LOG10E` / `LN2` / `LN10`, `RAD_TO_DEG` / `DEG_TO_RAD`, `EPS<T>()`, `isZero` / `isEqual`, `normalizeAngle` (`[-π, π]`) / `normalizeAnglePositive` (`[0, 2π)`), `safeMultiply` / `safeLength` / `safeLengthSquared` (integers promoted to `double` first), and `arithmeticAdd/Sub/Multiply/Division/Nagate` (`bool` interpreted as a logical operation).
-- **Constraints** (C4): `isZero` / `isEqual` must handle `NaN` / `inf` explicitly and must never let them pass silently.
-- **Acceptance** (T2): covered together by the predicate cases in `VectorTest` / `Rect2Test` and the `isValid()` cases on the geometry side.
+- **Behaviour**: `PI` / `PI_TWO` / `PI_HALF` / `PI_QUARTER`, `E` / `LOG2E` / `LOG10E` / `LN2` / `LN10`, `RAD_TO_DEG` / `DEG_TO_RAD`, `EPS<T>()`, `isZero` / `isEqual` / `isFinite`, `normalizeAngle` (`[-π, π]`, non-finite returns NaN) / `normalizeAnglePositive` (`[0, 2π)`), `safeMultiply` / `safeLength` / `safeLengthSquared` (integers promoted to `double` first; floating length scales by the largest component), and `arithmeticAdd/Sub/Multiply/Division/Nagate` (`bool` interpreted as a logical operation).
+- **Constraints** (C4): `isZero` / `isEqual` handle `NaN` / `inf` explicitly and never let them pass silently; `isEqual` is inclusive at the tolerance boundary and avoids signed integer overflow.
+- **Acceptance** (T2): covered together by the predicate cases in `MathTest` / `VectorTest` / `Rect2Test` and the `isValid()` cases on the geometry side.
 
 ### 3.3 F4 eigen-decomposition
 
-- **Behaviour**: see 2.6.
+- **Behaviour**: see 2.6; scale-normalized Jacobi with a fixed tolerance derived from the scalar type's machine epsilon, 32 sweeps, and a final convergence check. Non-finite input returns `false` without modifying outputs.
 - **Acceptance** (T4): `EigenDecompositionTest`.
 
 ## 4. Public Interface
@@ -131,8 +132,8 @@ There is no second category in `math`. The numeric procedures (`adaptiveSimpson`
 - **C7**: a public alias is `<Noun><dim><scalar>`; `Vector2`'s alias is `Vec2*`.
 - **R1**: a value type allocates no memory by default (`VectorN` is a fixed-size array).
 - **N1**: `EPS<T>()` is specialised for `float` / `double` only and answers `0` for any other `T`.
-- **N2**: `normalizeAngle` lands in `[-π, π]` and `normalizeAnglePositive` in `[0, 2π)`.
-- **N3**: `symmetricEigen` orders eigenvalues ascending, reads the upper triangle only and normalises eigenvector signs; `false` means “did not converge within the fixed budget” and the returned basis is an approximation.
+- **N2**: `normalizeAngle` lands in `[-π, π]` and `normalizeAnglePositive` in `[0, 2π)`; non-finite input returns quiet NaN.
+- **N3**: `symmetricEigen` orders eigenvalues ascending, reads the upper triangle only and normalises eigenvector signs; `false` means “did not converge within the fixed budget” or “non-finite input”; a converged basis is orthonormal to the fixed relative tolerance.
 
 ## 6. Caveats and Traps
 
@@ -154,23 +155,23 @@ There is no second category in `math`. The numeric procedures (`adaptiveSimpson`
 
 | # | Criterion | Test case / command |
 |---|---|---|
-| T1 | the arithmetic, comparison and transform semantics of the value types | `test_math`: `VectorTest`, `Matrix3x3Test`, `Matrix4x4Test`, `QuaternionTest`, `Rect2Test`, `Transform3Test` |
-| T2 | the edges of the constants and predicates (`NaN` / `inf` / a direction) | same, plus the `isValid()` cases on the geometry side |
-| T4 | eigenvalues ascending, eigenvectors orthogonal with normalised signs, a repeated eigenvalue | `test_math`: `EigenDecompositionTest` |
-| T5 | the full suite | `build\bin\Debug\test_math.exe --gtest_brief=1` (7 suites, 36 cases) |
+| T1 | the arithmetic, comparison and transform semantics of the value types | `test_math`: `VectorTest`, `PointTest`, `Matrix3x3Test`, `Matrix4x4Test`, `QuaternionTest`, `Rect2Test`, `Transform2Test`, `Transform3Test` |
+| T2 | the edges of the constants and predicates (`NaN` / `inf` / a direction / integer extremes) | same, `MathTest` and `VectorTest` |
+| T4 | eigenvalues ascending, eigenvectors orthogonal with normalised signs, repeated and extreme-scale inputs | `test_math`: `EigenDecompositionTest` |
+| T5 | the full suite | `test_math --gtest_brief=1` |
 
 The integration, root-finding and spline-evaluation cases live in `test_geom_spatial` (`QuadratureTest`, `RootFindingTest`, `BSplineBasisTest`) together with their implementation.
 
 ## 9. Status and Evolution
 
-- **Current state**: F1–F4 are all in place; all 36 cases in `test_math` are green. Modules that depend on it: graphics, geometry, robotics, models, loaders, core (`Vec3f` as the vertex element type).
+- **Current state**: F1–F4 are all in place; `test_math` is green. Modules that depend on it: graphics, geometry, robotics, models, loaders, core (`Vec3f` as the vertex element type).
 - **Boundary**: `Continuity` and the B-spline knot model are in `geom`; root finding / integration / Bernstein evaluation are in `geom/detail`; `math` holds vocabulary only and no BOM-only placeholder header. <!-- drift-ok -->
 - **Known deviation**: the root-level mathematical constants keep all-capital names such as `PI` / `PI_TWO` / `EPSF`, which does not match the repository's “a constant uses the `k` prefix” rule (a legacy, not renamed: they appear at a great many call sites and the rename buys less than it risks). New constants follow the `k` rule.
 - **Backlog**: none. If a non-geometric consumer of root finding / integration / Bernstein evaluation appears, promote it into its own module along the reversal path of `../decisions/ADR-2026-11-06-math-keeps-only-vocabulary.md`.
 
 ## 10. References
 
-- Code: `src/base/math/sdk/vine/math/` (18 headers, no subdirectory), `src/base/math/src/` (14 instantiation units), `tests/test_math/` (7 case files, 36 cases).
+- Code: `src/base/math/sdk/vine/math/` (headers, no subdirectory), `src/base/math/src/` (explicit-instantiation units), `tests/test_math/` (`CMakeLists.txt` lists the case files).
 - Decisions: `../decisions/ADR-2026-11-06-math-keeps-only-vocabulary.md`, `../decisions/ADR-2026-11-06-spline-model-moves-to-geom.md`, `../decisions/ADR-2026-11-06-math-is-the-base-layer.md` (superseded), `../decisions/ADR-2026-11-06-shared-numeric-kernels-in-math.md` (superseded).
 - Related design: `geometry-module.md` (the geometry side's directories, naming and shared sub-tree), `geometry-intersection.md` 2.7 (why the root finder sits on the geometry side), `geometry-primitives.md` 2.7 (why `symmetricEigen` does not go into geometry).
 - Postmortem: `../bugs/spline-knotspan-hang.md` (`knotSpan` looping forever; the header lives in geometry now).

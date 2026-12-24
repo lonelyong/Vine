@@ -47,7 +47,7 @@ class Vector2 {
      * @param xx X component.
      * @param yy Y component.
      */
-    void set(T xx, T yy)
+    constexpr void set(T xx, T yy)
     {
         x = xx;
         y = yy;
@@ -58,7 +58,7 @@ class Vector2 {
      * @param xx Output X component.
      * @param yy Output Y component.
      */
-    void get(T& xx, T& yy) const
+    constexpr void get(T& xx, T& yy) const
     {
         xx = x;
         yy = y;
@@ -120,36 +120,25 @@ class Vector2 {
 
     /**
      * @brief Calculate the angle between this vector and another vector.
-     * @param other the other vector.
-     * @return the angle in radians.
-     *         only for real types (floating point and integers) not boolean.
+     *
+     * Uses the normalized-vector identity angle = 2 * atan2(|u - v|, |u + v|), which stays accurate near 0 and π
+     * and works for integer inputs through the floating-point return type. A zero vector yields angle 0.
+     *
+     * @param other The other vector.
+     * @return Angle in radians in [0, π], or 0 when either vector is zero.
      */
     constexpr TypeF<T> angleTo(const Vector2<T>& other) const requires(Real<T>)
     {
-        /**
-         * Algorithm: θ = atan2(|a × b|, a·b)
-         *
-         * In 2D, the cross product is a scalar: a × b = x₁y₂ - y₁x₂
-         * The magnitude |a × b| = |a||b|sinθ
-         *
-         * Therefore:
-         *   θ = atan2(|a||b|sinθ, |a||b|cosθ)
-         *     = atan2(|a × b|, a·b)
-         *
-         * Result range [0, π]:
-         *   dot > 0 (same direction)     → angle in [0, π/2)
-         *   dot = 0 (orthogonal)         → angle = π/2
-         *   dot < 0 (opposite direction) → angle in (π/2, π]
-         *
-         * This approach is numerically stable compared to acos(dot/(|a||b|))
-         * which suffers from precision loss when vectors are nearly parallel.
-         */
+        using ft = TypeF<T>;
 
-        using ft   = TypeF<T>;
-        auto dot   = static_cast<ft>(x) * static_cast<ft>(other.x) + static_cast<ft>(y) * static_cast<ft>(other.y);
-        auto cross = static_cast<ft>(x) * static_cast<ft>(other.y) - static_cast<ft>(y) * static_cast<ft>(other.x);
+        Vector2<ft> self(static_cast<ft>(x), static_cast<ft>(y));
+        Vector2<ft> target(static_cast<ft>(other.x), static_cast<ft>(other.y));
+        if (self.isZero() || target.isZero())
+            return ft(0);
 
-        return std::atan2(std::abs(cross), dot);
+        self.normalize();
+        target.normalize();
+        return ft(2) * std::atan2((self - target).length(), (self + target).length());
     }
 
     /**
@@ -171,17 +160,29 @@ class Vector2 {
      */
     constexpr T normalize() requires(FP<T>)
     {
-        auto len = length();
-
-        if (len == T(0)) {
-            x = T(0);
-            y = T(0);
-        }
-        else {
+        if (!math::isFinite(x) || !math::isFinite(y)) {
+            const T len = length();
             x /= len;
             y /= len;
+            return len;
         }
-        return len;
+
+        const T ax    = std::abs(x);
+        const T ay    = std::abs(y);
+        const T scale = (ax > ay) ? ax : ay;
+        if (scale == T(0)) {
+            x = T(0);
+            y = T(0);
+            return T(0);
+        }
+
+        const T sx   = x / scale;
+        const T sy   = y / scale;
+        const T norm = std::sqrt(sx * sx + sy * sy);
+        const T inv  = T(1) / norm;
+        x            = sx * inv;
+        y            = sy * inv;
+        return scale * norm;
     }
 
     /**
@@ -218,6 +219,15 @@ class Vector2 {
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(x, eps) && math::isZero<T>(y, eps);
+    }
+
+    /**
+     * @brief Check whether both components are finite.
+     * @return True when x and y are finite (not NaN or ±Inf).
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        return math::isFinite(x) && math::isFinite(y);
     }
 
     /**

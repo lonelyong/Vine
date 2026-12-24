@@ -15,15 +15,14 @@ TMPL_PREFIX Matrix4x4<T, Order> rotate(const Vector3<T>& axis, T angle)
     //   and perpendicular parts:  v' = v∥ + cos(θ)·v⊥ + sin(θ)·(k × v)
     //   Matrix form:  R = I + sin(θ)·[k]× + (1-cos(θ))·[k]×²
     //   e.g. R(0,0) = (1-c)x² + c,  R(1,0) = (1-c)xy + sin(θ)z
-    //   Zero angle or zero-length axis → identity.
+    //   Zero angle or zero axis → identity.
     Matrix4x4<T, Order> m;
-    // Zero rotation or degenerate axis → identity.
-    if (angle == T(0) || math::isZero(axis.length2(), EPS<T>())) {
+    if (angle == T(0) || axis.isZero()) {
         m.makeIdentity();
         return m;
     }
 
-    auto naxis = axis;
+    Vector3<T> naxis = axis;
     naxis.normalize();
 
     const auto c  = std::cos(angle); // cos(θ)
@@ -61,36 +60,34 @@ TMPL_PREFIX Matrix4x4<T, Order> rotate(const Vector3<T>& axis, T angle)
 TMPL_PREFIX Matrix4x4<T, Order> lookAt(const Point3<T>& eye, const Point3<T>& target, const Vector3<T>& up)
 {
     Matrix4x4<T, Order> m;
+
     // Camera backward direction (+Z)
     Vector3<T> f = eye - target;
-
-    // Foward is invalid
-    if (math::isZero(f.normalize(), EPS<T>())) {
-        return {};
+    if (f.normalize() == T(0)) {
+        m.makeIdentity();
+        return m;
     }
 
-    // Camera right direction (+X)
-    Vector3<T> s = up.cross(f);
+    // Camera right direction (+X); normalize up first so its magnitude cannot
+    // make a valid direction look parallel and the parallel check is scale-free.
+    Vector3<T> up_dir = up;
+    up_dir.normalize();
+    Vector3<T> s = up_dir.cross(f);
 
-    // up is parallel to forward
     if (math::isZero(s.length2(), EPS<T>())) {
-
-        // Pick the axis least parallel to f
+        // Pick the axis least parallel to f.
         Vector3<T> ref;
 
         const auto ax = std::abs(f.x);
         const auto ay = std::abs(f.y);
         const auto az = std::abs(f.z);
 
-        if (ax <= ay && ax <= az) {
+        if (ax <= ay && ax <= az)
             ref = Vector3<T>(T(1), T(0), T(0));
-        }
-        else if (ay <= az) {
+        else if (ay <= az)
             ref = Vector3<T>(T(0), T(1), T(0));
-        }
-        else {
+        else
             ref = Vector3<T>(T(0), T(0), T(1));
-        }
 
         s = ref.cross(f);
     }
@@ -100,8 +97,6 @@ TMPL_PREFIX Matrix4x4<T, Order> lookAt(const Point3<T>& eye, const Point3<T>& ta
     // True camera up direction (+Y)
     Vector3<T> u = f.cross(s);
     u.normalize();
-
-    m = {};
 
     // Rotation part
     m(0, 0) = s.x;
@@ -120,6 +115,11 @@ TMPL_PREFIX Matrix4x4<T, Order> lookAt(const Point3<T>& eye, const Point3<T>& ta
     m(0, 3) = -s.dot(Vector3<T>(eye.x, eye.y, eye.z));
     m(1, 3) = -u.dot(Vector3<T>(eye.x, eye.y, eye.z));
     m(2, 3) = -f.dot(Vector3<T>(eye.x, eye.y, eye.z));
+
+    m(3, 0) = T(0);
+    m(3, 1) = T(0);
+    m(3, 2) = T(0);
+    m(3, 3) = T(1);
 
     return m;
 }
@@ -212,135 +212,91 @@ TMPL_PREFIX bool decompose(const Matrix4x4<T, Order>& m, Vector3<T>& t, Quaterni
 {
     using namespace math;
 
-    // ---- translation --------------------------------------------------------
-    // Works for any affine matrix: translation, TRS, reflection, projection.
-    // For pure rotation / pure scale this simply reads (0,0,0).
-    t.x = m(0, 3);
-    t.y = m(1, 3);
-    t.z = m(2, 3);
-
-    // ---- reject non-affine --------------------------------------------------
-    // Projection / perspective matrices do not have the [0 0 0 1] bottom row
-    // and cannot be decomposed into TRS.
-    if (!m.isAffine(EPS<T>()))
+    if (!m.isFinite() || !m.isAffine(EPS<T>()))
         return false;
 
-    // ---- scale --------------------------------------------------------------
-    // Column vectors of the 3×3 upper-left block.
-    //   Pure rotation:              columns are orthonormal → scale = (1,1,1)
-    //   Pure scale:                 columns are axis-aligned → scale = diag
-    //   Rotation × Scale (R·S):     column lengths are the true scale factors
-    //   Reflection (axis-aligned):  column lengths stay 1, the sign is recovered
-    //                               later via the handedness check
+    const Vector3<T> translation(m(0, 3), m(1, 3), m(2, 3));
+
+    // Column lengths are the per-axis scale factors. They are computed before
+    // normalization so reflection can move a minus sign into s.x.
     const Vector3<T> cx(m(0, 0), m(1, 0), m(2, 0));
     const Vector3<T> cy(m(0, 1), m(1, 1), m(2, 1));
     const Vector3<T> cz(m(0, 2), m(1, 2), m(2, 2));
 
-    const T col0_len = std::sqrt(cx.length2());
-    const T col1_len = std::sqrt(cy.length2());
-    const T col2_len = std::sqrt(cz.length2());
-
-    s.x = col0_len;
-    s.y = col1_len;
-    s.z = col2_len;
-
-    // ---- reject degenerate --------------------------------------------------
-    // A zero-length column means the matrix collapses a dimension (e.g. zero
-    // scale on an axis).  No meaningful decomposition possible.
-    if (math::isZero(col0_len, EPS<T>()) || math::isZero(col1_len, EPS<T>()) || math::isZero(col2_len, EPS<T>()))
+    const T col0_len = safeLength(cx.x, cx.y, cx.z);
+    const T col1_len = safeLength(cy.x, cy.y, cy.z);
+    const T col2_len = safeLength(cz.x, cz.y, cz.z);
+    if (col0_len == T(0) || col1_len == T(0) || col2_len == T(0))
         return false;
 
-    // ---- normalize columns → orthonormal R ----------------------------------
+    Vector3<T> scale_out(col0_len, col1_len, col2_len);
+
     // Dividing each column by its length factors out scale, leaving the
-    // rotation part R.  For pure rotation or reflection this is a no-op
-    // (lengths are already 1).
-    const T inv0 = T(1) / col0_len;
-    const T inv1 = T(1) / col1_len;
-    const T inv2 = T(1) / col2_len;
+    // linear part R. Pure rotation/reflection is already unit length.
+    T m00 = cx.x / col0_len, m10 = cx.y / col0_len, m20 = cx.z / col0_len;
+    T m01 = cy.x / col1_len, m11 = cy.y / col1_len, m21 = cy.z / col1_len;
+    T m02 = cz.x / col2_len, m12 = cz.y / col2_len, m22 = cz.z / col2_len;
 
-    T m00 = cx.x * inv0, m10 = cx.y * inv0, m20 = cx.z * inv0;
-    T m01 = cy.x * inv1, m11 = cy.y * inv1, m21 = cy.z * inv1;
-    T m02 = cz.x * inv2, m12 = cz.y * inv2, m22 = cz.z * inv2;
-
-    // ---- reject shear -------------------------------------------------------
-    // After removing scale, columns must be mutually orthogonal.  If not, the
+    // After removing scale, columns must be mutually orthogonal; otherwise the
     // matrix contains shear and cannot be expressed as R·S.
     if (!math::isZero(m00 * m01 + m10 * m11 + m20 * m21, EPS<T>()) || !math::isZero(m00 * m02 + m10 * m12 + m20 * m22, EPS<T>()) ||
         !math::isZero(m01 * m02 + m11 * m12 + m21 * m22, EPS<T>()))
-    {
-        r = Quaternion<T>(T(0), T(0), T(0), T(1));
         return false;
-    }
 
-    // ---- handle reflection --------------------------------------------------
-    // A pure reflection (e.g. scale(-1, 1, 1)) yields an orthonormal matrix
-    // with determinant −1.  The trace method below assumes a right-handed
-    // rotation (det = +1).  We move the minus sign into s.x and flip the
-    // first column so that the remaining matrix is a proper rotation.
-    //   Reflection:          det < 0 → flip sign,    s contains the minus
-    //   Rotation × Reflection:  same handling; handedness check catches it
-    if (!math::isEqual(m00 * (m11 * m22 - m21 * m12) - m10 * (m01 * m22 - m21 * m02) + m20 * (m01 * m12 - m11 * m02), T(1), EPS<T>())) {
+    // A normalized orthogonal matrix has determinant ±1. Move a reflection's
+    // minus sign into s.x so the remaining matrix is a proper rotation.
+    const T det = m00 * (m11 * m22 - m21 * m12) - m10 * (m01 * m22 - m21 * m02) + m20 * (m01 * m12 - m11 * m02);
+    if (math::isEqual(det, T(-1), EPS<T>())) {
         m00 = -m00;
         m10 = -m10;
         m20 = -m20;
-        s.x = -s.x;
+        scale_out.x = -scale_out.x;
+    }
+    else if (!math::isEqual(det, T(1), EPS<T>())) {
+        return false;
     }
 
-    // ---- rotation: orthonormal matrix → quaternion (trace method) ----------
-    //   trace(R) = 3 - 4(x² + y² + z²) = 4w² - 1  →  w = ½√(1 + trace)
-    //   Similarly, x = ½√(1 + m00 - m11 - m22), etc.
-    //   The largest component is computed first to avoid division by a small
-    //   number; the other three are derived from off-diagonal elements.
+    // Orthonormal matrix → quaternion. The branch on the largest diagonal term
+    // keeps the divisor away from zero for rotations near 180°.
     const auto trace = m00 + m11 + m22;
 
     Quaternion<T> quat;
     if (trace > T(0)) {
-        // w is the largest component; compute w first.
-        const auto s = T(2) * std::sqrt(trace + T(1)); // s = 4w
-        quat.w       = T(0.25) * s;                    // w = s/4
-        quat.x       = (m21 - m12) / s;                // x = (m21-m12)/(4w)
-        quat.y       = (m02 - m20) / s;
-        quat.z       = (m10 - m01) / s;
+        const auto factor = T(2) * std::sqrt(trace + T(1));
+        quat.w            = T(0.25) * factor;
+        quat.x            = (m21 - m12) / factor;
+        quat.y            = (m02 - m20) / factor;
+        quat.z            = (m10 - m01) / factor;
     }
     else if (m00 > m11 && m00 > m22) {
-        // x is the largest component; compute x first.
-        const auto s = T(2) * std::sqrt(T(1) + m00 - m11 - m22); // s = 4x
-        quat.w       = (m21 - m12) / s;
-        quat.x       = T(0.25) * s;
-        quat.y       = (m01 + m10) / s; // from m01+m10 = 4xy
-        quat.z       = (m02 + m20) / s;
+        const auto factor = T(2) * std::sqrt(T(1) + m00 - m11 - m22);
+        quat.w            = (m21 - m12) / factor;
+        quat.x            = T(0.25) * factor;
+        quat.y            = (m01 + m10) / factor;
+        quat.z            = (m02 + m20) / factor;
     }
     else if (m11 > m22) {
-        // y is the largest component; compute y first.
-        const auto s = T(2) * std::sqrt(T(1) + m11 - m00 - m22); // s = 4y
-        quat.w       = (m02 - m20) / s;
-        quat.x       = (m01 + m10) / s;
-        quat.y       = T(0.25) * s;
-        quat.z       = (m12 + m21) / s;
+        const auto factor = T(2) * std::sqrt(T(1) + m11 - m00 - m22);
+        quat.w            = (m02 - m20) / factor;
+        quat.x            = (m01 + m10) / factor;
+        quat.y            = T(0.25) * factor;
+        quat.z            = (m12 + m21) / factor;
     }
     else {
-        // z is the largest component; compute z first.
-        const auto s = T(2) * std::sqrt(T(1) + m22 - m00 - m11); // s = 4z
-        quat.w       = (m10 - m01) / s;
-        quat.x       = (m02 + m20) / s;
-        quat.y       = (m12 + m21) / s;
-        quat.z       = T(0.25) * s;
+        const auto factor = T(2) * std::sqrt(T(1) + m22 - m00 - m11);
+        quat.w            = (m10 - m01) / factor;
+        quat.x            = (m02 + m20) / factor;
+        quat.y            = (m12 + m21) / factor;
+        quat.z            = T(0.25) * factor;
     }
 
-    // Step 4: Normalize the quaternion to compensate for any accumulated
-    //         floating-point drift in the matrix.
-    const auto q_len2 = quat.x * quat.x + quat.y * quat.y + quat.z * quat.z + quat.w * quat.w;
-    if (math::isZero(q_len2, EPS<T>())) {
-        r = Quaternion<T>(T(0), T(0), T(0), T(1));
+    if (quat.length2() == T(0))
         return false;
-    }
+    quat.normalize();
 
-    const auto inv_len = T(1) / std::sqrt(q_len2);
-    quat.x *= inv_len;
-    quat.y *= inv_len;
-    quat.z *= inv_len;
-    quat.w *= inv_len;
+    t = translation;
     r = quat;
+    s = scale_out;
     return true;
 }
 

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 #include "Math.hpp"
@@ -26,14 +27,15 @@ VN_MATH_NS_BEGIN
  * - Repeated eigenvalues make the basis non-unique: any orthonormal basis of that eigenspace is a valid answer.
  *
  * @warning
- * - The sweep budget is fixed; a false return means the off-diagonal entries did not reach the tolerance, and the
- *   returned basis should be treated as approximate.
+ * - The sweep budget is fixed at 32 sweeps. A false return means convergence was not reached; outputs still hold
+ *   the best approximation. A non-finite input returns false without modifying outputs.
  *
  * @note
- * - It sits in the root namespace rather than in `numeric` because the accuracy target is **not** the caller's: the
- *   budget is fixed and the relative tolerance is `4 * EPS<T>()`. The split is "who sets the target", not "does it
- *   iterate" - a process with a caller-supplied `tolerance` / `max_iterations` that may answer `std::nullopt` lives in
- *   `numeric` (ADR-2026-11-06-shared-numeric-kernels-in-math).
+ * - It sits in the root namespace rather than in `numeric` because the accuracy target is **not** the caller's.
+ *   The matrix is normalized by its largest entry before Jacobi, and the relative off-diagonal target is
+ *   `8 * numeric_limits<T>::epsilon()`; eigenvalues are scaled back afterward. The split is "who sets the target",
+ *   not "does it iterate" - a process with a caller-supplied `tolerance` / `max_iterations` that may answer
+ *   `std::nullopt` lives in `numeric` (ADR-2026-11-06-shared-numeric-kernels-in-math).
  *
  * @param m            Symmetric matrix.
  * @param eigenvalues  Ascending spectrum.
@@ -43,38 +45,55 @@ VN_MATH_NS_BEGIN
 template <FP T, typename Order>
 bool symmetricEigen(const Matrix3x3<T, Order>& m, std::array<T, 3>& eigenvalues, Matrix3x3<T>* eigenvectors = nullptr)
 {
-    constexpr int kMaxSweeps = 16;
+    constexpr int kMaxSweeps = 32;
     constexpr int kSize      = 3;
+    constexpr T   kTolerance = T(8) * std::numeric_limits<T>::epsilon();
 
     T a[kSize][kSize];
+    T scale = T(0);
     for (int i = 0; i < kSize; ++i) {
         for (int j = i; j < kSize; ++j) {
-            a[i][j] = a[j][i] = m(i, j);
+            const T value = m(i, j);
+            if (!math::isFinite(value))
+                return false;
+            a[i][j] = a[j][i] = value;
+            const T magnitude = std::abs(value);
+            if (magnitude > scale)
+                scale = magnitude;
         }
     }
 
-    // Columns of v accumulate the rotations, so they end up as the eigenvectors.
+    if (scale == T(0)) {
+        eigenvalues = { T(0), T(0), T(0) };
+        if (eigenvectors != nullptr)
+            *eigenvectors = Matrix3x3<T>();
+        return true;
+    }
+
+    // Jacobi iterations run on a normalized matrix so the convergence test is
+    // relative to the matrix magnitude and intermediate squares cannot overflow
+    // or underflow. Eigenvalues are scaled back after convergence.
+    for (int i = 0; i < kSize; ++i) {
+        for (int j = 0; j < kSize; ++j)
+            a[i][j] /= scale;
+    }
+
     T v[kSize][kSize] = { { T(1), T(0), T(0) }, { T(0), T(1), T(0) }, { T(0), T(0), T(1) } };
 
-    const T tolerance = EPS<T>() * T(4);
-    bool    converged = false;
-    for (int sweep = 0; sweep < kMaxSweeps; ++sweep) {
-        const T off_diagonal = std::sqrt(a[0][1] * a[0][1] + a[0][2] * a[0][2] + a[1][2] * a[1][2]);
-        const T scale = std::abs(a[0][0]) + std::abs(a[1][1]) + std::abs(a[2][2]);
-        if (off_diagonal <= tolerance * std::max(T(1), scale)) {
-            converged = true;
-            break;
-        }
+    auto offDiagonalNorm = [&a]() {
+        return std::sqrt(a[0][1] * a[0][1] + a[0][2] * a[0][2] + a[1][2] * a[1][2]);
+    };
 
+    bool converged = offDiagonalNorm() <= kTolerance;
+    for (int sweep = 0; sweep < kMaxSweeps && !converged; ++sweep) {
         for (int p = 0; p < kSize - 1; ++p) {
             for (int q = p + 1; q < kSize; ++q) {
-                if (a[p][q] == T(0)) {
+                if (a[p][q] == T(0))
                     continue;
-                }
 
-                // Rotation that zeroes a[p][q]: the smaller root is chosen for stability.
+                // Rotation that zeroes a[p][q]; choose the smaller root for stability.
                 const T theta = (a[q][q] - a[p][p]) / (T(2) * a[p][q]);
-                const T t     = (theta >= T(0) ? T(1) : T(-1)) / (std::abs(theta) + std::sqrt(theta * theta + T(1)));
+                const T t     = (theta >= T(0) ? T(1) : T(-1)) / (std::abs(theta) + std::hypot(theta, T(1)));
                 const T c     = T(1) / std::sqrt(t * t + T(1));
                 const T s     = t * c;
 
@@ -98,6 +117,7 @@ bool symmetricEigen(const Matrix3x3<T, Order>& m, std::array<T, 3>& eigenvalues,
                 }
             }
         }
+        converged = offDiagonalNorm() <= kTolerance;
     }
 
     // Ascending order: a plain selection sort over three entries keeps the pairing with v explicit.
@@ -111,7 +131,7 @@ bool symmetricEigen(const Matrix3x3<T, Order>& m, std::array<T, 3>& eigenvalues,
     }
 
     for (int i = 0; i < kSize; ++i) {
-        eigenvalues[i] = a[order[i]][order[i]];
+        eigenvalues[i] = a[order[i]][order[i]] * scale;
     }
 
     if (eigenvectors != nullptr) {

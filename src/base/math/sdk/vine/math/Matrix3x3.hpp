@@ -2,7 +2,8 @@
 
 #include "math_global.hpp"
 
-#include <cstring>
+#include <cassert>
+#include <type_traits>
 #include <utility>
 
 #include "Math.hpp"
@@ -192,11 +193,22 @@ class Matrix3x3 {
 
     /**
      * @brief Invert the matrix in place.
+     *
+     * @details
+     * - Runs the adjugate on a scale-normalized copy, so uniform scaling does not change whether the matrix is
+     *   considered invertible.
+     * - Singularity is tested by the Hadamard ratio `|det| / (|col0||col1||col2|)`: 1 for orthogonal axes and 0 as
+     *   the columns become linearly dependent.
+     *
+     * @return True when a finite inverse was written; false for singular, non-finite or numerically rank-deficient
+     *         matrices, leaving the matrix unchanged.
      */
     bool invert();
 
     /**
-     * @brief Return an inverted copy.
+     * @brief Return an inverted copy, or a copy of the original if inversion fails.
+     *
+     * @return Inverted matrix when invert() succeeds; otherwise an unchanged copy.
      */
     constexpr Matrix3x3 inverted() const
     {
@@ -277,14 +289,52 @@ class Matrix3x3 {
         return true;
     }
 
+    /**
+     * @brief Check whether all matrix elements are finite.
+     * @return True when no element is NaN or ±Inf.
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        for (int i = 0; i < 9; ++i)
+            if (!math::isFinite(data[i]))
+                return false;
+        return true;
+    }
+
+    /**
+     * @brief Exact element-wise equality.
+     *
+     * @param right Right-hand matrix.
+     * @return True when every element is exactly equal.
+     */
+    constexpr bool operator==(const Matrix3x3& right) const
+    {
+        for (int i = 0; i < 9; ++i) {
+            if (data[i] != right.data[i])
+                return false;
+        }
+        return true;
+    }
+
+    /**
+     * @brief Exact element-wise inequality.
+     *
+     * @param right Right-hand matrix.
+     * @return True when any element differs.
+     */
+    constexpr bool operator!=(const Matrix3x3& right) const
+    {
+        return !(*this == right);
+    }
+
   public:
     /**
      * @brief Read matrix element by row and column.
      */
     T operator()(int row, int col) const
     {
-        assert(row < 3);
-        assert(col < 3);
+        assert(row >= 0 && row < 3);
+        assert(col >= 0 && col < 3);
         return element(row, col);
     }
 
@@ -293,8 +343,8 @@ class Matrix3x3 {
      */
     T& operator()(int row, int col)
     {
-        assert(row < 3);
-        assert(col < 3);
+        assert(row >= 0 && row < 3);
+        assert(col >= 0 && col < 3);
         return element(row, col);
     }
 

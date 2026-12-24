@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 
 #include <vine/math/EigenDecomposition.hpp>
 #include <vine/math/Matrix3x3.hpp>
@@ -135,4 +136,65 @@ TEST(EigenDecomposition, RepeatedEigenvaluesStillGiveAnOrthonormalBasis)
     EXPECT_DOUBLE_EQ(values[1], 5.0);
     EXPECT_DOUBLE_EQ(values[2], 5.0);
     expectOrthonormalBasis(vectors, 1e-12);
+}
+
+TEST(EigenDecomposition, TinyScaleKeepsTheRelativeSpectrum)
+{
+    // The old absolute block test saw every off-diagonal entry as zero at this scale.
+    constexpr double scale = 1.0e-12;
+    const Matrix3x3<double> m(2.0 * scale, 1.0 * scale, 0.0, 1.0 * scale, 2.0 * scale, 0.0, 0.0, 0.0, 3.0 * scale);
+
+    std::array<double, 3> values{};
+    Matrix3x3<double>     vectors;
+    ASSERT_TRUE(symmetricEigen(m, values, &vectors));
+
+    EXPECT_NEAR(values[0] / scale, 1.0, 1e-12);
+    EXPECT_NEAR(values[1] / scale, 3.0, 1e-12);
+    EXPECT_NEAR(values[2] / scale, 3.0, 1e-12);
+    expectOrthonormalBasis(vectors, 1e-12);
+
+    const Matrix3x3<double> rebuilt = reconstruct(vectors, values);
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            EXPECT_NEAR(rebuilt(i, j) / scale, m(i, j) / scale, 1e-12);
+        }
+    }
+}
+
+TEST(EigenDecomposition, HugeScaleConvergesWithoutIntermediateOverflow)
+{
+    constexpr double scale = 1.0e200;
+    const Matrix3x3<double> m(4.0 * scale, 1.0 * scale, 2.0 * scale, 1.0 * scale, 5.0 * scale, 3.0 * scale, 2.0 * scale, 3.0 * scale, 6.0 * scale);
+
+    std::array<double, 3> values{};
+    Matrix3x3<double>     vectors;
+    ASSERT_TRUE(symmetricEigen(m, values, &vectors));
+    expectOrthonormalBasis(vectors, 1e-12);
+
+    const Matrix3x3<double> rebuilt = reconstruct(vectors, values);
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            EXPECT_NEAR(rebuilt(i, j) / scale, m(i, j) / scale, 1e-12);
+        }
+    }
+}
+
+TEST(EigenDecomposition, RejectsNonFiniteInputWithoutTouchingOutputs)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const Matrix3x3<double> m(2.0, nan, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0);
+
+    std::array<double, 3> values{ 7.0, 8.0, 9.0 };
+    Matrix3x3<double>     vectors;
+    vectors(0, 0) = 5.0;
+    vectors(1, 1) = 6.0;
+    vectors(2, 2) = 7.0;
+
+    EXPECT_FALSE(symmetricEigen(m, values, &vectors));
+    EXPECT_DOUBLE_EQ(values[0], 7.0);
+    EXPECT_DOUBLE_EQ(values[1], 8.0);
+    EXPECT_DOUBLE_EQ(values[2], 9.0);
+    EXPECT_DOUBLE_EQ(vectors(0, 0), 5.0);
+    EXPECT_DOUBLE_EQ(vectors(1, 1), 6.0);
+    EXPECT_DOUBLE_EQ(vectors(2, 2), 7.0);
 }

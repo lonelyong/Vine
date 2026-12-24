@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include <vine/math/Math.hpp>
 #include <vine/math/Quaternion.hpp>
 
@@ -307,4 +309,79 @@ TEST(Quaternion, slerp)
         EXPECT_NEAR(result.z, std::sin(PI / 8.0), EPS);
         EXPECT_NEAR(result.w, std::cos(PI / 8.0), EPS);
     }
+}
+
+TEST(Quaternion, MakeRotatePreservesSmallRotationsAndScalesDirections)
+{
+    constexpr double PI_LOCAL = 3.14159265358979323846;
+    constexpr double small_angle = 5.0e-5;
+
+    const Quatd small(Vec3d(1.0, 0.0, 0.0), Vec3d(std::cos(small_angle), std::sin(small_angle), 0.0));
+    EXPECT_NEAR(small.z, std::sin(small_angle * 0.5), 2e-15);
+    EXPECT_NEAR(small.w, std::cos(small_angle * 0.5), 2e-15);
+
+    const Quatd huge(Vec3d(1.0e300, 0.0, 0.0), Vec3d(0.0, 1.0e300, 0.0));
+    const Quatd tiny(Vec3d(1.0e-300, 0.0, 0.0), Vec3d(0.0, 1.0e-300, 0.0));
+    EXPECT_NEAR(huge.z, std::sin(PI_LOCAL / 4.0), 1e-12);
+    EXPECT_NEAR(huge.w, std::cos(PI_LOCAL / 4.0), 1e-12);
+    EXPECT_NEAR(tiny.z, std::sin(PI_LOCAL / 4.0), 1e-12);
+    EXPECT_NEAR(tiny.w, std::cos(PI_LOCAL / 4.0), 1e-12);
+
+    const Quatd zero_to(0.0, 0.0, 0.0, 1.0);
+    Quatd       from_zero(Vec3d(0.0, 0.0, 0.0), Vec3d(1.0, 0.0, 0.0));
+    Quatd       to_zero(Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 0.0, 0.0));
+    EXPECT_TRUE(from_zero.isIdentity());
+    EXPECT_TRUE(to_zero.isIdentity());
+    EXPECT_TRUE(zero_to.isIdentity());
+}
+
+TEST(Quaternion, GetRotateIsCanonicalForBothHemispheres)
+{
+    constexpr double PI_LOCAL = 3.14159265358979323846;
+
+    double    angle = 123.0;
+    Vec3d     axis(9.0, 8.0, 7.0);
+    const Quatd identity;
+    identity.getRotate(angle, axis);
+    EXPECT_NEAR(angle, 0.0, 1e-15);
+    EXPECT_NEAR(axis.x, 1.0, 1e-15);
+    EXPECT_NEAR(axis.y, 0.0, 1e-15);
+    EXPECT_NEAR(axis.z, 0.0, 1e-15);
+
+    const Quatd negated_identity(0.0, 0.0, 0.0, -1.0);
+    negated_identity.getRotate(angle, axis);
+    EXPECT_NEAR(angle, 0.0, 1e-15);
+    EXPECT_NEAR(axis.x, 1.0, 1e-15);
+    EXPECT_NEAR(axis.y, 0.0, 1e-15);
+    EXPECT_NEAR(axis.z, 0.0, 1e-15);
+
+    const Quatd three_quarter_turn(3.0 * PI_LOCAL / 2.0, Vec3d(0.0, 0.0, 1.0));
+    three_quarter_turn.getRotate(angle, axis);
+    EXPECT_NEAR(angle, PI_LOCAL / 2.0, 1e-12);
+    EXPECT_NEAR(axis.x, 0.0, 1e-12);
+    EXPECT_NEAR(axis.y, 0.0, 1e-12);
+    EXPECT_NEAR(axis.z, -1.0, 1e-12);
+    EXPECT_LE(angle, PI_LOCAL + 1e-12);
+}
+
+TEST(Quaternion, NormalizeHandlesExtremeMagnitudes)
+{
+    Quatd huge(1.0e300, 0.0, 0.0, 0.0);
+    huge.normalize();
+    EXPECT_NEAR(huge.x, 1.0, 1e-12);
+    EXPECT_NEAR(huge.y, 0.0, 1e-12);
+    EXPECT_NEAR(huge.length(), 1.0, 1e-12);
+
+    Quatd tiny(0.0, 0.0, 1.0e-300, 0.0);
+    const Quatd normalized_tiny = tiny.normalized();
+    EXPECT_NEAR(normalized_tiny.z, 1.0, 1e-12);
+    EXPECT_NEAR(normalized_tiny.length(), 1.0, 1e-12);
+
+    const Quatd zero(0.0, 0.0, 0.0, 0.0);
+    EXPECT_TRUE(zero.normalized().isIdentity());
+
+    const Quatd tiny_inverse = Quatd(1.0e-300, 0.0, 0.0, 0.0).inverted();
+    EXPECT_TRUE(std::isfinite(tiny_inverse.x));
+    EXPECT_NEAR(tiny_inverse.x / -1.0e300, 1.0, 1e-12);
+    EXPECT_NEAR(tiny_inverse.w, 0.0, 1e-12);
 }

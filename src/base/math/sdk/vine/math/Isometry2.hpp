@@ -84,6 +84,15 @@ class Isometry2 {
     Isometry2<T>  operator*(const Isometry2<T>& right) const;
     Isometry2<T>& operator*=(const Isometry2<T>& right);
 
+    /**
+     * @brief Check whether translation and rotation angle are finite.
+     * @return True when translation.x/y and angle are finite (not NaN or ±Inf).
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        return translation.isFinite() && math::isFinite(angle);
+    }
+
   public:
     Point2<T> translation; // Translation offset.
     T         angle;       // Rotation angle in radians (CCW).

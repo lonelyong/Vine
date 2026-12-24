@@ -1,10 +1,13 @@
 set(TEST_NAME test_math)
 set(SRC_FILE_LIST
 	EigenDecompositionTest.cpp
+	MathTest.cpp
 	Matrix3x3Test.cpp
 	Matrix4x4Test.cpp
+	PointTest.cpp
 	QuaternionTest.cpp
 	Rect2Test.cpp
+	Transform2Test.cpp
 	Transform3Test.cpp
 	VectorTest.cpp
 )

@@ -272,72 +272,24 @@ class Vector3 {
     /**
      * @brief Computes the angle between this vector and another.
      *
-     * The angle is computed using the numerically stable atan2 formulation:
-     *
-     *     θ = atan2(|a × b|, a · b)
-     *
-     * This avoids the precision loss of acos(dot / (|a|·|b|)) when the
-     * two vectors are nearly parallel or anti-parallel, where the argument
-     * to acos can exceed [-1, 1] due to floating-point rounding.
-     *
-     * This operation is enabled only for arithmetic types excluding bool.
+     * Uses the normalized-vector identity angle = 2 * atan2(|u - v|, |u + v|), which avoids both acos precision loss
+     * near 0/π and the overflow/cancellation of the squared-norm formula. A zero vector yields angle 0.
      *
      * @param other The other vector.
-     * @return The angle in radians, in the range [0, π].
+     * @return Angle in radians in [0, π], or 0 when either vector is zero.
      */
     constexpr TypeF<T> angleTo(const Vector3<T>& other) const requires(Real<T>)
     {
-        /**
-         * Compute the angle between two vectors using atan2:
-         *
-         *   angle = atan2(sin_component, dot_product)
-         *
-         * Derivation:
-         *   cos(angle) = (a · b) / (|a||b|)
-         *
-         *   sin²(angle) = 1 - cos²(angle)
-         *               = 1 - (a · b)² / (|a|²|b|²)
-         *               = (|a|²|b|² - (a · b)²) / (|a|²|b|²)
-         *
-         *   Therefore:
-         *     |a||b|sin(angle) = sqrt(|a|²|b|² - (a · b)²)
-         *
-         *   Since:
-         *     |a||b|cos(angle) = a · b
-         *
-         *   The angle can be computed as:
-         *
-         *     angle = atan2(
-         *         sqrt(|a|²|b|² - (a · b)²),
-         *         a · b
-         *     )
-         *
-         * This method is more numerically stable than:
-         *
-         *     acos((a · b) / (|a||b|))
-         *
-         * because acos loses precision when vectors are nearly parallel
-         * or anti-parallel.
-         */
-
         using ft = TypeF<T>;
 
-        const ft x1 = static_cast<ft>(x);
-        const ft y1 = static_cast<ft>(y);
-        const ft z1 = static_cast<ft>(z);
+        Vector3<ft> self(static_cast<ft>(x), static_cast<ft>(y), static_cast<ft>(z));
+        Vector3<ft> target(static_cast<ft>(other.x), static_cast<ft>(other.y), static_cast<ft>(other.z));
+        if (self.isZero() || target.isZero())
+            return ft(0);
 
-        const ft x2 = static_cast<ft>(other.x);
-        const ft y2 = static_cast<ft>(other.y);
-        const ft z2 = static_cast<ft>(other.z);
-
-        const ft dot     = x1 * x2 + y1 * y2 + z1 * z2;
-        const ft len1_sq = x1 * x1 + y1 * y1 + z1 * z1;
-        const ft len2_sq = x2 * x2 + y2 * y2 + z2 * z2;
-
-        const ft sin_theta_sq = len1_sq * len2_sq - dot * dot;
-        const ft sin_theta    = std::sqrt((std::max)(ft(0), sin_theta_sq));
-
-        return std::atan2(sin_theta, dot);
+        self.normalize();
+        target.normalize();
+        return ft(2) * std::atan2((self - target).length(), (self + target).length());
     }
 
     /**
@@ -359,20 +311,34 @@ class Vector3 {
      */
     constexpr T normalize() requires(FP<T>)
     {
-        auto len = length();
-
-        if (len == T(0)) {
-            x = T(0);
-            y = T(0);
-            z = T(0);
-        }
-        else {
+        if (!math::isFinite(x) || !math::isFinite(y) || !math::isFinite(z)) {
+            const T len = length();
             x /= len;
             y /= len;
             z /= len;
+            return len;
         }
 
-        return len;
+        const T ax    = std::abs(x);
+        const T ay    = std::abs(y);
+        const T az    = std::abs(z);
+        const T scale = (ax > ay) ? ((ax > az) ? ax : az) : ((ay > az) ? ay : az);
+        if (scale == T(0)) {
+            x = T(0);
+            y = T(0);
+            z = T(0);
+            return T(0);
+        }
+
+        const T sx   = x / scale;
+        const T sy   = y / scale;
+        const T sz   = z / scale;
+        const T norm = std::sqrt(sx * sx + sy * sy + sz * sz);
+        const T inv  = T(1) / norm;
+        x            = sx * inv;
+        y            = sy * inv;
+        z            = sz * inv;
+        return scale * norm;
     }
 
     /**
@@ -428,6 +394,15 @@ class Vector3 {
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
         return math::isZero<T>(x, eps) && math::isZero<T>(y, eps) && math::isZero<T>(z, eps);
+    }
+
+    /**
+     * @brief Check whether all components are finite.
+     * @return True when x, y and z are finite (not NaN or ±Inf).
+     */
+    constexpr bool isFinite() const requires(Real<T>)
+    {
+        return math::isFinite(x) && math::isFinite(y) && math::isFinite(z);
     }
 
     /**
