@@ -97,6 +97,7 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
      */
     const Q& lowerBounds() const
     {
+        syncBoundsFromSolver();
         return lower_bounds_;
     }
 
@@ -107,6 +108,7 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
      */
     const Q& upperBounds() const
     {
+        syncBoundsFromSolver();
         return upper_bounds_;
     }
 
@@ -247,10 +249,12 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
      *
      * @param pose The target pose of end in base.
      * @param end The end frame; must hang from the chain's last joint.
-     * @param base The base frame; must be in the same frame tree as the chain base.
+     * @param base The base frame; must be in the same frame tree and its pose relative the chain base must not
+     *             depend on this chain's joints (an ancestor, sibling, or fixed prefix frame).
      * @param state The scene state.
      * @param guess The initial configuration (see the virtual overload).
-     * @return Zero, one or more feasible joint-state solutions; empty when the frames do not match the chain.
+     * @return Zero, one or more feasible joint-state solutions; empty when the frames do not match the chain or
+     *         the base is moved by the chain.
      */
     std::vector<Q> solveIK(const math::Isometry3d& pose, rptr<const Frame> end, rptr<const Frame> base, const State& state, const Q& guess = {});
 
@@ -278,9 +282,13 @@ class VN_ROBOTICS_CORE_API KinematicsBase {
     Q getQ(const State& state) const;
 
   protected:
+    /// Copies live solver bounds back into the chain's bound vectors; a direct IKSolver::setDofBounds() call is then
+    /// visible through this model and survives solver recreation.
+    void syncBoundsFromSolver() const;
+
     std::vector<DofType>        dofs_;
-    Q                           lower_bounds_;
-    Q                           upper_bounds_;
+    mutable Q                   lower_bounds_;
+    mutable Q                   upper_bounds_;
     Q                           velocity_limits_;
     Q                           acceleration_limits_;
     Q                           resolutions_;

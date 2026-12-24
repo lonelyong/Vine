@@ -71,23 +71,18 @@ inline std::optional<MdhChainModel> mdhChainFromDofs(std::span<const DofInfo> do
     // O'₀·Rz(q₀)·O'₁·Rz(q₁)·…·O'₅·Rz(q₅)·E with O'₀ = O₀·R₀, O'ᵢ = Rᵢ₋₁⁻¹·Oᵢ·Rᵢ and E = R₅⁻¹.
     std::array<Quatd, kCount> align{};
     for (std::size_t i = 0; i < kCount; ++i) {
+        const double axis_len = dofs[i].axis.length();
         if (dofs[i].type != DofType::RevoluteJoint
-            || !std::isfinite(dofs[i].axis.x)
-            || !std::isfinite(dofs[i].axis.y)
-            || !std::isfinite(dofs[i].axis.z)
-            || dofs[i].axis.length2() <= 0.0
-            || !std::isfinite(dofs[i].axis.length2())) {
+            || !dofs[i].axis.isFinite()
+            || !math::isFinite(axis_len)
+            || !(axis_len > 0.0)) {
             return std::nullopt;
         }
-        if (!std::isfinite(dofs[i].origin.translation.x)
-            || !std::isfinite(dofs[i].origin.translation.y)
-            || !std::isfinite(dofs[i].origin.translation.z)
-            || !std::isfinite(dofs[i].origin.rotation.x)
-            || !std::isfinite(dofs[i].origin.rotation.y)
-            || !std::isfinite(dofs[i].origin.rotation.z)
-            || !std::isfinite(dofs[i].origin.rotation.w)) {
+        // Every origin is an isometry: its rotation must be a unit quaternion, including dofs[0].origin which
+        // becomes model.base (and is never passed through tryMdhFromTransform). A scaled quaternion would make
+        // Isometry3d::inverted() and rotation composition inconsistent with the physical chain.
+        if (!dofs[i].origin.isFinite() || !dofs[i].origin.rotation.isUnit(kMdhTol))
             return std::nullopt;
-        }
         const Vec3d axis = dofs[i].axis.normalized();
         const Vec3d cross = Vec3d::unitZ().cross(axis);
         const double sine = cross.length();
@@ -132,13 +127,44 @@ inline std::optional<MdhChainModel> mdhChainFromDofs(std::span<const DofInfo> do
             delta[i - 1] = (q_z * zp_y - q_y * zp_z) / zp_y;
         }
         else {
-            // Parallel axes: the common normal is not unique, so use the lateral offset direction instead.
+            // Parallel axes: the common normal is not unique, so the lateral offset direction is the preferred
+            // gauge. A near-parallel pair still has a well-defined common normal; use it when the parallel
+            // approximation leaves a translation/rotation residual larger than the MDH extraction tolerance
+            // (for example a tiny twist combined with a large axial offset).
             const double lateral = std::hypot(t.x, t.y);
             if (lateral <= kParallelTol) {
                 // Coaxial consecutive joints: the chain has only five effective degrees of freedom.
                 return std::nullopt;
             }
-            phi[i - 1] = std::atan2(t.y, t.x);
+            const double      phi_parallel = std::atan2(t.y, t.x);
+            const Isometry3d  parallel_gauge(Point3d(0.0, 0.0, 0.0), Quatd(phi_parallel, Vec3d::unitZ()));
+            if (isMdhRepresentable(parallel_gauge.inverted() * linked[i], kMdhTol)) {
+                phi[i - 1] = phi_parallel;
+                continue;
+            }
+            if (!(radius > 0.0)) {
+                return std::nullopt;
+            }
+            const double phi_common = std::atan2(-z_dir.x, z_dir.y);
+            const double c          = std::cos(phi_common);
+            const double sn         = std::sin(phi_common);
+            const double q_y        = -sn * t.x + c * t.y;
+            const double q_z        = t.z;
+            const double zp_y       = -sn * z_dir.x + c * z_dir.y;
+            const double zp_z       = z_dir.z;
+            if (!(std::abs(zp_y) > 0.0)) {
+                return std::nullopt;
+            }
+            const double delta_common = (q_z * zp_y - q_y * zp_z) / zp_y;
+            if (!std::isfinite(delta_common)) {
+                return std::nullopt;
+            }
+            const Isometry3d common_gauge(Point3d(0.0, 0.0, delta_common), Quatd(phi_common, Vec3d::unitZ()));
+            if (!isMdhRepresentable(common_gauge.inverted() * linked[i], kMdhTol)) {
+                return std::nullopt;
+            }
+            phi[i - 1]   = phi_common;
+            delta[i - 1] = delta_common;
         }
     }
 

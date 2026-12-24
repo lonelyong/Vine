@@ -1213,6 +1213,8 @@ decision is not to do them (the reason goes into an ADR).
 - `robotstudio.md` — Robot Studio open items (device-definition editing, gizmo/multi-selection, undo, IK-by-drag,
   collision display, a rigid-object role, incremental scene updates, and the batch front end that would reopen the
   one-executable decision).
+- `robotics-kinematics.md` — robotics kinematics open items (other concurrent-axis triples, parallel triples,
+  general 6R analytic coverage and solver diagnostics).
 - `windowing.md` — windowing open items (the input a created window has not learned to report).
 ## memory/ — module notes
 

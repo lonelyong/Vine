@@ -1,5 +1,6 @@
 ﻿#include <vine/robotics/workcell/Joint.hpp>
 
+#include <cmath>
 #include <stdexcept>
 
 #include <vine/robotics/kinematics/State.hpp>
@@ -38,8 +39,12 @@ math::Isometry3d Joint::transform(const kinematics::Q& q) const
         }
         else if (dof.type == kinematics::DofType::PrismaticJoint) {
             // The axis is a unit direction; normalize defensively so a non-unit stored axis cannot change the
-            // travelled length (the revolute branch already normalizes inside Quatd).
-            const math::Vec3d axis = dof.axis.length2() > 0.0 ? dof.axis.normalized() : dof.axis;
+            // travelled length (the revolute branch already normalizes inside Quatd). Length is scale-safe, so
+            // extreme finite axes neither overflow nor underflow the normalization.
+            const double      axis_len = dof.axis.length();
+            const math::Vec3d axis     = dof.axis.isFinite() && std::isfinite(axis_len) && axis_len > 0.0
+                                             ? dof.axis.normalized()
+                                             : dof.axis;
             math::Isometry3d  trans;
             trans.postTranslate(axis * q[i]);
             motion = motion * trans;

@@ -1,5 +1,8 @@
 # C++ Coding Guidelines
 
+> **Shared agent entry point**: `AGENTS.md` at the repository root (also read by OpenAI Codex and OpenCode) and the
+> AI knowledge index in `.ai/README.md`.
+
 ## Framework Design Constraints
 
 These fourteen principles define what "well designed" means in this repository. They are

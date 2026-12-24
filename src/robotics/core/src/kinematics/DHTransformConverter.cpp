@@ -10,6 +10,18 @@
 
 VN_ROBOTICS_KINEMATICS_NS_BEGIN
 
+namespace
+{
+
+/// A DH/SDH transform is a finite isometry: finite translation and a unit quaternion within @p tolerance.
+bool isFiniteIsometry(const math::Isometry3d& tf, double tolerance)
+{
+    return math::isFinite(tolerance) && tolerance >= 0.0 && tf.isFinite()
+           && tf.rotation.isUnit(tolerance);
+}
+
+} // namespace
+
 /* ========================================================================= */
 /*  Forward transforms                                                       */
 /* ========================================================================= */
@@ -150,6 +162,8 @@ VN_ROBOTICS_CORE_API math::Isometry3d sdhToTransform(const DHParameter& sdh, dou
 
 VN_ROBOTICS_CORE_API bool isMdhRepresentable(const math::Isometry3d& tf, double tolerance)
 {
+    if (!isFiniteIsometry(tf, tolerance))
+        return false;
     const auto R     = rotate3x3(tf.rotation);
     const double alpha = std::atan2(-R(1, 2), R(2, 2));
 
@@ -163,6 +177,8 @@ VN_ROBOTICS_CORE_API bool isMdhRepresentable(const math::Isometry3d& tf, double 
 
 VN_ROBOTICS_CORE_API bool isSdhRepresentable(const math::Isometry3d& tf, double tolerance)
 {
+    if (!isFiniteIsometry(tf, tolerance))
+        return false;
     const auto R     = rotate3x3(tf.rotation);
     const double theta = std::atan2(R(1, 0), R(0, 0));
 
@@ -182,8 +198,7 @@ VN_ROBOTICS_CORE_API std::optional<DHParameter> tryMdhFromTransform(const math::
 {
     using namespace math;
 
-    const auto& q = tf.rotation;
-    if (std::abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0) > tolerance)
+    if (!isFiniteIsometry(tf, tolerance))
         return std::nullopt;
 
     const auto R = rotate3x3(tf.rotation);
@@ -220,8 +235,7 @@ VN_ROBOTICS_CORE_API std::optional<DHParameter> trySdhFromTransform(const math::
 {
     using namespace math;
 
-    const auto& q = tf.rotation;
-    if (std::abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0) > tolerance)
+    if (!isFiniteIsometry(tf, tolerance))
         return std::nullopt;
 
     const auto R = rotate3x3(tf.rotation);

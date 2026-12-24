@@ -85,7 +85,7 @@ class VN_ROBOTICS_CORE_API IterativeIKSolver : public IKSolver {
     }
 
     /**
-     * @brief Reports whether intermediate iterates are clamped into the joint bounds.
+     * @brief Reports whether intermediate iterates are clamped into the joint bounds while limit checking is on.
      *
      * @return true when the iterate is clamped to the DofInfo bounds after every step.
      */
@@ -96,6 +96,11 @@ class VN_ROBOTICS_CORE_API IterativeIKSolver : public IKSolver {
 
     /**
      * @brief Enables or disables clamping of intermediate iterates into the joint bounds.
+     *
+     * @details Clamping applies only while setCheckJointLimits() is also true. Disabling joint-limit checking alone
+     *          lets the solver reach targets outside the bounds, matching IKSolver::setCheckJointLimits(false);
+     *          setClampToBounds(false) with checking still enabled lets iterates cross the bounds while the final
+     *          solution is still canonicalized into them.
      *
      * @param clamp true to clamp every iterate into the DofInfo bounds (default), false to leave it free.
      */
@@ -117,6 +122,9 @@ class VN_ROBOTICS_CORE_API IterativeIKSolver : public IKSolver {
 
     /**
      * @brief Selects the task-space components the solver must reach.
+     *
+     * @details An all-false mask constrains no pose component; solve() fails closed rather than reporting the
+     *          starting seed as a solution.
      *
      * @param mask Flags for x, y, z (indices 0-2) and the rotation vector components (indices 3-5).
      */

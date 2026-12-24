@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <limits>
 #include <random>
 
 #include <vine/math/Isometry3.hpp>
@@ -258,10 +259,12 @@ TEST(CrossConventionTest, MdhTransformIsNotSdh)
 
 TEST(InvalidRotationTest, NonUnitQuaternion)
 {
-    /* Non-unit quaternion → extraction fails. */
+    /* Non-unit quaternion → extraction and representability fail. */
     Quatd      q(0.2, 0.3, 0.4, 0.5); /* |q| ≠ 1 */
     Isometry3d T(Point3d(0.0, 0.0, 0.0), q);
 
+    EXPECT_FALSE(isMdhRepresentable(T, kTol));
+    EXPECT_FALSE(isSdhRepresentable(T, kTol));
     EXPECT_EQ(tryMdhFromTransform(T, kTol), std::nullopt);
     EXPECT_EQ(trySdhFromTransform(T, kTol), std::nullopt);
 }
@@ -271,8 +274,43 @@ TEST(InvalidRotationTest, ZeroQuaternion)
     Quatd      q(0.0, 0.0, 0.0, 0.0);
     Isometry3d T(Point3d(0.0, 0.0, 0.0), q);
 
+    EXPECT_FALSE(isMdhRepresentable(T, kTol));
+    EXPECT_FALSE(isSdhRepresentable(T, kTol));
     EXPECT_EQ(tryMdhFromTransform(T, kTol), std::nullopt);
     EXPECT_EQ(trySdhFromTransform(T, kTol), std::nullopt);
+}
+
+TEST(InvalidRotationTest, NonFiniteTransformsAndToleranceAreRejected)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    const Isometry3d bad[] = {
+        Isometry3d(Point3d(nan, 0.0, 0.0), Quatd{}),
+        Isometry3d(Point3d(0.0, inf, 0.0), Quatd{}),
+        Isometry3d(Point3d(0.0, 0.0, -inf), Quatd{}),
+        Isometry3d(Point3d(0.0, 0.0, 0.0), Quatd(nan, 0.0, 0.0, 1.0)),
+        Isometry3d(Point3d(0.0, 0.0, 0.0), Quatd(0.0, inf, 0.0, 1.0)),
+    };
+    for (const Isometry3d& T : bad) {
+        EXPECT_FALSE(isMdhRepresentable(T, kTol));
+        EXPECT_FALSE(isSdhRepresentable(T, kTol));
+        EXPECT_EQ(tryMdhFromTransform(T, kTol), std::nullopt);
+        EXPECT_EQ(trySdhFromTransform(T, kTol), std::nullopt);
+    }
+
+    DHParameter dh;
+    dh.alpha = 0.4;
+    dh.theta = -0.7;
+    dh.a     = 0.5;
+    dh.d     = 0.2;
+    const Isometry3d valid = mdhToTransform(dh);
+    for (double tolerance : { nan, -1.0, inf }) {
+        EXPECT_FALSE(isMdhRepresentable(valid, tolerance));
+        EXPECT_FALSE(isSdhRepresentable(valid, tolerance));
+        EXPECT_EQ(tryMdhFromTransform(valid, tolerance), std::nullopt);
+        EXPECT_EQ(trySdhFromTransform(valid, tolerance), std::nullopt);
+    }
 }
 
 /* ========================================================================= */

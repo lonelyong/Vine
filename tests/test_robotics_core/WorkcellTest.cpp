@@ -529,6 +529,31 @@ TEST(WorkcellTest, JointDofInfosFromType)
     EXPECT_DOUBLE_EQ(planar.dofInfos()[2].axis.z, 1.0);
 }
 
+TEST(WorkcellTest, JointTransformNormalizesExtremeFiniteAxes)
+{
+    for (const double scale : { 1e200, 1e-200 }) {
+        Joint prismatic(FrameType::PrismaticJoint);
+        auto  p_infos = prismatic.dofInfos();
+        p_infos[0].axis = vn::math::Vec3d(scale, 0.0, 0.0);
+        prismatic.setDofInfos(p_infos);
+        const auto moved = prismatic.transform(Q{ 5.0 });
+        EXPECT_NEAR(moved.translation.x, 5.0, 1e-12);
+        EXPECT_NEAR(moved.translation.y, 0.0, 1e-12);
+        EXPECT_NEAR(moved.translation.z, 0.0, 1e-12);
+
+        Joint revolute(FrameType::RevoluteJoint);
+        auto  r_infos = revolute.dofInfos();
+        r_infos[0].axis = vn::math::Vec3d(scale, 0.0, 0.0);
+        revolute.setDofInfos(r_infos);
+        const auto turned = revolute.transform(Q{ vn::math::PI_HALF });
+        EXPECT_TRUE(turned.rotation.isUnit(1e-9));
+        const auto rotated_y = turned.rotation * vn::math::Vec3d(0.0, 1.0, 0.0);
+        EXPECT_NEAR(rotated_y.x, 0.0, 1e-12);
+        EXPECT_NEAR(rotated_y.y, 0.0, 1e-12);
+        EXPECT_NEAR(rotated_y.z, 1.0, 1e-12);
+    }
+}
+
 TEST(WorkcellTest, InitWithANullDefinitionClearsTheDevice)
 {
     MotionDevice robot(u8"robot");

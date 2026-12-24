@@ -11,6 +11,9 @@
 #include <vine/robotics/kinematics/JacobianIKSolver.hpp>
 
 #include <array>
+#include <limits>
+#include <random>
+#include <stdexcept>
 #include <cmath>
 
 using namespace vn;
@@ -708,5 +711,235 @@ TEST(JacobianZeroTest, FailedSolveClearsTheCallerVector)
     JacobianIKSolver solver({});
     std::vector<Q>   solutions{ Q{ 1.0 } };
     EXPECT_FALSE(solver.solve(Isometry3d(), solutions));
+    EXPECT_TRUE(solutions.empty());
+}
+
+TEST(JacobianInputValidationTest, NonFiniteOrNonUnitTargetFailsClosed)
+{
+    DofInfo j0;
+    j0.axis = Vec3d(0, 0, 1);
+    DofInfo j1;
+    j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd{});
+    j1.axis   = Vec3d(0, 0, 1);
+    JacobianIKSolver solver({ j0, j1 });
+    ASSERT_TRUE(solver.isValid());
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    const Isometry3d bad_targets[] = {
+        Isometry3d(Point3d(nan, 0.0, 0.0), Quatd{}),
+        Isometry3d(Point3d(0.0, inf, 0.0), Quatd{}),
+        Isometry3d(Point3d(0.0, 0.0, 0.0), Quatd(nan, 0.0, 0.0, 1.0)),
+        Isometry3d(Point3d(0.0, 0.0, 0.0), Quatd(2.0, 0.0, 0.0, 0.0)),
+    };
+    for (const Isometry3d& target : bad_targets) {
+        std::vector<Q> solutions{ Q{ 1.0, 2.0 } };
+        EXPECT_FALSE(solver.solve(target, solutions));
+        EXPECT_TRUE(solutions.empty());
+    }
+}
+
+TEST(JacobianInputValidationTest, NonFiniteSeedFailsClosed)
+{
+    DofInfo j0;
+    j0.axis = Vec3d(0, 0, 1);
+    DofInfo j1;
+    j1.origin = Isometry3d(Point3d(1, 0, 0), Quatd{});
+    j1.axis   = Vec3d(0, 0, 1);
+    JacobianIKSolver solver({ j0, j1 });
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const Isometry3d target = forwardKinematics({ j0, j1 }, { 0.3, 0.6 });
+
+    for (double bad : { nan, inf, -inf }) {
+        std::vector<Q> solutions{ Q{ 1.0, 2.0 } };
+        const Q        seed{ 0.3, bad };
+        EXPECT_FALSE(solver.solve(target, solutions, seed));
+        EXPECT_TRUE(solutions.empty());
+    }
+}
+
+TEST(JacobianInputValidationTest, InvalidDofDescriptorsMakeTheSolverInvalid)
+{
+    DofInfo valid;
+    valid.axis = Vec3d(0, 0, 1);
+
+    DofInfo zero_axis = valid;
+    zero_axis.axis    = Vec3d(0, 0, 0);
+    EXPECT_FALSE(JacobianIKSolver({ zero_axis }).isValid());
+
+    DofInfo nan_axis = valid;
+    nan_axis.axis    = Vec3d(0.0, std::numeric_limits<double>::quiet_NaN(), 1.0);
+    EXPECT_FALSE(JacobianIKSolver({ nan_axis }).isValid());
+
+    DofInfo nan_bound = valid;
+    nan_bound.lower   = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(JacobianIKSolver({ nan_bound }).isValid());
+
+    DofInfo non_unit_origin = valid;
+    non_unit_origin.origin.rotation = Quatd(2.0, 0.0, 0.0, 0.0);
+    JacobianIKSolver bad_solver({ non_unit_origin });
+    EXPECT_FALSE(bad_solver.isValid());
+    std::vector<Q> solutions{ Q{ 1.0 } };
+    EXPECT_FALSE(bad_solver.solve(Isometry3d{}, solutions));
+    EXPECT_TRUE(solutions.empty());
+
+    JacobianIKSolver solver({ valid });
+    EXPECT_THROW(solver.setDofBounds(0, std::numeric_limits<double>::quiet_NaN(), 1.0), std::invalid_argument);
+}
+
+TEST(JacobianInputValidationTest, NonFiniteToleranceFailsClosed)
+{
+    DofInfo j0;
+    j0.axis = Vec3d(0, 0, 1);
+    JacobianIKSolver solver({ j0 });
+    const Isometry3d target(Point3d(0.0, 0.0, 0.0), Quatd{});
+    for (double bad : { std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), -1.0 }) {
+        solver.setMaxError(bad);
+        std::vector<Q> solutions;
+        EXPECT_FALSE(solver.solve(target, solutions));
+        EXPECT_TRUE(solutions.empty());
+    }
+}
+
+TEST(JacobianSoundnessTest, BoundSnapIsVerifiedAgainstTheTargetTolerance)
+{
+    DofInfo hinge;
+    hinge.type  = DofType::RevoluteJoint;
+    hinge.axis  = Vec3d(0, 0, 1);
+    hinge.lower = -1.0;
+    hinge.upper = 1.0;
+
+    JacobianIKSolver solver({ hinge });
+    solver.setMaxSeeds(1);
+    solver.setMaxError(1e-8);
+    solver.setClampToBounds(false);
+
+    // The target is 5e-7 past the bound: inside the bound-snap tolerance but far outside the convergence
+    // tolerance. Clamping the converged iterate to the exact bound must not turn it into an unverified success.
+    const double     q_target = 1.0 + 5e-7;
+    const Isometry3d target(Point3d(0, 0, 0), Quatd(q_target, Vec3d(0, 0, 1)));
+
+    std::vector<Q> solutions;
+    EXPECT_FALSE(solver.solve(target, solutions, Q{ 1.0 }));
+    EXPECT_TRUE(solutions.empty());
+}
+
+TEST(JacobianSoundnessTest, RandomReachablePosesReturnStrictlyBoundedVerifiedSolutions)
+{
+    const double params[6][3] = {
+        { 0.0,      0.0, 0.0 },
+        { -PI_HALF, 0.15, 0.0 },
+        { 0.0,      1.0, 0.0 },
+        { -PI_HALF, 0.0, 0.5 },
+        { PI_HALF,  0.0, 0.0 },
+        { PI_HALF,  0.0, 0.2 },
+    };
+    std::vector<DofInfo> dofs;
+    for (int i = 0; i < 6; ++i) {
+        DofInfo dof = makeRevoluteDof(params[i][0], params[i][1], params[i][2]);
+        dof.lower   = -2.6;
+        dof.upper   = 2.6;
+        dofs.push_back(dof);
+    }
+
+    JacobianIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+    solver.setMaxSeeds(32);
+
+    std::mt19937_64                        rng(0xC0FFEEu);
+    std::uniform_real_distribution<double> qdist(-1.8, 1.8);
+
+    for (int trial = 0; trial < 25; ++trial) {
+        std::vector<double> q_true(6);
+        for (double& v : q_true) v = qdist(rng);
+        const Isometry3d target = forwardKinematics(dofs, q_true);
+
+        std::vector<Q> solutions;
+        ASSERT_TRUE(solver.solve(target, solutions)) << "trial " << trial;
+        ASSERT_FALSE(solutions.empty()) << "trial " << trial;
+
+        for (const Q& sol : solutions) {
+            ASSERT_EQ(sol.size(), 6u);
+            std::vector<double> q_sol(6);
+            for (int i = 0; i < 6; ++i) {
+                ASSERT_TRUE(std::isfinite(sol[i]));
+                q_sol[i] = sol[i];
+                // The reported configuration is inside the stated [lower, upper] without a tolerance band.
+                EXPECT_GE(sol[i], dofs[i].lower) << "trial " << trial << " joint " << i;
+                EXPECT_LE(sol[i], dofs[i].upper) << "trial " << trial << " joint " << i;
+            }
+            const Isometry3d T      = forwardKinematics(dofs, q_sol);
+            const double     posErr = (target.translation.asVector() - T.translation.asVector()).length();
+            const Quatd      qe     = (target.rotation * T.rotation.conj()).normalized();
+            const double     angErr = 2.0 * std::atan2(std::sqrt(qe.x * qe.x + qe.y * qe.y + qe.z * qe.z), std::abs(qe.w));
+            EXPECT_LE(posErr, 3e-6) << "trial " << trial;
+            EXPECT_LE(angErr, 3e-6) << "trial " << trial;
+        }
+    }
+}
+
+// =============================================================================
+// Free-iterate / mask / bound contract edge cases
+// =============================================================================
+
+TEST(JacobianLimitEdgeTest, FreeIterateWrapsToTheEquivalentInBoundsRevoluteAngle)
+{
+    DofInfo joint;
+    joint.type  = DofType::RevoluteJoint;
+    joint.axis  = Vec3d(0, 0, 1);
+    joint.lower = -PI;
+    joint.upper = PI;
+
+    JacobianIKSolver solver({ joint });
+    solver.setMaxSeeds(1);
+    solver.setClampToBounds(false);
+
+    const Isometry3d target(Point3d(0, 0, 0), Quatd(3.0, Vec3d(0, 0, 1)));
+    std::vector<Q>   solutions;
+    ASSERT_TRUE(solver.solve(target, solutions, Q{ -2.9 }));
+    ASSERT_FALSE(solutions.empty());
+    EXPECT_GE(solutions[0][0], -PI);
+    EXPECT_LE(solutions[0][0], PI);
+    const Quatd qe = (Quatd(solutions[0][0], Vec3d(0, 0, 1)) * target.rotation.conj()).normalized();
+    EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(qe.w), 0.0, 1.0)), 1e-4);
+}
+
+TEST(JacobianLimitEdgeTest, DisablingLimitCheckingAloneAllowsAnOutsideSolution)
+{
+    DofInfo joint;
+    joint.type  = DofType::RevoluteJoint;
+    joint.axis  = Vec3d(0, 0, 1);
+    joint.lower = -1.0;
+    joint.upper = 1.0;
+
+    JacobianIKSolver solver({ joint });
+    solver.setMaxSeeds(1);
+    solver.setCheckJointLimits(false);
+    ASSERT_TRUE(solver.isClampToBounds());
+
+    const Isometry3d target(Point3d(0, 0, 0), Quatd(1.5, Vec3d(0, 0, 1)));
+    std::vector<Q>   solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    ASSERT_FALSE(solutions.empty());
+    EXPECT_GT(solutions[0][0], 1.0);
+    const Quatd qe = (Quatd(solutions[0][0], Vec3d(0, 0, 1)) * target.rotation.conj()).normalized();
+    EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(qe.w), 0.0, 1.0)), 1e-4);
+}
+
+TEST(JacobianMaskEdgeTest, AllDisabledConstraintMaskFailsClosed)
+{
+    DofInfo joint;
+    joint.type = DofType::RevoluteJoint;
+    joint.axis = Vec3d(0, 0, 1);
+
+    JacobianIKSolver solver({ joint });
+    solver.setConstraintMask({ false, false, false, false, false, false });
+
+    const Isometry3d target(Point3d(0, 0, 0), Quatd(0.4, Vec3d(0, 0, 1)));
+    std::vector<Q>   solutions{ Q{ 1.0 } };
+    EXPECT_FALSE(solver.solve(target, solutions));
     EXPECT_TRUE(solutions.empty());
 }

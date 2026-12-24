@@ -3,6 +3,7 @@ set(SRC_FILE_LIST
 	DHTransformConverterTest.cpp
 	FrameTest.cpp
 	JacobianIKSolverTest.cpp
+	JointLimitUtilsTest.cpp
 	PieperIKSolverTest.cpp
 	QStateTest.cpp
 	QTest.cpp

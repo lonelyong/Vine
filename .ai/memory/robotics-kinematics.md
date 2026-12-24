@@ -25,12 +25,17 @@ transform belongs to its FIRST dof only).
   arbitrary axes — e.g. the committed IRB fixture, axes z/y/y/x/y/x) use the analytic solver; before the
   conversion they fell back to `Iterative`.
 - Structural checks on the converted MDH table (`mdh_[i]` of form `Rx(α)Tx(a)Rz(θ)Tz(d)`):
-  - spherical wrist: `mdh_[4].a = mdh_[5].a = 0` and `mdh_[4].d = 0` (the three wrist axes meet at one point;
-    `mdh_[3].a` only offsets that point along the arm's x axis and is carried as `wc_x`);
-  - arm: `|sin(mdh_[1].alpha)| = 1` (tolerance `kEpsSin`), `sin(mdh_[2].alpha) = 0` (α = 0 or π),
-    `mdh_[2].a ≠ 0`, `sin(mdh_[3].alpha) ≠ 0`, `mdh_[3].d ≠ 0`;
+  - spherical wrist: `mdh_[4].a = mdh_[4].d = mdh_[5].a = 0` (the three wrist axes meet at one point);
   - wrist twists: `sin(mdh_[4].alpha) ≠ 0` and `sin(mdh_[5].alpha) ≠ 0` (adjacent wrist axes parallel or
-    anti-parallel leave the wrist with 2 DOF and the closed form under-determined).
+    anti-parallel leave the wrist with 2 DOF and the closed form under-determined);
+  - arm positioning rank: `makeThreeAxisArmModel` / `hasFullArmPositioningRank` in
+    `src/robotics/core/src/kinematics/ThreeAxisArmSolver.hpp` reject only structural loss of a positioning DOF:
+    `rho3Sq = mdh_[3].a² + (mdh_[3].d·sin(mdh_[3].alpha))² = 0` (wrist centre on the joint-3 axis), all three arm
+    axes parallel (`sin(mdh_[1].alpha) = sin(mdh_[2].alpha) = 0`), coaxial arm pairs (`sin(mdh_[k].alpha) = 0`
+    with lateral `mdh_[k].a = 0`), and all three arm axes concurrent at the base origin
+    (`mdh_[1].a = mdh_[1].d = mdh_[2].a = 0`, which confines the wrist centre to a sphere). No planar/PUMA
+    restrictions remain; arbitrary arm twists/offsets are valid, e.g. `alpha2 = 90°`, `alpha1` non-90°,
+    `a2 = 0` with skew axes, and `alpha3 = 0` or `mdh_[3].d = 0` with `mdh_[3].a ≠ 0`.
 - `solve()` converts the requested end pose into the MDH model frame (`mdh_base_.inverted() * target *
   mdh_end_.inverted()`), solves in total angles `w = θ₀ + q` (θ₀ = `theta_offset_`, the converted row's nominal θ;
   `mdh_[i].theta` stays 0) and reports `q = w - θ₀`. Values are canonicalized with `closestEquivalentInRange`
@@ -38,36 +43,51 @@ transform belongs to its FIRST dof only).
 - `solve(target, solutions, seed)` sorts by 2π-wrapped distance from the seed. `setCheckJointLimits(false)`
   skips the limit filter (`equivalentInRange` also snaps a value within `kJointLimitTolerance` onto a bound).
 
-At most 8 solutions (2 shoulder × 2 elbow × 2 wrist); unreachable / out-of-limit / FK-rejected branches
-(position and rotation ≤ 1e-4) are dropped and 2π-equivalent duplicates are merged, so fewer may be returned.
+At most 8 solutions (up to 4 arm configurations × up to 2 wrist branches); unreachable / out-of-limit /
+FK-rejected branches (position and rotation ≤ 1e-4) are dropped and 2π-equivalent duplicates are merged, so fewer
+may be returned. Near-singular arm candidates within `kArmAngleTol = 1e-4` rad are merged keeping the smaller
+wrist-centre residual. The shoulder singularity (target wrist-centre radius ≤ `kArmGeomTol` × geometry scale)
+uses the in-bounds seed-nearest representative passed from `PieperIKSolver` as `preferred_shoulder_w0` instead of
+hardcoding 0. Arm line/circle tolerances scale with the robot's link length (`length_scale`), so a uniformly scaled
+robot keeps the same branch set and the at-most-eight count. Final verification evaluates the physical
+axis/origin chain against the requested target with nominal θ kept separate from `q`; `addSolution` similarly
+checks the separated MDH chain, so a huge seed/canonical angle cannot absorb `theta_offset_` in double rounding.
+Near-folded wrists (|cos θ₅| ≈ 1) recover |sin θ₅| from `R(0,2)² + R(1,2)² = P² + Qw²`; the regular/singular
+threshold is `kWristRegularTol = 1e-20`.
 
 ## Derivation anchors that must not be changed casually
 
 - Wrist decomposition `R_wrist = Rx(−α₃)·R₀₃ᵀ·R_target = Rz(θ₄)Rx(α₄)Rz(θ₅)Rx(α₅)Rz(θ₆)`;
   `c₅ = (cα₄cα₅ − R_wrist(2,2))/(sα₄sα₅)`.
-- The arm is solved in frame1: `p_w_des = T0_fixed⁻¹·(tool − d₆z) = Rz(q₁)·v`, where `v` is the wrist
-  centre in frame1. Hence `arm_v = sinα₁·z_des` (**do not subtract d₁ again**: `T0_fixed` already
-  contains `Tz(d₁)`).
-- `α₂ = π` only needs the "z-direction" components multiplied by `ε = cos α₂`: `wp_z = d₂ + ε(d₃ +
-  d₄cα₃)`, `wy ← ε·wy`, and `Kc`'s last term becomes `2ε·d₂(d₄cα₃+d₃)`; the θ₃ equation and `Wy²` are
-  invariant in ε (ε²=1).
-- `pw_test` inside `solveArm` must live in the **same frame** as `p_w_des`:
+- Arm position `v(w1,w2) = t1 + R1(w1)·(t2 + R2(w2)·t3)` in the frame before the row-0 `Rz(w0)`; row-0 has
+  `alpha = a = 0` after conversion and `p_w_des = T0_fixed⁻¹·(tool − d₆z)` already includes `Tz(d1)`. The solver
+  solves in total angles `w = θ₀ + q`, with row 3's translation `t3 = (a3, −d3·sinα3, d3·cosα3)`.
+- General 3R reduction (`ThreeAxisArmSolver.hpp`): joint 1 only rotates `v` about z, so `v_z = p_w.z` and
+  `|v|² = |p_w|²` eliminate `w0`. With `q = c2·a3 − s2·(−d3 sinα3)`, `u = s2·a3 + c2·(−d3 sinα3)` (circle
+  `q² + u² = rho3Sq`), `W_x = a2 + q`, `W_y = −sa2·d23 + ca2·u`, `W_z = ca2·d23 + sa2·u` (`d23 = d2 + d3·cosα3`),
+  both constraints are linear in `(q, u)` for fixed `w1` (the `ArmAffineSystem` coefficients in the header are the
+  single source for both the degree-≤8 elimination polynomial and evaluation). Root isolation runs on two bounded
+  tangent charts (`tan(w1/2)` and `tan((w1−π)/2)`, both `|t| ≤ 1`); each root intersects its better-conditioned
+  linear row with the circle, filters by the other row, recovers `w2` from `(q,u)`, then `w0` from horizontal
+  alignment. Do not divide by the 2×2 determinant: singular arm configurations have dependent rows and must keep
+  both line/circle branches.
+- `pw_test` inside `tryArmConfiguration` must live in the **same frame** as `p_w_des`:
   `pw_test = T0_inv·(T0T1T2·p_w4)`.
-
-## Defects fixed on 2026-09-27 (six new cases went red before the fix)
-
-1. `is_valid_` was never set to false (the base default is `!dofs_.empty()`) ⇒ `isValid()` was always
-   true, and on a 5-DOF robot `solve()` read `dofs[5]` out of bounds. The constructor now sets false at
-   the start and true at the end, and `solve()` adds a `dofs().size()!=6` guard.
-2. `α₂ = π` previously gave zero solutions (the arm derivation was expanded for α₂=0).
-3. A non-zero base `a₀/d₁` previously gave zero solutions (the `pw_test` frame disagreed and `arm_v`
-   subtracted `d₁` twice).
-4. The spherical-wrist check missed `d₅`, so `d₅≠0` gave silent zero solutions.
+- The constructor defaults `is_valid_` to false, validates after conversion, and `solve()` keeps the
+  `dofs().size() == 6` guard. The spherical-wrist check includes `mdh_[4].d = 0` (`d5`), not only the `a` terms.
 
 ## Verification recipe (must run when this module changes)
 
 - **Random FK→IK round trip**: check "the generating solution comes back + every solution's FK
   reproduces the target + the count is ≤ 8".
+- **General twist/link random matrix** (`PieperGeneralArm.RandomTwistAndLinkRoundTrip`): 40 random spherical-wrist
+  robots with random arm twists, links, base offsets and non-parallel wrist twists × 20 poses; also
+  `PieperRobotClass.GeneralThreeAxisArmGeometryIsSupported` pins α₁ non-90°, α₂ = 90°, a₂ = 0 with skew axes,
+  α₃ = 0 with a₃ ≠ 0, and d₄ = 0 with a₃ ≠ 0.
+- **Singular/scaled/seed regressions**: `PieperGeneralArm.ShoulderSingularityRespectsJointOneBounds` (bounded q0
+  excludes 0), `HugeSeedFoldedWristStaysPhysicallySound` (1e20/1e300 seed), `ScaledRobotKeepsAtMostEightSolutions`
+  (0.1× robot ≤8), `NearFoldedWristSweepRecoversTheConfiguration` (θ₅ from 1e-8 to 1e-3), and
+  `ThreeAxisArmSolverInternalTest.RootsOutsideIntervalAreNotClampedIntoIt`.
 - **Independent numerical IK (damped least squares, multiple starts) enumerated for comparison**: only
   checking "at least one solution" would miss a whole class of failures; the analytic set must match the
   numerical set one for one. Measured: a target with 4 solutions really has only 4 reachable branches (no
@@ -80,16 +100,22 @@ At most 8 solutions (2 shoulder × 2 elbow × 2 wrist); unreachable / out-of-lim
   unobservable) ⇒ assert soundness only (every solution's FK reproduces the target), never "the
   generating solution is in the set". Measured: **all** failing samples of `SpecialJointConfigurations`
   had `r2 = 0`.
-- Mutation counter-check: revert the four new checks, `is_valid_`, the `pw_test` frame, `arm_v`'s `d₁`
-  removal one at a time and confirm the matching case goes red (verified: reverting the new checks turns
-  `UnsupportedRobotsAreRejected` red).
+- **Bounds, extreme seed and non-finite inputs** (`PieperGeneralArm.BoundsExtremeSeedAndNonFiniteInputsStayFailClosed`
+  and existing `PieperRobotClass` cases): finite 1e300 seeds stay sound and canonicalized; NaN/Inf target, seed or
+  bounds fail closed and clear `solutions`; returned solutions stay inside shifted general bounds.
+- Mutation counter-check: reintroduce `|sin(mdh_[1].alpha)| = 1` and `GeneralThreeAxisArmGeometryIsSupported` goes
+  red; drop `hasFullArmPositioningRank` and `UnsupportedRobotsAreRejected` goes red; bypass the final FK check and
+  the soundness assertions fail.
 
 ## Iterative-interface knobs (borrowed from RobWork's `invkin`, 2026-09-27)
 
 - `IKSolver::setCheckJointLimits(bool)` / `isCheckingJointLimits()` (default true): an explicit switch.
   With it off, `PieperIKSolver` no longer rejects out-of-limit solutions and no longer wraps by 2π (it
-  returns the raw solution, still passing the FK gate); with it off, `JacobianIKSolver` can converge
-  outside the limits (which also needs `setClampToBounds(false)`).
+  returns the raw solution, still passing the FK gate); with it off, `JacobianIKSolver` also stops clamping
+  intermediate iterates (the clamp knob only applies while checking is enabled), so outside-bound targets are
+  reachable with this switch alone. With checking enabled and `setClampToBounds(false)`, free iterates may cross
+  a full-turn boundary and `snapToJointLimits()` maps a converged revolute value to its equivalent in-bounds
+  representative before validation. `setConstraintMask` all-false fails closed (returns false/empty).
 - `IterativeIKSolver`'s `maxError()` (default 1e-6, the tolerance of **each enabled task component**, not
   a norm), `maxIterations()` (150), `maxSeeds()` (8), `isClampToBounds()` (true), `constraintMask()`
   (all true). The defaults equal the old hard-coded values, so behaviour is unchanged.
@@ -99,8 +125,8 @@ At most 8 solutions (2 shoulder × 2 elbow × 2 wrist); unreachable / out-of-lim
 - `KinematicsBase::ikSolver()` gained a non-const overload so these knobs can be turned through the
   workcell path.
 - Not ported (deliberately): the `IKMetaSolver` / `AmbiguityResolver` layering, via-point interpolation
-  and `JacobianSolverType`; nor Craig case 2 / general case 3 (`|sinα₁|≠1`) - expanding the coverage
-  means writing our own numerics, not copying RobWork (its six P0s are in the conversation record).
+  and `JacobianSolverType`. General first-three-joint geometry (`|sinα₁|≠1` included) is covered by our own
+  polynomial-elimination arm solver in `ThreeAxisArmSolver.hpp`, not copied from RobWork.
 - **Solver selection is settled: exactly one** = the `IKSolverType` enum + an internal factory
   (`SerialKinematics::setIKSolverType`). **Deliberately not done**: an injection point (RobWork-style
   "the caller holds the solver") and a factory registry - both would make "type" and "instance" two
@@ -129,7 +155,11 @@ At most 8 solutions (2 shoulder × 2 elbow × 2 wrist); unreachable / out-of-lim
   it validates.
 - The bound setters (`KinematicsBase::setLowerBounds`/`setUpperBounds`) forward to the live solver
   (`IKSolver::setDofBounds`), and `SerialKinematics::setIKSolverType` reapplies the current bounds to the
-  freshly created solver, so the chain's bounds and the solver's limits cannot drift apart.
+  freshly created solver. Direct `ikSolver()->setDofBounds()` changes are synced back into
+  `KinematicsBase`'s bounds on access/validation and before solver recreation (`syncBoundsFromSolver`), so the
+  chain's bounds and the solver's limits cannot drift apart. The explicit-frame `solveIK(pose,end,base,state)`
+  rejects a base frame whose pose is moved by the chain's joints (converting with its frozen state pose would
+  return an infeasible q); ancestor/sibling/fixed-prefix bases remain valid.
 - `State` holds one `QState` per frame tree, keyed by the tree root: any frame of the tree answers
   through that state, which is what `Joint::transform(state)` and `Device::getQ/setQ` rely on; two
   disjoint trees no longer share one joint vector. `QState::setup` registers only frames with non-empty
@@ -147,14 +177,41 @@ At most 8 solutions (2 shoulder × 2 elbow × 2 wrist); unreachable / out-of-lim
 - `JacobianIKSolver`: clears the output; seed 0 is the caller's guess clamped into bounds (wrong size → zero);
   random restarts draw bounded revolute in [lower, upper], unbounded revolute in [-π, π] and unbounded
   prismatic in ±100 mm (`kMaxLinearStep`). Convergence accepts only in-bounds values (snapping within
-  `kJointLimitTolerance`); revolute iterates wrap across whole-turn boundaries via `equivalentInRange`, while
-  prismatic joints clamp.
+  `kJointLimitTolerance`) when checking is enabled; revolute iterates wrap across whole-turn boundaries via
+  `equivalentInRange`, while prismatic joints clamp; converged free iterates are wrapped through
+  `closestEquivalentInRange` before the bound check. All-false `constraintMask` fails closed.
 - `JointLimitUtils.hpp` (internal): `equivalentInRange` picks the in-range representative of a revolute angle
   (closest to zero) or snaps within tolerance; `clampIntoRange` wraps revolute joints and clamps prismatic
-  ones; `closestEquivalentInRange` returns the representative nearest a reference inside the bounds.
+  ones; `closestEquivalentInRange` returns the representative nearest a reference inside the bounds and uses
+  the same relaxed bound-snap range as `equivalentInRange` when no strict lattice point fits. Large finite
+  angles reduce through libm `sin`/`cos` + `atan2` (avoiding double-2π phase drift) and candidates are verified
+  on the unit circle; an unrepresentable huge-bound candidate fails closed/returns the raw value unchanged.
 - `XmlIOBase`: `parsePose` normalizes a stored quaternion, `parseJoint` normalizes the axis; prismatic
   limits follow the file unit, revolute limits stay radians; a one-sided limit warns and keeps the unbounded
   sentinel.
+
+## Post-P1 robustness contracts
+
+- `DHTransformConverter`: `isMdhRepresentable` / `isSdhRepresentable` and `try*FromTransform` share one finite
+  isometry check: finite translation, unit quaternion within the supplied tolerance, finite non-negative
+  tolerance, then the rotation/translation residual checks. NaN/Inf and zero/non-unit quaternions fail closed.
+- `MdhChainConverter.hpp`: for a near-parallel consecutive pair (small but nonzero common-normal radius) the
+  lateral-offset gauge is used only when its MDH residual fits `kMdhTol`; otherwise the exact common-normal gauge
+  is tried, removing the discontinuity at `kParallelTol`. Axis normalization uses scale-safe `length()`
+  (`Math.hpp safeLength`), so finite extreme axes (`1e200` / `1e-200`) normalize correctly in `Joint::transform`,
+  `IKSolver` and the converter. `Vector3::normalize` similarly scales by the largest component.
+- `KinematicsBase` explicit `solveIK` accepts only bases whose pose is fixed under the chain's joints; a base
+  equal to or below a chain joint returns empty. `KinematicsBase::lowerBounds()/upperBounds()/validateQ()` sync
+  from the live solver (mutable copies) and `setIKSolverType` preserves direct `setDofBounds` updates.
+- `JacobianIKSolver` clamps intermediate iterates only when both `isClampToBounds()` and
+  `isCheckingJointLimits()` are true; converged revolute iterates outside a box wrap to the equivalent in-bound
+  value; all-disabled masks fail closed. Tests: `JacobianLimitEdgeTest.*`, `JacobianMaskEdgeTest.*`,
+  `SerialKinematicsTest.ExplicitFrameOverloadRejectsAMovingBaseFrame`,
+  `KinematicsValidationTest.DirectSolverBoundsPropagateAndSurviveRecreation`.
+- `Math.hpp safeLength` scales by the largest component for floating point; `normalizeAngle` /
+  `normalizeAnglePositive` use libm `sin`/`cos` + `atan2` above `1e6` rad to preserve fractional turns for
+  huge finite inputs. Tests: `MathTest.NormalizeAnglePreservesHugeAngleDirections`,
+  `MathTest.VectorLengthAndNormalizationAreScaleSafe`, `JointLimitUtilsTest.*` huge-angle/huge-bound cases.
 
 ## Units and mutation facts (2026-12-02)
 

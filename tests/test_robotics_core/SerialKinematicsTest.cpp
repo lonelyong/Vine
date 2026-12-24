@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -54,6 +55,36 @@ class TestJoint : public Frame {
         for (std::size_t i = 0; i < dof_infos_.size() && i < q.size(); ++i) {
             tf = tf * Isometry3d(Point3d(0, 0, 0), Quatd(q[i], dof_infos_[i].axis));
         }
+        return tf;
+    }
+
+  private:
+    std::vector<DofInfo> dof_infos_;
+};
+
+/** @brief A one-dof prismatic joint along +x that reads its value from the scene state. */
+class SlidingJoint : public Frame {
+  public:
+    SlidingJoint()
+    {
+        dof_infos_.resize(1);
+        dof_infos_[0].type  = DofType::PrismaticJoint;
+        dof_infos_[0].axis  = Vec3d{ 1.0, 0.0, 0.0 };
+        dof_infos_[0].lower = 0.0;
+        dof_infos_[0].upper = 0.0;
+    }
+
+    const std::vector<DofInfo>& dofInfos() const override
+    {
+        return dof_infos_;
+    }
+
+    Isometry3d transform(const State& state) const override
+    {
+        Isometry3d tf = fixedTransform();
+        const Q    q  = state.qstate(this).getQ(this);
+        if (q.size() == 1 && std::isfinite(q[0]))
+            tf.postTranslate(dof_infos_[0].axis * q[0]);
         return tf;
     }
 
@@ -559,4 +590,66 @@ TEST(SerialKinematicsTest, BoundSettersReachTheLiveSolverAndSurviveSolverRecreat
     EXPECT_DOUBLE_EQ(kin.ikSolver()->dofs()[0].lower, -0.5);
     EXPECT_DOUBLE_EQ(kin.ikSolver()->dofs()[0].upper, 0.5);
     EXPECT_TRUE(kin.solveIK(target).empty());
+}
+
+TEST(KinematicsValidationTest, NonFiniteJointValuesAndBoundsAreRejected)
+{
+    Frame      base;
+    TestJoint  joint(1);
+    base.addChild(&joint);
+    SerialKinematics kin(&base, &joint);
+
+    State state;
+    state.setup(&base);
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    EXPECT_THROW(kin.validateQ(Q{ nan }), std::invalid_argument);
+    EXPECT_THROW(kin.validateQ(Q{ inf }), std::invalid_argument);
+    EXPECT_THROW(kin.setQ(Q{ nan }, state), std::invalid_argument);
+    EXPECT_THROW(kin.setLowerBounds(Q{ nan }), std::invalid_argument);
+    EXPECT_THROW(kin.setUpperBounds(Q{ inf }), std::invalid_argument);
+}
+
+TEST(SerialKinematicsTest, ExplicitFrameOverloadRejectsAMovingBaseFrame)
+{
+    Frame        root;
+    SlidingJoint j1;
+    SlidingJoint j2;
+    root.addChild(&j1);
+    j1.addChild(&j2);
+
+    SerialKinematics kin(&root, &j2);
+    ASSERT_EQ(kin.dof(), 2u);
+
+    State state;
+    state.setup(&root);
+    kin.setQ(Q{ 100.0, 0.0 }, state);
+
+    // Pose of j2 in moving frame j1. Without holding j1 fixed, converting through its current state pose and then
+    // moving j1 while solving would return a solution whose actual j2-in-j1 pose differs from the target.
+    Isometry3d target;
+    target.translation = Point3d(50.0, 0.0, 0.0);
+    const auto solutions = kin.solveIK(target, &j2, &j1, state);
+    EXPECT_TRUE(solutions.empty());
+}
+
+TEST(KinematicsValidationTest, DirectSolverBoundsPropagateAndSurviveRecreation)
+{
+    Frame        base;
+    TestJoint    joint(1, -1.0, 1.0);
+    base.addChild(&joint);
+    SerialKinematics kin(&base, &joint);
+    ASSERT_NE(kin.ikSolver(), nullptr);
+
+    kin.ikSolver()->setDofBounds(0, -2.0, 2.0);
+    EXPECT_DOUBLE_EQ(kin.lowerBounds()[0], -2.0);
+    EXPECT_DOUBLE_EQ(kin.upperBounds()[0], 2.0);
+    EXPECT_NO_THROW(kin.validateQ(Q{ 1.5 }));
+
+    kin.setIKSolverType(IKSolverType::Pieper);
+    ASSERT_NE(kin.ikSolver(), nullptr);
+    EXPECT_DOUBLE_EQ(kin.ikSolver()->dofs()[0].lower, -2.0);
+    EXPECT_DOUBLE_EQ(kin.ikSolver()->dofs()[0].upper, 2.0);
 }

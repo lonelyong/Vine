@@ -8,6 +8,8 @@
 #include <vine/robotics/kinematics/DofInfo.hpp>
 #include <vine/robotics/kinematics/PieperIKSolver.hpp>
 
+#include "../../src/robotics/core/src/kinematics/ThreeAxisArmSolver.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -393,7 +395,8 @@ TEST(PieperRobotClass, ArmVariantsRoundTrip)
 
 TEST(PieperRobotClass, UnsupportedRobotsAreRejected)
 {
-    // A solver is only valid if the robot satisfies every documented precondition;
+    // A solver is only valid if the robot satisfies every documented geometric precondition
+    // (spherical wrist, non-degenerate wrist twists, and no structural loss of arm positioning rank);
     // otherwise isValid() must report false (and not merely produce no solutions).
     const std::vector<RobotTable> unsupported = {
         // d₅ ≠ 0 → the wrist axes do not meet at a single point
@@ -408,34 +411,36 @@ TEST(PieperRobotClass, UnsupportedRobotsAreRejected)
             p[2][1]      = 0.0;
             return p;
         }(),
-        // α₂ = 90° → joint axes 2/3 neither parallel nor anti-parallel
-        [] {
-            RobotTable p = baseRobot();
-            p[2][0]      = PI_HALF;
-            return p;
-        }(),
-        // α₁ = 0 → joint axes 1/2 are not perpendicular
+        // α₁ = 0 with α₂ = 0 → all three arm axes parallel: the wrist centre stays in a plane
         [] {
             RobotTable p = baseRobot();
             p[1][0]      = 0.0;
             return p;
         }(),
-        // α₃ = 0 → joint axes 3/4 parallel: θ₃ would be redundant
+        // α₃ = 0 with a₃ = 0 → the wrist centre lies on the joint-3 axis: joint 3 cannot move it
         [] {
             RobotTable p = baseRobot();
             p[3][0]      = 0.0;
             return p;
         }(),
-        // α₃ = π → same redundancy
+        // α₃ = π with a₃ = 0 → same lost positioning degree of freedom
         [] {
             RobotTable p = baseRobot();
             p[3][0]      = PI;
             return p;
         }(),
-        // d₄ = 0 → joint 3 cannot move the wrist centre
+        // d₄ = 0 with a₃ = 0 → same lost positioning degree of freedom
         [] {
             RobotTable p = baseRobot();
             p[3][2]      = 0.0;
+            return p;
+        }(),
+        // first three arm axes concurrent at the base origin: the wrist centre is confined to a sphere
+        [] {
+            RobotTable p = baseRobot();
+            p[1][1]      = 0.0; // a1 = 0 (d1 is already 0)
+            p[2][0]      = PI_HALF;
+            p[2][1]      = 0.0; // a2 = 0
             return p;
         }(),
         // α₄ = 0 → joint axes of the wrist are parallel: the wrist has only two DOF
@@ -468,6 +473,83 @@ TEST(PieperRobotClass, UnsupportedRobotsAreRejected)
         const PieperIKSolver solver(makeRobot(params));
         EXPECT_FALSE(solver.isValid());
     }
+}
+
+TEST(PieperRobotClass, GeneralThreeAxisArmGeometryIsSupported)
+{
+    // These configurations satisfy the general 3R positioning class even though they violate the old
+    // planar/PUMA-specific checks: non-90° twists, a₂ = 0 with skew axes, α₃ = 0 with a₃ ≠ 0, and d₄ = 0 with a₃ ≠ 0.
+    const struct {
+        const char* name;
+        int         row;
+        int         col;
+        double      value;
+    } single_changes[] = {
+        { "alpha1=60deg", 1, 0, PI / 3.0 },
+        { "alpha2=90deg", 2, 0, PI_HALF  },
+        { "a2=0",         2, 1, 0.0      },
+        { "alpha3=0,a3",  3, 0, 0.0      },
+        { "d4=0,a3",      3, 2, 0.0      },
+    };
+    int seed = 900;
+    for (const auto& change : single_changes) {
+        RobotTable params = baseRobot();
+        if (std::string(change.name) == "a2=0")
+            params[2][0] = PI_HALF; // keep joints 2/3 skew instead of coaxial
+        if (std::string(change.name) == "alpha3=0,a3" || std::string(change.name) == "d4=0,a3")
+            params[3][1] = 0.2;
+        params[change.row][change.col] = change.value;
+        SCOPED_TRACE(change.name);
+        expectRoundTrip(params, 50, static_cast<unsigned>(seed++));
+    }
+
+    // Parallel first two axes are valid when the third arm axis is not parallel and the links are offset.
+    RobotTable parallel_axes = baseRobot();
+    parallel_axes[1][0]      = 0.0;
+    parallel_axes[1][1]      = 0.15;
+    parallel_axes[2][0]      = PI / 3.0;
+    expectRoundTrip(parallel_axes, 50, 950u);
+}
+
+TEST(PieperRobotClass, FiniteExtremeAxisMagnitudesAreNormalized)
+{
+    for (const double scale : { 1e200 }) {
+        std::vector<DofInfo> dofs = makeRobot(baseRobot());
+        for (DofInfo& dof : dofs) dof.axis = Vec3d(0.0, 0.0, scale);
+        PieperIKSolver solver(dofs);
+        ASSERT_TRUE(solver.isValid()) << "scale " << scale;
+
+        const double q[6] = { 0.3, -0.5, 1.2, 0.7, -0.4, 0.6 };
+        std::vector<Q> solutions;
+        ASSERT_TRUE(solver.solve(forwardKinematics(dofs, q), solutions));
+        ASSERT_FALSE(solutions.empty());
+        bool recovered = false;
+        for (const Q& sol : solutions) {
+            bool same = true;
+            for (int i = 0; i < 6; ++i)
+                if (std::abs(normalizeAngle(sol[i] - q[i])) > 1e-4)
+                    same = false;
+            if (same)
+                recovered = true;
+        }
+        EXPECT_TRUE(recovered);
+    }
+    // Also the tiny positive scale underflows a naïve squared length but is still a valid direction.
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    for (DofInfo& dof : dofs) dof.axis = Vec3d(0.0, 0.0, 1e-200);
+    PieperIKSolver solver(dofs);
+    EXPECT_TRUE(solver.isValid());
+}
+
+TEST(PieperRobotClass, NearParallelArmTwistIsConvertedWithoutToleranceCliff)
+{
+    RobotTable params = baseRobot();
+    params[1][0]      = 5e-10;  // near-parallel first two arm axes
+    params[1][1]      = 1.0;    // lateral offset
+    params[1][2]      = 1000.0; // large axial offset exposes the residual cliff
+    params[2][0]      = PI_HALF;
+    PieperIKSolver solver(makeRobot(params));
+    EXPECT_TRUE(solver.isValid());
 }
 
 TEST(PieperRobotClass, TooFewDofsIsRejectedAndSafeToSolve)
@@ -1205,4 +1287,409 @@ TEST(PieperRobotClass, SolutionValuesAreTheRepresentativesNearestTheSeed)
         }
     }
     EXPECT_TRUE(found) << "the generating configuration was not returned";
+}
+
+TEST(PieperRobotClass, NonFiniteOrNonUnitTargetIsRejected)
+{
+    const std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    PieperIKSolver             solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+
+    const Isometry3d bad_targets[] = {
+        Isometry3d(Point3d(nan, 0.0, 0.0), Quatd{}),
+        Isometry3d(Point3d(inf, 0.0, 0.0), Quatd{}),
+        Isometry3d(Point3d(0.0, 0.0, 0.0), Quatd(nan, 0.0, 0.0, 1.0)),
+        Isometry3d(Point3d(0.0, 0.0, 0.0), Quatd(2.0, 0.0, 0.0, 0.0)), // non-unit quaternion
+    };
+    for (const Isometry3d& target : bad_targets) {
+        std::vector<Q> solutions{ Q{ 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 } };
+        EXPECT_FALSE(solver.solve(target, solutions));
+        EXPECT_TRUE(solutions.empty());
+    }
+}
+
+TEST(PieperRobotClass, NonFiniteSeedIsRejected)
+{
+    const std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    PieperIKSolver             solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double     q[6]   = { 0.3, -0.5, 1.2, 0.7, -0.4, 0.6 };
+    const Isometry3d target = forwardKinematics(dofs, q);
+    const double     nan    = std::numeric_limits<double>::quiet_NaN();
+
+    for (double bad : { nan, std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity() }) {
+        std::vector<Q> solutions{ Q{ 1.0 } };
+        const Q        seed{ 0.0, 0.0, 0.0, 0.0, 0.0, bad };
+        EXPECT_FALSE(solver.solve(target, solutions, seed));
+        EXPECT_TRUE(solutions.empty());
+    }
+}
+
+TEST(PieperRobotClass, NonFiniteBoundsAndNonUnitOriginAreRejected)
+{
+    std::vector<DofInfo> bad_bounds = makeRobot(baseRobot());
+    bad_bounds[0].lower             = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(PieperIKSolver(bad_bounds).isValid());
+
+    std::vector<DofInfo> non_unit_origin = makeRobot(baseRobot());
+    non_unit_origin[0].origin.rotation   = Quatd(2.0, 0.0, 0.0, 0.0); // scaling a base origin breaks isometry
+    EXPECT_FALSE(PieperIKSolver(non_unit_origin).isValid());
+
+    std::vector<DofInfo> non_unit_middle = makeRobot(baseRobot());
+    non_unit_middle[3].origin.rotation   = Quatd(0.0, 0.0, 0.0, 2.0);
+    EXPECT_FALSE(PieperIKSolver(non_unit_middle).isValid());
+}
+
+TEST(PieperRobotClass, HugeFiniteSeedDoesNotBlockAndSolutionsStaySound)
+{
+    const std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    PieperIKSolver             solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double     q[6]   = { 0.3, -0.5, 1.2, 0.7, -0.4, 0.6 };
+    const Isometry3d target = forwardKinematics(dofs, q);
+    const Q          seed{ 1e300, -1e300, 1e300, -1e300, 1e300, -1e300 };
+
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions, seed));
+    ASSERT_FALSE(solutions.empty());
+    for (const Q& sol : solutions) {
+        ASSERT_EQ(sol.size(), 6u);
+        double q_sol[6];
+        for (int i = 0; i < 6; ++i) {
+            ASSERT_TRUE(std::isfinite(sol[i]));
+            q_sol[i] = sol[i];
+        }
+        const Isometry3d T_sol = forwardKinematics(dofs, q_sol);
+        EXPECT_LT((T_sol.translation.asVector() - target.translation.asVector()).length(), 1e-4);
+        const Quatd  q_diff = (T_sol.rotation * target.rotation.conj()).normalized();
+        EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4);
+    }
+}
+
+TEST(PieperRobotClass, FoldedWristFeasibleIntervalUnderShiftedGeneralBounds)
+{
+    // Regression from randomized testing: theta5 = 0 folds the wrist; the feasible (theta4, theta6) pairs lie in
+    // intervals w6 ≡ ±w4 + c (mod 2π). The old endpoint/clamp search missed this case even though the commanded
+    // configuration lies inside every bound.
+    const RobotTable params = {
+        {
+         { 0.0, 0.0, 0.0 },
+          { -PI_HALF, -0.66220448021269651, 0.0 },
+          { PI, -0.7269560047675595, 0.0 },
+          { -PI_HALF, 0.0, 0.8179483152710888 },
+          { PI_HALF, 0.0, 0.0 },
+          { PI_HALF, 0.0, 0.32064426523723116 },
+         }
+    };
+    std::vector<DofInfo> dofs = makeRobot(params);
+    const double         bounds[6][2] = {
+        { -3.0154011131609009, 0.92459888683909885 },
+        { -4.2512190704192943, -1.491219070419294 },
+        { -2.4707238619994754, 1.1692761380005243 },
+        { 0.41366097229526599, 3.8936609722952662 },
+        { -0.39637607914143258, 3.3036239208585676 },
+        { -1.4077702463390167, 1.1122297536609833 },
+    };
+    for (int i = 0; i < 6; ++i) {
+        dofs[i].lower = bounds[i][0];
+        dofs[i].upper = bounds[i][1];
+    }
+
+    PieperIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double     q[6]   = { 0.11567538188594328, -3.9925004029239304, 0.39189664136297431,
+                                2.6507080383546286, 0.0, 0.60940141026911232 };
+    const Isometry3d target = forwardKinematicsAxes(dofs, q);
+
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    ASSERT_FALSE(solutions.empty());
+    for (const Q& sol : solutions) {
+        ASSERT_EQ(sol.size(), 6u);
+        for (int i = 0; i < 6; ++i) {
+            EXPECT_GE(sol[i], dofs[i].lower);
+            EXPECT_LE(sol[i], dofs[i].upper);
+        }
+        double q_sol[6];
+        for (int i = 0; i < 6; ++i) q_sol[i] = sol[i];
+        const Isometry3d T_sol = forwardKinematicsAxes(dofs, q_sol);
+        EXPECT_LT((T_sol.translation.asVector() - target.translation.asVector()).length(), 1e-4);
+        const Quatd  q_diff = (T_sol.rotation * target.rotation.conj()).normalized();
+        EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4);
+    }
+}
+
+TEST(PieperRobotClass, HugeFiniteTargetFailsCleanly)
+{
+    const std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    PieperIKSolver             solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const Isometry3d huge(Point3d(1e308, -1e308, 1e308), Quatd{});
+    std::vector<Q>   solutions{ Q{ 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 } };
+    EXPECT_FALSE(solver.solve(huge, solutions));
+    EXPECT_TRUE(solutions.empty());
+}
+
+namespace
+{
+
+/* Random 456 spherical-wrist robot with generic twists and links (all arm axes non-parallel). */
+RobotTable randomGeneralRobot(std::mt19937_64& rng)
+{
+    std::uniform_real_distribution<double> angle(-PI, PI);
+    std::uniform_real_distribution<double> twist_mag(0.25, 2.8);
+    std::uniform_real_distribution<double> link(-0.8, 0.8);
+    std::uniform_real_distribution<double> offset(-0.5, 0.5);
+    std::uniform_real_distribution<double> wrist_d(0.0, 0.6);
+
+    auto signed_twist = [&](void) {
+        return (rng() & 1u) ? twist_mag(rng) : -twist_mag(rng);
+    };
+
+    RobotTable params = baseRobot();
+    params[0][0]      = angle(rng);
+    params[0][1]      = offset(rng);
+    params[0][2]      = offset(rng);
+    params[1][0]      = signed_twist();
+    params[1][1]      = link(rng);
+    params[1][2]      = offset(rng);
+    params[2][0]      = signed_twist();
+    params[2][1]      = link(rng);
+    params[2][2]      = offset(rng);
+    params[3][0]      = angle(rng);
+    params[3][1]      = link(rng);
+    params[3][2]      = offset(rng);
+    // Keep the wrist spherical but with generic, non-parallel consecutive twists.
+    params[4][0] = signed_twist();
+    params[4][1] = 0.0;
+    params[4][2] = 0.0;
+    params[5][0] = signed_twist();
+    params[5][1] = 0.0;
+    params[5][2] = wrist_d(rng);
+    return params;
+}
+
+bool solutionWithinBounds(const Q& solution, const std::vector<DofInfo>& dofs)
+{
+    for (std::size_t i = 0; i < dofs.size() && i < solution.size(); ++i)
+        if (dofs[i].isBounded() && (solution[i] < dofs[i].lower || solution[i] > dofs[i].upper))
+            return false;
+    return true;
+}
+
+} // namespace
+
+TEST(PieperGeneralArm, RandomTwistAndLinkRoundTrip)
+{
+    std::mt19937_64                        rng(0x5eed2026u);
+    std::uniform_real_distribution<double> q_dist(-PI, PI);
+
+    for (int robot = 0; robot < 40; ++robot) {
+        const RobotTable params = randomGeneralRobot(rng);
+        SCOPED_TRACE("random robot " + std::to_string(robot));
+        const std::vector<DofInfo> dofs = makeRobot(params);
+        PieperIKSolver             solver(dofs);
+        ASSERT_TRUE(solver.isValid());
+
+        for (int sample = 0; sample < 20; ++sample) {
+            double q[6];
+            for (double& value : q) value = q_dist(rng);
+            checkTarget(dofs, solver, q, true, "robot " + std::to_string(robot) + " sample " + std::to_string(sample));
+        }
+    }
+}
+
+TEST(PieperGeneralArm, BoundsExtremeSeedAndNonFiniteInputsStayFailClosed)
+{
+    RobotTable params = baseRobot();
+    params[1][0]      = PI / 3.0;
+    params[1][1]      = 0.3;
+    params[1][2]      = 0.1;
+    params[2][0]      = -PI / 3.0;
+    params[2][1]      = 0.7;
+    params[2][2]      = -0.15;
+    params[3][0]      = 0.4;
+    params[3][1]      = 0.2;
+    params[3][2]      = 0.35;
+    params[4][0]      = PI / 3.0;
+    params[5][0]      = -PI / 3.0;
+
+    std::vector<DofInfo> dofs = makeRobot(params);
+    for (int i = 0; i < 6; ++i) {
+        // Different ranges per joint exercise the canonical seed-nearest representative inside non-symmetric bounds.
+        dofs[i].lower = -1.5 + 0.1 * static_cast<double>(i);
+        dofs[i].upper = 1.5 + 0.1 * static_cast<double>(i);
+    }
+
+    PieperIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double q_inside[6] = { 0.9, -0.4, 0.2, 1.1, -0.3, 0.7 };
+    const Isometry3d target  = forwardKinematicsAxes(dofs, q_inside);
+    const Q          huge_seed{ 1e300, -1e300, 1e300, -1e300, 1e300, -1e300 };
+
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions, huge_seed));
+    ASSERT_FALSE(solutions.empty());
+    ASSERT_LE(solutions.size(), 8u);
+    EXPECT_TRUE(containsConfiguration(solutions, q_inside, 1e-4));
+    for (const Q& sol : solutions) {
+        ASSERT_EQ(sol.size(), 6u);
+        EXPECT_TRUE(solutionWithinBounds(sol, dofs));
+        for (double value : sol) EXPECT_TRUE(std::isfinite(value));
+        double q_sol[6];
+        for (int i = 0; i < 6; ++i) q_sol[i] = sol[i];
+        const Isometry3d T   = forwardKinematicsAxes(dofs, q_sol);
+        EXPECT_LT((T.translation.asVector() - target.translation.asVector()).length(), 1e-4);
+        const Quatd  q_diff  = (T.rotation * target.rotation.conj()).normalized();
+        EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4);
+    }
+
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    std::vector<Q> cleared{ Q{ 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 } };
+    EXPECT_FALSE(solver.solve(Isometry3d(Point3d(nan, 0.0, 0.0), Quatd{}), cleared, huge_seed));
+    EXPECT_TRUE(cleared.empty());
+
+    cleared = { Q{ 1.0, 2.0, 3.0, 4.0, 5.0, 6.0 } };
+    EXPECT_FALSE(solver.solve(target, cleared, Q{ 0.0, 0.0, 0.0, 0.0, 0.0, inf }));
+    EXPECT_TRUE(cleared.empty());
+}
+
+TEST(PieperGeneralArm, ShoulderSingularityRespectsJointOneBounds)
+{
+    std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    dofs[0].lower             = 0.5;
+    dofs[0].upper             = 1.1;
+    PieperIKSolver solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double q[6] = { 0.8, 2.169013802232979, PI, 0.0, 0.6, 0.0 };
+    const Isometry3d target = forwardKinematicsAxes(dofs, q);
+
+    std::vector<Q> solutions;
+    ASSERT_TRUE(solver.solve(target, solutions));
+    ASSERT_FALSE(solutions.empty());
+    ASSERT_LE(solutions.size(), 8u);
+    for (const Q& sol : solutions) {
+        ASSERT_EQ(sol.size(), 6u);
+        EXPECT_GE(sol[0], dofs[0].lower);
+        EXPECT_LE(sol[0], dofs[0].upper);
+        double q_sol[6];
+        for (int i = 0; i < 6; ++i) q_sol[i] = sol[i];
+        const Isometry3d T = forwardKinematicsAxes(dofs, q_sol);
+        EXPECT_LT((T.translation.asVector() - target.translation.asVector()).length(), 1e-4);
+        const Quatd q_diff = (T.rotation * target.rotation.conj()).normalized();
+        EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4);
+    }
+}
+
+TEST(PieperGeneralArm, HugeSeedFoldedWristStaysPhysicallySound)
+{
+    const std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    PieperIKSolver             solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    const double q[6] = { 0.4, -0.6, 0.8, 0.5, 0.0, 0.7 };
+    const Isometry3d target = forwardKinematicsAxes(dofs, q);
+
+    for (double huge : { 1e20, 1e300 }) {
+        const Q seed{ 0.0, 0.0, 0.0, huge, 0.0, 0.0 };
+        std::vector<Q> solutions;
+        ASSERT_TRUE(solver.solve(target, solutions, seed)) << "seed " << huge;
+        ASSERT_LE(solutions.size(), 8u);
+        for (const Q& sol : solutions) {
+            ASSERT_EQ(sol.size(), 6u);
+            double q_sol[6];
+            for (int i = 0; i < 6; ++i) {
+                ASSERT_TRUE(std::isfinite(sol[i]));
+                q_sol[i] = sol[i];
+            }
+            const Isometry3d T = forwardKinematicsAxes(dofs, q_sol);
+            EXPECT_LT((T.translation.asVector() - target.translation.asVector()).length(), 1e-4);
+            const Quatd q_diff = (T.rotation * target.rotation.conj()).normalized();
+            EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4);
+        }
+    }
+}
+
+TEST(PieperGeneralArm, ScaledRobotKeepsAtMostEightSolutions)
+{
+    for (const double scale : { 0.01, 0.1, 1.0, 10.0 }) {
+        RobotTable params = baseRobot();
+        for (auto& row : params) {
+            row[1] *= scale;
+            row[2] *= scale;
+        }
+        SCOPED_TRACE("scale=" + std::to_string(scale));
+        const std::vector<DofInfo> dofs = makeRobot(params);
+        PieperIKSolver             solver(dofs);
+        ASSERT_TRUE(solver.isValid());
+
+        const double q[6] = { -0.027033703595305436, 1.7405604335835241, -1.5992031096450952,
+                              -1.7307717018270143,   0.78374773194857994, -0.77834867475688663 };
+        const Isometry3d target = forwardKinematics(dofs, q);
+        std::vector<Q> solutions;
+        ASSERT_TRUE(solver.solve(target, solutions));
+        EXPECT_LE(solutions.size(), 8u);
+        EXPECT_TRUE(containsConfiguration(solutions, q, 1e-4));
+        for (const Q& sol : solutions) {
+            double q_sol[6];
+            for (int i = 0; i < 6; ++i) q_sol[i] = sol[i];
+            const Isometry3d T = forwardKinematics(dofs, q_sol);
+            EXPECT_LT((T.translation.asVector() - target.translation.asVector()).length(), 1e-4);
+            const Quatd q_diff = (T.rotation * target.rotation.conj()).normalized();
+            EXPECT_LT(2.0 * std::acos(std::clamp(std::abs(q_diff.w), 0.0, 1.0)), 1e-4);
+        }
+    }
+}
+
+TEST(PieperGeneralArm, NearFoldedWristSweepRecoversTheConfiguration)
+{
+    const std::vector<DofInfo> dofs = makeRobot(baseRobot());
+    PieperIKSolver             solver(dofs);
+    ASSERT_TRUE(solver.isValid());
+
+    for (double theta5 : { 1e-8, 1e-6, 5e-6, 1e-4, 1e-3 }) {
+        const double q[6] = { 0.3, -0.5, 1.2, 0.7, theta5, 0.6 };
+        SCOPED_TRACE("theta5=" + std::to_string(theta5));
+        checkTarget(dofs, solver, q, true, "theta5=" + std::to_string(theta5));
+    }
+}
+
+TEST(ThreeAxisArmSolverInternalTest, RootsOutsideIntervalAreNotClampedIntoIt)
+{
+    using namespace detail::three_axis_arm_detail;
+    Polynomial p;
+    p.degree         = 1;
+    p.coefficients[0] = -2.0;
+    p.coefficients[1] = 1.0;
+
+    std::vector<double> roots;
+    collectRealRoots(p, -1.0, 1.0, roots);
+    EXPECT_TRUE(roots.empty());
+
+    p.coefficients[0] = 2.0;
+    roots.clear();
+    collectRealRoots(p, -1.0, 1.0, roots);
+    EXPECT_TRUE(roots.empty());
+
+    p.coefficients[0] = 1.0; // root at -1 endpoint
+    roots.clear();
+    collectRealRoots(p, -1.0, 1.0, roots);
+    ASSERT_EQ(roots.size(), 1u);
+    EXPECT_NEAR(roots[0], -1.0, 1e-12);
+
+    p.coefficients[0] = -1.0; // root at +1 endpoint
+    roots.clear();
+    collectRealRoots(p, -1.0, 1.0, roots);
+    ASSERT_EQ(roots.size(), 1u);
+    EXPECT_NEAR(roots[0], 1.0, 1e-12);
 }

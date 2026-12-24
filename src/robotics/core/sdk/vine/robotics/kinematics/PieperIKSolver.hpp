@@ -25,19 +25,24 @@ VN_ROBOTICS_KINEMATICS_NS_BEGIN
  * - a degenerate chain whose consecutive joints are coaxial has fewer than six effective degrees of freedom and
  *   is rejected.
  *
- * Supported class, validated on the converted MDH parameters:
+ * Supported class, validated on the converted MDH parameters (rows `mdh_[0..5]`):
  *
- * - spherical wrist: `mdh_[4].a = mdh_[5].a = 0` and `mdh_[4].d = 0`, so that the axes of joints 4, 5 and 6 meet
- *   at a single point (`mdh_[3].a` only offsets that point along the arm's x axis);
- * - arm geometry: `|sin(mdh_[1].alpha)| = 1`, `sin(mdh_[2].alpha) = 0` (α₂ = 0 or π), `mdh_[2].a ≠ 0`,
- *   `sin(mdh_[3].alpha) ≠ 0` and `mdh_[3].d ≠ 0`, so that joint 3 observably moves the wrist centre;
+ * - spherical wrist: `mdh_[4].a = mdh_[4].d = mdh_[5].a = 0`, so the axes of joints 4, 5 and 6 meet at one
+ *   point;
  * - wrist twists: `sin(mdh_[4].alpha) ≠ 0` and `sin(mdh_[5].alpha) ≠ 0`, i.e. no two consecutive wrist axes may
- *   be parallel or anti-parallel (that would leave the wrist with only two degrees of freedom).
+ *   be parallel or anti-parallel (that would leave the wrist with only two degrees of freedom);
+ * - arm positioning: the first three joints can generically move the wrist centre in three dimensions. The
+ *   general 3R position subproblem is solved analytically, so arbitrary arm twists and link offsets are supported
+ *   (no planar/PUMA-only perpendicularity or link-length restrictions). Structural degeneracies are rejected:
+ *   the wrist centre lies on the joint-3 axis (`mdh_[3].a = mdh_[3].d·sin(mdh_[3].alpha) = 0`), all three arm axes
+ *   are parallel (`sin(mdh_[1].alpha) = sin(mdh_[2].alpha) = 0`), two consecutive arm axes are coaxial
+ *   (`sin(mdh_[k].alpha) = 0` with the corresponding lateral offset `a_k = 0`), or all three arm axes meet at the
+ *   base origin (`mdh_[1].a = mdh_[1].d = mdh_[2].a = 0`, which confines the wrist centre to a sphere).
  *
  * A non-zero nominal θ in the converted MDH table is folded into the solved total angle and removed again from
  * the returned q, so any per-joint angle zero offset cancels out.
  *
- * At most 8 solutions are produced (2 shoulder × 2 elbow × 2 wrist branches).
+ * At most 8 solutions are produced (up to four arm configurations × up to two wrist branches).
  * Branches that are unreachable, violate joint limits or fail the internal
  * forward-kinematics cross-check are discarded, so fewer may be returned.
  *
@@ -48,7 +53,7 @@ class VN_ROBOTICS_CORE_API PieperIKSolver : public ClosedFormIKSolver {
 
   public:
     /**
-     * @brief Builds the solver from the joint descriptors and validates the Pieper preconditions.
+     * @brief Builds the solver from the joint descriptors and validates the 456 spherical-wrist class.
      *
      * @param dofs Joint descriptors in base-to-tool order.
      */
