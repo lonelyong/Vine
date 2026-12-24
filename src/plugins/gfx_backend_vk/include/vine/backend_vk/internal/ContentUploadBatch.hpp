@@ -20,7 +20,7 @@ namespace detail {
  * @brief ONE driver's recorded-but-unproven uploads: the pending entries and the staging buffers their copies read.
  *
  * @details
- * - ONE SHAPE FOR BOTH CONTENT CACHES (`G1` / `G6`): `ContentImages` and `ContentGeometry` publish on the same fence
+ * - ONE SHAPE FOR BOTH CONTENT CACHES (`G1` / `G6`): `ContentImages` and `StreamCache` publish on the same fence
  *   evidence and abandon on the same failed submission, so the pending map and the staging-buffer ledger have one
  *   definition instead of two parallel structures that can drift apart.
  * - THE KEY AND THE ENTRY TYPE ARE THE OWNER'S: the image cache keys by `ContentRef`, the stream cache by `StreamKey`,

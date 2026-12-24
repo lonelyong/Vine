@@ -1184,7 +1184,7 @@ TEST(VkResidencyTest, ASupersededShapeLeavesTheResidencyItReplaced)
     // NOTHING NAMES THE PREVIOUS SHAPE ANY MORE: its streams must leave at the frame end (the residency this backend
     // promises for content that left - see vk-backend.md N11). THE HOST LETS GO OF THE BUFFER IT REPLACED TOO: an
     // upload is shared, so it is resident while a reader binds it OR the host still holds its bytes (see
-    // ContentGeometry's sweepUnheldStreams) - and `FpsOverlay::writePattern`, the in-tree host this case models, drops the
+    // StreamCache::sweepUnheld) - and `FpsOverlay::writePattern`, the in-tree host this case models, drops the
     // buffer it replaced because the geometry's next revision names the new one.
     held              = DrawPacket{};
     content.positions = nullptr;

@@ -89,14 +89,14 @@ constexpr std::uint64_t kTimestampSampleFrames = 30U;
  *   spends the frame token last, after the books and claims, and `finishFrame` lets the park queue run (see
  *   `FrameTimeline` and `RetirementQueue`). Leaving a token open would run two frames as one and stall every parked
  *   release.
- * - `claims()` is what `claimPasses` walks against (see `TargetTable::Claims`).
+ * - `claims()` is what `claimPasses` walks against (see `TargetTable::Claims`); it opens and releases the driver's
+ *   one reusable claim set, so the held-target storage survives across frames.
  */
 struct FrameDriver::FrameRun {
     FrameDriver&           driver;
     const bool             publishes_books;
     FrameToken             token{ 0 };
     ContentTotals          before{};
-    TargetTable::Claims    target_claims{};
     bool                   submitted{ false };
 
     FrameRun(FrameDriver& session, const FrameDescription& frame, const bool books)
@@ -125,16 +125,16 @@ struct FrameDriver::FrameRun {
         // claim a frame must take - or build what a frame would not run (`G1` / `G5`).
         driver.frame_head_.beginFrame(frame.passes.size());
         driver.recording_.clear();
-        // THIS FRAME'S TARGET CLAIMS: one set, and its destructor is the ONE release point every early return below
-        // passes through (`P3`).
-        target_claims = driver.owner_.target_table.claim(driver.driver_id_);
+        // THIS FRAME'S TARGET CLAIMS: the driver's one set is reopened here, keeping the held-target storage across
+        // frames, and every early return below releases it in the destructor (`P3`).
+        driver.target_claims_.open(driver.owner_.target_table, driver.driver_id_);
     }
 
     ~FrameRun()
     {
         // THE RELEASES RUN IN REVERSE OF THE OPENS (see the constructor): the target claims go first, then the frame's
         // hold on the records it read and wrote, then the admissions, then the books (a recorded frame), then the token.
-        target_claims = TargetTable::Claims{};
+        driver.target_claims_.releaseAll();
         // THE FRAME'S HOLD ON ITS TARGETS ENDS WITH THE FRAME (see PassTarget and FrameHead::Pass): the pass slots
         // keep the records this frame draws into AND the ones it reads (its full-screen sources, its shadow map), and
         // the park's turn runs at a frame end - dropping them here (on every return) is what lets that turn destroy a
@@ -150,7 +150,7 @@ struct FrameDriver::FrameRun {
 
     TargetTable::Claims& claims() noexcept
     {
-        return target_claims;
+        return driver.target_claims_;
     }
 };
 

@@ -15,7 +15,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   DRIVER. `ContentCaches::openUploadBatch()` mints the id when a driver's scratch is created and
  *   `ContentCaches::closeUploadBatch()` drops its book when the scratch is destroyed; `ContentCaches::endFrame` closes
  *   the batch with the frame's outcome, and `ContentCaches::hasPendingUploads` asks whether a copy is in flight.
- * - ONE CONCEPT, TWO TABLES (`G1` / `G6`): the image cache (`ContentImages`) and the geometry cache (`ContentGeometry`)
+ * - ONE CONCEPT, TWO TABLES (`G1` / `G6`): the image cache (`ContentImages`) and the stream cache (`StreamCache`)
  *   each keep their own pending entries and staging buffers under this id, and neither includes the other - the id
  *   lives in its own header so both name the same value without one unit depending on the other.
  * - 0 IS "NOBODY": ids start at 1 and are never reused (`ContentImages::openBatch`), so a real batch is never 0.

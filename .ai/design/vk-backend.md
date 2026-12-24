@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **365 cases / 54 suites** (2026-12-23).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **366 cases / 54 suites** (2026-12-24).
 
 ### 1.2 Goals
 
@@ -145,7 +145,7 @@ and every cache has a witness a test can read.**
   BOUNDS: a description with more channel slots than the row holds is re-resolved, never read past the end.
 - **Withdrawal**: an entry ends two ways - the host's announcement (`releaseContent(Buffer)`, `releaseContent(Texture)`, and
   `releaseContent(Geometry)` / `releaseContent(ShaderProgram)`, which name the value the object has CACHED - a read, never a description built to find a key), and the
-  frame end at which nothing **outside the table** can ask for it any more (`sweepUnheldStreams`, called from `endFrame` after `sweepUnheldGeometries` dropped the
+  frame end at which nothing **outside the table** can ask for it any more (`StreamCache::sweepUnheld`, called from `endFrame` after `sweepUnheldGeometries` dropped the
   bindings). For an upload that question is the bytes' own answer (`StreamEntry::sourceIsStale`: the buffer ended, or it moved past the entry's revision), which is
   why an upload holds a **lease** of the buffer and not a share: a share would keep the buffer alive for as long as the entry exists, so "the host let go" could
   never be observed, and a second device's entry would look like an outside holder (review 43 `F1`). A binding that still names such an entry can only read the
@@ -338,7 +338,7 @@ and every cache has a witness a test can read.**
   (`retirementNumbers` / `frameReport`) take `timeline_mutex` too.
 - **Three pieces of frame scratch**: `ContentDraw` is not one object that holds everything but three: `ContentCaches` (**the device**: its one `ContentLock` over the
   three units `ContentPrograms` / `ContentGeometry` / `ContentImages`, with the layouts / pipeline cache those units own), `FrameScratch` (**the driver**: the constant
-  ring + the descriptor pool + the set tables + `frame_index`), and `ContentDraw` itself (**the recorder**: it borrows the first two and has `beginFrame` /
+  ring + its slice cursor, plus a `DescriptorSetCache` member holding the pool, the set tables and the per-draw set), and `ContentDraw` itself (**the recorder**: it borrows the first two and has `beginFrame` /
   `record` / `recordFullscreen` plus its state helpers). `FrameDriver` owns its `scratch`, `recorder` and `planner` (`ContentPlanner`); `DeviceCore` keeps the shared state
   (including `caches`); `createScratch()` is called by `initialize()` once the layouts exist, and on teardown the scratch goes before the caches (the sets' layouts are
   borrowed).
@@ -451,7 +451,8 @@ and every cache has a witness a test can read.**
   submission. The evidence is `SubmissionTimeline.hpp`'s submission sequence (`ADR-2026-11-24-completion-belongs-to-the-submission`): every
   `vkQueueSubmit2` takes the next number inside the queue's lock and reports that number's proof after its fence, and the watermark is the oldest
   unproven submission minus one. Driver registration (`addDriver` / `removeDriver`) is identity only - the watermark never consults it, which is what
-  keeps an idle engine from freezing every parked release.
+  keeps an idle engine from freezing every parked release. The queue's due list is scratch storage reused across frames (`due_`), so releasing
+  parked objects on a frame end does not allocate a temporary vector.
 - **Why**: release has to say two things — "is this content still wanted" and "may this object be destroyed now" — and putting them together is what forces the host
   to keep the ordering "release only between frames". Split apart, each answer has one mechanism (`G6`), and the split is the premise of several sessions
   (`.ai/design/graphics-sessions.md` §2.6).
@@ -473,17 +474,21 @@ and every cache has a witness a test can read.**
 - **What it is**: the content path is split into the device's `ContentCaches` (the coordinator: one `ContentLock`, the three units `ContentPrograms` /
   `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment) and `FrameScratch` (the driver), with `ContentPlanner` resolving the
   frame head over the units and `ContentDraw` degraded to a recorder over both. `ContentPrograms` owns the compiled programs, the pipelines, the three set
-  layouts and two pipeline layouts, the pipeline cache and the full-screen vertex stage; `ContentGeometry` owns the geometry entries, the uploaded-stream table
-  and the `ResidencyClaims` table; `ContentImages` owns textures, the stand-ins and the driver batch (minting each driver's batch id in
-  `openBatch`, dropping it in `closeBatch`) and borrows `SamplerCache` for the device samplers; `ContentPlanner` owns nothing (it borrows the three units). `FrameScratch` holds the constant ring (one host-visible buffer + a slice cursor), the descriptor pool, the set cache, `draw_set`,
-  `frame_index`, `ring_builds` / `set_builds`.
+  layouts and two pipeline layouts, the pipeline cache and the full-screen vertex stage, and delegates raw `VkGraphicsPipelineCreateInfo` construction to
+  `PipelineBuilder` (`buildGraphicsPipeline`); `ContentGeometry` owns the geometry entries, their bindings and the `ResidencyClaims` table, and borrows
+  `StreamCache` for the uploaded stream bytes (the stream table, pending batches, retirement, release/sweep and progress; its observer reports withdrawn
+  entries before the geometry bindings are re-pointed at holes); `ContentImages` owns textures, the stand-ins and the driver batch (minting each driver's
+  batch id in `openBatch`, dropping it in `closeBatch`) and borrows `SamplerCache` for the device samplers; `ContentPlanner` owns nothing (it borrows the
+  three units). `FrameScratch` holds the constant ring (one host-visible buffer + a slice cursor), `ring_builds`, and borrows `DescriptorSetCache` for the
+  descriptor pool, the cached content / full-screen sets, the per-draw set and `set_builds` / `sets_live`.
 - **Why**: the caches are keyed by **host identity** (program revision / geometry revision / buffer address) and rebuilding them is expensive — a second driver wants to
   **find** them, not to copy them; while the ring and the set cache are written **per frame** (`beginFrame` hands out slices from zero and they grow inside a frame), so two
   frames interleaving writes to one ring overwrite constants the other's submitted frame still reads. Cutting "expensive and shared by identity" from "written and broken
   every frame" along that line is what makes `createFrameDriver()` "one more driver" rather than "one more thing that can destroy the first" (`G5`).
-- **Boundary**: layouts belong to the caches (pipeline state needs them), the pool and the ring to the scratch (allocation happens inside a frame); the scratch **borrows** the
-  layouts and the device entry, so the teardown order is scratch → caches → allocator → device (the same family of rule as `P8`). The set cache is evicted by `frame_index`
-  rather than by a lock: it belongs to its own driver.
+- **Boundary**: layouts belong to the caches (pipeline state needs them), the pool and the ring to the scratch (allocation happens inside a frame), and the descriptor
+  sets to `DescriptorSetCache` (one per driver, evicted by its own frame stamp); the scratch **borrows** the layouts and the device entry, so the teardown order is
+  scratch → caches → allocator → device (the same family of rule as `P8`). The set cache is evicted by `frame_index` rather than by a lock: it belongs to its own driver,
+  and `FrameScratch::beginFrame` advances its stamp only after a ring replacement has cleared the sets that named the old buffer.
 - **Cost (honestly)**: `ContentDraw`'s `record` pays one more pointer indirection per frame (two borrowed references), and what it buys is that "who owns in-frame state" can
   point at one object in one line.
 - **Lock and frame-head snapshot**: `ContentCaches` owns **one lock** (`ContentLock`, non-reentrant; its `ContentLock::Lock` guard is default-private, so only `lock()` can
@@ -528,9 +533,10 @@ and every cache has a witness a test can read.**
   `ContentImages` keeps one resident row per texture id in a `resident_by_id` index, so promotion and release find the
   row to replace in O(1) rather than scanning every resident texture, and its `Progress::pending` / `pending_bytes`
   totals are maintained at the pending-book sites (O(1) `progress()`, like the geometry stream totals).
-  `ContentGeometry` batches stream withdrawal: `sweepUnheldStreams` and `dropUploads` clear every affected geometry
-  binding in one pass and then erase/park each stream (and `releaseGeometry` drops all of its shape's buffers in one
-  call). `MemoryAllocator` splits a free range in place without a temporary `std::vector<Range>` per allocation, and
+  `StreamCache` batches stream withdrawal: `sweepUnheld` and `releaseBuffers` notify the binding owner once (the
+  `StreamCache::WithdrawObserver` replaces every affected geometry binding in one pass) and then erase/park each stream
+  (and `ContentGeometry::releaseGeometry` drops all of its shape's buffers in one call). `MemoryAllocator` splits a free
+  range in place without a temporary `std::vector<Range>` per allocation, and
   maps block ids to blocks through `blocks_by_id` for `map` / `release` / `hostVisible`. Witnesses:
   `VkResidencyTest.ReleasingAProgramWithSeveralVariantsDropsEveryVariantAndPipeline`,
   `VkResidencyTest.SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding`,
@@ -538,7 +544,7 @@ and every cache has a witness a test can read.**
   `VkContentImagesTest.ManyTexturesInOneBatchPromoteAndReplaceByIdentity`,
   `VkMemoryAllocatorTest.ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly`,
   `VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`.
-- **Release, compiler and persistence edges (review 57)**: `ContentGeometry::dropUploads` cancels pending stream copies
+- **Release, compiler and persistence edges (review 57)**: `StreamCache::releaseBuffers` cancels pending stream copies
   in every active batch as well as resident rows (parking their buffers and counting releases), so a release announced
   before `batchCompleted` cannot be resurrected; `ContentImages::releaseTexture` adds every dropped entry to
   `Progress::releases`, and the sampler/shader metadata rules follow the built record rather than a stale declaration
@@ -621,7 +627,9 @@ and every cache has a witness a test can read.**
   `VkContentTargetTest.ABorrowChainAndASelfBorrowAreRefused` / `ABorrowExtentIsCheckedAgainstTheBuiltLender` (borrow graph rules, review 57).
 - **Why one table**: the map and the claims answer the same question — "what is this target now, and who may touch it". With two tables a release had to do half in each place
   and a test had to drive two objects at once (`G1`); merged, `release(target)` is one call ("the entry leaves the map + the record goes to the park") and `drain()` clears
-  records and claims together. The claim books still hold their own lock (another driver's per-pass claim must not queue behind one build).
+  records and claims together. The claim books still hold their own lock (another driver's per-pass claim must not queue behind one build). The driver keeps one
+  `TargetTable::Claims` and opens it per frame (`Claims::open` / `releaseAll`), so the held-target storage is reused instead of allocated each frame; the reuse
+  witness is `TargetTableTest.ReusingAClaimSetKeepsNoObligationFromThePreviousFrame`.
 - **Boundary**: a claim is not a lock (`C5`) — waiting would tie two engines' frame rates together; a conflict destroys nothing and the target is retried next frame. `Claims`'s
   destructor is the **only release point** (`P3`), so no early return in a frame can pin a target. A window target needs no claim: `createSurfaceTarget` already guarantees one
   window belongs to one session (`WindowOccupied`).
@@ -748,7 +756,7 @@ and every cache has a witness a test can read.**
   persistent mapping where the device offers a type that is both device-local and host-visible (integrated, ReBAR), and
   otherwise filled by a `vkCmdCopyBuffer` from a host-visible staging buffer, recorded on the frame's command buffer at
   the frame head - so a stream is PENDING in its driver's batch until that batch completes, like a texture.
-  `ContentImages` and `ContentGeometry` therefore keep a recorded copy PENDING in the batch that recorded it and promote
+  `ContentImages` and `StreamCache` (through `ContentGeometry`) therefore keep a recorded copy PENDING in the batch that recorded it and promote
   it into the table in `batchCompleted`, which runs exactly where the fence was waited; `batchAbandoned` parks it
   instead, so a frame that never reached the queue leaves the LAST PROVEN revision in place. A batch is a DRIVER (`BatchId`, minted by
   `ContentImages::openBatch()` when the driver creates its scratch), because a frame and its warm-up share one command
@@ -787,8 +795,11 @@ and every cache has a witness a test can read.**
 - **What it is**: `vkCreateGraphicsPipelines` needs a module for every stage a pipeline states - a vertex stage always,
   and a fragment stage unless rasterisation is discarded (this backend never discards it). A `ShaderProgram` is editable
   to ANY stage list (`clearStages`, a fragment-only file, a compute stage), so "the program is complete" is not a
-  property of the program: `buildPipeline` asks for the two modules it is handed and refuses a pair with a hole, naming
-  the stage, before the driver sees it (review 19 `Z16`).
+  property of the program: `ContentPrograms`'s `buildPipeline` asks for the two modules it is handed and refuses a pair
+  with a hole, naming the stage, before the driver sees it (review 19 `Z16`). The raw pipeline create-info construction
+  lives in `PipelineBuilder::buildGraphicsPipeline` (a pure builder over a fully stated `GraphicsPipelineBuild`: key,
+  compiled stages, vertex input spans and layout), while `ContentPrograms` stays the cache of modules, handles, refusals
+  and program indexes.
 - **Why the builder and not the program entry**: one description can be complete for one use and incomplete for another
   - a fragment-only program IS a whole full-screen program (that path states the engine's canonical vertex stage) and is
   no content program at all. A refusal remembered on the program entry would refuse the legal draw for the rest of the
@@ -807,7 +818,7 @@ and every cache has a witness a test can read.**
   (`VkContentDrawTest.ADuplicateStageIsRefusedRatherThanOverwritingItsModule`); `ShaderCompiler::compileStage` records
   input locations only for a vertex stage and clears its metadata at entry so a reused `SpirvModule` cannot keep a
   previous stage's answer. A driver pipeline refusal is remembered in `ContentPrograms::Impl::refused_pipelines` per
-  `ContentPipelineKey` (failure + sentence), so one failing state costs one `vkCreateGraphicsPipelines` attempt and one
+  `PipelineKey` (failure + sentence), so one failing state costs one `vkCreateGraphicsPipelines` attempt and one
   report until the key changes or its program is withdrawn (review 57;
   `VkContentProgramsTest.ADriverRefusedPipelineIsRememberedOncePerKey`).
 - **Boundary**: the rule is the GRAPHICS pipeline's. A compute pipeline (M2) states its own requirement, and the SDK keeps
@@ -906,7 +917,7 @@ and every cache has a witness a test can read.**
   an upload names the `Buffer` of its `(address, revision)` key, a geometry entry the `GeometryDescription` of its shape, a
   program entry the `ShaderProgramDescription` (with the pipelines compiled for it), a texture entry the `Texture`. The name
   is a `wptr` (the framework's weak handle), NOT a share. At a frame's end `ContentCaches::endFrame` ends
-  every entry whose weak handle has expired (`ContentGeometry::sweepUnheldGeometries` ends geometries then streams, `ContentPrograms::sweepUnheldPrograms`,
+  every entry whose weak handle has expired (`ContentGeometry::sweepUnheldGeometries` ends geometry bindings then `StreamCache::sweepUnheld` ends stale streams, `ContentPrograms::sweepUnheldPrograms`,
   `ContentImages::sweepUnheldTextures`). The `wptr` is the whole probe: a value nobody holds has ended, so its entries can
   answer no caller again. ONE OBJECT SPANS REVISIONS (`Texture::setImage` bumps `ref()`), so for the image cache the
   probe is the value AND the entry's key: a row whose `(id, revision)` is no longer the texture's current `ref()` can
@@ -961,7 +972,7 @@ and every cache has a witness a test can read.**
   (`kMaterialBinding`), its texture slots (`kTextureBindingBase` + `TextureSlot`), the lights (`kLightsBinding`), the shadow
   pair (`kShadowMapBinding` / `kShadowBlockBinding`); the full-screen set's samplers (`kFullscreenSamplerBindingBase`..) with
   the SAME lights and shadow pair; and set 1's per-draw block (`kDrawSet` / `kDrawBinding`). The set layouts
-  (`ContentPrograms::create`), the descriptor writes (`FrameScratch::buildContentSet` / `buildFullscreenSet` / `buildDrawSet`)
+  (`ContentPrograms::create`), the descriptor writes (`DescriptorSetCache::buildContentSet` / `buildFullscreenSet` / `buildDrawSet`)
   and the recorder's offset order (`ContentDraw`) read those names; the table's own arithmetic is held by `static_assert`
   (the slots fit between the material and the lights, the shadow block is the map's binding + 1, the full-screen samplers
   end before the lights).
@@ -1070,7 +1081,8 @@ and every cache has a witness a test can read.**
 
 ### 2.28 The surface is the authority for what a swapchain may be (`G1` / `G3` / `G4` / `G7` / `G12`)
 
-- **What it is**: `surfaceSwapchain(capabilities, formats, announced width, announced height)` resolves
+- **What it is**: `WindowSurface` (the pure surface-capability policy) provides
+  `surfaceSwapchain(capabilities, formats, announced width, announced height)`, which resolves
   `VkSurfaceCapabilitiesKHR` and the format list into ONE value (`SurfaceSwapchain`: format pair, extent, image count,
   composite mode), and `WindowTarget::Impl::createSwapchain` fills `VkSwapchainCreateInfoKHR` from it - every field is
   INSIDE what the surface allows, narrowed by the three choices the function states (which pair out of the list, one
@@ -1156,11 +1168,11 @@ and every cache has a witness a test can read.**
 - **What it is**: `MemoryPurpose::Stream` resolves a content stream to a type in the device's LARGEST device-local
   heap (`MemoryAllocator`) - a small BAR-exposed host-visible window beside a much larger VRAM heap (GeForce RTX 3050:
   224 MiB beside 8 GiB) is never preferred - and within that heap a `HOST_VISIBLE | HOST_COHERENT` type is preferred
-  (integrated / unified memory). `ContentGeometry::upload` writes the bytes through the pool's persistent mapping when `map()` answers
+  (integrated / unified memory). `StreamCache::upload` writes the bytes through the pool's persistent mapping when `map()` answers
   an address, and otherwise fills a host-visible staging buffer and records two buffer barriers around one
   `vkCmdCopyBuffer` on the frame's command buffer at the frame head (`recordCopy`; the `ContentImages` shape, with
   `BarrierPlan`'s buffer state rows). A stream is PENDING in its driver's upload batch in either case, and
-  `ContentGeometry::batchCompleted` promotes it when the fence was waited - so a frame whose submission failed publishes
+  `StreamCache::batchCompleted` promotes it when the fence was waited - so a frame whose submission failed publishes
   nothing and the next frame uploads again (`G6`, the texture rule of §2.21 applied to streams);
   `ContentCaches::hasPendingUploads` ORs the two units, so a warm-up whose only work was a stream copy submits its
   transfer batch.
@@ -1299,7 +1311,7 @@ and every cache has a witness a test can read.**
 
 - **Behaviour**: `ShaderProgramDescription` → glslang → SPIR-V → `VkShaderModule`; the pipeline key is the
   this module's `PipelineKey` and NOTHING ELSE (kind, program identity + revision, the vertex layout slots,
-  attachment-set compatibility, variant, primitive topology (one pipeline per enum value) - see `ContentPipelineKey`); one `DrawItem` = one
+  attachment-set compatibility, variant, primitive topology (one pipeline per enum value) - see `PipelineKey`); one `DrawItem` = one
   `vkCmdDrawIndexed`. Instance streams are cached by buffer address + revision, and the entry holds that buffer (§2.5). The pipeline states NO render pass: it carries
   the attachment FORMATS through `VkPipelineRenderingCreateInfo`, so its blend-array length and the rendering instance's colour
   count are the same number derived from one value.
@@ -1377,7 +1389,7 @@ and every cache has a witness a test can read.**
 
 ### 3.1.9 F9 Descriptor-set cache
 
-- **Behaviour**: content sets are cached by (the five texture views + the shadow map), full-screen sets by (the source's picture views - colour attachments and depth - plus the shadow map), and the per-draw set is one per
+- **Behaviour**: `DescriptorSetCache` owns the pool and the sets; content sets are cached by (the five texture views + the shadow map), full-screen sets by (the source's picture views - colour attachments and depth - plus the shadow map), and the per-draw set is one per
   ring generation; the pool is created with `FREE_DESCRIPTOR_SET`, entries are released one by one, and one unused for 600 frames is swept every 120 frames. The cache is a hash table keyed by the binding value (review 55), and
   its capacity is one `FrameScratch::create` parameter (`max_cached_sets`, default `detail::kMaxCachedSets`) that sizes the pool and triggers eviction: a miss at capacity evicts the least-recently-used set whose `last_frame` is
   older than the current frame, never a set the current command buffer already named; only a frame that used every cached set reports the pool exhausted (`VkFrameScratchTest.AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame`).
@@ -1522,10 +1534,10 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 |---|---|---|
 | `Device` | the `RenderBackend` facade: lifecycle (`initialize()` / `shutdown()` keep only the two SDK rules and the single failure exit), host verbs, surface targets, content release, readbacks and diagnostic/test accessors; forwards frame verbs to its own driver | §2.2 / 4.1 above |
 | `DeviceCore` (`DeviceLifecycle.cpp`) | the device-level state shared by every driver and host verb: Vulkan handles, memory pool, content caches, target table, `DeviceWindows` window half, submission timeline + park queue, locks, report episodes, the driver pool; owns `open()` / `close()` (the session bring-up and shut-down order, in `DeviceLifecycle.cpp`), `submitAndWait()`, `runStaging()`, `reportDriverMessage()`, `windowDevice()`, the timeline/queue/retirement verbs and the one memory/loss classification points | §2.2 / §2.11 / §2.12 |
-| `FrameDriver` | one frame driver, a first-class unit borrowing `DeviceCore`: command pool / fence / query pool (with its boundary stages `kPassClockBoundaryStage` / `kFrameClockStartStage`), `FrameScratch`, `ContentDraw`, `ContentPlanner`, `FrameHead`, `FrameRecording`, `FrameBooks`, `FrameAdmissions`, per-driver gate and report episodes; one private `FrameRun` opens/releases the per-frame obligations for both `executeFrame` and `prepareFrame`; implements `executeFrame` / `prepareFrame` / `frameReport` | F2 / §2.11 / §2.20 / §2.21 |
+| `FrameDriver` | one frame driver, a first-class unit borrowing `DeviceCore`: command pool / fence / query pool (with its boundary stages `kPassClockBoundaryStage` / `kFrameClockStartStage`), `FrameScratch`, `ContentDraw`, `ContentPlanner`, `FrameHead`, `FrameRecording`, `FrameBooks`, `FrameAdmissions`, its reusable `TargetTable::Claims` set, per-driver gate and report episodes; one private `FrameRun` opens/releases the per-frame obligations for both `executeFrame` and `prepareFrame`; implements `executeFrame` / `prepareFrame` / `frameReport` | F2 / §2.11 / §2.20 / §2.21 |
 | `FrameGate` | the frame gate: frame bodies share it, host verbs own it, a re-entrant caller gets an empty lease | `graphics-threading.md` C21 / §2.11 |
 | `SubmissionTimeline` / `FrameTimeline` | the submission/completion watermark and the frame tokens: the driver id namespace and the device's completion evidence | §2.11 / §2.15 |
-| `RetirementQueue` | the park queue for deferred destruction, dated against the submission watermark | §2.15 |
+| `RetirementQueue` | the park queue for deferred destruction, dated against the submission watermark; `advance` reuses its due-list storage across frames | §2.15 |
 | `TargetPlan` | the target rebuild/resize/repair decision (`planTarget` / `TargetDesc` / `TargetInstance`); depth readability is `TargetDesc::sampled_depth`, borrowing is `TargetTable` / `TargetObjects` | F4 / §2.6 |
 | `DiagnosticDraft` | the refusal accumulator (one shape, first reason wins) behind `ContentRefusal` | §2.14 |
 | `DrawState` | the pipeline-key identity vocabulary (`PipelineKey`, `DynamicState`, the compatibility types) and its audit table | §2.7 / `Topology.hpp` |
@@ -1533,21 +1545,25 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `FrameRecording` | one frame's mutable recording state (window hold and promise, moved layouts, lent depths, timestamp sample buffer, counters), cleared per frame with its capacity kept | §2.20 / §2.21 |
 | `ContentCaches` | the device coordinator: one `ContentLock` (with its acquisition / wait counters), the three units `ContentPrograms` / `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment; forwards release, `endFrame` (batch outcome then the three sweeps) and the numbers | §2.16 |
 | `ContentLock` / `ContentPark.hpp` (`ContentParkFn`, `ContentRetirement`) | the caches' one non-recursive lock with its `Lock` proof guard and atomic counters; the park seam every cache hands released objects through, and its one cache-side holder spelling "park now or destroy at once" | §2.15 / §2.16 |
-| `ContentPrograms` | compiled programs (revision × variant, grouped by identity in `program_variants`), pipelines (shared handles, grouped by identity in `program_pipelines`), the content / draw / fullscreen set layouts and two pipeline layouts, the pipeline cache, the full-screen vertex stage; `ensureProgram` / `ensureContentPipeline` / `ensureFullscreenPipeline` / `releaseProgram` / `sweepUnheldPrograms` | §2.16 / §2.22 |
-| `ContentGeometry` | geometry entries (shared upload bindings), the `(Buffer, revision)` stream table (pending copies keyed by `StreamKey`; live totals maintained incrementally; stale-stream withdrawal clears bindings once per batch), the `ResidencyClaims` table; `ensureGeometry` / `resolveInstanceStream` / `releaseGeometry` / `releaseStreams` / `sweepUnheldGeometries` / `residency` | §2.16 / §2.17 / §2.25 |
-| `ContentBatch.hpp` (`ContentBatchId`) | the identity of one frame driver's upload batch, shared by `ContentImages` and `ContentGeometry`: minted by `ContentImages::openBatch()` (`ContentCaches::openUploadBatch`), closed by `ContentCaches::endFrame`; neither unit includes the other | §2.16 / §2.21 |
-| `ContentUploadBatch.hpp` (`detail::UploadBatch<Key, Entry, Hash>`) | one driver's recorded-but-unproven uploads: the pending map and staging-buffer ledger shared by `ContentImages` and `ContentGeometry`, with the one staging destroy/park helper pair | §2.21 / §2.23 |
+| `ContentPrograms` | compiled programs (revision × variant, grouped by identity in `program_variants`), pipelines (shared handles, grouped by identity in `program_pipelines`), the content / draw / fullscreen set layouts and two pipeline layouts, the pipeline cache, the full-screen vertex stage; `ensureProgram` / `ensureContentPipeline` / `ensureFullscreenPipeline` / `releaseProgram` / `sweepUnheldPrograms`; delegates raw pipeline creation to `PipelineBuilder` | §2.16 / §2.22 |
+| `PipelineBuilder` | one dynamic-rendering graphics-pipeline build from a complete `GraphicsPipelineBuild` (key, compiled stages, vertex input spans, layout); declares the core 1.3 + `VK_EXT_extended_dynamic_state3` dynamic-state list once, chains creation feedback, and returns the pipeline plus the cache-hit bit without touching the program/pipeline cache books | §2.22 |
+| `ContentGeometry` | geometry entries (shared upload bindings) and the `ResidencyClaims` table; binds the geometry entries' bindings to `StreamCache` uploads and re-points them copy-on-write when the stream cache reports a withdrawal; `ensureGeometry` / `releaseGeometry` / `releaseStreams` / `sweepUnheldGeometries` / `residency`, delegating stream verbs to `StreamCache` | §2.16 / §2.17 / §2.25 |
+| `StreamCache` | the `(Buffer, revision)` uploaded-stream table (pending copies keyed by `StreamKey`, staging-buffer batches, park seam and retirement, incremental live totals), stream upload and publication, `releaseBuffer(s)` / `sweepUnheld` / `progress`, and the `WithdrawObserver` that reports doomed entries to the binding owner before erasure | §2.16 / §2.25 |
+| `ContentBatch.hpp` (`ContentBatchId`) | the identity of one frame driver's upload batch, shared by `ContentImages` and `StreamCache` (through `ContentGeometry`): minted by `ContentImages::openBatch()` (`ContentCaches::openUploadBatch`), closed by `ContentCaches::endFrame`; neither unit includes the other | §2.16 / §2.21 |
+| `ContentUploadBatch.hpp` (`detail::UploadBatch<Key, Entry, Hash>`) | one driver's recorded-but-unproven uploads: the pending map and staging-buffer ledger shared by `ContentImages` and `StreamCache`, with the one staging destroy/park helper pair | §2.21 / §2.23 |
 | `DeviceReports.hpp` | the report values the device hands out (`ContentCacheCounters`, `RetirementNumbers`, `RecordingNumbers`, `PipelineCacheReport`), one definition shared by the owning unit (`DeviceCore` / `FrameDriver`) and the `Device` facade | §2.4 / §2.11 |
 | `ContentPlanner` | the frame-head resolver: `planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports` over one `ContentPlanner::ResolveContext` (lock proof, command buffer, batch, `FrameAdmissions`, tally), borrowing the three units; writes `FrameHead::DrawPlan` values; resolves the frame-level texture facts once per head (`FrameHead::texture_facts_resolved`) | §2.16 / §2.20 |
 | `ContentDraw` | content / fullscreen recording commands over `FrameHead` plans, the ring-slice writes and set-cache lookups; `setupCall` is the shared per-call prologue of both record verbs | F5 / F6 / F8 / F9 / F12; the state and buffer-binding shadow (`stateCommands()` / `bufferBinds()`, the recording path's witnesses) are its; `DrawScope` is what one pass records with (§2.20) |
 | `FrameAdmissions` | one frame's residency admissions: the `Use` memo, `Build` claims, `Copy` temporaries and borrowed entries; `begin` / `clear` reuse its storage across frames | §2.17 / §2.21 |
+| `DescriptorSetCache` | one driver's descriptor-set cache: the `FREE_DESCRIPTOR_SET` pool sized from `max_cached_sets`, content / full-screen sets keyed by views + samplers + shadow pair + layout kind, the ring-generation per-draw set, sweep/eviction policy and `set_builds` / `sets_live` witnesses; `FrameScratch` owns one and passes the current ring buffer only for set builds | F9 / §2.16 |
 | `ContentImages` | texture revisions (one resident row per `TextureId` via `resident_by_id`), the 2D/cube stand-ins (per-batch pending copies published on the first `batchCompleted`), the per-driver upload batch (pending copies keyed by `ContentRef`; incremental pending totals; ids minted by `openBatch()` / dropped by `closeBatch()`) and its two outcomes (`batchCompleted` / `batchAbandoned`); format-feature gate (`textureFormatFeatures` / `supportsTextureFormat`); table verbs take the `ContentLock` proof | F7 / §2.21 |
 | `SamplerCache` | the device sampler cache borrowed by `ContentImages`: one `VkSampler` per distinct `Sampler` value in a hash table, the default stand-in sampler, the anisotropy / LOD-bias / count / mirror-clamp limits, the refusal-by-name validation and the `sampler_lookups` witness | F7 / §2.27 |
 | `PassTarget` | WHERE one pass draws: an off-screen set or the window's acquired image, as one value with the facts and the verbs a pass needs | §2.20 |
-| `TargetTable` | host target → object (map + shape + build / rebuild / repair) + the per-frame claims + release / park + the wait-free value snapshot (`peek`) + the device facts a build checks (sample set, colour ceiling, extent ceiling) | F4 / §2.18 / §2.27 |
+| `TargetTable` | host target → object (map + shape + build / rebuild / repair) + the per-frame claims (`Claims::open` / `releaseAll` reuse a frame driver's held-target storage) + release / park + the wait-free value snapshot (`peek`) + the device facts a build checks (sample set, colour ceiling, extent ceiling) | F4 / §2.18 / §2.27 |
 | `TargetObjects` | an offscreen target's attachment set: images, views and the layout each one is in (`beginPass` / `endPass`) | F4 |
 | `DynamicRendering` | one dynamic-rendering instance: the attachment transitions (through `BarrierBatch::order`), `vkCmdBeginRendering` / `vkCmdEndRendering`, the resolve fields, `resolveAttachmentOps` (the per-attachment load/store rule, one place) and `loadOpOf` / `storeOpOf` (the neutral attachment op's Vulkan spelling) | F4 / §2.7 |
-| `WindowTarget` / `WindowSystem` | the swap chain and the surface (per-image layout record, `beginPass` / `endPass`), and surface creation for a tagged handle (`NativeApi` picks xcb / xlib / win32) with the surface's answers resolved into the request (`surfaceSwapchain`, `SurfaceSwapchain`) | F3 / §2.28 |
+| `WindowSurface` | the pure surface-capability policy: `surfaceSwapchain` resolves `VkSurfaceCapabilitiesKHR` + the format list into `SurfaceSwapchain` (format pair, clamped extent, image count, composite mode), with `SurfaceRefusal` and `surfaceRefusalSentence` as the named refusal vocabulary; no Vulkan objects | F3 / §2.28 |
+| `WindowTarget` / `WindowSystem` | the swap chain and the surface (per-image layout record, `beginPass` / `endPass`), and surface creation for a tagged handle (`NativeApi` picks xcb / xlib / win32) using `WindowSurface`'s resolved request | F3 / §2.28 |
 | `MemoryAllocator` | the device memory pool (blocks / slices / mapping; in-place range splits and a block-id index) and the two single-resource size ceilings it answers (`maxMemoryAllocationSize` at placement, `maxBufferSize` at creation) | F10 / §2.12 |
 | `PipelineCacheFile` | the cache file format, validation, the atomic write | F12 |
 | `ReadbackStaging` | one readback's staging sequence (the copy states the caller's `transferReadState().layout`; the unit names no render-seam type) | F11 |
@@ -1642,7 +1658,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   **`wptr`** of it, not an `sptr`: an `sptr` would keep the value alive for as long as the entry exists, so the host dropping it could never be observed (and a second
   device's entry would look like an outside holder - review 43 `F1`). The key still carries `(address, revision)`, and every lookup AND the sweep ask the weak handle
   first (`C8`), so a row whose value ended is never served, even when a later object is allocated at the same address. The entry ends either on the host's
-  announcement (`releaseContent`) or **at a frame's end once the weak handle has expired** (§2.25; `sweepUnheldGeometries` runs before `sweepUnheldStreams`, so an upload
+  announcement (`releaseContent`) or **at a frame's end once the weak handle has expired** (§2.25; `sweepUnheldGeometries` runs before `StreamCache::sweepUnheld`, so an upload
   whose last reader a withdrawal dropped leaves in the same frame end), and a stale binding - one naming a revision its buffer has moved past - is cleared there
   too, so an upload nobody may legitimately read leaves even when the geometry that bound it is never drawn again. A program entry carries the `ContentRef` its pipelines were keyed by, so withdrawal never
   reads the ended description. The property both arms protect is the same one: an entry is never left keyed by an address or an identity the caller may hand to a
@@ -1998,7 +2014,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **365 cases / 54 suites** (2026-12-23; 363 pass, 2 environment skips), `test_graphics` **795 / 88** (2026-12-10, `--gtest_list_tests`). The target map, the shapes and the claims are one
+- `test_vk` **366 cases / 54 suites** (2026-12-24; 364 pass, 2 environment skips), `test_graphics` **795 / 88** (2026-12-10, `--gtest_list_tests`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).
@@ -2084,7 +2100,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - `scripts/check_vk_layout_literals.py`: the layout-spelling gate (§2.7, ctest `vk_layout_literals`).
 - `scripts/check_vk_bindings.py`: the binding-table gate (§2.26, ctest `vk_bindings`).
 - `scripts/check_vk_dynamic_states.py`: the dynamic-state list parity gate (`graphics-rendering.md` 2.8, ctest
-  `vk_dynamic_states`: every `vkCmdSet*` the recorder issues is declared by `ContentPrograms`'s `buildPipeline`, and
+  `vk_dynamic_states`: every `vkCmdSet*` the recorder issues is declared by `PipelineBuilder`'s `buildGraphicsPipeline`, and
   every declared state is written).
 
 ### 10.2 Documents and ADRs

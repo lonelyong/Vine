@@ -891,7 +891,7 @@ std::size_t ContentImages::releaseTexture(const vn::graphics::Texture& texture, 
     std::size_t                    dropped = 0U;
     const vn::graphics::ContentRef ref     = texture.ref();
     // EVERY REVISION OF THIS TEXTURE GOES: an announcement names the OBJECT, not one version of it (the rule
-    // `ContentGeometry::dropUploads` states for a buffer), so a superseded or pending revision leaves with the
+    // `StreamCache::releaseBuffers` states for a buffer), so a superseded or pending revision leaves with the
     // current one. THE IMAGES LEAVE THE TABLE NOW AND THE OBJECTS FOLLOW LATER (see ContentRetirement): the next frame
     // uploads the texture again, while a frame that already resolved the view keeps its share until the watermark.
     if (const auto indexed = impl->resident_by_id.find(ref.id); indexed != impl->resident_by_id.end()) {

@@ -13,9 +13,9 @@
 #include <volk.h>
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
+#include <vine/backend_vk/internal/PipelineBuilder.hpp>
 #include <vine/backend_vk/internal/ShaderCompiler.hpp>
 #include <vine/backend_vk/internal/StateMapping.hpp>
-#include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/ShaderAbi.hpp>
@@ -81,51 +81,6 @@ struct ContentPrograms::Impl {
     };
 
     /**
-     * @brief What one pipeline is built for: THE PORTABLE IDENTITY, and no state at all.
-     *
-     * @details
-     * - COMPOSITION IS THE POINT (`G1`). @ref identity is `PipelineKey` - the seam's key - so a field
-     *   added to the shared key is part of this key automatically.
-     * - NO STATE IS IN IT. Cull, polygon mode, depth test/write/compare and blend are DYNAMIC (`VK_EXT_extended_dynamic_state`
-     *   and `_state3`, which this backend now requires - see the device requirements in `Device::initialize`), so a
-     *   state change is a command on the recording path and never a compile. That is what `T54` bought and
-     *   `ADR-2026-11-23` D4 states: one pipeline serves a filled and a wireframe draw of the same program.
-     * - THE FIELDS THIS BACKEND LEAVES AT ZERO are the ones its FIXED descriptor-set layouts do not depend on
-     *   (`depth_sampleable`, `sampled_color_count`, `sampled_depth_count`): it builds one set layout for content and
-     *   one for the full-screen ABI, so those counts cannot split an identity.
-     * - THE VERTEX LAYOUT IS `identity.vertex_layout` AND NOTHING ELSE: one slot per declared attribute, IN THE
-     *   ORDER `planCommand` hands the streams to `vkCmdBindVertexBuffers` (binding N is slot N).
-     */
-    struct ContentPipelineKey {
-        PipelineKey identity{};
-
-        /**
-         * @brief Compares two keys (the pipeline cache's identity).
-         *
-         * @param other Key to compare against.
-         * @return true when the identities agree.
-         */
-        bool operator==(const ContentPipelineKey& other) const noexcept
-        {
-            return identity == other.identity;
-        }
-    };
-
-    /** @brief Hashes a ContentPipelineKey over exactly the fields its equality reads. */
-    struct ContentPipelineKeyHash {
-        /**
-         * @brief Hashes @p key.
-         *
-         * @param key The key to hash.
-         * @return A stable hash of the portable identity.
-         */
-        std::size_t operator()(const ContentPipelineKey& key) const noexcept
-        {
-            return PipelineKeyHash{}(key.identity);
-        }
-    };
-
-    /**
      * @brief Copies @p source into @p destination, reusing the destination vectors' storage.
      *
      * @details
@@ -181,24 +136,24 @@ struct ContentPrograms::Impl {
     vn::sptr<const vn::graphics::ShaderProgramDescription> fullscreen_vertex{};
     /// ONE LOOKUP KEY, REBUILT IN PLACE: the planner holds the cache lock while it uses it, so the key's vectors keep
     /// their capacity across commands and frames and a cache hit copies nothing.
-    ContentPipelineKey pipeline_key_scratch{};
+    PipelineKey pipeline_key_scratch{};
 
     std::unordered_map<ProgramKey, ProgramEntry, ProgramKeyHash> programs;
     /// The variant rows grouped by the program identity they belong to (review 56): withdrawal finds every variant of
     /// one identity without walking every resident row, and the frame-end sweep reads one identity once.
     std::unordered_map<vn::graphics::ContentRef, std::vector<std::uint32_t>> program_variants;
     /// The built pipelines, as SHARED HANDLES (see PipelineHandle): a frame that resolved one keeps it alive.
-    std::unordered_map<ContentPipelineKey, std::shared_ptr<PipelineHandle>, ContentPipelineKeyHash> pipelines;
+    std::unordered_map<PipelineKey, std::shared_ptr<PipelineHandle>, PipelineKeyHash> pipelines;
     /// A driver refusal remembered per pipeline key (review 57): one `vkCreateGraphicsPipelines` attempt and one
     /// report per key instead of retrying the same failing state every frame. Cleared with its program.
     struct PipelineRefusal {
         PipelineFailure failure{ PipelineFailure::DriverRefused };
         vn::String      why{};
     };
-    std::unordered_map<ContentPipelineKey, PipelineRefusal, ContentPipelineKeyHash> refused_pipelines;
+    std::unordered_map<PipelineKey, PipelineRefusal, PipelineKeyHash> refused_pipelines;
     /// The pipeline keys grouped by the program identity they were built for (review 56): a program release withdraws
     /// its pipelines without scanning the whole pipeline table.
-    std::unordered_map<vn::graphics::ContentRef, std::vector<ContentPipelineKey>> program_pipelines;
+    std::unordered_map<vn::graphics::ContentRef, std::vector<PipelineKey>> program_pipelines;
     /**
      * @brief THE PROGRAM HALF OF THE FRAME-END SWEEP'S WORKING SET: the identities whose last holder went.
      *
@@ -227,8 +182,8 @@ struct ContentPrograms::Impl {
      * @brief Withdraws ONE program revision: every compiled variant's modules and every pipeline built for it.
      *
      * @details
-     * - THE PIPELINES GO FIRST: they are keyed by the program's IDENTITY AND REVISION (see `ContentPipelineKey`), so once
-     *   the entries are gone they could never be looked up again - keeping them alive would be a leak nothing can name.
+     * - THE PIPELINES GO FIRST: they are keyed by the program's IDENTITY AND REVISION (see `PipelineKey`), so once the
+     *   entries are gone they could never be looked up again - keeping them alive would be a leak nothing can name.
      * - ONE TEXT MAY BE SEVERAL VARIANTS (see `ProgramVariant`), so the entry count is what says how many compiles this
      *   description had; every one of them goes.
      * - THE OBJECTS ARE PARKED behind their own shares (see `ContentRetirement`): a submitted frame may still be drawing with
@@ -246,7 +201,7 @@ struct ContentPrograms::Impl {
         // THE INDEXES TOUCH ONLY THIS IDENTITY'S ROWS (review 56): the old body walked every resident program and
         // pipeline per withdrawal, so a frame-end sweep or release batch that ended many identities was quadratic.
         if (const auto listed = program_pipelines.find(program); listed != program_pipelines.end()) {
-            for (const ContentPipelineKey& key : listed->second) {
+            for (const PipelineKey& key : listed->second) {
                 const auto found = pipelines.find(key);
                 if (found == pipelines.end()) {
                     (void)refused_pipelines.erase(key);
@@ -470,12 +425,14 @@ struct ContentPrograms::Impl {
      * @brief Gets (or builds) one graphics pipeline from a fully stated key and its shader/vertex-input data.
      *
      * @details
-     * - THE PIPELINE IS BUILT FOR DYNAMIC RENDERING: `renderPass` is `VK_NULL_HANDLE` and `VkPipelineRenderingCreateInfo`
-     *   states the attachment formats instead. Those formats are the key's COMPATIBILITY - the same value every target
-     *   of that shape states - so the count, the colour formats and the depth/stencil format cannot disagree with the
-     *   set a pass will actually attach (a render pass handle could only say "a set like mine").
-     * - BOTH STAGES MUST HAVE A MODULE, and that is answered here (see the guard below): this is the only place a module
-     *   reaches `vkCreateGraphicsPipelines`, so the requirement is stated once for every path instead of by each caller.
+     * - THE CACHE IS HERE; THE DRIVER CALL IS `PipelineBuilder` (`G1` / `G12`): this function checks the two
+     *   stages, answers a hit or a remembered refusal, and on a miss hands the complete request to
+     *   `buildGraphicsPipeline` - then stores the created handle or remembers the refusal by key.
+     * - BOTH STAGES MUST HAVE A MODULE, and that is answered here: this is the one cache entry every content and
+     *   full-screen pipeline creation passes through, so the requirement is stated once for every path instead of by
+     *   each caller (`PipelineFailure::StageMissing`, review 19 Z16).
+     * - A DRIVER REFUSAL IS REMEMBERED per key: one `vkCreateGraphicsPipelines` attempt and one report per failing
+     *   state, instead of retrying the same state every frame (`PipelineRefusal`).
      *
      * @param key               The cache key (the portable identity plus the state this device bakes).
      * @param vertex            The compiled vertex module.
@@ -489,23 +446,17 @@ struct ContentPrograms::Impl {
      * @param failure           Receives WHICH failure it was (see PipelineFailure); written on every failure.
      * @return The pipeline's share, or empty.
      */
-    [[nodiscard]] std::shared_ptr<PipelineHandle> buildPipeline(const ContentPipelineKey&                             key,
-                                                                VkShaderModule                                        vertex,
-                                                                const std::string&                                    vertex_entry,
-                                                                VkShaderModule                                        fragment,
-                                                                const std::string&                                    fragment_entry,
-                                                                const std::vector<VkVertexInputBindingDescription>&   bindings,
+    [[nodiscard]] std::shared_ptr<PipelineHandle> buildPipeline(const PipelineKey&                                  key,
+                                                                VkShaderModule                                      vertex,
+                                                                const std::string&                                  vertex_entry,
+                                                                VkShaderModule                                      fragment,
+                                                                const std::string&                                  fragment_entry,
+                                                                const std::vector<VkVertexInputBindingDescription>& bindings,
                                                                 const std::vector<VkVertexInputAttributeDescription>& attributes,
-                                                                VkPipelineLayout                                      layout,
-                                                                vn::String&                                           why,
-                                                                PipelineFailure&                                      failure)
+                                                                VkPipelineLayout                                    layout,
+                                                                vn::String&                                         why,
+                                                                PipelineFailure&                                    failure)
     {
-        // A GRAPHICS PIPELINE STATES BOTH STAGES, AND BOTH MUST HAVE A MODULE: Vulkan requires a vertex stage always and
-        // a fragment stage unless rasterisation is discarded (this backend never discards it), and handing
-        // VK_NULL_HANDLE to vkCreateGraphicsPipelines is an invalid-handle call, not a refusal. The SDK's verbs allow a
-        // program with any stage list (`clearStages`, a fragment-only file), so the requirement is asked HERE - the one
-        // place that states modules to the driver - instead of by each caller: it used to be two guards in two ensure
-        // functions, with two sentences, and neither named the stage that was absent (review 19 Z16).
         if (vertex == VK_NULL_HANDLE || fragment == VK_NULL_HANDLE) {
             failure = PipelineFailure::StageMissing;
             why     = vertex == VK_NULL_HANDLE ? vn::String(u8"vk: the program declares no vertex stage, so there is no graphics pipeline to state")
@@ -513,8 +464,7 @@ struct ContentPrograms::Impl {
             return nullptr;
         }
 
-        const auto found = pipelines.find(key);
-        if (found != pipelines.end()) {
+        if (const auto found = pipelines.find(key); found != pipelines.end()) {
             return found->second;
         }
         if (const auto refused = refused_pipelines.find(key); refused != refused_pipelines.end()) {
@@ -523,178 +473,38 @@ struct ContentPrograms::Impl {
             return nullptr;
         }
 
-        std::vector<VkVertexInputBindingDescription>   input_bindings   = bindings;
-        std::vector<VkVertexInputAttributeDescription> input_attributes = attributes;
-
-        // WHAT THE PIPELINE STATES. The resolved state selects the pipeline variant; values that are DYNAMIC state
-        // (viewport, scissor, line width, depth-bias values) are set per draw and never recompile anything.
-        VkPipelineShaderStageCreateInfo stages[2]{};
-        stages[0].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[0].stage  = VK_SHADER_STAGE_VERTEX_BIT;
-        stages[0].module = vertex;
-        stages[0].pName  = vertex_entry.c_str();
-        stages[1].sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        stages[1].stage  = VK_SHADER_STAGE_FRAGMENT_BIT;
-        stages[1].module = fragment;
-        stages[1].pName  = fragment_entry.c_str();
-
-        VkPipelineVertexInputStateCreateInfo vertex_input{};
-        vertex_input.sType                           = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-        vertex_input.vertexBindingDescriptionCount   = static_cast<std::uint32_t>(input_bindings.size());
-        vertex_input.pVertexBindingDescriptions      = input_bindings.empty() ? nullptr : input_bindings.data();
-        vertex_input.vertexAttributeDescriptionCount = static_cast<std::uint32_t>(input_attributes.size());
-        vertex_input.pVertexAttributeDescriptions    = input_attributes.empty() ? nullptr : input_attributes.data();
-
-        VkPipelineInputAssemblyStateCreateInfo assembly{};
-        assembly.sType    = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-        assembly.topology = StateMapping::topology(key.identity.topology);
-
-        VkPipelineViewportStateCreateInfo viewport{};
-        viewport.sType         = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO;
-        viewport.viewportCount = 1U;
-        viewport.scissorCount  = 1U;
-
-        // EVERY RASTER ITEM IS DYNAMIC (see the dynamic list below): the static fields carry a valid neutral value the
-        // driver ignores. `depthBiasEnable` stays TRUE so `vkCmdSetDepthBias` is legal without re-enabling it per draw.
-        VkPipelineRasterizationStateCreateInfo raster{};
-        raster.sType                   = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-        raster.polygonMode             = VK_POLYGON_MODE_FILL;
-        raster.cullMode                = VK_CULL_MODE_NONE;
-        raster.frontFace               = StateMapping::kFrontFace;
-        raster.depthBiasEnable         = VK_TRUE;
-        raster.depthBiasConstantFactor = 0.0F;
-        raster.depthBiasSlopeFactor    = 0.0F;
-        raster.lineWidth               = 1.0F;
-
-        VkPipelineMultisampleStateCreateInfo multisample{};
-        multisample.sType                = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-        // THE SAMPLE COUNT COMES FROM THE TARGET'S SHAPE, not from this file: a pipeline's rasterisation sample count
-        // must equal the sample count every attachment in the rendering instance uses, and `compatibility.samples` is
-        // the shape half of the key - so the same value the rendering instance states reaches the pipeline. The key
-        // compares it, which is why a single-sample and a multisampled target never share one compiled pipeline.
-        multisample.rasterizationSamples = StateMapping::sampleCount(key.identity.compatibility.samples);
-
-        // The depth items are dynamic too (see the dynamic list): the static state is neutral and ignored.
-        VkPipelineDepthStencilStateCreateInfo depth{};
-        depth.sType            = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-        depth.depthTestEnable  = VK_FALSE;
-        depth.depthWriteEnable = VK_FALSE;
-        depth.depthCompareOp   = VK_COMPARE_OP_ALWAYS;
-
-        // THE ATTACHMENT COUNT IS THE COMPATIBILITY'S (see the note above): it is the blend state's array length (one
-        // entry per attachment the pass declares) AND the rendering info's colour count, because a dynamic-rendering
-        // pipeline is only valid for the set its format list describes. Blend enable and the factors remain DYNAMIC, so
-        // every entry carries the same neutral value and the recorder issues the per-attachment commands.
-        const std::vector<DeviceFormat>&   color_formats = key.identity.compatibility.device_color_formats;
-        std::vector<VkPipelineColorBlendAttachmentState> blend_attachments(color_formats.size());
-        for (VkPipelineColorBlendAttachmentState& attachment : blend_attachments) {
-            attachment.blendEnable         = VK_FALSE;
-            attachment.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-            attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-            attachment.colorBlendOp        = VK_BLEND_OP_ADD;
-            attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-            attachment.alphaBlendOp        = VK_BLEND_OP_ADD;
-            attachment.colorWriteMask      = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-        }
-
-        VkPipelineColorBlendStateCreateInfo blend{};
-        blend.sType           = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-        blend.attachmentCount = static_cast<std::uint32_t>(blend_attachments.size());
-        // A DEPTH-ONLY PASS has no attachment to blend into; the array is no more valid than an empty one (the fragment's
-        // writes are discarded, which is what a shadow pass states by writing no colour).
-        blend.pAttachments    = blend_attachments.empty() ? nullptr : blend_attachments.data();
-
-        // THE TWELVE DYNAMIC ITEMS, and the reason the key has no state: the four the recorder has always set
-        // (viewport, scissor, line width, depth bias) plus cull, the front face and the depth items (all CORE in Vulkan
-        // 1.3) plus polygon mode and blend enable/equation (`VK_EXT_extended_dynamic_state3`, the one extension this
-        // floor requires). FRONT FACE IS HERE BECAUSE A DRAW'S PLACEMENT CAN MIRROR IT (DrawItem::reversesWinding): one
-        // dynamic item serves every handedness, where a pipeline key would double the cache for one bit.
-        const VkDynamicState             dynamic_states[12]{ VK_DYNAMIC_STATE_VIEWPORT,
-                                                             VK_DYNAMIC_STATE_SCISSOR,
-                                                             VK_DYNAMIC_STATE_LINE_WIDTH,
-                                                             VK_DYNAMIC_STATE_DEPTH_BIAS,
-                                                             VK_DYNAMIC_STATE_CULL_MODE,
-                                                             VK_DYNAMIC_STATE_FRONT_FACE,
-                                                             VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
-                                                             VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-                                                             VK_DYNAMIC_STATE_DEPTH_COMPARE_OP,
-                                                             VK_DYNAMIC_STATE_POLYGON_MODE_EXT,
-                                                             VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
-                                                             VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT };
-        VkPipelineDynamicStateCreateInfo dynamic{};
-        dynamic.sType             = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-        dynamic.dynamicStateCount = 12U;
-        dynamic.pDynamicStates    = dynamic_states;
-
-        VkGraphicsPipelineCreateInfo info{};
-        info.sType               = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-        info.stageCount          = 2U;
-        info.pStages             = stages;
-        info.pVertexInputState   = &vertex_input;
-        info.pInputAssemblyState = &assembly;
-        info.pViewportState      = &viewport;
-        info.pRasterizationState = &raster;
-        info.pMultisampleState   = &multisample;
-        info.pDepthStencilState  = &depth;
-        info.pColorBlendState    = &blend;
-        info.pDynamicState       = &dynamic;
-        info.layout              = layout;
-        // DYNAMIC RENDERING: no render pass to be compatible with, and the attachment formats say what the pipeline was
-        // built for (see the method note). `viewMask` stays 0 - no multiview.
-        std::vector<VkFormat> color_attachment_formats;
-        color_attachment_formats.reserve(color_formats.size());
-        for (const DeviceFormat& format : color_formats) {
-            color_attachment_formats.push_back(static_cast<VkFormat>(format.code));
-        }
-        const VkFormat                depth_format = static_cast<VkFormat>(key.identity.compatibility.device_depth_format.code);
-        VkPipelineRenderingCreateInfo rendering{};
-        rendering.sType                   = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-        rendering.colorAttachmentCount    = static_cast<std::uint32_t>(color_attachment_formats.size());
-        rendering.pColorAttachmentFormats = color_attachment_formats.empty() ? nullptr : color_attachment_formats.data();
-        rendering.depthAttachmentFormat   = depth_format;
-        // A COMBINED DEPTH/STENCIL FORMAT STATES BOTH: the pipeline's stencil format is the same handle, which is what a
-        // rendering instance attaching that image uses for its depth AND stencil aspect.
-        rendering.stencilAttachmentFormat =
-            depth_format != VK_FORMAT_UNDEFINED && (depthAspectMask(depth_format) & VK_IMAGE_ASPECT_STENCIL_BIT) != 0U ? depth_format : VK_FORMAT_UNDEFINED;
-        info.renderPass = VK_NULL_HANDLE;
-        info.pNext      = &rendering;
-
-        // THE CACHE'S ONLY WITNESS (see setCreationFeedback): with feedback enabled the driver answers, per creation,
-        // whether it served this pipeline out of the cache. The structure is chained when the device offers it; a
-        // device without it builds exactly the same pipelines and reports no hit at all.
-        VkPipelineCreationFeedback           overall_feedback{};
-        VkPipelineCreationFeedbackCreateInfo feedback_info{};
-        if (creation_feedback) {
-            feedback_info.sType                              = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO;
-            feedback_info.pPipelineCreationFeedback          = &overall_feedback;
-            feedback_info.pipelineStageCreationFeedbackCount = 0U;
-            // THE RENDERING INFO IS THE TAIL OF THE CHAIN either way: feedback first, then the attachment formats.
-            feedback_info.pNext                              = &rendering;
-            info.pNext                                       = &feedback_info;
-        }
-
-        VkPipeline pipeline = VK_NULL_HANDLE;
-        if (table->vkCreateGraphicsPipelines(device, pipeline_cache, 1U, &info, nullptr, &pipeline) != VK_SUCCESS) {
-            // THE SENTENCE IS THE PIPELINE'S, not the content path's: the full-screen path comes through here too, and it
-            // used to forward "the content pipeline could not be built" for a screen pipeline.
+        const GraphicsPipelineBuildResult built = buildGraphicsPipeline(GraphicsPipelineBuild{
+          .key                = key,
+          .table              = table,
+          .device             = device,
+          .pipeline_cache     = pipeline_cache,
+          .creation_feedback  = creation_feedback,
+          .vertex_module      = vertex,
+          .vertex_entry       = vertex_entry.c_str(),
+          .fragment_module    = fragment,
+          .fragment_entry     = fragment_entry.c_str(),
+          .vertex_bindings    = bindings,
+          .vertex_attributes  = attributes,
+          .layout             = layout,
+        });
+        if (built.pipeline == VK_NULL_HANDLE) {
             failure = PipelineFailure::DriverRefused;
             why     = vn::String(u8"vk: the graphics pipeline could not be built (see the loader's report)");
             const auto refused = refused_pipelines.emplace(key, PipelineRefusal{ failure, why });
             if (refused.second) {
-                program_pipelines[key.identity.program].push_back(key);
+                program_pipelines[key.program].push_back(key);
             }
             return nullptr;
         }
         ++created_;
-        if ((overall_feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) != 0U) {
+        if (built.cache_hit) {
             ++cache_hits_;
         }
         auto handle      = std::make_shared<PipelineHandle>();
-        handle->pipeline = pipeline;
+        handle->pipeline = built.pipeline;
         const auto inserted = pipelines.emplace(key, handle);
         if (inserted.second) {
-            program_pipelines[key.identity.program].push_back(key);
+            program_pipelines[key.program].push_back(key);
         }
         return handle;
     }
@@ -727,30 +537,30 @@ struct ContentPrograms::Impl {
                                                                         vn::String&                                              why,
                                                                         PipelineFailure&                                         failure)
     {
-        ContentPipelineKey& key          = pipeline_key_scratch;
-        key.identity.kind                = vn::graphics::DrawKind::Scene;
-        key.identity.program             = identity;
-        key.identity.variant             = variant.bits();
-        key.identity.depth_sampleable    = false;
-        key.identity.sampled_color_count = 0U;
-        key.identity.sampled_depth_count = 0U;
-        key.identity.topology            = topology;
-        assignCompatibility(key.identity.compatibility, compatibility);
-        key.identity.vertex_layout.attributes.clear();
+        PipelineKey& key               = pipeline_key_scratch;
+        key.kind                = vn::graphics::DrawKind::Scene;
+        key.program             = identity;
+        key.variant             = variant.bits();
+        key.depth_sampleable    = false;
+        key.sampled_color_count = 0U;
+        key.sampled_depth_count = 0U;
+        key.topology            = topology;
+        assignCompatibility(key.compatibility, compatibility);
+        key.vertex_layout.attributes.clear();
         for (const vn::graphics::GeometryChannel& channel : geometry->channels()) {
             if (channel.channel.empty()) {
                 continue;
             }
-            key.identity.vertex_layout.attributes.push_back(VertexLayoutSlot{ channel.location, channel.channel.components });
+            key.vertex_layout.attributes.push_back(VertexLayoutSlot{ channel.location, channel.channel.components });
         }
-        const std::size_t geometry_channels = key.identity.vertex_layout.attributes.size();
+        const std::size_t geometry_channels = key.vertex_layout.attributes.size();
         if (instanced) {
             // THE INSTANCE MATRIX IS FOUR vec4 COLUMNS at locations 12-15 (see ShaderAbi's InstanceModel), supplied by
             // ONE binding whose stride is the matrix - the same shape the engine's vertex stage declares under
             // `VN_INSTANCED`. Putting the entries in the key's slot list is what makes two layouts different keys.
             const std::uint32_t first = vn::graphics::attributeLocation(vn::graphics::VertexAttribute::InstanceModel);
             for (std::uint32_t column = 0; column < vn::graphics::kInstanceMatrixColumns; ++column) {
-                key.identity.vertex_layout.attributes.push_back(VertexLayoutSlot{ first + column, 4U });
+                key.vertex_layout.attributes.push_back(VertexLayoutSlot{ first + column, 4U });
             }
         }
         // THE HIT PAYS NOTHING BUT THE LOOKUP: the key was rebuilt in the scratch's own vectors and the vertex input
@@ -762,14 +572,14 @@ struct ContentPrograms::Impl {
         std::vector<VkVertexInputBindingDescription>   bindings;
         std::vector<VkVertexInputAttributeDescription> attributes;
         bindings.reserve(geometry_channels + 1U);
-        attributes.reserve(key.identity.vertex_layout.attributes.size());
+        attributes.reserve(key.vertex_layout.attributes.size());
         for (std::size_t index = 0; index < geometry_channels; ++index) {
             // ONLY WHAT THE VERTEX STAGE READS. A geometry carries the channels its data has; a program reads the ones
             // it declares, and a pipeline that names the rest describes a vertex input nobody wrote (validation says
             // so: "attribute at location N not consumed by vertex shader") and makes a draw fetch what it never uses.
             // The binding NUMBER stays the geometry channel's index - that is the slot the draw binds the stream to -
             // so narrowing leaves the binding side alone (see ContentDraw's vkCmdBindVertexBuffers).
-            const VertexLayoutSlot& slot = key.identity.vertex_layout.attributes[index];
+            const VertexLayoutSlot& slot = key.vertex_layout.attributes[index];
             if (!program.vertexStageReads(slot.location)) {
                 continue;
             }
@@ -791,7 +601,7 @@ struct ContentPrograms::Impl {
         // The instance stream is declared only when the stage reads it (a depth-only or unlit program may not); its
         // binding keeps the LAST slot because that is where the draw binds the matrix (see ContentDraw). Asking about
         // the FIRST column is enough: the four are one matrix input, so they are either all declared or none is.
-        if (instanced && program.vertexStageReads(key.identity.vertex_layout.attributes[geometry_channels].location)) {
+        if (instanced && program.vertexStageReads(key.vertex_layout.attributes[geometry_channels].location)) {
             VkVertexInputBindingDescription binding_description{};
             binding_description.binding   = static_cast<std::uint32_t>(geometry_channels);
             binding_description.stride    = vn::graphics::kInstanceMatrixColumns * 4U * static_cast<std::uint32_t>(sizeof(float));
@@ -799,7 +609,7 @@ struct ContentPrograms::Impl {
             bindings.push_back(binding_description);
             for (std::uint32_t column = 0; column < vn::graphics::kInstanceMatrixColumns; ++column) {
                 VkVertexInputAttributeDescription attribute{};
-                attribute.location = key.identity.vertex_layout.attributes[geometry_channels + column].location;
+                attribute.location = key.vertex_layout.attributes[geometry_channels + column].location;
                 attribute.binding  = binding_description.binding;
                 attribute.format   = vertexFormatOf(4U);
                 attribute.offset   = column * 4U * static_cast<std::uint32_t>(sizeof(float));
@@ -838,16 +648,16 @@ struct ContentPrograms::Impl {
                                                                            vn::String&                                  why,
                                                                            PipelineFailure&                             failure)
     {
-        ContentPipelineKey& key          = pipeline_key_scratch;
-        key.identity.kind                = vn::graphics::DrawKind::Fullscreen;
-        key.identity.program             = identity;
-        key.identity.variant             = 0U;
-        key.identity.depth_sampleable    = false;
-        key.identity.sampled_color_count = 0U;
-        key.identity.sampled_depth_count = 0U;
-        key.identity.topology            = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
-        assignCompatibility(key.identity.compatibility, compatibility);
-        key.identity.vertex_layout.attributes.clear();
+        PipelineKey& key               = pipeline_key_scratch;
+        key.kind                = vn::graphics::DrawKind::Fullscreen;
+        key.program             = identity;
+        key.variant             = 0U;
+        key.depth_sampleable    = false;
+        key.sampled_color_count = 0U;
+        key.sampled_depth_count = 0U;
+        key.topology            = vn::graphics::Topology::Triangles; // the canonical full-screen triangle
+        assignCompatibility(key.compatibility, compatibility);
+        key.vertex_layout.attributes.clear();
         if (const auto found = pipelines.find(key); found != pipelines.end()) {
             return found->second;
         }
@@ -1036,7 +846,7 @@ bool ContentPrograms::create(const VolkDeviceTable&           table,
     // THE FULL-SCREEN SET (set 0 of a full-screen program): the source's colour attachments at 0..C-1 and its depth
     // picture at C (see ContentDraw::FullscreenSource), the lights at 6, and the SAME shadow pair the content set declares
     // at 7/8 - a full-screen pass whose fragment is the engine's forward shading states both, so the layout has to offer
-    // them (see FrameScratch::buildFullscreenSet for what is bound there).
+    // them (see DescriptorSetCache::buildFullscreenSet for what is bound there).
     constexpr std::uint32_t      kFullscreenBindingCount = kFullscreenSamplerBindings + 3U;
     VkDescriptorSetLayoutBinding fullscreen_bindings[kFullscreenBindingCount]{};
     binding_index = 0U;

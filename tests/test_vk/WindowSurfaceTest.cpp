@@ -23,7 +23,7 @@
 
 #include <volk.h>
 
-#include <vine/backend_vk/internal/WindowTarget.hpp>
+#include <vine/backend_vk/internal/WindowSurface.hpp>
 
 namespace
 {

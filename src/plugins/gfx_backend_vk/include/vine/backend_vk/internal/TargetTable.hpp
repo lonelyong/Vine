@@ -170,6 +170,29 @@ class VN_BACKEND_VK_API TargetTable final {
         Claims& operator=(const Claims&) = delete;
 
         /**
+         * @brief Opens this set for one frame's claims, keeping the claim storage and releasing anything a previous frame left.
+         *
+         * @details
+         * - THE REUSE VERB (`G10`): a `FrameDriver` holds one claim set and calls this at each frame start, so the
+         *   held-target vector keeps its capacity instead of allocating once per frame.
+         * - Any claims still held from an earlier frame are given back first, so a caller that starts a frame over a
+         *   leaked set still honours `P3`'s release rule.
+         *
+         * @param table  The table the claims are taken from.
+         * @param driver The asking frame driver (see FrameDriverId).
+         */
+        void open(TargetTable& table, FrameDriverId driver) noexcept;
+
+        /**
+         * @brief Gives back every held target now and keeps the storage for the next @ref open.
+         *
+         * @details
+         * - The destructor calls this, and a reusable set calls it at frame end so every early return releases its
+         *   claims while the vector keeps its capacity. The set is unbound afterwards and claims nothing.
+         */
+        void releaseAll() noexcept;
+
+        /**
          * @brief Claims @p target for this set's driver.
          *
          * @param target The target the pass is about to draw into.
@@ -191,9 +214,6 @@ class VN_BACKEND_VK_API TargetTable final {
         friend class TargetTable;
 
         Claims(TargetTable& table, FrameDriverId driver) noexcept;
-
-        /** @brief Gives back every held target (the destructor's one release point). */
-        void releaseAll() noexcept;
 
         TargetTable*  table_{ nullptr };
         FrameDriverId driver_{ 0 };

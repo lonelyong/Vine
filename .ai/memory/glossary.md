@@ -57,7 +57,7 @@
 | snapshot, `SceneSnapshot` | 快照 | The published scene rows a frame's views select from. |
 | publication, `Scene::publish` | 发布 | Making a snapshot current; a frame reads only what is published. |
 | pipeline | 管线 | A `VkPipeline` / vsg pipeline built from one `PipelineKey` (the portable identity - its vertex-layout slots carry each attribute's component count, i.e. its format). |
-| `ContentPipelineKey` | — | vk's key: the seam's `PipelineKey` PLUS `RasterState` (the five items a Vulkan 1.2 device cannot set dynamically - cull, polygon mode, depth test/write/compare, blend). A name that exists because a device floor does, not because the model has two identities. |
+| `ContentPipelineKey` (retired) | — | Removed 2026-12-24: the wrapper carried only the seam's `PipelineKey`, so vk's pipeline cache keys on `PipelineKey` directly. |
 | compatibility, `RenderPassCompatibility` | 兼容性 | The render-pass half of a pipeline's key. |
 | render pass key, `RenderPassKey` | 渲染通道键 | The opaque class two render passes must share to be compatible. |
 | push range, `PushRange` | 推送区 | The per-draw push constants (was `ContentPush`). |

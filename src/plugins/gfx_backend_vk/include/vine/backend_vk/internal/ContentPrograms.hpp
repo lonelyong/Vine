@@ -68,7 +68,7 @@ class VN_BACKEND_VK_API ContentPrograms final {
      *   so a description the host let go is visible to the frame-end sweep instead of being kept alive by this
      *   row - which is what makes "this revision is nobody's any more" an answerable question.
      * - THE ROW'S KEY IS ITS IDENTITY (`ContentRef`, see `ref()`): the pipelines are keyed by the same value
-     *   (`ContentPipelineKey::identity.program`), so withdrawal after the description ended reads nothing off a
+     *   (`PipelineKey::program`), so withdrawal after the description ended reads nothing off a
      *   dead value - the key already says what this row was compiled for.
      *
      * - A STAGE MAY BE ABSENT: the SDK's verbs allow any stage list (`clearStages`, a fragment-only file), so this
@@ -303,7 +303,7 @@ class VN_BACKEND_VK_API ContentPrograms final {
      * @brief Drops @p description's compiled modules and every pipeline built from them.
      *
      * @details
-     * - THE PIPELINES GO FIRST: they are keyed by the program's IDENTITY AND REVISION (see `ContentPipelineKey`), so
+     * - THE PIPELINES GO FIRST: they are keyed by the program's IDENTITY AND REVISION (see `PipelineKey`), so
      *   once the entries are gone they could never be looked up again - keeping them alive would be a leak nothing
      *   can name. The released objects park behind their own shares (`ContentRetirement`).
      *

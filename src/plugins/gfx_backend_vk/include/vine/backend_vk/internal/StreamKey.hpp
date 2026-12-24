@@ -21,7 +21,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   segment, and two segments of one revision would need two bind spellings. So the key names the bytes and the
  *   reader keeps the offsets: this type has no field a reader could disagree about.
  * - WHY `(source, revision)` IS SOUND. The entry that holds this key holds a LEASE of the `Buffer`, not a share (see
- *   `ContentCaches`' `StreamEntry`), so the address CAN be recycled once that buffer ends - which is why the entry is
+ *   `StreamCache`'s `StreamEntry`), so the address CAN be recycled once that buffer ends - which is why the entry is
  *   never trusted for it: `sourceIsStale()` answers "the buffer ended, or it moved past this revision", every lookup
  *   asks that before serving a row, and the sweep ends what is left at the frame's end. A LIVE lease still proves the
  *   address belongs to that very object (a live object cannot share its address with another), and the revision

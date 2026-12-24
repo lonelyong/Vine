@@ -104,6 +104,8 @@ class VN_BACKEND_VK_API RetirementQueue {
      * @details
      * - The frame's last step. Releases run AFTER the queue was compacted, so a release callback that parks something
      *   new cannot invalidate the iteration it is running inside.
+     * - THE DUE LIST IS REUSED between frames, so a frame that releases several parked objects allocates no scratch
+     *   vector. A callback may park (see retire) but must not re-enter advance while it runs.
      *
      * @param timeline The device's submission timeline, whose completed watermark decides what is due.
      */
@@ -179,6 +181,8 @@ class VN_BACKEND_VK_API RetirementQueue {
 
     std::uint32_t      slots_{ 0 }; // 0 = the session never learned the count: parking is off.
     std::vector<Entry> parked_;
+    /// Scratch storage for the entries due in one advance() call; keeps capacity across frames (see advance).
+    std::vector<Entry> due_{};
     std::size_t        released_{ 0 };
     std::size_t        device_waits_{ 0 };
 };

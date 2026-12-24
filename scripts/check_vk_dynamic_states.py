@@ -2,7 +2,7 @@
 """Fails when the pipeline's declared dynamic states and the recorder's commands disagree.
 
 `.ai/design/graphics-rendering.md` 2.8 states the rule this gate executes: the dynamic state a pipeline **declares**
-(`ContentPrograms.cpp`'s `dynamic_states`) and the dynamic state the commands **write** (`vkCmdSet*` calls, all in
+(`PipelineBuilder.cpp`'s `dynamic_states`) and the dynamic state the commands **write** (`vkCmdSet*` calls, all in
 `ContentDraw::recordCallState`) must be two faces of ONE list - every state a command sets has to be declared, because
 an undeclared `vkCmdSet*` is a validation error whose write is silently ignored (the pipeline keeps the create-info
 baked value), and every declared state must be written, because a declaration nothing writes trusts a neutral
@@ -34,9 +34,9 @@ from pathlib import Path
 from check_vk_exposure import DEFAULT_ROOT, display, files_under, resolve_root
 
 PLUGIN = "src/plugins/gfx_backend_vk"
-DECLARATION_FILE = f"{PLUGIN}/src/internal/ContentPrograms.cpp"
+DECLARATION_FILE = f"{PLUGIN}/src/internal/PipelineBuilder.cpp"
 
-# The command → dynamic state map. The inverse of the one array `ContentPrograms.cpp` declares; a `vkCmdSet*` this
+# The command → dynamic state map. The inverse of the one array `PipelineBuilder.cpp` declares; a `vkCmdSet*` this
 # table does not name is a finding, so a new state cannot enter the recorder without being classified here too.
 COMMAND_STATES = {
     "vkCmdSetViewport": "VK_DYNAMIC_STATE_VIEWPORT",

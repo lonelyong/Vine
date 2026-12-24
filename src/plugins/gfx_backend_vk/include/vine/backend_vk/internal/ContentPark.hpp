@@ -31,10 +31,10 @@ using ContentParkFn = std::function<void(std::weak_ptr<const void> named, std::f
  * @brief A content cache's holder of the park seam: one place that decides whether a release runs now or parks.
  *
  * @details
- * - ONE BODY FOR THE THREE CACHES (`G1` / `G6`): `ContentImages`, `ContentGeometry` and `ContentPrograms` each used
- *   to carry an identical `park` field plus a `releaseLater` method, and each teardown had to remember to clear the
- *   seam before destroying its objects. This type owns both halves, so "park when the device is up, destroy now before
- *   a session exists" cannot be spelled differently by one cache.
+ * - ONE BODY FOR THE CONTENT CACHES (`G1` / `G6`): `ContentImages`, `ContentGeometry`, `ContentPrograms` and
+ *   `StreamCache` each used to carry an identical `park` field plus a `releaseLater` method, and each teardown had to
+ *   remember to clear the seam before destroying its objects. This type owns both halves, so "park when the device is
+ *   up, destroy now before a session exists" cannot be spelled differently by one cache.
  * - THE SEAM IS SET ONCE AND CLEARED AT TEARDOWN: empty destroys immediately, which is correct before `initialize()`
  *   and during `shutdown()` once the device has idled its queue and flushed the park queue.
  */

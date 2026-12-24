@@ -101,7 +101,7 @@ static_assert(kFullscreenSamplerBindingBase + kFullscreenSamplerBindings <= kLig
 static_assert(kTextureSlots + 1U <= 16U,
               "Vulkan guarantees maxPerStageDescriptorSamplers >= 16: the texture slots and the shadow map must fit under it");
 // THE FULL-SCREEN ABI OWNS ITS SAMPLER SPAN: `ContentPrograms::create` lays out `kFullscreenSamplerBindings` sampler
-// bindings at `kFullscreenSamplerBindingBase + slot`, and `FrameScratch::buildFullscreenSet` writes the same span - so
+// bindings at `kFullscreenSamplerBindingBase + slot`, and `DescriptorSetCache::buildFullscreenSet` writes the same span - so
 // the full-screen set never depends on the material's kTextureSlots, and the sampler bindings cannot overwrite the
 // lights binding (the static_assert above bounds the span).
 

@@ -370,7 +370,7 @@ class VN_BACKEND_VK_API ContentImages final {
      *
      * @details
      * - EVERY REVISION OF THE OBJECT GOES: an announcement names the texture, not one version of it (the same rule
-     *   `ContentGeometry::dropUploads` states for a buffer), so a superseded or pending revision leaves with the
+     *   `StreamCache::releaseBuffers` states for a buffer), so a superseded or pending revision leaves with the
      *   current one.
      * - THE ENTRIES LEAVE THE TABLE NOW; THE OBJECTS FOLLOW WHEN THE DEVICE SAYS THEY MAY: the next frame that samples
      *   the texture uploads it again (that re-upload is what the release costs), while a frame that already resolved

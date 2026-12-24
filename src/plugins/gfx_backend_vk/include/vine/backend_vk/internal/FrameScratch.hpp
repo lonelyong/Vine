@@ -10,52 +10,36 @@
 #include <volk.h>
 
 #include <vine/backend_vk/internal/ContentAbi.hpp>
+#include <vine/backend_vk/internal/DescriptorSetCache.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
 namespace detail {
 
-/// @brief The DEFAULT number of cached descriptor sets a frame scratch holds before it evicts a stale one.
-///
-/// A set is a BINDING OF RESOURCES now, not a draw: the per-draw variation is a dynamic offset, so the cache holds
-/// one set per (texture set, shadow map) and a scene with hundreds of materials still fits comfortably. The capacity
-/// is a parameter of `FrameScratch::create` (defaulting here) so the pool sizing and the eviction trigger have one
-/// owner, and a miss at capacity evicts the least-recently-used set that was not used in the current frame (review 55
-/// / backlog T69) instead of failing the draw while stale entries sit in the cache.
-inline constexpr std::uint32_t kMaxCachedSets = 1024U;
-
 /// @brief The ring's first capacity: 256 KiB of constants is ~650 draws of one slice each (see FrameScratch).
 inline constexpr VkDeviceSize kInitialRingBytes = 256U * 1024U;
-
-/// @brief Frames a cached set survives unused before it is freed.
-inline constexpr std::uint64_t kSetRetentionFrames = 600U;
-
-/// @brief How often unused sets are swept (a frame count; sweeping every frame would be pointless work).
-inline constexpr std::uint64_t kSetSweepIntervalFrames = 120U;
 
 } // namespace detail
 
 /**
  * @brief The per-frame scratch ONE FRAME DRIVER owns: the uniform ring its draws write their constants into, and the
- *        descriptor pool (with the set cache) those draws bind.
+ *        descriptor-set cache (pool included) those draws bind.
  *
  * @details
  * - WHY THIS IS NOT THE DEVICE'S. A ring is a frame's scratch: `beginFrame()` hands out slices from the beginning
  *   again, and a frame that does not fit records nothing more and grows the ring BEFORE the next frame (growing inside
  *   a frame would destroy a buffer the command buffer being recorded already names). Two drivers with one ring would
- *   interleave slices and each rewrite what the other's submitted frame may still read - so the ring, the pool and the
- *   set cache move with the frame, which is what makes a second `createFrameDriver()` "one more driver" rather than "one
- *   more way to corrupt the first".
+ *   interleave slices and each rewrite what the other's submitted frame may still read - so the ring and the set cache
+ *   move with the frame, which is what makes a second `createFrameDriver()` "one more driver" rather than "one more way
+ *   to corrupt the first".
+ * - WHAT IT OWNS: the ring buffer and its slice cursor, and a `DescriptorSetCache` member (the descriptor pool, the
+ *   cached content / full-screen sets keyed by their bindings, and the per-draw set). The set cache is a separate unit
+ *   because its lifetime and eviction policy are independent of the ring's: a ring replacement clears the sets (they
+ *   name its old buffer), while cached sets otherwise outlive frames and are swept or evicted on their own policy.
  * - WHAT IT BORROWS, AND FROM WHOM. The device's entry points, its memory pool and the three descriptor-set layouts
  *   belong to the device (`ContentPrograms::create` builds them, because a pipeline's layout is shared by every frame).
  *   They are BORROWED: the owner must destroy this scratch before it destroys the layouts and the device.
- * - THE SET CACHE IS THE FRAME'S, and it is safe because a set names resources that are stable across frames: a
- *   content set depends on the five texture views and the shadow map, a full-screen set on the source's views and the map.
- *   The per-draw variation arrives as a DYNAMIC OFFSET, so one set serves every draw that names the same resources.
- *   Unused sets are swept after a frame count; when the cache is full, a miss evicts the least-recently-used set that
- *   was NOT used in the current frame (a set named by an earlier command of this command buffer must stay alive until
- *   the frame is submitted), and only a frame that used every cached set reports the pool exhausted.
  * - THE RING IS A SLICE OF THE DEVICE'S MEMORY POOL. `slicePointer()` answers the mapped address, and the recorder
  *   writes the ABI's blocks there; this type states the layout's OFFSETS (material, lights, draw, shadow) because they
  *   follow the device's `minUniformBufferOffsetAlignment`, not because it knows what the blocks mean.
@@ -78,7 +62,7 @@ class VN_BACKEND_VK_API FrameScratch final {
 
   public:
     /**
-     * @brief Creates the descriptor pool and the uniform ring over the device's borrowed state.
+     * @brief Creates the uniform ring and the descriptor-set cache over the device's borrowed state.
      *
      * @details
      * - THE LAYOUTS ARE THE DEVICE'S (`ContentPrograms::contentSetLayout()` and friends): a set is allocated against a
@@ -95,7 +79,7 @@ class VN_BACKEND_VK_API FrameScratch final {
      * @param screen_set_layout  Set 0 of a full-screen program (borrowed).
      * @param max_cached_sets    Cached-set capacity (0 selects @ref detail::kMaxCachedSets); the pool is sized from
      *                           this one number and a miss at capacity evicts a set not used in the current frame.
-     * @return true when the pool and the ring exist.
+     * @return true when the ring and the descriptor-set cache exist.
      */
     [[nodiscard]] bool create(const VolkDeviceTable& table,
                               VkDevice               device,

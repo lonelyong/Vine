@@ -135,6 +135,13 @@ TargetTable::Claims::~Claims()
     releaseAll();
 }
 
+void TargetTable::Claims::open(TargetTable& table, const FrameDriverId driver) noexcept
+{
+    releaseAll();
+    table_  = &table;
+    driver_ = driver;
+}
+
 bool TargetTable::Claims::claim(const Target target)
 {
     if (table_ == nullptr || !table_->tryClaim(target, driver_)) {
@@ -167,11 +174,10 @@ TargetTable::Claims::operator bool() const noexcept
 
 void TargetTable::Claims::releaseAll() noexcept
 {
-    if (table_ == nullptr) {
-        return;
-    }
-    for (const Target target : held_) {
-        table_->releaseOne(target, driver_);
+    if (table_ != nullptr) {
+        for (const Target target : held_) {
+            table_->releaseOne(target, driver_);
+        }
     }
     held_.clear();
     table_  = nullptr;

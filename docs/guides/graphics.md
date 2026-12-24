@@ -952,8 +952,8 @@ target 时用 `RGBA16F`，到窗口写出那一步才由硬件编码。三个后
 > pass 链条的编译产物**（帧图编译的结果：谁画、按什么顺序、读谁写谁），一个视图/一块区一份。后端那种"管线状态"在本仓另
 > 有一套：`gfx_backend_vk` 内部按 `PipelineKey`（`DrawState.hpp`：draw kind、程序与其 revision、顶点槽位
 > （location + 分量数）、渲染通道兼容性、采样颜色/深度数、拓扑类…，键里还带 `ProgramVariant` 着色器变体）
-> 以及它的 `ContentPipelineKey` 扩展（`RasterState`：Vulkan 1.2 无法动态化的 cull / 多边形模式 / 深度 / 混合）
-> 缓存 `VkPipeline`；这些键是后端的实现词汇，不在宿主 SDK 里。两个名字像，层次完全不同。
+> 缓存 `VkPipeline`；cull / 多边形模式 / 深度 / 混合都是动态状态命令，不进这个键。这些键是后端的实现词汇，
+> 不在宿主 SDK 里。两个名字像，层次完全不同。
 
 > 这一层往上的一整套（`Viewer` 管什么、一个视图的 surface 是谁、多窗口怎么办、基数关系）见
 > [`render-views.md`](render-views.md) —— 那份是**模块说明**（架构图 / 类关系图 / 简单 demo），本文是逐个入口的参考。

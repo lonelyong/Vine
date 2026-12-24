@@ -643,6 +643,9 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
     /// THE FRAME HEAD'S ANSWERS (see FrameHead): one entry per runnable pass, reused across frames. The recording
     /// path takes no cache lock because everything it reads was resolved into this value (S6c).
     FrameHead frame_head_{};
+    /// THIS DRIVER'S TARGET CLAIMS (see TargetTable::Claims): opened for each frame and released on every exit; its
+    /// held-target storage is reused across frames, so a steady frame does not allocate for the targets it claims.
+    TargetTable::Claims target_claims_{};
     ///
     /// WHAT THIS FRAME TRACKS ABOUT ITS OWN RECORDING (see FrameRecording): what it claimed, what it moved, what it
     /// lends and the timestamp query buffer - cleared per frame, kept in capacity.

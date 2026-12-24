@@ -31,10 +31,11 @@ VN_BACKEND_VK_NS_BEGIN
  *
  * @details
  * - ONE COORDINATOR, THREE UNITS (`G1` / `G2`). What the device keeps between frames falls into three independent
- *   kinds, each with its own tables and its own question: `ContentPrograms` (compiled programs and pipelines),
- *   `ContentGeometry` (geometry entries, uploaded streams and the residency table) and `ContentImages` (uploaded
- *   textures, samplers and the 1x1 stand-ins). This class owns them together with the ONE `ContentLock` they share,
- *   and forwards the device-level verbs to the unit that owns the answer.
+ *   kinds, each with its own tables and its own question: `ContentPrograms` (compiled programs and pipelines, using
+ *   `PipelineBuilder` for raw pipeline creation), `ContentGeometry` (geometry entries, their bindings and the residency
+ *   table, borrowing `StreamCache` for uploaded stream bytes) and `ContentImages` (uploaded textures, samplers and the
+ *   1x1 stand-ins, borrowing `SamplerCache` for device samplers). This class owns them together with the ONE
+ *   `ContentLock` they share, and forwards the device-level verbs to the unit that owns the answer.
  * - WHY ONE LOCK FOR ALL THREE. A frame head resolves a draw's program, geometry, pipeline and textures under one
  *   hold, and a host release may touch any table at any time: a lock per unit would either make one resolution take
  *   several locks at once (and define an order between them) or leave a release that touches two units only
@@ -358,7 +359,7 @@ class VN_BACKEND_VK_API ContentCaches final {
      *
      * @details
      * - THE ONE PLACE THE TWO OUTCOMES MEET (see `ContentImages::batchCompleted` / `batchAbandoned` and
-     *   `ContentGeometry::batchCompleted` / `batchAbandoned`): a batch whose submission completed publishes what it
+     *   `ContentGeometry::batchCompleted` / `batchAbandoned`, delegating to `StreamCache`): a batch whose submission completed publishes what it
      *   copied (textures and device-local streams alike); a batch that never reached the queue publishes nothing and
      *   its pending entries are parked. Both take the cache's lock, because both tables are part of it.
      * - A FRAME'S END IS ALSO WHERE OWNERSHIP IS SETTLED, in order: the geometry sweep (which ends geometry entries,

@@ -147,6 +147,35 @@ TEST(TargetTableTest, MovingAClaimSetMovesItsObligations)
     EXPECT_FALSE(table.holderOf(&target).has_value()) << "assigning over a claim set leaked its claim";
 }
 
+TEST(TargetTableTest, ReusingAClaimSetKeepsNoObligationFromThePreviousFrame)
+{
+    // G10: a frame driver keeps one claim set and reopens it each frame, so the held-target storage keeps its
+    // capacity. Every frame boundary still gives back its claims, and reopening over a leaked set releases it too.
+    TargetTable table;
+    int         first_target  = 0;
+    int         second_target = 0;
+
+    TargetTable::Claims claims;
+    claims.open(table, kFirst);
+    ASSERT_TRUE(claims.claim(&first_target));
+    EXPECT_EQ(table.holderOf(&first_target), kFirst);
+
+    claims.releaseAll();
+    EXPECT_EQ(claims.size(), 0U);
+    EXPECT_FALSE(table.holderOf(&first_target).has_value()) << "the frame end kept its target claimed";
+    EXPECT_EQ(table.claimNumbers().released, 1U);
+
+    claims.open(table, kSecond);
+    ASSERT_TRUE(claims.claim(&second_target));
+    EXPECT_EQ(table.holderOf(&second_target), kSecond);
+
+    // Reopening a set that was not explicitly released still gives the previous frame's claims back.
+    claims.open(table, kFirst);
+    EXPECT_FALSE(table.holderOf(&second_target).has_value()) << "reopening left the previous frame's claim held";
+    EXPECT_EQ(table.claimNumbers().released, 2U);
+    EXPECT_EQ(table.claimNumbers().live, 0U);
+}
+
 TEST(TargetTableTest, ClearingTheDeviceMakesLiveClaimSetsHarmless)
 {
     // Teardown: the table goes with the device, and a claim set still alive must not resurrect or free anything it no

@@ -36,12 +36,13 @@ void RetirementQueue::advance(const SubmissionTimeline& timeline)
     const std::uint64_t completed = timeline.completedSubmission();
 
     // Partition first, release second: a release callback is allowed to park something new, and doing
-    // that while iterating the same vector would invalidate the walk.
-    std::vector<Entry> due;
-    auto               keep = parked_.begin();
+    // that while iterating the same vector would invalidate the walk. The due storage is the queue's
+    // and keeps its capacity between frames, so releasing parked objects does not allocate a scratch vector.
+    due_.clear();
+    auto keep = parked_.begin();
     for (auto& entry : parked_) {
         if (entry.retire_at <= completed) {
-            due.push_back(std::move(entry));
+            due_.push_back(std::move(entry));
         }
         else {
             *keep++ = std::move(entry);
@@ -49,10 +50,11 @@ void RetirementQueue::advance(const SubmissionTimeline& timeline)
     }
     parked_.erase(keep, parked_.end());
 
-    released_ += due.size();
-    for (auto& entry : due) {
+    released_ += due_.size();
+    for (auto& entry : due_) {
         entry.release(&timeline);
     }
+    due_.clear();
 }
 
 std::uint32_t RetirementQueue::slots() const noexcept{

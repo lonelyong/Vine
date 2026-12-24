@@ -5,7 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <variant>
+#include <span>
 #include <vector>
 
 #include <volk.h>
@@ -18,7 +18,7 @@
 #include <vine/backend_vk/internal/ContentPark.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/ResidencyClaims.hpp>
-#include <vine/backend_vk/internal/StreamKey.hpp>
+#include <vine/backend_vk/internal/StreamCache.hpp>
 #include <vine/graphics/Geometry.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
@@ -27,8 +27,9 @@ class FrameAdmissions;
 struct BarrierTally;
 
 /**
- * @brief THE DEVICE'S GEOMETRY RESIDENCY: geometry revisions, the uploaded stream bytes their channels and
- *        primitives read, and the admission table that says which driver may build one.
+ * @brief THE DEVICE'S GEOMETRY RESIDENCY: geometry revisions and the shared upload bindings their channels and
+ *        primitives read, with the admission table that says which driver may build one; the uploaded bytes
+ *        themselves are `StreamCache`'s.
  *
  * @details
  * - WHY THIS IS THE DEVICE'S. Everything here is keyed by an identity the host owns (a geometry's `ContentRef`, a
@@ -44,20 +45,15 @@ struct BarrierTally;
  * - THE TABLE AGREES WITH `geometries` AT ALL TIMES: an entry exists there while its key is `Resident`, and a
  *   key leaves the table when its entry does (`releaseGeometry` forgets, `destroy` clears). The map stays the
  *   TRUTH - a table that names a key this map does not hold is repaired, never trusted (see `ensureGeometry`).
- * - MEMORY MODEL (`T67`). Streams live in DEVICE-LOCAL memory (`MemoryPurpose::Stream`): on a discrete GPU a
- *   host-visible type is system memory the vertex fetch would cross PCIe for on EVERY draw, which is the measured
- *   bottleneck a 2.1M-triangle STL hit in MeshStudio. Where the device's device-local type is also host-visible
- *   (integrated, ReBAR) the host writes the stream through `map()` directly; otherwise the bytes go through a
- *   host-visible staging buffer and a `vkCmdCopyBuffer` RECORDED ON THE FRAME'S COMMAND BUFFER at the frame head
- *   (the `ContentImages` shape). A stream is PENDING in its driver's batch until that batch completes
- *   (`batchCompleted`), exactly as a texture is: a frame whose submission failed publishes nothing and the next
- *   frame uploads again. A host-written stream simply records no copy in the batch (no staging buffer, no barrier).
- * - RELEASE IS A TWO-PART ANSWER. An announced release forgets the entry NOW (so residency numbers answer the
- *   question they are asked and the next frame uploads again) while the Vulkan objects park on the device's
- *   completion watermark (`setRetirement`) AND on the entry's own share count: every frame that resolved the entry
- *   holds a share (see `FrameAdmissions::borrow`), so a release announced while another driver records destroys
- *   nothing that driver is about to submit. Without a park seam they are destroyed immediately, which is correct
- *   before `initialize()` and during `shutdown` (both sit on an idle queue).
+ * - TWO OWNERS, ONE BINDING (`G1` / `G5`): `StreamCache` owns the uploaded bytes (`VkBuffer`s, upload batches,
+ *   release/sweep and stream progress), while this unit owns geometry revisions, their channel/index bindings and the
+ *   admission table that decides who may build a geometry. A binding names a `StreamCache::StreamEntry`; when that
+ *   cache withdraws an upload it reports the doomed entries through its observer, and this unit re-points every
+ *   binding naming one at a hole copy-on-write (`clearBindings`) before the bytes can be parked and destroyed.
+ * - RELEASE IS A TWO-PART ANSWER (`G4` / `G10`): an announced geometry release forgets this unit's entry NOW while
+ *   its bindings and bytes follow the stream cache's release/sweep rules. A frame that resolved an entry keeps a
+ *   share (`FrameAdmissions::borrow`), so a release announced while another driver records destroys nothing it is
+ *   about to submit; the geometry entry owns no Vulkan object itself, only shares of the stream cache's uploads.
  * - ONE LOCK, ONE PROOF. Every verb that reads or writes the tables takes the content lock's `ContentLock::Lock`
  *   proof (the lock itself belongs to `ContentCaches` and is taken once at a frame head).
  *
@@ -73,64 +69,8 @@ struct BarrierTally;
  */
 class VN_BACKEND_VK_API ContentGeometry final {
   public:
-    /**
-     * @brief ONE UPLOADED COPY OF A BUFFER'S BYTES: one `VkBuffer` per `(source, revision)`, shared by every reader.
-     *
-     * @details
-     * - THE UNIT OF RESIDENCY IS THE BYTES, NOT THE READER (`G1`). A geometry used to own one stream per channel, so a
-     *   shape edit re-uploaded every channel and two geometries reading one arena uploaded it twice. The table that
-     *   holds these entries is keyed by `StreamKey`, so the same bytes are copied once however many readers slice them;
-     *   what a reader decides (location, bind offset, index span) lives on its binding, not here.
-     * - IT HOLDS A WEAK HANDLE, NOT THE BUFFER (`N11` superseded). An entry has to learn that the host dropped the buffer,
-     *   and a share held here would keep that buffer alive for as long as the entry exists - so the answer could never
-     *   be "gone". The weak handle names the buffer without owning it: `sourceIsStale()` locks it, and the strong count
-     *   lives in the buffer's monitor header so the answer is one atomic load.
-     * - WHAT REPLACES THE PINNED ADDRESS: the key still carries `(address, revision)`, and every lookup AND the sweep ask
-     *   the weak handle first (`C8`), so a row whose buffer ended is never served - even when a later `Buffer` is
-     *   allocated at the same address. A LIVE weak handle still proves the address belongs to that very object,
-     *   because a live object cannot share its address with another one.
-     * - THE HOLD IS TYPED ON PURPOSE (`G4`). `sptr<Derived>` is per-type and has no common base, so the honest
-     *   spelling of "a weak handle of one of the two buffer kinds" is a variant of the two typed weak handles - not a
-     *   type-erased pointer that would have to be cast back at every use.
-     * - A REFUSED UPLOAD IS REMEMBERED (@ref failed), keyed by the revision it failed at: a broken upload costs one
-     *   report, and a NEW revision is new bytes and therefore retries.
-     */
-    struct StreamEntry {
-        /// The buffer the bytes came from, as a WEAK HANDLE: the entry names it and never keeps it alive (see the type's
-        /// note). A hold here would answer "the buffer is alive" for as long as the entry exists, so the entry
-        /// could never learn that the host dropped it.
-        std::variant<vn::wptr<const vn::Buffer<float>>, vn::wptr<const vn::Buffer<std::uint32_t>>> source;
-        /// The address the bytes came from, captured live at creation (kept for key/drop lookups after death).
-        const void*   source_address{ nullptr };
-        VkBuffer      buffer{ VK_NULL_HANDLE };
-        MemorySlice   memory{};
-        std::uint64_t revision{ 0 }; ///< The `source` revision these bytes are (see `StreamKey`).
-        std::uint64_t bytes{ 0 };    ///< Bytes copied in (the entry's residency weight).
-        bool          failed{ false };
-
-        /** @brief Gets the address of the buffer these bytes came from (its key's source). */
-        const void* sourceAddress() const noexcept
-        {
-            return source_address;
-        }
-
-        /** @brief Gets whether nothing can ask for these bytes again - the buffer ended, or it moved past this revision. */
-        bool sourceIsStale() const noexcept
-        {
-            return std::visit(
-                [this](const auto& leased) {
-                    const auto buffer = leased.lock();
-                    return buffer == nullptr || buffer->revision() != revision;
-                },
-                source);
-        }
-
-        /** @brief Gets the identity these bytes were uploaded for (see `StreamKey`). */
-        StreamKey key() const noexcept
-        {
-            return StreamKey{ sourceAddress(), revision };
-        }
-    };
+    /// The stream cache's uploaded-buffer entry (see `StreamCache::StreamEntry`); the cache owns the bytes.
+    using StreamEntry = StreamCache::StreamEntry;
 
     /**
      * @brief HOW ONE CHANNEL READS AN UPLOAD: which shared stream, where, and how many vertices.
@@ -187,28 +127,8 @@ class VN_BACKEND_VK_API ContentGeometry final {
         bool                                              failed{ false };
     };
 
-    /**
-     * @brief What this unit has uploaded, what it let go and what it holds now (see `ContentCaches::Numbers`).
-     *
-     * @details
-     * - CUMULATIVE, EXCEPT THE TWO `live` FIELDS: a frame's own numbers are the difference of two cumulative ones
-     *   (see FrameUploads), while residency is a question about NOW (see ResidencyLedger).
-     * - `streams_live` / `stream_bytes_live` count DISTINCT UPLOADED BUFFERS, not geometries and not readers: two
-     *   geometries reading one arena, and two channels slicing it, are one entry and one row of bytes. A released
-     *   `Buffer` takes its entry and nothing else - the geometries that read it keep their other bindings. The live
-     *   totals are maintained incrementally where the stream table changes (review 55), so reading them is O(1), not
-     *   a walk of every resident upload on each frame's `contentNumbers()`.
-     * - A COMPETITOR'S TEMPORARY COPY COUNTS IN THE CUMULATIVE FIELDS ONLY: it was a real upload (`stream_builds` /
-     *   `stream_bytes`), but it never enters these tables, so it is not live - and disposing it is not a release
-     *   announcement, so `stream_releases` stays unmoved (see `FrameAdmissions`).
-     */
-    struct Progress {
-        std::uint64_t stream_builds{ 0 };   ///< Uploaded vertex/index buffers, cumulative.
-        std::uint64_t stream_bytes{ 0 };    ///< Bytes those buffers copied, cumulative.
-        std::uint64_t stream_releases{ 0 }; ///< Stream buffers a release let go, cumulative.
-        std::uint32_t streams_live{ 0 };    ///< Uploaded buffers resident NOW.
-        std::uint64_t stream_bytes_live{ 0 };
-    };
+    /// The stream cache's uploaded-bytes numbers (see `StreamCache::Progress`).
+    using Progress = StreamCache::Progress;
 
   public:
     /** @brief Builds empty geometry residency; nothing exists until @ref create. */
@@ -391,6 +311,7 @@ class VN_BACKEND_VK_API ContentGeometry final {
      * @return Uploaded streams dropped (0 when no upload reads it - already released).
      */
     std::size_t releaseStreams(const void* buffer, const ContentLock::Lock& held);
+
 
     /**
      * @brief Ends every geometry entry and stream upload whose value nobody holds any more: the geometry half of the

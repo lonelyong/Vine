@@ -52,10 +52,10 @@ This file defines the current design of graphics rendering: targets, MSAA, image
   - **The fragment stage still CUTS A SILHOUETTE** (`G1` `G5`; review 18 `Y7`, fixed 2026-11-27): it applies the material's alpha rule (`vine_alpha.glsl`, the module the forward and G-buffer stages call) before writing no colour, so a `Mask` material's cut-out leaves the same holes in the map that it leaves in the picture - the shadow of a leaf is a leaf. A depth texel holds one DISTANCE, so this is the only alpha rule a depth pass can honour: `Blend` and a faded drawable cast nothing (see the next bullet), which is a policy rather than a texel. Cost: one base-map fetch per depth texel for a textured `Mask` caster, and nothing for an `Opaque` one (the mode is read before the fetch).
   - **What casts is the sort's own answer** (`PassDesc::selection = PassSelection::Opaque`, `G1` `G4` `G10`): a depth pass records only the commands `DrawItem::isTransparent()` leaves in the opaque queue, so the queue a drawable lands in, the blend the backend enables for it and whether a depth map records it are three readings of one value. `Mask` is opaque here (its cut-out is a shader threshold, handled by the bullet above), while `Blend` and an `Opaque` material at opacity < 1 are not: one distance cannot describe partial coverage, and a map written for such a drawable would shadow everything its colour only tints. The pass STATES it and the backend applies it per command, so the collected list stays the shared, immutable one every pass of the frame draws (`G10`).
 
-2.8 **Dynamic state is a single list, NEXT TO ITS WRITER**: the dynamic state the pipeline **declares** (`ContentPrograms.cpp`'s `dynamic_states`) and the dynamic state the commands **write** (the `vkCmdSet*` calls in `ContentDraw::recordCallState`) must be two faces of the same list, pinned by one gate (`scripts/check_vk_dynamic_states.py`, ctest `vk_dynamic_states`: every state the commands write is declared in the pipeline, and vice versa). Miss one declaration and the driver takes the create-info
+2.8 **Dynamic state is a single list, NEXT TO ITS WRITER**: the dynamic state the pipeline **declares** (`PipelineBuilder.cpp`'s `dynamic_states`) and the dynamic state the commands **write** (the `vkCmdSet*` calls in `ContentDraw::recordCallState`) must be two faces of the same list, pinned by one gate (`scripts/check_vk_dynamic_states.py`, ctest `vk_dynamic_states`: every state the commands write is declared in the pipeline, and vice versa). Miss one declaration and the driver takes the create-info
 baked value — the half the commands wrote is silently dropped, and the picture is wrong without an error. This also governs the **switches** in create-info: dynamic state can only change values, not
 enables such as `depthBiasEnable`, so an enable must be fixed together with the list.
-There is **one** list, declared where the pipeline is built (`ContentPrograms`'s `buildPipeline`) and issued by one recorder helper (`ContentDraw::recordCallState`): the floor requires `VK_EXT_extended_dynamic_state3`, so every item a pipeline key used to bake is a command today (`T54`).
+There is **one** list, declared where the pipeline is built (`PipelineBuilder`'s `buildGraphicsPipeline`) and issued by one recorder helper (`ContentDraw::recordCallState`): the floor requires `VK_EXT_extended_dynamic_state3`, so every item a pipeline key used to bake is a command today (`T54`).
 The witness that the rule has teeth is `../bugs/vsg-depth-bias-not-declared-dynamic.md`: the content pipeline carried a second copy of the list without `DEPTH_BIAS` and without the enable, so `setPolygonOffset` was a silent no-op until 2026-11-21.
 
 2.9 **Capabilities are two questions, readback has one "which image" and one answer**: `Capabilities` consists of two values, `Features` (is it supported) and `Limits` (how large is the maximum);
@@ -185,8 +185,8 @@ family answers.
 **2026-11-23, `T54`: vk's floor rose, and the pipeline key lost its state half** (`BC-37`; `ADR-2026-11-23` D4).
 `gfx_backend_vk` now REQUIRES `VK_EXT_extended_dynamic_state` / `_state2` / `_state3` (polygon mode and colour blend
 included) and refuses `initialize` with `vk.init.dynamic_state_missing` without them; its private
-`ContentPipelineKey` is the seam's `PipelineKey` alone, and cull / polygon / depth test / write / compare / blend are
-commands issued by `ContentDraw::recordCallState`.
+`ContentPipelineKey` wrapper has since been removed (the pipeline cache keys on the seam's `PipelineKey` directly),
+and cull / polygon / depth test / write / compare / blend are commands issued by `ContentDraw::recordCallState`.
 
 - What a host must change: nothing on a driver that offers the three extensions. On a Vulkan 1.2 device without them
   the backend now answers a diagnostic at `initialize` instead of drawing - the alternative was a silent wrong
@@ -238,7 +238,7 @@ with `VkPipelineRenderingCreateInfo` + `renderPass = VK_NULL_HANDLE` from the at
   pipeline declares the same list). `DrawState.hpp` (this module's) states the rule: a backend must move every item
   its device CAN off identity and must say which ones it cannot; primitive topology is identity carried by
   `PipelineKey`, not dynamic state.
-- **vk (the host's default)** moves every one of them too: its key is `ContentPipelineKey` and nothing else, and the
+- **vk (the host's default)** moves every one of them too: its key is `PipelineKey` and nothing else, and the
   commands live in one recorder helper (`ContentDraw::recordCallState`). It got there on 2026-11-23 (`T54`): the floor rose to
   `VK_EXT_extended_dynamic_state`/`_state3`, which is what makes a separate raster half disappear.
 - The witness that "one list" has teeth is `../bugs/vsg-depth-bias-not-declared-dynamic.md`: a second copy of the
