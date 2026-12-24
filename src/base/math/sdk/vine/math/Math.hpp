@@ -69,7 +69,11 @@ template <Real T>
 constexpr bool isFinite(T val)
 {
     if constexpr (FP<T>) {
-        return !std::isnan(val) && !std::isinf(val);
+        // std::isnan / std::isinf become constexpr with P0533 (C++23) and are not usable in constant
+        // evaluation in this C++20 build (MSVC gates them on C++23). Compare against the finite range instead:
+        // NaN fails both comparisons and ±Inf exceeds it, which keeps constant evaluation portable.
+        constexpr T max = std::numeric_limits<T>::max();
+        return val >= -max && val <= max;
     }
     else {
         (void)val;
