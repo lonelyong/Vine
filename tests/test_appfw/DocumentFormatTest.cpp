@@ -365,6 +365,9 @@ TEST(DocumentFormatTest, OpeningAFormatRecordsItsSourceAndFormat)
     const vn::appfw::DocumentSource source{ u8"file", u8"/tmp/cube.f" };
     EXPECT_EQ(manager.openFormat(u8"openable", u8"failing", source), nullptr);
     EXPECT_EQ(manager.openFormat(u8"openable", u8"absent", source), nullptr);
+    EXPECT_EQ(manager.openFormat(u8"openable", u8"f", {}), nullptr) << "an invalid source is refused before the read";
+    EXPECT_EQ(manager.openFormatPayload(*reader, {}, std::make_unique<FormatPayload>()), nullptr)
+      << "the payload install half refuses an invalid source too";
     EXPECT_EQ(manager.openFormatPayload(*reader, source, nullptr), nullptr);
     {
         const vn::appfw::DocumentFormatReader unknown{ u8"openable", u8"absent", {} };

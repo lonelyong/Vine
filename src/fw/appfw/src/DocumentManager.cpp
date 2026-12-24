@@ -1,6 +1,7 @@
 #include <vine/appfw/DocumentManager.hpp>
 
 #include <algorithm>
+#include <exception>
 #include <map>
 #include <optional>
 #include <span>
@@ -22,37 +23,6 @@ namespace
 {
 
 using detail::toUtf8View;
-
-/**
- * @brief Fires one event without letting a handler's exception reach the manager (a handler is user code: see the class note, and CommandManager for the same
- *   wrapper).
- */
-void fireEvent(Event<DocumentManager, DocumentEventArgs>& event, DocumentManager& owner, DocumentEventArgs& args)
-{
-    try {
-        event.trigger(owner, args);
-    }
-    catch (const std::exception& e) {
-        VN_LOGE("document event handler threw: {}", e.what());
-    }
-    catch (...) {
-        VN_LOGE("document event handler threw");
-    }
-}
-
-/// The EventArgs overload, for the manager's events that carry no document (types_changed).
-void fireEvent(Event<DocumentManager, EventArgs>& event, DocumentManager& owner, EventArgs& args)
-{
-    try {
-        event.trigger(owner, args);
-    }
-    catch (const std::exception& e) {
-        VN_LOGE("document event handler threw: {}", e.what());
-    }
-    catch (...) {
-        VN_LOGE("document event handler threw");
-    }
-}
 
 /**
  * @brief One registered type: what to show for it, who registered it, what a new one may be told, how to make one and
@@ -305,23 +275,88 @@ struct DocumentManager::Impl {
         return std::find_if(documents.begin(), documents.end(), [document](const Entry& held) { return held.document.get() == document; });
     }
 
+    /// Nesting depth of the event dispatches currently running; the outermost one releases retired documents.
+    std::size_t event_depth = 0;
+
+    /// Documents closed during an event dispatch, kept alive until the enclosing dispatch finishes.
+    std::vector<std::unique_ptr<Document>> retired;
+
+    /**
+     * @brief Releases every document retired during the dispatch that just ended, when it was the outermost one.
+     */
+    void endEvent()
+    {
+        if (--event_depth != 0 || retired.empty()) {
+            return;
+        }
+        std::vector<std::unique_ptr<Document>> dying = std::move(retired);
+        retired.clear();
+        dying.clear();
+    }
+
+    /**
+     * @brief Fires one event without letting a handler's exception reach the manager (a handler is user code: see the
+     *   class note, and CommandManager for the same wrapper), and keeps a document closed by a handler alive until the
+     *   outermost dispatch ends.
+     */
+    template <typename TArgs>
+    void fire(Event<DocumentManager, TArgs>& event, DocumentManager& owner, TArgs& args)
+    {
+        struct DispatchScope {
+            Impl& impl;
+            explicit DispatchScope(Impl& impl)
+              : impl(impl)
+            {
+                ++impl.event_depth;
+            }
+            ~DispatchScope()
+            {
+                impl.endEvent();
+            }
+        } scope(*this);
+        try {
+            event.trigger(owner, args);
+        }
+        catch (const std::exception& e) {
+            VN_LOGE("document event handler threw: {}", e.what());
+        }
+        catch (...) {
+            VN_LOGE("document event handler threw");
+        }
+    }
+
     /**
      * @brief The one entry a document takes into the open set: create() and open() both hand their checked
      *   instance to it, so the two paths cannot behave differently.
+     *
+     * @param created  Document the factory/opener answered; the manager takes ownership when adopted.
+     * @param type_id  The registration id the instance must report.
+     * @param origin   Who made it (`the factory`, `an opener`), named in the log and the refusal sentence.
+     * @param refusal  When non-null and the instance is refused, receives the sentence a caller can present.
+     * @return The adopted document (borrowed), or nullptr when it was refused.
      */
-    Document* adopt(std::unique_ptr<Document> created, const String& type_id, const String& origin);
+    Document* adopt(std::unique_ptr<Document> created, const String& type_id, const String& origin, String* refusal = nullptr);
 };
 
-Document* DocumentManager::Impl::adopt(std::unique_ptr<Document> created, const String& type_id, const String& origin)
+Document* DocumentManager::Impl::adopt(std::unique_ptr<Document> created, const String& type_id, const String& origin,
+                                       String* refusal)
 {
     if (created == nullptr) {
         VN_LOGW("{} of document type '{}' returned no document", toUtf8View(origin), toUtf8View(type_id));
+        if (refusal != nullptr) {
+            *refusal = String(u8"the ") + origin + u8" of '" + type_id + u8"' produced no document";
+        }
         return nullptr;
     }
     if (created->typeId() != type_id) {
         // The registration and the instance must agree: everything in this manager is keyed by id, so a document
         // reporting another id would be listed under a type it does not answer to.
-        VN_LOGW("{} registered as '{}' created a '{}' document; refused", toUtf8View(origin), toUtf8View(type_id), toUtf8View(created->typeId()));
+        const String actual = created->typeId();
+        VN_LOGW("{} registered as '{}' created a '{}' document; refused", toUtf8View(origin), toUtf8View(type_id),
+                toUtf8View(actual));
+        if (refusal != nullptr) {
+            *refusal = String(u8"the ") + origin + u8" of '" + type_id + u8"' produced a document of type '" + actual + u8"'";
+        }
         return nullptr;
     }
 
@@ -341,6 +376,7 @@ DocumentManager::~DocumentManager() = default;
 bool DocumentManager::registerType(const DocumentTypeRegistration& registration)
 {
     if (registration.type_id.empty()) {
+        VN_LOGW("a document type without an id was refused");
         return false;
     }
     if (d->types.find(registration.type_id) != d->types.end()) {
@@ -369,7 +405,7 @@ bool DocumentManager::registerType(const DocumentTypeRegistration& registration)
     // What a surface derives from the type registry (the shell's Open/Save pages, the Recent page's reopenability)
     // re-reads it; fired after the type is stored, like `opened` fires after the document is in the set.
     EventArgs args;
-    fireEvent(types_changed, *this, args);
+    d->fire(types_changed, *this, args);
     return true;
 }
 
@@ -508,7 +544,7 @@ bool DocumentManager::registerFormat(const DocumentFormatRegistration& registrat
     // The type's derived facts (can_open, can_save, save_extensions) may have changed: a surface showing them reads
     // the registry again.
     EventArgs args;
-    fireEvent(types_changed, *this, args);
+    d->fire(types_changed, *this, args);
     return true;
 }
 
@@ -668,11 +704,12 @@ rptr<Document> DocumentManager::openPayload(rptr<const Object> payload, const St
         }
 
         DocumentEventArgs args(document);
-        fireEvent(opened, *this, args);
+        d->fire(opened, *this, args);
 
         // A handler may have closed it again ("it turned out not to be openable"): then the document is gone from the
-        // open set and destroyed, and handing it back would hand back a dangling pointer. The contract is "a usable
-        // document or nullptr", never "a pointer that was valid a moment ago".
+        // open set, and handing it back would hand back a dangling pointer. The contract is "a usable document or
+        // nullptr", never "a pointer that was valid a moment ago". (The dispatch kept it alive for its handlers; once
+        // the outermost dispatch ends it is destroyed.)
         if (d->find(document) == d->documents.end()) {
             return nullptr;
         }
@@ -689,6 +726,11 @@ rptr<Document> DocumentManager::open(rptr<const Object> payload)
 rptr<Document> DocumentManager::openFormat(const String& type_id, const String& format, const DocumentSource& source,
                                            vn::progress::ProgressRange progress)
 {
+    if (!source.valid()) {
+        VN_LOGW("open through format '{}' of document type '{}' refused: the source is invalid",
+                toUtf8View(format), toUtf8View(type_id));
+        return nullptr;
+    }
     const std::optional<DocumentFormatReader> reader = readerForFormat(type_id, format);
     if (!reader.has_value()) {
         VN_LOGW("document type '{}' has no readable format '{}'", toUtf8View(type_id), toUtf8View(format));
@@ -706,6 +748,11 @@ rptr<Document> DocumentManager::openFormat(const String& type_id, const String& 
 rptr<Document> DocumentManager::openFormatPayload(const DocumentFormatReader& reader, const DocumentSource& source,
                                                   std::unique_ptr<vn::Object> payload)
 {
+    if (!source.valid()) {
+        VN_LOGW("open through format '{}' of document type '{}' refused: the source is invalid",
+                toUtf8View(reader.name), toUtf8View(reader.type_id));
+        return nullptr;
+    }
     const Format* registered = d->findFormatRecord(reader.type_id, reader.name);
     if (registered == nullptr || !registered->read) {
         VN_LOGW("document type '{}' has no readable format '{}'", toUtf8View(reader.type_id),
@@ -791,6 +838,12 @@ bool DocumentManager::saveAs(Document& document, const DocumentSource& source, c
     }
     document.recordOrigin(source, format_name);
     document.markSaved();
+
+    // The document's source and format just changed under a live document: announce the established origin so the
+    // framework's own listeners (the recent list) and any host follow it without each caller remembering to repeat
+    // the record.
+    DocumentEventArgs args(&document);
+    d->fire(saved_as, *this, args);
     return true;
 }
 
@@ -818,15 +871,16 @@ CreationResult DocumentManager::create(const DocumentCreation& creation)
         return result;
     }
 
+    String             refusal;
     Document* document = d->adopt(type->second.create(checked.canonical),
-                                  creation.type_id, u8"the factory");
+                                  creation.type_id, u8"the factory", &refusal);
     if (document == nullptr) {
-        result.reason = String(u8"the factory of '") + creation.type_id + u8"' produced no document of that type";
+        result.reason = std::move(refusal);
         return result;
     }
 
     DocumentEventArgs args(document);
-    fireEvent(opened, *this, args);
+    d->fire(opened, *this, args);
 
     // A handler is free to close the document it was just told about, and then this pointer is not a document any more.
     // Nothing was refused there: the application made one and decided not to keep it, so the answer says so by being
@@ -889,18 +943,28 @@ std::vector<Document*> DocumentManager::findByTitleOrTypeId(const String& title_
 
 bool DocumentManager::setCurrent(Document* document)
 {
-    if (document != nullptr && d->find(document) == d->documents.end()) {
-        return false;
+    DocumentId selected_id = 0;
+    if (document != nullptr) {
+        const auto held = d->find(document);
+        if (held == d->documents.end()) {
+            return false;
+        }
+        selected_id = held->id;
     }
     if (d->current == document) {
         return true;
     }
 
     d->current = document;
-
     DocumentEventArgs args(document);
-    fireEvent(current_changed, *this, args);
-    return true;
+    d->fire(current_changed, *this, args);
+
+    // A handler may have closed the selected document or selected another one during the event; the answer reports
+    // whether the requested document is still current, by id so a recycled address cannot answer for it.
+    if (document == nullptr) {
+        return d->current == nullptr;
+    }
+    return d->current != nullptr && documentId(d->current) == selected_id;
 }
 
 CloseResult DocumentManager::close(Document* document)
@@ -995,11 +1059,19 @@ CloseResult DocumentManager::close(DocumentId id)
         // choice overwritten by this very notification (see the header).
         d->current = nullptr;
         DocumentEventArgs cleared(nullptr);
-        fireEvent(current_changed, *this, cleared);
+        d->fire(current_changed, *this, cleared);
     }
 
     DocumentEventArgs args(document);
-    fireEvent(closed, *this, args);
+    d->fire(closed, *this, args);
+
+    // A close requested from an event handler (the opened/current_changed dispatch that is still running around us)
+    // cannot destroy the document yet: the remaining handlers of that event hold a borrowed pointer to it and may read
+    // it. Retire it to the enclosing dispatch, which destroys it when the outermost event finishes. A close from
+    // outside dispatch still destroys on return, as the header promises.
+    if (d->event_depth > 0) {
+        d->retired.push_back(std::move(closing));
+    }
     return CloseResult(CloseRefusal::None);
 }
 

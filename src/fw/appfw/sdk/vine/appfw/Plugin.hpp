@@ -353,6 +353,15 @@
  * else the file suffix, with no suffix fallback for a recorded format that no longer resolves). The two struct layouts
  * changed, so every plugin is rebuilt.
  *
+ * 51u: the manager announces the origin a save-as established and keeps a document closed during an event dispatch
+ * alive for the rest of that dispatch. `DocumentManager` gains the `saved_as` event (`Event<DocumentManager,
+ * DocumentEventArgs>`), fired after a successful `saveAs()` recorded the new source and format and called
+ * `Document::markSaved()`; `RecentDocuments` subscribes to it so save-as callers no longer call `remember(Document)`
+ * themselves. A close requested from an event handler defers the document's destruction until the enclosing dispatch
+ * ends, so the remaining handlers of that event still read a valid document. `DocumentFileFlow` gains the named-format
+ * `openFilters(documents, type_id, format)` overload and `reload_document` resolves the document's recorded format
+ * first (`readerForOpen()`). `DocumentManager`'s layout changed (the new event member), so every plugin is rebuilt.
+ *
  * The name says *plugin* ABI on purpose: it is not the release version (that is
  * VN_APPFW_VERSION in appfw_global.hpp, diagnostic by itself), and it says nothing about
  * the host's own binaries, which are built and rebuilt together with the framework.
@@ -362,7 +371,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 50u
+#define VN_APPFW_PLUGIN_ABI_VERSION 51u
 
 VN_APPFW_NS_BEGIN
 

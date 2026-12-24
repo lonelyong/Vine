@@ -282,6 +282,10 @@ TEST(DocumentTest, AnUnknownTypeOrAMismatchedFactoryCreatesNothing)
     mismatched.type_id = kType;
     mismatched.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<TestDocument>(u8"other", false, nullptr); };
     ASSERT_TRUE(manager.registerType(mismatched));
+    const vn::appfw::CreationResult refused = manager.create(vn::appfw::DocumentCreation{ kType, {} });
+    EXPECT_EQ(refused.document, nullptr);
+    EXPECT_NE(refused.reason.find(vn::String(u8"produced a document of type 'other'")), vn::String::npos)
+      << refused.reason.as_std_str();
     EXPECT_EQ(manager.create(kType), nullptr);
     EXPECT_TRUE(manager.documents().empty());
 }
@@ -672,6 +676,42 @@ TEST(DocumentTest, ASaveAsRecordsTheNewSourceAndThenSaveWritesThere)
     EXPECT_TRUE(document->source() == file);
 }
 
+// 成功的 save-as 公布已确立的 source + format；原地 save 不改变 origin 不广播，失败不改任何东西也不广播。
+TEST(DocumentTest, ASuccessfulSaveAsAnnouncesItsEstablishedOrigin)
+{
+    vn::appfw::DocumentManager manager;
+    int                         writes = 0;
+    installWritableType(manager, writes);
+
+    int                          announcements = 0;
+    vn::appfw::DocumentSource    seen_source;
+    vn::String                   seen_format;
+    manager.saved_as
+      .connect([&](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs& args) {
+          ++announcements;
+          seen_source = args.document()->source();
+          seen_format = args.document()->format();
+      })
+      .detach();
+
+    vn::appfw::Document* document = manager.create(kType);
+    ASSERT_NE(document, nullptr);
+    EXPECT_EQ(announcements, 0);
+
+    const vn::appfw::DocumentSource file{ u8"file", u8"/tmp/announced.vdevpkg" };
+    ASSERT_TRUE(manager.saveAs(*document, file, u8"vdevpkg"));
+    EXPECT_EQ(announcements, 1);
+    EXPECT_TRUE(seen_source == file);
+    EXPECT_EQ(seen_format, vn::String(u8"vdevpkg"));
+
+    ASSERT_TRUE(manager.save(*document)) << "原地保存不改 origin，不广播 saved_as";
+    EXPECT_EQ(announcements, 1);
+
+    EXPECT_FALSE(manager.saveAs(*document, {}, u8"vdevpkg")) << "无效来源拒绝";
+    EXPECT_FALSE(manager.saveAs(*document, file, u8"absent")) << "未知格式拒绝";
+    EXPECT_EQ(announcements, 1) << "失败的 save-as 不广播";
+}
+
 TEST(DocumentTest, AFailedSaveAsKeepsTheSourceItAlreadyHad)
 {
     vn::appfw::DocumentManager manager;
@@ -915,6 +955,66 @@ TEST(DocumentTest, ADocumentClosedByItsOpenedHandlerIsNotHandedBack)
 
     EXPECT_EQ(manager.create(kType), nullptr) << "文档在 opened 里被关掉 ⇒ 不能把已销毁的对象交回去";
     EXPECT_TRUE(manager.documents().empty());
+    EXPECT_EQ(destroyed, 1);
+}
+
+// 一个处理器在 opened 里关掉文档：同一事件剩下的处理器仍拿到活着的文档（读到标题），销毁延到整次派发结束。
+TEST(DocumentTest, ADocumentClosedDuringOpenedStaysAliveForTheRestOfTheDispatch)
+{
+    vn::appfw::DocumentManager manager;
+    int                        destroyed = 0;
+    ASSERT_TRUE(registerTestType(manager, false, &destroyed));
+
+    bool closed             = false;
+    int  destroyed_at_close = -1;
+    manager.opened
+      .connect([&](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs& args) {
+          closed             = owner.close(args.document()).isClosed();
+          destroyed_at_close = destroyed;
+      })
+      .detach();
+
+    bool        second_seen     = false;
+    int         destroyed_at_read = -1;
+    vn::String  seen_title;
+    manager.opened
+      .connect([&](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs& args) {
+          second_seen      = true;
+          seen_title       = args.document() != nullptr ? args.document()->title() : vn::String{};
+          destroyed_at_read = destroyed;
+      })
+      .detach();
+
+    EXPECT_EQ(manager.create(kType), nullptr) << "被关掉的文档不会当作结果交回来";
+    EXPECT_TRUE(closed);
+    EXPECT_EQ(destroyed_at_close, 0) << "close() 在派发中只退集合并延后销毁";
+    EXPECT_TRUE(second_seen);
+    EXPECT_EQ(seen_title, vn::String(u8"测试文档"));
+    EXPECT_EQ(destroyed_at_read, 0) << "剩余处理器读文档时对象仍然活着";
+    EXPECT_EQ(destroyed, 1) << "最外层事件派发结束后才销毁";
+}
+
+// current_changed 处理器关掉刚选中的文档：setCurrent 不能谎报成功，文档同样在派发结束后才销毁。
+TEST(DocumentTest, ACurrentChangedHandlerClosingTheSelectedDocumentIsReported)
+{
+    vn::appfw::DocumentManager manager;
+    int                        destroyed = 0;
+    ASSERT_TRUE(registerTestType(manager, false, &destroyed));
+    vn::appfw::Document* document = manager.create(kType);
+    ASSERT_NE(document, nullptr);
+
+    bool closed = false;
+    manager.current_changed
+      .connect([&](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs& args) {
+          if (args.document() != nullptr) {
+              closed = owner.close(args.document()).isClosed();
+          }
+      })
+      .detach();
+
+    EXPECT_FALSE(manager.setCurrent(document)) << "处理器关闭了选中的文档：current() 不再是它";
+    EXPECT_TRUE(closed);
+    EXPECT_EQ(manager.current(), nullptr);
     EXPECT_EQ(destroyed, 1);
 }
 

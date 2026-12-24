@@ -3,15 +3,21 @@
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/Ptr.hpp>
+#include <vine/appfw/DocumentFileFlow.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Workcell.hpp>
 #include <robotstudio/kit/Load.hpp>
+
+#include "DocumentPayloads.hpp"
 
 namespace robotstudio
 {
@@ -26,18 +32,24 @@ WorkcellDocument::WorkcellDocument(vn::String name, vn::appfw::DocumentSource so
     }
 }
 
-kit::EditResult WorkcellDocument::reload()
+kit::EditResult WorkcellDocument::reload(vn::appfw::DocumentManager& documents)
 {
     const vn::appfw::DocumentSource source = this->source();
     if (!vn::appfw::isFileSource(source)) {
         return { false, false, source.valid() ? vn::String(u8"the document's source cannot be read")
                                               : vn::String(u8"the document has no source to reload from") };
     }
-    robotstudio::kit::WorkcellReadResult read = robotstudio::kit::readWorkcellFile(vn::appfw::fileSourcePath(source));
-    if (read.workcell == nullptr) {
-        return { false, false, std::move(read.reason) };
+    const std::optional<vn::appfw::DocumentFormatReader> reader =
+      vn::appfw::DocumentFileFlow::readerForOpen(documents, source, typeId(), format());
+    if (!reader.has_value()) {
+        return { false, false, vn::String(u8"the document has no readable format to reload from") };
     }
-    adoptSourceWorkcell(std::shared_ptr<vn::robotics::workcell::Workcell>(std::move(read.workcell)));
+    std::unique_ptr<vn::Object> payload = reader->read(source, {});
+    const auto*                 loaded  = payload != nullptr ? vn::obj_cast<LoadedWorkcellPayload>(payload.get()) : nullptr;
+    if (loaded == nullptr || loaded->workcell == nullptr) {
+        return { false, false, vn::String(u8"the workcell could not be read") };
+    }
+    adoptSourceWorkcell(loaded->workcell);
     return { true, true, {} };
 }
 

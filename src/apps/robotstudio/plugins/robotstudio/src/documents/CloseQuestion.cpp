@@ -22,7 +22,6 @@
 #include <vine/appfw/DocumentFileFlow.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/RecentDirectories.hpp>
-#include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/UserIO.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
@@ -127,14 +126,10 @@ vn::appfw::CloseAnswer saveNewDocument(vn::appfw::Document& document)
 
     QStringList name_filters;
     for (const vn::appfw::UserIO::FileFilter& filter : filters) {
-        QString patterns;
-        for (const vn::String& extension : filter.extensions) {
-            if (!patterns.isEmpty()) {
-                patterns += QStringLiteral(" ");
-            }
-            patterns += QStringLiteral("*.") + productText(extension);
+        const vn::String group = vn::appfw::UserIO::filterGroupText(filter);
+        if (!group.empty()) {
+            name_filters << productText(group);
         }
-        name_filters << QStringLiteral("%1 (%2)").arg(productText(filter.label), patterns);
     }
 
     // The picker starts where the product's dialogs last were, with the suggested name filled in: the same rule the
@@ -168,11 +163,7 @@ vn::appfw::CloseAnswer saveNewDocument(vn::appfw::Document& document)
     if (!documents->saveAs(document, vn::appfw::fileSource(chosen_path), format->name)) {
         return refuseSave(document);
     }
-    // The document now has a source: the recent list records it here, because no manager event announces a source
-    // that appeared under a live document.
-    if (auto* recent = app->recentDocuments(); recent != nullptr) {
-        recent->remember(document);
-    }
+    // A successful save-as fired DocumentManager::saved_as; RecentDocuments records the new origin from that event.
     return vn::appfw::CloseAnswer::allow();
 }
 

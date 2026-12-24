@@ -8,7 +8,6 @@
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentFileFlow.hpp>
 #include <vine/appfw/DocumentManager.hpp>
-#include <vine/appfw/RecentDocuments.hpp>
 #include <vine/appfw/UserIO.hpp>
 
 namespace vn::app_shell
@@ -77,11 +76,8 @@ vn::async::Task<vn::appfw::CommandResult> SaveDocumentAsCommand::execute(vn::app
                                            vn::appfw::translate("app_shell", "The document could not be saved to the chosen file"));
     }
 
-    // The document now has a source it may not have had before: the recent list records it here, because no manager
-    // event announces a source that appeared (or moved) under a live document.
-    if (auto* recent = app->recentDocuments(); recent != nullptr) {
-        recent->remember(*document);
-    }
+    // A successful save-as fired DocumentManager::saved_as; RecentDocuments records the new source and format from
+    // that event, so the command carries no recent-list bookkeeping.
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 

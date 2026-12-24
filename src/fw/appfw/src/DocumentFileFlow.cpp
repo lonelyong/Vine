@@ -103,6 +103,19 @@ std::vector<UserIO::FileFilter> DocumentFileFlow::openFilters(const DocumentMana
     return toFilters(fileFormats(documents, type_id, isReadable));
 }
 
+std::vector<UserIO::FileFilter> DocumentFileFlow::openFilters(const DocumentManager& documents, const String& type_id,
+                                                              const String& format)
+{
+    const std::optional<DocumentFormatInfo> named = documents.findFormat(type_id, format);
+    if (!named.has_value() || !named->can_read || named->extensions.empty()) {
+        return {};
+    }
+    UserIO::FileFilter filter;
+    filter.label      = named->name;
+    filter.extensions = named->extensions;
+    return { std::move(filter) };
+}
+
 std::vector<UserIO::FileFilter> DocumentFileFlow::saveFilters(const DocumentManager& documents, const String& type_id,
                                                               const String& recorded_format)
 {

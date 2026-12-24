@@ -52,9 +52,12 @@ using DocumentId = std::uint64_t;
  * @brief Document event arguments: carry the document the event is about.
  *
  * `opened` and `closed` carry the document that entered or left the open set; `current_changed` carries the NEW current
- * document, which is null when the manager has none. A handler may read the document (its title, its dirty state) but
- * must not assume it stays alive after the event returns - for `closed` this event is the last moment the document
- * exists at all.
+ * document, which is null when the manager has none; `saved_as` carries the document whose source and format were just
+ * recorded. A handler may read the document (its title, its dirty state) but must not assume it stays alive after the
+ * event returns - for `closed` this event is the last moment the document exists at all. A handler may also close the
+ * document it is being told about; the manager keeps it alive until the whole event dispatch finishes, so the remaining
+ * handlers of that dispatch can still read it, and destroys it afterwards (unless a later handler closed it, `closed`
+ * has already run for it).
  */
 class VN_APPFW_API DocumentEventArgs : public EventArgs {
     VN_OBJECT_META_DECL;
@@ -350,6 +353,8 @@ class VN_APPFW_API DocumentManager {
     Event<DocumentManager, DocumentEventArgs> closed;
     /// Fired after current() changed; carries the NEW current document, null for "none".
     Event<DocumentManager, DocumentEventArgs> current_changed;
+    /// Fired after a successful saveAs() recorded the new source and format on the document (it is in documents()).
+    Event<DocumentManager, DocumentEventArgs> saved_as;
     /// Fired after a document type or a format of a type was registered: what a surface derives from the type
     /// registry (the shell's Open/Save pages, the Recent page's reopenability) re-reads it.
     Event<DocumentManager, EventArgs> types_changed;
@@ -601,8 +606,9 @@ class VN_APPFW_API DocumentManager {
      *        through the type's openers, records source + format and returns the document.
      *
      * @details
-     * - Refuses (nullptr, logged) an unknown or unreadable format of the type, a read that answered null, and a
-     *   payload no registered opener of the type accepts. Does NOT touch current() and fires nothing on a refusal.
+     * - Refuses (nullptr, logged) an unknown or unreadable format of the type, an invalid source (see
+     *   `DocumentSource::valid()`), a read that answered null, and a payload no registered opener of the type accepts.
+     *   Does NOT touch current() and fires nothing on a refusal.
      * - The document's source and format are recorded BEFORE `opened` fires, so a handler sees them. The caller is
      *   the application thread; a UI path takes a DocumentFormatReader from readerForFormat() / readerForExtension()
      *   to a worker and calls openFormatPayload() with that same value back here (`appfw-document-model.md` 2.12).
@@ -623,9 +629,9 @@ class VN_APPFW_API DocumentManager {
      * - `reader` is the codec value the read ran from: its type and format name are recorded on the document and
      *   restrict the openers to that type. Passing the same value the worker used keeps the payload and the
      *   recorded format tied to one identity (`G4`).
-     * - Refuses (nullptr, logged) a reader whose type/name names no registered readable format, a null payload and a
-     *   payload no registered opener of the type accepts. Records `source` and the reader's format before `opened`
-     *   fires; does not touch current().
+     * - Refuses (nullptr, logged) a reader whose type/name names no registered readable format, an invalid source (see
+     *   `DocumentSource::valid()`), a null payload and a payload no registered opener of the type accepts. Records
+     *   `source` and the reader's format before `opened` fires; does not touch current().
      *
      * @param reader  The readable codec value the payload was read with.
      * @param source  The source the payload was read from.
@@ -665,8 +671,8 @@ class VN_APPFW_API DocumentManager {
      * @details
      * - `format` must name a writable format of the document's type and `source` must be valid; the type's `content`
      *   callback produces the payload the format's `write(content, source)` writes. On success the document records
-     *   `source` and `format` and then Document::markSaved() is called; on failure source, format and dirty stay as
-     *   they were (`appfw-document-model.md` 2.6).
+     *   `source` and `format`, Document::markSaved() is called, and `saved_as` fires; on failure source, format and
+     *   dirty stay as they were and no event fires (`appfw-document-model.md` 2.6).
      *
      * @param document Document to write.
      * @param source   Destination source; an invalid source is refused.
@@ -750,8 +756,9 @@ class VN_APPFW_API DocumentManager {
      * @brief Selects the current document.
      *
      * @param document Document to select, which must be one this manager owns, or nullptr to clear the selection.
-     * @return true when current() now is @p document, false when it is not a document of this manager (the selection
-     *         is left untouched). Selecting what is already current is a no-op and fires nothing.
+     * @return true when current() now is @p document, false when it is not a document of this manager or a
+     *         current_changed handler closed the selected document (or selected another) during the event.
+     *         Selecting what is already current is a no-op and fires nothing.
      */
     bool setCurrent(rptr<Document> document);
 
@@ -787,6 +794,8 @@ class VN_APPFW_API DocumentManager {
      * When the document accepts, it leaves the open set before the events fire (a handler that walks documents() sees
      * the set as it is now), is still alive during them (a handler may read it - this is where a host saves what it
      * needs from the document), and is destroyed when close() returns unless the caller kept it alive some other way.
+     * A close requested FROM an event handler keeps the document alive until that enclosing dispatch finishes, so the
+     * remaining handlers of the same event still read a valid document; it is destroyed then.
      *
      * A closed document that was current leaves NO current document, and `current_changed` fires BEFORE `closed`: a
      * host that wants "the next one" as its new current does that in its `closed` handler, and firing it first is what

@@ -1,7 +1,7 @@
 # Mesh Studio — reloading the current document from its source
 
 > **Status**: implemented
-> **Last verified**: 2026-12-22
+> **Last verified**: 2026-12-24
 > **Scope**: how the product discards a document's edits by reading its source again: the source record the
 > document needs, the one reading rule reload shares with the shell's open flow, what a successful and a failed reload do to
 > the document, and where the action lives in the GUI. It excludes undo and the close question (`M5`), a prompt before a
@@ -153,8 +153,9 @@ original.**
 ### 2.7 The read runs on a worker, so the bar reports and Cancel works (G3, G10)
 
 - **What**: `reload_document` declares `CommandFlags::LongRunning`. `execute()` copies the source path on the
-  application thread, resolves the readable format from the source's path suffix through
-  `DocumentManager::readerForExtension()` (the same resolver the shell's open flow uses), runs that format's `read` on
+  application thread, resolves the readable format through `DocumentFileFlow::readerForOpen()` with the document's
+  recorded `format()` first and the type-scoped file suffix as its fallback (the same resolver the shell's open flow
+  uses), runs that format's `read` on
   a worker with the command's stop and a stage label naming the file, and installs the model through
   `adoptSourceModel()` after `MainThreadDispatcher::resumeOnMainThread()`. The run is ONE scale in two stages: the read reports into the worker
   stage and the install - `adoptSourceModel()`, whose `changed` makes the view rebuild its scene and draw - into the
@@ -189,8 +190,9 @@ original.**
 
 - **Behaviour**: `reload_document` (group `Model`, `document_types = { "model" }`) resolves the target document
   and reads `source()`. A source this reader cannot open - none, or a scheme other than `file` - answers
-  `NotApplicable` naming it. `readModelFile()` then supplies either the model, which `adoptSourceModel()` installs
-  (`Success`), or the reason (`Failed`, document unchanged).
+  `NotApplicable` naming it. The readable format is resolved through `DocumentFileFlow::readerForOpen()` (the
+  document's recorded format first, else the type-scoped suffix). `readModelFile()` then supplies either the model,
+  which `adoptSourceModel()` installs (`Success`), or the reason (`Failed`, document unchanged).
 - **Constraints**: `C1`, `C2`, `C3`, `C6`.
 - **Requirements**: `R1`, `R2`, `R3`, `R4`.
 - **Acceptance**: `T1`, `T2`, `T3`, `T4`, `T5`, `T6`.

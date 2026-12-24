@@ -1,7 +1,7 @@
 # Recent documents and the last directory
 
 > **Status**: current
-> **Last verified**: 2026-12-22
+> **Last verified**: 2026-12-24
 > **Scope**: the two "recent" services an `Application` owns - `RecentDocuments` (a product's recently opened documents and how each type is reopened) and `RecentDirectories` (the directory a product's file pickers open at) - the shell's Backstage "Recent" page built from the list, and the framework file pickers that resolve their start path through the service.
 > **Sources**: `RecentDocuments.hpp`, `RecentDirectories.hpp`, `FileDialogDirectory.hpp`, `RecentPage.hpp`, `tests/test_appfw/RecentTest.cpp`, `tests/test_gui/RecentPageTest.cpp`.
 > **Backlog**: none
@@ -26,7 +26,8 @@ source, scheme included (`appfw-document-model.md` 2.7 / 2.9), or the row can do
 
 - One service `RecentDocuments`: the product's recent documents, most recent first, deduplicated by source, bounded,
   persisted through `ConfigManager` and announced through `changed`.
-- Recording is automatic (`DocumentManager::opened`) and complete (a successful save-as states the same document).
+- Recording is automatic (`DocumentManager::opened` and `DocumentManager::saved_as`) and complete (a successful
+  save-as announces the source and format it established).
 - Reopening is the type's open flow: the entry's type id, recorded format and canonical source (`scheme:address`) - with the document-format registry the shell's `open_document` receives them as `{type, input, format?}`.
 - One service `RecentDirectories`: the directory the user last picked a file in - the one rule every framework file
   picker uses, and available to a product's own dialog.
@@ -42,7 +43,7 @@ source, scheme included (`appfw-document-model.md` 2.7 / 2.9), or the row can do
 ### 1.4 One-paragraph conclusion
 
 **The framework owns the mechanism, the shell owns the page and the type's formats are the open door**: `RecentDocuments`
-stores the entries it observes through `DocumentManager::opened` and the save-as success path (source, type id,
+stores the entries it observes through `DocumentManager::opened` and `DocumentManager::saved_as` (source, type id,
 recorded format and title), keeps them per product in the shared configuration, and turns an entry into
 `RecentReopen { type_id, source, format }` when the type is registered and openable (`DocumentTypeInfo.can_open`);
 `RecentDirectories` is the one place every file dialog starts from; and `app_shell` shows the list as ordinary
@@ -80,15 +81,16 @@ request (`readerForOpen()`).
   (`open_document`) is the shell's (`app_shell`), not this service's; a surface that applies a
   `CommandPolicy` hides the whole Recent list when that command is hidden.
 
-### 2.3 Recording comes from the manager's event (G1, G5)
+### 2.3 Recording comes from the manager's events (G1, G5)
 
-- What: the service listens to `DocumentManager::opened` and records every document that carries a valid source
-  (`RecentDocuments::remember(Document)` - source, type id, recorded format, title; a document without a source is
-  ignored).
-- Why: every path into the open set (the open flow, a payload opener) enters through the same manager event, so no
-  command carries a "record me" line and no product can forget it.
-- Boundary: no manager event announces a source changing under a live document, so the save-as success paths state the
-  document again - `app_shell`'s `SaveDocumentAsCommand` and robotstudio's close-time save (`CloseQuestion.cpp`).
+- What: the service listens to `DocumentManager::opened` and `DocumentManager::saved_as` and records every document
+  that carries a valid source (`RecentDocuments::remember(Document)` - source, type id, recorded format, title; a
+  document without a source is ignored).
+- Why: every path into the open set (the open flow, a payload opener) enters through `opened`, and every successful
+  save-as enters through `saved_as` after the manager recorded the new origin; one listener covers both, so no command
+  carries a "record me" line and no product or plugin can forget it (`G1`, `G5`).
+- Boundary: `remember(Document)` remains the explicit verb for a host holding a document outside those events; a
+  failed save-as fires nothing and changes no entry; `save()` keeps its origin and does not fire `saved_as`.
 
 ### 2.4 The list lives per product in the shared configuration (G14, G6)
 
@@ -147,7 +149,7 @@ request (`readerForOpen()`).
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
 | F1 | The list | `RecentDocuments` keeps entries most recent first, one row per source, at most `kMaxEntries`, and fires `changed` only when something changed | landed |
-| F2 | Automatic recording | a document opened with a valid source enters the list (with its recorded format); save-as states the document again | landed |
+| F2 | Automatic recording | a document opened with a valid source enters the list (with its recorded format); a successful save-as announces its new origin and enters the list from that event | landed |
 | F3 | Reopeners | the type's readable formats are its open door; `reopenFor` answers `{type_id, source, format}` for a type with `can_open`, and the Recent page lists a row only when the file flow resolves the request | landed |
 | F4 | Persistence | the list and the last directory are stored per product in the shared configuration | landed |
 | F5 | The last directory | `RecentDirectories::startPath` / `remember` / `lastDirectory` | landed |
@@ -170,16 +172,19 @@ request (`readerForOpen()`).
 ### 3.1.2 F2 Automatic recording
 
 - **Behaviour**: a document that enters the open set with a valid source is recorded (its source, type id, recorded
-  format and title); a document with no source is not; `remember(Document)` is the same verb for a host's save-as
-  success path.
-- **Constraints** (C2): recording happens on the application thread, from the manager's `opened` event.
-- **Requirements** (R2): an opened document with a source and no opener is still recorded; the list never holds a
-  pointer to a document.
+  format and title); a document with no source is not; a successful save-as records the document again from
+  `DocumentManager::saved_as`, after the new source, format and clean state are recorded; `remember(Document)` is the
+  explicit verb for a host's document outside those manager events.
+- **Constraints** (C2): recording happens on the application thread, from the manager's `opened` and `saved_as` events.
+- **Requirements** (R2): an opened document with a source and no opener is still recorded; a save-as called by any
+  path (command, close question, plugin) enters the list without caller bookkeeping; a failed save-as records nothing;
+  the list never holds a pointer to a document.
 - **Acceptance** (T2): `RecentDocumentsTest.AnOpenedDocumentWithASourceIsRecorded`,
   `RecentDocumentsTest.AFormatOpenedDocumentRecordsItsFormatAndReopenCarriesIt`,
+  `RecentDocumentsTest.ASuccessfulSaveAsIsRecordedFromTheManagerEvent`,
   `RecentDocumentsTest.RememberingADocumentRecordsItsSourceTypeAndTitle`.
-- **Caveat** (N2): a source that changes under a live document (save-as) has no manager event; the success path states
-  the document again, or the saved file does not enter the list.
+- **Caveat** (N2): a successful save-as fires `saved_as` only after the write, origin record and `markSaved()`; a
+  refused save-as changes nothing and announces nothing, so the list keeps its previous entry.
 
 ### 3.1.3 F3 Reopeners
 
@@ -297,21 +302,23 @@ request (`readerForOpen()`).
 - C4: the list and the directory are stored per `product_id`; an unscoped key is used only by a host with an empty id.
 - C5: an entry without a valid source is never recorded; a document without a source is never recorded.
 - R1: the list is bounded by `kMaxEntries`, deduplicated by source and ordered most recent first.
-- R2: a change to the list (remember, clear, a document type registered) is announced once through `changed`; an
-  equal state is not announced.
+- R2: a change to the list (remember, clear, a document type registered, a successful save-as) is announced once
+  through `changed`; an equal state is not announced.
 - R3: a surface never copies the list: the shell reads `entries()` and `reopenFor()` when it builds the page; a reopen carries `type_id`, the recorded `format` (when non-empty) and `sourceText(entry.source)`, never the address alone.
 - N1: the stored list is skipped, entry by entry, when it does not read back; nothing throws.
 - N2: a directory the user deleted answers empty from `lastDirectory()`.
 
 ## 6. Caveats and Traps
 
-### 6.1 The save-as half has no event
+### 6.1 A save-as event arrives after the write
 
-- How it fails: a document saved to a new file never enters the recent list, because `DocumentManager` announces a
-  document entering the open set, not its source changing.
-- How to detect it: save a new document as a file, open the Backstage Recent page: the new file is absent.
-- How to prevent it: every save-as success path calls `RecentDocuments::remember(Document)`; today
-  `SaveDocumentAsCommand` and robotstudio's `CloseQuestion.cpp`.
+- How it fails: a listener assumes `saved_as` can veto the write or that it fires before the document's origin changed;
+  it fires only after the format wrote, the manager recorded source + format and `Document::markSaved()` ran, so a
+  failed save-as never announces anything.
+- How to detect it: a `saved_as` handler that reads `document.source()` sees the new source; a refused save-as fires
+  no event and the recent entry stays what it was.
+- How to prevent it: listen to `saved_as` to observe an established origin (as `RecentDocuments` does), not to gate a
+  write; a gate belongs before the call to `saveAs()`.
 
 ### 6.2 An open entry registered after the page was built
 
@@ -350,7 +357,7 @@ request (`readerForOpen()`).
 | # | Criterion | Case / command |
 |---|---|---|
 | T1 | remember moves to front, deduplicates by source, bounds the list, fires `changed` only on change | `RecentDocumentsTest.RememberingMovesToFrontDeduplicatesAndBounds`, `RecentDocumentsTest.ChangedFiresOnlyWhenTheListChanged` |
-| T2 | an opened document with a source is recorded (with its format); one without a source is not; `remember(Document)` records a saved document; an old record without a format reads back with an empty format | `RecentDocumentsTest.AnOpenedDocumentWithASourceIsRecorded`, `RecentDocumentsTest.AFormatOpenedDocumentRecordsItsFormatAndReopenCarriesIt`, `RecentDocumentsTest.RememberingADocumentRecordsItsSourceTypeAndTitle`, `RecentDocumentsTest.TheListIsPersistedPerProduct` |
+| T2 | an opened document with a source is recorded (with its format); one without a source is not; a successful save-as is recorded from `saved_as` with its new source/format and a refused one records nothing; `remember(Document)` records a document explicitly; an old record without a format reads back with an empty format | `RecentDocumentsTest.AnOpenedDocumentWithASourceIsRecorded`, `RecentDocumentsTest.AFormatOpenedDocumentRecordsItsFormatAndReopenCarriesIt`, `RecentDocumentsTest.ASuccessfulSaveAsIsRecordedFromTheManagerEvent`, `RecentDocumentsTest.RememberingADocumentRecordsItsSourceTypeAndTitle`, `RecentDocumentsTest.TheListIsPersistedPerProduct` |
 | T3 | `reopenFor` answers the type id, source and recorded format for a type with `can_open`; the page lists a row only when the file flow resolves the request and dispatches the recorded format | `RecentDocumentsTest.ReopeningIsTheTypesRegisteredOpenCommand`, `RecentPageTest.ARecordedFormatReopensASuffixlessEntryAndAStaleFormatIsNotOffered` |
 | T4 | the list and the directory are per product, persisted, and a malformed entry is skipped | `RecentDocumentsTest.TheListIsPersistedPerProduct`, `RecentDirectoriesTest.TheDirectoryIsProductScopedAndPersisted` |
 | T5 | the start path rule and the stored directory's existence check | `RecentDirectoriesTest.TheStartPathPrefersTheSuggestionThenTheLastDirectory` |
@@ -383,6 +390,9 @@ is `can_open` - and the shell's Recent page lists a row only when the file flow 
 - The recent-format revision (2026-12-24, plugin ABI 50u) adds `format` to `RecentDocument` and `RecentReopen` (an
   older persisted record reads back with an empty format and reopens by suffix) and `DocumentFileFlow::readerForOpen()`
   (`appfw-document-model.md` 9.3).
+- The review revision (2026-12-24, plugin ABI 51u) adds `DocumentManager::saved_as`: `RecentDocuments` subscribes to it
+  beside `opened`, so the save-as callers (`SaveDocumentAsCommand`, robotstudio's close question) no longer call
+  `remember(Document)` themselves (`ADR-2026-12-24-a-save-as-announces-its-origin.md`).
 
 ## 10. References
 
@@ -402,6 +412,7 @@ is `can_open` - and the shell's Recent page lists a row only when the file flow 
 - `ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md`
 - `ADR-2026-12-22-the-storage-medium-is-apart-from-the-type.md`
 - `ADR-2026-12-24-a-recent-entry-reopens-with-its-format.md`
+- `ADR-2026-12-24-a-save-as-announces-its-origin.md`
 
 ### 10.3 External material
 

@@ -45,16 +45,19 @@ class WorkcellDocument final : public RoboticsDocument {
 
   public:
     /**
-     * @brief Re-reads this workcell from its source through `kit::readWorkcellFile` and adopts it.
+     * @brief Re-reads this workcell from its source through its registered format's `read` and adopts it.
      *
      * @details
      * - RELOAD IS THE FORMAT'S RULE: the scene counterpart of `DeviceDocument::reload()`, and the reason the
      *   `reload_document` command never branches on a document type (`2.27`).
-     * - A failed read answers the kit's sentence and leaves the content, the source and the dirty flag alone (`R4`).
+     * - The readable codec is resolved by the file flow (the document's recorded format first, else the type-scoped
+     *   file suffix); the format's `read` answers the `LoadedWorkcellPayload` this document adopts.
+     * - A failed read leaves the content, the source and the dirty flag alone (`R4`).
      *
+     * @param documents The manager whose format registry resolves the readable codec; borrowed.
      * @return Whether the content was replaced, and why not.
      */
-    [[nodiscard]] kit::EditResult reload() override;
+    [[nodiscard]] kit::EditResult reload(vn::appfw::DocumentManager& documents) override;
 
   public:
     /**

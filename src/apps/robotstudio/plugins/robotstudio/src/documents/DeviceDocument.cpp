@@ -5,17 +5,23 @@
 #include <exception>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/Ptr.hpp>
+#include <vine/appfw/DocumentFileFlow.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 #include <vine/robotics/kinematics/QState.hpp>
 #include <vine/robotics/kinematics/State.hpp>
 #include <vine/robotics/workcell/Device.hpp>
 #include <robotstudio/kit/DeviceEdit.hpp>
 #include <robotstudio/kit/Load.hpp>
+
+#include "DocumentPayloads.hpp"
 
 namespace robotstudio
 {
@@ -30,18 +36,24 @@ DeviceDocument::DeviceDocument(vn::String name, vn::appfw::DocumentSource source
     }
 }
 
-kit::EditResult DeviceDocument::reload()
+kit::EditResult DeviceDocument::reload(vn::appfw::DocumentManager& documents)
 {
     const vn::appfw::DocumentSource source = this->source();
     if (!vn::appfw::isFileSource(source)) {
         return { false, false, source.valid() ? vn::String(u8"the document's source cannot be read")
                                               : vn::String(u8"the document has no source to reload from") };
     }
-    robotstudio::kit::DeviceReadResult read = robotstudio::kit::readDeviceFile(vn::appfw::fileSourcePath(source));
-    if (read.device == nullptr) {
-        return { false, false, std::move(read.reason) };
+    const std::optional<vn::appfw::DocumentFormatReader> reader =
+      vn::appfw::DocumentFileFlow::readerForOpen(documents, source, typeId(), format());
+    if (!reader.has_value()) {
+        return { false, false, vn::String(u8"the document has no readable format to reload from") };
     }
-    adoptSourceDevice(std::shared_ptr<vn::robotics::workcell::Device>(std::move(read.device)));
+    std::unique_ptr<vn::Object> payload = reader->read(source, {});
+    const auto*                 loaded  = payload != nullptr ? vn::obj_cast<LoadedDevicePayload>(payload.get()) : nullptr;
+    if (loaded == nullptr || loaded->device == nullptr) {
+        return { false, false, vn::String(u8"the device could not be read") };
+    }
+    adoptSourceDevice(loaded->device);
     return { true, true, {} };
 }
 

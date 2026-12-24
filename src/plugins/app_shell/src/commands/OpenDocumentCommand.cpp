@@ -128,7 +128,13 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
     std::optional<vn::appfw::DocumentFormatReader> reader;
     std::vector<vn::appfw::UserIO::FileFilter>     filters;
     if (requested_format.has_value()) {
-        reader = documents->readerForFormat(*requested_type, *requested_format);
+        // A named format is the codec: ask the flow's one ladder for it BEFORE the prompt, so an unknown or unreadable
+        // format never opens a picker. Its source is not read for a named format, so an empty one is the pre-source
+        // validation request.
+        reader = requested_format->empty()
+                   ? std::nullopt
+                   : vn::appfw::DocumentFileFlow::readerForOpen(*documents, vn::appfw::DocumentSource{},
+                                                                 *requested_type, *requested_format);
         if (!reader.has_value()) {
             co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                                vn::appfw::translate("app_shell", "The '") + *requested_type
@@ -136,14 +142,7 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
                                                    + *requested_format + u8"'");
         }
         // The picker offers the named format's own suffixes (the dialog's all-files list when it has none).
-        if (const std::optional<vn::appfw::DocumentFormatInfo> named =
-              documents->findFormat(*requested_type, *requested_format);
-            named.has_value() && !named->extensions.empty()) {
-            vn::appfw::UserIO::FileFilter filter;
-            filter.label      = named->name;
-            filter.extensions = named->extensions;
-            filters.push_back(std::move(filter));
-        }
+        filters = vn::appfw::DocumentFileFlow::openFilters(*documents, *requested_type, *requested_format);
     }
     else if (requested_type.has_value()) {
         filters = vn::appfw::DocumentFileFlow::openFilters(*documents, *requested_type);

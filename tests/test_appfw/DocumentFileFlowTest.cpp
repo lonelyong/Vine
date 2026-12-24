@@ -87,6 +87,15 @@ TEST(DocumentFileFlowTest, FiltersFollowTheFormatsAndCapabilities)
     ASSERT_EQ(open_filters.front().extensions.size(), 2u);
     EXPECT_EQ(open_filters.front().extensions[0], vn::String(u8"alpha"));
 
+    const std::vector<vn::appfw::UserIO::FileFilter> named_filters =
+      vn::appfw::DocumentFileFlow::openFilters(manager, kType, u8"alpha");
+    ASSERT_EQ(named_filters.size(), 1u);
+    EXPECT_EQ(named_filters.front().label, vn::String(u8"alpha"));
+    ASSERT_EQ(named_filters.front().extensions.size(), 2u);
+    EXPECT_EQ(vn::appfw::DocumentFileFlow::openFilters(manager, kType, u8"read_no_ext").size(), 0u);
+    EXPECT_EQ(vn::appfw::DocumentFileFlow::openFilters(manager, kType, u8"only_write").size(), 0u);
+    EXPECT_EQ(vn::appfw::DocumentFileFlow::openFilters(manager, kType, u8"absent").size(), 0u);
+
     const std::vector<vn::appfw::UserIO::FileFilter> save_filters =
       vn::appfw::DocumentFileFlow::saveFilters(manager, kType, {});
     EXPECT_EQ(filterLabels(save_filters), (std::vector<vn::String>{ u8"only_write", u8"alpha", u8"beta" }));

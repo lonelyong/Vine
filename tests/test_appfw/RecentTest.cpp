@@ -305,7 +305,7 @@ TEST(RecentDocumentsTest, RememberingADocumentRecordsItsSourceTypeAndTitle)
     vn::appfw::DocumentManager documents;
     vn::appfw::RecentDocuments recent(&config, &documents, u8"test");
 
-    // The save-as half: the document now has a source it did not have before.
+    // The explicit form: a host holding a document outside the manager events.
     RecentTestDocument saved(u8"saved.stl", vn::appfw::fileSource(std::filesystem::path(u8"saved.stl")));
     recent.remember(saved);
     ASSERT_EQ(recent.entries().size(), 1u);
@@ -317,6 +317,34 @@ TEST(RecentDocumentsTest, RememberingADocumentRecordsItsSourceTypeAndTitle)
     RecentTestDocument scratch(u8"scratch", vn::appfw::DocumentSource{});
     recent.remember(scratch);
     EXPECT_EQ(recent.entries().size(), 1u);
+}
+
+// A successful save-as announces its established origin; the recent service records it from the event, so no
+// caller repeats the record. A failed save-as announces nothing and changes no entry.
+TEST(RecentDocumentsTest, ASuccessfulSaveAsIsRecordedFromTheManagerEvent)
+{
+    vn::appfw::ConfigManager   config;
+    vn::appfw::DocumentManager documents;
+    registerOpenableType(documents);
+    vn::appfw::RecentDocuments recent(&config, &documents, u8"test");
+
+    RecentTestPayload payload;
+    payload.title = u8"saved model";
+    vn::appfw::Document* document = documents.open(&payload);
+    ASSERT_NE(document, nullptr);
+    EXPECT_TRUE(recent.empty()) << "a document with no source yet is not recorded";
+
+    const vn::appfw::DocumentSource target = vn::appfw::fileSource(std::filesystem::path(u8"/tmp/saved.mesh"));
+    ASSERT_TRUE(documents.saveAs(*document, target, u8"mesh"));
+    ASSERT_EQ(recent.entries().size(), 1u);
+    EXPECT_TRUE(recent.entries()[0].source == target);
+    EXPECT_EQ(recent.entries()[0].format, u8"mesh") << "the event fires after the origin is recorded";
+    EXPECT_EQ(recent.entries()[0].type_id, vn::String(RecentTestDocument::kTypeId));
+    EXPECT_EQ(recent.entries()[0].title, u8"saved model");
+
+    recent.clear();
+    EXPECT_FALSE(documents.saveAs(*document, {}, u8"mesh")) << "an invalid source refuses the save-as";
+    EXPECT_TRUE(recent.empty()) << "a refused save-as records nothing";
 }
 
 TEST(RecentDocumentsTest, AnOpenedDocumentAnswersItsTypesDeclaredSaveFormats)

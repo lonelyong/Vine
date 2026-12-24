@@ -86,11 +86,12 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
                                                vn::String(u8": ") + source.scheme);
     }
 
-    // RELOAD IS THE FORMAT'S RULE: the readable format is resolved from the source's path suffix through the same
-    // file-flow resolver the open flow uses, and its `read` is the one reading rule (`meshstudio.md` 2.20).
+    // RELOAD IS THE FORMAT'S RULE: the readable format is resolved from the document's recorded format first (the
+    // codec its bytes were opened with), falling back to the type-scoped file suffix only when no format was recorded;
+    // its `read` is the one reading rule (`meshstudio.md` 2.20, `appfw-document-model.md` N15).
     const std::filesystem::path path = vn::appfw::fileSourcePath(source);
     const std::optional<vn::appfw::DocumentFormatReader> reader =
-      vn::appfw::DocumentFileFlow::readerForSource(*documents, ModelDocument::kTypeId, source);
+      vn::appfw::DocumentFileFlow::readerForOpen(*documents, source, vn::String(ModelDocument::kTypeId), document->format());
     if (!reader.has_value()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("meshstudio", "This document's source cannot be read: no readable format for the file name"));

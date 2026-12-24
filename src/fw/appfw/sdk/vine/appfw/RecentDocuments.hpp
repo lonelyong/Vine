@@ -80,10 +80,10 @@ struct VN_APPFW_API RecentReopen {
  * @details
  * - ONE PRODUCT'S LIST, PERSISTED IN THE SHARED CONFIGURATION: every product of this tree shares `Vine.json`
  *   (AppConfig::name), so the list is stored under the product-scoped key of configKey().
- * - RECORDING IS AUTOMATIC: the service listens to `DocumentManager::opened` and records every document that carries
- *   a valid source (its source, type id, recorded format and title); a host that writes a document to a new file
- *   states it again through remember(Document), which is what covers the save-as half (no manager event exists for a
- *   source that changes under a live document).
+ * - RECORDING IS AUTOMATIC: the service listens to `DocumentManager::opened` and `DocumentManager::saved_as`, so every
+ *   document that enters the open set with a valid source and every save-as that establishes a new source and format
+ *   is recorded (its source, type id, recorded format and title). `remember(Document)` remains the explicit verb for
+ *   a host that records a document outside those events.
  * - REOPENING IS A TYPE FACT: reopenFor() answers the entry's `{type_id, source, format}` when the entry's type is
  *   registered and can be opened (a readable format exists); whether that request resolves to a readable codec is the
  *   file flow's question (`DocumentFileFlow::readerForOpen()`), and the page dispatches the open flow
@@ -153,8 +153,8 @@ class VN_APPFW_API RecentDocuments {
      * @brief Records a document the application holds: its source, its type id, its recorded format and its title.
      *
      * @details
-     * - THE SAVE-AS HALF: a document written to a new file keeps the same type and changes its source and format, and
-     *   no manager event announces that; the success path states the document here and it enters the list.
+     * - The explicit form for a caller that has a document outside the manager events (`opened`, `saved_as`); the
+     *   service already records both of those automatically, so a save-as or an open needs no call here.
      * - A document with no source (Document::source() not valid) is ignored.
      *
      * @param document Document to record.

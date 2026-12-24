@@ -49,16 +49,19 @@ class DeviceDocument final : public RoboticsDocument {
 
   public:
     /**
-     * @brief Re-reads this definition from its source through `kit::readDeviceFile` and adopts it.
+     * @brief Re-reads this definition from its source through its registered format's `read` and adopts it.
      *
      * @details
-     * - RELOAD IS THE FORMAT'S RULE: a device package and a loose device XML are the kit's two doors, and the command
-     *   that reloads asks the document family instead of branching on the type (`2.27`).
-     * - A failed read answers the kit's sentence and leaves the content, the source and the dirty flag alone (`R4`).
+     * - RELOAD IS THE FORMAT'S RULE: the `rsdev` format's `read` is the one rule a device package and a loose device
+     *   XML share, and the command that reloads asks the document family instead of branching on the type (`2.27`).
+     * - The readable codec is resolved by the file flow (the document's recorded format first, else the type-scoped
+     *   file suffix); the format's `read` answers the `LoadedDevicePayload` this document adopts.
+     * - A failed read leaves the content, the source and the dirty flag alone (`R4`).
      *
+     * @param documents The manager whose format registry resolves the readable codec; borrowed.
      * @return Whether the content was replaced, and why not.
      */
-    [[nodiscard]] kit::EditResult reload() override;
+    [[nodiscard]] kit::EditResult reload(vn::appfw::DocumentManager& documents) override;
 
   public:
     /**

@@ -24,8 +24,8 @@ namespace vn::app_shell
  * - THE PICKED PATH'S SUFFIX IS THE ONE SELECTOR: it resolves through `DocumentFileFlow::writableFormatForPath()`
  *   and must name a writable format of the type; otherwise the command fails naming the writable suffixes before
  *   anything is written. The resolved format's name goes to `DocumentManager::saveAs()`, which records source +
- *   format and clears dirty only on a successful write. A success is recorded in the recent list
- *   (`RecentDocuments::remember()`), because no manager event announces a source that moved under a live document.
+ *   format, clears dirty and fires `saved_as` only on a successful write; `RecentDocuments` records the document from
+ *   that event, so this command carries no recent-list bookkeeping.
  */
 class SaveDocumentAsCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;

@@ -17,13 +17,14 @@ VN_APPFW_NS_BEGIN
  * @brief The `file` scheme's flow over the registered formats: prompts, suffix selection and mapping.
  *
  * @details
- * - THE FILE SCHEME'S ONE RESOLVER: the open flow, the save-as flow, the Open page, the Recent page and a product's
- *   close question ask this type instead of walking `DocumentManager::formats()` themselves (`G1`, `G5`). Every ask
- *   reads the registry at call time, so a format registered later is offered by the next call (`G9`).
+ * - THE FILE SCHEME'S ONE RESOLVER: the open flow, the save-as flow, the Open page, the Recent page, a product's close
+ *   question and the reloaders ask this type instead of walking `DocumentManager::formats()` themselves (`G1`, `G5`).
+ *   Every ask reads the registry at call time, so a format registered later is offered by the next call (`G9`).
  * - TWO SCOPES, ONE RULE: the app-wide functions (`openFilters(documents)`, `readerForSource(documents, source)`,
  *   `readableSuffixText(documents)`) are the file-first open door - the suffix names the one format (and its type)
- *   app-wide, because registration refuses a suffix another type claims; the type-scoped overloads are for a caller
- *   that already knows the type (the save-as selector, an explicit `type`, the Recent page's reopen).
+ *   app-wide, because registration refuses a suffix another type claims; the type-scoped overloads (and the
+ *   named-format filter overload) are for a caller that already knows the type (the save-as selector, an explicit
+ *   `type`, the Recent page's reopen, a reload through the recorded format).
  * - A suffix is a hint of the FILE MEDIUM only, never a format's identity: a format declared without one is absent
  *   from every list here and is reached by its name (`DocumentManager::readerForFormat()` / `openFormat()`), which
  *   is how an in-memory or non-file source is opened.
@@ -60,6 +61,22 @@ struct VN_APPFW_API DocumentFileFlow {
      * @return The filters; empty when no readable format of the type declares a file suffix (no file open flow).
      */
     static std::vector<UserIO::FileFilter> openFilters(const DocumentManager& documents, const String& type_id);
+
+    /**
+     * @brief The open prompt's named filters for one NAMED readable format of a type: its own suffix hints only.
+     *
+     * @details
+     * - The named-format scope of the open flow (`readerForOpen()`'s first rung): the picker offers the named format's
+     *   suffixes and nothing else; an unknown, non-readable or suffix-less format answers empty (the picker then keeps
+     *   its own all-files default).
+     *
+     * @param documents Manager whose format registry is read.
+     * @param type_id   Id of the document type.
+     * @param format    Name of the format within the type.
+     * @return One filter when the readable format declares a file suffix; otherwise empty.
+     */
+    static std::vector<UserIO::FileFilter> openFilters(const DocumentManager& documents, const String& type_id,
+                                                       const String& format);
 
     /**
      * @brief The save-as prompt's named filters: writable formats with a file suffix, the recorded format first.

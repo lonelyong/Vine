@@ -20,6 +20,11 @@
 
 #include "SceneSource.hpp"
 
+namespace vn::appfw
+{
+class DocumentManager;
+}
+
 namespace robotstudio
 {
 
@@ -354,17 +359,21 @@ class RoboticsDocument : public vn::appfw::ContentDocument {
     }
 
     /**
-     * @brief Re-reads this document's source through its own format and adopts the content: the inverse of a save.
+     * @brief Re-reads this document's source through its registered format and adopts the content: the inverse of a
+     *        save.
      *
      * @details
      * - RELOAD IS THE FORMAT'S RULE, NOT A COMMAND'S: reading a device package and reading a workcell package differ
-     *   only in the kit call the document itself owns, so a command that asks the document family answers every type
+     *   only in the registered format the type owns, so a command that asks the document family answers every type
      *   without naming one (`G9`). The `reload_document` command is that caller.
+     * - THE CODEC IS RESOLVED BY THE FILE FLOW: the document's recorded format first, else the type-scoped file
+     *   suffix; the format's `read` is the one reading rule (the same one the shell's open flow uses).
      * - A FAILED READ CHANGES NOTHING: the document keeps its content, its source and its dirty flag (`R4`).
      *
+     * @param documents The manager whose format registry resolves the readable codec; borrowed.
      * @return Whether the content was replaced, and why not; a reload that happened answered `changed == true`.
      */
-    [[nodiscard]] virtual kit::EditResult reload() = 0;
+    [[nodiscard]] virtual kit::EditResult reload(vn::appfw::DocumentManager& documents) = 0;
 
     /// The one state that poses this document's scene; set up by the document on its own root frame.
     vn::robotics::kinematics::State& state()

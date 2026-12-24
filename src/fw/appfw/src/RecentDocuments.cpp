@@ -98,6 +98,8 @@ struct RecentDocuments::Impl {
     std::vector<RecentDocument> entries;
     /// Keeps the `opened` subscription alive; dropping it stops the automatic recording.
     Connection opened_connection;
+    /// Keeps the `saved_as` subscription alive; dropping it stops the automatic recording of a save-as origin.
+    Connection saved_as_connection;
     /// Keeps the type-registry subscription alive; dropping it stops re-announcing reopenability changes.
     Connection types_connection;
 
@@ -139,13 +141,19 @@ RecentDocuments::RecentDocuments(rptr<ConfigManager> config, rptr<DocumentManage
         }
     }
 
-    // Automatic recording: a document that enters the open set with a source is one the user just opened. The
-    // document is alive during the event (DocumentManager::opened), and remember(Document) copies what outlives it.
-    // The same manager announces a newly registered type or format: what a recent entry reopens through may have
-    // appeared or changed, so a surface showing the list is told to read the type registry again.
+    // Automatic recording: a document that enters the open set with a source is one the user just opened, and a
+    // successful save-as establishes a new source and format under a live document. In both events the document is
+    // alive during the dispatch, and remember(Document) copies what outlives it. The same manager announces a newly
+    // registered type or format: what a recent entry reopens through may have appeared or changed, so a surface
+    // showing the list is told to read the type registry again.
     if (documents != nullptr) {
         d->documents = documents;
         d->opened_connection = documents->opened.connect([this](DocumentManager&, DocumentEventArgs& args) {
+            if (Document* document = args.document(); document != nullptr) {
+                remember(*document);
+            }
+        });
+        d->saved_as_connection = documents->saved_as.connect([this](DocumentManager&, DocumentEventArgs& args) {
             if (Document* document = args.document(); document != nullptr) {
                 remember(*document);
             }

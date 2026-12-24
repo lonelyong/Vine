@@ -5,7 +5,7 @@
 > edits (links, joints, materials, bodies, identity, scanner optics), teaching, and the close and quit questions. What is
 > true today is `9.1`, the remaining gap is `9.2`, and the ABI rule is `9.3`; how each capability arrived is git's (one
 > commit per batch) and `../memory/robotstudio.md`'s.
-> **Last verified**: 2026-12-10
+> **Last verified**: 2026-12-24
 > **Scope**: the `robotstudio` product — one GUI front end, one content plugin, the product library (`robotstudio::Kit`), the two document types (`device`, `scene`), and the view, panels, ribbon and Backstage pages those documents own. It excludes the robotics core and IO contracts (`robotics-io-design.md`, `robotics-proximity-design.md`), the host contract (`appfw-app-hosts.md`), and the graphics scene vocabulary (`graphics-scene.md`, `graphics-geometry.md`).
 > **Sources**: `src/robotics/core/sdk/vine/robotics/workcell/Workcell.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/Device.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/MotionDevice.hpp`, `src/robotics/core/sdk/vine/robotics/workcell/RigidObject.hpp`, `src/robotics/io/sdk/vine/robotics/io/DeviceIO.hpp`, `src/robotics/io/sdk/vine/robotics/io/WorkcellIO.hpp`, `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp`, `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `src/apps/meshstudio/`, `src/apps/common`.
 > **Backlog**: `../backlog/robotstudio.md`
@@ -271,8 +271,10 @@ flowchart LR
   save/reload contract. The `device` / `scene` types register their `rsdev` / `rscell` formats (`kit::deviceExtensions()`
   / `kit::workcellExtensions()` as the suffix hints, `read` returning the type's `Loaded...Payload` and `write`
   receiving its content payload); `DocumentManager::save()` / `saveAs()` write through those formats, and
-  `reload()` re-reads the source through the type's own kit reader and adopts it. `DeviceDocument` and
-  `WorkcellDocument` implement the `content` callback and reload hooks, and nothing repeats identity or saving.
+  `reload()` resolves the readable codec through `DocumentFileFlow::readerForOpen()` (the recorded format first, else
+  the type-scoped suffix) and re-reads the source through that format's `read` - the same read as opening - and adopts
+  it. `DeviceDocument` and `WorkcellDocument` implement the `content` callback and reload hooks, and nothing repeats
+  identity or saving.
   `kRoboticsDocumentTypeIds` (`RoboticsDocumentTypes.hpp`) is the one
   list of registered types: the view registers its factory for every entry, and `reload_document` declares that it acts
   on every entry.
@@ -814,8 +816,9 @@ flowchart LR
   `openFormatPayload()` records `DocumentSource{u8"file", path}` and the format. The document exposes `device()`,
   `state()`, `changed`, `isDirty()` and `canClose()`; `DocumentManager::save()` / `saveAs()` write through the
   format's `write` (`kit::saveDeviceFile` over the content payload), and `reload_document` calls the family's
-  `RoboticsDocument::reload()`, whose device rule re-reads the file through `kit::readDeviceFile`, adopts the
-  content, clears dirty and broadcasts once.
+  `RoboticsDocument::reload()`, whose device rule resolves the readable codec through
+  `DocumentFileFlow::readerForOpen()` and re-reads through the `rsdev` format's `read` (the same read as opening),
+  adopts the content, clears dirty and broadcasts once.
 - **Constraints**: `C4`, `C5`, `C9`, `C10`, `C11`.
 - **Requirements**: `R2`, `R3`, `R4`, `R11`.
 - **Acceptance**: `T2`, `T3`, `T4`.

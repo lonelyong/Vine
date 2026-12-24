@@ -2,7 +2,9 @@
 
 #include <utility>
 
+#include <vine/appfw/Application.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <robotstudio/kit/SceneEdit.hpp>
 
@@ -37,14 +39,21 @@ vn::appfw::CommandRequirements ReloadRoboticsDocumentCommand::requirements() con
 
 vn::async::Task<vn::appfw::CommandResult> ReloadRoboticsDocumentCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    auto* document = context != nullptr ? context->target().document : nullptr;
+    auto* app       = context != nullptr ? context->application() : nullptr;
+    auto* documents = app != nullptr ? app->documentManager() : nullptr;
+    if (documents == nullptr) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
+                                           vn::appfw::translate("robotstudio", "The application is not ready"));
+    }
+
+    auto* document = context->target().document;
     if (document == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("robotstudio", "No document is open"));
     }
 
     // The command is about the document FAMILY: whichever type it is, reading its own source is that type's rule, so
-    // this function never names a type (2.27).
+    // this function never names a type (2.27). The manager resolves the document's registered format.
     auto* robotics = dynamic_cast<RoboticsDocument*>(document);
     if (robotics == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
@@ -57,7 +66,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadRoboticsDocumentCommand::execute
                                            vn::appfw::translate("robotstudio", "The document has no source to reload from"));
     }
 
-    const robotstudio::kit::EditResult reloaded = robotics->reload();
+    const robotstudio::kit::EditResult reloaded = robotics->reload(*documents);
     if (!reloaded.ok) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, reloaded.reason);
     }

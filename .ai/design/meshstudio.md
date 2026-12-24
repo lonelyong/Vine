@@ -3,7 +3,7 @@
 > **Status**: current (open through the shell's format flow, simplify, generate_normals, export and convert work;
 > triangle selection/deletion and part merging work; the GUI carries editing and reload on an Edit ribbon tab and
 > file operations on the shell's Backstage)
-> **Last verified**: 2026-12-22
+> **Last verified**: 2026-12-24
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
 > (`meshstudio::Kit`) they link, the Edit ribbon tab and the Export Backstage page (Open/Save are the shell's
 > `FilePages`), the document-centric commands (`simplify`, `generate_normals`, `export`), the `model` type's
@@ -342,13 +342,15 @@ the headless `convert` chain - run the same operations.**
 ### 2.17 Opening a model: read on a worker, create the document on the application thread
 
 - **What**: the shell's `open_document` is `LongRunning`. It resolves the source's readable format
-  (`DocumentFileFlow::readerForSource()`, the type's registered meshio format) and runs that format's `read` on a
+  (`DocumentFileFlow::readerForOpen()`, the type's registered meshio format selected by a named format or the file
+  suffix) and runs that format's `read` on a
   worker (`MeshStudioPlugin.cpp`: `readModelFile(path, ProgressRange)` - the kit's `loadModel(path, range)` plus the
   viewer's read rules: the triangle-mesh acceptance and the smooth-normal fill), and then resumes on the application
   thread to install the document through `openFormatPayload()`. The payload that carries the result is
   `ModelDocumentPayload` (`ModelDocumentPayload.hpp`): the already-read `Model` plus the display name the read
   computed, opened by its registered opener. `reload_document` resolves the same reader through
-  `DocumentManager::readerForExtension()` and runs the same `read`, so opening and reloading cannot disagree about the
+  `DocumentFileFlow::readerForOpen()` with the document's recorded format (falling back to the type-scoped suffix when
+  none was recorded) and runs the same `read`, so opening and reloading cannot disagree about the
   slow half (`G1`, `G5`). A successful open reports the document it created as two declared outputs - `document`
   (title) and `type` (type id) - so `meshstudio-cli open_document model bunny.obj` prints `document: ...` /
   `type: ...`, and a parent command can read them by name (`appfw-command-arguments.md` F15). The CLI has no special case for opening: it renders the
@@ -647,7 +649,7 @@ the headless `convert` chain - run the same operations.**
 ### 3.16 F16 Opening progress
 
 - **Behaviour**: the shell's `open_document` declares `LongRunning`. It resolves the source's readable format
-  (`DocumentFileFlow::readerForSource()`) and runs that format's `read` (`readModelFile(path, range)`) on a worker;
+  (`DocumentFileFlow::readerForOpen()`) and runs that format's `read` (`readModelFile(path, range)`) on a worker;
   back on the application thread after `MainThreadDispatcher::resumeOnMainThread()`, `openFormatPayload()` opens the
   returned `ModelDocumentPayload` through the type's registered opener and `setCurrent()` selects the document. The
   opener stays the one door into a document. The run is one scale in two stages: the loader owns its first `0.9` of
