@@ -153,7 +153,7 @@ struct FrameScratch::Impl {
             return false;
         }
         if (ring.cursor + size > ring.capacity) {
-            // THE FRAME'S WHOLE UNMET DEMAND, NOT ONE REJECTED SLICE (review 57): a frame whose draws run past the ring
+            // THE FRAME'S WHOLE UNMET DEMAND, NOT ONE REJECTED SLICE: a frame whose draws run past the ring
             // must still be allowed to report the rest of what it asked for, or the next beginFrame grows only to one
             // slice past the old capacity and the frame stays truncated for several doublings. The cursor keeps the
             // attempted extent for this frame and is reset by beginFrame.

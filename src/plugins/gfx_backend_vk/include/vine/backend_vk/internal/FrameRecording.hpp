@@ -110,7 +110,7 @@ struct FrameRecording {
      * - IT CLEARS THE HOLD, NOT THE PROMISE: `window_acquired` answers "the image is still owed back", `picture_owed`
      *   answers "this frame promised the surface a picture". The frame's answer is `unrunOutcome`, which reads the
      *   SECOND - so a give-back that erased both would make the one answer a host must act on unreachable on exactly
-     *   the paths it exists for (review 19 `Z19`).
+     *   the paths it exists for.
      */
     void giveBackWindowImage() noexcept
     {

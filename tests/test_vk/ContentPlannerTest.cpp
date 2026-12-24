@@ -2,7 +2,7 @@
  * @brief The frame head resolves its frame-level texture facts once per head, not once per draw packet.
  *
  * WHY THIS FILE EXISTS. `ContentPlanner::resolveTextures` runs for every draw packet of a frame, and the stand-ins,
- * their sampler and the shadow sampler are the same for every packet of one frame. Before review 55 each call asked
+ * their sampler and the shadow sampler are the same for every packet of one frame. Each call used to ask
  * the image cache for them again; the head now records that the facts are resolved and later packets reuse them.
  * The witness is the cache's own `stand_in_requests` / `sampler_lookups` counters (see `ContentImages::Progress`).
  */

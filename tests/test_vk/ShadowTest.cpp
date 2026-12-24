@@ -136,7 +136,7 @@ CameraSnapshot identityCamera()
  * @brief A light that travels along -z, so a surface facing +z is fully lit (`vnEvaluateLight` negates the direction).
  *
  * @note The quads below face +z and wind counter-clockwise in the picture, which the SDK calls FRONT. That pairing was
- *       briefly "fixed" the other way while the backend's front-face constant was inverted (review 17); the constant is
+ *       briefly "fixed" the other way while the backend's front-face constant was inverted; the constant is
  *       measured now (`VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace`), so this fixture is back to the content
  *       a well-formed author would write.
  */
@@ -826,7 +826,7 @@ TEST(VkShadowTest, AMultisampledMapDrawnAgainStatesBothDepthImages)
 }
 
 /**
- * @brief A MASK caster's silhouette is what the map holds (review 18 Y7's cut-out half).
+ * @brief A MASK caster's silhouette is what the map holds (cut-out half).
  *
  * THE FAILURE THIS PINS. The depth stage used to declare no output and read nothing, so every drawable of a depth pass
  * wrote its whole quad: a cut-out leaf cast the shadow of its rectangle. One depth texel can describe a surface whose
@@ -886,7 +886,7 @@ TEST(VkShadowTest, AMaskedCastersSilhouetteIsTheShapeTheMapHolds)
 }
 
 /**
- * @brief A depth pass records what OCCLUDES, and a blended surface does not (review 18 Y7's policy half).
+ * @brief A depth pass records what OCCLUDES, and a blended surface does not (policy half).
  *
  * ONE DISTANCE CANNOT DESCRIBE PARTIAL COVERAGE. A blended drawable's colours are a mix with what is behind it, so a
  * depth texel written for it would shadow everything under the parts its colour only tints - the map would be darker

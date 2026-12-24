@@ -703,14 +703,14 @@ void ContentDraw::recordFullscreen(const DrawScope&                scope,
         return;
     }
     // THE VERB IS THE SCREEN PATH'S: a scene packet reaching it by mistake is refused with the same WrongPath code as
-    // the content path's reverse guard instead of being recorded as a full-screen triangle (review 57).
+    // the content path's reverse guard instead of being recorded as a full-screen triangle.
     if (draw.kind != vn::graphics::DrawKind::Fullscreen) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,
                    contentRefusalCode(ContentRefusalCause::WrongPath),
                    vn::String(u8"vk: a scene draw reached the full-screen path (it has its own record)"));
         return;
     }
-    // A DEPTH-ONLY SOURCE IS A SOURCE (review 57): it has no colour views, but its readable depth picture occupies
+    // A DEPTH-ONLY SOURCE IS A SOURCE: it has no colour views, but its readable depth picture occupies
     // binding 0 below. Only a source with neither a colour picture nor a depth picture names nothing to sample.
     if (source.views.empty() && source.depth_view == VK_NULL_HANDLE) {
         out.refuse(vn::graphics::DiagnosticCategory::ContentSkipped,

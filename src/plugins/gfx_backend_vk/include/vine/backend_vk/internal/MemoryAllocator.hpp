@@ -62,6 +62,7 @@ enum class MemoryRefusal : std::uint8_t
     InvalidRequest,        ///< The request itself is unusable (a zero-byte resource or buffer): a defect in the caller.
     NotOpen,               ///< `allocate` ran before `open`: a wiring defect, not a device fact.
     Internal,              ///< The pool contradicted its own invariant (a placement failed in a block it had just made).
+    Count,                 ///< Not a refusal: the number of causes, so tables indexed by a cause grow with it.
 };
 
 /**
@@ -116,7 +117,7 @@ struct MemorySlice
     VkDeviceSize   offset{ 0 };              ///< Where the range starts inside that block.
     VkDeviceSize   size{ 0 };                ///< How many bytes the range is.
     std::uint32_t  block{ 0 };               ///< The allocator's id of the block (see MemoryAllocator::release).
-    /// The generation of the live range this slice names (review 57): releasing a stale COPY after the range was
+    /// The generation of the live range this slice names: releasing a stale COPY after the range was
     /// released and the same block range reallocated must not free the new owner's bytes.
     std::uint64_t  token{ 0 };
 
@@ -195,7 +196,7 @@ using MemoryFailureSink = std::function<void(const MemoryRefusalReport&)>;
  * - WHY: `TargetTable::ensure` builds a target under its map lock, and an allocation failure inside that build reaches
  *   the device's diagnostic sink synchronously; a host sink may call back into the target table (`peek` / `release`),
  *   which would deadlock on the non-recursive map lock. The target table opens one of these around the locked build,
- *   delivers the captured reports after releasing the lock, and the sink re-enters cleanly (review 57).
+ *   delivers the captured reports after releasing the lock, and the sink re-enters cleanly.
  * - A THREAD'S OWN CAPTURE ONLY: another driver's allocation on another thread keeps its sink untouched.
  * - NESTED GUARDS restore the previous capture, so an outer scope receives everything the inner one did not consume.
  */

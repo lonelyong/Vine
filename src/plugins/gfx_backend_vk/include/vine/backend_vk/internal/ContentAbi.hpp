@@ -24,7 +24,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   so this header is the C++ home, and `scripts/check_vk_bindings.py` (ctest `vk_bindings`) reads the GLSL side and
  *   the engine's generator against it. Before the sweep the numbers were spelled independently, and the SDK's own
  *   header had already drifted: it documented the shadow pair at 5/6 while the generated text and the layout said 7/8.
- * - THE BUFFER FACTORY IS NOT HERE (review 33 W1): the create/destroy verbs live in `HostBuffer.hpp` - they are about
+ * - THE BUFFER FACTORY IS NOT HERE: the create/destroy verbs live in `HostBuffer.hpp` - they are about
  *   buffers, not about the content ABI, and a unit kept low-level enough for a tool to use beside the plugin (C10)
  *   includes the factory without this header's whole vocabulary. What is left here is the ABI: the numbers.
  *
@@ -128,7 +128,7 @@ inline constexpr vn::graphics::Sampler kShadowSampler{
  * @brief The 128-byte push range the engine's content programs read: the SDK's `VinePushRange`.
  *
  * @details
- * - THE LAYOUT IS NOT THIS BACKEND'S (review 17 W5): `vn::graphics::VinePushRange` declares the two matrices and the
+ * - THE LAYOUT IS NOT THIS BACKEND'S: `vn::graphics::VinePushRange` declares the two matrices and the
  *   conventions they carry, in the SDK, because a HOST-authored program reads the same bytes. A copy here would be a
  *   second owner of the host-program contract - and the first thing to fall behind it.
  * - This backend owns only WHERE the bytes go (a push-constant range on the content pipeline's layout, sized from

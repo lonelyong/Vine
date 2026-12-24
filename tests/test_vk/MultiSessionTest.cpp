@@ -973,7 +973,7 @@ TEST(VkMultiSessionTest, AReadbackWaitsForTheFrameInFlightAndCountsTheWait)
 TEST(VkMultiSessionTest, AReadbackRacingARebuiltTargetAnswersAValueItCanStandBehind)
 {
     // THE NO-WAIT REFUSALS RUN OUTSIDE THE FRAME GATE (see Device::readColorImage, phase one), so they read the
-    // target while another thread's frame body may be rebuilding it. That is where audit A3-01's race lived:
+    // target while another thread's frame body may be rebuilding it. That is where the race lived:
     // `TargetObjects::fresh` was a plain bool written by the frame body and read by this thread. The device now
     // answers from a VALUE (`TargetTable::peek`, taken under the map lock every writer takes) and the record's one
     // record-path bit is atomic, so every answer below is one the contract allows: "not ready yet", or the picture
@@ -1276,7 +1276,7 @@ void main()
 
 TEST(VkMultiSessionTest, AReleaseBetweenTheClaimAndTheRecordStillDrawsTheSampledSource)
 {
-    // THE READ SET IS RESOLVED AT THE CLAIM (`K7`, review 9). A frame CLAIMED the source it samples, but the record
+    // THE READ SET IS RESOLVED AT THE CLAIM. A frame CLAIMED the source it samples, but the record
     // itself was looked up AGAIN inside the record loop - per pass and per source, under the target map's lock - so a
     // release landing between the claim and that second call emptied the frame's answer: the copy was refused with
     // `FullscreenNoSource` ("named no source target" - a sentence about the frame's own declaration) and the destination
@@ -1446,7 +1446,7 @@ TEST(VkMultiSessionTest, AFrameKeepsTheContentItResolvedUntilTheFrameEnds)
 
 TEST(VkMultiSessionTest, AFrameEndBesideARecordingDriverKeepsTheContentThatDriverNames)
 {
-    // THE SWEEP'S OTHER DRIVER (review 21 §6): every frame end runs the content sweeps (`ContentCaches::endFrame`), and
+    // THE SWEEP'S OTHER DRIVER: every frame end runs the content sweeps (`ContentCaches::endFrame`), and
     // two frame bodies overlap, so one driver's frame end walks the cache while the other driver is still recording.
     // The probe is the description's share count and a recording frame's commands hold the description they were built
     // with, so the entry must stay - the case pins the ANSWER residency gives while the other body records, which the

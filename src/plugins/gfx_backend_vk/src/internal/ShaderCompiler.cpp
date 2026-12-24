@@ -189,7 +189,7 @@ namespace
 {
     why = vn::String();
     out.words.clear();
-    // METADATA IS THE MODULE'S, NOT A PREVIOUS MODULE'S (review 57): a reused `SpirvModule` must not keep the vertex
+    // METADATA IS THE MODULE'S, NOT A PREVIOUS MODULE'S: a reused `SpirvModule` must not keep the vertex
     // input locations of an earlier compilation when this one fails before `describeInputLocations` can replace them.
     out.input_locations.clear();
     out.input_locations_known = false;
@@ -262,7 +262,7 @@ namespace
         why = vn::String(u8"glslang produced no SPIR-V for the stage");
         return false;
     }
-    // ONLY A VERTEX STAGE DECLARES VERTEX INPUTS (review 57): reading every stage's `Input` variables reported a
+    // ONLY A VERTEX STAGE DECLARES VERTEX INPUTS: reading every stage's `Input` variables reported a
     // fragment stage's location-5 varying as a vertex-input location; a non-vertex stage owns none, known and empty.
     if (stage.type == vn::graphics::ShaderStageType::Vertex) {
         describeInputLocations(out);

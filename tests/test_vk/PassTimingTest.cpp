@@ -2,8 +2,8 @@
  * @brief Per-pass GPU attribution: the report says WHICH pass spent the frame's time (see PassTiming).
  *
  * WHY THIS FILE EXISTS. `FrameTiming::gpu_micros` answered "the frame cost 8 ms" and nothing more, so "the shadow pass
- * or the lighting pass is the one to fix" could not be asked of the device at all - and an earlier review read the
- * whole-frame number as host work precisely because there was no attribution to compare it with. The clock now writes
+ * or the lighting pass is the one to fix" could not be asked of the device at all - and the whole-frame number was
+ * read as host work precisely because there was no attribution to compare it with. The clock now writes
  * one boundary per pass, and this case pins that the report carries them: two passes, two entries, the passes' own
  * names, and spans that add up to no more than the frame.
  */
@@ -106,7 +106,7 @@ TEST(VkPassTimingTest, TheReportAttributesTheFrameToThePassesThatSpentIt)
     (void)backend->executeFrame(twoPassFrame(first_pass, first_target.get(), second_pass, second_target.get()), nullptr);
 
     // THE ADVERTISED FEATURE AND THE REPORT MUST AGREE. This backend answers `GpuTimings` from the CHOSEN queue
-    // family's timestamp bits and the device's period (review 30), so a session that answers it true has to fill
+    // family's timestamp bits and the device's period, so a session that answers it true has to fill
     // `FrameTiming` - otherwise a host that branched on the feature shows a clock that never moves (`Capabilities.hpp`:
     // a feature says whether, the report part says whether this backend measures). Skipping on the OBSERVATION (no
     // timing) would quietly hide exactly that regression, so the skip is tied to the feature instead, and the presence

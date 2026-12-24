@@ -571,7 +571,7 @@ TEST(VkWindowPresentTest, AFrameWhoseSubmitIsRefusedAnswersLostAndTheNextOnePres
 #if !defined(VN_TEST_HAVE_WINDOW_INSTRUMENT)
     GTEST_SKIP() << "this build has no window instrument (the xcb development package is missing)";
 #else
-    // ONE FAILED WINDOW FRAME ANSWERS TWO FACTS, AND BOTH ARE PINNED HERE (review 19 `Z19`):
+    // ONE FAILED WINDOW FRAME ANSWERS TWO FACTS, AND BOTH ARE PINNED HERE:
     // - the ACQUIRED IMAGE GOES BACK (see `FrameRecording::giveBackWindowImage`): a frame that dies after
     //   `vkAcquireNextImageKHR` - here the queue refuses the submit - hands it back through `WindowTarget::abandonFrame`,
     //   and the NEXT frame has to acquire again. That acquire hands `vkAcquireNextImageKHR` an UNSIGNALLED semaphore
@@ -629,7 +629,7 @@ TEST(VkWindowPresentTest, ARebuildThatFailsIsRetriedByTheNextFrame)
 #if !defined(VN_TEST_HAVE_WINDOW_INSTRUMENT)
     GTEST_SKIP() << "this build has no window instrument (the xcb development package is missing)";
 #else
-    // REVIEW 20 / Z23. `createSwapchain` destroys the old chain as its FIRST act, so every way a rebuild can fail - a
+    // `createSwapchain` destroys the old chain as its FIRST act, so every way a rebuild can fail - a
     // zero extent, a refused `vkCreateSwapchainKHR`, a refused depth-image allocation - leaves the target ATTACHED WITH
     // NO CHAIN. None of those facts is about the window: it still has one, and the pool may serve the next attempt. The
     // state used to be terminal anyway, because `acquire` asked `ready()` (does a chain exist?) before `needs_recreate`
@@ -676,7 +676,7 @@ TEST(VkWindowPresentTest, ARebuildThatFailsIsRetriedByTheNextFrame)
     target->resize(kBigWindow, kBigWindow);
 
     // TWO WINDOW PASSES IN ONE FRAME: the first acquire's refusal is the frame's answer, so the second pass must
-    // skip without asking for an image again (review 57: a retried acquire could rebuild the chain a second time and
+    // skip without asking for an image again (a retried acquire could rebuild the chain a second time and
     // report another device wait for a refusal the frame already owns).
     FrameDescription two_pass = frame;
     two_pass.passes.push_back(frame.passes.front());
@@ -786,7 +786,7 @@ TEST(VkWindowPresentTest, ADetachedPresenterAnswersItsOwnReasonInsteadOfAccusing
 #if !defined(VN_TEST_HAVE_WINDOW_INSTRUMENT)
     GTEST_SKIP() << "this build has no window instrument (the xcb development package is missing)";
 #else
-    // REVIEW 19 / Z14. `vk.window.presenter_missing` is the answer for "the host named no presenter this device handed
+    // `vk.window.presenter_missing` is the answer for "the host named no presenter this device handed
     // out". A target whose own swapchain went away is NOT that: it is the device's own presenter, and the window knows
     // why it cannot run (detached / never attached / rebuild failed). The old check folded both into one sentence and
     // accused the host of a foreign presenter - this pins the split.
@@ -849,7 +849,7 @@ TEST(VkWindowPresentTest, TwoWindowsOnOneDeviceKeepTheirOwnPictures)
 #if !defined(VN_TEST_HAVE_WINDOW_INSTRUMENT)
     GTEST_SKIP() << "this build has no window instrument (the xcb development package is missing)";
 #else
-    // ONE DEVICE, SEVERAL WINDOWS (review 8, K3). The retired reference backend's case asserted target identity
+    // ONE DEVICE, SEVERAL WINDOWS. The retired reference backend's case asserted target identity
     // plus a counter; the
     // capability the engine promises - a device is not a window, many windows are many engines on ONE device
     // (graphics-architecture.md 2.4, ADR-2026-11-13) - needs a stronger fact: two live swapchains, and each
@@ -986,7 +986,7 @@ TEST(VkWindowPresentTest, AHandleDeviceWithoutAHandleWarnsOnceAndRunsOffScreen)
 {
     // A Handle device names the host's window as its CREATION input; an invalid handle is wiring the device cannot
     // repair, so the session keeps running off-screen (see RenderDevice's DeviceDesc). ONE CODE, ONE EPISODE, ONE
-    // SEVERITY (review 47 F6): bring-up reports the Warning once, and the target ask that follows does not repeat it.
+    // SEVERITY: bring-up reports the Warning once, and the target ask that follows does not repeat it.
     const DeviceDesc desc{ DevicePresentation::Handle, {} };
     auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);
     ASSERT_NE(backend, nullptr);
@@ -1020,7 +1020,7 @@ TEST(VkWindowPresentTest, AValidWindowAfterAnInvalidHandleCanStillPresent)
 #if !defined(VN_TEST_HAVE_WINDOW_INSTRUMENT)
     GTEST_SKIP() << "this build has no window instrument (the xcb development package is missing)";
 #else
-    // REVIEW 57: an invalid creation handle used to make prepare() stop presenting before the instance existed, so
+    // An invalid creation handle used to make prepare() stop presenting before the instance existed, so
     // the instance/device were created without surface/swapchain extensions; a valid window supplied afterwards could
     // never attach to that live session. Surface capability is now enabled independently of the temporary handle.
     TestDisplay display;
@@ -1058,8 +1058,8 @@ TEST(VkWindowPresentTest, AValidWindowAfterAnInvalidHandleCanStillPresent)
 TEST(VkWindowPresentTest, AHandleDeviceAskedBeforeBringUpWarnsOnce)
 {
     // THE OTHER ORDER THE SDK DOCUMENTS: a host may create its target before initialize() (the creation input of
-    // DevicePresentation::Handle). The ask and the bring-up share ONE code, ONE EPISODE and ONE severity (review 47
-    // F6, review 48 F5): the ask reports the Warning, the bring-up reads the same episode and does not repeat it, and
+    // DevicePresentation::Handle). The ask and the bring-up share ONE code, ONE EPISODE and ONE severity:
+    // the ask reports the Warning, the bring-up reads the same episode and does not repeat it, and
     // the session still runs off-screen.
     const DeviceDesc desc{ DevicePresentation::Handle, {} };
     auto             backend = RenderBackendRegistry::instance().create(u8"vk", desc);

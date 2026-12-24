@@ -14,7 +14,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   of "this image is being written as colour"; D3D12 states a resource state and Metal tracks hazards itself,
  *   so the SDK states only what every family can answer (`LoadOp` / `StoreOp`, and what a pass declares) and
  *   each backend derives its own transitions. This enum was the last Vulkan-flavoured type on the public
- *   surface (backlog T15); review 8 §4.7/§4.8 records the move.
+ *   surface (backlog T15).
  * - THE FIVE VALUES ARE THE PASS STRUCTURES THIS BACKEND PRODUCES, not Vulkan's full layout list: the two
  *   transfer purposes are this module's own (`transferReadState()`), because a readback or an upload is a
  *   DEVICE verb rather than something a pass declares.

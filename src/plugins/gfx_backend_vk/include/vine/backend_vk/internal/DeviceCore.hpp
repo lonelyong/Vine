@@ -23,6 +23,7 @@
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
 #include <vine/backend_vk/internal/PipelineCacheFile.hpp>
 #include <vine/backend_vk/internal/ReadbackStaging.hpp>
+#include <vine/backend_vk/internal/ReportEpisodes.hpp>
 #include <vine/backend_vk/internal/RetirementQueue.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
@@ -109,46 +110,18 @@ deviceDiagnostic(const vn::graphics::DiagnosticSeverity severity, const vn::grap
 class VN_BACKEND_VK_API DeviceCore final {
   public:
     /**
-     * @brief The memory pool's refusals, one episode per class (see DeviceCore::noteMemoryRefusal).
+     * @brief The memory pool's refusal episodes, one per `MemoryRefusal` cause (see DeviceCore::noteMemoryRefusal).
      *
      * @details
-     * - ONE EPISODE PER CLASS, not one for "memory failed": an exhausted heap and a driver that refused for its own
+     * - ONE EPISODE PER CAUSE, not one for "memory failed": an exhausted heap and a driver that refused for its own
      *   reason are different facts with different repairs, and an episode that covered both would swallow the second.
-     *   `DeviceLost` is not here - it goes through `device_lost_report`, the session's own episode.
-     * - THEY END WHEN AN ALLOCATION SUCCEEDS (`Ok` reports re-arm them), which is where the condition ends rather than
-     *   at shutdown.
+     *   The cause enum is the table's index (see `ReportEpisodes`), so a cause the pool adds is an episode the set
+     *   re-arms without a second list to keep in step.
+     * - `Ok` and `DeviceLost` never index a memory episode: a success re-arms the set (`Ok` is where the condition
+     *   ends), and a loss takes the session's one episode through `noteDeviceLost`.
+     * - THEY END WHEN AN ALLOCATION SUCCEEDS, which is where the condition ends rather than at shutdown.
      */
-    struct MemoryReports {
-        /// The device heap is exhausted: releasing content may help (a warning a host can act on).
-        vn::graphics::ReportOnce out_of_memory;
-        /// The resource is larger than any single allocation this device creates: it must shrink, not wait.
-        vn::graphics::ReportOnce beyond_allocation_limit;
-        /// The buffer is larger than the device's `maxBufferSize`: it must shrink, and no allocation was ever asked for.
-        vn::graphics::ReportOnce beyond_buffer_limit;
-        /// `vkAllocateMemory` refused for a reason that is neither a lost device nor an exhausted heap.
-        vn::graphics::ReportOnce driver_refused;
-        /// This device has no memory type that serves the resource's usage.
-        vn::graphics::ReportOnce no_type;
-        /// A resource asked for zero bytes: a content defect.
-        vn::graphics::ReportOnce invalid_request;
-        /// `allocate` before `open`: a wiring defect.
-        vn::graphics::ReportOnce not_open;
-        /// The pool contradicted its own invariant: a defect in the allocator.
-        vn::graphics::ReportOnce internal;
-
-        /** @brief Ends every memory episode: an allocation worked, so the pool can allocate again. */
-        void rearmAll() noexcept
-        {
-            out_of_memory.rearm();
-            beyond_allocation_limit.rearm();
-            beyond_buffer_limit.rearm();
-            driver_refused.rearm();
-            no_type.rearm();
-            invalid_request.rearm();
-            not_open.rearm();
-            internal.rearm();
-        }
-    };
+    using MemoryReports = ReportEpisodes<MemoryRefusal>;
 
     /**
      * @brief What one @ref submitAndWait did: the submission's number, the driver's two answers and the evidence rules
@@ -511,7 +484,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *   (`producerViewProjection().has_value()`) - that is the SDK's rule, restated here because this backend consumes
      *   the frame value directly. A G-buffer's depth is not a shadow: a
      *   target nobody stated a light for is skipped, which is the defect the rule exists to prevent.
-     * - WHY IT TAKES NO COMMANDS (`K7`, review 9): this is the RESOLUTION - which record, which view, whose light, which
+     * - WHY IT TAKES NO COMMANDS: this is the RESOLUTION - which record, which view, whose light, which
      *   matrix - and it runs where the frame CLAIMS its passes (see `FrameDriver::claimPasses`), with the frame's lends
      *   in hand and under the target map's own lock. The transition the picture needs IS a command, so it stays in the
      *   record loop, where the pass slot already owns the record and no lock is taken.
@@ -559,7 +532,7 @@ class VN_BACKEND_VK_API DeviceCore final {
      *
      * @details
      * - ONE WHOLE VALUE, NOT FIELD BY FIELD: `Device::capabilities()` is askable from any thread (`N6`), so a reader
-     *   must never see a half-written struct while bring-up or teardown moves it (review 48 F1).
+     *   must never see a half-written struct while bring-up or teardown moves it.
      * - Bring-up assembles the value locally and calls this once; `close()` publishes an empty one.
      *
      * @param value The value to publish (an empty one when the session ends).
@@ -773,12 +746,12 @@ class VN_BACKEND_VK_API DeviceCore final {
      *   a tick is worth is a property of this GPU that never changes.
      * - A clock the session cannot USE stays 0, its drivers keep no pool, and the report answers timing DISENGAGED
      *   rather than a fabricated zero (see FrameTiming): the chosen family reported no timestamp bits, or the device a
-     *   zero period (the one rule is `queueWritesTimestamps`, review 30).
+     *   zero period (the one rule is `queueWritesTimestamps`).
      */
     float timestamp_period{ 0.0F };
 
     /**
-     * @brief The chosen queue family's timestamp answer (`VkQueueFamilyProperties::timestampValidBits`, review 30).
+     * @brief The chosen queue family's timestamp answer (`VkQueueFamilyProperties::timestampValidBits`).
      *
      * @details
      * - THIS FAMILY, NOT THE DEVICE: `timestampComputeAndGraphics` is the device-wide floor ("all graphics and compute

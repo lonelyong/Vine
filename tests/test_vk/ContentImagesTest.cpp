@@ -6,7 +6,7 @@
  * a session may hold up to the device's `maxSamplerAllocationCount` (the spec's floor is 4000) distinct states; a
  * linear walk over the sampler vector made that cost grow with the session. The per-batch pending list had the same
  * shape: a frame uploading many textures walked every earlier pending entry for each new one. Both are hash tables
- * now (review 55), and these cases pin the equal-state reuse, the hash's zero normalization and the pending/published
+ * now, and these cases pin the equal-state reuse, the hash's zero normalization and the pending/published
  * bookkeeping.
  */
 
@@ -249,7 +249,7 @@ TEST(VkContentImagesTest, TwoTexturesInOneBatchAreBothPendingAndPublished)
 
 TEST(VkContentImagesTest, PendingTotalsFollowCompletedAbandonedReleasedUploads)
 {
-    // REVIEW 56: `progress()` used to walk every batch's pending maps on each `contentNumbers()` call. The totals are
+    // `progress()` used to walk every batch's pending maps on each `contentNumbers()` call. The totals are
     // now maintained at the places the pending books change, so this case moves them through every transition: record
     // in two batches, complete one, release a resident and a still-pending texture, and abandon the other batch.
     ImagesDevice fixture;
@@ -336,7 +336,7 @@ TEST(VkContentImagesTest, PendingTotalsFollowCompletedAbandonedReleasedUploads)
 
 TEST(VkContentImagesTest, ReleasingResidentAndPendingRevisionsCountsEveryEntry)
 {
-    // REVIEW 57: `released` counts every entry a host release let go. A release that drops both the resident row and a
+    // `released` counts every entry a host release let go. A release that drops both the resident row and a
     // still-pending revision used to increment it once, hiding the second entry from the residency ledger.
     ImagesDevice fixture;
     if (!fixture.ready) {
@@ -397,7 +397,7 @@ TEST(VkContentImagesTest, ReleasingResidentAndPendingRevisionsCountsEveryEntry)
 
 TEST(VkContentImagesTest, APendingRevisionSupersededBeforeCompletionIsRetired)
 {
-    // REVIEW 57: `batchCompleted` only checked whether the source weak handle had expired; a live texture that had
+    // `batchCompleted` only checked whether the source weak handle had expired; a live texture that had
     // moved to a newer revision left the old pending upload publishable, briefly making a stale row resident until the
     // frame-end sweep retired it. The pending copy is now retired directly, like the geometry stream table does.
     ImagesDevice fixture;
@@ -440,7 +440,7 @@ TEST(VkContentImagesTest, APendingRevisionSupersededBeforeCompletionIsRetired)
 
 TEST(VkContentImagesTest, ManyTexturesInOneBatchPromoteAndReplaceByIdentity)
 {
-    // REVIEW 56: promotion used to fall back to a full walk of the resident texture table to find the row of the same
+    // Promotion used to fall back to a full walk of the resident texture table to find the row of the same
     // texture id, so a frame uploading N first-time textures paid O(N^2). The resident-by-id index makes every
     // promotion O(1); this case pins many distinct ids in one batch and the one-row replacement rule for a new
     // revision of an existing texture.

@@ -150,7 +150,7 @@ std::vector<std::byte> PipelineCacheFile::read(const std::filesystem::path& dire
     std::error_code             error;
     const bool                  exists = std::filesystem::exists(path, error);
     if (error) {
-        // AN ERROR IS NOT "MISSING" (review 57): an unreadable directory is a file that exists but could not be asked
+        // AN ERROR IS NOT "MISSING": an unreadable directory is a file that exists but could not be asked
         // about, which the device reports as discarded rather than silently treating the session as a first run.
         refusal = PipelineCacheRefusal::Unreadable;
         return {};
@@ -194,7 +194,7 @@ bool PipelineCacheFile::write(const std::filesystem::path& directory,
     }
 
     const std::filesystem::path path = directory / kFileName;
-    // ONE TEMP NAME PER WRITE (review 57): two sessions sharing a cache directory must not truncate or rename the same
+    // ONE TEMP NAME PER WRITE: two sessions sharing a cache directory must not truncate or rename the same
     // temporary file. The stamp, thread hash, sequence and stack address keep same-process writers apart and make a
     // cross-process collision practically impossible without a platform-specific temporary-file API.
     static std::atomic<std::uint64_t> next_sequence{ 0U };

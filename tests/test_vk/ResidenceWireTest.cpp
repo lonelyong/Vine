@@ -426,7 +426,7 @@ TEST(VkResidenceWireTest, ARefusedBuildIsWithdrawnInsteadOfPublished)
 
     // THE RING, THE TARGET AND THE STAND-IN COME FIRST, so the refusal below is the geometry's own and nothing else.
     // THIS first geometry is HELD BY THE CASE (not a temporary): the assertion below counts the keys that are resident,
-    // and a geometry the host no longer holds leaves residency at the frame's end (review 21's sweep).
+    // and a geometry the host no longer holds leaves residency at the frame's end (sweep).
     const sptr<Geometry> small = makeTriangle();
     (void)backend->executeFrame(drawingFrame(target.get(), programDraw(small, program)), nullptr);
     ASSERT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
@@ -571,7 +571,7 @@ TEST(VkResidenceWireTest, AVertexBufferThatAnnouncesANewRevisionIsUploadedAgain)
 
 TEST(VkResidenceWireTest, ARefusedInstanceUploadIsRememberedInsteadOfRetriedEveryFrame)
 {
-    // REVIEW 19 / Z13. `ensureProgram` and `ensureGeometry` remember a refusal; the instance stream's fill did not, so
+    // `ensureProgram` and `ensureGeometry` remember a refusal; the instance stream's fill did not, so
     // a broken upload paid an allocation, a copy and a refusal on EVERY frame that drew the command - the report was
     // saved by the episode rule, but the WORK was not. The witness is the pool: with block creation refused, a second
     // frame drawing the same command must not reach vkAllocateMemory at all.

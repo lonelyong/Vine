@@ -47,7 +47,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   completion watermark AND on the entry's own share count: every frame that resolved a pipeline holds a share, so
  *   a release announced while another driver records destroys nothing that driver is about to submit.
  * - A REFUSED COMPILE OR PIPELINE IS REMEMBERED (`ProgramEntry::failed`, `PipelineFailure`): a broken program text
- *   or state costs one compile attempt and one report per revision, not one per frame (`G11`, review 19 `Z13`),
+ *   or state costs one compile attempt and one report per revision, not one per frame (`G11`),
  *   and a later revision is a new key that retries.
  * - NOTHING IS PARKED WITHOUT `setRetirement`: without the park seam every released object is destroyed at once,
  *   which is correct before `initialize()` and during `shutdown` (both sit on an idle queue).

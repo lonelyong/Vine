@@ -67,7 +67,7 @@ bool supportsTextureFormat(std::uint32_t optimal_tiling_features) noexcept;
  *   command buffer a warm-up submits of its own (see `RenderFrameExecutor::prepareFrame`). Staging buffers therefore
  *   stay alive until the command buffer that recorded them has completed - and each driver's are grouped in its own
  *   batch (@ref BatchId), so the frame that ends first never frees the staging of the frame that is still recording.
- * - PREPARED, THEN RECORDED (`G3` / `G4` / `G10`; review 19 `Z15`). An upload has two halves with different contracts.
+ * - PREPARED, THEN RECORDED (`G3` / `G4` / `G10`). An upload has two halves with different contracts.
  *   The PREPARE half builds every object the copy names - the image, its memory, its view and ONE host-visible buffer
  *   holding every layer and mip with the regions that read it - and may fail: it records no command, so a refusal
  *   destroys what it built and leaves the caller's command buffer exactly as it found it. The RECORD half states the
@@ -350,10 +350,10 @@ class VN_BACKEND_VK_API ContentImages final {
         std::uint32_t pending{ 0 };       ///< Copies recorded and NOT proven yet (see @ref batchCompleted).
         std::uint64_t pending_bytes{ 0 }; ///< The bytes those pending images were uploaded from.
         /// Calls to @ref ensureStandIns over this cache's lifetime: the witness that a frame head resolves the
-        /// stand-ins once, not once per draw packet (review 55).
+        /// stand-ins once, not once per draw packet.
         std::uint64_t stand_in_requests{ 0 };
         /// Calls to @ref samplerFor over this cache's lifetime: the witness that the frame head asks the sampler
-        /// cache once per frame-level sampler, not once per packet (review 55).
+        /// cache once per frame-level sampler, not once per packet.
         std::uint64_t sampler_lookups{ 0 };
     };
 
@@ -449,7 +449,7 @@ class VN_BACKEND_VK_API ContentImages final {
      *   `MirrorClampToEdge` without the `samplerMirrorClampToEdge` feature (see @ref setSamplerMirrorClampToEdge) all
      *   answer no sampler and set @p why. The caller keeps its default sampler, so the draw runs with a stated state
      *   instead of a spec-invalid one.
-     * - THE CACHE IS A HASH TABLE KEYED BY THE VALUE (review 55): equal states share one row (including `-0.0F` and
+     * - THE CACHE IS A HASH TABLE KEYED BY THE VALUE: equal states share one row (including `-0.0F` and
      *   `+0.0F`, which compare equal), so a session with many distinct sampler states does not pay a linear walk on
      *   every textured slot. The device's `maxSamplerAllocationCount` ceiling still bounds the number of rows.
      *

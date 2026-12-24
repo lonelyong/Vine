@@ -139,19 +139,19 @@ struct ContentPrograms::Impl {
     PipelineKey pipeline_key_scratch{};
 
     std::unordered_map<ProgramKey, ProgramEntry, ProgramKeyHash> programs;
-    /// The variant rows grouped by the program identity they belong to (review 56): withdrawal finds every variant of
+    /// The variant rows grouped by the program identity they belong to: withdrawal finds every variant of
     /// one identity without walking every resident row, and the frame-end sweep reads one identity once.
     std::unordered_map<vn::graphics::ContentRef, std::vector<std::uint32_t>> program_variants;
     /// The built pipelines, as SHARED HANDLES (see PipelineHandle): a frame that resolved one keeps it alive.
     std::unordered_map<PipelineKey, std::shared_ptr<PipelineHandle>, PipelineKeyHash> pipelines;
-    /// A driver refusal remembered per pipeline key (review 57): one `vkCreateGraphicsPipelines` attempt and one
+    /// A driver refusal remembered per pipeline key: one `vkCreateGraphicsPipelines` attempt and one
     /// report per key instead of retrying the same failing state every frame. Cleared with its program.
     struct PipelineRefusal {
         PipelineFailure failure{ PipelineFailure::DriverRefused };
         vn::String      why{};
     };
     std::unordered_map<PipelineKey, PipelineRefusal, PipelineKeyHash> refused_pipelines;
-    /// The pipeline keys grouped by the program identity they were built for (review 56): a program release withdraws
+    /// The pipeline keys grouped by the program identity they were built for: a program release withdraws
     /// its pipelines without scanning the whole pipeline table.
     std::unordered_map<vn::graphics::ContentRef, std::vector<PipelineKey>> program_pipelines;
     /**
@@ -198,7 +198,7 @@ struct ContentPrograms::Impl {
         std::size_t                                  dropped = 0;
         std::vector<std::shared_ptr<PipelineHandle>> doomed_pipelines;
         std::vector<VkShaderModule>                  modules;
-        // THE INDEXES TOUCH ONLY THIS IDENTITY'S ROWS (review 56): the old body walked every resident program and
+        // THE INDEXES TOUCH ONLY THIS IDENTITY'S ROWS: the old body walked every resident program and
         // pipeline per withdrawal, so a frame-end sweep or release batch that ended many identities was quadratic.
         if (const auto listed = program_pipelines.find(program); listed != program_pipelines.end()) {
             for (const PipelineKey& key : listed->second) {
@@ -256,14 +256,14 @@ struct ContentPrograms::Impl {
      *
      * @details
      * - WHAT IT ENDS: a program whose last non-cache holder went (the `ShaderProgram` object was destroyed, or nobody
-     *   describes it any more) and, with it, every pipeline compiled for that revision - the residue `review 6` left
-     *   behind ("the old halves wait until the program or the layout disappears as well"; now the program's own
-     *   disappearance is enough for its variants).
+     *   describes it any more) and, with it, every pipeline compiled for that revision - the old residue waited
+     *   until the program or the layout disappeared as well; now the program's own disappearance is enough for its
+     *   variants.
      * - THE LEASE, NOT A CENSUS (see `ProgramEntry`): one row's empty lease says this revision is nobody's, and every
      *   variant row for it goes with the same withdrawal - the key carries the identity, so the withdrawal reads
      *   nothing off the value that ended.
      * - WHERE AND WHY IT COSTS O(#resident entries): the frame's end, next to the other sweeps (`ContentCaches::endFrame`),
-     *   and the working vector is reused so a steady frame allocates nothing. The grouped identity index (review 56)
+     *   and the working vector is reused so a steady frame allocates nothing. The grouped identity index
      *   means each identity is seen once and `withdrawProgram` touches only that identity's variants and pipelines.
      *
      * @return How many entries and pipelines were withdrawn.
@@ -271,7 +271,7 @@ struct ContentPrograms::Impl {
     std::size_t sweepUnheldPrograms()
     {
         ended_programs.clear();
-        // ONE IDENTITY, ONE ANSWER (review 56): the grouped index already deduplicates the variant rows, so a program
+        // ONE IDENTITY, ONE ANSWER: the grouped index already deduplicates the variant rows, so a program
         // with several variants no longer pays a linear `find` per row and each ended identity is withdrawn once.
         for (const auto& [identity, variants] : program_variants) {
             for (const std::uint32_t variant : variants) {
@@ -343,13 +343,13 @@ struct ContentPrograms::Impl {
             if (stage.type == vn::graphics::ShaderStageType::Compute) {
                 // NO STAGE IS DROPPED SILENTLY: this backend stages no compute program, and an entry that quietly
                 // ignored the stage would answer "compiled" for a program it cannot run - and the draw would be
-                // reported later as a missing graphics stage, which is not what is wrong (review 19 Z16). One refusal,
+                // reported later as a missing graphics stage, which is not what is wrong. One refusal,
                 // with the real cause, cached like every other refusal (`failed`).
                 entry.failed = true;
                 why          = vn::String(u8"vk: this backend stages no compute program (the content path is graphics only)");
                 break;
             }
-            // ONE STAGE PER KIND (review 57): a graphics pipeline states one vertex and one fragment module. A second
+            // ONE STAGE PER KIND: a graphics pipeline states one vertex and one fragment module. A second
             // stage of a kind used to overwrite the first module handle and leak it, and made the pipeline's stage
             // depend on the list's order; the program is refused by name instead, before the second module is built.
             if (stage.type == vn::graphics::ShaderStageType::Vertex) {
@@ -430,7 +430,7 @@ struct ContentPrograms::Impl {
      *   `buildGraphicsPipeline` - then stores the created handle or remembers the refusal by key.
      * - BOTH STAGES MUST HAVE A MODULE, and that is answered here: this is the one cache entry every content and
      *   full-screen pipeline creation passes through, so the requirement is stated once for every path instead of by
-     *   each caller (`PipelineFailure::StageMissing`, review 19 Z16).
+     *   each caller (`PipelineFailure::StageMissing`).
      * - A DRIVER REFUSAL IS REMEMBERED per key: one `vkCreateGraphicsPipelines` attempt and one report per failing
      *   state, instead of retrying the same state every frame (`PipelineRefusal`).
      *

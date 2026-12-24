@@ -115,7 +115,7 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
     // session holds the window's own display plus one surface connection, and a Win32 session holds none.
     presenting_.store(mode_ != DevicePresentation::None, std::memory_order_relaxed);
     // THE INSTANCE'S SURFACE CAPABILITY IS INDEPENDENT OF WHETHER A WINDOW IS PRESENT RIGHT NOW: a Handle device whose
-    // creation handle is invalid still enables the surface extensions (review 57), so a valid handle supplied after
+    // creation handle is invalid still enables the surface extensions, so a valid handle supplied after
     // `initialize()` can attach instead of naming entry points the instance never loaded.
     surfaces_enabled_ = mode_ != DevicePresentation::None && surfaces_available;
     swapchain_enabled_ = false;
@@ -149,10 +149,10 @@ bool DeviceWindows::prepare(const vn::windowing::NativeWindowHandle handle, cons
         targets_.push_back(std::make_unique<WindowTarget>(system(), own_window_->nativeHandle()));
     }
     if (presenting() && mode_ == DevicePresentation::Handle && !handle.isValid() && targets_.empty()) {
-        // ONE CODE, ONE EPISODE, ONE SEVERITY (review 47 F6): the same `reports_.handle_missing` episode createTarget
+        // ONE CODE, ONE EPISODE, ONE SEVERITY: the same `reports_.creation[Reports::Creation::HandleMissing]` episode createTarget
         // reads, and a Warning like the other off-screen degradations (the session keeps running; a Probe promise is
         // what fails the session, see present_unsupported above).
-        if (reports_.handle_missing.shouldReport()) {
+        if (reports_.creation[Reports::Creation::HandleMissing].shouldReport()) {
             owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.window.handle_missing",
@@ -200,9 +200,9 @@ void DeviceWindows::attachSurfaces(const WindowDevice& device)
     for (const auto& target : targets_) {
         vn::String why;
         if (!target->attach(device, &why)) {
-            // ONE CODE, ONE EPISODE (review 48 F3): the same `reports_.attach` createTarget reads, so the bring-up
+            // ONE CODE, ONE EPISODE: the same `reports_.creation[Reports::Creation::Attach]` createTarget reads, so the bring-up
             // refusal and a later target ask cannot report the same condition twice.
-            if (reports_.attach.shouldReport()) {
+            if (reports_.creation[Reports::Creation::Attach].shouldReport()) {
                 owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.attach_failed",
@@ -227,7 +227,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
     vn::windowing::NativeWindowHandle window_handle = handle;
     if (!window_handle.isValid()) {
         if (!ownsWindow()) {
-            if (reports_.handle_missing.shouldReport()) {
+            if (reports_.creation[Reports::Creation::HandleMissing].shouldReport()) {
                 owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.handle_missing",
@@ -237,7 +237,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
         }
         vn::String why_window;
         if (!ensureOwnWindow(&why_window)) {
-            if (reports_.own_window.shouldReport()) {
+            if (reports_.creation[Reports::Creation::OwnWindow].shouldReport()) {
                 owner_.report(
                     deviceDiagnostic(DiagnosticSeverity::Warning,
                                      DiagnosticCategory::UnsupportedRequest,
@@ -253,7 +253,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
         // creation input, so a valid handle here is a mode this device did not choose - refused by name, once, instead
         // of leaving the surface creation to fail with a message about a window nobody asked this device to serve.
         if (own_window_ == nullptr || !(own_window_->nativeHandle() == window_handle)) {
-            if (reports_.foreign_window.shouldReport()) {
+            if (reports_.creation[Reports::Creation::ForeignWindow].shouldReport()) {
                 owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.foreign_window",
@@ -269,7 +269,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
             // AND THE HOST HAS TO HEAR IT: createSurfaceTarget promises that the two refusals which are not "this
             // device presents nothing" are said once per episode, and a host that asked has to learn why the picture
             // it expected never appears.
-            if (reports_.occupied.shouldReport()) {
+            if (reports_.window[Reports::Window::Occupied].shouldReport()) {
                 owner_.report(deviceDiagnostic(
                     DiagnosticSeverity::Warning,
                     DiagnosticCategory::UnsupportedRequest,
@@ -295,7 +295,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
             reason.clear();
         }
         if (!reason.empty()) {
-            if (reports_.attach.shouldReport()) {
+            if (reports_.creation[Reports::Creation::Attach].shouldReport()) {
                 owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                               DiagnosticCategory::UnsupportedRequest,
                                               u8"vk.window.attach_failed",
@@ -303,7 +303,7 @@ SurfaceTargetResult DeviceWindows::createTarget(const vn::windowing::NativeWindo
             }
             return SurfaceTargetResult(SurfaceTargetStatus::UnsupportedSurface, nullptr);
         }
-        reports_.attach.rearm(); // the surface and swapchain exist: this episode is over
+        reports_.creation[Reports::Creation::Attach].rearm(); // the surface and swapchain exist: this episode is over
         // A target accepted after initialize() still means this session presents.
         presenting_.store(true, std::memory_order_relaxed);
     }

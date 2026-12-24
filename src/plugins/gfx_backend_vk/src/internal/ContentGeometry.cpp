@@ -181,7 +181,7 @@ struct ContentGeometry::Impl {
                 // steady frame pays nothing here (see `bindingsCurrent`).
                 if (!bindingsCurrent(*found->second, description) && republish(found->second, description, record, why) == nullptr) {
                     // The failed republish left a failed cache row; the residency key must not remain Resident over it
-                    // (review 57), or no later frame could not re-admit the key and observe the remembered refusal.
+                    //, or no later frame could not re-admit the key and observe the remembered refusal.
                     (void)residency.forget(ref);
                     return nullptr;
                 }

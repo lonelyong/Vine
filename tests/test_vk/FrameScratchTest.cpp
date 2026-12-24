@@ -4,8 +4,8 @@
  *
  * WHY THIS FILE EXISTS. The set cache used to be a `std::map` with a fixed pool and no eviction trigger (backlog T69):
  * a scene whose distinct resource sets exceeded the pool's capacity failed draws with `DescriptorSetMissing` while
- * stale entries sat in the cache. Review 55 made the capacity one `FrameScratch::create` parameter, sized the pool
- * from it, and made a miss at capacity evict the least-recently-used set whose `last_frame` is older than the current
+ * stale entries sat in the cache. The capacity is one `FrameScratch::create` parameter that sizes the pool,
+ * and a miss at capacity evicts the least-recently-used set whose `last_frame` is older than the current
  * frame. A set used in the current frame is never evicted because an earlier command of the same command buffer still
  * names it.
  */
@@ -218,7 +218,7 @@ struct ScratchDevice {
 
 TEST(VkFrameScratchTest, AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand)
 {
-    // REVIEW 57: after the ring filled, each rejected draw recorded only one slice of unmet demand (the cursor stopped
+    // After the ring filled, each rejected draw recorded only one slice of unmet demand (the cursor stopped
     // moving), so beginFrame grew by doubling once per frame instead of to what the rejected frame actually asked for.
     ScratchDevice fixture;
     if (!fixture.ready) {

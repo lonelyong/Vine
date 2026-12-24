@@ -514,7 +514,7 @@ class VN_BACKEND_VK_API FrameDriver final : public vn::graphics::RenderFrameExec
      *        the claimed pass slots.
      *
      * @details
-     * - ONE RESOLUTION PER FRAME, WITH THE WRITE SET (`K7`, review 9). `claimPasses` already CLAIMS what a pass reads
+     * - ONE RESOLUTION PER FRAME, WITH THE WRITE SET. `claimPasses` already CLAIMS what a pass reads
      *   (a full-screen source, a declared input), so another driver cannot draw into it meanwhile; what it did not do is
      *   KEEP the record, so the record loop asked the target map again - per pass and per source, under the map's lock,
      *   on the one path the head/record split exists to keep lock-free - and a release landing between the claim and

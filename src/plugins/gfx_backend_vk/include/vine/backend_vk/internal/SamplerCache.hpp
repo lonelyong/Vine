@@ -23,7 +23,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   The textures and stand-ins that bind these samplers stay with `ContentImages`; this unit knows none of them.
  * - WHY A HASH TABLE: the device's `maxSamplerAllocationCount` floor is 4000, and `samplerFor` runs for every textured
  *   slot and for the shadow sampler at every frame head, so a linear walk made the per-draw cost grow with the
- *   session's distinct sampler states (review 55).
+ *   session's distinct sampler states.
  * - NO EVICTION: a cached descriptor set and an in-flight frame may still name a sampler, so a state is never evicted
  *   and the device's count is a correctness bound refused by name (see `vk-backend.md` §2.27).
  *

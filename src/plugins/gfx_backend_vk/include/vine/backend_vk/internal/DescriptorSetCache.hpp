@@ -20,8 +20,8 @@ namespace detail {
 /// A set is a BINDING OF RESOURCES now, not a draw: the per-draw variation is a dynamic offset, so the cache holds
 /// one set per (texture set, shadow map) and a scene with hundreds of materials still fits comfortably. The capacity
 /// is a parameter of `FrameScratch::create` (defaulting here) so the pool sizing and the eviction trigger have one
-/// owner, and a miss at capacity evicts the least-recently-used set that was not used in the current frame (review 55
-/// / backlog T69) instead of failing the draw while stale entries sit in the cache.
+/// owner, and a miss at capacity evicts the least-recently-used set that was not used in the current frame
+/// (backlog T69) instead of failing the draw while stale entries sit in the cache.
 inline constexpr std::uint32_t kMaxCachedSets = 1024U;
 
 /// @brief Frames a cached set survives unused before it is freed.

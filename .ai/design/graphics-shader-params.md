@@ -360,7 +360,7 @@ see [ADR](../decisions/ADR-2026-10-24-light-block-typed-lights.md).
 2026-12-21: `VineDrawBlock` is 128 B (`normal` at 80, std140 `mat3`), `packDrawBlock(model, model_view, ...)` packs
 `transpose(inverse(mat3(model_view)))`, the content vertex stages apply it in one `mat3 * vec3`, and `vnEvaluateLight`
 reads the stored unit directions without re-normalising (zero-length guards kept). `VN_RENDER_BACKEND_ABI_VERSION` is
-39u. The C++ inverse transpose goes through `Matrix3x3::inverted()`, whose adjugate was transposed - fixed in the same
+40u (39u when this batch landed). The C++ inverse transpose goes through `Matrix3x3::inverted()`, whose adjugate was transposed - fixed in the same
 batch (`Matrix3x3Test.invertIsTheTrueInverseNotItsTranspose`).
 
 ### 9.2 Known gaps / backlog

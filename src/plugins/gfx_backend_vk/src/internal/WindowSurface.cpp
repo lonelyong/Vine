@@ -53,7 +53,7 @@ SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
             best_rank    = rank;
         }
     }
-    // THE UNDEFINED SENTINEL IS "NO PREFERRED FORMAT", NOT A FORMAT (review 29): a surface may answer with one entry
+    // THE UNDEFINED SENTINEL IS "NO PREFERRED FORMAT", NOT A FORMAT: a surface may answer with one entry
     // whose format is UNDEFINED meaning the application chooses, and `VkSwapchainCreateInfoKHR::imageFormat` may not be
     // UNDEFINED - so the classic 8-bit pair is chosen here, the same one vk-bootstrap falls back to.
     if (shape.format.format == VK_FORMAT_UNDEFINED) {
@@ -92,7 +92,7 @@ SurfaceSwapchain surfaceSwapchain(const VkSurfaceCapabilitiesKHR& capabilities,
                                                                                                 : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     }
 
-    // THE ONE ANSWER THAT IS A REFUSAL (review 29): every pass this backend records draws into the window's image, so a
+    // THE ONE ANSWER THAT IS A REFUSAL: every pass this backend records draws into the window's image, so a
     // surface whose images are not colour attachments has no window target - said here, once, instead of surfacing as
     // a `vkCreateSwapchainKHR` failure whose sentence names no cause.
     if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) == 0U) {

@@ -39,8 +39,7 @@ struct DescriptorSetCache::Impl {
      * - A SET IS A BINDING OF RESOURCES, NOT OF A DRAW: with the constants bound through dynamic offsets, a content
      *   set depends only on the five texture VIEWS, the five texture SAMPLERS they are read with, and the shadow map's
      *   view and sampler; a full-screen set on the source's views and the same shadow pair. Both are stable across draws AND
-     *   frames, which is what makes them cacheable at all (F2 of the review: they used to be allocated per draw, per
-     *   frame).
+     *   frames, which is what makes them cacheable at all (they used to be allocated per draw, per frame).
      * - THE SAMPLERS ARE PART OF THE KEY because they are part of the VALUE. A `VkDescriptorImageInfo` names a view AND
      *   a sampler (`vkUpdateDescriptorSets` writes a combined image sampler), and two materials may read ONE texture
      *   through two authored samplers (`Material::setTexture(slot, texture, sampler)`): a key that stopped at the view
@@ -62,8 +61,8 @@ struct DescriptorSetCache::Impl {
         }
     };
 
-    /// @brief Hashes a SetKey over exactly the fields its equality reads (review 55: the per-draw lookup is a hash
-    ///        probe, not a tree walk comparing up to thirteen handles).
+    /// @brief Hashes a SetKey over exactly the fields its equality reads: the per-draw lookup is a hash
+    ///        probe, not a tree walk comparing up to thirteen handles.
     struct SetKeyHash {
         std::size_t operator()(const SetKey& key) const noexcept
         {
@@ -401,7 +400,7 @@ struct DescriptorSetCache::Impl {
             found->second.last_frame = frame_index;
             return found->second.set;
         }
-        // EVICTION ON PRESSURE (review 55 / T69): the pool holds max_cached_sets cached sets plus the draw set, so a
+        // EVICTION ON PRESSURE (/ T69): the pool holds max_cached_sets cached sets plus the draw set, so a
         // miss at capacity frees the least-recently-used set not used in this frame before building the new one.
         if (sets.size() >= max_cached_sets && !evictOneStaleSet()) {
             return VK_NULL_HANDLE;
@@ -450,7 +449,7 @@ bool DescriptorSetCache::create(const VolkDeviceTable& table,
     // ONE POOL FOR THE SET CACHE (see Impl::sets): a set is a BINDING OF RESOURCES, so the pool holds one per
     // (texture set, shadow map) instead of one per draw - and it is freed PER ENTRY (FREE_DESCRIPTOR_SET) rather than
     // reset every frame, because a cached set has to outlive the frame that built it. The pool is sized from the same
-    // capacity the eviction trigger reads (review 55).
+    // capacity the eviction trigger reads.
     VkDescriptorPoolSize pool_sizes[2]{};
     pool_sizes[0].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
     // material, lights and the shadow block per content set; the draw block per draw set; lights and the shadow block

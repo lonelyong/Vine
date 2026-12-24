@@ -133,7 +133,7 @@ class VN_BACKEND_VK_API StreamCache final {
      * - `streams_live` / `stream_bytes_live` count DISTINCT UPLOADED BUFFERS, not geometries and not readers: two
      *   geometries reading one arena, and two channels slicing it, are one entry and one row of bytes. A released
      *   `Buffer` takes its entry and nothing else - the geometries that read it keep their other bindings. The live
-     *   totals are maintained incrementally where the stream table changes (review 55), so reading them is O(1), not
+     *   totals are maintained incrementally where the stream table changes, so reading them is O(1), not
      *   a walk of every resident upload on each frame's `contentNumbers()`.
      * - A COMPETITOR'S TEMPORARY COPY COUNTS IN THE CUMULATIVE FIELDS ONLY: it was a real upload (`stream_builds` /
      *   `stream_bytes`), but it never enters these tables, so it is not live - and disposing it is not a release
@@ -209,7 +209,7 @@ class VN_BACKEND_VK_API StreamCache final {
      *   channel segment the host has not filled) or a refusal (an instance list with no transforms) is the READER's
      *   decision, and it is the only one that can state it.
      * - A REFUSED UPLOAD IS REMEMBERED (@c StreamEntry::failed) at the revision it failed at, so a broken upload costs
-     *   one allocation attempt, one copy and one report - not one per frame (`G11`, review 19 `Z13`). A new revision is
+     *   one allocation attempt, one copy and one report - not one per frame (`G11`). A new revision is
      *   new bytes and therefore a new key: it retries.
      *
      * @param source   The buffer whose bytes are read (its lease is captured when an entry is created).
@@ -238,7 +238,7 @@ class VN_BACKEND_VK_API StreamCache final {
      *   are DRAW arguments - so one upload serves every draw that reads the buffer.
      * - AN EMPTY TRANSFORM LIST IS A REFUSAL, NOT A HOLE: a command that says "draw instanced" and carries no matrix
      *   cannot be drawn, while an empty CHANNEL is a segment the host has not filled yet (see `ContentGeometry::fillStreams`).
-     * - A REFUSED UPLOAD IS REMEMBERED BY `ensureStream` at the revision it failed at (`G11`, review 19 `Z13`), so a
+     * - A REFUSED UPLOAD IS REMEMBERED BY `ensureStream` at the revision it failed at (`G11`), so a
      *   broken stream costs one allocation attempt and one report per revision rather than one per frame.
      *
      * @param transforms The instance segment the command reads (its buffer is not null: only an instanced command
@@ -309,7 +309,7 @@ class VN_BACKEND_VK_API StreamCache final {
      *        and their buffers parked.
      *
      * @details
-     * - ONE PASS PER TABLE, NOT ONE PER BUFFER (review 56): a geometry release names every channel, primitive index
+     * - ONE PASS PER TABLE, NOT ONE PER BUFFER: a geometry release names every channel, primitive index
      *   and primitive instance buffer of its shape, so clearing and erasing once per buffer walked every geometry and
      *   stream once per shape buffer.
      *

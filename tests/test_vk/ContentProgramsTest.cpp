@@ -3,7 +3,7 @@
  *        key changes or its program is withdrawn.
  *
  * WHY THIS FILE EXISTS. `ContentPrograms` promises that a refused pipeline costs one `vkCreateGraphicsPipelines`
- * attempt and one report instead of retrying the same failing state every frame (review 57). A fake device table
+ * attempt and one report instead of retrying the same failing state every frame. A fake device table
  * pins that contract without needing a GPU or provoking a real driver refusal: the pipeline creation stub answers
  * a refusal and counts every attempt.
  */
@@ -195,7 +195,7 @@ void main()
 
 TEST(VkContentProgramsTest, ADriverRefusedPipelineIsRememberedOncePerKey)
 {
-    // REVIEW 57: `buildPipeline` returned null on a driver refusal without remembering it, so a pipeline key the
+    // `buildPipeline` returned null on a driver refusal without remembering it, so a pipeline key the
     // driver kept refusing reached `vkCreateGraphicsPipelines` again on every frame that drew it. The refusal is
     // now stored per key (failure + sentence), answered without a driver call on the next lookup, and cleared when
     // the program is withdrawn. A full-screen key is a separate key and pays its own single attempt.

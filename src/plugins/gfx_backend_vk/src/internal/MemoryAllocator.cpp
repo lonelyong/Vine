@@ -173,6 +173,7 @@ const char8_t* memoryRefusalClause(const MemoryRefusal refusal) noexcept
     case MemoryRefusal::InvalidRequest: return u8"a resource asked for zero bytes of memory";
     case MemoryRefusal::NotOpen: return u8"device memory was asked for before the pool was opened";
     case MemoryRefusal::Internal: return u8"the pool could not place a resource in a block it had just made";
+    case MemoryRefusal::Count: break; // the sentinel is not a refusal (see MemoryRefusal)
     }
     return nullptr;
 }
@@ -211,7 +212,7 @@ struct MemoryAllocator::Impl {
         VkDeviceSize size{ 0 };
         MemoryTiling tiling{ MemoryTiling::Optimal };
         bool         live{ false };
-        std::uint64_t token{ 0 }; // Generation of this live range; 0 for free ranges (review 57).
+        std::uint64_t token{ 0 }; // Generation of this live range; 0 for free ranges.
 
         /** @brief Gets the first byte past this range. */
         VkDeviceSize end() const noexcept
@@ -240,11 +241,11 @@ struct MemoryAllocator::Impl {
     VkDeviceSize                      granularity{ 1 };
     MemoryBlockSizes                  block_sizes{};
     std::vector<std::unique_ptr<Block>> blocks{};
-    /// Block lookup by the id a slice carries (review 56): map/release/hostVisible find their block in O(1) instead of
+    /// Block lookup by the id a slice carries: map/release/hostVisible find their block in O(1) instead of
     /// walking every block the pool opened.
     std::unordered_map<std::uint32_t, Block*> blocks_by_id{};
     std::uint32_t                            next_block_id{ 1 };
-    /// Generation stamped on each live range and carried by its slice (review 57).
+    /// Generation stamped on each live range and carried by its slice.
     std::uint64_t                            next_slice_token_{ 1 };
 
     /**
@@ -380,7 +381,7 @@ struct MemoryAllocator::Impl {
         const bool  trailing = live.end() < free.end();
         const auto  at       = block.ranges.begin() + static_cast<std::ptrdiff_t>(index);
 
-        // IN PLACE, WITH NO TEMPORARY ALLOCATION (review 56): the old body built a `std::vector<Range>` for every
+        // IN PLACE, WITH NO TEMPORARY ALLOCATION: the old body built a `std::vector<Range>` for every
         // allocation. The three shapes are the same invariant the note states; an exact fit simply overwrites the row.
         if (!leading && !trailing) {
             *at = live;

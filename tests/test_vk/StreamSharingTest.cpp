@@ -599,7 +599,7 @@ TEST(VkResidencyTest, AnInstanceBufferEditedEveryFrameLeavesOneUpload)
 
 TEST(VkResidencyTest, AFrameWithManyDistinctStreamsUploadsEachOnceAndCountsThem)
 {
-    // REVIEW 55: the per-batch pending lookup is keyed by the bytes' identity (not a linear walk), and the live stream
+    // The per-batch pending lookup is keyed by the bytes' identity (not a linear walk), and the live stream
     // totals are maintained incrementally (not recomputed by walking the table on every `contentNumbers()` call). A
     // frame with many distinct buffers exercises both paths, and releasing one geometry proves the live counters move
     // with the table.
@@ -646,7 +646,7 @@ TEST(VkResidencyTest, AFrameWithManyDistinctStreamsUploadsEachOnceAndCountsThem)
 
 TEST(VkResidencyTest, SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding)
 {
-    // REVIEW 56: a frame-end sweep with several stale streams clears every affected geometry binding in one pass and
+    // A frame-end sweep with several stale streams clears every affected geometry binding in one pass and
     // then erases/parks each entry, instead of rescanning every geometry per stream. The visible contract is unchanged:
     // deleting every geometry drops every stream and leaves the geometry residency row at zero.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -693,7 +693,7 @@ TEST(VkResidencyTest, SweepingDeletedGeometriesWithdrawsEveryStreamAndBinding)
 
 TEST(VkResidencyTest, AFailedRepublishDoesNotLeaveTheGeometryKeyResident)
 {
-    // REVIEW 57: a geometry whose resident row had a hole (a released stream) is re-resolved through `republish`.
+    // A geometry whose resident row had a hole (a released stream) is re-resolved through `republish`.
     // When that republish fails, `failGeometry` replaces the row with a remembered failed entry - but the residency
     // key used to stay `Resident`, so no later frame could re-admit the key and observe the remembered refusal.
     GeometryDevice fixture;
@@ -766,7 +766,7 @@ TEST(VkResidencyTest, AFailedRepublishDoesNotLeaveTheGeometryKeyResident)
 
 TEST(VkResidencyTest, ReleasingABufferCancelsItsPendingStreamCopy)
 {
-    // REVIEW 57: an announced buffer release names every upload of it, including the one a frame recorded but has
+    // An announced buffer release names every upload of it, including the one a frame recorded but has
     // not proven yet. The pending copy used to stay in its batch, so `batchCompleted` published bytes the host had
     // already released; the next frame then found them resident instead of uploading again.
     GeometryDevice fixture;

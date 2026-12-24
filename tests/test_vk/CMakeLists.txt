@@ -148,7 +148,7 @@ set_tests_properties(vk_layout_literals PROPERTIES WORKING_DIRECTORY ${CMAKE_SOU
 
 # THE BUFFER IS CREATED IN ONE PLACE (.ai/design/vk-backend.md 2.13): `detail::createHostBuffer` applies the device's
 # `maxBufferSize` and the zero-size rule before `vkCreateBuffer`, and every stream / staging buffer / ring / readback
-# goes through it. A second `VkBufferCreateInfo` is a creation that skipped those rules (review 33 W1), so the check
+# goes through it. A second `VkBufferCreateInfo` is a creation that skipped those rules, so the check
 # runs with ctest beside the other vk gates.
 add_test(NAME vk_buffer_creation
 	COMMAND ${Python3_EXECUTABLE} scripts/check_vk_buffer_creation.py --root ${CMAKE_SOURCE_DIR})

@@ -574,7 +574,7 @@ TEST(VkResidencyTest, ReleasingAProgramLowersTheCompiledHalvesAndKeepsTheStreams
 
 TEST(VkResidencyTest, ReleasingAProgramWithSeveralVariantsDropsEveryVariantAndPipeline)
 {
-    // REVIEW 56: program withdrawal is indexed by program identity. One program drawn with an untextured and a textured
+    // Program withdrawal is indexed by program identity. One program drawn with an untextured and a textured
     // material compiles two variant rows and two pipelines under the same identity; releasing it once must drop both
     // rows and both pipelines (and the next frame must compile both again).
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -878,7 +878,7 @@ TEST(VkResidencyTest, ARefusedTextureUploadRecordsNothingSoTheFrameNamesNoDestro
 {
     // PREPARED, THEN RECORDED (`.ai/design/vk-backend.md` 2.23): a texture's bytes are built BEFORE the first command is
     // recorded, so a refused allocation releases what it built and leaves the caller's command buffer exactly as it
-    // found it. The defect this case kills (review 19 `Z15`): the staging was allocated INSIDE the recording loop, so a
+    // found it. The defect this case kills: the staging was allocated INSIDE the recording loop, so a
     // refusal came AFTER the barrier into TRANSFER_DST had been recorded - and the failure path then destroyed the image
     // that barrier named, while the frame went on to SUBMIT that command buffer (validation:
     // `VUID-vkDestroyImage-image-01000`; on a driver without the layer, undefined behaviour).
@@ -1554,7 +1554,7 @@ TEST(VkResidencyTest, ReleasingAGeometryNamesTheInstanceSliceItsPrimitivesDeclar
 
 TEST(VkResidencyTest, TwoDevicesEndTheirOwnEntryForOneSharedValue)
 {
-    // `T6` / review 43 `F1`: the residency probe is the value's OWN weak handle, and each device holds one of its own. Nothing
+    // `T6`: the residency probe is the value's OWN weak handle, and each device holds one of its own. Nothing
     // is shared between the two caches, so neither device's entry can look like an outside holder to the other - which
     // is exactly what the old entry did by holding a SHARE: two devices kept each other's rows alive for the session's
     // life, because each read the other's share as "somebody else still wants this".

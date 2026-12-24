@@ -43,7 +43,7 @@ vn::String surfaceRefusalSentence(SurfaceRefusal refusal);
  * @brief What ONE swapchain of this surface may be: the surface's answers resolved into one request.
  *
  * @details
- * - THE SURFACE IS THE AUTHORITY (review 29). `VkSurfaceCapabilitiesKHR` states the extent the presentation engine
+ * - THE SURFACE IS THE AUTHORITY. `VkSurfaceCapabilitiesKHR` states the extent the presentation engine
  *   presents at, the image count it allows, the composite modes it supports and the usages its images permit, and the
  *   format list states the format pairs it offers. This value is those answers RESOLVED: every field is INSIDE what
  *   the surface allows, narrowed by the three choices `surfaceSwapchain` states (which pair out of the list, one image

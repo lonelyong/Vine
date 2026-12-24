@@ -25,8 +25,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   direction keeps the answer single.
  * - WHY THE INPUT IS THIS MODULE'S AND NOT THE SDK'S. The SDK states only what every family can answer
  *   (what a pass declares, and the load/store ops `DynamicRendering` maps); a LAYOUT is one family's spelling of
- *   "this image is being written as colour", so it lives here with the table that consumes it (backlog T15,
- *   review 8 §4.7/§4.8).
+ *   "this image is being written as colour", so it lives here with the table that consumes it (backlog T15).
  *   A second API family replaces THIS TABLE and this input, not the seam.
  * - SYNCHRONISATION 2, NOT THE VULKAN-1.0 FORM. The floor is Vulkan 1.3, so a barrier is a
  *   `VkImageMemoryBarrier2` inside a `VkDependencyInfo` and is recorded by `vkCmdPipelineBarrier2`: the stage masks live

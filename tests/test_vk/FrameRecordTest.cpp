@@ -506,7 +506,7 @@ TEST(VkFrameRecordTest, APassWithNoEffectIsNotAScope)
 
 TEST(VkFrameRecordTest, APassWhoseDrawAnnouncesNoEffectIsNotClaimedOrBuilt)
 {
-    // REVIEW 57: a `PassDraw` present with neither an attachment policy nor a packet is still no effect (the SDK's
+    // A `PassDraw` present with neither an attachment policy nor a packet is still no effect (the SDK's
     // `passHasEffect`); the claim walk used to claim its target and build/clear it anyway while counting zero passes.
     auto backend = openBackend();
     ASSERT_NE(backend, nullptr);

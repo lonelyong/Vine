@@ -213,7 +213,7 @@ TEST(VkMemoryPoolTest, ManyTargetsShareThePoolBlocks)
 {
     // TWELVE ATTACHMENTS (six targets, a colour and a depth each) ARE TWELVE SLICES, NOT TWELVE ALLOCATIONS: the pool
     // creates a block when it has none, and every later slice is carved out of what already exists. This is the
-    // regression the review's F7 named - one `vkAllocateMemory` per image is what makes `maxMemoryAllocationCount`
+    // regression this pins - one `vkAllocateMemory` per image is what makes `maxMemoryAllocationCount`
     // reachable from a scene that is allowed to grow.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
@@ -519,7 +519,7 @@ TEST(VkMemoryAllocatorTest, FreeNeighboursMergeSoThePoolIsReused)
 
 TEST(VkMemoryAllocatorTest, ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly)
 {
-    // REVIEW 56: `takeAt` used to build a temporary `std::vector<Range>` on every allocation. It now overwrites the
+    // `takeAt` used to build a temporary `std::vector<Range>` on every allocation. It now overwrites the
     // free range in place and inserts at most two remainders through a small stack array. This case exercises the
     // exact-fit path (the second half fills the trailing free range exactly) and the split/remerge invariant.
     AllocationDevice fixture;
@@ -552,7 +552,7 @@ TEST(VkMemoryAllocatorTest, ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanl
 
 TEST(VkMemoryAllocatorTest, AStaleCopyOfAReleasedSliceCannotFreeTheNextAllocation)
 {
-    // REVIEW 57: `release` matched a live range only by (block, offset, size), so a copied slice of a released
+    // `release` matched a live range only by (block, offset, size), so a copied slice of a released
     // allocation could free a later allocation that reused the exact same warm-block range. Each live range now carries
     // a generation token and the slice copy must present the same token.
     AllocationDevice fixture;
@@ -584,7 +584,7 @@ TEST(VkMemoryAllocatorTest, AStaleCopyOfAReleasedSliceCannotFreeTheNextAllocatio
 
 TEST(VkMemoryAllocatorTest, BlocksAreFoundByIdAfterGrowthAndRelease)
 {
-    // REVIEW 56: `blockOf` used to walk every block for each map/release/hostVisible. Slices carry the block id, so
+    // `blockOf` used to walk every block for each map/release/hostVisible. Slices carry the block id, so
     // the pool now indexes blocks by id. Three whole-block slices force three blocks, then release two of them
     // (destroying those blocks and their index rows) and reuse the warm last block for a fourth allocation.
     AllocationDevice fixture;
@@ -727,7 +727,7 @@ TEST(VkMemoryAllocatorTest, LinearAndOptimalDoNotShareAGranularityPage)
 
 TEST(VkMemoryAllocatorTest, ARefusedBlockSaysWhichKindOfFailureItIs)
 {
-    // THE DEFECT THIS PINS (audit A1): `vkAllocateMemory`'s answer used to be collapsed into one "allocation failed", so
+    // THE DEFECT THIS PINS: `vkAllocateMemory`'s answer used to be collapsed into one "allocation failed", so
     // a LOST DEVICE was reported as an exhausted heap and the session kept running on a dead device. The four classes
     // below are four different repairs - rebuild the session, release content, escalate, fix the wiring - so they are
     // four answers, and the driver's own result travels with the report instead of being discarded.
@@ -780,7 +780,7 @@ TEST(VkMemoryAllocatorTest, ARefusedBlockSaysWhichKindOfFailureItIs)
 
 TEST(VkMemoryAllocatorTest, ARefusalSaysHowMuchRoomThePoolStillHas)
 {
-    // THE ANSWER AN "OUT OF MEMORY" REPORT NEEDS (audit A2): a heap that refuses a NEW block while the pool holds free
+    // THE ANSWER AN "OUT OF MEMORY" REPORT NEEDS: a heap that refuses a NEW block while the pool holds free
     // bytes has room too SHREDDED to use, and "256 KiB free, largest run 128 KiB" tells a host that releasing one big
     // resource helps while releasing small ones may not. Without those numbers the report says only "out of memory",
     // which is the answer a host cannot act on.
@@ -1027,7 +1027,7 @@ TEST(VkMemoryAllocatorTest, ABufferAboveTheDeviceBufferCeilingNeverReachesVkCrea
 TEST(VkMemoryAllocatorTest, AZeroByteBufferIsRefusedAsACallerDefect)
 {
     // VUID-VkBufferCreateInfo-size-00912: size 0 is an invalid create. The rule lives in the one factory now, so every
-    // caller inherits it - the readback path, which had no guard of its own, included (review 33 W3).
+    // caller inherits it - the readback path, which had no guard of its own, included.
     AllocationDevice fixture;
     if (!fixture.ready) {
         GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
@@ -1264,7 +1264,7 @@ TEST(VkMemoryFailureTest, AnExhaustedHeapIsOneReportWithItsNumbersAndTheSessionS
 
 TEST(VkMemoryFailureTest, ATargetRefusalCarriesItsCodeItsSubjectAndTheLimit)
 {
-    // A HOST ACTS ON THE VALUE, NOT ON THE SENTENCE (audit A3): the CODE says which refusal it is, the SUBJECT says
+    // A HOST ACTS ON THE VALUE, NOT ON THE SENTENCE: the CODE says which refusal it is, the SUBJECT says
     // which target, and the LIMIT says what to ask for instead. A target asking for a sample count that is not one the
     // device offers is the deterministic case - every device refuses 3, whatever its limit is.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });

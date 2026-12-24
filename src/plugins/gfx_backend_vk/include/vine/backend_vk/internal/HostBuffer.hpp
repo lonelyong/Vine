@@ -15,7 +15,7 @@ VN_BACKEND_VK_NS_BEGIN
  * - WHY FREE FUNCTIONS OVER BORROWED STATE: streams (cache side), the uniform ring (scratch side) and a readback all
  *   upload into the device's memory pool the same way, and neither side owns the pool - so the verbs take the device,
  *   the table and the allocator instead of belonging to a class that would then own somebody else's state.
- * - WHY ITS OWN HEADER (review 33 W1): the factory is about BUFFERS, not about content. `ReadbackStaging` needs it and
+ * - WHY ITS OWN HEADER: the factory is about BUFFERS, not about content. `ReadbackStaging` needs it and
  *   needs none of `ContentAbi.hpp`'s content vocabulary, and a unit kept low-level enough for a tool to use beside the
  *   plugin (C10) should not include the content ABI's header to create one buffer.
  * - THIS IS THE FRAMEWORK'S BUFFER RULE, STATED ONCE: streams, staging buffers, the uniform ring and a readback all

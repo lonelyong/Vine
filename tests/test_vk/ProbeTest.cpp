@@ -335,7 +335,7 @@ TEST(VkProbeTest, AProbeDeviceRefusesAWindowItDidNotMake)
  * - `WindowPresentTarget::setWindowHandle` is a MOVE, not a creation: a handle whose API this build cannot create a
  *   surface for leaves the target detached AND drops the binding, so `nativeHandle()` answers an invalid handle (see
  *   WindowPresentTarget) and the next announcement - the same window included - is a fresh attempt instead of the
- *   no-op an unchanged handle would otherwise be (the defect review F3 names).
+ *   no-op an unchanged handle would otherwise be (the defect this case pins).
  * - A surface that IS created owes its swapchain to the next acquire - the same rule a failed rebuild follows - so
  *   the re-announced window presents on the next frame without a new target.
  */

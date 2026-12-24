@@ -13,6 +13,7 @@
 
 #include <vine/backend_vk/backend_vk_global.hpp>
 #include <vine/backend_vk/internal/MemoryAllocator.hpp>
+#include <vine/backend_vk/internal/ReportEpisodes.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
 #include <vine/backend_vk/internal/TargetObjects.hpp>
 #include <vine/graphics/Diagnostics.hpp>
@@ -80,7 +81,7 @@ class VN_BACKEND_VK_API TargetTable final {
      *   against it rather than lowered (ADR-2026-11-14-sample-count-refused-not-lowered).
      * - EVERY DEFAULT BELOW IS THE FLOOR VULKAN GUARANTEES, NEVER A CEILING THE API ALLOWS: a table that was never
      *   handed a device's answer must under-promise (refuse what the device might serve) instead of accepting what it
-     *   may not (`G4`; review 28). The API ceiling is not a substitute for the device's own number.
+     *   may not (`G4`). The API ceiling is not a substitute for the device's own number.
      */
     struct Limits {
         std::uint32_t supported_sample_counts{ VK_SAMPLE_COUNT_1_BIT }; ///< The counts both attachments offer.
@@ -120,7 +121,7 @@ class VN_BACKEND_VK_API TargetTable final {
      *        pass has drawn into them.
      *
      * @details
-     * - WHY A VALUE AND NOT THE RECORD (`G10` / `G11`; audit A3-01). A reader that wants a target's facts without
+     * - WHY A VALUE AND NOT THE RECORD (`G10` / `G11`). A reader that wants a target's facts without
      *   waiting for the frames in flight (a readback's no-wait refusals) used to borrow the record from `lookup` and
      *   read its fields. That borrow cannot be made safe by documentation: `ensure` MUTATES the record in place (a
      *   resize rewrites `desc`, a rebuild destroys and recreates the attachments), `release` / `drain` hand it to the
@@ -268,7 +269,7 @@ class VN_BACKEND_VK_API TargetTable final {
      * @param target     The host's target (borrowed; its identity is the table's key).
      * @param lender_out Receives the strong lender share this call resolved (when @p target borrows), or null.
      *                   Kept by the claiming frame's `PassTarget` until the frame ends, so the park may destroy a
-     *                   released lender only after no frame still attaches its image (`review 57`).
+     *                   released lender only after no frame still attaches its image (``).
      * @return The record holding @p target's objects (shared, so a release announced right after this call parks it
      *         instead of destroying it), or null when the objects could not be built or do not fit the target.
      */
@@ -377,53 +378,31 @@ class VN_BACKEND_VK_API TargetTable final {
     TargetDesc wanted_scratch_{};
 
     /**
-     * @brief The refusal episodes one build can speak through, one per condition (see ReportOnce).
+     * @brief The build refusal causes, one episode each (see ReportEpisodes).
      *
      * @details
-     * - ONE EPISODE PER CONDITION, NOT ONE FOR "the target was refused": each cause has a different repair, so sharing
-     *   a flag would let the first refusal silence the next one.
-     * - `rearmAll` is the session boundary: a new `open` starts with nothing reported, while `ensure` ends each
-     *   episode at the place its condition stops being true.
+     * - ONE CAUSE PER CONDITION, NOT ONE FOR "the target was refused": each cause has a different repair, so sharing
+     *   an episode would let the first refusal silence the next one.
+     * - THE CAUSE ENUM IS THE TABLE: `episodes_` is sized and re-armed from this enum, so a new check adds its cause
+     *   here and its episode is part of `rearmAll()` without a second list. A cause ends at the place its condition
+     *   stops being true (`episodes_[BuildCause::...].rearm()`), while `rearmAll()` is the session boundary (`open`).
      */
-    struct Episodes {
-        /// A target with an unusable extent (0 in a dimension) was left unbuilt.
-        vn::graphics::ReportOnce size_unknown;
-        /// A target's extent is above the device's target ceiling.
-        vn::graphics::ReportOnce extent;
-        /// A target asked for a sample count this device does not offer.
-        vn::graphics::ReportOnce samples;
-        /// A multisampled target declared its depth readable on a device without a depth resolve mode.
-        vn::graphics::ReportOnce samples_depth;
-        /// A multisampled target tried to borrow its depth.
-        vn::graphics::ReportOnce borrow_samples;
-        /// A borrower named a lender this device has not built (or one with no depth).
-        vn::graphics::ReportOnce borrow_source;
-        /// A borrower named a lender whose multisampled depth has no single-sample picture.
-        vn::graphics::ReportOnce borrow_unreadable;
-        /// A borrower's extent differs from its lender's.
-        vn::graphics::ReportOnce borrow_extent;
-        /// A target asked for more colour attachments than the device (or the API) allows.
-        vn::graphics::ReportOnce too_many_colors;
-        /// A target asked for a colour format this device cannot serve as a target.
-        vn::graphics::ReportOnce color_format;
-
-        /** @brief Ends every build refusal episode: a new session says nothing it said before. */
-        void rearmAll() noexcept
-        {
-            size_unknown.rearm();
-            extent.rearm();
-            samples.rearm();
-            samples_depth.rearm();
-            borrow_samples.rearm();
-            borrow_source.rearm();
-            borrow_unreadable.rearm();
-            borrow_extent.rearm();
-            too_many_colors.rearm();
-            color_format.rearm();
-        }
+    enum class BuildCause : std::uint8_t
+    {
+        SizeUnknown,       ///< A target with an unusable extent (0 in a dimension) was left unbuilt.
+        Extent,            ///< A target's extent is above the device's target ceiling.
+        Samples,           ///< A target asked for a sample count this device does not offer.
+        SamplesDepth,      ///< A multisampled target declared its depth readable on a device without a depth resolve mode.
+        BorrowSamples,     ///< A multisampled target tried to borrow its depth.
+        BorrowSource,      ///< A borrower named a lender this device has not built (or one with no depth).
+        BorrowUnreadable,  ///< A borrower named a lender whose multisampled depth has no single-sample picture.
+        BorrowExtent,      ///< A borrower's extent differs from its lender's.
+        TooManyColors,     ///< A target asked for more colour attachments than the device (or the API) allows.
+        ColorFormat,       ///< A target asked for a colour format this device cannot serve as a target.
+        Count              ///< Not a cause: the number of causes.
     };
 
-    Episodes episodes_{};
+    ReportEpisodes<BuildCause> episodes_{};
 };
 
 VN_BACKEND_VK_NS_END

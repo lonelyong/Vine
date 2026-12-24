@@ -1,14 +1,14 @@
 /**
  * @brief The device floor is ONE predicate over what a device OFFERS, so the choice is testable without a driver.
  *
- * WHY THIS FILE EXISTS. `K3` of review 9 found device selection ranking BEFORE it filtered: the best-ranked physical
+ * WHY THIS FILE EXISTS. Device selection used to rank BEFORE it filtered: the best-ranked physical
  * device was picked, and only then were the API version, the 1.3 features and the EDS3 switches checked - each
  * failure reporting and shutting the session down, so a machine whose fastest device missed a floor lost the session
  * while a capable device sat in the list. The fix is a filter (`candidateRefusal`) applied to every candidate before
  * the ranking, and this file pins the predicate itself: two real GPUs are not available in CI, and a fabricated
  * `DeviceOffer` is what makes "the capable second device survives" a case instead of a hope on the test machine.
  *
- * THE SECOND DECISION PINNED HERE IS THE QUEUE CLOCK (review 30): `queueWritesTimestamps` answers from the CHOSEN
+ * THE SECOND DECISION PINNED HERE IS THE QUEUE CLOCK: `queueWritesTimestamps` answers from the CHOSEN
  * queue family's `timestampValidBits` and the device's period, and no CI machine has the shape that separates it from
  * the device-wide `timestampComputeAndGraphics` floor - so the rule is pinned over fabricated answers, like the floor.
  */
@@ -94,7 +94,7 @@ TEST(VkDeviceChoiceTest, TheRasterFloorNeedsTheExtensionAndEverySwitch)
 
 TEST(VkDeviceChoiceTest, ACapableSecondDeviceSurvivesTheFilterTheRankedFirstOneDoesNot)
 {
-    // THE TWO-GPU MACHINE (`K3`, review 9), stated as the filter sees it: the device the ranking would prefer misses a
+    // THE TWO-GPU MACHINE, stated as the filter sees it: the device the ranking would prefer misses a
     // floor and the one below it does not. The selection loop ranks only the survivors, so the second offer's `None`
     // is what makes it the chosen device - before the fix it was never looked at.
     DeviceOffer fastest;

@@ -278,7 +278,7 @@ class VN_BACKEND_VK_API ContentDraw final {
      *        sampled layout, the shadow view/sampler fallback, and the packed light and shadow blocks.
      *
      * @details
-     * - ONE PROLOGUE FOR TWO PATHS (`G1` / `G6`, review 55): a content draw and a full-screen draw resolve the same
+     * - ONE PROLOGUE FOR TWO PATHS (`G1` / `G6`): a content draw and a full-screen draw resolve the same
      *   shadow fallback, pack the same light block and build the same shadow block from the same packet facts; keeping
      *   that in one helper is what stops the two paths from drifting on the shadow ABI or the sampled layout.
      */

@@ -116,7 +116,7 @@ struct StreamCache::Impl {
 
     /// The books (see Progress): cumulative builds and releases, plus the live totals maintained at the one place an
     /// entry enters or leaves `streams` - so `progress()` is O(1) rather than a walk of every uploaded buffer on
-    /// every frame's `contentNumbers()` (review 55).
+    /// every frame's `contentNumbers()`.
     std::uint64_t stream_builds_{ 0 };
     std::uint64_t stream_bytes_{ 0 };
     std::uint64_t stream_releases_{ 0 };
@@ -244,7 +244,7 @@ struct StreamCache::Impl {
      *   channel segment the host has not filled) or a refusal (an instance list with no transforms) is the READER's
      *   decision, and it is the only one that can state it.
      * - A REFUSED UPLOAD IS REMEMBERED (@c StreamEntry::failed) at the revision it failed at, so a broken upload costs
-     *   one allocation attempt, one copy and one report - not one per frame (`G11`, review 19 `Z13`). A new revision is
+     *   one allocation attempt, one copy and one report - not one per frame (`G11`). A new revision is
      *   new bytes and therefore a new key: it retries.
      *
      * @param source   The buffer whose bytes are read (its lease is captured when an entry is created).
@@ -350,8 +350,8 @@ struct StreamCache::Impl {
      * @brief Removes one stream entry whose bindings have ALREADY been cleared, updates the books and parks its buffer.
      *
      * @details
-     * - THE SECOND HALF OF `withdrawStream`, split out so the bulk paths (`releaseBuffers` and `sweepUnheld`, review
-     *   56) clear every affected binding in ONE pass over the geometries and then erase each entry without rescanning
+     * - THE SECOND HALF OF `withdrawStream`, split out so the bulk paths (`releaseBuffers` and `sweepUnheld`) clear
+     *   every affected binding in ONE pass over the geometries and then erase each entry without rescanning
      *   every geometry per stream.
      *
      * @param entry The table iterator for the entry to erase (its readers were re-pointed by the caller).
@@ -398,7 +398,7 @@ struct StreamCache::Impl {
     }
 
     /**
-     * @brief Parks one pending entry whose bindings were ALREADY cleared (the bulk release path, review 57).
+     * @brief Parks one pending entry whose bindings were ALREADY cleared (the bulk release path).
      *
      * @param doomed The pending entry (null or bufferless entries are ignored).
      */
@@ -483,7 +483,7 @@ struct StreamCache::Impl {
      */
     void sweepUnheld()
     {
-        // COLLECT FIRST, CLEAR BINDINGS ONCE (review 56): withdrawing one stream at a time walked every geometry per
+        // COLLECT FIRST, CLEAR BINDINGS ONCE: withdrawing one stream at a time walked every geometry per
         // stale upload, so a frame end that collected many deleted buffers was quadratic. One pass clears every reader
         // of every stale entry; the second pass erases and parks them.
         std::vector<StreamTable::iterator> stale;

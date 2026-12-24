@@ -250,7 +250,7 @@ struct WindowTarget::Impl {
      */
     void destroySwapchain() noexcept
     {
-        // THE CHAIN IS OWED FROM HERE ON (`G4`, review 20 `Z23`): this is the ONE function that removes a chain, so the
+        // THE CHAIN IS OWED FROM HERE ON (`G4`): this is the ONE function that removes a chain, so the
         // flag that says "a build is due" is raised HERE rather than by each caller - `acquire` reads it to decide
         // whether to rebuild, and a caller that raised it by hand could forget, leaving a target with no chain and
         // nothing asking for one. Only a complete build (see createSwapchain) clears it.
@@ -310,7 +310,7 @@ struct WindowTarget::Impl {
             return false;
         }
 
-        // THE LISTING CALL IS THE AUTHORITY ON ITS OWN COUNT (`G4`, review 31): the vector is sized by the count the
+        // THE LISTING CALL IS THE AUTHORITY ON ITS OWN COUNT (`G4`): the vector is sized by the count the
         // SECOND call writes, so the resolver sees exactly the pairs the driver listed - a list that shrank between the
         // two calls is not padded with entries nobody named, and a surface that now lists none reaches the
         // `SurfaceRefusal::NoFormats` answer below instead of a second sentence spoken here.
@@ -330,7 +330,7 @@ struct WindowTarget::Impl {
             return false;
         }
         formats.resize(format_count);
-        // WHAT THIS SURFACE MAY BE, AS ONE VALUE (see `surfaceSwapchain`, review 29): the format pair, the extent, the
+        // WHAT THIS SURFACE MAY BE, AS ONE VALUE (see `surfaceSwapchain`): the format pair, the extent, the
         // image count and a composite mode - every field inside what the surface allows, and each chosen by the one
         // rule the function states - so the request below restates nothing it has not read, and refuses before
         // `vkCreateSwapchainKHR` what the surface already said no to.
@@ -341,7 +341,7 @@ struct WindowTarget::Impl {
                              requested_height > 0 ? static_cast<std::uint32_t>(requested_height) : 0U);
         if (!shape.ok()) {
             // THE CAUSE'S OWN SENTENCE (`surfaceRefusalSentence`): one place spells each refusal, and none of them is
-            // repeated in this function (review 31).
+            // repeated in this function.
             if (why != nullptr) {
                 *why = surfaceRefusalSentence(shape.refusal);
             }
@@ -533,7 +533,7 @@ bool WindowTarget::acquire(vn::String* why)
         }
         return false;
     }
-    // THE GUARD ASKS THE WINDOW, NOT THE CHAIN (`G1` / `G4`, review 20 `Z23`). `ready()` answers "a chain exists right
+    // THE GUARD ASKS THE WINDOW, NOT THE CHAIN (`G1` / `G4`). `ready()` answers "a chain exists right
     // now", and `createSwapchain` destroys the old chain BEFORE it builds the new one - so every way a rebuild can fail
     // (a zero extent, a refused `vkCreateSwapchainKHR`, a refused depth-image allocation) left an attached target with
     // no chain, and a guard on `ready()` refused it forever: the only call that could repair it was the call the guard
@@ -568,7 +568,7 @@ bool WindowTarget::acquire(vn::String* why)
         // signal are valid, and what the code states is that the chain no longer matches the surface - so this frame
         // draws and presents from it, and the NEXT acquire builds the replacement. Answering it as a failure dropped a
         // usable image, paid a device idle plus a full rebuild inside the frame, and made a second rebuild (with its own
-        // ways to fail) part of a healthy resize (review 20 `Z24`).
+        // ways to fail) part of a healthy resize.
         if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
             impl->image_index    = index;
             impl->image_acquired = true;
@@ -692,7 +692,7 @@ void WindowTarget::recordPresentTransition(const VkCommandBuffer commands, Barri
     // call (see BarrierPlan::transitionImage). The table owns the layouts, the stage masks and the access masks, so this
     // function names none of them and cannot pair a layout with the wrong mask. The next acquire of this image then
     // starts from Present (see beginPass). The tally counts this dependency with the frame's other recorded barriers
-    // (review 57: the present transition used to be invisible to `Device::recordingNumbers`).
+    // (the present transition used to be invisible to `Device::recordingNumbers`).
     (void)transitionImage(*impl->device.table,
                           commands,
                           impl->images[impl->image_index],
@@ -807,7 +807,7 @@ void WindowTarget::setWindowHandle(const vn::windowing::NativeWindowHandle nativ
     // A SURFACE THAT CANNOT BE CREATED IS DIFFERENT: no later call can present on it, so the target detaches AND
     // DROPS THE BINDING it could not serve. Clearing the handle is what makes the host's next announcement - the SAME
     // window included - a fresh attempt; keeping it would trip the `handle == native_handle` early return above and
-    // leave the target permanently detached (the defect review F3 names).
+    // leave the target permanently detached (the defect this guard exists for).
     impl->handle   = {};
     impl->detached = true;
 }

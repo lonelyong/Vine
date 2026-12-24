@@ -4,10 +4,10 @@
  *
  * WHY THIS FILE EXISTS. The window path needs a real surface, so `WindowPresentTest` can only exercise the answers THIS
  * machine's surfaces give - every one of them supports colour attachments, prefers an 8-bit sRGB pair and states a
- * current extent. The resolution is a pure function of the surface's answers (review 29), so the synthetic table below
+ * current extent. The resolution is a pure function of the surface's answers, so the synthetic table below
  * pins the branches no desktop produces: the `VK_FORMAT_UNDEFINED` sentinel, a free surface's clamp, the image-count cap,
  * the composite-alpha fallback, the format RANK (which pair wins when a surface lists several) and the one refusal that
- * means "this surface cannot be drawn into". Each refusal's sentence is pinned beside its value (review 31), because a
+ * means "this surface cannot be drawn into". Each refusal's sentence is pinned beside its value, because a
  * cause that reaches a host without its words is a cause the host cannot act on.
  *
  * THE PREMISE OF EVERY CASE IS A SURFACE THAT ALLOWS A WINDOW TARGET: `allowedCapabilities()` states one, and each case

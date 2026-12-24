@@ -468,7 +468,7 @@ class FrameHead final {
     VkSampler shadow_sampler{ VK_NULL_HANDLE };
     /// Whether the frame-level texture facts above have been resolved for this head (see
     /// ContentPlanner::resolveTextures): the stand-ins, their sampler and the shadow sampler are the same for every
-    /// packet of one frame, so they are asked of the cache once per head, not once per draw packet (review 55).
+    /// packet of one frame, so they are asked of the cache once per head, not once per draw packet.
     bool texture_facts_resolved{ false };
     /// The shadow sampler's refusal sentence when it could not be served; empty when it was served or the cache was
     /// not up. Kept on the head so every packet of the frame still reports the same frame-level refusal.

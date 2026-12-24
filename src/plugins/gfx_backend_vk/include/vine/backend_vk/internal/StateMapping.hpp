@@ -32,7 +32,7 @@ VN_BACKEND_VK_NS_BEGIN
  *     judges the winding with the sign of the polygon's area in FRAMEBUFFER coordinates, whose y axis points DOWN, so
  *     the SDK's counter-clockwise front face is the device's COUNTER-CLOCKWISE polygon - the two names agree, and
  *     @ref kFrontFace states the same word as the SDK.
- *     THIS WAS MEASURED, NOT DERIVED (review 17: `VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace`): the old
+ *     THIS WAS MEASURED, NOT DERIVED (`VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace`): the old
  *     value was CLOCKWISE on the reasoning that the Y flip turns CCW into CW, and the case showed `gl_FrontFacing`
  *     reporting FALSE for an SDK front face and TRUE for a mirrored one - which also made every `CullMode::Back` cull
  *     the face it was told to keep. A winding argument about a coordinate system that flips is exactly the argument

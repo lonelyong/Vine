@@ -331,7 +331,7 @@ TEST(VkPipelineCacheFileTest, AnotherFormatVersionOrEmptyBlobIsRefused)
 
 TEST(VkPipelineCacheFileTest, TwoWritersToOneDirectoryKeepOneWholeBlob)
 {
-    // REVIEW 57: every writer used the same `<name>.tmp`, so two devices or processes sharing a directory could
+    // Every writer used the same `<name>.tmp`, so two devices or processes sharing a directory could
     // truncate/rename each other's temporary file and publish a half-written cache. Each write now uses its own temp.
     TempDirectory directory;
     const auto    key = foreignKey();
@@ -354,7 +354,7 @@ TEST(VkPipelineCacheFileTest, TwoWritersToOneDirectoryKeepOneWholeBlob)
 
 TEST(VkPipelineCacheFileTest, AnUnreadableDirectoryIsNotMissing)
 {
-    // REVIEW 57: `exists(path, error)` returning false with an error was classified as Missing, so the device treated
+    // `exists(path, error)` returning false with an error was classified as Missing, so the device treated
     // a path error as a clean first run instead of reporting the file it could not inspect.
     TempDirectory      directory;
     const std::string  too_long(5000U, 'x'); // exceeds the platform filename limit, so stat reports an error

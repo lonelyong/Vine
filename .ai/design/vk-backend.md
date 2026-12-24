@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **366 cases / 54 suites** (2026-12-24).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **368 cases / 55 suites** (2026-12-24).
 
 ### 1.2 Goals
 
@@ -128,7 +128,7 @@ and every cache has a witness a test can read.**
   values that lived at one address are two keys, and the row for the first can never be found by the second: the address-vs-identity guard every lookup used to
   carry is DELETED rather than documented (`C8` is now the key itself). The upload table is the exception, because a `Buffer` names nothing: there the weak handle is
   what keeps the address honest, and a fresh `Buffer` starts at revision 0, so an entry keyed by a predecessor's address used to answer for the new object's
-  bytes **silently** - the revision check passed (review 19 `Z12`). The liveness half (why a weak handle and not a share) is
+  bytes **silently** - the revision check passed. The liveness half (why a weak handle and not a share) is
   `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`.
 - **The unit of residency is the uploaded bytes, not the reader** (`T74`, `G1` / `G6`): one `StreamEntry` per `(Buffer, revision)` owns one `VkBuffer` and the
   whole buffer's bytes; a geometry entry holds `ChannelBinding` / `IndexBinding` **shares** - where in that upload it reads (`offset`, `first_index`, counts) -
@@ -148,7 +148,7 @@ and every cache has a witness a test can read.**
   frame end at which nothing **outside the table** can ask for it any more (`StreamCache::sweepUnheld`, called from `endFrame` after `sweepUnheldGeometries` dropped the
   bindings). For an upload that question is the bytes' own answer (`StreamEntry::sourceIsStale`: the buffer ended, or it moved past the entry's revision), which is
   why an upload holds a **lease** of the buffer and not a share: a share would keep the buffer alive for as long as the entry exists, so "the host let go" could
-  never be observed, and a second device's entry would look like an outside holder (review 43 `F1`). A binding that still names such an entry can only read the
+  never be observed, and a second device's entry would look like an outside holder. A binding that still names such an entry can only read the
   PREVIOUS revision, so it is not a reader: withdrawal clears every binding that names it COPY-ON-WRITE (`withdrawStream`
   runs `clearBindings`, the body `dropUploads` uses for the same reason) and ends the entry - from a stale lookup, a host
   release or the frame-end sweep alike - which is what makes an edit no later frame draws leave no `VkBuffer` behind. It is the only arm an instance stream has - its reader is a
@@ -156,10 +156,10 @@ and every cache has a witness a test can read.**
   (`VkResidencyTest.AnInstanceBufferEditedEveryFrameLeavesOneUpload`, `AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce`). Cost: one walk of the stream
   table per frame, O(entries), under the lock `endFrame` already takes; the binding clear runs only for an entry that IS stale, one entry copy per geometry that
   named it (`../decisions/ADR-2026-11-27-a-held-entry-is-withdrawn-at-the-frames-end.md`). A host release also cancels matching
-  PENDING copies in every batch (`dropUploads`, review 57): they are erased, their bindings already cleared, and their
+  PENDING copies in every batch (`dropUploads`): they are erased, their bindings already cleared, and their
   device-local buffers parked, so a later `batchCompleted` cannot publish bytes the host released; `ContentImages` counts
   every dropped resident/pending row in its `released` progress figure.
-- **A refused fill is remembered** (`G11`, review 19 `Z13`): `StreamEntry::failed` records the revision an upload failed
+- **A refused fill is remembered** (`G11`): `StreamEntry::failed` records the revision an upload failed
   at, so a broken stream answers null from then on - one report, no second allocation or copy - exactly as
   `ProgramEntry::failed` and `GeometryEntry::failed` already behave. A NEW revision is new bytes, so it retries there,
   and a host's `releaseContent(Geometry)` forgets the refusal of every buffer its shape reads.
@@ -168,12 +168,12 @@ and every cache has a witness a test can read.**
 
 - **What it is**: the ATTACHMENT SET is decided by the **shape** (colour / depth formats, sample count); images and views by the **extent**. `planTarget`
   therefore answers Rebuild / ResizeInPlace / Repair (`TargetDecision`; this module's `TargetPlan.hpp` is the unit, `planTarget` the verb). `Repair` is only
-  the unusable extent (`SizeUnknown`): a never-built record has no attachments and answers `Rebuild` (review 57; the former
+  the unusable extent (`SizeUnknown`): a never-built record has no attachments and answers `Rebuild` (the former
   `Repair/Bootstrap` branch was removed rather than overridden in `TargetTable`).
 - **Why**: `G1` (shape and size are two concepts) + `G9` (a new format or sample count only extends the shape table) + `G10` (a resize pays no recompile).
 - **Boundary**: `ResizeInPlace` keeps the shape, and the shape is the WHOLE pipeline key half that describes the attachments; `Rebuild` is the only path that changes
   it. Nothing is created per attachment set any more, so a load op cannot split the set into variants (see §2.7 and `F4`).
-  **Depth readability is a build input beside the shape** (`TargetDesc::sampled_depth`, review 54 F1): a promotion change
+  **Depth readability is a build input beside the shape** (`TargetDesc::sampled_depth`): a promotion change
   decides whether a multisampled target owns a resolve picture and whether a full-screen source binds a depth at all, so
   `planTarget` answers `Rebuild` when only that bit moved - extent and formats equal - and the rebuild keeps the
   pipelines. Witness: `CoreTargetPlanTest.ADepthPromotionChangeRebuildsTheTarget` and
@@ -204,7 +204,7 @@ and every cache has a witness a test can read.**
   absent, so the next pass transitions it back (`VkShadowTest.ASingleSampledMapDrawnAgainStatesItsDepthAgain`). A `shareDepth`
   target states the LENDER's record for that image - one image, one layout record, observed WEAKLY by the borrower
   (`TargetObjects::depth_lender`) while the claiming frame's `PassTarget` keeps the lender strong until the pass ends
-  (review 57; a self-borrow or a borrow of a lender that itself borrows is refused, and the extent check reads the built
+  (a self-borrow or a borrow of a lender that itself borrows is refused, and the extent check reads the built
   lender's record) - with the borrow indirection inside the record's own accessors - and the barrier that follows
   transitions nothing and is recorded for exactly that reason: it is the execution dependency between the lender's pass and the
   borrower's LOAD. A failed frame logs the lender's previous record before a borrowing pass opens and restores it from the
@@ -227,7 +227,7 @@ and every cache has a witness a test can read.**
 - **A LAYOUT IS ONE SPELLING, AND EVERY COMMAND THAT NAMES ONE READS THE TABLE**: the barrier is not the only command
   that states where an image is - the rendering attachment info (`imageLayout` / `resolveImageLayout`), a descriptor's
   `imageLayout`, a copy's layout argument and an image's creation `initialLayout` name one too, and each used to spell a
-  raw `VK_IMAGE_LAYOUT_*` constant of its own (fourteen places in seven files when the seam was audited, review 26). They
+  raw `VK_IMAGE_LAYOUT_*` constant of its own (fourteen places in seven files when the seam was audited). They
   now read `stateOf(...).layout` / `transferReadState()` / `transferWriteState()` - and a consumer that repeats the value
   (a draw's texture slots) takes it once - so a row and its consumer cannot drift, and
   `scripts/check_vk_layout_literals.py` (ctest `vk_layout_literals`)
@@ -244,7 +244,7 @@ and every cache has a witness a test can read.**
   only for the LAST writer of the target this frame, a fact the frame head settles over its claimed passes
   (`PassTarget::hasLaterWriter`). Keying the resolve on "this target is multisampled" - true of EVERY pass into it -
   made each pass resolve and store its samples `DontCare` while the next pass LOADed them, i.e. blended onto content
-  nobody wrote; an immediate-mode driver hides that (the bytes survive), a tiler does not (review 41 `V1`).
+  nobody wrote; an immediate-mode driver hides that (the bytes survive), a tiler does not.
   `resolveAttachmentOps` is the
   one rule that turns `AttachmentPolicy` (the group flags, plus the per-attachment `color_ops` / `depth_op` an author states)
   into those entries; the neutral ops are mapped by `DynamicRendering`'s `loadOpOf` / `storeOpOf`, which is what makes those two
@@ -283,7 +283,7 @@ and every cache has a witness a test can read.**
   `memoryStats` and `pipelineCacheReport`; every "cannot" has its own `ReportOnce`.
 - **Why**: `G4` (a field says what it is) + `G11` (the host can tell "did not happen" from "happened and was 0").
 - **Boundary**: `ReportOnce`'s `rearm` is called at the place where the condition ends, not cleared wholesale at shutdown (otherwise the next session's first refusal
-  would be swallowed by the previous session's silence).
+  would be swallowed by the previous session's silence). A set of episodes is indexed by its cause enum, so `rearmAll` is the enum's walk and not a second list (§2.31).
 
 ### 2.9 The location is the host's, the format is the backend's
 
@@ -365,7 +365,7 @@ and every cache has a witness a test can read.**
   vocabulary); the numbers are added by the device. The pool builds the report under its lock and calls the sink after releasing it, because a host diagnostic
   route may call back into the pool or the device; `HostBuffer`'s factory forwards the pool's refusal from both its creation check and the allocation that follows.
   A caller that holds another lock across an allocation (a target build holds `TargetTable`'s map lock) opens a thread-local
-  `MemoryFailureBatch`: reports from that thread are captured and delivered through `MemoryAllocator::deliverFailure` after the lock is released (review 57).
+  `MemoryFailureBatch`: reports from that thread are captured and delivered through `MemoryAllocator::deliverFailure` after the lock is released.
 - **Why**: `allocate` has six call sites and five of them need only "did it work" — handing the reason back means asking every call site to remember to use it, and they
   will not. That is exactly the defect that was fixed: `vkAllocateMemory`'s `VkResult` was dropped and **device loss was read all the way through as "out of video
   memory"**, with the host retrying on a dead device (audit `A1`).
@@ -378,25 +378,25 @@ and every cache has a witness a test can read.**
   sentence, and the host knows from it that releasing one large resource helps and releasing small ones may not. **There is no reclamation ladder**: nothing in the pool
   can be evicted (a release already destroys wholly empty blocks, keeping at most one as a cache), and what really frees video memory is the host's `releaseContent`, so
   the honest move is to say why it is not enough rather than to grow a mechanism that pretends it can make room (`G8`).
-- **The device's single-allocation ceiling is refused before the driver is asked** (review 32): every block is one `vkAllocateMemory`, and `allocationSize` must be at
+- **The device's single-allocation ceiling is refused before the driver is asked**: every block is one `vkAllocateMemory`, and `allocationSize` must be at
   most the memory type's heap (`VUID-vkAllocateMemory-pAllocateInfo-01713`) and at most `VkPhysicalDeviceMaintenance3Properties::maxMemoryAllocationSize` (a platform
   ceiling "even if there is more space available in the heap", spec floor 1 GiB). A request above the smaller of the two is `BeyondAllocationLimit` — the resource must
   shrink, and releasing content cannot help — and every block is clamped inside the same ceiling so a 64 KiB rounding cannot cross it. Both facts are read where the
   pool opens (`initialize()`: the memory properties and one `vkGetPhysicalDeviceProperties2` for maintenance3); a stated 0 means "not read", not "nothing fits".
-- **The device's single-buffer ceiling is refused in the same place, before `vkCreateBuffer`** (review 33): `VkBufferCreateInfo::size` must be at most
+- **The device's single-buffer ceiling is refused in the same place, before `vkCreateBuffer`**: `VkBufferCreateInfo::size` must be at most
   `VkPhysicalDeviceMaintenance4Properties::maxBufferSize` (`VUID-VkBufferCreateInfo-size-06409`, spec floor 1 GiB) - an INVALID call rather than a failed one, and the
   failure a caller would see above it (a refused or clipped allocation) reads as driver pressure. `MemoryAllocator::acceptsBufferSize` answers it (and the zero-size
   rule, `VUID-VkBufferCreateInfo-size-00912`) and reports a refusal through the same sink as `BeyondBufferLimit`, carrying the ceiling in `limit_bytes`; the two
   ceilings are read in ONE `vkGetPhysicalDeviceProperties2` call (maintenance3 + maintenance4 chained) because they are the same kind of device answer about one
   resource's size. It is a command, not an accessor: no memory changed hands, and a caller's own "could not be uploaded" cannot tell "shrink it" from "the device is
   full".
-- **One buffer factory** (review 33): `detail::createHostBuffer` / `destroyBuffer` in `HostBuffer.hpp` are the only place a `VkBuffer` is created or released in this
+- **One buffer factory**: `detail::createHostBuffer` / `destroyBuffer` in `HostBuffer.hpp` are the only place a `VkBuffer` is created or released in this
   backend - streams, staging buffers, the uniform ring and a readback all come through them, so every creation rule (the two ceilings above, the binding, the mapping
   policy) is stated once. The rule used to be spelled three times (the factory, a verbatim copy in `ContentImages`, an inline sequence in `ReadbackStaging`, which had
   no zero-size guard), and the copy is how a rule gets added to one path and missed by another; `scripts/check_vk_buffer_creation.py` (ctest `vk_buffer_creation`)
   fails the day a `VkBufferCreateInfo` appears in code anywhere else under the plugin. The verbs have their own header because they are about buffers, not about the
   content ABI - `ReadbackStaging` includes the factory without the content vocabulary (`C10`).
-- **Allocation reports are captured across the target table's build lock** (review 57): `TargetTable::ensure` holds
+- **Allocation reports are captured across the target table's build lock**: `TargetTable::ensure` holds
   `map_mutex_` while building attachments, and an allocation failure inside it reaches the host sink synchronously. A
   `MemoryFailureBatch` thread-local capture defers those reports until `ensureLocked` returns; `ensure` then forwards
   them through `MemoryAllocator::deliverFailure` outside the map lock, so a host sink may re-enter `peek` / `release`
@@ -437,7 +437,7 @@ and every cache has a witness a test can read.**
 - **The two halves of the gate**: a report call that **constructs** a diagnostic (≥3 arguments) must write a code; one that **forwards** a `RenderDiagnostic`
   (`reportDiagnostic(diagnostic)`) does not count — the code travels inside the value and a sink cannot drop it. `check_diagnostic_formats.py` checks the registry both
   ways at once: what is used must be registered, and what is registered must be used by some builder / code table / report.
-- **A dropped light is NOT a refusal** (review 41 `V5`, 2026-12-03): a draw that announces more typed lights than the block carries is still recorded, so the
+- **A dropped light is NOT a refusal** (2026-12-03): a draw that announces more typed lights than the block carries is still recorded, so the
   overflow cannot travel in `ContentRefusal` (first reason wins, and the draw was not refused). `ContentDraw::record` / `recordFullscreen` answer the two counts
   instead (`ContentDraw::LightCounts`: enabled non-ambient lights announced, and how many the block represents - the synthesized ambient fill excluded on the
   block's side, and a typed light the block could not carry counted as dropped), and the device reports ONE `ChannelIgnored` per driver episode
@@ -507,7 +507,7 @@ and every cache has a witness a test can read.**
   `FrameScratch`, the rest from `caches.numbers()` (one hold composing `ContentPrograms::Progress` / `ContentGeometry::Progress` / `ContentImages::Progress`). The
   single-session semantics are value for value what they were before the split (`test_vk` green).
 - **Frame-head storage reuse and its witness (I-02)**: `FrameHead`'s pass, packet and plan slots are `clear()`ed rather
-  than rebuilt (`storageGrows()` increases only when capacity is short - review 50 made the packet and plan slots follow
+  than rebuilt (`storageGrows()` increases only when capacity is short; the packet and plan slots follow
   the same rule, so `clear()` keeps their element storage and a steady frame performs no allocation for the head);
   `Device::frameHeadStorageGrows()` exposes it to tests, and `VkFrameHeadTest.ASteadyFrameDoesNotGrowTheHeadsStorage`
   pins it with "3 warm-up frames, then 5 unchanged" while
@@ -515,7 +515,7 @@ and every cache has a witness a test can read.**
   stream-binding pointers survive `clear()`). **It proves the head's storage reuse only**, not a whole frame allocating
   nothing (pipeline keys and content caches have their own allocations, which this page neither claims nor measures).
   `planCommand` clears with `plan.clear()` rather than releasing and rebuilding the reused vector per command.
-- **Frame-level texture facts are resolved once per head** (review 55): the stand-ins, their sampler and the shadow
+- **Frame-level texture facts are resolved once per head**: the stand-ins, their sampler and the shadow
   sampler are the same for every draw packet of one frame, so `ContentPlanner::resolveTextures` fills them on the head
   once (`FrameHead::texture_facts_resolved`) and later packets reuse them; a shadow-sampler refusal is kept on the head
   (`shadow_sampler_refusal`) so every packet still reports the same frame-level refusal. The image cache's own lookup
@@ -527,7 +527,7 @@ and every cache has a witness a test can read.**
   `sampler_lookups` counters), `VkContentImagesTest.SamplerCacheReusesEqualStatesAndRefusesInvalidOnes`,
   `VkContentImagesTest.TwoTexturesInOneBatchAreBothPendingAndPublished`,
   `VkResidencyTest.AFrameWithManyDistinctStreamsUploadsEachOnceAndCountsThem`.
-- **Cache and pool hot-path lookups are indexed (review 56)**: `ContentPrograms` groups its variant rows and pipelines
+- **Cache and pool hot-path lookups are indexed**: `ContentPrograms` groups its variant rows and pipelines
   by program identity (`program_variants` / `program_pipelines`), so `withdrawProgram` and the frame-end sweep touch
   one identity's rows instead of walking every resident program and pipeline, and the sweep reads each identity once.
   `ContentImages` keeps one resident row per texture id in a `resident_by_id` index, so promotion and release find the
@@ -544,7 +544,7 @@ and every cache has a witness a test can read.**
   `VkContentImagesTest.ManyTexturesInOneBatchPromoteAndReplaceByIdentity`,
   `VkMemoryAllocatorTest.ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly`,
   `VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`.
-- **Release, compiler and persistence edges (review 57)**: `StreamCache::releaseBuffers` cancels pending stream copies
+- **Release, compiler and persistence edges**: `StreamCache::releaseBuffers` cancels pending stream copies
   in every active batch as well as resident rows (parking their buffers and counting releases), so a release announced
   before `batchCompleted` cannot be resurrected; `ContentImages::releaseTexture` adds every dropped entry to
   `Progress::releases`, and the sampler/shader metadata rules follow the built record rather than a stale declaration
@@ -616,7 +616,7 @@ and every cache has a witness a test can read.**
   release announced right after the call parks the record instead of destroying it — **and the pass handle keeps it** (§2.20), so the record cannot be destroyed while a
   frame that already resolved it is still recording. A borrowed target also returns the strong LENDER share through `ensure`'s `lender_out` (only on a non-null answer),
   which the frame's `PassTarget` holds for the pass; the table's record observes its lender weakly, so releasing the lender is not pinned by an unused borrower
-  (review 57). **The refusal report is spoken outside the map lock**: `ensureLocked` builds the diagnostic under it (where the episode lives) and `ensure` hands the copied
+  . **The refusal report is spoken outside the map lock**: `ensureLocked` builds the diagnostic under it (where the episode lives) and `ensure` hands the copied
   sink the value after unlocking, so a host report route calling `peek` / `release` back into the table cannot deadlock. Allocation reports raised inside the locked
   build travel the same way through a thread-local `MemoryFailureBatch`.
   Witnesses: `TargetTableTest.EnsureWithoutASessionAnswersNoRecord` (the refusal is the same spelling — a null record, no entry),
@@ -624,7 +624,7 @@ and every cache has a witness a test can read.**
   `VkMultiSessionTest.AReleaseRacingTheFramesClaimsNeverLeavesAPassWithoutATarget` (the interleaving is not forced; every interleaving must have a legal answer) and
   `VkMultiSessionTest.APassHandleKeepsItsTargetAliveAfterARelease` (the park's release act runs first, then the handle still names a live record — ASan reports a
   heap-use-after-free with the old borrowing handle), `VkContentTargetTest.ReleasingALenderTargetDoesNotPinItsImagesBehindABorrower` (weak observation) and
-  `VkContentTargetTest.ABorrowChainAndASelfBorrowAreRefused` / `ABorrowExtentIsCheckedAgainstTheBuiltLender` (borrow graph rules, review 57).
+  `VkContentTargetTest.ABorrowChainAndASelfBorrowAreRefused` / `ABorrowExtentIsCheckedAgainstTheBuiltLender` (borrow graph rules).
 - **Why one table**: the map and the claims answer the same question — "what is this target now, and who may touch it". With two tables a release had to do half in each place
   and a test had to drive two objects at once (`G1`); merged, `release(target)` is one call ("the entry leaves the map + the record goes to the park") and `drain()` clears
   records and claims together. The claim books still hold their own lock (another driver's per-pass claim must not queue behind one build). The driver keeps one
@@ -635,7 +635,7 @@ and every cache has a witness a test can read.**
   window belongs to one session (`WindowOccupied`).
 - **When a conflict happens**: once two drivers are lent out by `RenderDevice::createFrameDriver()`, the conflict is exercised by a claim set impersonating "another driver" and by
   `VkMultiSessionTest`'s concurrent cases; a single driver never conflicts.
-- **The borrow graph and target records are validated by their built facts (review 57)**: a borrow chain is refused
+- **The borrow graph and target records are validated by their built facts**: a borrow chain is refused
   (`borrow_source_unreadable`) because a lender that borrows owns no single-sample picture; a self borrow is refused by
   name (`borrow_source_missing`) before it can form a `shared_ptr` cycle; the extent check compares the built lender's
   dimensions, not current host declarations; and an unbuilt record that matches the requested shape takes the Rebuild
@@ -665,7 +665,7 @@ and every cache has a witness a test can read.**
     pipeline here comes from `buildPipeline`, which declares the same twelve dynamic states - so the value the buffer
     holds is still one the new pipeline reads, and a pass that alternates two pipelines pays one command per bind
     instead of re-stating everything
-    (review 9 `K6`). It is reset by `beginFrame()` alone, because every frame begins a new command buffer.
+    . It is reset by `beginFrame()` alone, because every frame begins a new command buffer.
   * **THE FRAME NAMES ITSELF** (`Device::debugMarkers`): one `VK_EXT_debug_utils` region around the frame and one around
     each pass, named from `RenderPass::name` - so a capture tool's tree, the host's `PrepareReport` and
     `FrameReport::timing`'s per-pass entries all use the same names.
@@ -688,7 +688,7 @@ and every cache has a witness a test can read.**
 
 - **What it is**: the frame body used to keep four descriptions of "the pass about to run" - a local `Runnable` list,
   `FrameHead::Pass`, `PassAttachmentSet` and `PassAttachmentOps` - plus the `pass_position` / `pass_index` arithmetic that kept the
-  indexings in step. `FrameHead::Pass` now carries the frame facts (`entry`, `draw`, `target`, and - since review 9 -
+  indexings in step. `FrameHead::Pass` now carries the frame facts (`entry`, `draw`, `target`, and
   what the pass READS): the walk claims them, the head resolves the plans into the same slots while it holds the cache
   lock, and the recorder walks that one array. **A
   pass' attachment set is itself a value** (`PassTarget`): the off-screen set and the window's acquired image answer the
@@ -700,7 +700,7 @@ and every cache has a witness a test can read.**
   only the images' destruction against the frames that were **submitted** - the one window a handle cannot cover. Before
   this the handle borrowed both halves and a record survived a frame only because a frame body never runs beside a
   submission: an implicit mechanism no type stated. The pass' COMPATIBILITY is BORROWED from the record the handle
-  keeps alive (the window caches its own with the chain's format) rather than copied per pass (review 54 F6): the
+  keeps alive (the window caches its own with the chain's format) rather than copied per pass: the
   `TargetTable` also fills one reusable `TargetDesc` scratch and calls `planTarget` on the record's `desc` directly, so
   a claimed pass neither builds small format vectors nor copies them on the recording path. The pass' RECTANGLE is a
   pass fact too, so it is resolved once (`ContentDraw::DrawScope`) instead of in every draw call's argument list.
@@ -714,12 +714,12 @@ and every cache has a witness a test can read.**
   frame that samples it (§2.21). A pass with no effect (`passHasEffect`) is skipped before it claims or counts anything;
   a recorded window pass claims its sampled targets before acquiring a surface image, and a frame whose acquire already
   failed (`window_refused`) does not ask again; a packet with no camera (`view.camera.present == false`) is neither
-  planned/compiled nor recorded (review 57).
+  planned/compiled nor recorded.
 - **The frame's own state has an owner** (`FrameRecording`, the driver's): what it claimed, the depths it lends, the
   records it moved, the timestamp sample buffer, its counters and its labels. Those were a dozen locals in one long
   function and, in part, stack containers rebuilt per frame; they are one value the frame's phases read and write,
   `clear()`ed per frame with its capacity kept.
-- **A PASS ALSO OWNS WHAT IT READS** (`FrameHead::Pass::sources` / `shadow_map`, review 9 `K7`): the walk already
+- **A PASS ALSO OWNS WHAT IT READS** (`FrameHead::Pass::sources` / `shadow_map`): the walk already
   CLAIMED every sampled target (a full-screen source, a declared input, a depth lender), but the RECORD was looked up
   again in the record loop - per pass and per source, under the target map's lock - so a release landing between the
   claim and that second call took the picture away from a frame that had claimed it (a full-screen copy refused with
@@ -743,7 +743,7 @@ and every cache has a witness a test can read.**
   frame will run" - stays inside the walker rather than being re-derived in a second function) and `G6` (the frame
   machinery is listed in one object). Three indexings over one list is exactly the shape that lets a report name the
   wrong pass, and a per-frame allocate/free pair is the frame machinery's own cost paid outside the machine.
-- **Boundary**: the PASS VALUE is a structure change with no behaviour - the 197 `test_vk` cases did not move,
+- **Boundary**: the PASS VALUE is a structure change with no behaviour - no `test_vk` case moved,
   `FrameHead::storageGrows` still answers what it did, and the timestamp clock's per-pass spans are what F13 says they are. The
   read-set half is the one behaviour change here: it is stated as `N10` and pinned by its own case, and the rest of the
   suite was unchanged by it.
@@ -761,15 +761,15 @@ and every cache has a witness a test can read.**
   instead, so a frame that never reached the queue leaves the LAST PROVEN revision in place. A batch is a DRIVER (`BatchId`, minted by
   `ContentImages::openBatch()` when the driver creates its scratch), because a frame and its warm-up share one command
   buffer and one fence. Each batch's pending copies are keyed by the content identity (`ContentRef` for textures,
-  `StreamKey` for streams; review 55), so a frame that samples one texture twice or reads one buffer twice finds its
+  `StreamKey` for streams), so a frame that samples one texture twice or reads one buffer twice finds its
   own pending copy in O(1) instead of walking the batch's pending list. PROMOTION KEEPS ONE RESIDENT ROW PER TEXTURE (`TextureId`): a newer
   revision parks the row it supersedes, and an older copy completing after a newer one is parked instead of resurrecting
   it; `releaseTexture` drops every revision of the object and counts each dropped resident/pending row. A host release of
   a buffer cancels matching pending stream copies in every batch without clearing another reader's bindings twice
-  (review 57), and a pending texture revision whose live source `ref()` moved before `batchCompleted` is retired rather
+  , and a pending texture revision whose live source `ref()` moved before `batchCompleted` is retired rather
   than briefly published (`VkContentImagesTest.APendingRevisionSupersededBeforeCompletionIsRetired`). A failed geometry
   `republish` forgets its residency key (`residency.forget(ref)`) so the remembered refusal stays observable. The resident row is found through the `resident_by_id` index
-  (review 56) rather than a walk of the texture table, and the pending count / bytes are maintained where the pending
+   rather than a walk of the texture table, and the pending count / bytes are maintained where the pending
   books change so `progress()` is O(1). Witnesses: `VkContentImagesTest.ManyTexturesInOneBatchPromoteAndReplaceByIdentity`,
   `VkContentImagesTest.PendingTotalsFollowCompletedAbandonedReleasedUploads`.
 - **What that fixes**: `T66` - a failed submit used to leave a resident entry whose image nobody had filled, and the
@@ -779,7 +779,7 @@ and every cache has a witness a test can read.**
   texture meanwhile records its own copy, which is the bounded cost the alternative - waiting for another driver's frame -
   would charge every time).
 - **Boundary**: the 1x1 stand-ins (a 2D view and a 6-face cube view, each matching the sampler kind that binds it)
-  follow the SAME publication rule, one step firmer (review 54 F2): a batch's copy is PENDING in that batch's
+  follow the SAME publication rule, one step firmer: a batch's copy is PENDING in that batch's
   `Batch::stand_ins`, so the frame that recorded it may bind it (its commands are earlier in its own command buffer),
   another driver that asks meanwhile gets its own pending entry and copy, and the first `batchCompleted` publishes its
   copy as the SHARED CONSTANT every later frame binds (a competing copy is retired like a replaced image); a batch that
@@ -796,7 +796,7 @@ and every cache has a witness a test can read.**
   and a fragment stage unless rasterisation is discarded (this backend never discards it). A `ShaderProgram` is editable
   to ANY stage list (`clearStages`, a fragment-only file, a compute stage), so "the program is complete" is not a
   property of the program: `ContentPrograms`'s `buildPipeline` asks for the two modules it is handed and refuses a pair
-  with a hole, naming the stage, before the driver sees it (review 19 `Z16`). The raw pipeline create-info construction
+  with a hole, naming the stage, before the driver sees it. The raw pipeline create-info construction
   lives in `PipelineBuilder::buildGraphicsPipeline` (a pure builder over a fully stated `GraphicsPipelineBuild`: key,
   compiled stages, vertex input spans and layout), while `ContentPrograms` stays the cache of modules, handles, refusals
   and program indexes.
@@ -814,13 +814,13 @@ and every cache has a witness a test can read.**
   cached as compiled and the draw was reported as a missing *graphics* stage. This backend stages no compute program,
   and that is the entry's own refusal now (`vk.content.program_refused`, a sentence that says so), cached like every
   other failure. A program with two vertex (or two fragment) stages is refused by the same code before a second
-  `VkShaderModule` is created (review 57), instead of overwriting/leaking the first module
+  `VkShaderModule` is created, instead of overwriting/leaking the first module
   (`VkContentDrawTest.ADuplicateStageIsRefusedRatherThanOverwritingItsModule`); `ShaderCompiler::compileStage` records
   input locations only for a vertex stage and clears its metadata at entry so a reused `SpirvModule` cannot keep a
   previous stage's answer. A driver pipeline refusal is remembered in `ContentPrograms::Impl::refused_pipelines` per
   `PipelineKey` (failure + sentence), so one failing state costs one `vkCreateGraphicsPipelines` attempt and one
-  report until the key changes or its program is withdrawn (review 57;
-  `VkContentProgramsTest.ADriverRefusedPipelineIsRememberedOncePerKey`).
+  report until the key changes or its program is withdrawn
+  (`VkContentProgramsTest.ADriverRefusedPipelineIsRememberedOncePerKey`).
 - **Boundary**: the rule is the GRAPHICS pipeline's. A compute pipeline (M2) states its own requirement, and the SDK keeps
   allowing any stage list - an empty program is a legal editing state (`clearStages()` then `addStage()`) and a value,
   not a claim about how it will be used (`graphics-rendering.md` F20).
@@ -837,7 +837,7 @@ and every cache has a witness a test can read.**
   staging buffer was created inside the copy loop, so the first faces were already recorded when a later allocation
   failed - and the failure path then ran `destroyEntry`, an immediate `vkDestroyImage`, while the caller's command buffer
   held the barrier into `TRANSFER_DST` and the copies of the faces built so far. The frame went on to submit that
-  command buffer, which names a destroyed image (review 19 `Z15`). `ensureStandIns` had the same shape one step further
+  command buffer, which names a destroyed image. `ensureStandIns` had the same shape one step further
   along: its `vkCreateImageView` ran AFTER the barrier and the copy, so a refused view destroyed the image those
   commands named.
 - **What it is**: two halves with different contracts. The **prepare** half builds every object the copy names - the
@@ -849,7 +849,7 @@ and every cache has a witness a test can read.**
   record verb), so there is one copy path rather than a second one for the 1x1s.
 - **Why**: `G3` (prepare -> record -> commit reads in one pass) + `G4` (the SIGNATURE carries the rule: the record half
   has no failure to report, so no caller can believe it may "undo" a recorded command) + `G10` (one allocation, one
-  mapping and one copy command per upload instead of one per layer). The alternative the review offered - park the
+  mapping and one copy command per upload instead of one per layer). The alternative - park the
   failed entry against the batch instead of destroying it - buys a correct destroy for a state that should not exist,
   and leaves a batch holding staging for a copy whose destination nobody publishes (`D13`).
 - **Boundary**: the split is the rule for anything this backend records from host bytes; a new fill (an array texture, a
@@ -869,7 +869,7 @@ and every cache has a witness a test can read.**
 
 ### 2.24 A frame answers for the picture it promised (`G1` / `G3` / `G4`)
 
-- **Skipped work stays skipped on every path (review 57)**: `claimPasses` does not claim a `PassDraw` with no effect
+- **Skipped work stays skipped on every path**: `claimPasses` does not claim a `PassDraw` with no effect
   (`passHasEffect`), `resolveFrameHead`/`recordPass` do not plan or index camera-less packets, and a window pass claims
   its sampled targets before acquiring an image (with `window_refused` preventing retries inside one frame). A refused
   content command reports no dropped lights (`setupCall` counts only draws actually issued), a depth-only source is a
@@ -883,9 +883,9 @@ and every cache has a witness a test can read.**
   failed answered `Skipped`: `rewindUnrunFrame` gave the acquired image back (clearing `window_acquired`) before the
   present block read that same flag, so the `Lost` branch was UNREACHABLE - and the two consumers that act only on `Lost`
   (the engine's size re-announcement, the surface's lost-picture line) never ran for the one failure a host must act on
-  (review 19 `Z19`). And a frame that did not complete answered with the PREVIOUS sampled frame's GPU time and per-pass
+  . And a frame that did not complete answered with the PREVIOUS sampled frame's GPU time and per-pass
   costs: every `books.timing` reset sat inside `if (completed)`, so the failing path carried the last number forward
-  (review 19 `Z20` - which `N7` already forbade, so the second was code behind its own contract).
+   (- which `N7` already forbade, so the second was code behind its own contract).
 - **What it is**: a frame keeps the two facts apart and answers from the right one. `FrameRecording::window_acquired` is
   the HOLD - "the presentation engine's image is still owed back" - and the one give-back act clears it
   (`FrameRecording::giveBackWindowImage`, which also replaced the copy of that act `claimPasses` kept).
@@ -964,7 +964,7 @@ and every cache has a witness a test can read.**
   (a texture's superseded revision leaves at the frame end even when no frame samples it: the row is live only while its
   key is the texture's current `ref()`, so the image and its bytes drop without waiting for the session or the object to end;
   removing the key arm reddens `live` and `bytes`). The sweep cases are red with the sweep arms off, and each arm restores
-  exactly its own assertion (review 21 §2.4).
+  exactly its own assertion.
 
 ### 2.26 The binding numbers are one table, and the shader texts are checked against it (`G1` / `G12`)
 
@@ -983,7 +983,7 @@ and every cache has a witness a test can read.**
   build: the pipeline is created, the descriptor is written, and the shader reads whatever sits where it declared - a VUID
   only with the validation layer installed, and a plausible picture on a software rasteriser.
 - **Why it was worth doing now**: the seam had already drifted. `BuiltinShaders.hpp` documented the shadowed deferred
-  program's map at binding 5 and its block at 6 while the generated text and the full-screen layout said 7/8 (review 27);
+  program's map at binding 5 and its block at 6 while the generated text and the full-screen layout said 7/8;
   the same numbers were also spelled as literals in the set-layout creation and in the descriptor writes.
 - **Boundary**: the gate compares numbers and never restates them - it parses the constants from `ContentAbi.hpp` and the
   slot order from `MaterialParameters.hpp` - and a constant, block, slot or generator call that disappears is a finding too, so
@@ -1004,7 +1004,7 @@ and every cache has a witness a test can read.**
   against (the sample-count set, the colour-attachment ceiling, the extent ceiling). `properties.limits.` appears in that
   TU and nowhere else, which is the same rule `check_vk_exposure.py` applies to `Vk*` in the shell, one level down.
   The census is a GATE, not a sentence: `scripts/check_vk_limits.py` (ctest `check_vk_limits`) fails when
-  `properties.limits.` appears outside `DeviceLifecycle.cpp` - measured 2026-12-03 (review 42 F2), the sentence stood
+  `properties.limits.` appears outside `DeviceLifecycle.cpp` - measured 2026-12-03, the sentence stood
   while two fields were consumed and never read.
 - **Why ONE number for the extent**: an attachment is an image (`maxImageDimension2D`), the rendering instance covers an
   extent (`maxFramebufferWidth` / `maxFramebufferHeight`) and a viewport (`maxViewportDimensions`), and one target must
@@ -1025,12 +1025,12 @@ and every cache has a witness a test can read.**
   in either dimension, 1 sample), never what it ALLOWS (`maxColorAttachments`' maximum is the API's 8). The count default
   used to be that 8 while the field's own doc said the API ceiling is "never a substitute" for the device's answer - a
   table built without the device's number would have accepted the 5..8 range on a 4-attachment device, which is the
-  defect review 25 `B1` fixed on the live path. A default that under-promises refuses what the device might serve; one
+  defect fixed on the live path. A default that under-promises refuses what the device might serve; one
   that over-promises draws what it may not.
 - **Why some limits need no ask at all**: the push range is 128 B (Vulkan guarantees `maxPushConstantsSize >= 128`) and a
   content pass binds `kTextureSlots + 1` samplers (guaranteed `maxPerStageDescriptorSamplers >= 16`), so the guarantee is
   written as a `static_assert` in `ContentAbi.hpp` - a table that outgrew the floor fails the BUILD instead of failing
-  on some device. The same argument covers every uniform descriptor RANGE (review 33): `maxUniformBufferRange`'s floor is
+  on some device. The same argument covers every uniform descriptor RANGE: `maxUniformBufferRange`'s floor is
   16384 and the four block sizes are compile-time values, so one `static_assert` holds them under it - while
   `maxStorageBufferRange`'s floor (128 MiB) has no consumer, because this backend writes no storage descriptor.
 - **A SAMPLER'S TWO QUALITY REQUESTS ARE CLAMPED**: `Sampler::anisotropy` and `Sampler::lod_bias` are requests, and a
@@ -1038,12 +1038,12 @@ and every cache has a witness a test can read.**
   (`VUID-VkSamplerCreateInfo-maxAnisotropy-01728`, `-mipLodBias-01069`), so `ContentImages::samplerFor` answers with the
   device's number - which is the number `Capabilities::limits.max_anisotropy` / `max_sampler_lod_bias` reports, so a host
   showing a slider can read the same answer instead of learning it from a clamp. The anisotropy row ten lines above is
-  the positive control the coverage finding (review 42 F2) was measured against.
+  the positive control the coverage finding was measured against.
 - **A SAMPLER'S COUNT IS REFUSED, NOT CREATED**: the cache creates one device sampler per distinct `Sampler` value, and
   the spec's note on `maxSamplerAllocationCount` says exceeding it is undefined behaviour - so the (N+1)th state is
   refused (`vk.content.sampler_skipped`, with both numbers in `DiagnosticLimit`) and the slot reads with the default
   sampler. `Capabilities::limits.max_sampler_count` is the same number, so a host animating a sampler field knows the
-  bound it is spending. The cache is a hash table keyed by the value (review 55), so a session with many distinct
+  bound it is spending. The cache is a hash table keyed by the value, so a session with many distinct
   states does not pay a linear walk on every textured slot; equal states (including `-0.0F` / `+0.0F`) share one row.
   The residual cost is stated where it is paid: samplers are NEVER evicted, because a cached
   descriptor set and an in-flight frame may still name one, and an eviction protocol (park the sampler, track its
@@ -1057,18 +1057,18 @@ and every cache has a witness a test can read.**
   enables it when offered (`ContentImages::setSamplerMirrorClampToEdge`); the feature is optional in 1.2/1.3, so the
   refusal stays reachable. Witness: `VkContentDrawTest.AMirrorClampSamplerIsServedOnlyWhenTheFeatureIsEnabled`. The
   texture's pixels are untouched - only the read state is replaced - so this code is separate from the skipped-slot one.
-- **THE RASTER AND FORMAT GATES SIT BESIDE THE LIMIT GATES** (review 54 F4 / F5): `VK_POLYGON_MODE_LINE` / `_POINT`
+- **THE RASTER AND FORMAT GATES SIT BESIDE THE LIMIT GATES** (/ F5): `VK_POLYGON_MODE_LINE` / `_POINT`
   are clamped to `FILL` when `fillModeNonSolid` is not enabled (`StateMapping::polygonMode(mode, fill_mode_non_solid)`,
   `VUID-vkCmdSetPolygonModeEXT-fillModeNonSolid-07424`) - the capability bit already says `Wireframe` is unavailable;
   and a texture format is refused before `vkCreateImage` unless the device's `VkFormatProperties` backs both
   `SAMPLED_IMAGE` and `TRANSFER_DST` (`textureFormatFeatures` / `supportsTextureFormat`, matching the image's usages and
   `VUID-vkCmdCopyBufferToImage-dstImage-01997`). A sample count above Vulkan's 64 is refused by
-  `ensureBuildableSamples` even when it is a power of two (review 57:
-  `CoreTimelineTest.APowerOfTwoAboveSixtyFourIsNotASampleCount`). Witnesses:
+  `ensureBuildableSamples` even when it is a power of two
+  (`CoreTimelineTest.APowerOfTwoAboveSixtyFourIsNotASampleCount`). Witnesses:
   `VkStateMappingTest.PolygonModesAndTopologiesMapOneToOne`'s feature-gated rows and
   `VkBackendTest.ATextureFormatIsUploadableOnlyWhenTheDeviceBacksSamplingAndTransfer`.
 - **Boundary**: `DynamicRendering`'s stack arrays are sized by the API's 8 (`kMaxColorAttachments`) and trust the table to
-  have refused more (review 25 `B1`); the extent has no API ceiling, so it is the device's answer alone.
+  have refused more; the extent has no API ceiling, so it is the device's answer alone.
 - **Cases**: `VkContentTargetTest.ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn` (the request is the REPORTED
   ceiling + 1, so the case holds on any device; exactly one diagnostic with both numbers, and nothing built) plus
   `BackendTest`'s assertion that the answer is at least the guaranteed 4096 (`T21`), and
@@ -1087,9 +1087,9 @@ and every cache has a witness a test can read.**
   composite mode), and `WindowTarget::Impl::createSwapchain` fills `VkSwapchainCreateInfoKHR` from it - every field is
   INSIDE what the surface allows, narrowed by the three choices the function states (which pair out of the list, one
   image more than the minimum, which supported composite mode), so the request restates nothing and asks for nothing
-  the surface refused (review 29; review 31 corrected the earlier "every field is one the surface states" wording,
-  which held for the extent and the composite MODE SET and not for those three).
-- **Surface capability belongs to the session, not to one handle** (review 57): `DeviceWindows::surfacesEnabled()` says whether
+  the surface refused (the earlier "every field is one the surface states" wording held for the extent and the
+  composite MODE SET, not for those three).
+- **Surface capability belongs to the session, not to one handle**: `DeviceWindows::surfacesEnabled()` says whether
   the instance was created with the served surface extensions and `swapchainEnabled()` whether the device enabled
   `VK_KHR_swapchain`; both are set from the presentation mode and machine availability independently of whether the
   creation handle was valid, so a valid `Handle` supplied after bring-up can still attach (otherwise `createSurfaceTarget`
@@ -1143,7 +1143,8 @@ and every cache has a witness a test can read.**
   timestamps on ALL graphics and compute queues, so a false only says that promise does not hold for the whole machine.
   The family's own `timestampValidBits` is the answer for the queue every frame records on - Vulkan defines it as 0 (no
   support) or 36..64 - so the old gate refused the clock on a device whose chosen graphics family can write timestamps.
-  That is review 28's shape in the mirror: a capability refused, where that round found a limit trusted.
+  That is the same shape in the mirror: a capability refused because a device-wide floor was read where the chosen
+  family owns the answer.
 - **Why 36, not "> 0"**: the spec's non-zero range starts at 36, so a count below it is an answer Vulkan does not
   define, and a clock that wrapped there would make the frame's tick arithmetic read as a negative or a tiny time. The
   period is the other half of the rule - ticks become nanoseconds through `timestampPeriod`.
@@ -1189,6 +1190,27 @@ and every cache has a witness a test can read.**
   `VkResidenceWireTest.ARefusedInstanceUploadIsRememberedInsteadOfRetriedEveryFrame`,
   `VkPrepareUploadTest.APrepareWhoseSubmitFailsPublishesNothingAndTheNextFrameUploadsAgain`.
 
+### 2.31 An episode set is indexed by its cause enum (`G1` / `G6` / `G11`)
+
+- **What it is**: `ReportEpisodes<Cause>` (`internal/ReportEpisodes.hpp`) holds one `ReportOnce` per value of `Cause`
+  (the enum ends with `Count`) in an array and derives `rearmAll()` from that array. `DeviceCore::MemoryReports` is
+  `ReportEpisodes<MemoryRefusal>`; `TargetTable` uses `ReportEpisodes<BuildCause>` for its build refusals;
+  `DeviceWindows::Reports` keeps two sets (`Creation` and `Window`), so `rearmCreation()` ends only the creation
+  episodes while `rearmAll()` ends both.
+- **Why**: an episode set used to be N named `ReportOnce` fields beside a hand-written `rearmAll()` that named every one
+  again. A condition added without a line in that list compiled cleanly, reported once and then stayed silent for the
+  rest of the session - the failure mode the one-report-per-episode rule exists to prevent, hiding behind a list no
+  compiler checked. The cause enum is the table: adding a cause grows the set and its re-arm together (`G1`: one
+  definition, `G6`: one mechanism, `G11`: a refusal that cannot be heard again is a trap).
+- **Boundary**: `rearmAll()` is a BOUNDARY operation (a session starting, a window target handed out), never a policy;
+  the site where one condition ends still calls `episodes[cause].rearm()` (or `window[cause].rearm()`). The cause enums
+  remain the vocabulary: `MemoryRefusal` carries a `Count` sentinel reports never carry, and the no-default switches in
+  `memoryRefusalClause` / `noteMemoryRefusal` still force a new cause to state its clause, severity, category and code.
+  A set does not make reporting thread-safe across causes: each `ReportOnce` is atomic, walking the set is the owner's
+  boundary operation.
+- **Cases**: `CoreReportEpisodesTest.EveryCauseHasOneEpisodeAndRearmAllCoversTheWholeSet`,
+  `CoreReportEpisodesTest.WindowCreationAndWindowEpisodesRearmApart` (`test_vk`, device-free).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -1226,7 +1248,7 @@ and every cache has a witness a test can read.**
   then order the SURVIVORS by type (discrete 4 / integrated 3 / virtual 2 / cpu 1 / other 0), keeping the first seen on a
   tie; with a window, the family's present support is required as well. A device that misses a floor is not ranked at
   all, and when NO candidate serves the refusal names the floor the highest-ranked device missed - a fact about the
-  machine, not about a device this backend picked (`DeviceChoice.hpp`'s `candidateRefusal`, review 9 `K3`; the peers
+  machine, not about a device this backend picked (`DeviceChoice.hpp`'s `candidateRefusal`; the peers
   filter the same way: `vk-bootstrap`'s `PhysicalDeviceSelector`, Diligent's adapter enumeration).
 - **Constraints**: `C7`.
 - **Acceptance**: `T1`; `VkDeviceChoiceTest` (the predicate driven with fabricated offers - two real GPUs are not in CI);
@@ -1240,14 +1262,14 @@ and every cache has a witness a test can read.**
   semaphore per swap-chain image**; `vkAcquireNextImageKHR` has a 1 s timeout, and a timeout skips "this frame got no
   image" and reports once per episode; `OUT_OF_DATE` rebuilds and asks once more, while `SUBOPTIMAL` is an image WITH A REBUILD
   OWED - the meaning `present` gives it, so the frame draws and presents from the chain it has and the next acquire replaces it
-  (review 20 `Z24`). A **Probe** session whose machine or device cannot present fails `initialize()` with a sentence
+  . A **Probe** session whose machine or device cannot present fails `initialize()` with a sentence
   before a window is made (a promise is kept or it is refused); a **Handle** session answers a warning and runs off-screen.
-- **The surface states what the chain may be** (`G4`, review 29): `surfaceSwapchain` resolves the surface's capabilities
+- **The surface states what the chain may be** (`G4`): `surfaceSwapchain` resolves the surface's capabilities
   and format list into ONE value (`SurfaceSwapchain`: format pair, extent, image count, composite mode), and
   `createSwapchain` fills `VkSwapchainCreateInfoKHR` from it - §2.28. Two answers that used to be assumed became
   explicit: the `VK_FORMAT_UNDEFINED` sentinel resolves to the classic pair, and a surface whose images cannot be colour
   attachments is refused as `SurfaceRefusal::NoColorUsage` before the create, not inside the driver.
-- **A failed rebuild is a state, not an ending** (`G1`, review 20 `Z23`): a target that was ATTACHED owes a chain, and
+- **A failed rebuild is a state, not an ending** (`G1`): a target that was ATTACHED owes a chain, and
   `destroySwapchain` - the one function that removes one - raises `needs_recreate`, so an acquire that finds no chain builds it
   instead of refusing. **The FIRST chain follows the same rule**: `attach` binds the surface and checks that the queue can
   present to it, and the first acquire builds the chain - so a window that is temporarily unpresentable (a zero-extent
@@ -1259,12 +1281,12 @@ and every cache has a witness a test can read.**
   sentence for the frame's report instead of replacing it with a generic "did not hand out an image".
   Case: `VkWindowPresentTest.ARebuildThatFailsIsRetriedByTheNextFrame` (the refusal injected through
   `Device::setMemoryBlockCreator`, the repair required of the next frame, and the pool's sentence heard as the cause).
-- **An invalid creation handle does not strand a later valid window (review 57)**: surface capability is enabled at
+- **An invalid creation handle does not strand a later valid window**: surface capability is enabled at
   instance/device creation whenever the mode presents and the loader offers the extensions, independent of whether a
   window is present at bring-up; `surfacesEnabled()` / `swapchainEnabled()` gate a later target attach. XCB connection
   liveness is checked on every surface creation (a dead connection is reopened). Witness:
   `VkWindowPresentTest.AValidWindowAfterAnInvalidHandleCanStillPresent`.
-- **An unready presenter names its own cause** (`G4`, review 19 `Z14`): a window pass whose presenter exists but cannot present
+- **An unready presenter names its own cause** (`G4`): a window pass whose presenter exists but cannot present
   answers `vk.window.not_ready` with the window's own state (`WindowTarget::presentationState`: `Detached` / `NotAttached`, and
   `NoSwapchain` for a warm-up - a recorded frame asks the acquire, whose failure is `vk.window.acquire_failed` with the target's
   own sentence), while `vk.window.presenter_missing` is kept for "no presenter this device handed out" - the sentence used to
@@ -1295,7 +1317,7 @@ and every cache has a witness a test can read.**
   is what lets a colour picture a full-screen draw sampled return to the attachment layout on its own.
 - **A target it cannot build is named at BUILD time**: a target with no usable extent answers `vk.target.size_unknown` and a borrowed
   depth of another extent answers `vk.target.borrow_extent_mismatch` when the host announces it, so the reason arrives with the
-  announcement rather than at the first resize (a capability, not a difference - review 8 `K6`).
+  announcement rather than at the first resize (a capability, not a difference -).
 - **Constraints**: `C5`, `C8`, `N2`.
 - **Acceptance**: `MsaaTest`, `ContentTargetTest` (including `ABorrowChainAndASelfBorrowAreRefused`,
   `ABorrowExtentIsCheckedAgainstTheBuiltLender`, `ReleasingALenderTargetDoesNotPinItsImagesBehindABorrower`,
@@ -1343,7 +1365,7 @@ and every cache has a witness a test can read.**
   reported (`vk.content.screen_import_skipped`) and samples the stand-in. A source with more than `kFullscreenSamplerBindings`
   colour attachments is refused (`vk.content.screen_source_too_wide`) and the draw is skipped instead of recording a partial
   source; a source whose depth is declared unread (`setDepthPromotion(false)`) binds no depth picture. A source with no
-  colour views but a readable depth picture is still a source (review 57): the depth occupies binding 0; only a source
+  colour views but a readable depth picture is still a source: the depth occupies binding 0; only a source
   with neither a colour picture nor a depth picture is refused as `FullscreenNoSource`. A scene packet reaching the
   full-screen recorder is refused with `WrongPath` (the reverse of the content path's guard), and light counts are
   reported only when the draw is actually issued.
@@ -1357,14 +1379,14 @@ and every cache has a witness a test can read.**
 
 ### 3.1.7 F7 Textures and samplers
 
-- **Behaviour**: `ContentImages` caches the image / view by `Texture::ref()` (`TextureId` + revision, §2.5); samplers are cached by `Sampler` value in `SamplerCache`'s hash table (review 55); a missing slot binds the 1×1 white
+- **Behaviour**: `ContentImages` caches the image / view by `Texture::ref()` (`TextureId` + revision, §2.5); samplers are cached by `Sampler` value in `SamplerCache`'s hash table; a missing slot binds the 1×1 white
   stand-in and clears the material's slot; an upload (barrier + `vkCmdCopyBufferToImage`) may only be recorded **before** any rendering instance.
   Every `VkBufferImageCopy::bufferOffset` is rounded to the format's texel block size (`bytesPerPixel`: 1, 2, 3, 4, 8 or 16),
   not a universal four-byte boundary, and the staging size uses the same walk (`VUID-vkCmdCopyBufferToImage-dstImage-07975`).
   One resident row per texture id: a newer revision replaces the row it supersedes (an older copy completing later is
   parked), and `releaseTexture` drops every revision of the object; the frame borrows both stand-ins' shares. The
-  resident-by-id index (review 56) makes promotion/release O(1), and `Progress::pending` / `pending_bytes` are
-  incremental rather than walked per `progress()` call; the hash-keyed sampler and pending tables are review 55's.
+  resident-by-id index makes promotion/release O(1), and `Progress::pending` / `pending_bytes` are
+  incremental rather than walked per `progress()` call; the sampler and pending tables are hash tables too.
   The sampler's mip state is Vulkan's COMPOSITION, not a fold: `minFilter` filters within a level, `mipmapMode` between two (the spec's
   OpenGL-mapping note pairs `VK_FILTER_LINEAR` + `MIPMAP_MODE_NEAREST` with `GL_LINEAR_MIPMAP_NEAREST`), and `minLod` / `maxLod` / `mipLodBias`
   choose the level - Vulkan always mip-selects when the view has levels, so a `VK_FILTER_*_MIPMAP_*` value would state the mip half twice,
@@ -1379,18 +1401,18 @@ and every cache has a witness a test can read.**
 
 - **Behaviour**: `beginFrame()` resets the cursor to zero; each draw takes one `sliceSize()` slice and the four blocks (material / lights / draw / shadow) are written at
   fixed offsets; every uniform binding is DYNAMIC and the offset travels with `vkCmdBindDescriptorSets`. A rejected slice advances the cursor and records the
-  frame's whole unmet extent (review 57), so `beginFrame` grows once to what the frame asked for instead of one slice per frame.
+  frame's whole unmet extent, so `beginFrame` grows once to what the frame asked for instead of one slice per frame.
 - **Constraints**: `C5`, `N4`.
 - **Acceptance**: `VkUniformRingTest.ASteadyFrameCreatesNoRingAndBuildsNoSet`,
   `VkUniformRingTest.TwoDrawablesWithDifferentMaterialsShareTheRing`,
   `VkFrameScratchTest.AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand` (rejected slices still advance the
-  demand cursor so `beginFrame` grows to the whole frame's unmet need, review 57).
+  demand cursor so `beginFrame` grows to the whole frame's unmet need).
 - **Caveat**: `P6`.
 
 ### 3.1.9 F9 Descriptor-set cache
 
 - **Behaviour**: `DescriptorSetCache` owns the pool and the sets; content sets are cached by (the five texture views + the shadow map), full-screen sets by (the source's picture views - colour attachments and depth - plus the shadow map), and the per-draw set is one per
-  ring generation; the pool is created with `FREE_DESCRIPTOR_SET`, entries are released one by one, and one unused for 600 frames is swept every 120 frames. The cache is a hash table keyed by the binding value (review 55), and
+  ring generation; the pool is created with `FREE_DESCRIPTOR_SET`, entries are released one by one, and one unused for 600 frames is swept every 120 frames. The cache is a hash table keyed by the binding value, and
   its capacity is one `FrameScratch::create` parameter (`max_cached_sets`, default `detail::kMaxCachedSets`) that sizes the pool and triggers eviction: a miss at capacity evicts the least-recently-used set whose `last_frame` is
   older than the current frame, never a set the current command buffer already named; only a frame that used every cached set reports the pool exhausted (`VkFrameScratchTest.AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame`).
 - **Constraints**: `C5`, `N1`.
@@ -1404,7 +1426,7 @@ and every cache has a witness a test can read.**
   empty block is destroyed when another block of the same kind exists; a host-visible block is mapped once as a whole. Every block is at most the smaller of the type's
   heap and the device's `maxMemoryAllocationSize`, and a request above either is `BeyondAllocationLimit` - refused before the driver is asked (§2.12). The pool also
   answers a buffer's CREATION ceiling (`maxBufferSize`) and the zero-size rule through `acceptsBufferSize`, which the one buffer factory asks before
-  `vkCreateBuffer` (§2.12, `HostBuffer.hpp`). Since review 56 a free range is split in place without a per-allocation
+  `vkCreateBuffer` (§2.12, `HostBuffer.hpp`). A free range is split in place without a per-allocation
   temporary vector, and block lookup by slice id is an index (`blocks_by_id`) rather than a walk of the block list.
 - **The pool's byte account is the host's memory figure**: five numbers from `MemoryStats` (`used_bytes` / `reserved_bytes` / `peak_used_bytes` / `free_bytes` /
   `largest_free_run`) travel in `FrameReport::memory` (`DeviceMemory`) whenever the device is up, gated by `Features::Feature::MemoryUsage`; they are the pool's own
@@ -1420,9 +1442,9 @@ and every cache has a witness a test can read.**
   exact-fit / leading splits and whole-block release / reuse through the id index: `VkMemoryAllocatorTest.ExactFitAndLeadingSplitsKeepOneBlockAndReleaseCleanly`,
   `VkMemoryAllocatorTest.BlocksAreFoundByIdAfterGrowthAndRelease`), `VkMemoryFailureTest.AReadbackAboveTheBufferCeilingIsUnsupportedNotFailed`
   (the readback's mapping of the buffer ceiling is `Unsupported`, not `Failed`). A failure sink that must not be called
-  under a caller's lock is deferred through `MemoryFailureBatch` / `deliverFailure` (review 57). Each live range carries a
+  under a caller's lock is deferred through `MemoryFailureBatch` / `deliverFailure`. Each live range carries a
   monotonic generation token written into `MemorySlice::token`, so releasing a stale copy after the pool reused its
-  offset/size frees nothing (`VkMemoryAllocatorTest.AStaleCopyOfAReleasedSliceCannotFreeTheNextAllocation`, review 57).
+  offset/size frees nothing (`VkMemoryAllocatorTest.AStaleCopyOfAReleasedSliceCannotFreeTheNextAllocation`).
 - **Caveat**: `P7` (whether it can be mapped depends on the memory type; the pool opens before the first consumer of memory).
 
 ### 3.1.11 F11 Readback
@@ -1436,9 +1458,9 @@ and every cache has a witness a test can read.**
   Both verbs share ONE copy sequence (`Device::copyImageToHost`), so the barriers, the copy and the layout restore cannot drift between colour and depth (`BC-42`).
 - **Which formats can be read is a classification, not a surprise**: pure depth formats (D16 / D32 / D32F, MSAA resolving its
   resolve image) are read, and D24 answers `Unsupported` through the SDK's `depthBytesPerTexel` (`Readback.hpp`) - "this device never will", the answer a
-  host gates its feature on (review 8 `K6`). A BORROWED depth answers `Invalid`, because the request names an image this target does not have - the caller reads
+  host gates its feature on. A BORROWED depth answers `Invalid`, because the request names an image this target does not have - the caller reads
   the SOURCE target. The refusal follows the BUILT record (`TargetTable::Peek::borrowed_depth` / `TargetObjects::borrowsDepth`), not the host's live
-  `RenderTarget::depthSource()` declaration, and a record without a picture answers `Unsupported` (review 57). The depth format always comes from the record
+  `RenderTarget::depthSource()` declaration, and a record without a picture answers `Unsupported`. The depth format always comes from the record
   (`TargetShape::depth_format`), never the host's current `RenderTarget::depthFormat()`.
 - **Constraints**: `C1`, `R3`, `R28`.
 - **Phase one reads values, not records** (A3-01): a refusal answerable before waiting takes a snapshot through `TargetTable::peek` under the map lock (`built` / `fresh` /
@@ -1452,12 +1474,12 @@ and every cache has a witness a test can read.**
 ### 3.1.12 F12 Pipeline cache
 
 - **Behaviour**: one `VkPipelineCache` per session is passed to both `vkCreateGraphicsPipelines` sites; `shutdown()` writes the blob from `vkGetPipelineCacheData` into
-  a device-keyed file (strictly validated, written atomically under a per-write temporary name, review 57); the next `initialize()` loads it through `pInitialData`;
-  when the driver refuses it, the plugin **retries once without the data**. An `exists`/stat error is `Unreadable`, not a silent `Missing` (review 57).
+  a device-keyed file (strictly validated, written atomically under a per-write temporary name); the next `initialize()` loads it through `pInitialData`;
+  when the driver refuses it, the plugin **retries once without the data**. An `exists`/stat error is `Unreadable`, not a silent `Missing`.
 - **Constraints**: `C9`, `N5`.
 - **Acceptance**: `VkPipelineCacheFileTest.*` (7 cases, no device needed), `VkPipelineCacheSessionTest.*` (4 cases).
   The concurrent-writer and unreadable-directory cases pin the unique temporary path and the `Unreadable` classification
-  (review 57).
+  .
 - **Caveat**: `P9`, `P10`, `P11`.
 
 ### 3.1.13 F13 Device clock
@@ -1485,7 +1507,7 @@ and every cache has a witness a test can read.**
   shipped with; only the enumerator (`ContentRefusalCause::Fullscreen*`) is internal and renamable.
 - **Two window codes, two facts** (`BC-40`): `vk.window.presenter_missing` means exactly "the pass named no presenter
   this device handed out"; an unready presenter has `vk.window.not_ready` (F3), so a host that matches a code is not
-  sent to the wrong repair (review 19 `Z14`).
+  sent to the wrong repair.
 - **Constraints**: `R3`, `R4`.
 - **Acceptance**: `BackendTest`, `ContentDrawTest`'s diagnostic-count assertions.
 - **Caveat**: `P8` (a report field must not live in an object that gets destroyed).
@@ -1564,6 +1586,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `DynamicRendering` | one dynamic-rendering instance: the attachment transitions (through `BarrierBatch::order`), `vkCmdBeginRendering` / `vkCmdEndRendering`, the resolve fields, `resolveAttachmentOps` (the per-attachment load/store rule, one place) and `loadOpOf` / `storeOpOf` (the neutral attachment op's Vulkan spelling) | F4 / §2.7 |
 | `WindowSurface` | the pure surface-capability policy: `surfaceSwapchain` resolves `VkSurfaceCapabilitiesKHR` + the format list into `SurfaceSwapchain` (format pair, clamped extent, image count, composite mode), with `SurfaceRefusal` and `surfaceRefusalSentence` as the named refusal vocabulary; no Vulkan objects | F3 / §2.28 |
 | `WindowTarget` / `WindowSystem` | the swap chain and the surface (per-image layout record, `beginPass` / `endPass`), and surface creation for a tagged handle (`NativeApi` picks xcb / xlib / win32) using `WindowSurface`'s resolved request | F3 / §2.28 |
+| `ReportEpisodes.hpp` | one `ReportOnce` per value of a cause enum (`Count` sentinel), storage and `rearmAll()` derived from the enum; used by `DeviceCore`'s memory refusals, `TargetTable`'s build refusals and `DeviceWindows::Reports`' two sets | §2.31 |
 | `MemoryAllocator` | the device memory pool (blocks / slices / mapping; in-place range splits and a block-id index) and the two single-resource size ceilings it answers (`maxMemoryAllocationSize` at placement, `maxBufferSize` at creation) | F10 / §2.12 |
 | `PipelineCacheFile` | the cache file format, validation, the atomic write | F12 |
 | `ReadbackStaging` | one readback's staging sequence (the copy states the caller's `transferReadState().layout`; the unit names no render-seam type) | F11 |
@@ -1636,7 +1659,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **N7** A frame's `FrameReport.timing` either belongs to that frame or is absent; the previous frame's value is never
   reused - **by construction**: the books open disengaged at the frame's start and only a read of that frame's own
   timestamp pair engages them, so no exit has to remember to clear it (`VkDeviceClockTest.AFrameReportsItsDeviceTime`
-  drives a refused submit between two frames; review 19 `Z20`, §2.24).
+  drives a refused submit between two frames; §2.24).
 - **N8 One pass, one dependency**: a pass' entry states every attachment barrier in one `VkDependencyInfo`, so
   `RecordingNumbers::barrier_dependencies` grows by one per pass entry while `barriers` grows by the attachment count
   (`VkContentDrawTest.APassEntryIsOneDependencyWhateverItWrites`).
@@ -1656,7 +1679,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **N11 A table entry names its key, and ends with it**: every cache table whose key is an object must stop answering for it once that object ended, and must never
   answer for a later object at the same address. An entry keyed by a value (`Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture`) holds a
   **`wptr`** of it, not an `sptr`: an `sptr` would keep the value alive for as long as the entry exists, so the host dropping it could never be observed (and a second
-  device's entry would look like an outside holder - review 43 `F1`). The key still carries `(address, revision)`, and every lookup AND the sweep ask the weak handle
+  device's entry would look like an outside holder). The key still carries `(address, revision)`, and every lookup AND the sweep ask the weak handle
   first (`C8`), so a row whose value ended is never served, even when a later object is allocated at the same address. The entry ends either on the host's
   announcement (`releaseContent`) or **at a frame's end once the weak handle has expired** (§2.25; `sweepUnheldGeometries` runs before `StreamCache::sweepUnheld`, so an upload
   whose last reader a withdrawal dropped leaves in the same frame end), and a stale binding - one naming a revision its buffer has moved past - is cleared there
@@ -1665,7 +1688,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   later object, and nothing resident outlives the content that asked for it
   (`VkBuiltinProgramTest.AnInstanceStreamNamesItsBufferAndEndsWhenItDies`, `ARecycledAddressDoesNotInheritThePreviousInstanceBytes`,
   `VkResidencyTest.ASupersededShapeLeavesTheResidencyItReplaced`, `ContentTheHostNoLongerHoldsLeavesResidencyBehind`,
-  `ARecycledTextureAddressDoesNotServeThePreviousPixels`, `AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce`). What the sweep does NOT cover: a sampler cached by VALUE has no holder to ask (`Z26`, review 21 §4),
+  `ARecycledTextureAddressDoesNotServeThePreviousPixels`, `AnEditNoFrameDrawsLeavesTheSupersededUploadBehindAtOnce`). What the sweep does NOT cover: a sampler cached by VALUE has no holder to ask,
   and an upload is the WHOLE buffer, so a host that fills one segment of a large arena pays for the arena (`G8`: no slice-keyed variant before a host ships
   mostly-unused arenas).
 
@@ -1818,7 +1841,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   `vkAllocateMemory` does not fail on a healthy machine, and without it these cases cannot be written. The one class that never reaches the driver is
   `BeyondAllocationLimit`: the heap and `maxMemoryAllocationSize` are device answers the pool holds, so a resource above them is refused from the facts
   (`VkMemoryAllocatorTest.AResourceLargerThanItsHeapIsRefusedWithoutAskingTheDriver`, `...DevicesAllocationCeilingIsRefusedEvenWithHeapRoom`, and
-  `ABlockRoundedUpTo64KiBStaysInsideTheCeiling` for the rounding). The same doctrine covers buffer CREATION since review 33: `maxBufferSize` and the zero-size rule
+  `ABlockRoundedUpTo64KiBStaysInsideTheCeiling` for the rounding). The same doctrine covers buffer CREATION: `maxBufferSize` and the zero-size rule
   (`VUID-VkBufferCreateInfo-size-06409` / `-00912`) are refused by `acceptsBufferSize` before `vkCreateBuffer`, and the one factory (`HostBuffer.hpp`) plus the
   `vk_buffer_creation` gate make a second creation path - the way a rule gets missed - impossible to add silently.
 
@@ -1877,7 +1900,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 - How it fails: a program is editable to any stage list, so a description that is complete for a full-screen pass is
   incomplete for a content draw - and a refusal remembered on the PROGRAM then refuses the legal use too, for the rest of
-  the session (the shape review 19 `Z16` proposed, and the one this design rejects).
+  the session (the shape proposed, and the one this design rejects).
 - How to detect it: a full-screen draw whose fragment-only program compiles fine draws nothing, and the diagnostic says
   the program is broken rather than the use.
 - How to prevent it: the requirement lives in `buildPipeline` (the pipeline that states the stages), the refusal is per
@@ -1889,7 +1912,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - How it fails: an image destroyed while the command buffer that copies into it is still to be submitted. The call is
   legal to the API - the image is no longer in use by a SUBMITTED command buffer - and invalid to the submission: this
   is `VUID-vkDestroyImage-image-01000`, and a driver that does not check reads freed memory when the barrier and the
-  copies execute. The form review 19 found: a staging allocation inside the recording loop, so the failure came AFTER
+  copies execute. The shape: a staging allocation inside the recording loop, so the failure came AFTER
   the transition had been recorded, and the failure path destroyed the image that transition named.
 - How to detect it: NOT by the validation layer, measured - with `VK_LAYER_KHRONOS_validation` 1.4.341 installed the
   `Z15` shape produces no message at all, because the destroy happens before the submission and the layer's in-use
@@ -1920,7 +1943,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
   the image back, so it clears the flag - and the answer that asks "did this frame promise a picture" then reads false
   on exactly the paths it exists for. Nothing crashes and no VUID fires: the frame answers `Skipped`, the host reads it
   as "nothing to present", and neither the size re-announcement nor the lost-picture line runs for a picture that really
-  was lost (review 19 `Z19`).
+  was lost.
 - How to detect it: a real window frame whose submit is refused (`Device::refuseNextSubmit`) must answer `Lost`, and
   `VkWindowPresentTest.AFrameWhoseSubmitIsRefusedAnswersLostAndTheNextOnePresents` read `Skipped` for as long as the
   defect lived. The shape to watch for is a comment that states the intended answer directly above an assertion pinning
@@ -1964,14 +1987,17 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | D12 | reporting an unready presenter as `vk.window.presenter_missing` | `G4`: a code is an identity a host matches, and the second condition is not the first fact - the window's own state was never said. `Z14` split the codes and made the window answer `presentationState()` | — |
 | D13 | PARKING a texture entry whose upload was refused, instead of removing the failure from the recording phase | `G1` / `G3`: the interleaving was the defect. Parking keeps a reader of `recordUpload` believing it may fail halfway, and leaves the batch's staging describing a copy whose destination nobody publishes - two answers for "what this batch recorded". One staging buffer per upload plus a prepare/record split removes the state instead (§2.23) | `../decisions/ADR-2026-11-27-an-upload-is-prepared-then-recorded.md` |
 | D14 | answering `Lost` from a local captured at the failure site, or resetting `books.timing` on the failure path | `G1` / `G3`: a local in `executeFrame` is not reachable from `claimPasses`, which is where the walk gives the image back, so the two answers would drift apart again; and "reset the device time where the frame failed" is one more exit to remember - the exit that was forgotten IS `Z20`. One field beside the hold, one answer function, and one reset before any exit can return (§2.24) | — |
-| D15 | carrying the retired backend's scissored depth clear (`vkCmdClearAttachments` at the pass' viewport) into this backend | `G8` / `G1`: dynamic rendering's load op covers the whole attachment and no consumer needs a rectangle-scoped reset; the SDK states the alternative (write depth there - `PassDesc::clear_depth`). The window is one rendering instance PER PASS, so a later pass' colour clear is a load op like any other: honoured, never refused (review 38, §2.7 `T24`) | — |
+| D15 | carrying the retired backend's scissored depth clear (`vkCmdClearAttachments` at the pass' viewport) into this backend | `G8` / `G1`: dynamic rendering's load op covers the whole attachment and no consumer needs a rectangle-scoped reset; the SDK states the alternative (write depth there - `PassDesc::clear_depth`). The window is one rendering instance PER PASS, so a later pass' colour clear is a load op like any other: honoured, never refused (§2.7 `T24`) | — |
 | D16 | repairing a `ContentRef` a host reports twice (comparing the geometry row's declaration and offset/count, then re-shaping the row) | `G1` / `G4` / `G10`: the repair cannot cover the VALUE half - a buffer's contents and a program's text are compared nowhere, so a byte rewrite under a rolled-back revision still draws the first value - while it makes one contract answered two ways across five tables, at one live read per binding per frame. The obligation is `Geometry::setRevision`'s warning; making it impossible belongs to the SDK (backlog `T106`), not to a table that guesses | `../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md` |
+| D17 | naming every episode field and writing `rearmAll` by hand | `G1` / `G6` / `G11`: a new cause compiled without its re-arm line, reported once and stayed silent for the session; the cause enum now indexes and re-arms the set (§2.31). The cost is a cause enum ending in `Count` and a `ReportEpisodes` template, bought once for three owners | — |
+| D18 | one generic `Content*` table template over programs / streams+geometry / images | `G8` / `G1`: the shared protocols already have helpers (`ContentUploadBatch`, `ResidencyClaims`, `ContentBatch`, `ContentPark`); pipeline publication (compile → per-key refusal → variant index) is not upload publication, so a common base would either flatten those differences or become a pass-through layer. Revisit when a fourth content kind repeats the same pending → promote pair | — |
+| D19 | making `DeviceCore` a PImpl or splitting its header per subsystem to shrink the include fan-out | `G1` / `G14`: the shared device state (pool, caches, targets, timeline, windows, locks) is one owner by design; the layers that matter are already separate (`Device` facade, `DeviceCore` shared state, `FrameDriver` per-session machinery). The fan-out is compile-time only, while hiding the fields behind accessors would add forwarding on every frame and hide the lock pairing the class exists to state; revisit only if a second device type reuses part of it | — |
 
 ## 8. Tests and Acceptance
 
 | # | Criterion | Case / command |
 |---|---|---|
-| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 283 cases / 48 suites on 2026-12-03); `ctest -R test_vk` |
+| T1 | the whole behaviour | `build/bin/test_vk` (the whole suite — 368 cases / 55 suites on 2026-12-24, `scripts/measure_graphics_claims.py`); `ctest -R test_vk` |
 | T2 | the rendered region is exactly what the commands promise | the `Probe` cases in `test_vk` (`VkContentDrawTest`, `VkContentTargetTest`, `VkShadowTest` compare read-back pixels) |
 | T3 | the exposure boundary and the seam-free low level | `ctest -R vk_exposure` (V2 / V4 / V5 / V6 / E1 / E2, `scripts/check_vk_exposure.py`) |
 | T4 | the cost model does not regress | `VkUniformRingTest.*`, `VkMemoryPoolTest.ASteadyFrameAllocatesNothing` (turning the cache off must go red) |
@@ -2006,6 +2032,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | T32 | two devices end their OWN entry for one shared value, with no shared accounting | `VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue` (two backends cache one geometry and one program; the host's last reference is dropped on a THIRD thread while both device threads frame, both residency rows read 0 live with their retired counts moved, and both still draw a fresh value afterwards - an entry that holds the value again reddens BOTH devices' rows, because a share anywhere keeps the description alive for every weak handle - §2.25) |
 | T33 | a texture revision superseded without being drawn ends at the frame end; the current revision uploads once and reads back | `VkResidencyTest.AnEditNoFrameDrawsLeavesTheSupersededTextureBehindAtOnce` (draw, then `Texture::setImage` bumps `ref()`, then a frame that draws nothing else: the textures row reads 0 live / 0 bytes; the next draw uploads once and reads the new pixel - removing the key comparison reddens both readings - §2.5 / §2.25) |
 | T34 | a failed initialization clears its surfaces before the instance, clears the instance's entry points with it, and leaves a re-initializable device | `VkBackendTest.AFailedInitializationReleasesItsSurfacesBeforeTheInstance` (the test door fails the next `initialize()` after the instance and surfaces exist: with surfaces cleared after the instance the loader aborts on `VUID-vkDestroyInstance-instance-00629` / `VUID-vkDestroySurfaceKHR-instance-parameter`; leaving entry points non-null reddens `debugMarkers()` after shutdown in this case and `TheDeviceComesUpAndGoesDownCleanly` - §6.14 / §6.23) |
+| T35 | every refusal cause has one episode, and `rearmAll` is the cause-enum walk rather than a hand-kept list | `CoreReportEpisodesTest.EveryCauseHasOneEpisodeAndRearmAllCoversTheWholeSet`, `CoreReportEpisodesTest.WindowCreationAndWindowEpisodesRearmApart` (`test_vk`, device-free: each cause reports once and `rearmAll` ends them all; `rearmCreation` ends only the creation causes) - §2.31 |
 
 ## 9. Status and Evolution
 
@@ -2014,7 +2041,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - Audit items F1 / F2 / F4 / F7 / F8 / F9 / F10 / F12 are landed (F9 / F10 as of the 1.3 floor and `T11`); F5 / F11 / F13 are kept as
   follow-up per §1.3. Several drivers are entirely landed, with the shape in §2.11 and `graphics-sessions.md`; **today's three TSan
   readings are in `graphics-threading.md` R18.**
-- `test_vk` **366 cases / 54 suites** (2026-12-24; 364 pass, 2 environment skips), `test_graphics` **795 / 88** (2026-12-10, `--gtest_list_tests`). The target map, the shapes and the claims are one
+- `test_vk` **368 cases / 55 suites** (2026-12-24; 366 pass, 2 environment skips), `test_graphics` **832 / 85** (2026-12-24, `scripts/measure_graphics_claims.py`). The target map, the shapes and the claims are one
   `TargetTable` (`TargetTableTest`); the frame head has a storage witness, and the light vector is not one copy per pass.
 - **One build lesson**: after a change to an SDK vtable the **dynamic plugin must be rebuilt too** — an old `.so` loads, then fails inside the first virtual call,
   and only a rebuild tells that apart from a regression (backlog `T65`, `ADR-2026-11-23` D5).
@@ -2031,7 +2058,7 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **Host allocations, measured once and kept apart** (2026-11-18, Debug + lavapipe, `operator new` counted for one measurement): the backend's
   `executeFrame` asks for **85 allocations / 10.6 KB per steady frame with one draw packet** and **133 / 12.4 KB with four** - stable frame to frame, so it is churn,
   not growth; that is ≈**16 per further draw packet** and **69 fixed** (mostly small vectors: the pipeline key's channel/binding/attribute lists and the plan's
-  per-draw scratch). The recorder's two per-command VERTEX-BIND vectors were removed afterwards (review 9 `K6`: they are the recorder's, allocated once), so the
+  per-draw scratch). The recorder's two per-command VERTEX-BIND vectors were removed afterwards (they are the recorder's, allocated once), so the
   per-packet share is now an upper bound - the figure is kept as measured and dated rather than restated without a run. The **whole chain frame** (engine + backend, the demo's deferred path: 10 passes / 10 draws with shadows, sky and HUD) is ≈**1966 allocations /
   ≈2.6 MB per frame** (`VN_BENCH_FRAMES` 8 vs 120 on one build, 2026-11-18). The two numbers answer different questions and are not interchangeable: the smaller one is
   the backend's own recording window, the larger one is what a host's frame costs. GPU-side builds and uploads are **0** in steady state (`VkResidencyTest`), so none
@@ -2056,8 +2083,8 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 - **`T60` (the retirement) landed 2026-11-23**: this backend is the one the retirement leaves in place. The floor is Vulkan 1.3 with `synchronization2` +
   `dynamicRendering`, the pipeline key has no state half, and the backend has no render-pass or framebuffer object left; the retired plugin's codes and the comparison
   documents went with it ([ADR-2026-11-23](../decisions/ADR-2026-11-23-retiring-the-reference-backend.md)).
-- **Review 9's remaining findings are backlog items**: `T68` - the shader-variant RULE has no SDK owner until a second API family starts (`K2`); `T69` - the
-  descriptor-set cache's ceiling is combinatorial and its trigger is unstated (`K8`) - **landed 2026-12-23 (review 55)**: the capacity is one
+- **Design findings still open are backlog items**: `T68` - the shader-variant RULE has no SDK owner until a second API family starts; `T69` - the
+  descriptor-set cache's ceiling is combinatorial and its trigger is unstated - **landed 2026-12-23**: the capacity is one
   `FrameScratch::create` parameter that sizes the pool and triggers eviction, and a miss at capacity evicts the least-recently-used set not used in the current
   frame (never one the current command buffer already named); the cache lookup is a hash probe (`VkFrameScratchTest.AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame`).
   (`T67`, device-local content streams, landed 2026-12-21: §2.30.) `T17`'s text now

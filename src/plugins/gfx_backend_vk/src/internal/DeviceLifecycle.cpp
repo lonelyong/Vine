@@ -132,7 +132,7 @@ struct CandidateProbe {
     std::vector<VkQueueFamilyProperties> families(family_count);
     vkGetPhysicalDeviceQueueFamilyProperties(candidate, &family_count, families.data());
     // THE FIRST FAMILY THAT DRAWS (and presents, when a window is named). THE BIT THAT QUALIFIES IT ALSO SETTLES ITS
-    // TWO COPY ANSWERS (`G4`, review 30): a family that carries GRAPHICS_BIT must report (1,1,1)
+    // TWO COPY ANSWERS (`G4`): a family that carries GRAPHICS_BIT must report (1,1,1)
     // `minImageTransferGranularity` and at least one queue (VkQueueFamilyProperties) - so every copy this backend
     // records (uploads and readbacks, in command pools of this family, at offset 0 with the image's own extent) is
     // inside the granularity, and queue index 0 exists without asking. A future transfer-only family would have to
@@ -397,7 +397,7 @@ bool DeviceCore::SessionOpen::probeLoader()
     // for the window `windowing::createWindow()` creates). EVERY ONE THE LOADER OFFERS IS ENABLED, and an API whose
     // extension the loader does not offer is absent from the instance: a handle that needs it is refused by
     // `createSurface` with that API's own sentence. Requiring the whole pair here would refuse a window the other half
-    // can serve (review F6: one rule at the session, the precise answer at the handle).
+    // can serve (one rule at the session, the precise answer at the handle).
     const std::span<const char* const> platform_extensions = WindowSystem::instanceExtensions();
     if (vkEnumerateInstanceExtensionProperties(nullptr, &extension_count, nullptr) == VK_SUCCESS && extension_count > 0U) {
         std::vector<VkExtensionProperties> extensions(extension_count);
@@ -545,7 +545,7 @@ bool DeviceCore::SessionOpen::choosePhysicalDevice()
 
     const VkSurfaceKHR presentation_surface = core_.windows.presentationSurface();
 
-    // A CANDIDATE IS CHOSEN IN TWO STEPS, IN THIS ORDER: FILTER, THEN RATE (`K3`, review 9). A device that cannot serve
+    // A CANDIDATE IS CHOSEN IN TWO STEPS, IN THIS ORDER: FILTER, THEN RATE. A device that cannot serve
     // this session's floor is dropped, and the SURVIVORS alone are ranked by type - so the answer is "the fastest device
     // that can run this backend", not "the fastest device this machine has". Ranking first made the second question
     // unaskable: a two-GPU machine whose top-ranked device was one driver revision behind lost the session while a
@@ -602,7 +602,7 @@ bool DeviceCore::SessionOpen::choosePhysicalDevice()
     }
     core_.physical             = chosen.device;
     core_.queue_family         = chosen.queue_family;
-    core_.timestamp_valid_bits = chosen.timestamp_valid_bits; // the family's answer, carried with the family (review 30)
+    core_.timestamp_valid_bits = chosen.timestamp_valid_bits; // the family's answer, carried with the family
 
     // THE CHOSEN DEVICE'S PROPERTIES, ONCE: the pipeline cache's key and the capabilities all describe the SAME device,
     // so they read one value (see PipelineCacheKey). The probe already read this exact struct for @ref chosen.
@@ -816,8 +816,8 @@ void DeviceCore::SessionOpen::probeCapabilities()
     }
 
     // THE DEVICE CLOCK (see FrameTiming): the frame's own pair to start; the per-pass boundaries are added by the first
-    // frame that needs them, between frames (see ensureTimestampQueries). THE QUESTION IS THE CHOSEN FAMILY'S (review
-    // 30): `timestampComputeAndGraphics` is a device-wide floor, and `queueWritesTimestamps` reads the family's own
+    // frame that needs them, between frames (see ensureTimestampQueries). THE QUESTION IS THE CHOSEN FAMILY'S:
+    // `timestampComputeAndGraphics` is a device-wide floor, and `queueWritesTimestamps` reads the family's own
     // `timestampValidBits` beside the period - one rule, the same one `GpuTimings` below advertises.
     core_.timestamp_period = properties.limits.timestampPeriod;
     if (queueWritesTimestamps(core_.timestamp_valid_bits, core_.timestamp_period)) {
@@ -838,7 +838,7 @@ void DeviceCore::SessionOpen::probeCapabilities()
     if (wanted_features_.samplerAnisotropy == VK_TRUE && properties.limits.maxSamplerAnisotropy > 1.0F) {
         caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::AnisotropicFiltering);
     }
-    // GPU TIMINGS ANSWERS FOR THE QUEUE THIS BACKEND RUNS ON (review 30): the same `queueWritesTimestamps` the frame timing
+    // GPU TIMINGS ANSWERS FOR THE QUEUE THIS BACKEND RUNS ON: the same `queueWritesTimestamps` the frame timing
     // above engages, so the advertised feature and the report that carries the timings can never disagree.
     if (queueWritesTimestamps(core_.timestamp_valid_bits, core_.timestamp_period)) {
         caps.features.bits |= vn::graphics::Features::bit(vn::graphics::Features::Feature::GpuTimings);
@@ -863,7 +863,7 @@ void DeviceCore::SessionOpen::probeCapabilities()
     caps.limits.max_sampler_lod_bias = properties.limits.maxSamplerLodBias;
     // THE RANGE IS ONLY USABLE WITH THE FEATURE THAT LEGALISES IT (`wideLines`): a device without it draws 1-pixel
     // lines whatever `lineWidthRange` says, so the limit is the same gate `max_anisotropy` states above - a limit
-    // earns its number only when the switch beside it is on (review 25 `B2`).
+    // earns its number only when the switch beside it is on.
     caps.limits.max_line_width =
         (wanted_features_.wideLines == VK_TRUE && properties.limits.lineWidthRange[1] > 0.0F) ? properties.limits.lineWidthRange[1] : 1.0F;
     // THE DEVICE'S OWN COUNT: an off-full-screen pass here can reference as many colour attachments as the device
@@ -873,7 +873,7 @@ void DeviceCore::SessionOpen::probeCapabilities()
     // `maxSamplerAllocationCount` says exceeding the count is undefined behaviour - so the number is stated to the host
     // and the cache refuses the state that would be the (N+1)th instead of creating it (see 2.27).
     caps.limits.max_sampler_count     = properties.limits.maxSamplerAllocationCount;
-    // THE EXTENT A TARGET MAY DECLARE IS THE SMALLEST OF FIVE ANSWERS (review 28): an attachment is an image
+    // THE EXTENT A TARGET MAY DECLARE IS THE SMALLEST OF FIVE ANSWERS: an attachment is an image
     // (`maxImageDimension2D`), the rendering instance covers an extent (`maxFramebufferWidth` / `maxFramebufferHeight`)
     // and a viewport (`maxViewportDimensions`), and one target must fit all of them - so the ceiling is their minimum,
     // read once here and refused by the table that builds the target, never handed to `vkCreateImage` as an extent
@@ -890,7 +890,7 @@ void DeviceCore::SessionOpen::probeCapabilities()
     // dimensions, one number that has to hold for both.
     caps.limits.max_texture_extent = std::min(properties.limits.maxImageDimension2D, properties.limits.maxImageDimensionCube);
     // ONE PUBLICATION: until this store every reader sees the previous whole value, never the half-filled struct
-    // assembled above (review 48 F1; `Device::capabilities()` is askable from any thread, N6).
+    // assembled above (`Device::capabilities()` is askable from any thread, N6).
     core_.publishCapabilities(caps);
 }
 

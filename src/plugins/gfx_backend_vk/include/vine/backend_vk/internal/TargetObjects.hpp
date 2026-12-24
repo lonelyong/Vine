@@ -54,7 +54,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   once per image: `maxMemoryAllocationCount` is a per-device limit (the spec's floor is 4096) and the failure it
  *   produces reads like "out of memory" while the device may be nearly empty. This record owns the SLICES, not the
  *   memory - `destroyTarget` gives them back to the pool.
- * - WHO MAY TOUCH IT, AND UNDER WHAT (audit A3-01). `buildTarget` / `resizeTarget` / `destroyTarget` all run inside
+ * - WHO MAY TOUCH IT, AND UNDER WHAT . `buildTarget` / `resizeTarget` / `destroyTarget` all run inside
  *   `TargetTable::ensure` (or the session-end drain) with the table's map lock held, so the SHAPE, the images and the
  *   views are written under that one lock - and a reader that wants them takes the same lock (`TargetTable::peek`)
  *   instead of borrowing this record for a field read: the record outlives its map entry (`release` parks it, the park
@@ -134,7 +134,7 @@ struct TargetObjects {
     /// THE LENDER'S RECORD: the picture, its view and the layout that image is in all belong to it, so a borrowing target
     /// answers every question about its depth through this record instead of copying any of the three (see
     /// @ref depthAttachmentImage / @ref depthAttachmentView / @ref depthAttachmentLayout).
-    /// @note IT IS A WEAK OBSERVATION (review 57): the borrower's own frame keeps the lender's record alive through
+    /// @note IT IS A WEAK OBSERVATION: the borrower's own frame keeps the lender's record alive through
     /// `PassTarget`'s borrow hold from claim to clear, and a target the device is not drawing through must not pin the
     /// lender's images past the lender's release. Once the park destroys the released lender this observation expires
     /// and @ref built answers false; the next `TargetTable::ensure` then refuses with `vk.target.borrow_source_missing`
@@ -412,7 +412,7 @@ struct TargetObjects {
      * - THE RESOLVE IS THE FRAME'S, NOT THE TARGET'S (`G1`): a multisampled set's sample buffers are resolved ONCE per
      *   frame, by the pass `last_writer` names - the one nothing later writes this target through. Every earlier pass
      *   stores them and the next one loads them, so a resolve (and the `DontCare` store it earns) on an earlier pass
-     *   would blend the next pass onto content nobody wrote (see `resolvesSampleBuffers`, review 41 V1).
+     *   would blend the next pass onto content nobody wrote (see `resolvesSampleBuffers`).
      * - IT UPDATES THAT BOOKKEEPING: after the call every image rendering writes - and the resolve targets it writes
      *   through - is in the attachment layout, which is what a later pass, a sampling transition or a readback names as
      *   its starting point. The record follows the recorded COMMANDS, not the GPU's progress: everything below is
@@ -466,7 +466,7 @@ struct TargetObjects {
  * @brief EVERY colour format the SDK's vocabulary defines, in declaration order.
  *
  * @details
- * - THE LIST IS DERIVED FROM THE ENUM, NOT COPIED (review 42 F5): `RenderTarget::ColorFormat`'s values are the
+ * - THE LIST IS DERIVED FROM THE ENUM, NOT COPIED: `RenderTarget::ColorFormat`'s values are the
  *   contiguous integers `0..RG32F`, so the array is built from that range instead of a second hand-written list. A
  *   value inserted anywhere before `RG32F` is therefore covered without editing this file, and `buildableColorFormats`
  *   cannot answer "this device does not back it" for a format it never asked about.

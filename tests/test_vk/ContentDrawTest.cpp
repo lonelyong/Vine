@@ -829,7 +829,7 @@ TEST(VkContentRefusalTest, EveryCauseNamesAStableCodeAndTheDraftIsTheSharedShape
 
 TEST(VkContentDrawTest, ADrawWithNoProgramArrivesWithTheCodeOfItsCause)
 {
-    // A HOST ACTS ON THE CODE (audit A3): "a draw was skipped" covers causes with different repairs - no program, no
+    // A HOST ACTS ON THE CODE: "a draw was skipped" covers causes with different repairs - no program, no
     // geometry, a primitive the geometry lacks, a pipeline the driver refused - and the code is what tells them apart
     // without parsing the sentence. This is the deterministic one: a command that names no program, on a device that was
     // never given a default one.
@@ -877,7 +877,7 @@ TEST(VkContentDrawTest, AProgramWithNoVertexStageIsRefusedAsAProgramFault)
     // a question asked where the program is USED, never a verdict cached on the program. A content draw states a vertex
     // and a fragment stage; a program that resolved no vertex module has no pipeline to give it, and the refusal has to
     // name the PROGRAM - reporting the blend/depth state (the pipeline code) sends a host to the wrong place, and handing
-    // VK_NULL_HANDLE to the driver is not a refusal at all (review 19 Z16).
+    // VK_NULL_HANDLE to the driver is not a refusal at all.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
     if (!backend->initialize()) {
@@ -1257,7 +1257,7 @@ TEST(VkContentDrawTest, ASamplerReadsTheMipLevelItsLodClampNames)
 
 TEST(VkContentDrawTest, ALodBiasAboveTheReportedCeilingIsClampedNotRefused)
 {
-    // THE BIAS IS A QUALITY REQUEST (`Capabilities::limits.max_sampler_lod_bias`, review 42 F2): Vulkan requires
+    // THE BIAS IS A QUALITY REQUEST (`Capabilities::limits.max_sampler_lod_bias`): Vulkan requires
     // |mipLodBias| <= maxSamplerLodBias (VUID-VkSamplerCreateInfo-mipLodBias-01069), so a legal host value above the
     // device's answer used to reach vkCreateSampler unchanged - a spec-invalid call whose failure reads as "a material's
     // sampler could not be created". The device's answer is reported and the request is clamped to it.
@@ -1459,7 +1459,7 @@ TEST(VkContentDrawTest, AnInvertedLodRangeIsRefusedAndTheSlotKeepsTheDefaultSamp
 
 TEST(VkContentDrawTest, TheSamplerCeilingRefusesTheNextStateInsteadOfCreatingIt)
 {
-    // THE COUNT IS A CORRECTNESS BOUND (`Capabilities::limits.max_sampler_count`, review 42 F2): the spec's note on
+    // THE COUNT IS A CORRECTNESS BOUND (`Capabilities::limits.max_sampler_count`): the spec's note on
     // `maxSamplerAllocationCount` says exceeding it is undefined behaviour, so the cache refuses the state that would be
     // the (N+1)th. `BackendTest` pins the DEVICE's answer (Vulkan guarantees at least 4000); this pins what the cache
     // does AT a ceiling, through the test door because authoring 4000 states is not a test.
@@ -1716,7 +1716,7 @@ TEST(VkContentDrawTest, AComputeStageIsRefusedRatherThanDropped)
 {
     // NO STAGE IS DROPPED SILENTLY. This backend stages no compute program, and the loop used to `continue` past the
     // stage, so an entry that resolved NOTHING was cached as compiled and the draw was reported as a missing GRAPHICS
-    // stage - which is not what is wrong with it (review 19 Z16). The refusal names the program's own cause, and it is
+    // stage - which is not what is wrong with it. The refusal names the program's own cause, and it is
     // remembered like every other refusal, so the same program is reported once.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
@@ -1763,7 +1763,7 @@ TEST(VkContentDrawTest, AComputeStageIsRefusedRatherThanDropped)
 
 TEST(VkContentDrawTest, ADuplicateStageIsRefusedRatherThanOverwritingItsModule)
 {
-    // REVIEW 57: a program is one vertex and one fragment module. A second stage of the same kind used to overwrite
+    // A program is one vertex and one fragment module. A second stage of the same kind used to overwrite
     // the first handle (leaking its VkShaderModule) and let the pipeline silently take the last stage in the list; the
     // program is refused by name instead, before a second module is created.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -1813,7 +1813,7 @@ TEST(VkContentDrawTest, ADuplicateStageIsRefusedRatherThanOverwritingItsModule)
 
 TEST(VkContentDrawTest, AFragmentOnlyProgramIsAWholeFullScreenProgram)
 {
-    // THE OTHER SIDE OF THE SAME RULE (review 19 Z16): a full-screen draw states its own vertex stage (the engine's
+    // THE OTHER SIDE OF THE SAME RULE: a full-screen draw states its own vertex stage (the engine's
     // canonical triangle), so a program with ONE fragment stage is COMPLETE for it. A rule written where the program is
     // COMPILED - "an entry with no vertex module is failed" - would refuse this draw for ever: the program is not broken,
     // the content use of it was. The requirement therefore belongs to the pipeline that states the stages.
@@ -1939,7 +1939,7 @@ TEST(VkContentDrawTest, AFullscreenCopyIsDrawnWhateverThePassDepthPolicySays)
 
 TEST(VkContentDrawTest, ADepthOnlyTargetIsAFullscreenSource)
 {
-    // REVIEW 57: a depth-only target has no colour views, so its readable depth picture is the source's whole binding
+    // A depth-only target has no colour views, so its readable depth picture is the source's whole binding
     // set (binding 0). `recordFullscreen` used to refuse every empty colour list as `FullscreenNoSource` before
     // reaching its depth-slot branch.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -1985,7 +1985,7 @@ TEST(VkContentDrawTest, ADepthOnlyTargetIsAFullscreenSource)
 
 TEST(VkContentDrawTest, AScenePacketReachingTheFullscreenRecorderIsRefused)
 {
-    // REVIEW 57: the full-screen verb is the screen path's and performs its own path guard, like `record`'s reverse
+    // The full-screen verb is the screen path's and performs its own path guard, like `record`'s reverse
     // guard. A scene packet passed directly to `recordFullscreen` used to be recorded as a full-screen triangle with
     // the screen ABI; it is refused with `vk.content.wrong_path` and issues no recording command.
     RecorderDevice fixture;
@@ -2019,7 +2019,7 @@ TEST(VkContentDrawTest, AScenePacketReachingTheFullscreenRecorderIsRefused)
 
 TEST(VkContentDrawTest, TheFragmentStageSeesTheSdksFrontFace)
 {
-    // THE RULE TWO-SIDED SHADING AND CULLING BOTH STAND ON (review 17 W3, review 18 Y1): `gl_FrontFacing` must mean the
+    // THE RULE TWO-SIDED SHADING AND CULLING BOTH STAND ON: `gl_FrontFacing` must mean the
     // SDK's counter-clockwise rule - for EVERY placement. The backend flips Y in the projection, so the winding Vulkan
     // judges is not the winding the SDK wrote down, and a placement with a negative determinant flips it again; a fixed
     // front-face constant would get the second case wrong, and this case states both halves in pixels instead of an
@@ -2181,7 +2181,7 @@ TEST(VkContentDrawTest, ABackfaceCullingPassOverrideBeatsTheContentAuthoredCullM
 
 TEST(VkContentDrawTest, AMirroredPlacementIsLitAsItsUnmirroredTwin)
 {
-    // Y1 (review 18): two-sided shading turns a BACK face's normal toward the viewer (`vnFacingNormal`), which is right
+    // Y1: two-sided shading turns a BACK face's normal toward the viewer (`vnFacingNormal`), which is right
     // only while "front" means the AUTHORED front. A mirror reverses the winding and leaves the authored normal pointing
     // outward (a reflection is orthogonal), so with a fixed front face every visible face of a mirrored solid was
     // shaded as the solid's FAR side - the ambient term only, with culling off.
@@ -2252,7 +2252,7 @@ TEST(VkContentDrawTest, AMirroredPlacementIsLitAsItsUnmirroredTwin)
 
 TEST(VkContentDrawTest, ANonUniformlyScaledDrawTransformsItsNormalByTheInverseTranspose)
 {
-    // REVIEW 11 V2 / REVIEW 18 Y8: both built-in vertex stages handed the shading `mat3(model_view) * normal`, which
+    // Both built-in vertex stages handed the shading `mat3(model_view) * normal`, which
     // is the normal transform only while the placement is rigid or UNIFORMLY scaled. A scale VECTOR is legal
     // (PositionAttitudeTransform states one, and a shear is what a non-uniform parent scale does to a rotated child),
     // and an instance matrix can carry one without any node stating it - so a legal draw was lit from a direction its
@@ -2355,7 +2355,7 @@ TEST(VkContentDrawTest, ABlendedDrawFollowsTheEngineOrder)
     second.program_description  = program->description();
     second.material             = green;
     second.material_description = green->description();
-    // OPACITY ALONE BLENDS (review 17 W2): the command authors NO blend state and no StateNode stands over it, so
+    // OPACITY ALONE BLENDS: the command authors NO blend state and no StateNode stands over it, so
     // the resolved blend can only come from the transparency class the sort uses - the documented rule this case
     // exists to pin. The half-opacity draw used to carry an explicit BlendState here, which is how the rule's
     // absence survived a pixel test.
@@ -2431,7 +2431,7 @@ TEST(VkContentDrawTest, AStateChangeIsACommandNotAPipeline)
         second.program_description  = program->description();
         second.material             = green;
         second.material_description = green->description();
-        // OPACITY BELOW 1 OPENS THE BLEND BY ITSELF (review 17 W2), so the "blend off" call draws a FULL-OPACITY
+        // OPACITY BELOW 1 OPENS THE BLEND BY ITSELF, so the "blend off" call draws a FULL-OPACITY
         // command that authors `enabled = false` - the content's explicit word, which the transparency merge respects.
         // What the case proves is unchanged: a blend transition is commands, not a pipeline variant.
         second.opacity = blend ? 0.5F : 1.0F;
@@ -2852,7 +2852,7 @@ TEST(VkContentDrawTest, ARepeatedBufferBindingIsNotIssuedTwice)
 /**
  * @brief THE STATE SURVIVES A PIPELINE BIND, because the dynamic set is a backend constant.
  *
- * WHY THIS CASE EXISTS (`K6`, review 9). `bindPipeline` used to reset the whole state shadow, on the reasoning that a
+ * WHY THIS CASE EXISTS. `bindPipeline` used to reset the whole state shadow, on the reasoning that a
  * pipeline MAY declare a different dynamic set. Every pipeline this backend builds comes from `buildPipeline`, which
  * declares the same twelve dynamic states, and Vulkan resets no dynamic state on a bind - so the reset re-stated the
  * viewport, the scissor and the whole raster half for a pipeline that reads exactly the values the buffer holds. Two

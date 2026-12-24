@@ -77,7 +77,7 @@ enum class PipelineCacheRefusal : std::uint8_t
  *
  * @details
  * - WHAT IT IS FOR. A `VkPipelineCache` lives from `vkCreatePipelineCache` to `vkDestroyPipelineCache`; without a file
- *   every new session recompiles every pipeline's SPIR-V, which is the cold-start cost the review's F4 named. This unit
+ *   every new session recompiles every pipeline's SPIR-V, which is the cold-start cost this unit exists to avoid. This unit
  *   is the only place that knows the bytes on disk; the Vulkan object stays `ContentDraw`'s.
  * - THE LOCATION IS NOT THIS UNIT'S DECISION. The host names a directory (`DeviceDesc::cache_directory`, defaulted by
  *   the plugin to its application data directory when a host loaded it through one); the backend puts

@@ -120,7 +120,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      * - THE WINDOW KNOWS WHY ITS PASSES CANNOT RUN; the device owns the report (`vk.window.not_ready`).
      *   "Detached", "never attached" and "the last swapchain build produced none" all leave @ref ready false, and a
      *   host reading a missing picture had no way to tell them apart from the sentence that used to accuse it of
-     *   naming a foreign presenter (review 19 `Z14`).
+     *   naming a foreign presenter.
      * - IT READS, IT DOES NOT ASK THE DEVICE: every fact it names is state this target already holds.
      *
      * @return #PresentationState::Ready when @ref ready() is true; otherwise the fact that stops it.
@@ -148,7 +148,7 @@ class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentT
      * @details
      * - Called once per frame by the device, before the window's passes are recorded. It BUILDS WHAT THE TARGET OWES:
      *   the first chain, the chain a resize asked for, and the chain a failed rebuild left missing (the rebuild
-     *   destroys the old chain before it builds the new one, so a failure leaves none - review 20 `Z23`).
+     *   destroys the old chain before it builds the new one, so a failure leaves none).
      * - ONLY A WINDOW THIS TARGET CANNOT PRESENT ON REFUSES: detached, or never attached. "There is no chain right
      *   now" is not that - asking it as a guard is what used to make one failed rebuild permanent.
      * - An out-of-date answer rebuilds and asks once more; a SUBOPTIMAL one is an image with a rebuild owed to the next

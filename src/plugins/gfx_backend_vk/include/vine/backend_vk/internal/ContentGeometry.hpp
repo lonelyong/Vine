@@ -211,7 +211,7 @@ class VN_BACKEND_VK_API ContentGeometry final {
      *   are DRAW arguments - so one upload serves every draw that reads the buffer.
      * - AN EMPTY TRANSFORM LIST IS A REFUSAL, NOT A HOLE: a command that says "draw instanced" and carries no matrix
      *   cannot be drawn, while an empty CHANNEL is a segment the host has not filled yet (see `fillStreams`).
-     * - A REFUSED UPLOAD IS REMEMBERED BY `ensureStream` at the revision it failed at (`G11`, review 19 `Z13`), so a
+     * - A REFUSED UPLOAD IS REMEMBERED BY `ensureStream` at the revision it failed at (`G11`), so a
      *   broken stream costs one allocation attempt and one report per revision rather than one per frame.
      *
      * @param transforms The instance segment the command reads (its buffer is not null: only an instanced command

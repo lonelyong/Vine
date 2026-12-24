@@ -226,8 +226,13 @@
  *      the pass' face-culling override - the viewport's backface-culling switch (`StateResolution.hpp`). LAYOUT
  *      MOVED for both: a 38u module reads the shorter draw-block slice (its normal matrix is whatever follows in the
  *      ring) and folds a different `PassRenderState` layout.
+ * 40u - `Geometry::LocalBoundsCache` (the private key the cached local bounding box is proved against) gained
+ *      `components`, the positions channel's components-per-vertex that the box scan depends on. The nested value is
+ *      part of `Geometry`'s layout, so the members after it sit at new offsets and `Geometry` itself grew. The batch
+ *      that added it missed the bump; `scripts/check_backend_abi.py` caught the changed surface at 39u. No virtual
+ *      slot moved - a 39u module was compiled against the shorter `Geometry` layout.
  */
-#define VN_RENDER_BACKEND_ABI_VERSION 39u
+#define VN_RENDER_BACKEND_ABI_VERSION 40u
 
 VN_GRAPHICS_NS_BEGIN
 

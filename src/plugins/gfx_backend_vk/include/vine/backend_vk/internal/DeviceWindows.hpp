@@ -12,6 +12,7 @@
 #include <vine/Ptr.hpp>
 #include <vine/Signal.hpp>
 #include <vine/String.hpp>
+#include <vine/backend_vk/internal/ReportEpisodes.hpp>
 #include <vine/backend_vk/internal/WindowSystem.hpp>
 #include <vine/backend_vk/internal/WindowTarget.hpp>
 #include <vine/graphics/RenderDevice.hpp>
@@ -56,33 +57,48 @@ class VN_BACKEND_VK_API DeviceWindows final {
      *   episodes (`presenter`, `not_ready`, `acquire`) are re-armed at the sites where their conditions end.
      */
     struct Reports {
-        /// A Handle device has no valid native window handle (its creation input at bring-up or a target ask).
-        vn::graphics::ReportOnce handle_missing;
-        /// A Probe device's own window could not be brought up.
-        vn::graphics::ReportOnce own_window;
-        /// A Probe device was handed a window it did not create (a host states Handle for its own window).
-        vn::graphics::ReportOnce foreign_window;
-        /// A window target could not be attached to the device (its surface could not be created, or the queue
-        /// cannot present to it); createTarget and attachSurfaces share this episode and code.
-        vn::graphics::ReportOnce attach;
-        /// A window this device already hands a target out for was asked for again.
-        vn::graphics::ReportOnce occupied;
-        /// A window pass named no presenter this device handed out.
-        vn::graphics::ReportOnce presenter;
-        /// A window pass named THIS device's presenter, but the window cannot present right now (see
-        /// WindowTarget::presentationState). Its own code, because the repair is the window's and the sentence used to
-        /// accuse the host of a foreign presenter (review 19 `Z14`).
-        vn::graphics::ReportOnce not_ready;
-        /// The window's next image could not be acquired.
-        vn::graphics::ReportOnce acquire;
+        /// The creation-time refusal causes, all re-armed together when a window target is handed out.
+        enum class Creation : std::uint8_t
+        {
+            /// A Handle device has no valid native window handle (its creation input at bring-up or a target ask).
+            HandleMissing,
+            /// A Probe device's own window could not be brought up.
+            OwnWindow,
+            /// A Probe device was handed a window it did not create (a host states Handle for its own window).
+            ForeignWindow,
+            /// A window target could not be attached to the device (its surface could not be created, or the queue
+            /// cannot present to it); createTarget and attachSurfaces share this episode and code.
+            Attach,
+            /// Not a cause: the number of creation causes.
+            Count
+        };
+
+        /// The window-level refusal causes: one ends with the session, the three frame ones at their own sites.
+        enum class Window : std::uint8_t
+        {
+            /// A window this device already hands a target out for was asked for again.
+            Occupied,
+            /// A window pass named no presenter this device handed out.
+            Presenter,
+            /// A window pass named THIS device's presenter, but the window cannot present right now (see
+            /// WindowTarget::presentationState). Its own code, because the repair is the window's and the sentence
+            /// used to accuse the host of a foreign presenter.
+            NotReady,
+            /// The window's next image could not be acquired.
+            Acquire,
+            /// Not a cause: the number of window causes.
+            Count
+        };
+
+        /// The creation episodes, indexed by Creation; `rearmCreation` ends every one.
+        ReportEpisodes<Creation> creation{};
+        /// The window episodes, indexed by Window.
+        ReportEpisodes<Window> window{};
 
         /** @brief Ends every creation episode: a window target is being handed out (see createTarget). */
         void rearmCreation() noexcept
         {
-            handle_missing.rearm();
-            own_window.rearm();
-            foreign_window.rearm();
-            attach.rearm();
+            creation.rearmAll();
         }
 
         /**
@@ -93,16 +109,13 @@ class VN_BACKEND_VK_API DeviceWindows final {
          * so a window created afterwards does not end it.
          *
          * @note
-         * - The two FRAME episodes are re-armed at their own sites (a pass that found a presenter, an image that
-         *   arrived), not here: those are the moments each condition is observed to have ended.
+         * - The three FRAME episodes are re-armed at their own sites (a pass that found a presenter, an image that
+         *   arrived), not by rearmCreation: those are the moments each condition is observed to have ended.
          */
         void rearmAll() noexcept
         {
-            rearmCreation();
-            occupied.rearm();
-            presenter.rearm();
-            not_ready.rearm();
-            acquire.rearm();
+            creation.rearmAll();
+            window.rearmAll();
         }
     };
 
@@ -135,7 +148,7 @@ class VN_BACKEND_VK_API DeviceWindows final {
      *
      * @details
      * - THE CREATION INTENT'S ONE QUESTION (`G1`): `mode_` is set once by @ref setMode, and the session bring-up's
-     *   device choice asks this instead of reading `DeviceDesc::presentation` a second time (review 48 F2).
+     *   device choice asks this instead of reading `DeviceDesc::presentation` a second time.
      *
      * @return true when the creation intent makes this device's window its own (a `Probe` device).
      */
@@ -162,7 +175,7 @@ class VN_BACKEND_VK_API DeviceWindows final {
     }
 
     /**
-     * @brief Answers whether the instance was created with the surface extensions this build serves (review 57).
+     * @brief Answers whether the instance was created with the surface extensions this build serves.
      *
      * @details
      * - Distinct from @ref presenting: a Handle device brought up with an invalid creation handle still creates its

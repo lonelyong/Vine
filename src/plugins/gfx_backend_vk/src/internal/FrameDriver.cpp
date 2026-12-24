@@ -111,7 +111,7 @@ struct FrameDriver::FrameRun {
         // engage it, so a frame that never reached the queue - or reached it and did not finish - answers "not
         // measured" instead of the previous frame's number. Stated at the START rather than on the failure path because
         // every exit has to answer the same way, and one statement true before all of them makes that true by
-        // construction (review 19 `Z20`). A warm-up does not touch a frame's books.
+        // construction. A warm-up does not touch a frame's books.
         if (publishes_books) {
             driver.books_.timing.reset();
         }
@@ -422,7 +422,7 @@ void FrameDriver::reportWindowState(const WindowTarget& target)
 {
     // THE WINDOW'S OWN SENTENCE, in ONE place (see WindowTarget::presentationState): the three states mean three
     // different things with three different repairs, so the report names which one stopped the pass instead of accusing
-    // the host of a presenter it never named (review 19 `Z14`).
+    // the host of a presenter it never named.
     const WindowTarget::PresentationState state = target.presentationState();
     owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                   DiagnosticCategory::UnsupportedRequest,
@@ -440,7 +440,7 @@ void FrameDriver::reportWindowState(const WindowTarget& target)
 
 void FrameDriver::markLaterWriters(FrameHead& head) noexcept
 {
-    // THE FRAME'S LAST WRITER OF EACH TARGET (review 41 V1; see `resolvesSampleBuffers`). A multisampled target's sample
+    // THE FRAME'S LAST WRITER OF EACH TARGET (see `resolvesSampleBuffers`). A multisampled target's sample
     // buffers are resolved by the LAST pass that writes it: every earlier pass stores them and the next one loads them,
     // so only the tail's store may be dropped - and the tail is what resolves them into the picture. The fact belongs to
     // the compiled frame (the order plus the target each pass writes), and it is taken from the CLAIMED passes: a pass
@@ -466,11 +466,11 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
                                                     FrameHead& head,
                                                     FrameRecording& recording) noexcept
 {
-    // ONE QUESTION, THREE ANSWERS (`G4`, review 19 Z14): "no presenter this device handed out", "the presenter has no
+    // ONE QUESTION, THREE ANSWERS (`G4`): "no presenter this device handed out", "the presenter has no
     // live swapchain" and "the presenter is fine" used to be two answers, and the second was reported as the first - so
     // a host whose own window lost its chain was told it had passed a foreign presenter.
     if (recording.window == nullptr) {
-        if (owner_.windows.reports().presenter.shouldReport()) {
+        if (owner_.windows.reports().window[DeviceWindows::Reports::Window::Presenter].shouldReport()) {
             owner_.report(deviceDiagnostic(DiagnosticSeverity::Warning,
                                           DiagnosticCategory::UnsupportedRequest,
                                           u8"vk.window.presenter_missing",
@@ -479,7 +479,7 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
         recording.refused_pass = true;
         return PassClaim::Skipped;
     }
-    // THE WALK ASKS THE QUESTION ITS MODE NEEDS, AND NEITHER ONE IS "DOES A CHAIN EXIST?" (`G1`, review 20 `Z23`).
+    // THE WALK ASKS THE QUESTION ITS MODE NEEDS, AND NEITHER ONE IS "DOES A CHAIN EXIST?" (`G1`).
     // `ready()` answers whether a chain exists RIGHT NOW, and this backend's rebuild destroys the old chain before it
     // builds the new one - so a rebuild that failed (a zero extent, a refused `vkCreateSwapchainKHR`, a refused
     // depth-image allocation) leaves an attached target with no chain. Asked as a guard here, that fact ended the
@@ -490,13 +490,13 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
     //   - A WARM-UP acquires nothing (`P11`), so it asks the chain: preparing a pass against one that does not exist
     //     has nothing to prepare.
     if (mode != PassMode::Record && !recording.window->ready()) {
-        if (owner_.windows.reports().not_ready.shouldReport()) {
+        if (owner_.windows.reports().window[DeviceWindows::Reports::Window::NotReady].shouldReport()) {
             reportWindowState(*recording.window);
         }
         recording.refused_pass = true;
         return PassClaim::Skipped;
     }
-    // THE SAMPLES ARE CLAIMED BEFORE THE ACQUIRE (review 57): a pass that loses a sampled-target claim is skipped
+    // THE SAMPLES ARE CLAIMED BEFORE THE ACQUIRE: a pass that loses a sampled-target claim is skipped
     // without taking a surface image it would never draw into, so an otherwise-claimed frame cannot present an
     // unrendered image it acquired only for this refused pass.
     if (!claimPassSamples(claims, recording, draw, entry)) {
@@ -515,12 +515,12 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
             const WindowTarget::PresentationState state = recording.window->presentationState();
             if (state == WindowTarget::PresentationState::Detached || state == WindowTarget::PresentationState::NotAttached) {
                 // THE WINDOW IS NOT A PLACE TO PRESENT: its own state is the answer, and the acquire's sentence would
-                // only repeat it (review 19 `Z14`).
-                if (owner_.windows.reports().not_ready.shouldReport()) {
+                // only repeat it.
+                if (owner_.windows.reports().window[DeviceWindows::Reports::Window::NotReady].shouldReport()) {
                     reportWindowState(*recording.window);
                 }
             }
-            else if (owner_.windows.reports().acquire.shouldReport()) {
+            else if (owner_.windows.reports().window[DeviceWindows::Reports::Window::Acquire].shouldReport()) {
                 // AN IMAGE THIS FRAME COULD NOT HAVE, with the cause the target itself reported: a chain that exists
                 // but handed none out (a timeout, a surface error), or a rebuild that failed and named the allocation it
                 // was refused.
@@ -533,7 +533,7 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
             recording.refused_pass   = true;
             return PassClaim::Skipped;
         }
-        owner_.windows.reports().acquire.rearm(); // the image arrived: this episode is over
+        owner_.windows.reports().window[DeviceWindows::Reports::Window::Acquire].rearm(); // the image arrived: this episode is over
         // THE PROMISE AND THE HOLD, TWO FACTS (see FrameRecording::picture_owed): taking the image commits this frame
         // to a present, and that answer survives the give-back every failure path below performs.
         recording.window_acquired = true;
@@ -547,8 +547,8 @@ FrameDriver::PassClaim FrameDriver::claimWindowPass(const PassDraw& draw,
     }
     // THIS PASS FOUND A PRESENTER IT CAN DRAW INTO AND ITS SAMPLES ARE CLAIMED: the two episodes that name the ways
     // presentation could not happen are over (see ReportOnce - a condition is re-armed where it ends, not at shutdown).
-    owner_.windows.reports().presenter.rearm();
-    owner_.windows.reports().not_ready.rearm();
+    owner_.windows.reports().window[DeviceWindows::Reports::Window::Presenter].rearm();
+    owner_.windows.reports().window[DeviceWindows::Reports::Window::NotReady].rearm();
     FrameHead::Pass& pass_head = head.beginPass(draw.packets.size());
     pass_head.entry            = &entry;
     pass_head.draw             = &draw;
@@ -591,7 +591,7 @@ FrameDriver::PassClaim FrameDriver::claimTargetPass(const PassDraw& draw,
     // ONE CALL, ONE ANSWER, AND THE HANDLE KEEPS IT (see TargetTable::ensure and PassTarget::forTarget): the record the
     // build left behind is what this pass draws into, and the handle shares ownership of it, so a release announced
     // while the frame records - which does not wait for it (R6) - can park that record but cannot take it away from a
-    // frame that has already resolved it. A borrowed depth's lender is held the same way for this pass (review 57).
+    // frame that has already resolved it. A borrowed depth's lender is held the same way for this pass.
     std::shared_ptr<TargetObjects> lender_hold;
     std::shared_ptr<TargetObjects> claimed_record = owner_.target_table.ensure(*draw.target, &lender_hold);
     if (claimed_record == nullptr) {
@@ -661,7 +661,7 @@ FrameDriver::PassWalk FrameDriver::claimPasses(const FrameDescription& frame,
 
     markLaterWriters(head);
 
-    // THE FRAME'S READ SET IS RESOLVED WITH ITS WRITE SET (`K7`, review 9): which record each full-screen packet samples
+    // THE FRAME'S READ SET IS RESOLVED WITH ITS WRITE SET: which record each full-screen packet samples
     // and which record a pass' shadow comes from are values the frame OWNS from the claim on - so a release announced
     // while the frame records parks the record instead of taking the picture away, and the record loop takes no
     // target-map lock (see resolveReadSet).
@@ -1114,7 +1114,7 @@ void FrameDriver::transitionSampleSources(const FrameHead::Pass& pass_run)
     // pictures move together (`BarrierBatch`), so a pass sampling a four-attachment G-buffer states one command
     // rather than four - and every record it writes stays in step with the barrier that moves it.
     for (std::size_t draw_index = 0; draw_index < draw.packets.size(); ++draw_index) {
-        // THE RECORD IS THE CLAIM'S, NOT A LOOKUP (`K7`, review 9): `resolveReadSet` resolved it with the write set
+        // THE RECORD IS THE CLAIM'S, NOT A LOOKUP: `resolveReadSet` resolved it with the write set
         // and the pass slot keeps it, so this loop reads a value and takes no target-map lock - and a release that
         // landed after the claim cannot make the picture disappear between here and the draw.
         const std::shared_ptr<TargetObjects>& source_entry = pass_run.sources[draw_index];

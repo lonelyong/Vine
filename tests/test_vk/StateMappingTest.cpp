@@ -42,15 +42,15 @@ TEST(VkStateMappingTest, TheDepthComparisonIsReversedBecauseTheEngineRendersReve
 TEST(VkStateMappingTest, TheFrontFaceStatesTheSdksCounterClockwiseRule)
 {
     // The SDK calls a triangle front-facing when it is counter-clockwise in the picture, and this constant is what
-    // makes the device agree. The value is MEASURED rather than reasoned about (review 17): a winding argument across
+    // makes the device agree. The value is MEASURED rather than reasoned about: a winding argument across
     // the projection's Y fold is exactly the argument that gets the sign wrong, and this table briefly carried
     // `CLOCKWISE` on one - which made every correctly wound surface a back face to the shading (its normal turned
     // away from the light) and made `CullMode::Back` cull what it was told to keep. The witness is
     // `VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace` (front, back AND both cull directions in pixels).
     EXPECT_EQ(StateMapping::kFrontFace, VK_FRONT_FACE_COUNTER_CLOCKWISE);
     // A MIRRORED PLACEMENT REVERSES THE WINDING, and the draw states the other enumerator for it (`frontFace`): the
-    // authored front stays the front for the cull AND for `gl_FrontFacing`, which two-sided shading reads (review 18
-    // Y1). It is the same rule read the other way round, so it is derived from `kFrontFace` rather than written twice.
+    // authored front stays the front for the cull AND for `gl_FrontFacing`, which two-sided shading reads.
+    // It is the same rule read the other way round, so it is derived from `kFrontFace` rather than written twice.
     EXPECT_EQ(StateMapping::frontFace(false), StateMapping::kFrontFace);
     EXPECT_EQ(StateMapping::frontFace(true), VK_FRONT_FACE_CLOCKWISE);
     EXPECT_EQ(StateMapping::cullMode(CullMode::None), VK_CULL_MODE_NONE);

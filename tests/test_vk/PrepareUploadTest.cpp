@@ -312,7 +312,7 @@ TEST(VkPrepareUploadTest, APreparedTexturedFrameUploadsNothingWhenItRuns)
 
 TEST(VkPrepareUploadTest, APacketWithoutACameraIsNotPreparedOrCompiled)
 {
-    // REVIEW 57: a packet with `camera.present == false` issues nothing at the recorder, so planning it produced
+    // A packet with `camera.present == false` issues nothing at the recorder, so planning it produced
     // compiles, pipelines, stream/texture uploads and refusals for a draw that could never be recorded.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);

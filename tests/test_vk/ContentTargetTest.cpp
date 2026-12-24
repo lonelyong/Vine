@@ -913,7 +913,7 @@ TEST(VkContentTargetTest, ABorrowedDepthRejectsTheFragmentTheLenderAlreadyCovere
 
 TEST(VkContentTargetTest, DepthReadbackFollowsTheBuiltRecordNotTheCurrentBorrowDeclaration)
 {
-    // REVIEW 57: a depth readback is answered by the BUILT record. Checking the live `RenderTarget::depthSource()`
+    // A depth readback is answered by the BUILT record. Checking the live `RenderTarget::depthSource()`
     // before the gate let a stale declaration skip the borrow refusal and copy a null `VkImage`; the same mismatch in
     // the other direction refused a readable owned depth.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -960,7 +960,7 @@ TEST(VkContentTargetTest, DepthReadbackFollowsTheBuiltRecordNotTheCurrentBorrowD
 
 TEST(VkContentTargetTest, ABorrowChainAndASelfBorrowAreRefused)
 {
-    // REVIEW 57: a borrow edge that points at a target which itself borrows (or at itself) cannot hand out a
+    // A borrow edge that points at a target which itself borrows (or at itself) cannot hand out a
     // single-sample picture; accepting it built a record whose depth attachment was null, and a self borrow recursed
     // forever in `built()` and leaked through a shared_ptr cycle of the record.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -1005,7 +1005,7 @@ TEST(VkContentTargetTest, ABorrowChainAndASelfBorrowAreRefused)
 
 TEST(VkContentTargetTest, ABorrowExtentIsCheckedAgainstTheBuiltLender)
 {
-    // REVIEW 57: the extent check compared the two host declarations, so moving both sizes before the lender rebuilt
+    // The extent check compared the two host declarations, so moving both sizes before the lender rebuilt
     // let the borrower resize in place and attach the lender's still-old depth image.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
@@ -1049,7 +1049,7 @@ TEST(VkContentTargetTest, ABorrowExtentIsCheckedAgainstTheBuiltLender)
 
 TEST(VkContentTargetTest, ATargetWithNoAttachmentsIsNeverHandedBackAsABootstrapRecord)
 {
-    // REVIEW 57: an invalid shape matching the record's stored shape fell into Repair/Bootstrap, which returned a
+    // An invalid shape matching the record's stored shape fell into Repair/Bootstrap, which returned a
     // non-null record that had never been built. Every ensure of it must refuse instead.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
@@ -1069,7 +1069,7 @@ TEST(VkContentTargetTest, ATargetWithNoAttachmentsIsNeverHandedBackAsABootstrapR
 
 TEST(VkContentTargetTest, ReleasingALenderTargetDoesNotPinItsImagesBehindABorrower)
 {
-    // REVIEW 57: a borrower's record held a STRONG share of its lender, so releasing the lender parked its record
+    // A borrower's record held a STRONG share of its lender, so releasing the lender parked its record
     // forever while any borrower entry remained: the park's use_count probe stayed above one. The table keeps only a
     // weak observation; a frame claiming the borrower keeps the lender strong until that frame ends.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -1105,7 +1105,7 @@ TEST(VkContentTargetTest, ReleasingALenderTargetDoesNotPinItsImagesBehindABorrow
 
 TEST(VkContentTargetTest, AnAllocationReportMayReadAndReleaseTheTableWithoutDeadlocking)
 {
-    // REVIEW 57: a target build holds the target table's map lock, and an allocation failure inside it reports to the
+    // A target build holds the target table's map lock, and an allocation failure inside it reports to the
     // device's diagnostic sink synchronously. The report is now captured and delivered after the lock is released, so a
     // host sink that asks the table (`peek` / `release`) cannot deadlock against the build that produced the report.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
@@ -1274,7 +1274,7 @@ TEST(VkContentTargetTest, APassTargetBorrowsTheRecordsCompatibilityInsteadOfCopy
 
 TEST(VkContentTargetTest, ATargetAboveTheReportedColourAttachmentLimitIsRefusedNotDrawn)
 {
-    // A LIMIT'S CEILING IS THE DEVICE'S (review 25 `B1`): `Capabilities::limits.max_color_attachments` says how many
+    // A LIMIT'S CEILING IS THE DEVICE'S: `Capabilities::limits.max_color_attachments` says how many
     // colour attachments a target may carry, and the contract is that a declaration asking for more is REFUSED with a
     // diagnostic naming the count (`Capabilities::Limits`). Vulkan only GUARANTEES 4, while the API's 8 is just the
     // recorder's array bound - a backend that checked 8 alone would hand a 5..8-attachment pass to a 4-attachment
@@ -1372,7 +1372,7 @@ TEST(VkContentTargetTest, ATargetRefusalEpisodeRearmsInTheNextSession)
 
 TEST(VkContentTargetTest, ATargetAboveTheReportedExtentLimitIsRefusedNotDrawn)
 {
-    // THE EXTENT CEILING IS THE DEVICE'S ANSWER (review 28): `Capabilities::limits.max_target_extent` is the largest
+    // THE EXTENT CEILING IS THE DEVICE'S ANSWER: `Capabilities::limits.max_target_extent` is the largest
     // width or height one target may declare - the SMALLEST of the device's image, framebuffer and viewport
     // dimensions - and a declaration above it is REFUSED with both numbers, instead of reaching `vkCreateImage` as an
     // invalid extent whose failure shape is the driver's. The request is one past the REPORTED ceiling, so this case

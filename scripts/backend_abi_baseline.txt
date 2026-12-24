@@ -135,3 +135,7 @@
 # 39 - VineDrawBlock gained the std140 normal mat3 (80 -> 128 B, packed by packDrawBlock) and PassRenderState gained
 #      `cullMode` (std::optional<CullMode>): both crossing values the backend folds grew (ADR-2026-12-21, T118/T119).
 39 58751b196952d4e6526198d616c814208ab9ac9df7684009f2e8c911ceb94d5c
+# 40 - `Geometry::LocalBoundsCache` gained `components` (the positions channel's components-per-vertex is part of the
+#      box cache key): a private member of a contract class, so `Geometry`'s layout changed. The batch that added it
+#      missed the bump and this gate caught the surface at 39u; no virtual slot moved.
+40 4b7e7086f2f061120172bfd0830012aa83ef2d61cdc892cf0e95f68aa1ae4887

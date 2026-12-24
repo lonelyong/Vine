@@ -10,7 +10,7 @@
  *   - the depth entry is independent of the colour entries, and the clear values follow output-location order;
  *   - ONLY THE FRAME'S LAST WRITER RESOLVES (`resolvesSampleBuffers`): a pass a later pass writes again keeps its
  *     sample buffers, and the resolving one drops them - the rule that stopped the forward MSAA recipe's second and
- *     third passes blending onto samples the first had discarded (review 41 `V1`).
+ *     third passes blending onto samples the first had discarded.
  *
  * The function is pure, so this file is a build-time witness: drift in the rule is caught here instead of by a pixel
  * that "looks fine".

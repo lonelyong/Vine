@@ -125,7 +125,7 @@ struct ContentImages::Impl {
     std::uint32_t max_texture_extent{ 0 };
 
     std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<Entry>> textures;
-    /// Resident rows by texture id (review 56): the table holds one revision per texture, so the id maps to its current
+    /// Resident rows by texture id: the table holds one revision per texture, so the id maps to its current
     /// key and promotion/release find the row they replace without scanning every resident texture.
     std::unordered_map<vn::graphics::Handle, vn::graphics::ContentRef> resident_by_id;
 
@@ -200,7 +200,7 @@ struct ContentImages::Impl {
     std::uint64_t uploaded_bytes{ 0 };
     std::uint64_t released{ 0 };
     std::uint64_t bytes_total{ 0 };
-    /// Pending copies maintained where the batch books change (review 56), so `progress()` is O(1) instead of walking
+    /// Pending copies maintained where the batch books change, so `progress()` is O(1) instead of walking
     /// every batch's pending map on each of a frame's content-number reads.
     std::uint32_t pending_count_{ 0 };
     std::uint64_t pending_bytes_{ 0 };
@@ -309,7 +309,7 @@ struct ContentImages::Impl {
      *   and format are the caller's facts; the birth layout, usage, cube flag and view shape are decided here once so
      *   a texture and a stand-in cannot disagree about how an image is born.
      * - EVERY FALLIBLE STEP IS IN THE PREPARE PHASE: the image, its memory and its view are built before any command
-     *   records a copy, so a refused view destroys an image no command names yet (review 19 `Z15`).
+     *   records a copy, so a refused view destroys an image no command names yet.
      *
      * @param what   What the image is for, in an error report (e.g. "a material texture").
      * @param width  Image width in pixels.
@@ -506,7 +506,7 @@ struct ContentImages::Impl {
      * @details
      * - THIS IS THE WHOLE FALLIBLE HALF OF AN UPLOAD (see the class note): it records no command, so a refusal here
      *   destroys what it built and leaves the caller's command buffer exactly as it found it - which is the property
-     *   that lets the recording half answer no failure at all (review 19 `Z15`).
+     *   that lets the recording half answer no failure at all.
      * - ONE ALLOCATION AND ONE MAPPING FOR THE WHOLE UPLOAD: the layers of a cube map are regions of one buffer rather
      *   than six buffers, so a mid-way refusal cannot leave half the faces' staging behind - there is no half.
      * - EVERY LEVEL'S BASE IS ROUNDED to the format's texel block size (`bytesPerPixel`), the alignment
@@ -875,7 +875,7 @@ ContentImages::Progress ContentImages::progress(const ContentLock::Lock& held) c
     out.live_bytes = impl->bytes_total;
     out.stand_in_requests = impl->stand_in_requests;
     out.sampler_lookups   = impl->sampler_cache.lookups();
-    // WHAT IS NOT PUBLISHED YET: maintained where the pending books change (review 56), so "resident" and "recorded"
+    // WHAT IS NOT PUBLISHED YET: maintained where the pending books change, so "resident" and "recorded"
     // cannot be the same number by accident and a frame's `contentNumbers()` costs O(1), not O(pending uploads).
     out.pending       = impl->pending_count_;
     out.pending_bytes = impl->pending_bytes_;
@@ -1005,7 +1005,7 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
         impl->removePending(bytes);
         const vn::sptr<const vn::graphics::Texture> live_source = entry->source.lock();
         if (live_source == nullptr || live_source->ref() != key) {
-            // THE TEXTURE ENDED OR MOVED PAST THIS REVISION WHILE ITS COPY WAS IN FLIGHT (review 57): nothing can ask
+            // THE TEXTURE ENDED OR MOVED PAST THIS REVISION WHILE ITS COPY WAS IN FLIGHT: nothing can ask
             // for this revision again; publish nothing - its image is parked with the batch's other objects, and the
             // resident row the promotion would have replaced is this frame end's sweep's. A live source whose ref
             // moved is the same stale row the geometry stream table retires at batchCompleted.
@@ -1015,7 +1015,7 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
         // ONE RESIDENT REVISION PER TEXTURE: the table may hold the same revision (a competitor's copy) or an earlier
         // one (the texture was edited while this copy was in flight), so the resident row is looked up by KEY OR ID -
         // a promotion replaces what the texture held rather than adding a second row for the same object. The id index
-        // (review 56) finds the row in O(1) instead of walking every resident texture on each first-time upload.
+        // finds the row in O(1) instead of walking every resident texture on each first-time upload.
         auto resident = impl->textures.find(key);
         if (resident == impl->textures.end()) {
             if (const auto indexed = impl->resident_by_id.find(key.id); indexed != impl->resident_by_id.end()) {
@@ -1175,8 +1175,8 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
     entry->key    = ref;
     // PREPARE, THEN RECORD (see the class note). The image and the bytes it will be filled from are built FIRST, so a
     // refusal releases objects no command names yet - and the recording half, which runs only once everything exists,
-    // has nothing left to refuse (review 19 `Z15`: a mid-record failure used to destroy an image the command buffer
-    // already held a barrier and copies for, and the frame then submitted that command buffer).
+    // has nothing left to refuse (a mid-record failure used to destroy an image the command buffer already held a
+    // barrier and copies for, and the frame then submitted that command buffer).
     if (!impl->createTextureImage(*texture, *entry, why)) {
         return {};
     }

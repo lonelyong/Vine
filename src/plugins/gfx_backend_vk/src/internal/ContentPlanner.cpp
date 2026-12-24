@@ -223,7 +223,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
     // THE STATE, RESOLVED ONCE PER COMMAND (pass override > content > defaults; see StateResolution.hpp). No item
     // of it selects a pipeline any more: the recorder issues every one as a command (see ContentDraw). The
     // transparency class travels WITH the state, so the blend this resolves is the one the sort's answer implies
-    // (review 17 W2: the order and the rasteriser ask one question, not two).
+    // (the order and the rasteriser ask one question, not two).
     plan.resolved = vn::graphics::resolveRenderState(command.authored_state, pass.state, primitives[command.primitive_index].topology, command.isTransparent());
     // THE COUNT IS THE COMPATIBILITY'S (see ContentPrograms::buildPipeline): the blend commands the recorder issues
     // and the colour count the rendering instance states are the same number, because both are derived from this one
@@ -242,7 +242,7 @@ bool ContentPlanner::planCommand(const vn::graphics::DrawItem&                  
                                                                                                              pipeline_failure,
                                                                                                              context.held);
     if (pipeline_handle == nullptr) {
-        // A PROGRAM THAT RESOLVED NO MODULE FOR A STAGE IS NOT A PIPELINE THE DRIVER REFUSED (review 19 Z16): the two
+        // A PROGRAM THAT RESOLVED NO MODULE FOR A STAGE IS NOT A PIPELINE THE DRIVER REFUSED: the two
         // codes send a host to different places - the program's stage list, or the state the draw resolves to - so the
         // level that failed names itself instead of every caller reporting "pipeline".
         refusal.refuse(vn::graphics::DiagnosticCategory::CompileFailed,
@@ -352,7 +352,7 @@ void ContentPlanner::resolveTextures(const vn::sptr<const vn::graphics::Material
     // THE STAND-IN FIRST: it is what an absent slot binds, and its own copy has to be recorded before any rendering
     // begins - which is where this runs (the frame head, or a warm-up's transfer batch). The stand-in
     // and the two samplers are the same for every call of one frame, so they land on the HEAD, not on the plan - and
-    // they are resolved ONCE per head (review 55): a frame with many draw packets used to ask the cache for the same
+    // they are resolved ONCE per head: a frame with many draw packets used to ask the cache for the same
     // stand-ins and shadow sampler once per packet.
     if (!head.texture_facts_resolved) {
         vn::String                  why;

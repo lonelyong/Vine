@@ -6,7 +6,7 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 38u; appfw plugin ABI is 42u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 40u; appfw plugin ABI is 50u.
 - **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - **The SDK defines the contract; the backend owns its device state (2026-12-20; `ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md`)**: the frame gate, device clock / frame timeline, retirement queue, target plan, refusal draft and the pipeline-key half of `DrawState` live in `include/vine/backend_vk/internal/` + `src/internal/` (namespace `vn::backend_vk`, `VN_BACKEND_VK_API`); the SDK keeps interfaces, values, the host model, `Readback` and the shader ABI packers, with `LoadOp` / `StoreOp` / `AttachmentOps` in `AttachmentPolicy.hpp`. `tests/BackendSeamTest.cpp` keeps the readback contract values and `tests/test_vk/BackendMechanismTest.cpp` holds the mechanism cases; `SEAM_SHARED_HEADERS` is the measured SDK contract headers the shipped backend includes.
@@ -5749,3 +5749,29 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Docs**: fixed `engine.pass.target_invalid` wording (closed `Target` can only miss a payload), `recordPublication`
   row description, and updated `graphics-architecture.md` 2.21 / `graphics-frame-pipeline.md` 2.8, 3.6 /
   `graphics-threading.md` 2.6.
+
+## 2026-12-24 — vk backend: episode sets indexed by cause, review-history refs removed
+
+- **Episode sets (`.ai/design/vk-backend.md` §2.31)**: `ReportEpisodes<Cause>` (`internal/ReportEpisodes.hpp`) stores one
+  `ReportOnce` per `Cause` value in an array and derives `rearmAll()` by walking it. `DeviceCore::MemoryReports` =
+  `ReportEpisodes<MemoryRefusal>` (`MemoryRefusal::Count` is the sentinel; `memoryRefusalClause` / `noteMemoryRefusal`
+  stay exhaustive switches), `TargetTable` = `ReportEpisodes<BuildCause>`, `DeviceWindows::Reports` splits `Creation`
+  and `Window` cause sets (`rearmCreation` ends only creation episodes, `rearmAll` ends both). Cases:
+  `CoreReportEpisodesTest.EveryCauseHasOneEpisodeAndRearmAllCoversTheWholeSet`,
+  `CoreReportEpisodesTest.WindowCreationAndWindowEpisodesRearmApart`.
+- **Arguments recorded**: design §2.31 (G1 / G6 / G11), rejected options D17 (cause-indexed set instead of hand-written
+  `rearmAll`), D18 (one generic `Content*` table template - shared helpers already exist; pipeline publication differs),
+  D19 (`DeviceCore` PImpl/per-subsystem header split - one owner by design; fan-out is compile-time only).
+- **History removed**: `review N` / `audit A#` citations deleted from `src/plugins/gfx_backend_vk` and
+  `tests/test_vk` comments and `.ai/design/vk-backend.md` (the rationale sentences stay; git and `.ai/research` keep the
+  history). Stale test counts updated: `test_vk` 368 cases / 55 suites (366 pass, 2 skips), `test_graphics` 832 / 85
+  (2026-12-24, `scripts/measure_graphics_claims.py`); design T1 and §2.20 no longer quote the old 283/48/197 numbers.
+- **ABI repair**: `scripts/check_backend_abi.py` failed at revision 39 because `0148098c` added
+  `Geometry::LocalBoundsCache::components` without a bump (a private member of a contract class, so `Geometry`'s
+  layout changed). `VN_RENDER_BACKEND_ABI_VERSION` is 40u (`BackendAbi.hpp`), `scripts/backend_abi_baseline.txt` carries
+  `40 4b7e7086...`, and the gate is green.
+- **Verified**: `test_vk` 368 cases / 55 suites (366 pass, 2 environment skips); static gates green: `check_ai_docs
+  --strict`, `check_design_docs`, `check_cross_refs`, `check_doc_symbols`, `check_public_docs`, `check_comment_blocks`,
+  `check_export_annotations`, `check_header_symbols`, `check_api_style`, `check_include_hygiene`, `check_backend_abi`,
+  `vk_exposure`, `vk_layout_literals`, `vk_buffer_creation`, `vk_bindings`, `vk_dynamic_states`, `check_vk_limits`,
+  `check_diagnostic_formats`.

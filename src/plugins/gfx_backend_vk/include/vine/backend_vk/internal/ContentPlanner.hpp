@@ -150,9 +150,9 @@ class VN_BACKEND_VK_API ContentPlanner final {
      *   rendering instance, which is where the head runs), and a slot it does not name answers the 1x1 stand-in with
      *   `present == false`. A texture the cache cannot serve is reported through @p refusal and stays absent.
      * - THE FRAME-LEVEL FACTS ARE THE HEAD'S: the stand-in's view and sampler and the shadow sampler are the same for
-     *   every call of one frame, so they are resolved onto @p head ONCE per head (review 55: `FrameHead` records
+     *   every call of one frame, so they are resolved onto @p head ONCE per head: `FrameHead` records
      *   `texture_facts_resolved`, and later packets of the same frame reuse the values instead of asking the cache
-     *   again). The slots are per call and stay in @p plan.
+     *   again. The slots are per call and stay in @p plan.
      *
      * @param material   The material to resolve (its slots are read; null means "no material", everything absent).
      * @param head       The frame's head (its stand-in view/sampler and shadow sampler are (re)filled here).

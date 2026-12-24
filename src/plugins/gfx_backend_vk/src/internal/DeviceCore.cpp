@@ -252,56 +252,61 @@ void DeviceCore::noteMemoryRefusal(const MemoryRefusalReport& account)
         memory_reports.rearmAll();
         return;
     }
-
-    // ONE CASE PER CLASS, because each has a different repair - and because an episode that covered two classes would
-    // swallow the second. Each carries its own STABLE CODE (`vk.memory.*`), which is what a host or a test matches on;
-    // the category is the coarse class beside it. `reportMemoryEpisode` owns the episode gate and the sentence, so every
-    // class is stated only by its episode, severity, category and code.
-    switch (account.refusal) {
-    case MemoryRefusal::Ok: return; // handled above; kept so the switch stays exhaustive without a default
-    case MemoryRefusal::DeviceLost:
+    if (account.refusal == MemoryRefusal::DeviceLost) {
         // THE SAME FACT AS A LOST SUBMIT, so it takes the same path: initialized() stops answering true, later frames
         // are skipped without touching the device, and the session's ONE sentence names the call that saw it.
         (void)noteDeviceLost(account.driver_result, "vkAllocateMemory");
         return;
+    }
+
+    // THE EPISODE IS THE CAUSE'S OWN SLOT: the cases below only state the class, severity and code, so a new
+    // MemoryRefusal cause cannot be reported through another cause's episode (see ReportEpisodes).
+    vn::graphics::ReportOnce& episode = memory_reports[account.refusal];
+    switch (account.refusal) {
+    case MemoryRefusal::Ok:
+        return; // handled above; kept so the switch stays exhaustive without a default
+    case MemoryRefusal::DeviceLost:
+        return; // handled above (the session's one loss episode)
+    case MemoryRefusal::Count:
+        return; // the sentinel is not carried by a report
     case MemoryRefusal::OutOfMemory:
-        reportMemoryEpisode(*this, account, memory_reports.out_of_memory, vn::graphics::DiagnosticSeverity::Warning,
+        reportMemoryEpisode(*this, account, episode, vn::graphics::DiagnosticSeverity::Warning,
                             vn::graphics::DiagnosticCategory::ResourcePressure, u8"vk.memory.out_of_memory");
         return;
     case MemoryRefusal::BeyondAllocationLimit:
         // AN UNSUPPORTED REQUEST, NOT PRESSURE: no released content makes a resource shorter, so this is answered like
         // `NoType` - the content cannot exist on this device as it is stated, and the sentence carries the ceiling so a
         // host can compare its resource against a number instead of an adjective.
-        reportMemoryEpisode(*this, account, memory_reports.beyond_allocation_limit, vn::graphics::DiagnosticSeverity::Warning,
+        reportMemoryEpisode(*this, account, episode, vn::graphics::DiagnosticSeverity::Warning,
                             vn::graphics::DiagnosticCategory::UnsupportedRequest, u8"vk.memory.beyond_allocation_limit");
         return;
     case MemoryRefusal::BeyondBufferLimit:
         // THE SAME REPAIR AS THE ALLOCATION CEILING - the resource must shrink - and the same class for the same reason;
         // only the ceiling it names differs (and no allocation was ever asked for: the refusal happened at
         // `vkCreateBuffer`'s doorstep, see MemoryAllocator::acceptsBufferSize).
-        reportMemoryEpisode(*this, account, memory_reports.beyond_buffer_limit, vn::graphics::DiagnosticSeverity::Warning,
+        reportMemoryEpisode(*this, account, episode, vn::graphics::DiagnosticSeverity::Warning,
                             vn::graphics::DiagnosticCategory::UnsupportedRequest, u8"vk.memory.beyond_buffer_limit");
         return;
     case MemoryRefusal::DriverRefused:
         // AN ERROR, NOT A PRESSURE: nothing a host releases changes a device limit or a driver bug, so this is a fact
         // to escalate rather than a capacity to relieve.
-        reportMemoryEpisode(*this, account, memory_reports.driver_refused, vn::graphics::DiagnosticSeverity::Error,
+        reportMemoryEpisode(*this, account, episode, vn::graphics::DiagnosticSeverity::Error,
                             vn::graphics::DiagnosticCategory::ResourcePressure, u8"vk.memory.driver_refused");
         return;
     case MemoryRefusal::NoType:
-        reportMemoryEpisode(*this, account, memory_reports.no_type, vn::graphics::DiagnosticSeverity::Warning,
+        reportMemoryEpisode(*this, account, episode, vn::graphics::DiagnosticSeverity::Warning,
                             vn::graphics::DiagnosticCategory::UnsupportedRequest, u8"vk.memory.no_type");
         return;
     case MemoryRefusal::InvalidRequest:
-        reportMemoryEpisode(*this, account, memory_reports.invalid_request, vn::graphics::DiagnosticSeverity::Error,
+        reportMemoryEpisode(*this, account, episode, vn::graphics::DiagnosticSeverity::Error,
                             vn::graphics::DiagnosticCategory::ContentSkipped, u8"vk.memory.invalid_request");
         return;
     case MemoryRefusal::NotOpen:
-        reportMemoryEpisode(*this, account, memory_reports.not_open, vn::graphics::DiagnosticSeverity::Error,
+        reportMemoryEpisode(*this, account, episode, vn::graphics::DiagnosticSeverity::Error,
                             vn::graphics::DiagnosticCategory::InitFailed, u8"vk.memory.not_open");
         return;
     case MemoryRefusal::Internal:
-        reportMemoryEpisode(*this, account, memory_reports.internal, vn::graphics::DiagnosticSeverity::Error,
+        reportMemoryEpisode(*this, account, episode, vn::graphics::DiagnosticSeverity::Error,
                             vn::graphics::DiagnosticCategory::InitFailed, u8"vk.memory.internal");
         return;
     }

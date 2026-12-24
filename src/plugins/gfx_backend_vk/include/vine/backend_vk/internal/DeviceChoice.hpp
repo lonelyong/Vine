@@ -81,7 +81,7 @@ inline FloorRefusal candidateRefusal(const DeviceOffer& offer) noexcept
  * @brief Whether the session's queue family can write the timestamps the frame timing reads.
  *
  * @details
- * - THE FAMILY ANSWERS, NOT THE DEVICE (review 30). `VkPhysicalDeviceLimits::timestampComputeAndGraphics` is a
+ * - THE FAMILY ANSWERS, NOT THE DEVICE. `VkPhysicalDeviceLimits::timestampComputeAndGraphics` is a
  *   device-wide FLOOR - "all queues that advertise GRAPHICS_BIT or COMPUTE_BIT support timestampValidBits of at least
  *   36" - so a false there describes the machine, not the one family this backend records on.
  *   `VkQueueFamilyProperties::timestampValidBits` is that family's own answer, and Vulkan defines it as either 0 (no

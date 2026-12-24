@@ -19,9 +19,11 @@
 #include <thread>
 #include <vector>
 
+#include <vine/backend_vk/internal/DeviceWindows.hpp>
 #include <vine/backend_vk/internal/DrawState.hpp>
 #include <vine/backend_vk/internal/FrameGate.hpp>
 #include <vine/backend_vk/internal/FrameTimeline.hpp>
+#include <vine/backend_vk/internal/ReportEpisodes.hpp>
 #include <vine/backend_vk/internal/RetirementQueue.hpp>
 #include <vine/backend_vk/internal/SampleCounts.hpp>
 #include <vine/backend_vk/internal/SubmissionTimeline.hpp>
@@ -290,7 +292,7 @@ TEST(CoreKeysTest, CompatibilityIsPartOfTheKeyWhileLoadOpVariantsAreNot)
     // A clear instead of a load is a different VARIANT of the same pipeline, not a different pipeline: the
     // API's compatibility rule excludes load ops, which is why the bootstrap can swap one in. That is now
     // STRUCTURAL rather than a convention - a load-op variant key is each backend's own type (a D3D12 PSO key,
-    // nothing at all on Metal), so it cannot enter `PipelineKey` (backlog T15's landing, review 8 §4.8).
+    // nothing at all on Metal), so it cannot enter `PipelineKey` (backlog T15's landing).
 }
 
 TEST(CoreKeysTest, TheAuditTableNamesEveryKeyAndKeepsExtentsOutOfIdentity)
@@ -645,7 +647,7 @@ TEST(CoreTimelineTest, TheParkWindowIsOneMoreThanTheSlotCount)
 
 TEST(CoreTimelineTest, APowerOfTwoAboveSixtyFourIsNotASampleCount)
 {
-    // REVIEW 57: `StateMapping::sampleCount(128)` maps to the one-sample value, and the power-of-two check alone let a
+    // `StateMapping::sampleCount(128)` maps to the one-sample value, and the power-of-two check alone let a
     // 128-sample target pass as a supported 1-sample target while `desc.samples` still said 128.
     using vn::backend_vk::ensureBuildableSamples;
     EXPECT_FALSE(ensureBuildableSamples(128U, ~0U));
@@ -654,4 +656,69 @@ TEST(CoreTimelineTest, APowerOfTwoAboveSixtyFourIsNotASampleCount)
     EXPECT_FALSE(ensureBuildableSamples(64U, VK_SAMPLE_COUNT_32_BIT));
     EXPECT_FALSE(ensureBuildableSamples(0U, ~0U));
     EXPECT_FALSE(ensureBuildableSamples(3U, ~0U));
+}
+
+
+TEST(CoreReportEpisodesTest, EveryCauseHasOneEpisodeAndRearmAllCoversTheWholeSet)
+{
+    // THE DEFECT THE SET REMOVES: an episode table used to be N named fields beside a hand-written rearmAll(), so a
+    // cause added without a line in that list compiled, reported once and stayed silent for the session. Count is the
+    // sentinel and the walk covers every slot without naming them one by one.
+    enum class Cause : std::uint8_t
+    {
+        First,
+        Second,
+        Third,
+        Count
+    };
+
+    vn::backend_vk::ReportEpisodes<Cause> episodes;
+    constexpr std::size_t                 kCauses = static_cast<std::size_t>(Cause::Count);
+    ASSERT_EQ(kCauses, 3U);
+
+    for (std::size_t index = 0; index < kCauses; ++index) {
+        const auto cause = static_cast<Cause>(index);
+        EXPECT_TRUE(episodes[cause].shouldReport());
+        EXPECT_FALSE(episodes[cause].shouldReport()) << "a second sight of one condition is the same episode";
+    }
+
+    episodes.rearmAll();
+    for (std::size_t index = 0; index < kCauses; ++index) {
+        EXPECT_TRUE(episodes[static_cast<Cause>(index)].shouldReport()) << "rearmAll missed a cause";
+    }
+}
+
+TEST(CoreReportEpisodesTest, WindowCreationAndWindowEpisodesRearmApart)
+{
+    // `rearmCreation` ends only the creation causes (a target was handed out); `rearmAll` is the session boundary.
+    // The enum split is what keeps the two boundaries from silently covering each other's causes.
+    using Reports = vn::backend_vk::DeviceWindows::Reports;
+    Reports reports;
+
+    constexpr std::size_t kCreation = static_cast<std::size_t>(Reports::Creation::Count);
+    constexpr std::size_t kWindow   = static_cast<std::size_t>(Reports::Window::Count);
+    ASSERT_GT(kCreation, 0U);
+    ASSERT_GT(kWindow, 0U);
+
+    for (std::size_t index = 0; index < kCreation; ++index) {
+        EXPECT_TRUE(reports.creation[static_cast<Reports::Creation>(index)].shouldReport());
+    }
+    for (std::size_t index = 0; index < kWindow; ++index) {
+        EXPECT_TRUE(reports.window[static_cast<Reports::Window>(index)].shouldReport());
+    }
+
+    reports.rearmCreation();
+    for (std::size_t index = 0; index < kCreation; ++index) {
+        EXPECT_TRUE(reports.creation[static_cast<Reports::Creation>(index)].shouldReport())
+            << "a handed-out target ends every creation episode";
+    }
+    for (std::size_t index = 0; index < kWindow; ++index) {
+        EXPECT_FALSE(reports.window[static_cast<Reports::Window>(index)].shouldReport())
+            << "rearmCreation must not end a window episode";
+    }
+
+    reports.rearmAll();
+    for (std::size_t index = 0; index < kWindow; ++index) {
+        EXPECT_TRUE(reports.window[static_cast<Reports::Window>(index)].shouldReport()) << "rearmAll missed a window cause";
+    }
 }

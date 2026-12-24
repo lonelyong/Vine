@@ -579,7 +579,7 @@ TEST(VkDeferredTest, TheDeferredFrameLightsTheGbuffer)
 
 TEST(VkDeferredTest, ABackgroundPixelKeepsTheLightingPassesClearColour)
 {
-    // REVIEW 41 V6: the picture's empty colour has ONE owner - the lighting pass' clear. A pixel the G-buffer marks as
+    // The picture's empty colour has ONE owner - the lighting pass' clear. A pixel the G-buffer marks as
     // background keeps that colour (the lighting program writes nothing there), which is the same declaration the
     // forward path's background answers from. Before the fix the shader wrote a literal vec3(0.06) whatever the pass
     // declared, so switching the shading path changed the background along with the shading.
@@ -1032,8 +1032,8 @@ TEST(VkDeferredTest, ASingleSampledUnreadDepthIsNotBoundToTheFullscreenAbi)
 TEST(VkDeferredTest, ADepthPromotionChangeAfterTheBuildRebuildsThePicture)
 {
     // `RenderTarget::setDepthPromotion` is a build input: turning the source's depth unread after a frame must rebuild
-    // the target's record so the full-screen source stops binding its depth picture. Before review 54 planTarget
-    // compared the shape alone, so the change was ignored and the full-screen sample kept reading the depth image.
+    // the target's record so the full-screen source stops binding its depth picture. `planTarget` used to compare
+    // the shape alone, so the change was ignored and the full-screen sample kept reading the depth image.
     auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
     ASSERT_NE(backend, nullptr);
     if (!backend->initialize()) {
