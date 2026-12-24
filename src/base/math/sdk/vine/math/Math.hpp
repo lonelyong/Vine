@@ -374,7 +374,7 @@ constexpr T normalizeAnglePositive(T angle)
 
     if (!math::isFinite(angle))
         return std::numeric_limits<T>::quiet_NaN();
-    if (angle >= T(0) && angle < two_pi)
+    if (angle > T(0) && angle < two_pi)
         return angle;
 
     T reduced = normalizeAngle(angle);

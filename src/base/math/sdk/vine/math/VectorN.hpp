@@ -79,13 +79,11 @@ class VectorN {
             return len;
         }
 
-        for (size_t i = 0; i < N; ++i) {
-            if (!math::isFinite(data[i])) {
-                const T nan = std::numeric_limits<T>::quiet_NaN();
-                for (size_t j = 0; j < N; ++j)
-                    data[j] = nan;
-                return nan;
-            }
+        if (!isFinite()) {
+            const T nan = std::numeric_limits<T>::quiet_NaN();
+            for (size_t i = 0; i < N; ++i)
+                data[i] = nan;
+            return nan;
         }
 
         T scale = T(0);

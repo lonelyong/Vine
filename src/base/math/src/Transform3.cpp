@@ -227,8 +227,9 @@ TMPL_PREFIX bool decompose(const Matrix4x4<T, Order>& m, Vector3<T>& t, Quaterni
     const T col0_len = safeLength(cx.x, cx.y, cx.z);
     const T col1_len = safeLength(cy.x, cy.y, cy.z);
     const T col2_len = safeLength(cz.x, cz.y, cz.z);
-    if (!math::isFinite(col0_len) || !math::isFinite(col1_len) || !math::isFinite(col2_len) || col0_len == T(0) || col1_len == T(0) ||
-        col2_len == T(0))
+    if (!math::isFinite(col0_len) || !math::isFinite(col1_len) || !math::isFinite(col2_len))
+        return false;
+    if (col0_len == T(0) || col1_len == T(0) || col2_len == T(0))
         return false;
 
     Vector3<T> scale_out(col0_len, col1_len, col2_len);

@@ -196,7 +196,7 @@ class Quaternion {
             return;
         }
 
-        if (!math::isFinite(x) || !math::isFinite(y) || !math::isFinite(z) || !math::isFinite(w)) {
+        if (!isFinite()) {
             const T nan = std::numeric_limits<T>::quiet_NaN();
             x           = nan;
             y           = nan;
@@ -257,7 +257,7 @@ class Quaternion {
             return;
         }
 
-        if (!math::isFinite(x) || !math::isFinite(y) || !math::isFinite(z) || !math::isFinite(w)) {
+        if (!isFinite()) {
             const T nan = std::numeric_limits<T>::quiet_NaN();
             x           = nan;
             y           = nan;

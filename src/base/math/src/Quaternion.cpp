@@ -8,6 +8,22 @@ VN_MATH_NS_BEGIN
 
 #define TMPL_PREFIX template <FP T>
 
+namespace {
+
+template <FP T>
+constexpr bool needsNegationForCanonicalHemisphere(T x, T y, T z, T w)
+{
+    if (w != T(0))
+        return w < T(0);
+    if (x != T(0))
+        return x < T(0);
+    if (y != T(0))
+        return y < T(0);
+    return z < T(0);
+}
+
+} // namespace
+
 TMPL_PREFIX void Quaternion<T>::makeRotate(T angle, const Vector3<T>& axis)
 {
     // q = axis * sin(angle/2), cos(angle/2)
@@ -98,8 +114,7 @@ TMPL_PREFIX void Quaternion<T>::getRotate(T& o_angle, Vector3<T>& o_axis) const
     T qy = y;
     T qz = z;
     T qw = w;
-    const bool flip = qw < T(0) || (qw == T(0) && (qx < T(0) || (qx == T(0) && (qy < T(0) || (qy == T(0) && qz < T(0))))));
-    if (flip) {
+    if (needsNegationForCanonicalHemisphere(qx, qy, qz, qw)) {
         qx = -qx;
         qy = -qy;
         qz = -qz;

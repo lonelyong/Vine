@@ -290,4 +290,5 @@ TEST(MathTest, NormalizeAngleKeepsFloatPrecisionAcrossModerateAngles)
     const double negative_turn = normalizeAnglePositive(-2.0 * PI_TWO);
     EXPECT_EQ(negative_turn, 0.0);
     EXPECT_FALSE(std::signbit(negative_turn));
+    EXPECT_FALSE(std::signbit(normalizeAnglePositive(-0.0)));
 }

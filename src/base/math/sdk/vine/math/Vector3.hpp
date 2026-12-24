@@ -323,7 +323,7 @@ class Vector3 {
             return len;
         }
 
-        if (!math::isFinite(x) || !math::isFinite(y) || !math::isFinite(z)) {
+        if (!isFinite()) {
             const T nan = std::numeric_limits<T>::quiet_NaN();
             x           = nan;
             y           = nan;
