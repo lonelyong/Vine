@@ -366,7 +366,7 @@ Implemented in `src/base/core/sdk/vine/Ptr.hpp` with `tests/test_core/SharedPtrT
 - `src/base/windowing/sdk/vine/windowing/Window.hpp` / `src/base/windowing/src/Window.cpp` - `Window::processEvents(const sptr<Window>& self)`, the keep-alive-by-caller-handle site.
 - `tests/test_windowing/WindowTest.cpp` - `WindowTest.TheOwnerMayReleaseTheWindowFromASignalHandler`, the self-handle witness.
 - `src/viz/graphics/sdk/vine/graphics/RenderEngine.hpp` / `src/viz/graphics/src/RenderEngine.cpp` - the graphics `self`-handle keep-alive rule.
-- `src/viz/graphics/src/SessionShape.cpp` and the backend content tables - `wptr` users.
+- `src/viz/graphics/src/PassTable.cpp` and the backend content tables - `wptr` users.
 
 ### 10.2 Documents and ADRs
 

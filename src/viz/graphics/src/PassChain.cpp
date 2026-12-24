@@ -81,7 +81,7 @@ PassChain::PassChain(PassRegistry registry, DiagnosticsHandle diagnostics, const
 
 PassChain::~PassChain()
 {
-    // The chain IS its registration scope: every pass it applied is filed in the engine's slot table with this chain
+    // The chain IS its registration scope: every pass it applied is filed in the engine's pass table with this chain
     // as its owner (see RenderEngine::applyPlan(plan, owner)), so ONE call hands them all back - no second list to
     // keep in step and no move-only token to get wrong. A chain that outlived its engine has no table left to hand
     // anything back to: the handle answers "gone" and the passes died with the engine that owned them. A chain whose
@@ -369,7 +369,7 @@ void PassChain::resize(int width, int height, double pixel_ratio)
     // Each overlay lays ITSELF out (see addOverlay): the chain hands over the surface size and the ratio, and the
     // overlay restates its own content's box and ANSWERS the rectangle its pass draws into - the chain states that
     // rectangle, so a layout callback never writes pass state outside it. A third overlay therefore needs no change
-    // here, and every rectangle is ONE statement (a surface change used to be one shape change per overlay, so a
+    // here, and every rectangle is ONE statement (a surface change used to be one pass-table change per overlay, so a
     // refusal half way left the chain half laid out).
     // THE CANDIDATES ARE WHAT COMMITS (`G4`), through the one all-or-nothing protocol every live edit takes
     // (restate -> commit): the rows follow only when the engine took the whole shape, so a refused surface change

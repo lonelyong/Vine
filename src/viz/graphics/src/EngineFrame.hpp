@@ -27,16 +27,16 @@ namespace detail
  *   from that frame's own answer - so the two halves never write one shared cell at two different times (design 2.12).
  * - WHAT IT COSTS: the pass' "describe + collect" interval - the content half's share (its hook, inputs, description
  *   and the binding of the view it stated) plus the engine half's expansion of the frame's draw lists.
- * - THE TOKEN IS THE ROW'S REGISTRATION TICKET (`SessionShape::Slot::registration`), the shape's own monotonic
- *   identity for a row - the same one a deferred take-back uses - and it is only ever COMPARED, never interpreted.
- *   AN ADDRESS IS NOT AN IDENTITY: a whole-session plan removes a row before the replacement node is allocated, and
+ * - THE TOKEN IS THE ENTRY'S REGISTRATION TICKET (`PassTable::Entry::ticket`), the table's own monotonic
+ *   identity for an entry - the same one a deferred take-back uses - and it is only ever COMPARED, never interpreted.
+ *   AN ADDRESS IS NOT AN IDENTITY: a whole-session plan removes an entry before the replacement node is allocated, and
  *   the allocator hands the same block to the next node of the same kind (measured 2026-11-28: the replacement pass
  *   inherited the removed pass' 2251 us, and every counter read healthy). A ticket is never handed out twice, so a
  *   pass that arrived after the measured frame answers 0 instead of inheriting a neighbour's cost.
  */
 struct PassCost {
-    /// The row this cost belongs to (a ticket; compared, never interpreted - see the note above).
-    std::uint64_t registration{ 0 };
+    /// The pass-table entry this cost belongs to (a ticket; compared, never interpreted - see the note above).
+    std::uint64_t ticket{ 0 };
     /// Microseconds of describe + collect for that pass in that frame; 0 means "it did not run then".
     std::uint64_t micros{ 0 };
 };
@@ -80,21 +80,21 @@ struct EngineFrame {
     std::uint64_t content_frame = 0;
     /// This frame's id: what a host names to `RenderEngine::waitForFrame`. Monotonic, one per frame the engine built.
     std::uint64_t number = 0;
-    /// One pass the engine half has to answer: its slot (the pass-cost row) and its entry in the description's
-    /// pass list. The two indices differ because a pass that issued nothing still keeps its description entry
-    /// (see FrameDescription::Pass) while it has nothing to expand; carrying both here keeps a later drawing pass
-    /// aligned with the entry it actually described.
+    /// One pass the engine half has to answer: its index in the pass table (the pass_costs row) and its index in
+    /// the description's pass list. The two indices differ because a pass that issued nothing still keeps its
+    /// description entry (see FrameDescription::Pass) while it has nothing to expand; carrying both here keeps a
+    /// later drawing pass aligned with the entry it actually described.
     struct OrderedPass {
-        std::uint32_t slot{ 0 };  ///< Index into the engine's slots (the pass_costs row).
-        std::uint32_t entry{ 0 }; ///< Index into description.passes (the entry this pass described).
+        std::uint32_t pass_index{ 0 };        ///< Index into the pass table's entries (the pass_costs row).
+        std::uint32_t description_index{ 0 }; ///< Index into description.passes (the entry this pass described).
     };
     /// The passes whose description issued something, in run order: what the engine half has to answer, and nothing
     /// else. It lives HERE rather than in the engine so the two halves share no mutable state at all - the content
     /// half fills it, the engine half walks it.
     std::vector<OrderedPass> engine_order;
-    /// What each pass cost in THIS frame, one entry per registered slot in slot order: the content half adds its
+    /// What each pass cost in THIS frame, one entry per registered pass in pass-table order: the content half adds its
     /// describe share while it fills the frame, the engine half adds its expansion share while it answers it, and the
-    /// two numbers travel with the frame's answer (see FramePump::publishAnswer) - never into the session's tables.
+    /// two numbers travel with the frame's answer (see FramePump::publishAnswer) - never into the pass table.
     std::vector<PassCost> pass_costs;
     /// The VIEW THIS frame's picture was taken with (the presenting pass' camera, area and layer mask, as values), or
     /// an empty view when nothing presents this engine's area. It is what a pointer query should aim with once the

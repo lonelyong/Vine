@@ -23,12 +23,12 @@ VN_GRAPHICS_NS_BEGIN
  * @note
  * - The set is closed on purpose (`G8`): a new failure of a plan is a new code added here, next to its
  *   check in validatePlan(), not a new string somewhere in a report.
- * - A PRECONDITION IS NOT A CODE (`G4`): "a frame is being recorded, try later" does not describe the shape, so it is
+ * - A PRECONDITION IS NOT A CODE (`G4`): "a frame is being recorded, try later" does not describe the plan, so it is
  *   a PlanRefusal and travels in PlanResult::refusal rather than here.
  */
 enum class PlanProblemCode : std::uint8_t
 {
-    EmptyPassName,     // A pass has no name, so a plan cannot diff it against the shape it replaces.
+    EmptyPassName,     // A pass has no name, so a plan cannot diff it against the table it replaces.
     DuplicatePassName, // Two passes answer the same name: one plan, one pass of that name.
     InvalidTarget,     // A pass' Target form is missing its payload (an explicit null target or an empty transient name).
     FieldUnusedByKind, // A pass states a field the execution its kind names never reads.
@@ -56,18 +56,18 @@ struct VN_GRAPHICS_API PlanProblem {
 };
 
 /**
- * @brief Why a VALID plan was not applied: a precondition of the engine, not a defect of the shape.
+ * @brief Why a VALID plan was not applied: a precondition of the engine, not a defect of the plan.
  *
  * @details
  * - These are the answers a caller retries, not the ones it edits the plan for: #Busy means a frame is being recorded
- *   against the table the plan would replace (apply the shape between frames), #EngineGone means the registry handle's
+ *   against the table the plan would replace (apply the plan between frames), #EngineGone means the registry handle's
  *   engine has already been destroyed (there is nothing left to apply the plan to).
  * - The set is separate from PlanProblemCode on purpose (`G4`): a runtime precondition is not a malformed plan, and
- *   folding it into the shape vocabulary made "is my plan wrong" and "can I call this now" one question.
+ *   folding it into the plan vocabulary made "is my plan wrong" and "can I call this now" one question.
  */
 enum class PlanRefusal : std::uint8_t
 {
-    Busy,       // A frame is being recorded; a session's shape is applied between frames.
+    Busy,       // A frame is being recorded; the pass table is edited between frames.
     EngineGone, // The registry handle's engine no longer exists (PassRegistry::apply only).
 };
 
@@ -77,7 +77,7 @@ enum class PlanRefusal : std::uint8_t
  * @details
  * - #Merge is the upsert: a scoped plan states what this contributor draws, so a row it does not name is somebody
  *   else's business (or its own row from an earlier statement) and stays.
- * - #Replace is the restatement: @p owner's rows become EXACTLY the plan's rows, so a pass the new shape no longer
+ * - #Replace is the restatement: @p owner's rows become EXACTLY the plan's rows, so a pass the new plan no longer
  *   states is removed from the frame. This is what a recipe change needs - without it a rebuild that drops an overlay
  *   leaves the old pass drawing (backlog `T95`).
  * - It has no meaning without an owner: the whole-session form always replaces (a pass the plan omits is removed),
@@ -90,14 +90,14 @@ enum class PlanScope : std::uint8_t
 };
 
 /**
- * @brief What one applyPlan() call answered: the shape is applied, the shape is invalid, or it was refused.
+ * @brief What one applyPlan() call answered: the plan is applied, the plan is invalid, or it was refused.
  *
  * @details
  * - THREE MUTUALLY EXCLUSIVE ANSWERS (`G4`), not a bool plus an empty vector:
- *   - #Outcome::Applied: the plan was valid and is now the engine's shape. Both payloads are empty/default.
+ *   - #Outcome::Applied: the plan was valid and the pass table now states it. Both payloads are empty/default.
  *   - #Outcome::Invalid: the plan itself has problems; `problems` carries every one of them and NOTHING changed.
- *   - #Outcome::Refused: the plan was not examined because the engine cannot take a shape change now; `refusal` says
- *     which precondition failed. Applying the same plan later is the move.
+ *   - #Outcome::Refused: the plan was not examined because the engine cannot take a pass-table change now; `refusal`
+ *     says which precondition failed. Applying the same plan later is the move.
  * - The distinction is what a host acts on: an invalid plan has to be edited, a refused one only retried (between
  *   frames, or against an engine that still exists).
  * - A refused call still reports ONE PassProtocolViolation diagnostic per episode (see RenderEngine::applyPlan); the
@@ -109,7 +109,7 @@ struct VN_GRAPHICS_API PlanResult {
      */
     enum class Outcome : std::uint8_t
     {
-        Applied, // The plan was valid and is now the engine's shape.
+        Applied, // The plan was valid and the pass table now states it.
         Invalid, // The plan has problems; nothing changed (see problems).
         Refused, // A precondition failed; the plan was not applied (see refusal).
     };
@@ -119,7 +119,7 @@ struct VN_GRAPHICS_API PlanResult {
     PlanRefusal              refusal{ PlanRefusal::Busy }; ///< The failed precondition when #outcome is Refused.
 
     /**
-     * @brief Gets whether the plan became the engine's shape.
+     * @brief Gets whether the plan was applied to the pass table.
      *
      * @return true when @ref outcome is #Outcome::Applied.
      */
@@ -151,7 +151,7 @@ struct VN_GRAPHICS_API PlanResult {
     /**
      * @brief Gets the same answer as @ref applied, for a caller that tests the result directly.
      *
-     * @return true when the plan became the engine's shape.
+     * @return true when the plan was applied to the pass table.
      */
     explicit operator bool() const noexcept
     {
@@ -170,34 +170,34 @@ struct VN_GRAPHICS_API PlanResult {
 inline constexpr std::size_t kMaxPlanPasses = 64;
 
 /**
- * @brief A session's shape, as a value: the passes of a frame, in declaration order.
+ * @brief A pass plan, as a value: the passes a frame runs, in declaration order.
  *
  * @details
- * - WHAT IT IS. The frame graph a host DECLARES - one `PassDesc` per pass, in the order the host wants
- *   equal orders resolved by. `RenderEngine::applyPlan()` turns it into the shape the engine runs, by
- *   diffing it against what is registered: a name that appears is added, a name present in both is updated
+ * - WHAT IT IS. The declarations a host states - one `PassDesc` per pass, in the order the host wants
+ *   equal orders resolved by. `RenderEngine::applyPlan()` applies it to the engine's pass table by
+ *   diffing against what is registered: a name that appears is added, a name present in both is updated
  *   IN PLACE (the node, and therefore the backend state keyed by it, survives), a name that disappears is
  *   removed. Nothing calls add/remove, and a pass that keeps its name keeps its GPU state.
  * - A PASS' IDENTITY IS ITS NAME (`PassDesc::name`), which is why an empty name and a duplicate name are
  *   refused rather than guessed at: the diff has nothing else to compare, and a plan that cannot be diffed
  *   would be applied as "remove everything, add everything" - the churn this type exists to remove.
- * - EVERY ROW OF THE TABLE CAME FROM A PLAN, so every row has a name. A name-less row cannot exist - an empty name
- *   is refused at the door (`EmptyPassName`) rather than renamed or dropped - which is what keeps `plan()`'s
+ * - EVERY ENTRY OF THE TABLE CAME FROM A PLAN, so every entry has a name. A name-less entry cannot exist - an empty
+ *   name is refused at the door (`EmptyPassName`) rather than renamed or dropped - which is what keeps `plan()`'s
  *   read-back exactly re-appliable (see RenderEngine::plan).
- * - WHAT IT CANNOT SAY: a custom pass CLASS. The plan states the shapes `DrawKind` names (Scene / Fullscreen), and the
+ * - WHAT IT CANNOT SAY: a custom pass CLASS. The plan states the kinds `DrawKind` names (Scene / Fullscreen), and the
  *   node the engine builds from a declaration is the built-in of its kind - so a subclass with an overridden
  *   `describe()` is not registrable at all (it was the escape hatch of the old `addPass` family). What is custom
  *   about a picture is stated as data: a program override, a viewport, a depth band, a hook (see PassDesc).
  * - WHAT IT DOES NOT CARRY: measured facts (the record time of the last frame) and the engine's own
- *   bookkeeping (owner/role, the transient a compile resolved). Those belong to the compiled frame, which
+ *   bookkeeping (owner, the transient a compile resolved). Those belong to the compiled frame, which
  *   is a different value (`FrameTable`) - one describes what the frame SHOULD be, the other what the engine
  *   compiled, and neither can be mistaken for the other.
  * - It holds references (a camera, a scene, a target), so copying a plan copies handles, not pictures:
  *   cheap, and not a snapshot of the content behind them.
  *
  * @note
- * - `G12` is the whole point: with the shape stated as a value, "edit the session's shape" is one
- *   assignment, and the shapes a host cannot express (a pass added while its table is being walked) stop
+ * - `G12` is the whole point: with the plan stated as a value, "edit the pass table" is one
+ *   assignment, and the plans a host cannot express (a pass added while its table is being walked) stop
  *   existing instead of being refused at run time.
  */
 struct VN_GRAPHICS_API Plan {
@@ -209,7 +209,7 @@ struct VN_GRAPHICS_API Plan {
      *
      * @details
      * - One line per pass: its index, name, kind, effective order, target and named inputs - enough to see
-     *   WHY two shapes differ when a diff does something unexpected. An empty plan says so in one line.
+     *   WHY two plans differ when a diff does something unexpected. An empty plan says so in one line.
      *
      * @note
      * - The text is for humans and is not a parsing contract; `passes` is what a machine reads.
@@ -235,7 +235,7 @@ struct VN_GRAPHICS_API Plan {
  *   walk the same `PassDesc::inputs` list, so no input exists in one and not the other. A pass that
  *   names its own output is feedback, not a cycle, and is allowed - the same rule the compile applies.
  *
- * @param plan              The shape to check.
+ * @param plan              The plan to check.
  * @param external_outputs  Names published by someone other than the plan's passes (a host binding, see
  *                          RenderEngine::publish). An input naming one of these is served, not unknown.
  *
@@ -251,7 +251,7 @@ namespace detail
  *
  * @details
  * - A seam for the ENGINE's sentence, not a host API: the two callers are the engine paths that compose a refusal
- *   message (`SessionShape`, `PassChain`) and the test that pins one spelling per code, so it lives in `detail`
+ *   message (`PassTable`, `PassChain`) and the test that pins one spelling per code, so it lives in `detail`
  *   beside `validatePlan` (`G2`: only the layer that writes the sentence needs the token).
  * - One spelling per code ("duplicate-pass-name", not "duplicate"), greppable and asserted by a test, so a host
  *   that logs the code and a human reading the log agree about which failure it was.

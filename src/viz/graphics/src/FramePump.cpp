@@ -58,7 +58,7 @@ bool FramePump::claimInterval() noexcept
 {
     // ONE OWNER, AND NO WAITING TO BECOME ONE (see Build): a second entry is refused rather than queued, because a
     // queue of frames is not a pipeline this design has (2.12 / D12) and because a blocked caller here would be the
-    // host waiting for the host's own hook. The gate is the same one a shape change holds, so "nothing is
+    // host waiting for the host's own hook. The gate is the same one a pass-table change holds, so "nothing is
     // recording" and "the phase flips" cannot be decided on either side of each other.
     const std::lock_guard<std::mutex> gate(phase_mutex_);
     bool                              free = false;
@@ -103,7 +103,7 @@ FramePump::Build FramePump::beginFrame()
     }
     // ONE FRAME IN FLIGHT: the previous engine half is finished before this value moves, so a caller cannot queue
     // frames and no two jobs ever touch the publications or the device at once (design 2.12, D12). The wait happens
-    // BEFORE the value is handed out, so a shape change that lands during it is answered Busy at once (the frame is
+    // BEFORE the value is handed out, so a pass-table change that lands during it is answered Busy at once (the frame is
     // still ANSWERING); the interval itself is already this caller's, which is what makes a second thread's entry a
     // refusal rather than a queue behind this wait.
     waitIdle();
@@ -185,7 +185,7 @@ void FramePump::submit(Job job)
     }
     catch (...) {
         // A FAILED HAND-OVER LEAVES NOTHING TO ANSWER: the frame was never built, so the phase must not stay closed
-        // (a stuck `answering` would refuse every later shape change for the life of the engine).
+        // (a stuck `answering` would refuse every later pass-table change for the life of the engine).
         answering_.store(false, std::memory_order_release);
         throw;
     }
@@ -312,7 +312,7 @@ void FramePump::publishAnswer(std::uint64_t number, PresentOutcome outcome, Fram
         answered_pass_costs_.assign(pass_costs.begin(), pass_costs.end());
     }
     // ...AND THE FRAME IS ANSWERED LAST (what waitForFrame observes, and the release that publishes the two facts above
-    // to a host that waited), together with the phase it closes: the engine half is over, so the shape may change again.
+    // to a host that waited), together with the phase it closes: the engine half is over, so the pass table may change again.
     // The clear happens under the phase gate and wakes a lifecycle verb waiting for the interval to become free.
     {
         const std::lock_guard<std::mutex> gate(phase_mutex_);

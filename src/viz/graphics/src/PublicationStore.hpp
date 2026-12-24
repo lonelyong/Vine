@@ -33,7 +33,7 @@ namespace detail
  *   publication gets its own source: a frame that was already built keeps drawing the value it took, and a publish
  *   landing while it is answered cannot change its picture (`G4`: the guarantee is the value, not an ordering rule).
  *   A scene that publishes nothing new re-uses its previous source, so a static scene's per-view memo still survives.
- * - WHY IT IS NOT PART OF THE EXPANSION. The content half (see `SessionShape::buildFrameValue`) takes the publication
+ * - WHY IT IS NOT PART OF THE EXPANSION. The content half (see `PassTable::buildFrameValue`) takes the publication
  *   and binds each draw; the engine half (see `detail::expandFrame`) only reads the values it is handed. The
  *   dependency is one-directional: the content half reads this table, the engine half's single call is `beginFrame`
  *   (the token the memos share).

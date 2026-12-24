@@ -529,7 +529,7 @@ class VN_GRAPHICS_API PassChain {
      *   number is what this used to do, and it laid a gizmo out on the device size (twice its box on a high-DPI
      *   display) until the host undid it with a second call.
      * - ONE COMMIT, AND A REFUSAL STATES NOTHING: every overlay's rectangle is restated as ONE plan (the protocol
-     *   restate() and apply() take), so a surface change is one shape change instead of one per overlay - and a
+     *   restate() and apply() take), so a surface change is one pass-table change instead of one per overlay - and a
      *   refused one leaves the rows stating the rectangles the engine holds, never a layout a later, unrelated
      *   apply() would publish.
      *
@@ -721,7 +721,7 @@ class VN_GRAPHICS_API PassChain {
     PassRegistry     registry_;
     DiagnosticsHandle diagnostics_;
     /// This chain's own rows, in declaration order: the ONE shape `apply()` hands over (see StatedPass). Every pass
-    /// the chain registered also lives in the engine's slot table with `scope_` as owner (see RenderEngine::applyPlan),
+    /// the chain registered also lives in the engine's pass table with `scope_` as owner (see RenderEngine::applyPlan),
     /// so "a pass the chain registered is a pass the chain unregisters" needs no second list here (see the destructor).
     std::vector<StatedPass> rows_;
     /// The targets this chain owns and sizes (see addTarget). Names are the chain's own vocabulary; a recipe's names

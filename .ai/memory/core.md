@@ -5,7 +5,7 @@
   `Task`/awaiter, failure or refusal outcomes, consumed-once values (`release()` / `take()` / `tryPop()`), and
   side-effecting operation success; pure getters/accessors, math/geometry computations, conversions, predicates and
   operators carry none. Rule: `.github/copilot-instructions.md`.
-- **Migration traps**: a `doomed` vector of `sptr` keeps a removed pass alive through phase 2 where a borrowed vector did not (`SessionShape` resets each entry after `removePass`); a plugin loaded from two paths in one process hits GNU-unique guards for its inline statics (the second copy's `VN_DECLARE_COMMAND` `AutoRegistrar` is skipped).
+- **Migration traps**: a `doomed` vector of `sptr` keeps a removed pass alive through phase 2 where a borrowed vector did not (`PassTable` resets each entry after `removePass`); a plugin loaded from two paths in one process hits GNU-unique guards for its inline statics (the second copy's `VN_DECLARE_COMMAND` `AutoRegistrar` is skipped).
 - **A type descriptor has exactly one entry point, `vn::Type::obtain()`**: it looks the registry up by
   `typeid`, creates the descriptor when it is missing and returns the registered one otherwise. However
   often one type is asked for (inline copies, a static library linked into several images) it yields one

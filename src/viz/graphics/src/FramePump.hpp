@@ -55,15 +55,15 @@ class FramePump {
     using Job = FrameRunner::Job;
 
     /**
-     * @brief ONE FRAME'S (OR ONE PREPARE'S) BUILD: the interval in which this session's shape must not change.
+     * @brief ONE FRAME'S (OR ONE PREPARE'S) BUILD: the interval in which the pass table must not change.
      *
      * @details
      * - WHY IT IS A VALUE AND NOT A FLAG (`G1` / `G10`): "a compile is running" has exactly one owner - the call that
      *   compiled - and every way out of that call ends it: the ordinary return, an early one, and a host hook that
      *   throws out of a pass' `describe`. A guard is the only spelling of that which cannot be forgotten, and its
      *   destructor is the one place the phase is cleared.
-     * - WHAT IT DOES NOT COVER: the ENGINE half. Once the value is handed over, the frame is still open - the shape
-     *   must stay put until it is answered - and that half belongs to the pump's own `answering` fact, not to this
+     * - WHAT IT DOES NOT COVER: the ENGINE half. Once the value is handed over, the frame is still open - the pass
+     *   table must stay put until it is answered - and that half belongs to the pump's own `answering` fact, not to this
      *   object (see `recording`).
      * - IT IS THE ENGINE'S LEASE ON THE SAME INTERVAL THE DEVICE GATES (`G6`). A `FrameGate` lease answers false when
      *   the entry was refused (a call from the thread that already holds it); this guard answers false the same way,
@@ -144,12 +144,12 @@ class FramePump {
      * @details
      * - ONE FRAME IN FLIGHT (design 2.12, D12): the previous engine half is finished before this value is handed out,
      *   so a caller never queues frames and the two halves never touch one frame at once. That wait happens BEFORE the
-     *   phase is entered, so a shape change landing during it is answered at once (see `recording`) rather than held.
+     *   phase is entered, so a pass-table change landing during it is answered at once (see `recording`) rather than held.
      * - The number is taken HERE, monotonic from 1: it names the frame in `waitForFrame`, and it is what the answer's
      *   `PresentRecord` carries. It is atomic because a host may read `frameNumber()` from a thread that does not
      *   drive frames (a HUD, a benchmark), which is also what lets `wait` tell "not answered yet" from "never built".
      *
-     * @return The build this frame fills - its value, and the interval the session's shape must not change in - or an
+     * @return The build this frame fills - its value, and the interval the pass table must not change in - or an
      *         EMPTY build when another thread, or this one, already holds that interval (see `refusal`). The interval
      *         ends when the guard goes out of scope; the frame itself stays open until it is answered.
      */
@@ -159,7 +159,7 @@ class FramePump {
      *
      * @details
      * - A PREPARE WALKS THE SAME TABLES A FRAME DOES (see RenderEngine::prepare): it compiles, resolves transients and
-     *   describes every pass, so a shape change landing inside it corrupts exactly what a change during `frame()`
+     *   describes every pass, so a pass-table change landing inside it corrupts exactly what a change during `frame()`
      *   would. The one difference is that nothing will be answered, so the interval ends with the guard.
      * - A TEARDOWN TAKES THE SAME LEASE (see RenderEngine::shutdown): releasing the transients and detaching the
      *   surface under a frame - built or answered on any thread - is the same corruption, and the frame value below is
@@ -249,16 +249,16 @@ class FramePump {
     bool onEngineThread() const noexcept;
 
     /**
-     * @brief Answers whether a frame or a prepare is being BUILT or ANSWERED: the interval the session's shape is fixed in.
+     * @brief Answers whether a frame or a prepare is being BUILT or ANSWERED: the interval the pass table is fixed in.
      *
      * @details
      * - TWO FACTS, ONE ANSWER (`G1`): `compiling` - the content half is running on the thread that called
      *   frame/prepare - and `answering` - a frame was handed to the engine thread and nobody has answered it yet. The
      *   first is what the runner cannot see: inline there is no runner at all, and in threaded mode it ends before the
-     *   job is even submitted. A gate that asked the runner alone therefore let a shape change into the compile, which
+     *   job is even submitted. A gate that asked the runner alone therefore let a pass-table change into the compile, which
      *   is the half of the frame that reads the table a change edits (C20 used to say "a frame in flight" and only
      *   half of it was checked).
-     * - READ FROM ANY THREAD, because a shape change may land from one that does not drive frames (an application pool
+     * - READ FROM ANY THREAD, because a pass-table change may land from one that does not drive frames (an application pool
      *   assembling content beside a paint loop). Both facts are atomics, and neither is derived from `runner_` - that
      *   pointer is replaced by the thread that switches mode.
      *
@@ -267,10 +267,10 @@ class FramePump {
     bool recording() const;
 
     /**
-     * @brief Takes the gate a SHAPE CHANGE holds while it decides and applies (see recording).
+     * @brief Takes the gate a PASS-TABLE CHANGE holds while it decides and applies (see recording).
      *
      * @details
-     * - WHY ONE LOCK AT ALL: "nothing is recording, so the shape may change" and "this session is recording now" are
+     * - WHY ONE LOCK AT ALL: "nothing is recording, so the pass table may change" and "this session is recording now" are
      *   two statements made by two threads; with no lock around both, the first can be decided while the session is idle
      *   and the change applied while the compile walks the table it edits. The gate closes that window by making the
      *   DECISION and the CHANGE one critical section, against the one that flips the phase.
@@ -315,14 +315,14 @@ class FramePump {
      * @param number     The frame this answers (see beginFrame).
      * @param outcome    What became of its picture.
      * @param result     What it consisted of and reported.
-     * @param pass_costs What each of its passes cost, in slot order (see detail::PassCost).
+     * @param pass_costs What each of its passes cost, in pass-table order (see detail::PassCost).
      */
     void publishAnswer(std::uint64_t number, PresentOutcome outcome, FrameResult result, std::span<const PassCost> pass_costs);
 
     /** @brief Gets the last answered frame's whole answer. */
     FrameResult result() const;
 
-    /** @brief Gets the last answered frame's per-pass cost, in slot order (empty before the first answer).
+    /** @brief Gets the last answered frame's per-pass cost, in pass-table order (empty before the first answer).
      *
      * @details
      * - A COPY, taken under the lock: the numbers belong to a frame whose value the pump reuses, so a reader never
@@ -380,7 +380,7 @@ class FramePump {
     void releaseInterval() noexcept;
     /// A frame was handed to the engine thread and has not been answered (set by submit, cleared by publishAnswer).
     std::atomic<bool> answering_{ false };
-    /// The gate a shape change holds across its decision and its change, against the phase flip that starts a build.
+    /// The gate a pass-table change holds across its decision and its change, against the phase flip that starts a build.
     mutable std::mutex phase_mutex_;
     /// Wakes a lifecycle verb waiting for the interval (see beginLifecycle); notified when a build or answer ends.
     std::condition_variable interval_cv_;

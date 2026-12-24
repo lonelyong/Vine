@@ -102,7 +102,7 @@ class HeadlessBackend : public RenderBackend {
 /**
  * @brief A headless device whose frame can be held INSIDE the engine half (the busy window).
  *
- * A shape change is refused while a frame is being recorded, and that refusal is a precondition rather than a defect
+ * A pass-table change is refused while a frame is being recorded, and that refusal is a precondition rather than a defect
  * of the plan. The gate makes the window deterministic: `waitEntered()` returns once the engine thread is inside the
  * device call, and `release()` lets the frame finish.
  */
@@ -225,7 +225,7 @@ TEST(PlanTest, APassIsAddedWithoutAnyAddCall)
 
     engine->frame(engine);
 
-    // The passes RUN: the frame the engine hands the backend is what the declared shape compiled to.
+    // The passes RUN: the frame the engine hands the backend is what the declared plan compiled to.
     ASSERT_NE(backend->last, nullptr);
     ASSERT_EQ(backend->last->passes.size(), 2u);
     EXPECT_EQ(backend->last->passes[0].pass->name(), u8"main") << "declaration order decides equal priorities, and 0 runs before 60";
@@ -977,11 +977,11 @@ TEST(PlanTest, AScopedPlanCannotContradictASurvivingTransientDeclaration)
  * @brief "Being recorded" starts with the COMPILE, not with the frame thread - and inline there is no frame thread.
  *
  * The gate used to ask the runner, so it was closed only for the engine half: an inline frame never closed it, and a
- * threaded frame's content half did not either. `SessionShape::applyPlan` erases and inserts slots, and the compile
+ * threaded frame's content half did not either. `PassTable::applyPlan` erases and inserts entries, and the compile
  * walks those slots (rows, transients, and the raw `pass` pointers a `FrameDescription` carries into the backend), so
  * a plan that landed there was applied to a table something was already reading - a dangling pass in the frame value
  * and a target released under the recording. The sink below is where such a call really comes from: it is host code
- * invoked from inside `SessionShape::compile`, which is the case `EngineNotReadyReason::Reentrant` exists for.
+ * invoked from inside `PassTable::compile`, which is the case `EngineNotReadyReason::Reentrant` exists for.
  */
 TEST(PlanTest, AFrameRefusesAPlanFromInsideItsOwnCompile)
 {
@@ -1006,7 +1006,7 @@ TEST(PlanTest, AFrameRefusesAPlanFromInsideItsOwnCompile)
             return; // the refusal's own report arrives through the same sink
         }
         asked       = true;
-        // THE WORST THING A HOST COULD DO HERE: replace the whole session shape while it is being compiled.
+        // THE WORST THING A HOST COULD DO HERE: replace the whole pass table while it is being compiled.
         from_inside = engine->applyPlan(Plan{}, engine);
     });
 
@@ -1021,7 +1021,7 @@ TEST(PlanTest, AFrameRefusesAPlanFromInsideItsOwnCompile)
 }
 
 /*
- * @brief The SECOND door onto a pass' declaration takes the same gate: a content bind is a shape change.
+ * @brief The SECOND door onto a pass' declaration takes the same gate: a content bind is a pass-table change.
  *
  * `applyPlan` refused a change from inside a compile and `bindPassContent` did not, although it rewrites
  * `PassDesc::content` - "the same one storage a plan writes and the compile reads". A host re-binding a pass' scene at
@@ -1109,10 +1109,10 @@ TEST(PlanTest, TwoPassesPublishingOneNameAreReportedAndTheLastOneServesIt)
 }
 
 /*
- * @brief A pass' publication is cleared with the shape change that removed it.
+ * @brief A pass' publication is cleared with the pass-table change that removed it.
  *
  * The publication table used to keep a borrowed pointer to the pass, so a host querying resolve() after the pass was
- * removed read through a freed pass. The row is keyed by name now, and a shape change clears the last compile's
+ * removed read through a freed pass. The row is keyed by name now, and a pass-table change clears the last compile's
  * publications before the next frame answers.
  */
 TEST(PlanTest, ARemovedPassStopsResolvingItsPublicationBeforeTheNextFrame)
@@ -1233,7 +1233,7 @@ TEST(PlanTest, APassThatAnnouncesNothingDoesNotFillItsTarget)
 /*
  * @brief A take-back asked from inside a frame is ACCEPTED and lands at the next frame head.
  *
- * The one shape change whose caller cannot retry is the take-back (`~PassChain` / `~SceneView`), so it may not be
+ * The one pass-table change whose caller cannot retry is the take-back (`~PassChain` / `~SceneView`), so it may not be
  * refused: a destructor asks once, and "refused" would mean the rows stay in the frame with a dead owner and the
  * per-pass backend release never runs. It is deferred instead - the row a compile is walking is untouched, the next
  * frame no longer announces it - and `engine.pass.changed_during_frame` is not reported, because its advice ("wait,
@@ -1404,7 +1404,7 @@ TEST(PlanTest, ATakeBackWhileAFrameIsAnsweredWaitsForTheNextHead)
 
     // The host's destructor, mid-answer: it cannot wait and cannot retry, so this is the call that used to be dropped.
     engine->passes(engine).clearOwnedBy(&scope);
-    EXPECT_EQ(engine->passCount(), 1U) << "the frame being answered keeps the shape it compiled";
+    EXPECT_EQ(engine->passCount(), 1U) << "the frame being answered keeps the plan it compiled";
 
     backend->release();
     ASSERT_TRUE(engine->waitForFrame(std::chrono::milliseconds(2000)));
@@ -1461,7 +1461,7 @@ TEST(PlanTest, APrepareRefusesAPlanFromInsideItsOwnCompile)
  * The shape is edited by the content side, and an application's content assembly may run on its own pool (the demo's
  * does: "a layout step runs on a resize, and the content assembly runs on a pool"). With the check and the change as two
  * statements, that thread could decide "nothing is recording" and then apply while the compile had begun - which is a
- * data race on the slot table, not merely a wrong picture. The decision and the change are one step now, under the gate
+ * data race on the pass table, not merely a wrong picture. The decision and the change are one step now, under the gate
  * the phase flip also takes.
  */
 TEST(PlanTest, APlanFromAnotherThreadIsRefusedWhileThisOneCompiles)

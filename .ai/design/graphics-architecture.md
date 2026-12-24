@@ -39,7 +39,7 @@ This file defines the current design of the graphics architecture: device, engin
 Its producer half is the PASS' OWN answer - `RenderPass::writesTarget()` (`graphics-rendering.md` 2.16): the same
 predicate the produced table and the wiring's filler check read, so the order cannot disagree with them about who writes a target.
 
-2.6 **Content belongs to the pass's declaration**: `PassDesc::content` is the only storage; the engine's slot holds only order / owner / role / transient / timing.
+2.6 **Content belongs to the pass's declaration**: `PassDesc::content` is the only storage; the engine's table entry holds only order / owner / transient / ticket.
 Why: a pass is one declaration (`RenderPass.hpp`'s "ONE FACT, ONE STORAGE"), the content is written by the declarer and read by the compiler; a second copy in the engine
 would immediately become two writable values. Boundary: the same pass instance registered with two engines shares its content — a direct consequence of "one declaration"; for two pictures use two passes.
 `applyPlan(plan, owner)` only writes declarations; clearing uses `bindPassContent(pass, nullptr)` (or the plan no longer names that row) -
@@ -70,11 +70,11 @@ take-back that meets a recording frame is accepted and deferred (`graphics-threa
 is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; the price is one ignorable return value per call site.
 
 2.8 **`RenderEngine` is the composition root, not a home for features**: it owns and composes three mechanisms — the frame pump (`detail::FramePump`: frame number, one frame in flight,
-    `waitForFrame`, `presentRecord`), the session shape (`detail::SessionShape`: pass declarations, `plan` / `applyPlan`, frame compilation and wiring checks),
+    `waitForFrame`, `presentRecord`), the pass table (`detail::PassTable`: pass declarations, `plan` / `applyPlan`, frame compilation and wiring checks),
     the surface ledger (`detail::SurfaceLedger`: the one area, its window target and the last applied size; the announced size lives on the area) — and keeps only composition and lifetime (`initialize` /
     `shutdown` / `device` / `createArea` and the forwarding of reports). Why: these mechanisms each have their own state and failure modes; inside the composition root,
     changing the threading policy touched 9 files and adding one wiring check meant a paragraph in a 1500-line header (`G5` / `G12`). Boundary: a new **mechanism** belongs to `detail::`,
-    not to `RenderEngine`; `FramePump` only answers "where does the other half run, when does it answer", `SessionShape` only "what does this frame run, in what order,
+    not to `RenderEngine`; `FramePump` only answers "where does the other half run, when does it answer", `PassTable` only "what does this frame run, in what order,
     where is it wired wrong", `SurfaceLedger` only "which target does this frame land on, what is the size" — each has a consumer today (two threading modes, the
     plan's diff and the frame's compile, one engine one surface), none is a pre-built abstraction (`G8`).
     One terminology discipline comes with it: `PlanRefusal::Busy` means "**a frame is recording in the engine**"; the SDK has **no** `Session` type today,
@@ -116,14 +116,14 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     formats and subpass first; `ImageLayout` and `LoadOpVariantKey` left the SDK for the backends that build pass
     objects (T15 closed - review 8 §4.7/§4.8). C6's "no new spellings" stays the rule and `check_vk_exposure.py` V2 is
     its gate.
-2.10 **The migration APIs are closed**: the `addPass` family is gone, `Plan` is the only shape of a pass declaration;
+2.10 **The migration APIs are closed**: the `addPass` family is gone, `Plan` is the only form of a pass declaration;
     `applyPlan` / `plan` / `bindSnapshot` / `unbindSnapshot` / `prepare` are host contracts rather than migration entries. `FrameTable` is the compiled frame table (not the
     plan), `frame()` answers only Ran / Submitted, `applyPlan` is three-state, `SessionBusy` is no longer a plan problem code.
-    Reason: changing during migration in two passes would leave three shapes alive; now there is one shape and the public signatures match the documentation (`G1` / `G6`).
+    Reason: changing during migration in two passes would leave three forms alive; now there is one plan and the public signatures match the documentation (`G1` / `G6`).
 2.11 **An extension point's cost is a row: one DECISION SITE and a grep, never a file list** (audit `A12`): saying
     "easy to extend" without saying "which places a new one touches" cannot be falsified, and a list of propagation
     files cannot stay true - the pass-kind row named `RenderPass.cpp`'s kind → node mapping for the weeks after that
-    mapping moved to `SessionShape.cpp`. So a row names the ONE place the decision is written (a closed enum, a
+    mapping moved to `PassTable.cpp`. So a row names the ONE place the decision is written (a closed enum, a
     struct, or "none - the host subclasses") and the rule that finds the rest; read it before adding something.
     Criterion: a row whose decision site is a closed SDK enum is an **ordinary batch** - the compiler usually finds
     no other site, which is exactly why the propagation rule is a grep - and the batch bumps
@@ -327,8 +327,8 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
       the entry ends at the frame end whose walk asks the weak handle and is answered nothing
       (`../decisions/ADR-2026-12-10-a-key-is-the-identity-the-value-carries.md`,
       `../decisions/ADR-2026-12-10-liveness-is-a-lease-the-value-states.md`, review 21 `Z25`);
-    - **a row across frames**: the row's REGISTRATION TICKET (`detail::PassCost::registration`,
-      `SessionShape::Slot::registration`) - a whole-session plan removes a row before the replacement node is
+    - **a row across frames**: the row's REGISTRATION TICKET (`detail::PassCost::ticket`,
+      `PassTable::Entry::ticket`) - a whole-session plan removes a row before the replacement node is
       allocated, so the allocator often hands the removed node's block to its successor, and a join on the pass
       node's address reports the removed pass' cost for one that has never run (measured 2026-11-28: 2251 us
       inherited; the frame table's `record_micros` is the one cold path that reads such a join).
@@ -340,7 +340,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     `SceneTest.AReplacedRootIsNeverServedFromThePreviousTablesEpoch`,
     `SceneTest.AReplacedLightListDoesNotReuseTheOldAnswer` and the `VkResidencyTest` pair named in review 21 §2.3.
 
-2.21 **A chain's shape is one row table with one commit** (`G1` / `G3` / `G6` / `G10`): every pass a `PassChain`
+2.21 **A chain's declaration is one row table with one commit** (`G1` / `G3` / `G6` / `G10`): every pass a `PassChain`
     states is ONE row - its declaration (`PassDesc`), the role it is asked for by, and its overlay half (the content
     object, the per-frame worker, the layout) when it has one - and `apply()` projects that table into the single plan
     the engine takes.
@@ -349,7 +349,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
     ran both), `overlayPass(role)` was a verbatim alias of `pass(role)`, and the plan was copied into `apply()` and
     stored back for nothing (`PassRegistry::apply` takes it by value). One table makes "a role names one pass" TRUE
     where it used to be a doc sentence - a second declaration under an existing role is refused and reported - and it
-    is why the shape the caller stated and the shape the engine holds cannot drift: the rows ARE the shape.
+    is why the plan the caller stated and the table the engine holds cannot drift: the rows ARE the declaration.
     Boundary: a REGISTRATION is a declaration; `apply()` is the chain's only commit, and `addOverlay` follows the same
     rule (it applied on the spot only to hand back a node, which also meant an overlay could not read a name a later
     pass publishes). One commit is not a cost per edit: `apply()` is the plan diff the engine already computes, and a
@@ -506,7 +506,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 | `passes()` / `outputs()` / `diagnostics()` | The three facades |
 | `device()` / `setDevice()` | Borrow/install a device |
 | `createArea()` | Create the one area |
-| `applyPlan()` / `applyPlan(plan, owner)` / `plan()` / `planFor(owner)` | The host's and a contributor's shape (`PlanResult` three states; the `addPass` family is deleted) |
+| `applyPlan()` / `applyPlan(plan, owner)` / `plan()` / `planFor(owner)` | The host's and a contributor's plan (`PlanResult` three states; the `addPass` family is deleted) |
 | `publish()` / `resolve()` / `unpublish()` | Named outputs (equivalent to `outputs()`) |
 | `transientTarget()` | Transient target |
 | `releaseContent()` | Release content's GPU residency |
@@ -545,7 +545,7 @@ refusal's reason is part of the call's answer, not only its diagnostic.
 | `isValid()` / `draws(scene)` | Whether the engine is alive / whether this chain draws that scene |
 | `resize(w, h, ratio)` | Every named target, then the overlays' layout - one commit |
 | `setShadingMode()` / `restyle(style, rows)` / `canExpress(mode)` / `shadingMode()` / `style()` | What the picture means (`PictureStyle`: mode + backface-culling switch), how the style and the rows beside it are stated as ONE plan, and the ASK that says whether this chain can say it (a per-geometry mode needs a `DrawKind::Scene` picture pass) |
-| `restate(desc)` / `restate(descs)` | State one or several of this chain's rows as one plan: all or nothing, and the table follows only a shape the engine took |
+| `restate(desc)` / `restate(descs)` | State one or several of this chain's rows as one plan: all or nothing, and the table follows only a plan the engine took |
 | `pass(role)` / `overlayContent(role)` / `setPassEnabled(role, on)` / `isPassEnabled(role)` | The role-keyed lookup and the switch over a leaf pass |
 | `BuiltinPipeline::build(engine, desc[, owner])` | Build one of the two built-in pictures |
 | `BuiltinPipeline::canExpress(path, mode)` | The description-side ask: whether a picture built on `path` can express `mode` (the same rule `PassChain::canExpress` reads off the built picture pass) |

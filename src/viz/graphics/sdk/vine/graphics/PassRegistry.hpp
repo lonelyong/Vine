@@ -23,10 +23,10 @@ struct Plan;
  *
  * @details
  * - THREE MUTUALLY EXCLUSIVE ANSWERS (`G4`), because the two negatives ask for DIFFERENT moves: a pass this table does
- *   not know has to be registered (or the caller holds a stale handle), while `Refused` is the session-shape rule
+ *   not know has to be registered (or the caller holds a stale handle), while `Refused` is the pass-table rule
  *   (C20) - a frame is being built or answered, and the same call works between frames.
  * - THE SAME RULE AS A PLAN, not a cheaper door: the bind rewrites `PassDesc::content`, the one storage a plan writes
- *   and a compile reads, so it takes the same gate (`RenderEngine::beginShapeChange`) and reports the same episode
+ *   and a compile reads, so it takes the same gate (`RenderEngine::beginPassTableChange`) and reports the same episode
  *   (`engine.pass.changed_during_frame`). It used to answer a plain bool without the gate, i.e. a silent no-op from a
  *   host's point of view and a race with the compile from the engine's.
  * - A refused bind still reports ONE PassProtocolViolation per episode; the return value is the programmatic half of
@@ -80,12 +80,12 @@ struct VN_GRAPHICS_API ContentBindOutcome {
  * @brief The engine's pass registry - the ONE table a frame runs from - as a narrow handle.
  *
  * @details
- * - ONE STORAGE, ONE CONTRACT: the engine owns the ordered slot table (order, owner, transient, timing), and this
+ * - ONE STORAGE, ONE CONTRACT: the engine owns the ordered pass table (order, owner, transient, ticket), and this
  *   handle is a view of it. Content is not in that table: it is a field of the pass' own declaration
  *   (`PassDesc::content`), which is what `bindContent()` writes. There is no second list here - `count()` and
  *   `orderOf()` walk the engine's table.
- * - THE SHAPE IS A PLAN, HERE TOO: a pass is registered by applying a `Plan` scoped to its owner (`apply`), so the one
- *   way a table row appears is the same value-shaped diff a host uses (see RenderEngine::applyPlan). A `PassChain`
+ * - THE TABLE IS EDITED BY A PLAN, HERE TOO: a pass is registered by applying a `Plan` scoped to its owner (`apply`),
+ *   so the one way a table entry appears is the same plan diff a host uses (see RenderEngine::applyPlan). A `PassChain`
  *   builds its plan and hands it over through this handle, which is what lets a recipe depend on the registry instead
  *   of the whole engine.
  * - THE ENGINE MAY OUTLIVE OR PRECEDE THE HANDLE, and the handle knows it (a `wptr`): once the engine is

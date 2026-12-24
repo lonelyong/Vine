@@ -73,8 +73,8 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      *
      * @details
      * - The call is counted and forwarded to the sink exactly as a report from the engine itself, when it is called.
-     *   The compile's own findings are collected separately by the session shape and emitted once per episode (see
-     *   `detail::SessionShape::reportPlanProblems`); this handle is the immediate recipe/engine-door report. The
+     *   The compile's own findings are collected separately by the pass table and emitted once per episode (see
+     *   `detail::PassTable::reportCompileProblems`); this handle is the immediate recipe/engine-door report. The
      *   origin is Engine, because the handle is how a RECIPE (a chain, a layout) reports what it could not express on
      *   the engine's behalf - a host's own findings go through RenderEngine::reportEngineProblem, which marks them
      *   Host.

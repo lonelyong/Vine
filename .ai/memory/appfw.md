@@ -631,7 +631,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   existence and shape, and facts stated on every row such as `layer_mask`). Cost is the corollary. The peer pairs and
   their axis: Vulkan PSO vs dynamic state, Filament `RenderTarget` vs `View`, Unreal project settings vs
   `FEngineShowFlags`, Blender target vs `View3DShading`.
-- Three review findings landed with it: (a) a scoped `applyPlan` NEVER removes (`SessionShape::applyPlanRows`), so a
+- Three review findings landed with it: (a) a scoped `applyPlan` NEVER removes (`PassTable::applyValidatedPlan`), so a
   rebuild that passes the view as `owner` would keep a dropped pass - open as `T95` (scoped REPLACE), which `T94` now
   depends on; (b) `setStyle` can be REFUSED (the chain's own rule, or a frame in flight), so `StyleCommand` /
   `RecipeCommand` carry an outcome and availability needs an ASK - `PassChain::canExpress`; (c) a style verb through a

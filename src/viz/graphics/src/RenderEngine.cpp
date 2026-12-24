@@ -19,7 +19,7 @@
 #include "FrameRunner.hpp"
 #include "PassScheduler.hpp"
 #include "PublicationStore.hpp"
-#include "SessionShape.hpp"
+#include "PassTable.hpp"
 #include "SurfaceLedger.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -29,7 +29,7 @@ RenderEngine::RenderEngine()
   , resources_(std::make_unique<detail::FrameResources>())
   , pump_(std::make_unique<detail::FramePump>())
   , publications_(std::make_unique<detail::PublicationStore>())
-  , shape_(std::make_unique<detail::SessionShape>(diagnostics_, *publications_, *resources_))
+  , pass_table_(std::make_unique<detail::PassTable>(diagnostics_, *publications_, *resources_))
 // THE PUBLICATION IS THE SOURCE (see the design's 2.11): every scene pass draws the content's PUBLISHED value, so a
 // frame's draws name nothing the content owns - which is what lets the engine half move to another thread. The
 // per-view memo it needs (one camera drawn by two passes collects once) is the shared DrawListMemo.
@@ -107,7 +107,7 @@ void RenderEngine::setDevice(sptr<RenderBackend> device, const sptr<RenderEngine
     // device, so they are released / unbound before the device is let go, and the engine must initialize() against
     // the new device before it drives another frame. Leaving them would pass an old device's target to the new one.
     if (device_ != nullptr) {
-        shape_->applyDeferredTakeBacks(device_.get());
+        pass_table_->applyDeferredTakeBacks(device_.get());
         resources_->releaseAll(device_.get());
         surface_->detach();
     }
@@ -136,7 +136,7 @@ void RenderEngine::setDevice(sptr<RenderBackend> device, const sptr<RenderEngine
         session_ = device_->createFrameDriver();
         // The default content program travels with the DRIVER, not with the attach: the program shades frames, and
         // the frame driver is what resolves it. A device that runs its own frames hands the same object back, so a
-        // direct driver keeps the shape it had.
+        // direct driver keeps the driver it had.
         if (session_ != nullptr) {
             session_->setDefaultContentProgram(default_content_program_);
         }
@@ -185,8 +185,8 @@ void RenderEngine::reportEngineProblem(const vn::graphics::RenderDiagnostic& dia
 {
     const auto keep = self;
     // ONE DOOR: the host's own reports and the engine's land on the same route. The compile's checks do not come
-    // through here - they collect their findings in the session shape, which decides what becomes an episode (see
-    // detail::SessionShape::reportPlanProblems) and emits the survivors through this same route.
+    // through here - they collect their findings in the pass table, which decides what becomes an episode (see
+    // detail::PassTable::reportCompileProblems) and emits the survivors through this same route.
     diagnostics_.report(diagnostic);
 }
 
@@ -303,7 +303,7 @@ void RenderEngine::teardown()
     // A TAKE-BACK THAT WAS WAITING FOR A FRAME LANDS NOW: nothing records after the pump stopped, and the rows' backend
     // state belongs to a device this engine is about to stop naming - leaving them for a frame that will never come
     // would lose the release exactly the way the refusal did.
-    shape_->applyDeferredTakeBacks(device_.get());
+    pass_table_->applyDeferredTakeBacks(device_.get());
     // THE TRANSIENT TARGETS THIS ENGINE DECLARED GO BACK TOO. The device owns their GPU storage and may outlive this
     // engine (it is borrowed, and one device may serve several engines), so a table dropped in silence would leave
     // the device holding storage for targets nothing will ever ask about again - and `releaseAll` is the
@@ -322,9 +322,9 @@ rptr<const RenderPass> RenderEngine::passNeedingAnUnsupportedTarget() const
     if (device_ == nullptr || device_->capabilities().render_targets) {
         return nullptr;
     }
-    // Only ENABLED passes matter (see detail::SessionShape): a disabled pass is skipped, so its target is never
+    // Only ENABLED passes matter (see detail::PassTable): a disabled pass is skipped, so its target is never
     // asked for.
-    return shape_->firstEnabledPassWithATarget();
+    return pass_table_->firstEnabledPassWithATarget();
 }
 
 void RenderEngine::bindSnapshot(Scene& scene, const SceneSnapshotRef& snapshot)
@@ -382,7 +382,7 @@ PrepareReport RenderEngine::prepare(const sptr<RenderEngine>& self)
     // keeps "prepared" a key rather than a frozen picture.
     //
     // A PREPARE IS A BUILD TOO (see FramePump::Build): the compile below walks the pass table exactly as a frame's
-    // does, so a shape change landing inside it corrupts the same rows - and it is the half of the interval that the
+    // does, so a pass-table change landing inside it corrupts the same entries - and it is the half of the interval that the
     // runner cannot see, because a prepare is answered by nobody. Nothing is published into the plan afterwards: a
     // prepare leaves the last ANSWERED frame's numbers alone (the costs a host reads come from that frame's own
     // answer, see FramePump::publishAnswer).
@@ -586,14 +586,14 @@ RenderEngine::PresentRecord RenderEngine::presentRecord() const noexcept
 
 void RenderEngine::compileFrame(detail::EngineFrame& frame)
 {
-    // The compile belongs to the session shape (see detail::SessionShape): the engine lends the device for the
-    // transients a declaration may release, and the shape owns the declarations-to-frame translation.
-    shape_->compile(frame, device_.get());
+    // The compile belongs to the pass table (see detail::PassTable): the engine lends the device for the
+    // transients a declaration may release, and the table owns the declarations-to-frame translation.
+    pass_table_->compile(frame, device_.get());
 }
 
 void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
 {
-    // Everything below describes into THIS slot (see detail::SessionShape::compile): the frame is passed explicitly,
+    // Everything below describes into THIS slot (see detail::PassTable::compile): the frame is passed explicitly,
     // and the engine half takes its own as an argument - so neither half reaches for the other's slot.
     // THE FRAME'S SIZE AND TARGET ARE TAKEN ONCE, when the frame starts: the passes below lay themselves out on these
     // numbers, and the engine half applies THAT size to THAT target - so an announcement arriving while the frame is
@@ -647,20 +647,20 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
     // Scene::setContentFrame), so the multi-pass pipelines that draw one scene
     // through one camera several times per frame (G-buffer + lighting + ...)
     // walk the tree once instead of once per pass. The token is idempotent, so
-    // a scene shared by several slots is announced any number of times.
+    // a scene shared by several passes is announced any number of times.
     ++content_frame_;
     frame.content_frame = content_frame_;
-    for (const detail::SessionShape::Slot& slot : shape_->slots()) {
-        if (slot.pass == nullptr) {
+    for (const detail::PassTable::Entry& entry : pass_table_->entries()) {
+        if (entry.pass == nullptr) {
             continue;
         }
-        if (rptr<Scene> scene = slot.pass->content()) {
+        if (rptr<Scene> scene = entry.pass->content()) {
             scene->setContentFrame(content_frame_);
         }
     }
 
     // A frame starts by COMPILING its declarations: which pass runs when, what its declared inputs resolve
-    // to, which transient target it draws into, and what is wrong with the set (see detail::SessionShape). Nothing
+    // to, which transient target it draws into, and what is wrong with the set (see detail::PassTable). Nothing
     // tells the engine that a declaration moved - reading the declarations IS the compile, so a re-wired
     // pass lands in THIS frame and there is no revision to keep in step, no gate to forget, and no second
     // table (the old wiring registry) that had to be rebuilt per frame to answer the same questions.
@@ -821,7 +821,7 @@ int RenderEngine::areaHeight() const noexcept
 
 std::optional<int> RenderEngine::passOrder(const sptr<RenderPass>& pass) const
 {
-    return shape_->passOrder(pass);
+    return pass_table_->passOrder(pass);
 }
 
 FrameTable RenderEngine::frameTable() const
@@ -829,7 +829,7 @@ FrameTable RenderEngine::frameTable() const
     // THE ROWS ARE THE DECLARATIONS AS THEY STAND; THE NUMBERS ARE THE LAST ANSWERED FRAME'S (see
     // FramePump::publishAnswer): a host that read this right after `waitForFrame(N)` sees N's whole cost, and a frame
     // that has not been answered yet leaves them alone rather than publishing half of itself into the table.
-    return shape_->frameTable(pump_->answeredPassCosts());
+    return pass_table_->frameTable(pump_->answeredPassCosts());
 }
 
 const FrameDescription& RenderEngine::frameDescription() const noexcept
@@ -839,26 +839,26 @@ const FrameDescription& RenderEngine::frameDescription() const noexcept
     return pump_->currentFrame().description;
 }
 
-std::optional<std::unique_lock<std::mutex>> RenderEngine::beginShapeChange(const char* verb)
+std::optional<std::unique_lock<std::mutex>> RenderEngine::beginPassTableChange(const char* verb)
 {
     // THE DECISION AND THE CHANGE ARE ONE CRITICAL SECTION (see FramePump::phaseGate): a frame start flips the phase
-    // under the same gate, so "nothing is recording, so the shape may change" cannot be overtaken by "a compile began
+    // under the same gate, so "nothing is recording, so the pass table may change" cannot be overtaken by "a compile began
     // between the check and the change". The old predicate asked the RUNNER, which is blind to the content half - and
     // inline to the whole frame - so the change landed inside the compile it was meant to be refused by (C20).
     std::unique_lock<std::mutex> gate = pump_->phaseGate();
     if (!pump_->recording()) {
         // Nothing is building or answering: the change is applied and the episode re-arms, so a later, separate mistake
         // still speaks once.
-        session_change_episode_.rearm();
+        pass_table_change_episode_.rearm();
         return std::optional<std::unique_lock<std::mutex>>(std::move(gate));
     }
-    // THE GATE IS RELEASED BEFORE THE REPORT: a sink is host code and may ask for a shape change itself, and a report
+    // THE GATE IS RELEASED BEFORE THE REPORT: a sink is host code and may ask for a pass-table change itself, and a report
     // made while holding the gate would make that a self-deadlock instead of the refusal it deserves.
     gate.unlock();
-    if (session_change_episode_.shouldReport()) {
+    if (pass_table_change_episode_.shouldReport()) {
         diagnostics_.report(detail::engineProblem(u8"engine.pass.changed_during_frame",
                                                   DiagnosticCategory::PassProtocolViolation,
-                                                  String(u8"a session's passes cannot change while a frame is being built or answered: ") +
+                                                  String(u8"the pass table cannot change while a frame is being built or answered: ") +
                                                       String::fromUtf8(verb) +
                                                       String(u8" was refused (wait for the frame with RenderEngine::waitForFrame, or change "
                                                              "passes between frames)")));
@@ -869,29 +869,29 @@ std::optional<std::unique_lock<std::mutex>> RenderEngine::beginShapeChange(const
 void RenderEngine::removePassesOwnedBy(const void* owner, const sptr<RenderEngine>& self)
 {
     const auto keep                   = self;
-    // A TAKE-BACK IS THE ONE SHAPE CHANGE ITS CALLER CANNOT RETRY: a destructor asks for it
+    // A TAKE-BACK IS THE ONE PASS-TABLE CHANGE ITS CALLER CANNOT RETRY: a destructor asks for it
     // (`~PassChain`, `~SceneView`) and there is no later call. So it is never REFUSED - between frames it is applied
-    // now, and inside one it is DEFERRED to the next frame head (see SessionShape::deferTakeBack). The gate's
-    // refusal used to mean "dropped", which left the rows in the frame with a dead owner and skipped the backend
+    // now, and inside one it is DEFERRED to the next frame head (see PassTable::deferTakeBack). The gate's
+    // refusal used to mean "dropped", which left the entries in the frame with a dead owner and skipped the backend
     // release `removePass` performs.
     //
     // THE DECISION AND THE TICKET ARE ONE CRITICAL SECTION: the ask records the registration count under the gate a
-    // registration takes, so the drain later removes the rows this owner had NOW and never a row a new object at the
-    // same address registers in between.
-    detail::SessionShape::PendingEffects effects;
-    std::unique_lock<std::mutex>          gate = pump_->phaseGate();
+    // registration takes, so the drain later removes the entries this owner had NOW and never an entry a new object at
+    // the same address registers in between.
+    detail::PassTable::PendingEffects effects;
+    std::unique_lock<std::mutex>     gate    = pump_->phaseGate();
     if (!pump_->recording()) {
-        // The gate stays held across the change, as it does for a plan (see beginShapeChange): the table a frame
+        // The gate stays held across the change, as it does for a plan (see beginPassTableChange): the table a frame
         // would walk must not start being walked between the decision and the walk. It is released before the
-        // collected device releases run, so a backend report cannot deadlock a sink that asks for a shape change.
-        shape_->removePassesOwnedBy(owner, effects);
+        // collected device releases run, so a backend report cannot deadlock a sink that asks for a pass-table change.
+        pass_table_->removePassesOwnedBy(owner, effects);
         gate.unlock();
-        shape_->flushShapeChange(effects, device_.get());
+        pass_table_->flushPendingEffects(effects, device_.get());
         return;
     }
     // NO REPORT: `engine.pass.changed_during_frame` tells a caller to wait or to change between frames, and a
     // destructor can do neither - the accepted-and-deferred answer is the whole answer (graphics-threading.md 2.19).
-    shape_->deferTakeBack(owner);
+    pass_table_->deferTakeBack(owner);
 }
 
 PlanResult RenderEngine::applyPlan(const Plan& plan, const sptr<RenderEngine>& self)
@@ -903,22 +903,22 @@ PlanResult RenderEngine::applyPlan(const Plan& plan, const sptr<RenderEngine>& s
 PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope, const sptr<RenderEngine>& self)
 {
     const auto keep = self;
-    // THE SHAPE IS A VALUE, so applying it is one call - but the table it replaces is what a frame may be walking, so
-    // the one rule every shape change obeys still holds here (see beginShapeChange). A busy engine is a REFUSAL, not a
-    // problem with the shape: the plan was not even examined, and the same call works between frames.
-    detail::SessionShape::PendingEffects        effects;
-    std::optional<std::unique_lock<std::mutex>> allowed = beginShapeChange("applyPlan");
+    // THE PLAN IS A VALUE, so applying it is one call - but the table it replaces is what a frame may be walking, so
+    // the one rule every pass-table change obeys still holds here (see beginPassTableChange). A busy engine is a
+    // REFUSAL, not a problem with the plan: the plan was not even examined, and the same call works between frames.
+    detail::PassTable::PendingEffects           effects;
+    std::optional<std::unique_lock<std::mutex>> allowed = beginPassTableChange("applyPlan");
     if (!allowed.has_value()) {
         PlanResult refused;
         refused.outcome = PlanResult::Outcome::Refused;
         refused.refusal = PlanRefusal::Busy;
         return refused;
     }
-    PlanResult result = shape_->applyPlan(plan, owner, scope, effects);
+    PlanResult result = pass_table_->applyPlan(plan, owner, scope, effects);
     // THE GATE PROTECTS THE TABLE, NOT THE HOST: release it before running a refusal report, a backend release or any
-    // other effect a sink may re-enter the engine from (see SessionShape::PendingEffects).
+    // other effect a sink may re-enter the engine from (see PassTable::PendingEffects).
     allowed.reset();
-    shape_->flushShapeChange(effects, device_.get());
+    pass_table_->flushPendingEffects(effects, device_.get());
     return result;
 }
 
@@ -959,24 +959,24 @@ bool RenderEngine::releaseContent(const vn::Buffer<std::uint32_t>& buffer, const
 
 std::size_t RenderEngine::passCount() const
 {
-    return shape_->passCount();
+    return pass_table_->passCount();
 }
 
 ContentBindOutcome RenderEngine::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, const sptr<RenderEngine>& self)
 {
     const auto keep                                     = self;
-    // A CONTENT BIND IS A SHAPE CHANGE (see beginShapeChange): it rewrites the pass' declaration - "the same one
+    // A CONTENT BIND IS A PASS-TABLE CHANGE (see beginPassTableChange): it rewrites the pass' declaration - "the same one
     // storage a plan writes and the compile reads" - so it takes the same gate and answers the same refusal. It used
     // to be the one door that skipped the gate, which is a race against the compile rather than a value the host can
     // act on.
-    std::optional<std::unique_lock<std::mutex>> allowed = beginShapeChange("bindPassContent");
+    std::optional<std::unique_lock<std::mutex>> allowed = beginPassTableChange("bindPassContent");
     if (!allowed.has_value()) {
         ContentBindOutcome refused;
         refused.status = ContentBindOutcome::Status::Refused;
         return refused;
     }
     ContentBindOutcome outcome; // NotRegistered until the table says otherwise
-    if (shape_->bindPassContent(pass, std::move(content))) {
+    if (pass_table_->bindPassContent(pass, std::move(content))) {
         outcome.status = ContentBindOutcome::Status::Bound;
     }
     return outcome;
@@ -984,27 +984,27 @@ ContentBindOutcome RenderEngine::bindPassContent(const sptr<RenderPass>& pass, s
 
 rptr<Scene> RenderEngine::contentOf(const sptr<RenderPass>& pass) const
 {
-    return shape_->contentOf(pass);
+    return pass_table_->contentOf(pass);
 }
 
 sptr<RenderPass> RenderEngine::pass(const String& name) const
 {
-    return shape_->pass(name);
+    return pass_table_->pass(name);
 }
 
 sptr<RenderPass> RenderEngine::passFor(const String& name, const void* owner) const
 {
-    return shape_->passFor(name, owner);
+    return pass_table_->passFor(name, owner);
 }
 
 Plan RenderEngine::plan() const
 {
-    return shape_->plan();
+    return pass_table_->plan();
 }
 
 Plan RenderEngine::planFor(const void* owner) const
 {
-    return shape_->planFor(owner);
+    return pass_table_->planFor(owner);
 }
 
 std::size_t RenderEngine::transientTargetCount() const noexcept
@@ -1035,18 +1035,18 @@ void RenderEngine::expandFrameValue(detail::EngineFrame& frame)
     // the frame, and the expansion adds its own share to the SAME frame value here - one clock read per pass, not per
     // draw. Nothing is written into the plan: the number travels with the frame's answer (see publishFrameAnswer).
     for (const detail::EngineFrame::OrderedPass& ordered : frame.engine_order) {
-        if (ordered.entry >= frame.description.passes.size()) {
+        if (ordered.description_index >= frame.description.passes.size()) {
             continue;
         }
-        FrameDescription::Pass& described = frame.description.passes[ordered.entry];
+        FrameDescription::Pass& described = frame.description.passes[ordered.description_index];
         const auto              started   = std::chrono::steady_clock::now();
         if (described.draw.has_value()) {
             detail::expandPass(*described.draw);
         }
         const std::uint64_t micros =
             static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count());
-        if (ordered.slot < frame.pass_costs.size()) {
-            frame.pass_costs[ordered.slot].micros += micros;
+        if (ordered.pass_index < frame.pass_costs.size()) {
+            frame.pass_costs[ordered.pass_index].micros += micros;
         }
     }
 }

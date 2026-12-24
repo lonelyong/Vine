@@ -171,7 +171,7 @@ sptr<RenderTarget> FrameResources::resolveTransient(const String& identity, cons
     if (identity.empty()) {
         return nullptr;
     }
-    sptr<RenderTarget> replaced; // let go by a shape change: told to the device AFTER the lock
+    sptr<RenderTarget> replaced; // let go by a pass-table change: told to the device AFTER the lock
     sptr<RenderTarget> answer;
     {
         const std::lock_guard<std::mutex> lock(tables_mutex_);
@@ -213,7 +213,7 @@ sptr<RenderTarget> FrameResources::resolveTransient(const String& identity, cons
 
 void FrameResources::retireUndeclared(RenderDevice* device)
 {
-    std::vector<sptr<RenderTarget>> retired; // emptied normally; a shape change is what fills it
+    std::vector<sptr<RenderTarget>> retired; // emptied normally; a pass-table change is what fills it
     {
         const std::lock_guard<std::mutex> lock(tables_mutex_);
         for (auto transient = transients_.begin(); transient != transients_.end();) {

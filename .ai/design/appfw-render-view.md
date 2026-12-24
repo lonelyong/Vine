@@ -47,7 +47,7 @@ path, and because that is how every renderer splits it (`2.5`).
 | `PassChain` (graphics layer) | its passes, its named targets, the overlays' content, and the scenes it publishes; it hands the passes back to the engine when destroyed | owns no engine (a lease), no view, and no “built-in” meaning |
 | `BuiltinPipeline` (graphics layer) | the two built-in recipes, as functions over a chain; no runtime state between calls | owns no chain and no picture |
 | `Viewer` (appfw) | **one area's two requests** (`PipelineRecipe` + `ViewStyle`) plus building, adopting, declaring and replaying the style across a rebuild; the chain it built | owns no presentation (`isActive()` reads the area) and no view |
-| `RenderEngine` (graphics layer) | the device, the pass slots, the frame scheduling | knows neither views nor chains |
+| `RenderEngine` (graphics layer) | the device, the pass table, the frame scheduling | knows neither views nor chains |
 
 **One hard edge**: `SceneView` → `PassChain` is a strong reference; `PassChain` → `RenderEngine` is a borrowed lease; `RenderEngine` → `SceneView` / `PassChain` has no edge (the engine knows only passes).
 
@@ -86,7 +86,7 @@ are business logic.
 ### 2.6 A rebuild is the same scope restated, removal included
 
 - **What it is**: the recipe is restated INTO the chain the viewer holds, in the VIEW's registration scope (`applyPlan(plan, view)`), so a row that still exists is updated in place - the node, and everything the backend keyed by it, survives - and a row the new recipe no longer names is REMOVED from that same scope. `SceneView::~SceneView` takes the scope's rows back (`clearOwnedBy(this)`).
-- **Why**: without the owner the replacement is a new registration scope, so every pass is a new node and every pipeline key downstream of it is new. And an UPSERT is not a replace: a scoped plan never removes (`SessionShape::applyPlanRows`), so a recipe that drops an overlay would leave it drawing. Both halves are `G10` at the one place the cost is decided.
+- **Why**: without the owner the replacement is a new registration scope, so every pass is a new node and every pipeline key downstream of it is new. And an UPSERT is not a replace: a scoped plan never removes (`PassTable::applyValidatedPlan`), so a recipe that drops an overlay would leave it drawing. Both halves are `G10` at the one place the cost is decided.
 - **Boundary**: the scope belongs to the VIEW, not to the viewer. A one-off chain a host composes keeps its own scope, and a chain adopted from a host is a different scope on the same view (2.7).
 
 ### 2.7 The picture belongs to the viewer until a host states its own
@@ -98,7 +98,7 @@ are business logic.
 ### 2.8 A style statement is ONE plan, and only the fields that differ
 
 - **What it is**: `setStyle` reads each field off the live chain (`style()`, `isPassEnabled(role)`), states only the ones that DIFFER - the picture's style (`PictureStyle`: `mode` and its `cull_backfaces` mapping to `state.cullMode` on the picture's geometry passes) and every declared overlay's enabled flag - and hands them over as ONE plan (`PassChain::restyle(PictureStyle, rows)`; the mode alone is `setShadingMode`, which leaves the cull state as it is). An equal style commits nothing.
-- **Why**: a field per commit applies this chain's whole shape up to three times per click, and a refusal landing between two of them leaves a picture nobody described - "a refusal changes nothing" (R7) would hold per field and not per statement. The fields are one statement because a `ViewStyle` is one (2.5), so they get one plan (`G4` / `G10`).
+- **Why**: a field per commit applies this chain's whole plan up to three times per click, and a refusal landing between two of them leaves a picture nobody described - "a refusal changes nothing" (R7) would hold per field and not per statement. The fields are one statement because a `ViewStyle` is one (2.5), so they get one plan (`G4` / `G10`).
 - **Boundary**: the style is the CHAIN's vocabulary, not the caller's - `restyle(style, rows)` takes the `PictureStyle` and the other rows, and the chain owns what the style means on its picture (`program` + `state.polygonMode` on the picture pass; `state.cullMode` on the passes that rasterise geometry, and a Fullscreen pass never carries one), so no caller spells the picture row. `restate` stays the general per-row verb behind `setPassEnabled` and `resize`.
 
 ### 2.9 What a picture can express is answered from both sides, and they agree
@@ -190,7 +190,7 @@ are business logic.
 
 ### 3.1.7 F7 A style change never builds
 
-- **Behaviour**: `setStyle` compares each field with the live chain and states only the ones that differ - the mode override (with its polygon mode) and `cull_backfaces` (`state.cullMode` on the picture's geometry passes) and each declared overlay's enabled flag - as ONE plan (2.8); `setShadingMode(mode)` is that call with no rows beside it and leaves the cull state as it is. It never allocates, and it MAY be refused - the chain refuses a mode its picture pass cannot express, and a shape change landing inside a frame is refused like every other; the outcome carries the sentence and nothing was stated. A rebuild (F8) replays the whole style on the new chain.
+- **Behaviour**: `setStyle` compares each field with the live chain and states only the ones that differ - the mode override (with its polygon mode) and `cull_backfaces` (`state.cullMode` on the picture's geometry passes) and each declared overlay's enabled flag - as ONE plan (2.8); `setShadingMode(mode)` is that call with no rows beside it and leaves the cull state as it is. It never allocates, and it MAY be refused - the chain refuses a mode its picture pass cannot express, and a pass-table change landing inside a frame is refused like every other; the outcome carries the sentence and nothing was stated. A rebuild (F8) replays the whole style on the new chain.
 - **Constraints**: C7.
 - **Requirements**: R7.
 - **Acceptance** (T15): `AModeAndTheRowsBesideItAreOneStatement`, `AStyleChangeNeverBuilds`, `ARefusedStyleChangeChangesNothing`.
@@ -334,7 +334,7 @@ are business logic.
 
 ### 6.7 A scoped apply is an upsert, so it is not a rebuild
 
-- How it fails: a chain (or a viewer) restates its rows through a scoped plan, the engine updates the names it sees and leaves every other row of that scope alone - so a pass the new shape no longer names keeps running, keeps drawing, and keeps being found by `pass(role)`. A rebuild that passes the view as `owner` (2.6) loses the removal it used to get from `~PassChain`, and nobody sees the leftover pass until something asks the scope for its plan.
+- How it fails: a chain (or a viewer) restates its rows through a scoped plan, the engine updates the names it sees and leaves every other row of that scope alone - so a pass the new plan no longer names keeps running, keeps drawing, and keeps being found by `pass(role)`. A rebuild that passes the view as `owner` (2.6) loses the removal it used to get from `~PassChain`, and nobody sees the leftover pass until something asks the scope for its plan.
 - How to detect it: compare `planFor(view)` with the recipe that was just stated - the extra name is the row that did not leave. `ADroppedPassLeavesNoRow` is the case.
 - How to prevent it: state the scoped REPLACE (remove this owner's rows the plan does not name, then upsert) as the only way a recipe reaches the chain (`PlanScope::Replace`); never "clear the scope then apply", which removes the node identity the in-place update is for.
 

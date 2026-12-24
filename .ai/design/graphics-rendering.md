@@ -365,7 +365,7 @@ invariants between the two halves.
 2.16 **A pass' announcement says whether it writes its target** (`G1` / `G4` / `G11`; review 19 `Z11`):
 
 The producer half of the frame's wiring is one question - "does this pass change the target it draws into" - and it used
-to be answered in three places with two different rules. `scheduleRows`' `writes` lambda said "a clear is part of a
+to be answered in three places with two different rules. `schedulePasses`' `writes` lambda said "a clear is part of a
 draw, not a substitute for one", so a camera-less pass added no edge while the backend recorded its clear; the produced
 table and the wiring's filler check said "a pass with a target fills it", so a pass that announces nothing at all had
 its target counted as filled. The first made a consumer run before the clear it reads with NOTHING reported (the other
@@ -379,7 +379,7 @@ two had already declared the target filled), and the second silenced a report a 
   announcement the identical question. The declaration-time form exists because the ORDER is compiled before any pass is
   described - the order is what makes a description's inputs resolvable - so the pair is compared shape by shape in
   `PassScheduleTest.TheWriterPredicateIsTheShapeOfTheAnnouncement` and a drift between them is a test failure.
-- **Three readers, one predicate**: `scheduleRows`' producer edges, `FrameResources::recordProduced` (what a later pass
+- **Three readers, one predicate**: `schedulePasses`' producer edges, `FrameResources::recordProduced` (what a later pass
   may resolve) and the wiring's filler check (`engine.pass.input_*_not_produced`) all call `writesTarget()`. A pass
   cannot be a producer in one and a non-producer in another.
 - **A pass that announces nothing writes nothing**: a Scene pass with no scene and a full-screen pass with no source

@@ -1540,7 +1540,7 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::sptr<vn:
     //
     // RE-STATING THE PASS IS PART OF SETTING ITS VIEWPORT: the engine's node is built from the declaration a plan
     // carries, so mutating this object alone would leave the frame's row with the old rectangle (a plan for an
-    // existing (owner, name) updates it in place - see RenderEngine::applyPlanRows).
+    // existing (owner, name) updates it in place - see RenderEngine::applyPlan).
     //
     // A PLAN IS REFUSED WHILE A FRAME IS BEING RECORDED (see RenderEngine::applyPlan): the rows are therefore stated
     // again after the in-flight frame has been waited for, which is the remedy that rule names ("a resize settled"

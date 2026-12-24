@@ -40,23 +40,23 @@ class VN_GRAPHICS_API OutputRegistry {
      */
     bool isValid() const noexcept;
 
-    /** @brief Binds a render target to a named output slot until it is replaced or withdrawn.
+    /** @brief Binds a render target to a published output name until it is replaced or withdrawn.
      *
-     * @param name   Slot name consumers resolve against.
+     * @param name   Output name consumers resolve against.
      * @param target Target to bind (a reference is kept; null is reported once per name).
      */
     void publish(const String& name, sptr<RenderTarget> target);
 
-    /** @brief Looks a published render target up by slot name.
+    /** @brief Looks a published render target up by output name.
      *
-     * @param name Slot name to look up.
+     * @param name Output name to look up.
      * @return The target published this frame, or the standing binding, or nullptr when nothing serves @p name.
      */
     rptr<RenderTarget> resolve(const String& name) const;
 
     /** @brief Removes a host binding (a pass' publication lives for the compiled frame and is untouched).
      *
-     * @param name Slot name to remove (no-op when not published).
+     * @param name Output name to remove (no-op when not published).
      */
     void unpublish(const String& name);
 

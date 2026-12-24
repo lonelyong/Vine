@@ -127,14 +127,14 @@
   imported texture (`graphics-rendering.md` 2.13).
   One engine drives one surface (several windows = several engines sharing one device, see `../decisions/ADR-2026-11-13-one-engine-one-surface.md`).
 - Why: the host publishes "the frame graph I want" and the Session aligns it by name at a frame boundary ⇒ adding or removing a pass needs no add/remove call, and
-  "changing the session's shape while a frame is in flight" **cannot be expressed** (`R21`; `G12`).
+  "changing the pass table while a frame is in flight" **cannot be expressed** (`R21`; `G12`).
 - **One transient identity is one target**: the compile's table is keyed by the identity, and the target is BUILT from
   the shape and the extent - so two passes declaring one name with different shapes (or extents) cannot both be
   honoured. `validatePlan` refuses that plan (`transient-conflict`), naming the identity and both passes, instead of
   letting the second declaration replace and release a target the first pass still draws into; `extent` is DEVICE
   pixels and unset means the frame's area (`EngineFrame::deviceSize`). Because the table is session-wide while a
-  scoped plan speaks for one owner, `applyPlan` validates the RESULTING shape too: a scoped declaration that
-  contradicts a surviving sibling row is refused with the same `TransientConflict` before anything changes.
+  scoped plan speaks for one owner, `applyPlan` validates the RESULTING table too: a scoped declaration that
+  contradicts a surviving sibling entry is refused with the same `TransientConflict` before anything changes.
 - Boundary: `PassId` exists only inside a Session; the difference is taken by **name**, not by pointer (`C7`); a transient target's lifetime is declared by the plan.
   The table that builds them belongs to the ENGINE, and the device it builds them on is borrowed and may outlive it - so a shutdown hands every live transient back
   (`FrameResources::releaseAll` → `releaseRenderTarget`) instead of dropping the table and leaving the device holding storage nothing will name again.
@@ -164,7 +164,7 @@
 | Value | The one question it answers | Lifetime | Who reads it |
 |---|---|---|---|
 | `FrameDescription` | What THIS frame is: every enabled pass' identity, order, resolved inputs and what the pass described | rebuilt every frame; the backend consumes it and keeps nothing | `RenderFrameExecutor::executeFrame`, `RenderEngine::frameDescription()` |
-| `FrameTable` | What this frame consists of, as rows a host may read | rebuilt every frame from what the slots hold | `RenderEngine::frameTable()`, a log line, a HUD |
+| `FrameTable` | What this frame consists of, as rows a host may read | rebuilt every frame from what the pass table holds | `RenderEngine::frameTable()`, a log line, a HUD |
 | `FrameCallOutcome` | What ONE `frame()` call did | one call | the call site |
 | `FrameResult` | What the last ANSWERED frame was: its picture, the world it saw, what it cost | replaced when the next frame is answered | `RenderEngine::frameResult()` |
 | `FrameQuery` | Which world that picture saw: the publication it drew and the view it was taken with | the `query` field of one `FrameResult` | a pick / anchor / fit aimed at what the viewer sees |
@@ -484,7 +484,7 @@
 | R18 | a query takes `FrameResult.query` | `T19` / `T20` |
 | R19 | picking returns a position identity, no pointers | `T18` |
 | R20 | a backend recording in parallel yields a deterministic merged result | parallel = serial item by item |
-| R21 | the session shape is a declaration diffed by name; one engine, one surface (several windows = several engines sharing a device) | `T7` |
+| R21 | the pass table is a declaration diffed by name; one engine, one surface (several windows = several engines sharing a device) | `T7` |
 | R22 | residency ⟺ a live snapshot reference; a snapshot the host holds itself pins nothing | `T25` |
 | R23 | the pipeline key is a value; preparation is a first-class entry point | after preparation the `builds` delta is 0 |
 | R24 | zero allocation outside the frame arena during a frame | allocation counts |
@@ -735,7 +735,7 @@ scope (`BuiltinPipeline::build(engine, desc, owner)`) so that a rebuild updates 
 ### 10.1 Code
 
 - `src/viz/graphics/sdk/vine/graphics/Plan.hpp` / `src/viz/graphics/src/Plan.cpp` (the plan's contract, validation, `describe`)
-- `src/viz/graphics/src/EngineCompile.cpp` (`applyPlan` / `applyPlanRows` / `plan` / `makePassNode`)
+- `src/viz/graphics/src/EngineCompile.cpp` (`applyPlan` / `applyValidatedPlan` / `plan` / `makePassNode`)
 - `src/viz/graphics/sdk/vine/graphics/PrepareReport.hpp` (the preparation entry point's answer) +
   `src/viz/graphics/src/RenderEngine.cpp` (`RenderEngine::prepare()`: compile + expand, then hand over to `prepareFrame`)
 - `tests/test_graphics/PlanTest.cpp` (all of `T7` / `T30`'s cases)

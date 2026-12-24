@@ -164,7 +164,7 @@ struct VN_GRAPHICS_API Limits {
  *   field (which every answer keeps compiling, because the fields are defaulted).
  * - TWO QUESTIONS IN ONE AGGREGATE: `features` says WHETHER something is available, `limits` says HOW FAR it goes.
  *   Keeping them apart is what lets a new limit be added without touching the feature set (and the other way
- *   round); the two booleans below stay here because they describe the session's shape, not a number.
+ *   round); the two booleans below stay here because they describe what a session can do, not a number.
  * - WHAT DOES NOT BELONG HERE is anything the call itself answers better: whether a readback works is answered by
  *   that call's own machine-readable result (see ReadbackResult - `Unsupported` is the documented answer for "this
  *   backend cannot do it", and a host gates the feature on it), so a flag here would be a second spelling of a fact

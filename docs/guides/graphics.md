@@ -146,9 +146,9 @@ depth 的那些的默认"），其余没有别的层 —— 视图的模式在**
     不是撤回。覆盖按 `Scene::id()` 记账，所以场景销毁时它随之消失：同一地址上新建的场景不会继承旧画面。
     帧只画**已发布**的内容：宿主每帧先 `publishContent()`（或自己调用 `Scene::publish()`），未发布的场景不画并报一次
     `ContentSkipped`；`bindSnapshot` 是覆盖，不是必须步骤。
-  - **会话形状是值**：`applyPlan(plan)` 按名字差分（新增 / 同名原地更新 / 消失的删除，一次调用完成），返回
+  - **pass 计划是值**：`applyPlan(plan)` 按名字差分（新增 / 同名原地更新 / 消失的删除，一次调用完成），返回
     `PlanResult` 三态（`Applied` / `Invalid` + 问题表 / `Refused` + `PlanRefusal`）；`plan()` 把它读回成同一个类型，
-    `Plan::describe()` 打出人能读的表。`addPass` / `removePass` 已删，计划是唯一的形状。
+    `Plan::describe()` 打出人能读的表。`addPass` / `removePass` 已删，计划是唯一的声明形式。
   - **预热**：`prepare()` 不提交任何帧，只把下一帧要编译 / 上传的身份建好，返回 `PrepareReport`（这次调用建了什么）；
     预热过的帧再录制时 `builds` / `uploads` 增量为 0。
   - **线程与帧的回读**：`setFrameThreading(Inline | EngineThread)`（生命周期决定，不是每帧开关；**在帧之间调用**——
@@ -699,7 +699,7 @@ return pipeline;
 - 帧表把每个条目拼成可读文本：`name:X` / `target:X` / `image:label#N` / `texture:D2 WxH`
   （`ImageInput::description()`），所以按对象声明的输入（shadow 贴图、MRT 某一附件）也看得见。
 
-**帧编译**（`SessionShape::compile`，`RenderEngine::frame` 每帧跑一次）校验结构，并把每个问题**只报一次**
+**帧编译**（`PassTable::compile`，`RenderEngine::frame` 每帧跑一次）校验结构，并把每个问题**只报一次**
 （同一句话在下一帧不重复；消失后再出现算新情节）：
 
 | 检查 | 什么时候报 |
@@ -1327,7 +1327,7 @@ transient）与 **`engine.diagnostics()`**（计数 + 宿主 sink + `report`）�
 - **引擎先死也不炸**：链依赖的是注册表与诊断句柄的弱句柄（`wptr`）—— 引擎没了，`isValid()` 回答 false，
   析构时没有表可动（表跟着引擎一起没了），注册调用回答 null。
 - **谁在用**：`PassChain` 自己就是"注册范围 + 若干句柄"（`presentingPass()` / `target(BuiltinPipeline::kGBufferTarget)` /
-  角色表里的那一行），它自己的析构不再有一条 for 循环，`passes` 也不再有第二份存储 —— 链的**行表**就是它声明的形状。
+  角色表里的那一行），它自己的析构不再有一条 for 循环，`passes` 也不再有第二份存储 —— 链的**行表**就是它的声明。
 
 ### 3.19 overlay 是值：`addOverlay`（加第三层 HUD 不用改类）
 

@@ -14,7 +14,7 @@
 - **The host reads memory through two values (2026-11-23)**: `Features::MemoryUsage` says the device reports what its pool holds, and `FrameReport::memory`
   (`DeviceMemory`: `used_bytes` / `reserved_bytes` / `peak_used_bytes` / `free_bytes` / `largest_free_run`) answers it; it is the pool's own account - not the
   whole VRAM, not the frame's traffic (`FrameUploads`) - and the ledger's rows total no bytes (`ResidencyLedger::live`), so this is the public surface's only byte figure.
-- `frame()` returns `FrameCallOutcome` (`Ran` / `Submitted`; `NotReady` + `EngineNotReady`), `applyPlan` returns the three-state `PlanResult`; a pass's content lives in `PassDesc::content`, and `bindPassContent` answers the three-state `ContentBindOutcome` (`Bound` / `NotRegistered` / `Refused` - a content bind is a shape change, gated like a plan). The output table (`publish` / `resolve` / `unpublish` / `transientTarget`) may be used from any thread, including during a frame (C23).
+- `frame()` returns `FrameCallOutcome` (`Ran` / `Submitted`; `NotReady` + `EngineNotReady`), `applyPlan` returns the three-state `PlanResult`; a pass's content lives in `PassDesc::content`, and `bindPassContent` answers the three-state `ContentBindOutcome` (`Bound` / `NotRegistered` / `Refused` - a content bind is a pass-table change, gated like a plan). The output table (`publish` / `resolve` / `unpublish` / `transientTarget`) may be used from any thread, including during a frame (C23).
 - **A pass states its attachments and its content state as ONE value each (2026-12-14, `graphics-architecture.md`
   2.22 / 2.23)**: `PassDesc::attachments` is `std::optional<AttachmentPolicy>` (its three named policies say the
   dimensions: `depthOnly()` / `colorOnly(color)` / `drawOver()`), and `PassDesc::state` is one `PassRenderState` -
@@ -683,7 +683,7 @@
   `TooManyPasses` / `SessionBusy`), `kMaxPlanPasses = 64`, the pure function `validatePlan(plan, external_outputs)` and
   `planCodeText(code)`. Header `Plan.hpp`, implementation `src/Plan.cpp`.
 - **Engine entry**: `RenderEngine::applyPlan(plan) -> vector<PlanProblem>` (empty = applied) and `RenderEngine::plan()`.
-  Diff by name: a new name `makePassNode` + `insertSlot`; same name and same kind ⇒ `setDesc` **in place** (the node and backend state survive,
+  Diff by name: a new name `makePassNode` + `insertEntry`; same name and same kind ⇒ `setDesc` **in place** (the node and backend state survive,
   P7); same name but the kind changed ⇒ delete and rebuild (keeping owner/role); a pass the plan does not name ⇒ `removePass`. The whole plan must validate
   before anything is applied, **all or nothing**.
 - **`plan()` writes the effective order into `desc.order`**, so `applyPlan(engine.plan())` is idempotent (a pass that only declares a stage
@@ -2601,7 +2601,7 @@
   (structural: only `sdk/` is on the include root); appfw → graphics 17 one-way, graphics → appfw 0; graphics →
   other modules 44, all into `src/base`.
 - **L1 - the extension table (2.11) rots and is the table `DrawKind.hpp:31-37` sends a developer to.** Its pass-kind
-  row names `RenderPass.cpp`'s kind→node mapping, which moved to `SessionShape.cpp:338-349` in 2.8's split; "6-8
+  row names `RenderPass.cpp`'s kind→node mapping, which moved to `PassTable.cpp:338-349` in 2.8's split; "6-8
   places" is ~9 SDK files + 4 backend sites; four axes have no row (a `PassStage`, a `Topology`, a built-in
   `ShadingMode`, a content node type). Fix shape: state the DECISION SITE + a **grep** per row; a file list rots,
   a grep cannot.
@@ -2651,14 +2651,14 @@
 
 ## 2026-11-26 - review 11 A7: a pass cost belongs to the frame (ADR-2026-11-26)
 
-- **The defect** (review-6 P2-1 restated): `record_micros` was stored on `SessionShape::Slot` and written in two phases by
+- **The defect** (review-6 P2-1 restated): `record_micros` was stored on `PassTable::Entry` and written in two phases by
   two threads - the compile added the describe share, `publishEngineMicros` added the engine share at the START OF THE
   NEXT frame. So after `waitForFrame(N)` a host saw N's half number, the last frame ever run never got one, a `prepare()`
   zeroed the slot it had just completed, and the two threading modes meant two different things.
-- **The shape now**: `detail::PassCost { std::uint64_t registration; std::uint64_t micros; }`, one per slot on
+- **The shape now**: `detail::PassCost { std::uint64_t ticket; std::uint64_t micros; }`, one per entry on
   `detail::EngineFrame::pass_costs`; both halves add their share to the frame they own;
   `FramePump::publishAnswer(FrameResult, span<const PassCost>)` publishes it under the answer's lock;
-  `SessionShape::frameTable(span<const PassCost>)` joins BY THE ROW'S REGISTRATION TICKET (positional folding is a
+  `PassTable::frameTable(span<const PassCost>)` joins BY THE ROW'S REGISTRATION TICKET (positional folding is a
   silently wrong number, and the pass node's address is not identity - a replacement node often reuses the removed
   node's block; measured 2026-11-28: 2251 us inherited by a pass that had never run).
   Deleted: `Slot::record_micros`, `addEngineMicros`, `publishEngineMicros`, `note/takePendingMicros`, `engine_micros`, the
@@ -2679,15 +2679,15 @@
 
 - **The defect**: "a frame is being recorded" was `FramePump::busy()` = "the runner is running a job". That is blind to
   the CONTENT half (it ends before the job is submitted) and to every INLINE engine (no runner exists). So
-  `applyPlan` / `removePassesOwnedBy` were applied while `SessionShape::compile` was walking `slots_` - which
-  `applyPlanRows`/`removePass` insert into and erase from, dropping a pass the frame value still names. `prepare()`
+  `applyPlan` / `removePassesOwnedBy` were applied while `PassTable::compile` was walking `entries_` - which
+  `applyValidatedPlan`/`removePass` insert into and erase from, dropping a pass the frame value still names. `prepare()`
   compiled with no check at all. The episode `ReportOnce` was a plain `bool`, so two host threads raced on it too.
 - **The shape now**: `FramePump` owns the phase as two facts with one answer - `compiling` (opened/closed by
   `FramePump::Build`, an RAII guard from `beginFrame()`/`beginBuild()`) and `answering` (set by `submit`, cleared by
-  `publishAnswer`) - and `recording()` is their OR. `RenderEngine::beginShapeChange(verb)` answers a
+  `publishAnswer`) - and `recording()` is their OR. `RenderEngine::beginPassTableChange(verb)` answers a
   `std::unique_lock` from `FramePump::phaseGate()` (not a bool), so the decision and the change are one critical section
   against the phase flip. The lock is never held for a compile, and the episode report is emitted AFTER releasing it (a
-  sink may ask for a shape change itself). `ReportOnce` is atomic (`exchange`) + copyable (an episode is carried from one
+  sink may ask for a pass-table change itself). `ReportOnce` is atomic (`exchange`) + copyable (an episode is carried from one
   compile to the next).
 - **Second defect, same family**: the vk driver's `FrameBooks` were read live by `frameReport()` - the struct the frame
   body increments - so a HUD read while a frame ran was a data race, and the only statement of the rule was a comment in
@@ -3106,7 +3106,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `transientTarget` reached `detail::FrameResources`, whose own doc said "no synchronisation is needed", while the
   compile walks those same tables every frame - a `std::map` mutated during `seedFromHostBindings` is UB, not a
   refusal; (b) `bindPassContent` rewrote `PassDesc::content` ("the same one storage a plan writes and the compile
-  reads") without the `beginShapeChange` gate `applyPlan` takes, so one door answered `PlanRefusal::Busy` and the other
+  reads") without the `beginPassTableChange` gate `applyPlan` takes, so one door answered `PlanRefusal::Busy` and the other
   answered nothing.
 - **The rule (C23 + C20).** The image tables take ONE lock (`tables_mutex_`) in every verb a host can reach - lookup,
   insert, eviction, never across a device call - and the frame head COPIES the host's bindings (`beginFrame`), so the
@@ -3133,21 +3133,21 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 ## 2026-11-27 - Z22: a take-back is accepted, never refused
 
 - **The defect.** `SceneView::~SceneView` (and `~PassChain` for a one-off chain) ends by asking the engine to take back
-  its rows (`clearOwnedBy` → `removePassesOwnedBy`), and that ask took the shape gate and was REFUSED while a frame
+  its rows (`clearOwnedBy` → `removePassesOwnedBy`), and that ask took the pass-table gate and was REFUSED while a frame
   records - with a diagnostic telling the caller to wait or to change passes between frames. A destructor can do
   neither: no later call, and waiting is a deadlock when the frame it is inside is the one destroying it. So the rows
   stayed with a dead `owner` and a dropped chain, and `removePass`'s per-pass backend release never ran. Reachable from
   the shipped host: threaded `SurfaceWindow` destroys the view right before the engine whose destructor stops the frame
   thread - closing a window during a frame is enough (review 19 `Z22`).
-- **The rule (C24, 2.19).** A shape change divides by "can the caller retry?". `applyPlan` / `bindPassContent` are
+- **The rule (C24, 2.19).** A pass-table change divides by "can the caller retry?". `applyPlan` / `bindPassContent` are
   retryable → refused with a value + one report. `removePassesOwnedBy` is not → NEVER refused: between frames applied at
-  once, while a frame records RECORDED (`SessionShape::deferTakeBack`) and applied at the head of the next compile
-  (before `compileFrame()` reads `slots_`), and by `shutdown()` after the pump stopped so it never outlives the engine.
+  once, while a frame records RECORDED (`PassTable::deferTakeBack`) and applied at the head of the next compile
+  (before `compileFrame()` reads `entries_`), and by `shutdown()` after the pump stopped so it never outlives the engine.
   No `engine.pass.changed_during_frame` for this path - that sentence asks for a retry a destructor cannot make.
 - **Trap (the patch that looks like the fix).** Deferring keyed by the OWNER ADDRESS is a new defect: `operator new`
   hands the next view the memory the last one freed, so a record that outlives its address by one frame deletes the
-  rows of the object that registered second. `Slot::registration` (monotonic, stamped by `insertSlot`, the only place a
-  row joins the table) + `next_registration_` read under the same `phaseGate` a registration takes → the drain removes
+  rows of the object that registered second. `Entry::ticket` (monotonic, stamped by `insertEntry`, the only place a
+  entry joins the table) + `next_ticket_` read under the same `phaseGate` a registration takes → the drain removes
   only rows older than the ask. Capturing the doomed passes AT the ask is impossible (reading the table there is the
   very race the gate prevents).
 - **Trap (the queue's lock).** `deferred_take_backs_` is appended from a destructor on any thread and swapped by a drain
@@ -3196,7 +3196,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 
 ## 2026-11-27 - Z11: a pass says whether it writes its target
 
-- **The defect.** "Does this pass change the target it draws into" was answered three times by two rules. `scheduleRows`'
+- **The defect.** "Does this pass change the target it draws into" was answered three times by two rules. `schedulePasses`'
   `writes` lambda said `camera != nullptr && (content != nullptr || isClearEnabled())` with the comment "a clear is part of
   a draw, not a substitute for one", so a camera-less pass added NO producer edge while the backend recorded its clear
   (`target.begin` with its load ops); `recordProduced` and the wiring's `noteFilled` said
@@ -3893,11 +3893,11 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 
 ## Review 35 (2026-11-28): the frame table's cost join uses the row's ticket
 
-- **The defect**: `detail::PassCost` held the pass NODE's address and `SessionShape::frameTable` joined on it. A
+- **The defect**: `detail::PassCost` held the pass NODE's address and `PassTable::frameTable` joined on it. A
   whole-session plan removes a row before the replacement node is allocated, so the allocator hands the removed
   node's block to its successor and a pass that had never run reported the removed pass' **2251 us**. Silent: the
   number is the one a host reads to pick a pass to profile.
-- **The fix**: `PassCost::registration` (`SessionShape::Slot::registration`, monotonic, never handed out twice) filled
+- **The fix**: `PassCost::ticket` (`PassTable::Entry::ticket`, monotonic, never handed out twice) filled
   in `EngineCompile` and joined in `frameTable`; `graphics-architecture.md` 2.20 gained the fifth spelling ("a row
   across frames"), `graphics-threading.md` 2.12's "BY PASS IDENTITY" claim corrected, `FrameTable.hpp` says a
   replacement answers 0.
@@ -4182,7 +4182,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Finding** (review 42 F3 / F4): `~RenderEngine` called `shutdown()`, which REFUSES from the frame thread with
   `engine.shutdown.refused_from_frame`; the destructor then released the driver, removed the diagnostics route and
   destroyed the pump under the frame's engine half, and the process died on a joinable `~std::thread`. And
-  `SessionShape::deferTakeBack` claimed `noexcept` while appending to a `std::vector`.
+  `PassTable::deferTakeBack` claimed `noexcept` while appending to a `std::vector`.
 - **The two framework rules** (`graphics-threading.md` 2.21 / C26): (1) `frame()` / `prepare()` hold an
   `intrusive_ptr<RenderEngine>` for the interval (taken BEFORE the build guard so it is released after it) and the
   submitted job holds one, so a host may release its last reference from a hook or a sink - destruction lands at the
@@ -4191,7 +4191,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   loop and the handle share, and `~FrameRunner` released on the runner's own thread DETACHES (every other thread still
   joins). One-order rule in the loop: the caller's closure is released OUTSIDE the handshake lock, because it may run
   the teardown that asks `stop()` (that deadlock was the first version's bug).
-- **F4**: `deferTakeBack` / `removePassesOwnedBy` / `removeOwnedRows` lost their `noexcept`; the record count is the
+- **F4**: `deferTakeBack` / `removePassesOwnedBy` / `removeOwnedPasses` lost their `noexcept`; the record count is the
   host's number of dead owners per frame, so no fixed cap could be stated - the allocation is the stated cost of never
   dropping a take-back (review 19 `Z22`).
 - **Witnesses** (`T47`): `RenderEngineTest.AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame` (sink on the frame
@@ -4500,7 +4500,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   **`target()` is a borrowed `rptr`** (the declaration's owner keeps the target alive), so a reader that outlives
   the pass takes its own `intrusive_ptr`: `PlanTest`'s orphan-target case does exactly that and would dangle otherwise.
   Witnesses: `PlanTest.AnExplicitTargetThatNamesNothingIsRefused` (mutation `isValid() -> true` reddens it) and
-  `PlanTest.ThePlanReadsBackTheFormEachPassWasDeclaredWith` (mutation `SessionShape::plan()` rewriting `desc.target =
+  `PlanTest.ThePlanReadsBackTheFormEachPassWasDeclaredWith` (mutation `PassTable::plan()` rewriting `desc.target =
   Target{}` reddens it - and note the read-back is the ENGINE's order, so a case must find its row by NAME, not by
   declaration index: the first version of that case failed on precisely that).
 
@@ -4576,13 +4576,13 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **What was wrong**: `RenderPass` and its public `FullscreenPass` subclass carried the old class-per-kind
   model after the declaration became a value (`PassDesc`): `RenderPass` documented `describe()` as "the extension
   point" and exposed virtual `describe` / `writesTarget` / `resolveInputTextures`, while `Plan` refused every
-  subclass as unregistrable, and `SessionShape::makePassNode` had to pick between two node classes by `DrawKind`.
+  subclass as unregistrable, and `PassTable::makePassNode` had to pick between two node classes by `DrawKind`.
   A declaration whose kind decided its reading had a second, class-shaped answer to the same question (`G1`,
   `G4`).
 - **What landed**: `RenderPass` is `final` and the ONE node type; `DrawKind` selects its reading inside
   `describe()` / `writesTarget()` / `resolveInputTextures()`; the full-screen source (`source_`) and
   `sourceTarget()` live on the one node (cleared when a declaration is adopted); `FullscreenPass.hpp/.cpp` are
-  deleted and `RenderPass.cpp`/`EngineCompile`/`SessionShape`/tests/demo/guide/design docs migrated. The pass
+  deleted and `RenderPass.cpp`/`EngineCompile`/`PassTable`/tests/demo/guide/design docs migrated. The pass
   extension point is the declaration's data (architecture 2.11/2.22), not a subclass.
 - **ABI**: `VN_RENDER_BACKEND_ABI_VERSION` 16u -> 17u (`RenderPass` is in the backend contract closure through
   `RenderDevice.hpp`; its vtable and the deleted subclass declaration moved). Baseline line appended.
@@ -4681,7 +4681,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **What landed**: `RenderPass::viewport()` returns `std::optional<Viewport>` (`hasViewport()` deleted);
   `RenderPass::depthView()` returns `std::optional<DepthView>` (exactly the declaration's own value, so an engaged
   invalid view - the explicit "no borrowed depth" statement - stays distinguishable from unset). Callers migrated:
-  `EngineCompile`, `SessionShape`, `RenderEngine`, tests. The protected block is private; the `attachmentPolicy`
+  `EngineCompile`, `PassTable`, `RenderEngine`, tests. The protected block is private; the `attachmentPolicy`
   doc says why (the node's own describe/writesTarget read it).
 - **Docs**: `PassDesc::depth_view`'s comment states the engaged-invalid meaning; the guide's `depthViewOf()` sentence
   now says it takes an owning `intrusive_ptr` (it was wrong about a raw pointer).
@@ -5731,7 +5731,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
 - **Page**: `.ai/research/graphics-2026-12-23-review-59-framework-invariants-scope-and-interval.md`. All accepted
   findings fixed; no function signature/type layout change; no `gfx_backend_vk` change; one new registered diagnostic
   code `engine.device.refused_from_frame`; `test_graphics` 832 cases (832 pass); 12 static gates green.
-- **F1** session-wide shape validation: `SessionShape::applyPlan` calls `appendSurvivingTransientConflicts` after
+- **F1** session-wide shape validation: `PassTable::applyPlan` calls `appendSurvivingTransientConflicts` after
   `validatePlan` for scoped plans, refusing a transient row that contradicts a surviving sibling row with
   `TransientConflict` before mutation (`PlanTest.AScopedPlanCannotContradictASurvivingTransientDeclaration`).
 - **F2** one commit, one declaration: `PassChain::commit` takes the LAST replacement per name in both the plan and
@@ -5824,15 +5824,15 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   sink outside the lock; `~RenderEngine` clears its sink and detaches its route before teardown's device releases.
   Witnesses: attach-path / createArea / host-report / content-release self-release tests, destructor sink test and
   shared-device sink-destroys-other-engine test.
-- **Shape gate**: `SessionShape::PendingEffects` collects plan/depth refusals and removed pass/target releases; the
-  engine releases `phaseGate` before `flushShapeChange`. `APlanRefusalSinkMayApplyAShapeChangeWithoutDeadlocking`
+- **Pass-table gate**: `PassTable::PendingEffects` collects plan/depth refusals and removed pass/target releases; the
+  engine releases `phaseGate` before `flushPendingEffects`. `APlanRefusalSinkMayApplyAPassTableChangeWithoutDeadlocking`
   pins re-entry.
 - **Design consolidation**: `SurfaceLedger` reads the single size owner `RenderArea` (second copy and
   `announceAreaSize` removed); `applyStateDefaults` delegates to `resolveRenderState`; `SceneView::setScene(nullptr)`
   clears to a non-null empty scene and `CameraManipulator::setScene` is the base hook for scene-aware manipulators;
   `ResizeParticipant` ignores empty steps and dispatches a snapshot; `PassChain::update`/`resize` copy callbacks out;
-  `RenderArea` gives each refusal cause its own `ReportOnce`; dead `Slot::role` removed.
+  `RenderArea` gives each refusal cause its own `ReportOnce`; dead `role` field removed.
 - **Remaining (reported, not fixed)**: borrowed overlay content/worker lifetime in `PassChain`, per-handler resize
-  removal token, `DiagnosticsHandle` coded-report overload, `EngineCompile` subject metadata, `SessionShape` stale
+  removal token, `DiagnosticsHandle` coded-report overload, `EngineCompile` subject metadata, `PassTable` stale
   pointer-keyed episodes, `BuiltinPipeline` background RTTI, `MaterialBinding` accessor asymmetry and
   `ShaderProgram::setName()` cached description name; details in the review page §3.

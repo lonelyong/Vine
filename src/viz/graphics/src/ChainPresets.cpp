@@ -173,18 +173,18 @@ bool addOffscreenToScreen(PassChain&               chain,
                           const Viewport&         pip)
 {
     if (output_name.empty()) {
-        // The PiP row is asked for by the slot name (its chain role); an empty name leaves no identity to re-anchor.
+        // The PiP row is asked for by the published output name (its chain role); an empty name leaves no identity to re-anchor.
         return false;
     }
 
-    // Off-screen target + the scene pass that renders into it and publishes the result under the slot name.
+    // Off-screen target + the scene pass that renders into it and publishes the result under the output name.
     auto target = vn::make_shared<RenderTarget>();
     target->setName(output_name);
     target->setSize(rt_width, rt_height);
     target->attachColor(color_format);
     target->attachDepth(depth_format);
 
-    // Declared on the CALLER'S chain: the source and the PiP get names of their own (the published slot name stays
+    // Declared on the CALLER'S chain: the source and the PiP get names of their own (the published output name stays
     // the output's), and the chain's scope owns both rows.
     PassDesc preview_desc;
     preview_desc.name          = String(output_name) + String(u8"_source");

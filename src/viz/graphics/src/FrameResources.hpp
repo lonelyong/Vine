@@ -25,9 +25,9 @@ namespace detail
  *
  * @details
  * - The NAME is copied rather than the pass kept borrowed: a host may query `resolve()` between frames, and a
- *   shape change may remove the pass (and release its target) before the next compile clears this table; a raw
- *   pass pointer here would be a dangling read. The table is cleared on a shape change (`clearPublications`) and
- *   at every frame head, so no row outlives the pass shape that produced it.
+ *   pass-table change may remove the pass (and release its target) before the next compile clears this table; a raw
+ *   pass pointer here would be a dangling read. The table is cleared on a pass-table change (`clearPublications`) and
+ *   at every frame head, so no row outlives the pass entry that produced it.
  */
 struct FramePublication {
     String        name;                         // Output name this row serves.
@@ -143,7 +143,7 @@ class FrameResources {
      *
      * @details
      * - The LATEST publisher serves the name for the rest of the frame, so recording a second pass' target under one
-     *   name replaces the first. The row carries the output name and the target, never a borrowed pass: a shape change
+     *   name replaces the first. The row carries the output name and the target, never a borrowed pass: a pass-table change
      *   may remove the pass before the next compile, and `clearPublications()` drops these rows with it.
      * - The previous target is returned rather than exposed as a row reference: the collision report is the compile's
      *   (it owns the wording and the episode rule), and the table stays inside this type's lock.
@@ -155,7 +155,7 @@ class FrameResources {
      */
     rptr<RenderTarget> recordPublication(rptr<const RenderPass> pass, rptr<RenderTarget> target);
 
-    /** @brief Drops every pass publication of the last compile (a shape change invalidates its rows). */
+    /** @brief Drops every pass publication of the last compile (a pass-table change invalidates its rows). */
     void clearPublications() noexcept;
 
     /** @brief Resolves a name as the HOST asks it now: a pass' publication, else the live standing binding.
@@ -173,7 +173,7 @@ class FrameResources {
     /** @brief Resolves a name as THIS FRAME asked it at its head: a pass' publication, else the binding it took.
      *
      * @details
-     * - The compile's resolution (see `SessionShape::resolveRowInputs`): the same tables `resolve` walks, except
+     * - The compile's resolution (see `PassTable::resolvePassInputs`): the same tables `resolve` walks, except
      *   that the standing bindings are the frame's own copy - so a host publish landing mid-compile cannot answer
      *   a row of a frame whose head, seeds and wiring checks saw the previous binding (C23).
      *

@@ -1,4 +1,4 @@
-#include "SessionShape.hpp"
+#include "PassTable.hpp"
 
 #include <algorithm>
 #include <span>
@@ -23,104 +23,104 @@ VN_GRAPHICS_NS_BEGIN
 namespace detail
 {
 
-SessionShape::SessionShape(Diagnostics& diagnostics, PublicationStore& publications, FrameResources& resources) noexcept
+PassTable::PassTable(Diagnostics& diagnostics, PublicationStore& publications, FrameResources& resources) noexcept
   : diagnostics_(diagnostics)
   , publications_(publications)
   , resources_(resources)
   , scheduler_(std::make_unique<PassScheduler>())
 {}
 
-SessionShape::~SessionShape() = default;
+PassTable::~PassTable() = default;
 
-std::span<const SessionShape::Slot> SessionShape::slots() const noexcept
+std::span<const PassTable::Entry> PassTable::entries() const noexcept
 {
-    return std::span<const Slot>(slots_.data(), slots_.size());
+    return std::span<const Entry>(entries_.data(), entries_.size());
 }
 
-std::size_t SessionShape::passCount() const noexcept
+std::size_t PassTable::passCount() const noexcept
 {
-    return slots_.size();
+    return entries_.size();
 }
 
-sptr<RenderPass> SessionShape::pass(const String& name) const
+sptr<RenderPass> PassTable::pass(const String& name) const
 {
-    for (const Slot& slot : slots_) {
-        if (slot.pass != nullptr && slot.pass->name() == name) {
-            return slot.pass;
+    for (const Entry& entry : entries_) {
+        if (entry.pass != nullptr && entry.pass->name() == name) {
+            return entry.pass;
         }
     }
     return sptr<RenderPass>();
 }
 
-sptr<RenderPass> SessionShape::passFor(const String& name, const void* owner) const
+sptr<RenderPass> PassTable::passFor(const String& name, const void* owner) const
 {
     if (owner == nullptr) {
         return pass(name);
     }
-    for (const Slot& slot : slots_) {
-        if (slot.pass != nullptr && slot.owner == owner && slot.pass->name() == name) {
-            return slot.pass;
+    for (const Entry& entry : entries_) {
+        if (entry.pass != nullptr && entry.owner == owner && entry.pass->name() == name) {
+            return entry.pass;
         }
     }
     return sptr<RenderPass>();
 }
 
-std::optional<int> SessionShape::passOrder(const sptr<RenderPass>& pass) const
+std::optional<int> PassTable::passOrder(const sptr<RenderPass>& pass) const
 {
-    for (const auto& slot : slots_) {
-        if (slot.pass != nullptr && slot.pass == pass) {
-            return slot.order;
+    for (const auto& entry : entries_) {
+        if (entry.pass != nullptr && entry.pass == pass) {
+            return entry.order;
         }
     }
     return std::nullopt;
 }
 
-Plan SessionShape::planFor(const void* owner) const
+Plan PassTable::planFor(const void* owner) const
 {
     if (owner == nullptr) {
         return plan();
     }
-    Plan shape;
-    for (const Slot& slot : slots_) {
-        if (slot.pass == nullptr || slot.owner != owner) {
+    Plan plan;
+    for (const Entry& entry : entries_) {
+        if (entry.pass == nullptr || entry.owner != owner) {
             continue;
         }
-        PassDesc desc = slot.pass->declaration();
-        desc.order    = slot.order;
-        shape.passes.push_back(std::move(desc));
+        PassDesc desc = entry.pass->declaration();
+        desc.order    = entry.order;
+        plan.passes.push_back(std::move(desc));
     }
-    return shape;
+    return plan;
 }
 
-Plan SessionShape::plan() const
+Plan PassTable::plan() const
 {
-    Plan shape;
-    shape.passes.reserve(slots_.size());
-    for (const Slot& slot : slots_) {
-        if (slot.pass == nullptr) {
+    Plan plan;
+    plan.passes.reserve(entries_.size());
+    for (const Entry& entry : entries_) {
+        if (entry.pass == nullptr) {
             continue;
         }
-        PassDesc desc = slot.pass->declaration();
-        // The EFFECTIVE order, stated: the shape read back is the shape that reproduces it, even when the
-        // declaration only named a stage.
-        desc.order    = slot.order;
-        shape.passes.push_back(std::move(desc));
+        PassDesc desc = entry.pass->declaration();
+        // The EFFECTIVE order, stated: the plan read back reproduces the table, even when the declaration only
+        // named a stage.
+        desc.order    = entry.order;
+        plan.passes.push_back(std::move(desc));
     }
-    return shape;
+    return plan;
 }
 
-FrameTable SessionShape::frameTable(std::span<const PassCost> answered) const
+FrameTable PassTable::frameTable(std::span<const PassCost> answered) const
 {
     FrameTable table;
-    table.passes.reserve(slots_.size());
-    for (const Slot& slot : slots_) {
-        const RenderPass* const pass = slot.pass.get();
+    table.passes.reserve(entries_.size());
+    for (const Entry& entry : entries_) {
+        const RenderPass* const pass = entry.pass.get();
         if (pass == nullptr) {
             continue;
         }
         PassRow row;
         row.pass          = pass;
-        row.order         = slot.order;
+        row.order         = entry.order;
         row.name          = pass->name();
         row.content       = pass->content();
         row.camera        = pass->camera();
@@ -140,11 +140,11 @@ FrameTable SessionShape::frameTable(std::span<const PassCost> answered) const
         row.output = pass->outputName();
         // THE COST IS THE ANSWERED FRAME'S, JOINED BY THE ROW'S REGISTRATION TICKET: a row only takes a number that
         // names THIS row, so a pass registered, removed or re-ordered after that frame answers 0 rather than
-        // inheriting a neighbour's cost (see detail::PassCost). The ticket is the shape's identity for a row; the pass
+        // inheriting a neighbour's cost (see detail::PassCost). The ticket is the table's identity for an entry; the pass
         // node's ADDRESS is not one - a replacement node of the same kind is often handed the removed node's block.
         // One linear scan over the answered frame's entries - a read path, not a per-frame one.
         for (const PassCost& cost : answered) {
-            if (cost.registration == slot.registration) {
+            if (cost.ticket == entry.ticket) {
                 row.record_micros = cost.micros;
                 break;
             }
@@ -156,40 +156,40 @@ FrameTable SessionShape::frameTable(std::span<const PassCost> answered) const
     return table;
 }
 
-PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects)
+PlanResult PassTable::applyPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects)
 {
     // The host's own bindings serve names too (see RenderEngine::publish), so validation must know them or it would
     // refuse a plan that reads a picture the host hands in. A SCOPED plan also reads names its siblings publish: those
-    // rows are not in this plan, so they are external inputs exactly like a host binding. THE LIVE NAMES, not the
+    // passes are not in this plan, so they are external inputs exactly like a host binding. THE LIVE NAMES, not the
     // frame's head copy: a plan is applied between frames and must see a binding published a moment ago (C23).
     std::vector<String> external = resources_.hostBindingNames();
     if (owner != nullptr) {
-        for (const Slot& slot : slots_) {
-            if (slot.pass == nullptr || slot.owner == owner) {
+        for (const Entry& entry : entries_) {
+            if (entry.pass == nullptr || entry.owner == owner) {
                 continue;
             }
             // A sibling's OUTPUT name is a valid input name (a consumer resolves names through the publication table,
-            // never a pass' own name): a scoped plan may read what a sibling publishes without owning the row. A
+            // never a pass' own name): a scoped plan may read what a sibling publishes without owning the entry. A
             // sibling's PASS name is not a served input and must not be listed as one.
-            if (!slot.pass->outputName().empty()) {
-                external.push_back(slot.pass->outputName());
+            if (!entry.pass->outputName().empty()) {
+                external.push_back(entry.pass->outputName());
             }
         }
     }
 
     PlanResult result;
-    // A PLAN'S NAMES ARE ITS OWN: validation checks one row per name INSIDE this plan. Another owner's row of the
+    // A PLAN'S NAMES ARE ITS OWN: validation checks one pass per name INSIDE this plan. Another owner's entry of the
     // same name is a different identity - `(owner, name)` is the table's key - so two contributors (two views, each
-    // with its own "main") may coexist; `pass(name)` answers the first row and `passFor(name, owner)` is unambiguous.
+    // with its own "main") may coexist; `pass(name)` answers the first entry and `passFor(name, owner)` is unambiguous.
     result.problems = validatePlan(plan, std::span<const String>(external.data(), external.size()));
     if (result.problems.empty() && owner != nullptr) {
-        // THE RESULTING SHAPE, NOT ONLY THE PLAN: a sibling row that survives this scoped apply shares the
-        // session-wide transient table with the rows this plan states, so a contradicting declaration is refused
+        // THE RESULTING TABLE, NOT ONLY THE PLAN: a sibling entry that survives this scoped apply shares the
+        // session-wide transient table with the entries this plan states, so a contradicting declaration is refused
         // before anything is removed or replaced (see appendSurvivingTransientConflicts).
         appendSurvivingTransientConflicts(plan, owner, scope, result.problems);
     }
     if (!result.problems.empty()) {
-        // ALL OR NOTHING: a half-applied shape would be a shape nobody declared. The answer is the return value; the
+        // ALL OR NOTHING: a half-applied table would be a state nobody declared. The answer is the return value; the
         // diagnostic is for the log, one per problem per CALL (a host call, not a frame, so the call is the episode) -
         // collected here and emitted after the engine releases the phase gate (see PendingEffects).
         for (const PlanProblem& problem : result.problems) {
@@ -201,35 +201,35 @@ PlanResult SessionShape::applyPlan(const Plan& plan, const void* owner, PlanScop
         return result;
     }
 
-    applyPlanRows(plan, owner, scope, effects);
+    applyValidatedPlan(plan, owner, scope, effects);
     return result;
 }
 
 
-void SessionShape::appendSurvivingTransientConflicts(const Plan& plan, const void* owner, PlanScope scope, std::vector<PlanProblem>& problems) const
+void PassTable::appendSurvivingTransientConflicts(const Plan& plan, const void* owner, PlanScope scope, std::vector<PlanProblem>& problems) const
 {
     if (owner == nullptr) {
-        return; // a whole-session plan replaces every row; validatePlan checked its own table
+        return; // a whole-session plan replaces every entry; validatePlan checked its own passes
     }
     const auto named_by_plan = [&plan](const String& name) {
         return std::any_of(plan.passes.begin(), plan.passes.end(), [&name](const PassDesc& desc) { return desc.name == name; });
     };
-    // A ROW THIS PLAN WILL NOT REPLACE IS A SURVIVOR: every other owner's row, plus (for a Merge) this owner's
-    // row that the plan does not name. A Replace plan removes this owner's unnamed rows and validatePlan checked
-    // every row the plan itself states.
+    // AN ENTRY THIS PLAN WILL NOT REPLACE IS A SURVIVOR: every other owner's entry, plus (for a Merge) this owner's
+    // entry that the plan does not name. A Replace plan removes this owner's unnamed entries and validatePlan checked
+    // every pass the plan itself states.
     for (const PassDesc& desc : plan.passes) {
         if (!desc.target.isTransient() || !desc.target.isValid()) {
             continue;
         }
-        for (const Slot& slot : slots_) {
-            if (slot.pass == nullptr) {
+        for (const Entry& entry : entries_) {
+            if (entry.pass == nullptr) {
                 continue;
             }
-            const bool mine = slot.owner == owner;
-            if (mine && (scope == PlanScope::Replace || named_by_plan(slot.pass->name()))) {
-                continue; // removed, or replaced by this plan (its own rows were already compared by validatePlan)
+            const bool mine = entry.owner == owner;
+            if (mine && (scope == PlanScope::Replace || named_by_plan(entry.pass->name()))) {
+                continue; // removed, or replaced by this plan (its own passes were already compared by validatePlan)
             }
-            const Target& existing = slot.pass->declaration().target;
+            const Target& existing = entry.pass->declaration().target;
             if (!existing.isTransient() || !existing.isValid() || existing.name() != desc.target.name()) {
                 continue;
             }
@@ -240,37 +240,37 @@ void SessionShape::appendSurvivingTransientConflicts(const Plan& plan, const voi
                 PlanProblemCode::TransientConflict,
                 desc.name,
                 String(u8"pass '") + desc.name + String(u8"' declares the transient target '") + desc.target.name() +
-                    String(u8"' with a different shape or extent than pass '") + slot.pass->name() +
+                    String(u8"' with a different shape or extent than pass '") + entry.pass->name() +
                     String(u8"', which already declares it in this session: one identity names ONE target across every "
                            u8"scope, so both declarations must state the same shape and extent - or each its own name") });
-            break; // one problem per contradicting plan row: the fix is the row's declaration
+            break; // one problem per contradicting plan pass: the fix is that pass' declaration
         }
     }
 }
 
-void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects)
+void PassTable::applyValidatedPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects)
 {
-    // A SHAPE CHANGE INVALIDATES THE LAST COMPILE'S PASS PUBLICATIONS: their passes may be removed, re-pointed or
-    // renamed here, so `resolve()` must not read a row through a stale identity until the next frame compiles.
+    // A PASS-TABLE CHANGE INVALIDATES THE LAST COMPILE'S PASS PUBLICATIONS: their passes may be removed, re-pointed or
+    // renamed here, so `resolve()` must not read a publication through a stale identity until the next frame compiles.
     resources_.clearPublications();
     // PHASE 1 - REMOVE what the plan no longer names. Collected first: removePass() mutates the table and releases
     // backend state, so it must run once per pass and never while the table is being walked.
     //
-    // WHOSE ROWS ARE SPEAKING: the whole-session form speaks for every row and always replaces; a scoped plan speaks
-    // for its owner's rows only, and removes them only when it states a REPLACE - a MERGE plan's "not in my plan"
+    // WHOSE ENTRIES ARE SPEAKING: the whole-session form speaks for every entry and always replaces; a scoped plan speaks
+    // for its owner's entries only, and removes them only when it states a REPLACE - a MERGE plan's "not in my plan"
     // means "not mine", never "gone" (see PlanScope).
     std::vector<sptr<RenderPass>> doomed;
-    for (const Slot& slot : slots_) {
-        if (slot.pass == nullptr) {
+    for (const Entry& entry : entries_) {
+        if (entry.pass == nullptr) {
             continue;
         }
-        if (owner != nullptr && (scope == PlanScope::Merge || slot.owner != owner)) {
+        if (owner != nullptr && (scope == PlanScope::Merge || entry.owner != owner)) {
             continue;
         }
-        const String name  = slot.pass->name();
+        const String name  = entry.pass->name();
         const bool   named = std::any_of(plan.passes.begin(), plan.passes.end(), [&name](const PassDesc& desc) { return desc.name == name; });
         if (!named) {
-            doomed.push_back(slot.pass);
+            doomed.push_back(entry.pass);
         }
     }
     // RESET RIGHT AFTER THE REMOVAL: the entry's share is the one that kept the node alive past removePass (which
@@ -281,19 +281,19 @@ void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope 
         pass.reset();
     }
 
-    // PHASE 2 - UPDATE the names both shapes state, ADD the ones only the plan states.
+    // PHASE 2 - UPDATE the names the table already holds, ADD the ones only the plan states.
     for (const PassDesc& desc : plan.passes) {
         const int order = desc.order.value_or(passStageOrder(desc.stage));
 
-        // A scoped plan speaks only for its own rows: its identity is (owner, name), so two contributors may each
+        // A scoped plan speaks only for its own entries: its identity is (owner, name), so two contributors may each
         // state a pass of the same name (two views of one engine, each with its own "main").
-        Slot* existing = nullptr;
-        for (Slot& slot : slots_) {
-            if (slot.pass == nullptr || (owner != nullptr && slot.owner != owner)) {
+        Entry* existing = nullptr;
+        for (Entry& entry : entries_) {
+            if (entry.pass == nullptr || (owner != nullptr && entry.owner != owner)) {
                 continue;
             }
-            if (slot.pass->name() == desc.name) {
-                existing = &slot;
+            if (entry.pass->name() == desc.name) {
+                existing = &entry;
                 break;
             }
         }
@@ -313,27 +313,27 @@ void SessionShape::applyPlanRows(const Plan& plan, const void* owner, PlanScope 
             removePass(existing->pass, effects);
         }
 
-        Slot slot;
-        slot.pass  = makePassNode(desc, effects);
-        slot.order = order;
-        slot.owner = owner != nullptr ? owner : existing_owner;
-        insertSlot(std::move(slot));
+        Entry entry;
+        entry.pass  = makePassNode(desc, effects);
+        entry.order = order;
+        entry.owner = owner != nullptr ? owner : existing_owner;
+        insertEntry(std::move(entry));
     }
 
     // PHASE 3 - the table is ordered by the orders the plan just stated (an update can move a pass in the frame).
-    std::stable_sort(slots_.begin(), slots_.end(), [](const Slot& left, const Slot& right) { return left.order < right.order; });
+    std::stable_sort(entries_.begin(), entries_.end(), [](const Entry& left, const Entry& right) { return left.order < right.order; });
 }
 
-bool SessionShape::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content)
+bool PassTable::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content)
 {
-    for (auto& slot : slots_) {
-        if (slot.pass != nullptr && slot.pass == pass) {
+    for (auto& entry : entries_) {
+        if (entry.pass != nullptr && entry.pass == pass) {
             // The declaration owns it (PassDesc::content), so there is one storage and the compile reads the same
             // scene this call bound. A CONTENT BINDING IS ONE DECLARATION DIFF, not a setter: the node adopts the
             // declaration it already stated with the content field replaced.
-            PassDesc desc  = slot.pass->declaration();
+            PassDesc desc  = entry.pass->declaration();
             desc.content   = std::move(content);
-            detail::PassNode::adopt(*slot.pass, std::move(desc));
+            detail::PassNode::adopt(*entry.pass, std::move(desc));
             return true;
         }
     }
@@ -342,36 +342,36 @@ bool SessionShape::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> con
     return false;
 }
 
-rptr<Scene> SessionShape::contentOf(const sptr<RenderPass>& pass) const
+rptr<Scene> PassTable::contentOf(const sptr<RenderPass>& pass) const
 {
-    for (const auto& slot : slots_) {
-        if (slot.pass != nullptr && slot.pass == pass) {
-            return slot.pass->content();
+    for (const auto& entry : entries_) {
+        if (entry.pass != nullptr && entry.pass == pass) {
+            return entry.pass->content();
         }
     }
     return nullptr;
 }
 
-void SessionShape::removePassesOwnedBy(const void* owner, PendingEffects& effects)
+void PassTable::removePassesOwnedBy(const void* owner, PendingEffects& effects)
 {
-    // EVERY row of that owner: the bound is the ticket not handed out yet, so every row that exists now is inside
+    // EVERY entry of that owner: the bound is the ticket not handed out yet, so every entry that exists now is inside
     // it. (A deferred take-back passes the ticket it recorded when it was asked, see applyDeferredTakeBacks.)
-    removeOwnedRows(owner, next_registration_, effects);
+    removeOwnedPasses(owner, next_ticket_, effects);
 }
 
-void SessionShape::deferTakeBack(const void* owner)
+void PassTable::deferTakeBack(const void* owner)
 {
     if (owner == nullptr) {
         return; // unowned passes belong to whoever added them; no chain can take them back
     }
-    // THE TICKET IS TAKEN NOW, WITH THE ENGINE'S PHASE GATE HELD (see the header): every row that exists at this
-    // instant has a smaller one, and every row a later object registers at the same address gets a larger one - so
-    // the drain can tell the requester's rows from a stranger's, which the address alone no longer can.
+    // THE TICKET IS TAKEN NOW, WITH THE ENGINE'S PHASE GATE HELD (see the header): every entry that exists at this
+    // instant has a smaller one, and every entry a later object registers at the same address gets a larger one - so
+    // the drain can tell the requester's entries from a stranger's, which the address alone no longer can.
     const std::lock_guard<std::mutex> lock(deferred_mutex_);
-    deferred_take_backs_.push_back(DeferredTakeBack{ owner, next_registration_ });
+    deferred_take_backs_.push_back(DeferredTakeBack{ owner, next_ticket_ });
 }
 
-void SessionShape::applyDeferredTakeBacks(RenderBackend* device)
+void PassTable::applyDeferredTakeBacks(RenderBackend* device)
 {
     // THE LIST IS TAKEN, NOT WALKED UNDER THE LOCK: an asker on another thread appends here, and `removePass`
     // releases backend state (a device call) - neither may happen while the other holds the queue's lock.
@@ -382,12 +382,12 @@ void SessionShape::applyDeferredTakeBacks(RenderBackend* device)
     }
     for (const DeferredTakeBack& request : asked) {
         PendingEffects effects;
-        removeOwnedRows(request.owner, request.registration, effects);
-        flushShapeChange(effects, device);
+        removeOwnedPasses(request.owner, request.ticket, effects);
+        flushPendingEffects(effects, device);
     }
 }
 
-void SessionShape::flushShapeChange(const PendingEffects& effects, RenderBackend* device)
+void PassTable::flushPendingEffects(const PendingEffects& effects, RenderBackend* device)
 {
     // THE EFFECTS RUN OUTSIDE THE GATE (see PendingEffects): releases first, matching the order a removal took before
     // it was split, then the collected reports. A sink may therefore re-enter the engine without deadlocking.
@@ -407,7 +407,7 @@ void SessionShape::flushShapeChange(const PendingEffects& effects, RenderBackend
     }
 }
 
-void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, PendingEffects& effects)
+void PassTable::removeOwnedPasses(const void* owner, std::uint64_t before_ticket, PendingEffects& effects)
 {
     if (owner == nullptr) {
         return; // unowned passes belong to whoever added them; no chain can take them back
@@ -416,9 +416,9 @@ void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, Pend
     // Collected first: removePass() mutates the table, and the release path it takes (backend state, an owned
     // target) must run once per pass - which is exactly what removePass does for a handle.
     std::vector<sptr<RenderPass>> doomed;
-    for (const Slot& slot : slots_) {
-        if (slot.owner == owner && slot.pass != nullptr && slot.registration < before) {
-            doomed.push_back(slot.pass);
+    for (const Entry& entry : entries_) {
+        if (entry.owner == owner && entry.pass != nullptr && entry.ticket < before_ticket) {
+            doomed.push_back(entry.pass);
         }
     }
     for (sptr<RenderPass>& pass : doomed) {
@@ -427,40 +427,40 @@ void SessionShape::removeOwnedRows(const void* owner, std::uint64_t before, Pend
     }
 }
 
-rptr<const RenderPass> SessionShape::firstEnabledPassWithATarget() const noexcept
+rptr<const RenderPass> PassTable::firstEnabledPassWithATarget() const noexcept
 {
-    for (const Slot& slot : slots_) {
-        if (slot.pass != nullptr && slot.pass->isEnabled() && slot.pass->renderTarget() != nullptr) {
-            return slot.pass.get();
+    for (const Entry& entry : entries_) {
+        if (entry.pass != nullptr && entry.pass->isEnabled() && entry.pass->renderTarget() != nullptr) {
+            return entry.pass.get();
         }
     }
     return nullptr;
 }
 
-sptr<RenderPass> SessionShape::insertSlot(Slot slot)
+sptr<RenderPass> PassTable::insertEntry(Entry entry)
 {
-    if (slot.pass == nullptr) {
+    if (entry.pass == nullptr) {
         return nullptr;
     }
     // Registering the same pass instance twice is ignored: it would otherwise run twice per frame. To rebind
     // content use bindPassContent(); to change the order remove the pass and re-add it.
-    for (const auto& existing : slots_) {
-        if (existing.pass.get() == slot.pass.get()) {
+    for (const auto& existing : entries_) {
+        if (existing.pass.get() == entry.pass.get()) {
             return nullptr;
         }
     }
-    // THE TICKET (see deferTakeBack): insertion is the only place a row joins the table, so it is the only place one
+    // THE TICKET (see deferTakeBack): insertion is the only place an entry joins the table, so it is the only place one
     // takes a number - and it happens under the engine's phase gate, the same one a take-back reads the count under.
-    slot.registration = next_registration_++;
-    // Keep the slots ascending by order; equal orders preserve insertion order (stable), so ties are resolved
+    entry.ticket = next_ticket_++;
+    // Keep the entries ascending by order; equal orders preserve insertion order (stable), so ties are resolved
     // by the order a plan states.
-    const int  order      = slot.order;
-    const auto it         = std::find_if(slots_.begin(), slots_.end(), [order](const Slot& existing) { return existing.order > order; });
-    const auto registered = slots_.insert(it, std::move(slot));
+    const int  order      = entry.order;
+    const auto it         = std::find_if(entries_.begin(), entries_.end(), [order](const Entry& existing) { return existing.order > order; });
+    const auto registered = entries_.insert(it, std::move(entry));
     return registered->pass;
 }
 
-sptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc, PendingEffects& effects)
+sptr<RenderPass> PassTable::makePassNode(const PassDesc& desc, PendingEffects& effects)
 {
     // The declaration is turned into the engine's ONE node type ONCE, and the node then IS the declaration
     // (RenderPass::declaration): a descriptor-declared pass and a hand-built one cannot drift apart, because by the
@@ -506,25 +506,25 @@ sptr<RenderPass> SessionShape::makePassNode(const PassDesc& desc, PendingEffects
     return node;
 }
 
-void SessionShape::removePass(const sptr<RenderPass>& pass, PendingEffects& effects)
+void PassTable::removePass(const sptr<RenderPass>& pass, PendingEffects& effects)
 {
-    // THE INVOCATION MAY BE THE PASS' LAST REFERENCE (its slot is one, and a host that just added a pass and forgot
+    // THE INVOCATION MAY BE THE PASS' LAST REFERENCE (its entry is one, and a host that just added a pass and forgot
     // its handle has nothing else), so hold it for the length of this call: the erase below can drop the last count,
     // and everything after it reads the pass - the same rule clearPasses states for the same reason (measured: a
     // heap-use-after-free of the pass' render target, found by the thread sanitizer because it checks liveness too).
-    // The copy happens BEFORE the erase, so even a caller that passed the slot's own handle stays valid below.
+    // The copy happens BEFORE the erase, so even a caller that passed the entry's own handle stays valid below.
     const sptr<RenderPass> keep_alive = pass;
-    const auto             old_size   = slots_.size();
-    // The order the pass ran at is not kept anywhere: the slot list IS the answer (see passOrder), and a pass
+    const auto             old_size   = entries_.size();
+    // The order the pass ran at is not kept anywhere: the entry list IS the answer (see passOrder), and a pass
     // that is gone has none.
     rptr<RenderTarget> transient_owned = nullptr;
-    for (const Slot& slot : slots_) {
-        if (slot.pass == keep_alive) {
-            transient_owned = slot.transient.get();
+    for (const Entry& entry : entries_) {
+        if (entry.pass == keep_alive) {
+            transient_owned = entry.transient.get();
             break;
         }
     }
-    slots_.erase(std::remove_if(slots_.begin(), slots_.end(), [&keep_alive](const Slot& slot) { return slot.pass == keep_alive; }), slots_.end());
+    entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&keep_alive](const Entry& entry) { return entry.pass == keep_alive; }), entries_.end());
 
     // A pass is registered at most once, so any removal drops its only user:
     // record the backend state it retained — keyed by the pass itself (see
@@ -533,7 +533,7 @@ void SessionShape::removePass(const sptr<RenderPass>& pass, PendingEffects& effe
     // declares it any more), so it is not released here: that would hand the backend a target the engine still
     // holds for another pass declaring the same one. The handle travels in @p effects, keeping the pass (and the
     // borrowed target) alive until the caller runs the release after unlocking the phase gate.
-    if (keep_alive != nullptr && slots_.size() != old_size) {
+    if (keep_alive != nullptr && entries_.size() != old_size) {
         rptr<RenderTarget> owned_target = keep_alive->renderTarget();
         if (owned_target == transient_owned) {
             owned_target = nullptr;

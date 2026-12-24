@@ -41,7 +41,7 @@ class FrameResources;
 class PassScheduler;
 class FramePump;                     // The frame's numbers, its one-in-flight thread and its answers (see src/FramePump.hpp).
 class PublicationStore;              // The content side of the publication channel (see src/PublicationStore.hpp).
-class SessionShape;                  // The pass table, the plan diff and the compile (see src/SessionShape.hpp).
+class PassTable;                    // The pass table, the plan diff and the compile (see src/PassTable.hpp).
 class SurfaceLedger;                 // The one area, its size and the target a frame presents through (see src/SurfaceLedger.hpp).
 struct EngineFrame;                  // One frame as it travels between the two halves (see src/EngineFrame.hpp).
 class FrameRunner;                   // The thread a frame's engine half runs on (see src/FrameRunner.hpp).
@@ -427,8 +427,8 @@ class VN_GRAPHICS_API RenderEngine {
      * @details
      * - THE FORM THAT CARRIES A CODE: a compile problem names its cause (`engine.compile.*`), its subject (the pass)
      *   and its own severity, so a host can act on it and a test can assert on it rather than on the sentence.
-     * - DURING A COMPILE the compile's own checks collect their findings in the session shape and its episode rule
-     *   emits the survivors (see `detail::SessionShape::reportPlanProblems`); this entry is the host / borrowed-handle
+     * - DURING A COMPILE the compile's own checks collect their findings in the pass table and its episode rule
+     *   emits the survivors (see `detail::PassTable::reportCompileProblems`); this entry is the host / borrowed-handle
      *   door and reports the diagnostic as it is called.
      * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21 / C26): the sink runs on the caller's thread and
      *   may release its last reference, so the teardown lands when this call returns - never underneath the report.
@@ -846,14 +846,14 @@ class VN_GRAPHICS_API RenderEngine {
      */
     FrameTable frameTable() const;
 
-    /** @brief Applies @p plan as this engine's session shape, diffing it by pass name.
+    /** @brief Applies @p plan to this engine's pass table, diffing it by pass name.
      *
      * @details
      * - WHAT CHANGES: a name the engine does not have is added, a name it has is updated IN PLACE (the pass
      *   node survives, so the backend state keyed by it - pipeline variant, retained set, timing - does not
      *   have to be rebuilt), and a name the plan no longer states is removed (its backend state and owned
      *   target released). No separate add/remove call is involved, which is the
-     *   point: the shape is one value, and applying it is one call.
+     *   point: the plan is one value, and applying it is one call.
      * - WHAT "IN PLACE" DOES NOT COVER: a pass whose KIND changed (Scene -> Fullscreen) cannot become the other
      *   object, so that name is removed and re-added under the same owner and role. Every other field a
      *   PassDesc states is adopted as the pass' new declaration.
@@ -862,17 +862,17 @@ class VN_GRAPHICS_API RenderEngine {
      *   about a picture is stated as data (a program override, a viewport, a depth band, a hook). There is no
      *   custom-kind registry (`G8`).
      * - THE WHOLE PLAN IS CHECKED FIRST (see validatePlan) and a plan with ANY problem is applied ENTIRELY
-     *   or not at all: a half-applied shape would be a shape nobody declared.
+     *   or not at all: a half-applied table would be a state nobody declared.
      * - A PASS THE PLAN DOES NOT NAME IS REMOVED (the whole-session form; a scoped plan removes nothing). A pass
-     *   whose name is empty cannot be stated at all, which is why every plan row must be named.
+     *   whose name is empty cannot be stated at all, which is why every plan pass must be named.
      *
      * @warning
-     * - A SESSION'S SHAPE IS EDITED BETWEEN FRAMES: a call that lands while this engine is BUILDING a frame (its
+     * - THE PASS TABLE IS EDITED BETWEEN FRAMES: a call that lands while this engine is BUILDING a frame (its
      *   content half: hooks, publication, compile) or ANSWERING one (its engine half on the frame thread) is REFUSED
      *   with `PlanResult::refusal == PlanRefusal::Busy` (no partial change). Inline and threaded are the same rule;
      *   the interval is `detail::FramePump::recording`, not "is the frame thread busy".
      *
-     * @param plan The shape to apply (see Plan).
+     * @param plan The plan to apply (see Plan).
      * @param self The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see PlanResult): applied, invalid (with every problem), or refused with a reason.
      */
@@ -895,13 +895,13 @@ class VN_GRAPHICS_API RenderEngine {
      *   another contributor's row of the same name is a different identity `(owner, name)` - two views on one engine
      *   may each state their own "main". `pass(name)` answers the first matching row; `passFor(name, owner)` names
      *   one contributor's row unambiguously.
-     * - THE WHOLE RESULTING SHAPE IS VALIDATED: a scoped plan is checked against itself (`validatePlan`) AND against
+     * - THE WHOLE RESULTING TABLE IS VALIDATED: a scoped plan is checked against itself (`validatePlan`) AND against
      *   the rows that survive beside it for session-wide identities - a transient target is shared by name across
      *   every owner, so a scoped declaration with another shape or extent than a surviving row is refused with
      *   `TransientConflict` before anything is removed or replaced.
      *
      * @warning
-     * - A plan is still a shape change: refused with `PlanRefusal::Busy` while this engine is building or answering a
+     * - A plan is a pass-table change: refused with `PlanRefusal::Busy` while this engine is building or answering a
      *   frame (see applyPlan).
      *
      * @param plan  The rows this contributor states (name = identity, as in the whole-session form).
@@ -921,7 +921,7 @@ class VN_GRAPHICS_API RenderEngine {
      *   it stated (the handle the old addPass family used to return).
      *
      * @param name Pass name (a plan's identity).
-     * @return The registered node, or an empty handle when no row carries that name.
+     * @return The registered node, or an empty handle when no entry carries that name.
      */
     sptr<RenderPass> pass(const String& name) const;
 
@@ -939,19 +939,19 @@ class VN_GRAPHICS_API RenderEngine {
      */
     sptr<RenderPass> passFor(const String& name, const void* owner) const;
 
-    /** @brief Answers the session shape this engine runs, as a value (the inverse of applyPlan).
+    /** @brief Answers the Plan this engine runs, as a value (the inverse of applyPlan).
      *
      * @details
      * - Built from the registered passes, each one stating its EFFECTIVE order, so `applyPlan(engine.plan())`
-     *   is a no-op: the shape read back is exactly the shape that reproduces it.
+     *   is a no-op: the plan read back reproduces the pass table.
      * - THE ONE PRECONDITION IS A NAME. A plan identifies each pass by its name (`Plan`), and an empty name cannot be
-     *   expressed - `validatePlan` refuses it, because a shape that cannot be diffed would be applied as "remove
+     *   expressed - `validatePlan` refuses it, because a plan that cannot be diffed would be applied as "remove
      *   everything, add everything". A pass with no name cannot be expressed at all: name every pass.
-     * - What is NOT here: the measured facts (the last frame's record time) and the owner/role bookkeeping - those
-     *   belong to the compile and to whoever registered the pass, not to the declared shape (see FrameTable, which is
+     * - What is NOT here: the measured facts (the last frame's record time) and the owner bookkeeping - those
+     *   belong to the compile and to whoever registered the pass, not to the declared plan (see FrameTable, which is
      *   the COMPILED frame and a different value).
      *
-     * @return The shape, in engine order; empty when nothing is registered.
+     * @return The plan, in engine order; empty when nothing is registered.
      */
     Plan plan() const;
 
@@ -959,8 +959,8 @@ class VN_GRAPHICS_API RenderEngine {
      * @brief Answers the rows one contributor stated, as a value (the scoped inverse of applyPlan(plan, owner)).
      *
      * @details
-     * - A scoped plan speaks only for its own rows, so reading them back is `planFor(owner)` - `plan()` is the
-     *   session's whole shape and cannot say which row belongs to whom.
+     * - A scoped plan speaks only for its own entries, so reading them back is `planFor(owner)` - `plan()` is the
+     *   whole table and cannot say which entry belongs to whom.
      *
      * @param owner The scope whose rows are answered (null: same as plan(), the whole session).
      * @return The rows that scope stated, in engine order.
@@ -1006,7 +1006,7 @@ class VN_GRAPHICS_API RenderEngine {
      * - A declared transient is owned by the compile, so this is how its OWNER reaches it (to preview it,
      *   read it back, or state a relationship the declaration cannot - "this target borrows that transient's
      *   depth" is a composition, RenderTarget::shareDepth its mechanism).
-     * - The answer is the instance live NOW: re-ask after a shape change, because a transient is REPLACED
+     * - The answer is the instance live NOW: re-ask after a pass-table change, because a transient is REPLACED
      *   when its declared shape moves (PassDesc::target.shape) - a handle kept across a resize describes a
      *   target the compile has already let go.
      * - ANY THREAD, INCLUDING DURING A FRAME (`G4` / C23): the lookup takes the table's lock, and the answer is
@@ -1141,7 +1141,7 @@ class VN_GRAPHICS_API RenderEngine {
      */
     rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
 
-    /** @brief Binds a render target to a named output slot (a standing host binding).
+    /** @brief Binds a render target to a published output name (a standing host binding).
      *
      * @details
      * - The binding KEEPS until unpublish() (or another publish() replaces it) - unlike a pass' output,
@@ -1158,13 +1158,13 @@ class VN_GRAPHICS_API RenderEngine {
      *   being built answers the binding its head took - the swap lands on the next frame instead of making one frame
      *   see two answers.
      *
-     * @param name   Slot name consumers resolve against.
+     * @param name   Output name consumers resolve against.
      * @param target Target to bind (a reference is kept; null is reported).
      * @param self The caller's own handle to this engine, kept alive for the call.
      */
     void publish(const String& name, sptr<RenderTarget> target, const sptr<RenderEngine>& self);
 
-    /** @brief Looks up a published render target by slot name.
+    /** @brief Looks up a published render target by output name.
      *
      * @details
      * - A pass' publication from THIS frame wins over a host binding of the same name (the pass ran and its
@@ -1173,7 +1173,7 @@ class VN_GRAPHICS_API RenderEngine {
      *   compile or another host's publish never tears. The answer is BORROWED - the target is kept alive by the
      *   binding it came from (or by the pass that published it), not by the value handed back.
      *
-     * @param name Slot name to look up.
+     * @param name Output name to look up.
      * @return The published target, or nullptr when nothing is published under @p name.
      */
     rptr<RenderTarget> resolve(const String& name) const;
@@ -1187,7 +1187,7 @@ class VN_GRAPHICS_API RenderEngine {
      * - ANY THREAD, INCLUDING DURING A FRAME: the same rule as `publish` (C23) - a withdrawal is a table edit, and
      *   the frame that already took its bindings keeps answering them until it is answered.
      *
-     * @param name Slot name to remove (no-op when not published).
+     * @param name Output name to remove (no-op when not published).
      */
     void unpublish(const String& name);
 
@@ -1228,9 +1228,9 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Compiles this frame's declarations into the table the frame runs from (see FrameTable).
      *
      * @details
-     * - THE ONE PLACE A FRAME IS DECIDED (see detail::SessionShape::compile): compiled every frame - no declaration
+     * - THE ONE PLACE A FRAME IS DECIDED (see detail::PassTable::compile): compiled every frame - no declaration
      *   tells the engine it moved, because reading the declarations IS the compile. The ORDER and WIRING and this
-     *   set's PROBLEMS are the shape's; the engine half's expansion follows below.
+     *   set's PROBLEMS are the pass table's; the engine half's expansion follows below.
      *
      * @param frame The frame value to compile into (the pump's storage, borrowed for the call).
      */
@@ -1314,17 +1314,18 @@ class VN_GRAPHICS_API RenderEngine {
 
     friend class PassRegistry;
 
-    /** @brief Removes every pass whose slot is owned by @p owner, or records the take-back for the next frame head.
+    /** @brief Removes every pass whose entry is owned by @p owner, or records the take-back for the next frame head.
      *
      * @details
-     * - Ownership is ONE SLOT TABLE with an owner pointer per row (see PassChain): a row is removed by its own name inside that owner's scope, and taking a
-     * whole owner back is one walk.
+     * - Ownership is ONE PASS TABLE with an owner pointer per entry (see PassChain): an entry is removed by its own
+     *   name inside that owner's scope, and taking a whole owner back is one walk.
      *
-     * - THE ONE SHAPE CHANGE THAT IS NEVER REFUSED (see `graphics-threading.md` 2.19): its caller is a destructor
+     * - THE ONE PASS-TABLE CHANGE THAT IS NEVER REFUSED (see `graphics-threading.md` 2.19): its caller is a destructor
      *   (`~PassChain`, `~SceneView`) and cannot retry, so between frames it is applied now and inside one it is
      *   DEFERRED to the next frame head - the first moment the table is nobody's to walk. A deferred take-back removes
-     *   the rows that existed when it was asked for, never a row a new object at the same address registers meanwhile.
-     * - A frame already built or being answered keeps the shape it compiled: the rows hold their camera, content,
+     *   the entries that existed when it was asked for, never an entry a new object at the same address registers
+     *   meanwhile.
+     * - A frame already built or being answered keeps the plan it compiled: the passes hold their camera, content,
      *   program and target by strong reference, so a dead owner's passes are drawn once more at most - and the next
      *   frame no longer announces them.
      * - A DEFERRED TAKE-BACK RECORDS ITSELF IN A LIST THAT CAN GROW (`G10`), so this call may allocate and is not
@@ -1400,8 +1401,8 @@ class VN_GRAPHICS_API RenderEngine {
     /// the engine half, and the answer a host waits for (see detail::FramePump).
     std::unique_ptr<detail::FramePump> pump_;
 
-    /// The episode of the "a session's shape cannot change during a frame" report (see beginShapeChange).
-    ReportOnce session_change_episode_;
+    /// The episode of the "the pass table cannot change during a frame" report (see beginPassTableChange).
+    ReportOnce pass_table_change_episode_;
 
     /// The episode of "setFrameThreading() was asked from this engine's own frame thread" (see setFrameThreading).
     ReportOnce frame_thread_change_episode_;
@@ -1410,10 +1411,10 @@ class VN_GRAPHICS_API RenderEngine {
     ReportOnce shutdown_episode_;
 
     /**
-     * @brief Decides whether a session-shape change may be applied now, and answers the gate that keeps it so.
+     * @brief Decides whether a pass-table change may be applied now, and answers the gate that keeps it so.
      *
      * @details
-     * - THE ONE PLACE THE RULE IS SPELLED OUT (design graphics-threading.md 2.12, C20): the pass slots, the resources
+     * - THE ONE PLACE THE RULE IS SPELLED OUT (design graphics-threading.md 2.12, C20): the pass entries, the resources
      *   table and the backend's retained state are what a compile walks - the content half's, inline and on the frame
      *   thread alike - so a change that lands inside either half is REFUSED rather than applied to a list something is
      *   already reading.
@@ -1428,7 +1429,7 @@ class VN_GRAPHICS_API RenderEngine {
      * @param verb Name of the refused call, for the sentence.
      * @return The gate to hold while applying (empty: refused, and the episode has been reported if it should speak).
      */
-    [[nodiscard]] std::optional<std::unique_lock<std::mutex>> beginShapeChange(const char* verb);
+    [[nodiscard]] std::optional<std::unique_lock<std::mutex>> beginPassTableChange(const char* verb);
     /// The last ANSWERED frame's whole answer and its per-pass cost live with the pump (see detail::FramePump), beside
     /// the completion number they are published with - one unit owns "what a host reads about the frame that just
     /// finished".
@@ -1436,10 +1437,10 @@ class VN_GRAPHICS_API RenderEngine {
     // lookup the frame's bind step does - so a frame value crosses with publications in it, never with live content
     // (G2/G12), and the engine half's only call on it is `beginFrame` (the token the per-view memos share).
     std::unique_ptr<detail::PublicationStore> publications_;
-    /// THE SESSION SHAPE: the pass table, the plan diff and the compile (see detail::SessionShape). It borrows the
+    /// THE PASS TABLE: the registered passes, the plan diff and the compile (see detail::PassTable). It borrows the
     /// route, the publication store and the image tables above, so it is constructed after them - and the engine
     /// composes it while holding none of its tables.
-    std::unique_ptr<detail::SessionShape> shape_;
+    std::unique_ptr<detail::PassTable> pass_table_;
 };
 
 VN_GRAPHICS_NS_END

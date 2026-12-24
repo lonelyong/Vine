@@ -65,7 +65,7 @@ struct UnboundDeclaration {
  * @brief The wiring checks' tables: who fills what, who claims which image, and the declarations nobody bound.
  *
  * @details
- * - MEMBERS OF THE SESSION SHAPE, cleared every compile (see `SessionShape::collectPlanProblems`): the pass count is
+ * - MEMBERS OF THE PASS TABLE, cleared every compile (see `PassTable::collectWiringProblems`): the pass count is
  *   small, so a flat scan both beats a tree and keeps its capacity - a steady frame allocates nothing while it
  *   checks the wiring.
  * - FIRST WINS IN EVERY TABLE, exactly as the keyed containers did: a second filler of one target, or a second

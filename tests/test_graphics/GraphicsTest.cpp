@@ -1248,7 +1248,7 @@ TEST(CameraTest, AnAspectThatCannotExistIsRefusedInsteadOfStretchingThePicture)
         << "an infinite shape collapses the horizontal scale";
 
     EXPECT_DOUBLE_EQ(cam.aspect(), 2.0) << "the last GOOD shape stays in force";
-    EXPECT_TRUE(before.isEqual(cam.projectionMatrix(), 1e-12)) << "a refused shape changed nothing";
+    EXPECT_TRUE(before.isEqual(cam.projectionMatrix(), 1e-12)) << "a refused plan changed nothing";
 }
 
 TEST(CameraTest, AProjectionThatCannotExistIsRefusedInsteadOfDrawn)
@@ -5347,7 +5347,7 @@ TEST(RenderEngineTest, TheFrameTableCarriesWhatEachPassLastCost)
 TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
 {
     // THE COST COLUMN JOINS BY IDENTITY, NOT BY ADDRESS (design 2.20). A whole-session plan REMOVES a row before the
-    // replacement node is allocated (see SessionShape::applyPlanRows), so the allocator very often hands the removed
+    // replacement node is allocated (see PassTable::applyValidatedPlan), so the allocator very often hands the removed
     // node's block to the next node of the same kind - the same shape measured for a replaced light. A join
     // on the address then reports the removed pass' number for a pass that has never run, and every counter reads
     // healthy; the row's own registration ticket is the identity that survives.
@@ -5403,7 +5403,7 @@ TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
 
 TEST(RenderEngineTest, PassOrderAnswersWhereARegisteredPassRuns)
 {
-    // The order lives in the ENGINE (addPass places the pass in its slot list), so this is the only way to ask
+    // The order lives in the ENGINE (applyPlan places the pass in its pass table), so this is the only way to ask
     // where a pass sits in the frame - and an answer doubles as "this pass is registered at all", which is what
     // RenderArea's presentation table is ordered by and what a handle somebody remembers needs to know.
     auto engine = vn::make_shared<RenderEngine>();
@@ -15489,7 +15489,7 @@ TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringAHostReportIsTornDownWhenT
  * @brief The content release entry holds the engine while the device forwards it, so a device report cannot tear
  *        the engine down underneath the backend call.
  */
-TEST(RenderEngineTest, APlanRefusalSinkMayApplyAShapeChangeWithoutDeadlocking)
+TEST(RenderEngineTest, APlanRefusalSinkMayApplyAPassTableChangeWithoutDeadlocking)
 {
     auto engine = vn::make_shared<RenderEngine>();
     auto once   = std::make_shared<std::atomic<bool>>(false);

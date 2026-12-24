@@ -17,7 +17,7 @@
  *   engine's own sites all obey the same rule, and a rule shared by everyone is not a backend's private tool. Feeding
  *   it is the caller's job - this type never reports, it only remembers.
  * - THREAD-SAFE BY CONSTRUCTION (`G1` / `G6`): "has this episode been reported?" is asked by whatever thread noticed the
- *   condition, and the engine's own shape gate is reachable from an application's pool thread while it paints - so the
+ *   condition, and the engine's own pass-table gate is reachable from an application's pool thread while it paints - so the
  *   answer is one atomic test-and-set and EXACTLY ONE caller hears `true`: a report is not doubled by a second thread
  *   arriving at the same moment, and no caller has to hold a lock of its own to use this type. (The backend used to
  *   wrap this one flag in a mutex; a type shared by every site owns the guarantee, not each site.)

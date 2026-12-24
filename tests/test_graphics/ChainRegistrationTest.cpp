@@ -22,7 +22,7 @@
 #include <utility>
 
 #include "PlanTestSupport.hpp"
-#include "SessionShape.hpp"
+#include "PassTable.hpp"
 
 using namespace vn::graphics;
 using vn::sptr;
@@ -40,9 +40,9 @@ static_assert(!std::is_copy_assignable_v<PassChain>, "a chain owns its rows and 
  *        stated cost rather than a fixed cap. No test can starve the allocator, so the witness is the declaration
  *        itself - re-adding the claim fails to compile.
  */
-static_assert(!noexcept(std::declval<detail::SessionShape&>().deferTakeBack(nullptr)),
+static_assert(!noexcept(std::declval<detail::PassTable&>().deferTakeBack(nullptr)),
               "deferTakeBack records the ask in a growable list: it must not claim noexcept");
-static_assert(!noexcept(std::declval<detail::SessionShape&>().removePassesOwnedBy(nullptr, std::declval<detail::SessionShape::PendingEffects&>())),
+static_assert(!noexcept(std::declval<detail::PassTable&>().removePassesOwnedBy(nullptr, std::declval<detail::PassTable::PendingEffects&>())),
               "removePassesOwnedBy records a take-back: it must not claim noexcept");
 
 namespace

@@ -1,4 +1,4 @@
-﻿#include "SessionShape.hpp"
+﻿#include "PassTable.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -32,24 +32,24 @@ namespace detail
 namespace
 {
 
-/// @brief The shape difference between a pass' rectangle and its camera's picture that is rounding, not a mistake.
+/// @brief The aspect difference between a pass' rectangle and its camera's picture that is rounding, not a mistake.
 ///
 /// A pane's rectangle is the pane's logical size scaled by the pixel ratio, and that conversion truncates (see
-/// PixelGeometry.hpp's toDeviceSize), so one shape can come out a device pixel off - a fraction of a percent on any
+/// PixelGeometry.hpp's toDeviceSize), so one aspect can come out a device pixel off - a fraction of a percent on any
 /// real pane. A mismatch worth reporting is a different RATIO: 16:9 against 4:3 is a third of a picture, and a
 /// shared camera between a pane and a square target is most of one.
-constexpr double kShapeTolerance = 0.02;
+constexpr double kAspectTolerance = 0.02;
 
 /**
- * @brief The shape of the picture an orthographic window projects.
+ * @brief The aspect of the picture an orthographic window projects.
  *
- * A parallel picture's window carries its own shape and the camera's aspect is not read at all (see Camera), so
+ * A parallel picture's window carries its own aspect and the camera's aspect is not read at all (see Camera), so
  * the rectangle it draws into is measured against the window.
  *
  * @param window Orthographic window to read (see Camera::OrthographicWindow).
  * @return The window's width / height, or 1.0 for a window with no area.
  */
-double orthographicShape(const Camera::OrthographicWindow& window) noexcept
+double orthographicAspect(const Camera::OrthographicWindow& window) noexcept
 {
     const double height = window.height();
     const double width  = window.width();
@@ -68,15 +68,15 @@ std::u8string toU8(const std::string& text)
 }
 
 /**
- * @brief Formats a picture shape for a report.
+ * @brief Formats a picture aspect for a report.
  *
- * @param shape Width / height of the picture.
- * @return The shape as digits, e.g. "1.78:1".
+ * @param aspect Width / height of the picture.
+ * @return The aspect as digits, e.g. "1.78:1".
  */
-std::string shapeText(double shape)
+std::string aspectText(double aspect)
 {
     char buffer[32] = {};
-    std::snprintf(buffer, sizeof(buffer), "%.3g:1", shape);
+    std::snprintf(buffer, sizeof(buffer), "%.3g:1", aspect);
     return std::string(buffer);
 }
 
@@ -105,28 +105,28 @@ vn::graphics::RenderDiagnostic compileProblem(const char8_t*                    
 
 } // namespace
 
-void SessionShape::compile(EngineFrame& frame, RenderBackend* device)
+void PassTable::compile(EngineFrame& frame, RenderBackend* device)
 {
     CompileContext context{ frame, device };
     // A TAKE-BACK THAT MET A FRAME LANDS HERE (see deferTakeBack): the engine holds the interval and the previous
     // frame is answered, so this is the first instant the table is nobody's to walk - and draining before
-    // compileFrame() means the frame being built no longer announces the rows a dead owner left behind.
+    // compileFrame() means the frame being built no longer announces the entries a dead owner left behind.
     applyDeferredTakeBacks(context.device);
     compileFrame(context);
     // The problems the compile found are reported once per episode: what the previous compile already found is not
-    // said again, and what is gone is forgotten (see reportPlanProblems).
-    reportPlanProblems();
+    // said again, and what is gone is forgotten (see reportCompileProblems).
+    reportCompileProblems();
 }
 
-void SessionShape::compileFrame(CompileContext& context)
+void PassTable::compileFrame(CompileContext& context)
 {
     // THIS IS THE FRAME. Everything the frame needs to know is derived here, from the declarations as they
-    // stand right now: which pass runs when (the slot list is already ordered), what each declared input
+    // stand right now: which pass runs when (the entry list is already ordered), what each declared input
     // resolves to (what ran BEFORE it - the same rule the runtime used to apply as it went), which transient
     // targets exist, and what is wrong with the set. The tables are reused, so a steady frame allocates
     // nothing beyond what the compile's own bookkeeping already has capacity for.
-    plan_problems_.clear();
-    plan_rows_.clear();
+    compile_problems_.clear();
+    compiled_passes_.clear();
     resources_.beginFrame();
     unusable_inputs_this_frame_.clear();
     // A host binding is filled by the HOST: it is there from the start of the frame and no pass owns its
@@ -134,53 +134,53 @@ void SessionShape::compileFrame(CompileContext& context)
     // answered like one addressing a pass' target).
     resources_.seedFromHostBindings();
 
-    // Transients first: a slot that declares one gets its target before anything reads a target, and one
+    // Transients first: an entry that declares one gets its target before anything reads a target, and one
     // nobody declares this frame is let go of.
     resources_.beginTransientCompile();
-    for (Slot& slot : slots_) {
-        if (slot.pass != nullptr && slot.pass->declaration().target.isTransient()) {
-            resolveTransientTarget(slot, context);
+    for (Entry& entry : entries_) {
+        if (entry.pass != nullptr && entry.pass->declaration().target.isTransient()) {
+            resolveTransientTarget(entry, context);
         }
     }
     resources_.retireUndeclared(context.device);
 
     // The structural checks read DECLARATIONS only, so they run before anything is resolved: a wire the check
     // already spoke about is one problem, and the resolution below stays quiet about it (see unusableInputReported).
-    collectPlanProblems();
+    collectWiringProblems();
 
-    plan_rows_.reserve(slots_.size());
-    // THE FRAME'S COST TABLE, reset to one zeroed entry per registered slot: the costs belong to THIS frame, and a pass
-    // that does not run in it (disabled, or dropped by a cycle) stays at 0 without a second walk over the slots. The
-    // token is the ROW'S REGISTRATION TICKET, not the node's address: a plan change retires and replaces rows, and the
-    // allocator hands the removed node's block to its replacement (see detail::PassCost).
-    context.frame.pass_costs.assign(slots_.size(), PassCost{});
-    for (std::size_t index = 0; index < slots_.size(); ++index) {
-        Slot& slot                                   = slots_[index];
-        context.frame.pass_costs[index].registration = slot.registration;
-        PlanRow row;
-        row.pass    = slot.pass.get();
-        row.content = slot.pass != nullptr ? slot.pass->content() : nullptr;
-        row.order   = slot.order;
-        plan_rows_.push_back(std::move(row));
+    compiled_passes_.reserve(entries_.size());
+    // THE FRAME'S COST TABLE, reset to one zeroed entry per registered pass: the costs belong to THIS frame, and a pass
+    // that does not run in it (disabled, or dropped by a cycle) stays at 0 without a second walk over the entries. The
+    // token is the ENTRY'S REGISTRATION TICKET, not the node's address: a plan change retires and replaces entries, and
+    // the allocator hands the removed node's block to its replacement (see detail::PassCost).
+    context.frame.pass_costs.assign(entries_.size(), PassCost{});
+    for (std::size_t index = 0; index < entries_.size(); ++index) {
+        Entry& entry                       = entries_[index];
+        context.frame.pass_costs[index].ticket = entry.ticket;
+        CompiledPass compiled;
+        compiled.pass    = entry.pass.get();
+        compiled.content = entry.pass != nullptr ? entry.pass->content() : nullptr;
+        compiled.order   = entry.order;
+        compiled_passes_.push_back(std::move(compiled));
     }
 
     // THE ONE SCHEDULER: what a pass READS decides when it may run, and the announced order only breaks ties. A
     // producer announced AFTER its consumer is therefore ordinary, not a wiring mistake - the resolution below
     // walks the run order, so the consumer sees it. A cyclic component is left out of the run order and reported.
-    scheduleRows();
+    schedulePasses();
 
-    for (const std::uint32_t index : frame_order_) {
-        PlanRow&          row  = plan_rows_[index];
-        RenderPass* const pass = row.pass;
+    for (const std::uint32_t index : run_order_) {
+        CompiledPass&     compiled = compiled_passes_[index];
+        RenderPass* const pass     = compiled.pass;
         if (pass == nullptr) {
             continue; // excluded by the scheduler (disabled or cyclic); buildFrameValue never sees it
         }
         // What this pass reads: everything that RUNS before it, which is now the scheduled order and no longer
         // "whatever happened to be registered earlier".
-        resolveRowInputs(pass, row.inputs);
+        resolvePassInputs(pass, compiled.inputs);
         // What it publishes: the name serves the rest of the frame (the latest publisher wins the name, as the
         // per-frame registry did).
-        publishRowOutput(pass);
+        publishPassOutput(pass);
         // What it fills: a pass that WRITES its target fills every image it has, which is what an object-typed
         // declared input is answered from. Linear and idempotent - several passes may fill one target. The predicate
         // is the pass' own (see RenderPass::writesTarget), so a target a pass merely NAMES is not a target this frame
@@ -191,9 +191,9 @@ void SessionShape::compileFrame(CompileContext& context)
     }
 
     // The last of the compile's checks, and the only one that reads the FRAME's own facts (a target's size) next
-    // to a declaration's: whether the picture each pass draws is projected for the shape of the rectangle it
-    // lands in (see collectPictureShapeMismatches).
-    collectPictureShapeMismatches(context);
+    // to a declaration's: whether the picture each pass draws is projected for the aspect of the rectangle it
+    // lands in (see collectPictureMismatches).
+    collectPictureMismatches(context);
 
     // And then the frame itself, as the value a backend consumes (see buildFrameValue): the same descriptions the
     // passes would have announced one by one, assembled here, before anything is dispatched - the whole point of
@@ -201,19 +201,20 @@ void SessionShape::compileFrame(CompileContext& context)
     buildFrameValue(context);
 }
 
-void SessionShape::scheduleRows()
+void PassTable::schedulePasses()
 {
-    // The announced key of every row, in one contiguous buffer the scheduler reads (reused, like its own tables).
-    frame_order_keys_.clear();
-    frame_order_keys_.reserve(plan_rows_.size());
-    for (const PlanRow& row : plan_rows_) {
-        frame_order_keys_.push_back(row.order);
+    // The announced key of every compiled pass, in one contiguous buffer the scheduler reads (reused, like its own
+    // tables).
+    order_keys_.clear();
+    order_keys_.reserve(compiled_passes_.size());
+    for (const CompiledPass& compiled : compiled_passes_) {
+        order_keys_.push_back(compiled.order);
     }
-    scheduler_->reset(std::span<const int>(frame_order_keys_.data(), frame_order_keys_.size()));
+    scheduler_->reset(std::span<const int>(order_keys_.data(), order_keys_.size()));
 
-    const std::uint32_t count = static_cast<std::uint32_t>(plan_rows_.size());
+    const std::uint32_t count = static_cast<std::uint32_t>(compiled_passes_.size());
     for (std::uint32_t index = 0; index < count; ++index) {
-        RenderPass* const pass = plan_rows_[index].pass;
+        RenderPass* const pass = compiled_passes_[index].pass;
         if (pass == nullptr || !pass->isEnabled()) {
             scheduler_->exclude(index); // a disabled pass neither runs nor orders anything this frame
         }
@@ -232,7 +233,7 @@ void SessionShape::scheduleRows()
             if (producer == consumer) {
                 continue; // sampling what this pass itself writes is the feedback pattern, not a cycle
             }
-            RenderPass* const writer = plan_rows_[producer].pass;
+            RenderPass* const writer = compiled_passes_[producer].pass;
             if (writer != nullptr && writer->isEnabled() && writer->renderTarget() == target && writer->writesTarget()) {
                 scheduler_->addEdge(producer, consumer);
             }
@@ -240,7 +241,7 @@ void SessionShape::scheduleRows()
     };
 
     for (std::uint32_t consumer = 0; consumer < count; ++consumer) {
-        RenderPass* const pass = plan_rows_[consumer].pass;
+        RenderPass* const pass = compiled_passes_[consumer].pass;
         if (pass == nullptr || !pass->isEnabled()) {
             continue;
         }
@@ -257,7 +258,7 @@ void SessionShape::scheduleRows()
             case ImageInput::Kind::Target: add_edges(consumer, input.target()); break;
             case ImageInput::Kind::Name:
                 for (std::uint32_t producer = 0; producer < count; ++producer) {
-                    RenderPass* const writer = plan_rows_[producer].pass;
+                    RenderPass* const writer = compiled_passes_[producer].pass;
                     if (producer != consumer && writer != nullptr && writer->isEnabled() && writer->renderTarget() != nullptr &&
                         writer->outputName() == input.name() && writer->writesTarget())
                     {
@@ -278,7 +279,7 @@ void SessionShape::scheduleRows()
     }
 
     const detail::PassSchedule& schedule = scheduler_->schedule();
-    frame_order_.assign(schedule.order.begin(), schedule.order.end());
+    run_order_.assign(schedule.order.begin(), schedule.order.end());
 
     // A cycle is a declaration no order can satisfy: its whole component is skipped (every other pass still runs and
     // the frame still presents) and said once per episode, because the members and their mistake do not change.
@@ -288,9 +289,9 @@ void SessionShape::scheduleRows()
             if (!members.empty()) {
                 members += String(u8", ");
             }
-            members += reportedPassName(plan_rows_[member].pass);
+            members += reportedPassName(compiled_passes_[member].pass);
         }
-        noteProblem(compileProblem(u8"engine.compile.cycle",
+        noteCompileProblem(compileProblem(u8"engine.compile.cycle",
                                    vn::graphics::DiagnosticCategory::PassProtocolViolation,
                                    String(u8"passes ") + members +
                                        String(u8" declare a dependency cycle (each reads what another writes), which no execution order "
@@ -298,7 +299,7 @@ void SessionShape::scheduleRows()
     }
 }
 
-void SessionShape::buildFrameValue(CompileContext& context)
+void PassTable::buildFrameValue(CompileContext& context)
 {
     // EVERY ENABLED PASS HAS AN ENTRY, whether it issues anything or not: "this pass ran and had nothing to
     // issue" is a fact of the frame (its scope opens and closes, and a backend keys per-pass retained state by
@@ -316,8 +317,8 @@ void SessionShape::buildFrameValue(CompileContext& context)
     const detail::DeviceSize device_size   = context.frame.deviceSize();
     const int                device_width  = device_size.width;
     const int                device_height = device_size.height;
-    // Rows and slots are one per index (see compileFrame): the row is the frame's answer about a pass, the slot
-    // is the declaration itself.
+    // Compiled passes and entries are one per index (see compileFrame): the compiled pass is the frame's answer
+    // about a pass, the entry is the declaration itself.
     //
     // PER-FRAME CONTENT WORK BELONGS TO THE OBJECT THAT DOES IT (see FrameUpdate): an overlay that repaints itself,
     // a gizmo that mirrors a camera, runs its own update() - the host/chain calls it before this frame is built
@@ -327,9 +328,9 @@ void SessionShape::buildFrameValue(CompileContext& context)
     // THE DESCRIPTIONS, each bound to the publication that stands NOW. Nothing here publishes: publishing is the
     // content writer's verb (`Scene::publish`), and the frame takes the value it finds - so a host controls the picture
     // by publishing, and a publication that lands after this frame was built cannot change what it draws.
-    for (const std::uint32_t index : frame_order_) {
-        PlanRow&          row  = plan_rows_[index];
-        RenderPass* const pass = row.pass;
+    for (const std::uint32_t index : run_order_) {
+        CompiledPass&     compiled = compiled_passes_[index];
+        RenderPass* const pass     = compiled.pass;
         if (pass == nullptr || !pass->isEnabled()) {
             continue; // the scheduler never puts a pass that does not run into the order
         }
@@ -340,41 +341,41 @@ void SessionShape::buildFrameValue(CompileContext& context)
         // host-visible half of a frame; the GPU half is the backend's (see RenderEngine::frameReport). One clock read
         // per pass, not per draw.
         const auto pass_started = std::chrono::steady_clock::now();
-        // The declared inputs were resolved by the compile (see compileFrame's rows), and the pass is told them
+        // The declared inputs were resolved by the compile (see compileFrame's compiled passes), and the pass is told them
         // here: they are what a full-screen pass' effect reads, and they are part of what the pass describes.
-        pass->resolveInputTextures(row.inputs);
+        pass->resolveInputTextures(compiled.inputs);
 
         // Reuse the entry this index had last frame: the input list keeps its capacity (assign, not a fresh copy) and
         // an already-described pass keeps its description's draw list, which fillPassFacts clears but does not free.
         if (used == context.frame.description.passes.size()) {
             context.frame.description.passes.emplace_back();
         }
-        FrameDescription::Pass& entry = context.frame.description.passes[used++];
-        entry.pass                    = pass;
-        entry.order                   = row.order;
-        entry.inputs.assign(row.inputs.begin(), row.inputs.end());
-        if (!entry.draw.has_value()) {
-            entry.draw.emplace();
+        FrameDescription::Pass& frame_pass = context.frame.description.passes[used++];
+        frame_pass.pass                    = pass;
+        frame_pass.order                   = compiled.order;
+        frame_pass.inputs.assign(compiled.inputs.begin(), compiled.inputs.end());
+        if (!frame_pass.draw.has_value()) {
+            frame_pass.draw.emplace();
         }
         detail::PassNode::setDrawSize(*pass, device_width, device_height);
-        if (!pass->describe(row.content, *entry.draw)) {
+        if (!pass->describe(compiled.content, *frame_pass.draw)) {
             // "This pass issued nothing" must not leave the previous frame's picture behind: the draw goes away and
             // the entry keeps the fact that the pass ran (see the note at the top).
-            entry.draw.reset();
+            frame_pass.draw.reset();
         }
         else {
             // THE BOUNDARY THAT SAYS WHOSE PUBLICATION ANSWERS THE VIEW: the pass stated a view, the content's write is
             // already published (see the publication step above), and this is where the frame value stops naming the
             // content and starts naming its rows (see detail::bindSceneDraws). A pass with no content binds nothing -
             // its draws are already what it described.
-            if (row.content != nullptr) {
-                const SceneSnapshotRef publication = publications_.publicationFor(*row.content);
-                detail::SnapshotSource* const source = publications_.sourceFor(*row.content, publication);
-                detail::bindSceneDraws(*entry.draw, source);
+            if (compiled.content != nullptr) {
+                const SceneSnapshotRef publication = publications_.publicationFor(*compiled.content);
+                detail::SnapshotSource* const source = publications_.sourceFor(*compiled.content, publication);
+                detail::bindSceneDraws(*frame_pass.draw, source);
                 if (source == nullptr) {
                     // "You drew a scene that never published": reported once per episode, and the pass draws nothing -
                     // the honest answer, instead of quietly reading the live tree.
-                    noteProblem(compileProblem(u8"engine.compile.unpublished_scene",
+                    noteCompileProblem(compileProblem(u8"engine.compile.unpublished_scene",
                                                vn::graphics::DiagnosticCategory::ContentSkipped,
                                                String(u8"pass '") + reportedPassName(pass)
                                                    + String(u8"' draws a scene that was never published: publish it (Scene::publish), or bind a"
@@ -394,18 +395,18 @@ void SessionShape::buildFrameValue(CompileContext& context)
         }
     }
     // A frame with fewer running passes than the last one drops the surplus entries (the only frame that frees
-    // anything here, and it is a frame whose shape changed).
+    // anything here, and it is a frame whose pass set changed).
     if (context.frame.description.passes.size() > used) {
         context.frame.description.passes.resize(used);
     }
 }
 
-void SessionShape::collectPictureShapeMismatches(CompileContext& context)
+void PassTable::collectPictureMismatches(CompileContext& context)
 {
-    // ONE CAMERA, ONE PICTURE SHAPE (see Camera). A pass' picture is projected with its CAMERA's shape while the
+    // ONE CAMERA, ONE PICTURE ASPECT (see Camera). A pass' picture is projected with its CAMERA's aspect while the
     // rectangle it lands in is its viewport, or the whole target it draws into (the surface, for the window) - and
     // the two agreeing is what makes an unstretched picture. Where they disagree the content was culled for one
-    // shape and drawn into another: a stretched picture, and nothing downstream can see it, because the backend
+    // aspect and drawn into another: a stretched picture, and nothing downstream can see it, because the backend
     // is handed a rectangle and a camera snapshot that are each perfectly legal.
     //
     // Who this CANNOT be about:
@@ -415,12 +416,12 @@ void SessionShape::collectPictureShapeMismatches(CompileContext& context)
     //   * a pass that is disabled (it draws nothing), has no camera (it issues no draw - see RenderPass::describe;
     //     the clear such a pass may state is not a picture), or has no content (a scene pass with no scene issues
     //     nothing at all);
-    //   * an orthographic camera only in the sense that its SHAPE is its window's, not its aspect (see Camera):
+    //   * an orthographic camera only in the sense that its ASPECT is its window's (see Camera):
     //     the window is what the picture is projected for, so that is what the rectangle is measured against.
-    shape_mismatches_this_frame_.clear();
+    picture_mismatches_this_frame_.clear();
 
-    for (const Slot& slot : slots_) {
-        const RenderPass* const pass = slot.pass.get();
+    for (const Entry& entry : entries_) {
+        const RenderPass* const pass = entry.pass.get();
         if (pass == nullptr || !pass->isEnabled() || pass->content() == nullptr || pass->camera() == nullptr) {
             continue;
         }
@@ -447,53 +448,53 @@ void SessionShape::collectPictureShapeMismatches(CompileContext& context)
 
         const Camera& camera    = *pass->camera();
         const std::optional<Camera::OrthographicWindow> window = camera.orthographicWindow();
-        const double  picture   = window.has_value() ? orthographicShape(*window) : camera.aspect();
+        const double  picture   = window.has_value() ? orthographicAspect(*window) : camera.aspect();
         const double  rectangle = static_cast<double>(width) / static_cast<double>(height);
         // A sub-pixel difference is a device-pixel rounding, not a mistake: the rectangle of a pane is the pane's
         // logical size scaled by the pixel ratio, and that conversion truncates (see PixelGeometry.hpp's
         // toDeviceSize). A real mismatch - 16:9 against 1:1, a pane against a shared camera - is a dozen times this.
-        if (std::abs(rectangle - picture) <= kShapeTolerance * picture) {
+        if (std::abs(rectangle - picture) <= kAspectTolerance * picture) {
             continue;
         }
 
-        auto known = std::find_if(shape_mismatches_last_frame_.begin(), shape_mismatches_last_frame_.end(), [pass](const ShapeMismatchEpisode& episode) {
+        auto known = std::find_if(picture_mismatches_last_frame_.begin(), picture_mismatches_last_frame_.end(), [pass](const PictureMismatchEpisode& episode) {
             return episode.pass == pass;
         });
-        ShapeMismatchEpisode episode;
+        PictureMismatchEpisode episode;
         episode.pass = pass;
-        if (known != shape_mismatches_last_frame_.end()) {
+        if (known != picture_mismatches_last_frame_.end()) {
             episode.reported = known->reported;
         }
         if (episode.reported.shouldReport()) {
             // The numbers go in as ASCII digits, like every other message in the SDK (see
             // the chain build).
             const std::string size_text = std::to_string(width) + "x" + std::to_string(height);
-            noteProblem(compileProblem(u8"engine.compile.picture_shape_mismatch",
+            noteCompileProblem(compileProblem(u8"engine.compile.picture_shape_mismatch",
                                        vn::graphics::DiagnosticCategory::PassProtocolViolation,
                                        String(u8"pass '") + reportedPassName(pass) + String(u8"' draws into a ") + String(toU8(size_text)) +
                                            String(u8" rectangle, but its camera is projected for a picture "
                                                   u8"of ") +
-                                           String(toU8(shapeText(picture))) +
+                                           String(toU8(aspectText(picture))) +
                                            String(u8" - the picture is stretched (the content was culled for one shape and lands in "
                                                   u8"another). Give the camera the shape of the rectangle it draws into "
                                                   u8"(Camera::setAspect), or draw it into the rectangle the camera is shaped for"),
                                        reportedPassName(pass)));
         }
-        shape_mismatches_this_frame_.push_back(std::move(episode));
+        picture_mismatches_this_frame_.push_back(std::move(episode));
     }
 
-    shape_mismatches_last_frame_.clear();
-    shape_mismatches_this_frame_.swap(shape_mismatches_last_frame_);
-    shape_mismatches_this_frame_.clear();
+    picture_mismatches_last_frame_.clear();
+    picture_mismatches_this_frame_.swap(picture_mismatches_last_frame_);
+    picture_mismatches_this_frame_.clear();
 }
 
-void SessionShape::resolveTransientTarget(Slot& slot, CompileContext& context)
+void PassTable::resolveTransientTarget(Entry& entry, CompileContext& context)
 {
     // The extent: what the declaration states - DEVICE pixels, like `Target::extent` says - or the frame's area, which
     // is the surface this frame was laid out on converted to the same unit (see EngineFrame::deviceSize: one
     // conversion, truncating like every other logical-to-device size in this module). A surface nobody has sized yet is
     // not a reason to build nothing: a 1x1 target keeps the pass' shape defined until the host reports a size.
-    const Target&        declared = slot.pass->declaration().target;
+    const Target&        declared = entry.pass->declaration().target;
     const TransientShape shape    = declared.shape().value_or(TransientShape{});
     const DeviceSize     frame_extent = context.frame.deviceSize();
     int                  width        = declared.extent().has_value() ? declared.extent()->width : frame_extent.width;
@@ -503,42 +504,42 @@ void SessionShape::resolveTransientTarget(Slot& slot, CompileContext& context)
         height = 1;
     }
 
-    slot.transient = resources_.resolveTransient(declared.name(), shape, width, height, context.device);
+    entry.transient = resources_.resolveTransient(declared.name(), shape, width, height, context.device);
     // THE PASS' DEPTH EDGE APPLIES TO THE TARGET IT ACTUALLY DRAWS INTO (`PassDesc::depth_view`): an explicit target
     // received it when the node adopted the declaration (RenderPass::adoptDesc), but a transient target exists only
-    // here, and a shape change replaces it - so the edge is applied to the resolved instance on every compile, and a
+    // here, and a pass-table change replaces it - so the edge is applied to the resolved instance on every compile, and a
     // second, different declaration for the same transient target is refused once per pair exactly like an explicit
     // target's (the first declaration stands).
-    if (slot.transient != nullptr && slot.pass->declaration().depth_view.has_value()) {
-        const DepthView declared_view = *slot.pass->declaration().depth_view;
+    if (entry.transient != nullptr && entry.pass->declaration().depth_view.has_value()) {
+        const DepthView declared_view = *entry.pass->declaration().depth_view;
         if (declared_view.isValid()) {
-            const DepthView current = slot.transient->sharedDepth();
+            const DepthView current = entry.transient->sharedDepth();
             if (current.isValid() && current.target() != declared_view.target()) {
-                if (depth_view_conflicts_.insert(std::make_pair(slot.transient.get(), declared_view.target())).second) {
+                if (depth_view_conflicts_.insert(std::make_pair(entry.transient.get(), declared_view.target())).second) {
                     diagnostics_.report(detail::engineProblem(u8"engine.compile.depth_view_conflict",
                                                               vn::graphics::DiagnosticCategory::UnsupportedRequest,
                                                               u8"two passes name different depth views for one target; the first "
                                                               u8"declaration stands and this one is refused"));
                 }
-                PassDesc adopted = slot.pass->declaration();
+                PassDesc adopted = entry.pass->declaration();
                 adopted.depth_view.reset();
-                detail::PassNode::adopt(*slot.pass, std::move(adopted));
+                detail::PassNode::adopt(*entry.pass, std::move(adopted));
             }
             else {
-                slot.transient->shareDepth(declared_view);
+                entry.transient->shareDepth(declared_view);
             }
         }
         else {
             // An engaged invalid view is the explicit "draw against no borrowed depth" statement.
-            slot.transient->shareDepth(declared_view);
+            entry.transient->shareDepth(declared_view);
         }
     }
     // THE RESOLUTION IS EXECUTION STATE, not a rewrite of the declaration: the pass keeps saying "I asked for this
     // identity" while the frame that resolved it answers `renderTarget()` (see detail::PassNode::resolveTarget).
-    detail::PassNode::resolveTarget(*slot.pass, slot.transient);
+    detail::PassNode::resolveTarget(*entry.pass, entry.transient);
 }
 
-void SessionShape::resolveRowInputs(rptr<RenderPass> pass, std::vector<ImageSource>& out)
+void PassTable::resolvePassInputs(rptr<RenderPass> pass, std::vector<ImageSource>& out)
 {
     out.clear();
     if (pass == nullptr) {
@@ -547,7 +548,7 @@ void SessionShape::resolveRowInputs(rptr<RenderPass> pass, std::vector<ImageSour
 
     // ONE DECLARATION LIST, ONE ENTRY PER ANSWER (see PassDesc::inputs): the kind says which identity the
     // author stated, so resolution is a switch rather than a precedence rule - a wire stated once is
-    // resolved once. An entry that did not resolve keeps its slot (an empty ImageSource), because the
+    // resolved once. An input that did not resolve keeps its position (an empty ImageSource), because the
     // positions ARE the binding order the backend draws with.
     const std::vector<ImageInput>& declared = pass->inputs();
     if (declared.empty()) {
@@ -576,7 +577,7 @@ void SessionShape::resolveRowInputs(rptr<RenderPass> pass, std::vector<ImageSour
         case ImageInput::Kind::Name:
         {
             // THE FRAME'S OWN RESOLUTION (C23): the bindings this frame's head took, not the live table - a host
-            // publish landing mid-compile answers on the next frame, so the row, the seeding and the wiring checks of
+            // publish landing mid-compile answers on the next frame, so the compiled pass, the seeding and the wiring checks of
             // one frame answer one set of bindings.
             rptr<RenderTarget> resolved = resources_.resolveForFrame(input.name());
             out.push_back(resolved != nullptr ? ImageSource::producedTarget(resolved) : ImageSource{});
@@ -607,7 +608,7 @@ void SessionShape::resolveRowInputs(rptr<RenderPass> pass, std::vector<ImageSour
         if (input.kind() != ImageInput::Kind::Name) {
             continue;
         }
-        noteProblem(compileProblem(u8"engine.compile.input_not_produced",
+        noteCompileProblem(compileProblem(u8"engine.compile.input_not_produced",
                                    vn::graphics::DiagnosticCategory::ContentSkipped,
                                    String(u8"pass '") + reportedPassName(pass) + String(u8"' declared input '") + input.name() +
                                        String(u8"' but no pass published it this frame; the pass draws nothing"
@@ -617,7 +618,7 @@ void SessionShape::resolveRowInputs(rptr<RenderPass> pass, std::vector<ImageSour
     }
 }
 
-void SessionShape::publishRowOutput(rptr<RenderPass> pass)
+void PassTable::publishPassOutput(rptr<RenderPass> pass)
 {
     if (pass == nullptr) {
         return;
@@ -631,7 +632,7 @@ void SessionShape::publishRowOutput(rptr<RenderPass> pass)
         // The registry hands out a SAMPLEABLE target, and a pass rendering into the window has none. Reported
         // instead of dropping the declaration: a consumer of that name would otherwise be told "nothing
         // produced it this frame", pointing at the consumer for the producer's mistake.
-        noteProblem(compileProblem(u8"engine.compile.output_to_window",
+        noteCompileProblem(compileProblem(u8"engine.compile.output_to_window",
                                    vn::graphics::DiagnosticCategory::ContentSkipped,
                                    String(u8"pass '") + reportedPassName(pass) + String(u8"' publishes the output name '") + name +
                                        String(u8"' but renders into the window (no render target), so nothing is"
@@ -648,27 +649,27 @@ void SessionShape::publishRowOutput(rptr<RenderPass> pass)
     if (rptr<RenderTarget> previous = resources_.recordPublication(pass, target); previous != nullptr && previous != target) {
         const String first  = previous->name().empty() ? String(u8"(unnamed)") : previous->name();
         const String second = target->name().empty() ? String(u8"(unnamed)") : target->name();
-        noteProblem(compileProblem(u8"engine.compile.duplicate_output",
+        noteCompileProblem(compileProblem(u8"engine.compile.duplicate_output",
                                    vn::graphics::DiagnosticCategory::ContentSkipped,
                                    String(u8"pass output '") + name + String(u8"' is published by two passes this frame (targets '") + first +
                                        String(u8"' and '") + second + String(u8"'); every consumer of '") + name + String(u8"' samples whichever pass ran last")));
     }
 }
 
-void SessionShape::noteProblem(const vn::graphics::RenderDiagnostic& diagnostic)
+void PassTable::noteCompileProblem(const vn::graphics::RenderDiagnostic& diagnostic)
 {
     // One problem per sentence per frame: the checks visit a subject once, but a subject can be reached from
     // more than one direction (a second and a third claimant of one image), and one mistake should read as one
-    // message. The episode rule decides whether it is said out loud at all (see reportPlanProblems).
-    const auto known = std::find_if(plan_problems_.begin(), plan_problems_.end(), [&diagnostic](const vn::graphics::RenderDiagnostic& problem) {
+    // message. The episode rule decides whether it is said out loud at all (see reportCompileProblems).
+    const auto known = std::find_if(compile_problems_.begin(), compile_problems_.end(), [&diagnostic](const vn::graphics::RenderDiagnostic& problem) {
         return problem.message == diagnostic.message;
     });
-    if (known == plan_problems_.end()) {
-        plan_problems_.push_back(diagnostic);
+    if (known == compile_problems_.end()) {
+        compile_problems_.push_back(diagnostic);
     }
 }
 
-bool SessionShape::unusableInputReported(rptr<const RenderPass> pass, const OutputIdentity& identity) const noexcept
+bool PassTable::unusableInputReported(rptr<const RenderPass> pass, const OutputIdentity& identity) const noexcept
 {
     const auto key = std::make_pair(pass, identity);
     return std::any_of(unusable_inputs_this_frame_.begin(),
@@ -679,13 +680,13 @@ bool SessionShape::unusableInputReported(rptr<const RenderPass> pass, const Outp
                        });
 }
 
-void SessionShape::reportPlanProblems()
+void PassTable::reportCompileProblems()
 {
-    for (const vn::graphics::RenderDiagnostic& problem : plan_problems_) {
-        const auto previous = std::find_if(previous_problems_.begin(), previous_problems_.end(), [&problem](const vn::graphics::RenderDiagnostic& earlier) {
+    for (const vn::graphics::RenderDiagnostic& problem : compile_problems_) {
+        const auto previous = std::find_if(last_compile_problems_.begin(), last_compile_problems_.end(), [&problem](const vn::graphics::RenderDiagnostic& earlier) {
             return problem.message == earlier.message;
         });
-        if (previous != previous_problems_.end()) {
+        if (previous != last_compile_problems_.end()) {
             continue; // the same problem, in the same words: this episode has already been said
         }
         // THE WHOLE DIAGNOSTIC IS RE-EMITTED: the code, the category and the subject the check stated survive the
@@ -694,11 +695,11 @@ void SessionShape::reportPlanProblems()
     }
     // What this compile found becomes what the next compile compares against: a problem that is gone drops out,
     // so the same breakage later is a new episode.
-    previous_problems_.swap(plan_problems_);
-    plan_problems_.clear();
+    last_compile_problems_.swap(compile_problems_);
+    compile_problems_.clear();
 }
 
-rptr<RenderTarget> SessionShape::resolveDeclaredTarget(rptr<RenderPass> pass, rptr<RenderTarget> target)
+rptr<RenderTarget> PassTable::resolveDeclaredTarget(rptr<RenderPass> pass, rptr<RenderTarget> target)
 {
     // Resolved against what the frame has produced so far (FrameResources): a target the frame fills LATER is
     // not something this pass can read, which is the same answer the per-pass resolution used to give.
@@ -717,7 +718,7 @@ rptr<RenderTarget> SessionShape::resolveDeclaredTarget(rptr<RenderPass> pass, rp
     return nullptr;
 }
 
-rptr<RenderTarget> SessionShape::resolveDeclaredImage(rptr<RenderPass> pass, const ImageRef& image)
+rptr<RenderTarget> PassTable::resolveDeclaredImage(rptr<RenderPass> pass, const ImageRef& image)
 {
     rptr<RenderTarget> target = image.target();
     if (target == nullptr) {
@@ -739,15 +740,15 @@ rptr<RenderTarget> SessionShape::resolveDeclaredImage(rptr<RenderPass> pass, con
     return nullptr;
 }
 
-void SessionShape::reportUnproducedInput(rptr<RenderPass> pass, const OutputIdentity& identity, const String& what)
+void PassTable::reportUnproducedInput(rptr<RenderPass> pass, const OutputIdentity& identity, const String& what)
 {
     // A wire the structural check already reported THIS compile (no producer at all, or one registered too
     // late) is ONE problem: the resolution does not repeat it in frame terms. Both are collected by the same
-    // compile (see collectPlanProblems), so this is a question about this frame, not about the last episode.
+    // compile (see collectWiringProblems), so this is a question about this frame, not about the last episode.
     if (unusableInputReported(pass, identity)) {
         return;
     }
-    noteProblem(compileProblem(u8"engine.pass.input_not_produced",
+    noteCompileProblem(compileProblem(u8"engine.pass.input_not_produced",
                                vn::graphics::DiagnosticCategory::ContentSkipped,
                                String(u8"pass '") + reportedPassName(pass) + String(u8"' declares ") + what +
                                    String(u8" but nothing produced it this frame, so the pass draws nothing"
@@ -881,12 +882,12 @@ String identityName(const OutputIdentity& identity)
     return String(u8"an image of target '") + targetName(identity.target) + u8"'";
 }
 
-void SessionShape::collectPlanProblems()
+void PassTable::collectWiringProblems()
 {
     // Every pass on its own is valid, so only the whole table can see these; and they are properties of the
     // DECLARATION, not of a frame's outcome. Run as part of the compile, so the answer is about THIS frame;
     // what is REPORTED is decided once, by comparing this list with the previous compile's (see
-    // reportPlanProblems) - the checks below only say what they found.
+    // reportCompileProblems) - the checks below only say what they found.
     //
     // FOUR PHASES, IN AN ORDER THAT IS A DEPENDENCY: a consumer may be registered before its producer, so the
     // producers are collected before any consumer is judged (phase 1 -> 2); a fullscreen pass is judged on its own
@@ -899,7 +900,7 @@ void SessionShape::collectPlanProblems()
     collectUnboundImages();
 }
 
-void SessionShape::collectOutputClaims()
+void PassTable::collectOutputClaims()
 {
     // PHASE 1: WHO FILLS AND WHO CLAIMS. A pass that WRITES its target fills every attachment it has (see
     // RenderPass::writesTarget - the declaration's own answer, where a clear counts as much as a draw), and a promise
@@ -915,17 +916,17 @@ void SessionShape::collectOutputClaims()
         }
     }
 
-    for (std::size_t index = 0; index < slots_.size(); ++index) {
-        RenderPass* pass = slots_[index].pass.get();
+    for (std::size_t index = 0; index < entries_.size(); ++index) {
+        RenderPass* pass = entries_[index].pass.get();
         if (pass == nullptr) {
             continue;
         }
 
         // THE DECLARATION'S OWN SHAPE (see Target): `Target` is closed, so the only missing fact it can still state
         // is a payload - an explicit form with a null target, or a transient with an empty identity; reported here
-        // instead of letting a row draw into a target nobody named.
+        // instead of letting a pass draw into a target nobody named.
         if (!pass->declaration().target.isValid()) {
-            noteProblem(compileProblem(u8"engine.pass.target_invalid",
+            noteCompileProblem(compileProblem(u8"engine.pass.target_invalid",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
                                        String(u8"pass '") + reportedPassName(pass) +
                                            String(u8"' states a Target with no usable payload: an explicit target with no "
@@ -946,7 +947,7 @@ void SessionShape::collectOutputClaims()
         // reason attached. The sentence states the declaration, not an outcome: what a pass does with a
         // content scene is the pass' own business (a full-screen pass uses one for its lights, not for a walk).
         if (pass->layerMask() == 0 && pass->content() != nullptr) {
-            noteProblem(compileProblem(u8"engine.pass.layer_mask_empty",
+            noteCompileProblem(compileProblem(u8"engine.pass.layer_mask_empty",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
                                        String(u8"pass '") + reportedPassName(pass) +
                                            String(u8"' has a layer mask of 0, so no layer of its content is selected —"
@@ -961,7 +962,7 @@ void SessionShape::collectOutputClaims()
         // A promise that names a WHOLE target: it claims every image of the target the pass DRAWS INTO (see
         // Output::Kind). A window pass has no target, so its promise is about nothing and is reported.
         if (pass->declaration().output.kind() == Output::Kind::WholeTarget && pass->renderTarget() == nullptr) {
-            noteProblem(compileProblem(u8"engine.pass.output_target_mismatch",
+            noteCompileProblem(compileProblem(u8"engine.pass.output_target_mismatch",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
                                        String(u8"pass '") + reportedPassName(pass) +
                                            String(u8"' promises the whole of its target as its output but draws into "
@@ -994,7 +995,7 @@ void SessionShape::collectOutputClaims()
                 }
                 wiring_.noteColliding(identity);
                 {
-                    noteProblem(compileProblem(u8"engine.pass.output_collision",
+                    noteCompileProblem(compileProblem(u8"engine.pass.output_collision",
                                                vn::graphics::DiagnosticCategory::ContentSkipped,
                                                String(u8"two passes ('") + reportedPassName(entry->pass) + String(u8"' and '") + reportedPassName(pass) +
                                                    String(u8"') claim ") + identityName(identity) +
@@ -1023,7 +1024,7 @@ void SessionShape::collectOutputClaims()
             // Same rule as the coarse form: a fine promise is about a target this pass has to write.
             rptr<RenderTarget> promised_target = output->target();
             if (promised_target != nullptr && pass->renderTarget() != promised_target) {
-                noteProblem(compileProblem(u8"engine.pass.output_image_mismatch",
+                noteCompileProblem(compileProblem(u8"engine.pass.output_image_mismatch",
                                            vn::graphics::DiagnosticCategory::ContentSkipped,
                                            String(u8"pass '") + reportedPassName(pass) + String(u8"' promises the image '") + output->label() +
                                                String(u8"' of target '") + targetName(promised_target) + String(u8"' as its output but renders into '") +
@@ -1055,21 +1056,21 @@ void SessionShape::collectOutputClaims()
                                   String(u8"' of target '") + targetName(output->target()) +
                                   String(u8"', one of them as part of the whole target; a consumer of it gets"
                                          u8" whichever pass runs last");
-                    noteProblem(detail::engineProblem(u8"engine.pass.output_collision", vn::graphics::DiagnosticCategory::ContentSkipped, message));
+                    noteCompileProblem(detail::engineProblem(u8"engine.pass.output_collision", vn::graphics::DiagnosticCategory::ContentSkipped, message));
                 }
             }
         }
     }
 }
 
-void SessionShape::collectUnproducedInputs()
+void PassTable::collectUnproducedInputs()
 {
     // PHASE 2: EVERY DECLARED INPUT ITS CONSUMER CANNOT DRAW FROM - nobody fills the image (or the whole target), or
     // the image asked for is a depth the target does not have. WHERE the producer was registered is not a wiring
-    // fact: the scheduler orders a later-announced producer first (see scheduleRows), so registration order says
+    // fact: the scheduler orders a later-announced producer first (see schedulePasses), so registration order says
     // nothing about execution order.
-    for (const Slot& slot : slots_) {
-        RenderPass* pass = slot.pass.get();
+    for (const Entry& entry : entries_) {
+        RenderPass* pass = entry.pass.get();
         if (pass == nullptr) {
             continue;
         }
@@ -1098,7 +1099,7 @@ void SessionShape::collectUnproducedInputs()
                     const String consumer = reportedPassName(pass);
                     const String message  = String(u8"pass '") + consumer + String(u8"' declares the input target '") + targetName(target) +
                                             String(u8"' but no pass writes it, so nothing fills it");
-                    noteProblem(detail::engineProblem(u8"engine.pass.input_target_not_produced", vn::graphics::DiagnosticCategory::ContentSkipped, message));
+                    noteCompileProblem(detail::engineProblem(u8"engine.pass.input_target_not_produced", vn::graphics::DiagnosticCategory::ContentSkipped, message));
                 }
                 continue;
             }
@@ -1149,21 +1150,21 @@ void SessionShape::collectUnproducedInputs()
                                                     : String(u8"pass '") + consumer + String(u8"' declares the input image '") + image->label() +
                                                           String(u8"' (the depth of target '") + targetName(identity.target) +
                                                           String(u8"') but that target has no depth attachment, so nothing fills it");
-                noteProblem(detail::engineProblem(u8"engine.pass.input_image_not_produced", vn::graphics::DiagnosticCategory::ContentSkipped, message));
+                noteCompileProblem(detail::engineProblem(u8"engine.pass.input_image_not_produced", vn::graphics::DiagnosticCategory::ContentSkipped, message));
             }
         }
     }
 }
 
-void SessionShape::collectFullscreenPassProblems()
+void PassTable::collectFullscreenPassProblems()
 {
     // PHASE 3: A FULL-SCREEN PASS THAT CANNOT DRAW WHAT IT DECLARES. Every one of these is a property of the
     // DECLARATION (nothing else can see them: the backend only ever sees "a pass with nothing to draw"), they are
     // found by the compile (so the frame they belong to is the frame that says so), and they are checked in the
     // order a host has to fix them — each check `continue`s, because the next one is moot until this one is
     // answered and one mistake should read as one message.
-    for (const auto& slot : slots_) {
-        const RenderPass* pass = slot.pass.get();
+    for (const auto& entry : entries_) {
+        const RenderPass* pass = entry.pass.get();
         if (pass == nullptr || !pass->isEnabled() || pass->kind() != DrawKind::Fullscreen) {
             continue;
         }
@@ -1174,7 +1175,7 @@ void SessionShape::collectFullscreenPassProblems()
         // picture a pass draws is exactly what it named.
         if (pass->program() == nullptr) {
             {
-                noteProblem(detail::engineProblem(u8"engine.screen.no_program",
+                noteCompileProblem(detail::engineProblem(u8"engine.screen.no_program",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
                                                   String(u8"pass '") + reportedPassName(pass) +
                                                       String(u8"' is a full-screen pass with no program, so it can never draw: name one"
@@ -1189,7 +1190,7 @@ void SessionShape::collectFullscreenPassProblems()
         // resolve", nor "an input nobody fills" (phase 2).
         if (pass->inputs().empty()) {
             {
-                noteProblem(detail::engineProblem(u8"engine.screen.no_input",
+                noteCompileProblem(detail::engineProblem(u8"engine.screen.no_input",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
                                                   String(u8"pass '") + reportedPassName(pass) +
                                                       String(u8"' is a full-screen pass that declares no input, so it can never draw"
@@ -1206,7 +1207,7 @@ void SessionShape::collectFullscreenPassProblems()
         // post-process that never appears with no reason for it.
         if (pass->camera() == nullptr) {
             {
-                noteProblem(detail::engineProblem(u8"engine.screen.no_camera",
+                noteCompileProblem(detail::engineProblem(u8"engine.screen.no_camera",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
                                                   String(u8"pass '") + reportedPassName(pass) +
                                                       String(u8"' has a fullscreen program but no camera, so it can never draw: the"
@@ -1217,7 +1218,7 @@ void SessionShape::collectFullscreenPassProblems()
     }
 }
 
-void SessionShape::collectUnboundImages()
+void PassTable::collectUnboundImages()
 {
     // PHASE 4: A DECLARED IMAGE NOBODY BOUND TO A TARGET. An unbound identity has no address, so nothing can be
     // delivered through it (resolveDeclaredImage() returns null and says nothing, because declaring it is what is
@@ -1229,7 +1230,7 @@ void SessionShape::collectUnboundImages()
         if (wiring_.isColliding(OutputIdentity::of(*unbound.image))) {
             continue;
         }
-        noteProblem(detail::engineProblem(
+        noteCompileProblem(detail::engineProblem(
             u8"engine.pass.image_unbound",
             vn::graphics::DiagnosticCategory::ContentSkipped,
             unbound.as_output ? String(u8"pass '") + reportedPassName(unbound.pass) + String(u8"' declares the output image '") + unbound.image->label() +

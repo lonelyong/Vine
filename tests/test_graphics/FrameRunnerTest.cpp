@@ -255,10 +255,10 @@ TEST(FrameRunnerTest, AJobThatThrowsDoesNotTakeTheRunnerDownWithIt)
 }
 
 /*
- * @brief The interval a session's shape is fixed in covers BOTH halves - the content one included.
+ * @brief The interval the pass table is fixed in covers BOTH halves - the content one included.
  *
  * The gate used to ask the runner, which is false for every inline frame and false through the whole content half of a
- * threaded one: it was open exactly while the compile walked the table a shape change edits. The phase is the pump's
+ * threaded one: it was open exactly while the compile walked the table a pass-table change edits. The phase is the pump's
  * fact now, and it opens when a build starts and closes when the frame is ANSWERED - not when the job was submitted.
  */
 TEST(FramePumpTest, ThePhaseCoversTheBuildAndTheAnswer)

@@ -286,7 +286,7 @@ class VN_GRAPHICS_API RenderPass final {
     }
 
     /**
-     * @brief Gets the output slot name this pass publishes under.
+     * @brief Gets the output name this pass publishes under.
      *
      * @return The output name (empty when publishing is disabled).
      */
