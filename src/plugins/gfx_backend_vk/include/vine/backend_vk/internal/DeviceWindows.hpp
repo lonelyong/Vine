@@ -38,10 +38,11 @@ class DeviceCore;
  * - WHAT IT BORROWS. `DeviceCore& owner_` only to report through `owner_.report(...)`: a window refusal is one episode
  *   (see `Reports`) and the sink belongs to the device.
  *
- * @warning Not thread-safe: the device drives one frame at a time; the window state is reached under the device's
- *          `body_gate` (a window frame, a host verb and `shutdown()` hold it); its bring-up is `initialize()`'s,
- *          before any frame. The ONE exception is @ref presenting: `presenting_` is atomic (relaxed) because
- *          `Device::capabilities()` is askable from any thread while a frame pumps the window (`N6`).
+ * @warning Not thread-safe: the window state is reached under the device's `body_gate` (a presenting frame, a host
+ *          verb and `shutdown()` hold it exclusively, while off-screen frames may overlap in the shared side); its
+ *          bring-up is `initialize()`'s, before any frame. The ONE exception is @ref presenting: `presenting_` is
+ *          atomic (relaxed) because `Device::capabilities()` is askable from any thread while a frame pumps the
+ *          window (`N6`).
  */
 class VN_BACKEND_VK_API DeviceWindows final {
   public:

@@ -787,7 +787,7 @@ PresentOutcome FrameDriver::executeFrame(const FrameDescription& frame, PresentT
     const FrameGate::Exclusive frame_lease = frames_.enterExclusive();
     if (!frame_lease) {
         reportReentry(u8"vk: a frame was started from the thread that is already driving one (a hook or a sink drove "
-                      u8"another engine); this frame was refused - a device drives one frame at a time, so drive the "
+                      u8"another engine); this frame was refused - one driver drives one frame at a time, so drive the "
                       u8"second engine from another thread or after waitForFrame");
         return PresentOutcome::Refused;
     }
@@ -1346,7 +1346,7 @@ vn::graphics::PrepareReport FrameDriver::prepareFrame(const FrameDescription& fr
     const FrameGate::Exclusive frame_lease = frames_.enterExclusive();
     if (!frame_lease) {
         reportReentry(u8"vk: a warm-up was started from the thread that is already driving a frame (a hook or a sink drove "
-                      u8"another engine); it was refused - a device drives one frame at a time");
+                      u8"another engine); it was refused - one driver drives one frame at a time");
         return PrepareReport{ PrepareReport::Outcome::Refused };
     }
 

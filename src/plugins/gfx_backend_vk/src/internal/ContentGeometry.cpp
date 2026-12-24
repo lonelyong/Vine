@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <limits>
 #include <memory>
 #include <span>
@@ -18,6 +17,7 @@
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
 #include <vine/backend_vk/internal/ContentAbi.hpp>
 #include <vine/backend_vk/internal/ContentBatch.hpp>
+#include <vine/backend_vk/internal/ContentUploadBatch.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>
 #include <vine/backend_vk/internal/HostBuffer.hpp>
 #include <vine/backend_vk/internal/StreamKey.hpp>
@@ -80,13 +80,13 @@ struct ContentGeometry::Impl {
     MemoryAllocator* allocator{ nullptr };
 
     /**
-     * @brief What the device does with an object a frame may still name (see ContentParkFn).
+     * @brief What the device does with an object a frame may still name (see ContentRetirement).
      *
      * @details
      * - EMPTY DESTROYS AT ONCE, which is correct at both ends of a session: before `initialize` nothing has been
      *   submitted, and during `shutdown` the device has already idled its queue and flushed it.
      */
-    ContentParkFn park{};
+    ContentRetirement retirement{};
 
     /// One entry per geometry IDENTITY (`ContentRef`: the geometry's id and the revision its shape was read at); the
     /// entry NAMES the description it was built from (a lease, see GeometryEntry / C8).
@@ -124,12 +124,7 @@ struct ContentGeometry::Impl {
      * - THE STAGING BUFFERS GO WITH THE BATCH that recorded them: a frame and its warm-up are one driver, and another
      *   driver's command buffer never named them - so the driver that completes frees only its own.
      */
-    struct StreamBatch {
-        /// Pending copies keyed by the bytes' identity: a frame that reads one buffer twice finds its own copy in
-        /// O(1) instead of walking every upload the batch recorded (review 55).
-        std::unordered_map<StreamKey, std::shared_ptr<StreamEntry>, StreamKeyHash> pending;
-        std::vector<std::pair<VkBuffer, MemorySlice>> staging;
-    };
+    struct StreamBatch final : detail::UploadBatch<StreamKey, StreamEntry, StreamKeyHash> {};
     std::unordered_map<ContentBatchId, StreamBatch> batches;
     /**
      * @brief WHO MAY BUILD a geometry: the device table two frame drivers share (F4, see `ResidencyClaims`).
@@ -155,31 +150,6 @@ struct ContentGeometry::Impl {
     void destroyBuffer(VkBuffer& buffer, MemorySlice& memory) const noexcept
     {
         detail::destroyBuffer(*table, device, *allocator, buffer, memory);
-    }
-
-    /**
-     * @brief Runs @p destroy now, or parks it with the device until no submitted frame can still name the object.
-     *
-     * @details
-     * - THE DEVICE DECIDES *WHEN*; THIS RECORDER ONLY SAYS *WHAT*. A released entry leaves the table immediately, so
-     *   the residency numbers keep answering the question they are asked ("is this content resident?"), while the
-     *   Vulkan objects behind it live until the device's completion watermark has passed the frame that could still
-     *   read them.
-     * - WITHOUT A QUEUE IT RUNS AT ONCE, which is correct at both ends of a session: before `initialize` nothing has
-     *   been submitted, and during `shutdown` the device has already idled its queue and flushed it (see
-     *   Device::shutdown).
-     *
-     * @param named   The entry whose objects @p destroy will release (the park's share probe; empty = nobody else can
-     *                hold it - a frame-owned copy, say).
-     * @param destroy What to run when the object may go. It keeps the entry alive, which is what the probe counts.
-     */
-    void releaseLater(std::weak_ptr<const void> named, std::function<void()> destroy)
-    {
-        if (park) {
-            park(std::move(named), std::move(destroy));
-            return;
-        }
-        destroy();
     }
 
     /**
@@ -410,7 +380,7 @@ struct ContentGeometry::Impl {
         }
         stream_bytes_live_ = doomed->bytes <= stream_bytes_live_ ? stream_bytes_live_ - doomed->bytes : 0U;
         const std::weak_ptr<const void> named = doomed;
-        releaseLater(named, [target = this, entry = std::move(doomed)]() { target->destroyBuffer(entry->buffer, entry->memory); });
+        retirement.releaseLater(named, [target = this, entry = std::move(doomed)]() { target->destroyBuffer(entry->buffer, entry->memory); });
         return true;
     }
 
@@ -447,7 +417,7 @@ struct ContentGeometry::Impl {
             return;
         }
         const std::weak_ptr<const void> named = doomed;
-        releaseLater(named, [target = this, entry = doomed]() { target->destroyBuffer(entry->buffer, entry->memory); });
+        retirement.releaseLater(named, [target = this, entry = doomed]() { target->destroyBuffer(entry->buffer, entry->memory); });
     }
 
     /**
@@ -491,10 +461,7 @@ struct ContentGeometry::Impl {
             stream_bytes_live_ += published->bytes;
         }
         book.pending.clear();
-        for (auto& [buffer, memory] : book.staging) {
-            destroyBuffer(buffer, memory);
-        }
-        book.staging.clear();
+        book.destroyStaging([this](VkBuffer& buffer, MemorySlice& memory) { destroyBuffer(buffer, memory); });
         batches.erase(found);
     }
 
@@ -520,10 +487,9 @@ struct ContentGeometry::Impl {
             discardPending(entry);
         }
         book.pending.clear();
-        for (auto& [buffer, memory] : book.staging) {
-            releaseLater(std::weak_ptr<const void>{}, [target = this, buffer, memory]() mutable { target->destroyBuffer(buffer, memory); });
-        }
-        book.staging.clear();
+        book.parkStaging([this](VkBuffer buffer, MemorySlice memory) {
+            retirement.releaseLater(std::weak_ptr<const void>{}, [target = this, buffer, memory]() mutable { target->destroyBuffer(buffer, memory); });
+        });
         batches.erase(found);
     }
 
@@ -536,7 +502,7 @@ struct ContentGeometry::Impl {
     bool hasPendingUploads(const ContentBatchId batch) const noexcept
     {
         const auto found = batches.find(batch);
-        return found != batches.end() && (!found->second.pending.empty() || !found->second.staging.empty());
+        return found != batches.end() && !found->second.empty();
     }
 
     /**
@@ -1165,9 +1131,7 @@ struct ContentGeometry::Impl {
                     destroyBuffer(entry->buffer, entry->memory);
                 }
             }
-            for (auto& [buffer, memory] : book.staging) {
-                destroyBuffer(buffer, memory);
-            }
+            book.destroyStaging([this](VkBuffer& buffer, MemorySlice& memory) { destroyBuffer(buffer, memory); });
         }
         batches.clear();
     }
@@ -1204,7 +1168,7 @@ struct ContentGeometry::Impl {
     {
         // A TEARDOWN DESTROYS, IT DOES NOT PARK: the device has idled its queue before calling this, so nothing can
         // still name what is about to go - and a park here would outlive the queue that would have run it.
-        park = {};
+        retirement.clear();
         // THE RESIDENCY TABLE GOES WITH THE ENTRIES: nothing is resident after a teardown, and a claim that outlives
         // one (a frame destroyed with the device) becomes stale rather than resurrecting what the device let go.
         residency.clear();
@@ -1254,7 +1218,7 @@ void ContentGeometry::destroy() noexcept
 void ContentGeometry::setRetirement(ContentParkFn park, const ContentLock::Lock& held)
 {
     (void)held;
-    impl->park = std::move(park);
+    impl->retirement.set(std::move(park));
 }
 
 ContentGeometry::GeometryEntry* ContentGeometry::ensureGeometry(const vn::sptr<const vn::graphics::GeometryDescription>& description,

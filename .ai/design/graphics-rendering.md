@@ -212,8 +212,8 @@ another row's stages; `recordBarrier` is the single place the sync2 command is n
 `AVERAGE`, depth `SAMPLE_ZERO`) are fields of the per-attachment `VkRenderingAttachmentInfo`, and a pipeline is built
 with `VkPipelineRenderingCreateInfo` + `renderPass = VK_NULL_HANDLE` from the attachment FORMATS of its compatibility.
 
-- What a host must change: nothing. The SDK never named a render pass; `RenderPassKey` / `RenderPassCompatibility`
-  keep their names and meaning - they are the pipeline's shape identity, not a Vulkan handle.
+- What a host must change: nothing. The SDK never named a render pass; `RenderPassCompatibility` keeps its meaning -
+  it is the pipeline's shape identity (formats, depth and sample count), not a Vulkan handle.
 - What a backend author must know: dynamic rendering inserts NO dependency and states NO layout. Every pass records its
   own attachment transitions (one barrier per attachment, from the layout its owner tracks to the rendering layout),
   and a barrier between two identical states is deliberate - it is the execution dependency a render pass used to

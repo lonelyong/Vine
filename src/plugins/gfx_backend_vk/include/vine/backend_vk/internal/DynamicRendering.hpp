@@ -10,7 +10,6 @@
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
 #include <vine/backend_vk/internal/ImageLayout.hpp>
 #include <vine/graphics/AttachmentPolicy.hpp>
-#include <vine/graphics/FrameDescription.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 

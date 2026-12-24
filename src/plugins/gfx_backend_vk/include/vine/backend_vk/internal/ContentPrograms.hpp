@@ -305,7 +305,7 @@ class VN_BACKEND_VK_API ContentPrograms final {
      * @details
      * - THE PIPELINES GO FIRST: they are keyed by the program's IDENTITY AND REVISION (see `ContentPipelineKey`), so
      *   once the entries are gone they could never be looked up again - keeping them alive would be a leak nothing
-     *   can name. The released objects park behind their own shares (`releaseLater`).
+     *   can name. The released objects park behind their own shares (`ContentRetirement`).
      *
      * @param description The program's text as the frame named it (the live value's identity is read here).
      * @param held        The content lock proof (the caller holds the caches' lock).

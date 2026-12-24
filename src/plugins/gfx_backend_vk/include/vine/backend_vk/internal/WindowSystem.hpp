@@ -34,7 +34,7 @@ VN_BACKEND_VK_NS_BEGIN
  *   connection that reports a fatal error is recreated by the next surface instead of being reused dead; an Xlib
  *   connection cannot be recovered (`windowing-design.md` 6.6).
  *
- * @note Not thread-safe: the device drives one frame at a time (the SDK's contract).
+ * @note Not thread-safe as an object: surface creation and teardown reach it under the device's `body_gate`.
  *
  * @warning The connection must outlive every surface created through it: destroy the window targets, then @ref close -
  *          which is the order `Device::shutdown` states.

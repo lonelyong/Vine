@@ -1,7 +1,7 @@
 # the vk backend: a render backend straight onto Vulkan
 
 > **Status**: current
-> **Last verified**: 2026-11-28
+> **Last verified**: 2026-12-24
 > **Scope**: the `gfx_backend_vk` plugin (registered as `"vk"`) — a **straight-to-Vulkan** implementation of `RenderBackend`: device and queues,
 > targets and windows, content drawing, the device memory pool, the pipeline cache, reports and diagnostics. It does **not** cover the SDK seam itself (see `graphics-*`)
 > or the retired reference backend (record: `vsg-backend.md`).
@@ -23,7 +23,7 @@
 - It consumes the seam, not the engine: what to draw comes from `FrameDescription`, how to draw it from this backend. That is what lets `test_vk` drive it directly
   (the plugin is a MODULE and the test compiles its sources) **with no window**.
 - Status: every milestone is landed; among the industry-standard audit's findings (F1–F13, 2026-11-14) the resource and
-  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **283 cases / 48 suites** (2026-12-03).
+  cost-model items (audit F1 / F2 / F4 / F7 / F8 / F12) are landed. Behaviour is pinned by `test_vk` **365 cases / 54 suites** (2026-12-23).
 
 ### 1.2 Goals
 
@@ -474,8 +474,8 @@ and every cache has a witness a test can read.**
   `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment) and `FrameScratch` (the driver), with `ContentPlanner` resolving the
   frame head over the units and `ContentDraw` degraded to a recorder over both. `ContentPrograms` owns the compiled programs, the pipelines, the three set
   layouts and two pipeline layouts, the pipeline cache and the full-screen vertex stage; `ContentGeometry` owns the geometry entries, the uploaded-stream table
-  and the `ResidencyClaims` table; `ContentImages` owns textures, samplers, the stand-ins and the driver batch (minting each driver's batch id in
-  `openBatch`, dropping it in `closeBatch`); `ContentPlanner` owns nothing (it borrows the three units). `FrameScratch` holds the constant ring (one host-visible buffer + a slice cursor), the descriptor pool, the set cache, `draw_set`,
+  and the `ResidencyClaims` table; `ContentImages` owns textures, the stand-ins and the driver batch (minting each driver's batch id in
+  `openBatch`, dropping it in `closeBatch`) and borrows `SamplerCache` for the device samplers; `ContentPlanner` owns nothing (it borrows the three units). `FrameScratch` holds the constant ring (one host-visible buffer + a slice cursor), the descriptor pool, the set cache, `draw_set`,
   `frame_index`, `ring_builds` / `set_builds`.
 - **Why**: the caches are keyed by **host identity** (program revision / geometry revision / buffer address) and rebuilding them is expensive — a second driver wants to
   **find** them, not to copy them; while the ring and the set cache are written **per frame** (`beginFrame` hands out slices from zero and they grow inside a frame), so two
@@ -514,7 +514,7 @@ and every cache has a witness a test can read.**
   sampler are the same for every draw packet of one frame, so `ContentPlanner::resolveTextures` fills them on the head
   once (`FrameHead::texture_facts_resolved`) and later packets reuse them; a shadow-sampler refusal is kept on the head
   (`shadow_sampler_refusal`) so every packet still reports the same frame-level refusal. The image cache's own lookup
-  tables are hash tables now: samplers by value (`SamplerHash`, normalizing `-0.0F` to `+0.0F` so equal states share a
+  tables are hash tables now: samplers by value in `SamplerCache` (normalizing `-0.0F` to `+0.0F` so equal states share a
   row) and each batch's pending uploads by texture identity / stream key, so a frame uploading many textures or streams
   does not walk every earlier pending entry per draw. The geometry cache's live stream totals are maintained where the
   stream table changes, so `contentNumbers()` (called twice per frame) is O(1), not a walk of every resident upload.
@@ -1345,7 +1345,7 @@ and every cache has a witness a test can read.**
 
 ### 3.1.7 F7 Textures and samplers
 
-- **Behaviour**: `ContentImages` caches the image / view by `Texture::ref()` (`TextureId` + revision, §2.5); samplers are cached by `Sampler` value in a hash table (review 55); a missing slot binds the 1×1 white
+- **Behaviour**: `ContentImages` caches the image / view by `Texture::ref()` (`TextureId` + revision, §2.5); samplers are cached by `Sampler` value in `SamplerCache`'s hash table (review 55); a missing slot binds the 1×1 white
   stand-in and clears the material's slot; an upload (barrier + `vkCmdCopyBufferToImage`) may only be recorded **before** any rendering instance.
   Every `VkBufferImageCopy::bufferOffset` is rounded to the format's texel block size (`bytesPerPixel`: 1, 2, 3, 4, 8 or 16),
   not a universal four-byte boundary, and the staging size uses the same walk (`VUID-vkCmdCopyBufferToImage-dstImage-07975`).
@@ -1532,15 +1532,17 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 | `DeviceWindows` | the window half, borrowing `DeviceCore`: the `WindowSystem`, the Probe own window, the `WindowTarget` list, the presentation state (the one source of `capabilities().presentation`) and the window report episodes; `prepare` / `createSurfaces` / `attachSurfaces` / `createTarget` / `presenter` / `pump` / `close` | §2.11 / §2.28 |
 | `FrameRecording` | one frame's mutable recording state (window hold and promise, moved layouts, lent depths, timestamp sample buffer, counters), cleared per frame with its capacity kept | §2.20 / §2.21 |
 | `ContentCaches` | the device coordinator: one `ContentLock` (with its acquisition / wait counters), the three units `ContentPrograms` / `ContentGeometry` / `ContentImages`, the line-width limit and the uniform alignment; forwards release, `endFrame` (batch outcome then the three sweeps) and the numbers | §2.16 |
-| `ContentLock` / `ContentPark.hpp` (`ContentParkFn`) | the caches' one non-recursive lock with its `Lock` proof guard and atomic counters; the park seam every cache hands released objects through | §2.15 / §2.16 |
+| `ContentLock` / `ContentPark.hpp` (`ContentParkFn`, `ContentRetirement`) | the caches' one non-recursive lock with its `Lock` proof guard and atomic counters; the park seam every cache hands released objects through, and its one cache-side holder spelling "park now or destroy at once" | §2.15 / §2.16 |
 | `ContentPrograms` | compiled programs (revision × variant, grouped by identity in `program_variants`), pipelines (shared handles, grouped by identity in `program_pipelines`), the content / draw / fullscreen set layouts and two pipeline layouts, the pipeline cache, the full-screen vertex stage; `ensureProgram` / `ensureContentPipeline` / `ensureFullscreenPipeline` / `releaseProgram` / `sweepUnheldPrograms` | §2.16 / §2.22 |
 | `ContentGeometry` | geometry entries (shared upload bindings), the `(Buffer, revision)` stream table (pending copies keyed by `StreamKey`; live totals maintained incrementally; stale-stream withdrawal clears bindings once per batch), the `ResidencyClaims` table; `ensureGeometry` / `resolveInstanceStream` / `releaseGeometry` / `releaseStreams` / `sweepUnheldGeometries` / `residency` | §2.16 / §2.17 / §2.25 |
 | `ContentBatch.hpp` (`ContentBatchId`) | the identity of one frame driver's upload batch, shared by `ContentImages` and `ContentGeometry`: minted by `ContentImages::openBatch()` (`ContentCaches::openUploadBatch`), closed by `ContentCaches::endFrame`; neither unit includes the other | §2.16 / §2.21 |
+| `ContentUploadBatch.hpp` (`detail::UploadBatch<Key, Entry, Hash>`) | one driver's recorded-but-unproven uploads: the pending map and staging-buffer ledger shared by `ContentImages` and `ContentGeometry`, with the one staging destroy/park helper pair | §2.21 / §2.23 |
 | `DeviceReports.hpp` | the report values the device hands out (`ContentCacheCounters`, `RetirementNumbers`, `RecordingNumbers`, `PipelineCacheReport`), one definition shared by the owning unit (`DeviceCore` / `FrameDriver`) and the `Device` facade | §2.4 / §2.11 |
 | `ContentPlanner` | the frame-head resolver: `planCommand` / `planFullscreen` / `resolveTextures` / `resolveImports` over one `ContentPlanner::ResolveContext` (lock proof, command buffer, batch, `FrameAdmissions`, tally), borrowing the three units; writes `FrameHead::DrawPlan` values; resolves the frame-level texture facts once per head (`FrameHead::texture_facts_resolved`) | §2.16 / §2.20 |
 | `ContentDraw` | content / fullscreen recording commands over `FrameHead` plans, the ring-slice writes and set-cache lookups; `setupCall` is the shared per-call prologue of both record verbs | F5 / F6 / F8 / F9 / F12; the state and buffer-binding shadow (`stateCommands()` / `bufferBinds()`, the recording path's witnesses) are its; `DrawScope` is what one pass records with (§2.20) |
 | `FrameAdmissions` | one frame's residency admissions: the `Use` memo, `Build` claims, `Copy` temporaries and borrowed entries; `begin` / `clear` reuse its storage across frames | §2.17 / §2.21 |
-| `ContentImages` | texture revisions (one resident row per `TextureId` via `resident_by_id`), samplers (hash table keyed by `Sampler` value), the 2D/cube stand-ins (per-batch pending copies published on the first `batchCompleted`), the per-driver upload batch (pending copies keyed by `ContentRef`; incremental pending totals; ids minted by `openBatch()` / dropped by `closeBatch()`) and its two outcomes (`batchCompleted` / `batchAbandoned`); format-feature gate (`textureFormatFeatures` / `supportsTextureFormat`); table verbs take the `ContentLock` proof | F7 / §2.21 |
+| `ContentImages` | texture revisions (one resident row per `TextureId` via `resident_by_id`), the 2D/cube stand-ins (per-batch pending copies published on the first `batchCompleted`), the per-driver upload batch (pending copies keyed by `ContentRef`; incremental pending totals; ids minted by `openBatch()` / dropped by `closeBatch()`) and its two outcomes (`batchCompleted` / `batchAbandoned`); format-feature gate (`textureFormatFeatures` / `supportsTextureFormat`); table verbs take the `ContentLock` proof | F7 / §2.21 |
+| `SamplerCache` | the device sampler cache borrowed by `ContentImages`: one `VkSampler` per distinct `Sampler` value in a hash table, the default stand-in sampler, the anisotropy / LOD-bias / count / mirror-clamp limits, the refusal-by-name validation and the `sampler_lookups` witness | F7 / §2.27 |
 | `PassTarget` | WHERE one pass draws: an off-screen set or the window's acquired image, as one value with the facts and the verbs a pass needs | §2.20 |
 | `TargetTable` | host target → object (map + shape + build / rebuild / repair) + the per-frame claims + release / park + the wait-free value snapshot (`peek`) + the device facts a build checks (sample set, colour ceiling, extent ceiling) | F4 / §2.18 / §2.27 |
 | `TargetObjects` | an offscreen target's attachment set: images, views and the layout each one is in (`beginPass` / `endPass`) | F4 |

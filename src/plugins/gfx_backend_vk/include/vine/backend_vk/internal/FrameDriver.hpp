@@ -15,7 +15,6 @@
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
 #include <vine/backend_vk/internal/ContentBatch.hpp>
 #include <vine/backend_vk/internal/ContentDraw.hpp>
-#include <vine/backend_vk/internal/ContentImages.hpp>
 #include <vine/backend_vk/internal/ContentPlanner.hpp>
 #include <vine/backend_vk/internal/DeviceReports.hpp>
 #include <vine/backend_vk/internal/FrameAdmissions.hpp>

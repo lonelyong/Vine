@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -143,7 +142,6 @@ struct ContentPrograms::Impl {
         destination.device_color_formats.assign(source.device_color_formats.begin(), source.device_color_formats.end());
         destination.device_depth_format = source.device_depth_format;
         destination.samples             = source.samples;
-        destination.render_pass_key     = source.render_pass_key;
     }
 
     const VolkDeviceTable* table{ nullptr };
@@ -153,13 +151,13 @@ struct ContentPrograms::Impl {
     VkDevice        device{ VK_NULL_HANDLE };
 
     /**
-     * @brief What the device does with an object a frame may still name (see ContentParkFn).
+     * @brief What the device does with an object a frame may still name (see ContentRetirement).
      *
      * @details
      * - EMPTY DESTROYS AT ONCE, which is correct at both ends of a session: before `initialize` nothing has been
      *   submitted, and during `shutdown` the device has already idled its queue and flushed it.
      */
-    ContentParkFn park{};
+    ContentRetirement retirement{};
 
     /// The set layouts and pipeline layouts the two ABIs use: the content pair (set 0 material/slots/lights, set 1
     /// draw) and the full-screen set (the source's attachments at 0..N-1, lights at 6).
@@ -226,31 +224,6 @@ struct ContentPrograms::Impl {
     bool preload_handed_{ false };
 
     /**
-     * @brief Runs @p destroy now, or parks it with the device until no submitted frame can still name the object.
-     *
-     * @details
-     * - THE DEVICE DECIDES *WHEN*; THIS RECORDER ONLY SAYS *WHAT*. A released entry leaves the table immediately, so
-     *   the residency numbers keep answering the question they are asked ("is this content resident?"), while the
-     *   Vulkan objects behind it live until the device's completion watermark has passed the frame that could still
-     *   read them.
-     * - WITHOUT A QUEUE IT RUNS AT ONCE, which is correct at both ends of a session: before `initialize` nothing has
-     *   been submitted, and during `shutdown` the device has already idled its queue and flushed it (see
-     *   Device::shutdown).
-     *
-     * @param named   The entry whose objects @p destroy will release (the park's share probe; empty = nobody else can
-     *                hold it).
-     * @param destroy What to run when the object may go. It keeps the entry alive, which is what the probe counts.
-     */
-    void releaseLater(std::weak_ptr<const void> named, std::function<void()> destroy)
-    {
-        if (park) {
-            park(std::move(named), std::move(destroy));
-            return;
-        }
-        destroy();
-    }
-
-    /**
      * @brief Withdraws ONE program revision: every compiled variant's modules and every pipeline built for it.
      *
      * @details
@@ -258,7 +231,7 @@ struct ContentPrograms::Impl {
      *   the entries are gone they could never be looked up again - keeping them alive would be a leak nothing can name.
      * - ONE TEXT MAY BE SEVERAL VARIANTS (see `ProgramVariant`), so the entry count is what says how many compiles this
      *   description had; every one of them goes.
-     * - THE OBJECTS ARE PARKED behind their own shares (see `releaseLater`): a submitted frame may still be drawing with
+     * - THE OBJECTS ARE PARKED behind their own shares (see `ContentRetirement`): a submitted frame may still be drawing with
      *   the pipelines this withdrew, and a recording frame may hold the share it resolved. The shader modules are named
      *   by no command buffer once their pipelines exist, so they need no share of their own.
      *
@@ -306,7 +279,7 @@ struct ContentPrograms::Impl {
         for (std::shared_ptr<PipelineHandle>& handle : doomed_pipelines) {
             const std::shared_ptr<PipelineHandle> doomed = std::move(handle);
             const std::weak_ptr<const void>       named  = doomed;
-            releaseLater(named, [table = table, device = device, doomed]() {
+            retirement.releaseLater(named, [table = table, device = device, doomed]() {
                 if (doomed->pipeline != VK_NULL_HANDLE) {
                     table->vkDestroyPipeline(device, doomed->pipeline, nullptr);
                     doomed->pipeline = VK_NULL_HANDLE;
@@ -314,7 +287,7 @@ struct ContentPrograms::Impl {
             });
         }
         if (!modules.empty()) {
-            releaseLater(std::weak_ptr<const void>{}, [table = table, device = device, modules = std::move(modules)]() {
+            retirement.releaseLater(std::weak_ptr<const void>{}, [table = table, device = device, modules = std::move(modules)]() {
                 for (const VkShaderModule module : modules) {
                     table->vkDestroyShaderModule(device, module, nullptr);
                 }
@@ -943,7 +916,7 @@ struct ContentPrograms::Impl {
     {
         // A TEARDOWN DESTROYS, IT DOES NOT PARK: the device has idled its queue before calling this, so nothing can
         // still name what is about to go - and a park here would outlive the queue that would have run it.
-        park = {};
+        retirement.clear();
         if (device != VK_NULL_HANDLE && table != nullptr) {
             destroyPipelines();
             destroyPrograms();
@@ -1180,7 +1153,7 @@ const VolkDeviceTable& ContentPrograms::table() const noexcept
 void ContentPrograms::setRetirement(ContentParkFn park, const ContentLock::Lock& held)
 {
     (void)held;
-    impl->park = std::move(park);
+    impl->retirement.set(std::move(park));
 }
 
 const vn::sptr<const vn::graphics::ShaderProgramDescription>& ContentPrograms::fullscreenVertex() const noexcept

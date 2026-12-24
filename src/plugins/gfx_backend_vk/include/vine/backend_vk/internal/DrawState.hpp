@@ -120,31 +120,6 @@ struct VN_BACKEND_VK_API DeviceFormat {
 };
 
 /**
- * @brief A backend's opaque identity for the render-pass STRUCTURE a pipeline is compatible with.
- *
- * @details
- * - Formats, depth and sample count are not the whole of render-pass compatibility: the pass
- *   structure is part of it too, and what a pass structure is belongs to the device's API. The
- *   backend that builds the render pass therefore states that half as this one value, next to the
- *   facts this layer can compare.
- * - Equal keys mean one compatibility class and a pipeline may be shared; a different key means it
- *   must not be. `kNotStated` (0) means the source did not describe the structure - "not known" must
- *   not read as "the same as anything stated", the rule the device formats follow too.
- * - This layer never interprets the value; it hashes and compares it as part of the pipeline key.
- */
-struct VN_BACKEND_VK_API RenderPassKey {
-    /// "The backend has not stated this class": unknown, and different from every stated class.
-    static constexpr std::uint64_t kNotStated{ 0 };
-
-    std::uint64_t bits{ kNotStated }; // The backend's opaque compatibility identity.
-
-    /** @brief Compares two keys. */
-    bool operator==(const RenderPassKey& other) const noexcept;
-    /** @brief Orders two keys (the pipeline cache keeps a stable map). */
-    bool operator<(const RenderPassKey& other) const noexcept;
-};
-
-/**
  * @brief The part of a target's shape that a pipeline is compiled against.
  *
  * @details
@@ -158,7 +133,7 @@ struct VN_BACKEND_VK_API RenderPassKey {
  * - WHY THE DEVICE FORMATS ARE IN HERE ON TOP OF THE ENGINE'S SPELLING. The engine classifies
  *   attachments as RGBA8 / RGBA16F / RGBA32F, and that vocabulary is a PROJECTION: a window whose
  *   surface is an sRGB BGR8 format and an off-screen target built as a linear RGBA8 image are both
- *   "RGBA8" to it, while the render passes they are used in are incompatible (channel order and
+ *   "RGBA8" to it, while the pipelines they are used with are incompatible (channel order and
  *   colour space are part of a render pass' identity). Measured: with only the engine's spelling in
  *   the key, ONE variant served both passes and the off-screen-compiled pipeline was bound in the
  *   window's render pass (two subpass dependencies against one). The device formats cannot be
@@ -171,10 +146,10 @@ struct VN_BACKEND_VK_API RenderPassKey {
  *   DIFFERENT compatibility from one that reports them, so an unknown never silently merges two
  *   families - what it can do is merge two shapes that are BOTH unknown, which is the behaviour this
  *   key had before the field existed.
- * - WHAT THE LAST FIELD ADDS. The pass STRUCTURE is part of compatibility too, and it belongs to the
- *   device's API - so the backend states it as one opaque RenderPassKey (see RenderPassKey).
+ * - Dynamic rendering states no pass structure: the attachment formats, depth format and sample count
+ *   are the whole compatibility class, so no render-pass key is carried beside them.
  * - What the mismatch LOOKS like on the screen is not evidence: binding a pipeline compiled against
- *   another render pass is undefined behaviour, and the measured run drew the right picture anyway.
+ *   another format is undefined behaviour, and the measured run drew the right picture anyway.
  *   The validation layer's report is the evidence (and the fix is a key, not a picture).
  */
 struct VN_BACKEND_VK_API RenderPassCompatibility {
@@ -183,7 +158,6 @@ struct VN_BACKEND_VK_API RenderPassCompatibility {
     std::vector<DeviceFormat>                              device_color_formats; // The same attachments, as opaque device codes.
     DeviceFormat                                           device_depth_format;  // The device's depth code; kUndefined = no depth.
     std::uint32_t                                          samples{ 1 };         // Sample count.
-    RenderPassKey                                          render_pass_key;      // The backend's compatibility class (pass structure).
 
     /** @brief Compares the whole key. */
     bool operator==(const RenderPassCompatibility& other) const noexcept;

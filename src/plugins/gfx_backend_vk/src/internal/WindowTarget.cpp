@@ -204,7 +204,6 @@ struct WindowTarget::Impl {
         compatibility.depth_format        = RenderTarget::DepthFormat::D24;
         compatibility.device_depth_format = DeviceFormat{ static_cast<std::uint32_t>(kDepthFormat) };
         compatibility.samples             = 1U;
-        compatibility.render_pass_key     = kSingleSubpassRenderPass;
     }
 
     /** @brief Creates the swapchain's views, depth image and layout bookkeeping for the current images. */

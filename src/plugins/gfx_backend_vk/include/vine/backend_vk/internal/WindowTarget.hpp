@@ -57,7 +57,8 @@ struct WindowDevice {
  *   which is why `readColorImage` stays for off-screen targets only; a test that wants the pixels captures the
  *   window, not the target.
  *
- * @warning Not thread-safe: the device drives one frame at a time (the SDK's contract).
+ * @warning Not thread-safe: a presenting frame, a host verb and shutdown reach the window state under the device's
+ *          `body_gate`; off-screen frames may overlap, but a window's state is serialised against them.
  */
 class VN_BACKEND_VK_API WindowTarget final : public vn::graphics::WindowPresentTarget {
   public:

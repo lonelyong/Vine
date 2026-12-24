@@ -109,18 +109,6 @@ deviceDiagnostic(const vn::graphics::DiagnosticSeverity severity, const vn::grap
 class VN_BACKEND_VK_API DeviceCore final {
   public:
     /**
-     * @brief The answers this backend cannot serve, ONE EPISODE EACH (see ReportOnce).
-     *
-     * @details
-     * - A HOST IS TOLD ONCE PER EPISODE, and told again when the condition comes back after a clean run; the type owns
-     *   both halves of that rule (`shouldReport` / `rearm`), so the episode's boundary is a line a reader can point at
-     *   rather than a bare bool reset somewhere else.
-     * - ONE EPISODE PER CONDITION: two refusals sharing a flag means the first one silences the second for the rest of
-     *   the session - the host fixes that wiring and hears nothing about what is actually wrong.
-     */
-    vn::graphics::ReportOnce prepare_target_report{};
-
-    /**
      * @brief The memory pool's refusals, one episode per class (see DeviceCore::noteMemoryRefusal).
      *
      * @details
@@ -161,8 +149,6 @@ class VN_BACKEND_VK_API DeviceCore final {
             internal.rearm();
         }
     };
-
-    MemoryReports memory_reports{};
 
     /**
      * @brief What one @ref submitAndWait did: the submission's number, the driver's two answers and the evidence rules
@@ -591,7 +577,63 @@ class VN_BACKEND_VK_API DeviceCore final {
      */
     vn::graphics::Capabilities capabilities() const noexcept;
 
+    /**
+     * @brief Installs the host sink every built diagnostic is forwarded to (see @ref report).
+     *
+     * @param sink The host's diagnostic route; the `Device` facade installs it once at construction.
+     */
+    void setReportSink(std::function<void(const vn::graphics::RenderDiagnostic&)> sink)
+    {
+        report_sink = std::move(sink);
+    }
+
+    /** @brief Answers whether the logical device exists and has not been lost (the readback verbs' session gate). */
+    bool deviceUp() const noexcept
+    {
+        return device != VK_NULL_HANDLE && !device_lost.load(std::memory_order_relaxed);
+    }
+
+    /** @brief Answers whether the calling thread is currently inside one of this device's frame bodies. */
+    bool insideFrameBody() const noexcept
+    {
+        return body_gate.heldByThisThread();
+    }
+
+    /** @brief Takes the exclusive host gate for a readback, which answers its own refusal value instead of reporting. */
+    [[nodiscard]] FrameGate::Exclusive enterReadbackGate() noexcept
+    {
+        return body_gate.enterExclusive();
+    }
+
+    /** @brief Gets the device's off-screen target table (the readback verbs look records up through it). */
+    TargetTable& targets() noexcept
+    {
+        return target_table;
+    }
+
+    /** @brief Gets the device's off-screen target table for a const reader. */
+    const TargetTable& targets() const noexcept
+    {
+        return target_table;
+    }
+
+    /**
+     * @brief Opens one readback's staging copy against this session's device, pool and queue family.
+     *
+     * @param staging The copy to open.
+     * @param bytes   Bytes the copy needs.
+     * @return What `ReadbackStaging::open` answered.
+     */
+    [[nodiscard]] StagingRefusal openReadbackStaging(ReadbackStaging& staging, VkDeviceSize bytes) noexcept
+    {
+        return staging.open(device_table, device, allocator, queue_family, bytes);
+    }
+
   private:
+    friend class Device;
+    friend class FrameDriver;
+    class SessionOpen;
+
     ///
     /// THE QUEUE'S EXTERNAL SYNCHRONIZATION (Vulkan: host access to a `VkQueue` must be serialized). Two drivers submit
     /// on two threads (S6c-2), and a readback submits from the host's - so every `vkQueueSubmit` and `vkDeviceWaitIdle`
@@ -612,7 +654,12 @@ class VN_BACKEND_VK_API DeviceCore final {
      */
     [[nodiscard]] bool parkRelease(std::weak_ptr<const void> named, std::function<void()> destroy, const SubmissionTimeline& when);
 
-  public:
+  private:
+    /// Build-refusal episode for a prepare naming a foreign target.
+    vn::graphics::ReportOnce prepare_target_report{};
+    /// The memory pool's refusal episodes, one per class (see DeviceCore::noteMemoryRefusal).
+    MemoryReports memory_reports{};
+
     /// The sink a built diagnostic is handed to: the `Device` installs its `RenderDiagnostic` route here.
     std::function<void(const vn::graphics::RenderDiagnostic&)> report_sink{};
 

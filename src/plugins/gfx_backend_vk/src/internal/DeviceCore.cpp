@@ -163,8 +163,12 @@ vn::String messageOf(const char* text)
 } // namespace
 
 // DEFINED HERE, NEXT TO THE DESTRUCTOR: the class holds a unique_ptr<FrameDriver> while FrameDriver is incomplete in
-// the header, so the constructor's member cleanup must be instantiated where FrameDriver.hpp is visible.
-DeviceCore::DeviceCore() = default;
+// the header, so construction and destruction must be instantiated where FrameDriver.hpp is visible. The session is
+// created in the BODY, after every member it borrows (the caches and scratch it reaches) exists.
+DeviceCore::DeviceCore()
+{
+    session = std::make_unique<FrameDriver>(*this);
+}
 
 DeviceCore::~DeviceCore()
 {
@@ -407,9 +411,9 @@ void DeviceCore::releaseLater(std::weak_ptr<const void> named, std::function<voi
     // THE QUEUE IS THE EVIDENCE: armed (a known slot count) means it can date a park, and it needs no driver to
     // exist - an idle device still proves its own last submission (see SubmissionTimeline). The act is handed over BY
     // COPY, because a queue that cannot park must not consume what the fallback below still has to run.
-    if (retirement.parkingAvailable()) {
+    {
         const std::lock_guard<std::mutex> held(timeline_mutex);
-        if (parkRelease(named, destroy, timeline)) {
+        if (retirement.parkingAvailable() && parkRelease(named, destroy, timeline)) {
             return;
         }
     }

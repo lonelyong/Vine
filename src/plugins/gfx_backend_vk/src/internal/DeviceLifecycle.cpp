@@ -38,7 +38,7 @@ using vn::graphics::DiagnosticSeverity;
 namespace
 {
 
-/// @brief The layer this backend asks for whenever the loader has it (see SessionOpen::probeLoader).
+/// @brief The layer this backend asks for whenever the loader has it (see DeviceCore::SessionOpen::probeLoader).
 constexpr const char* kValidationLayerName = "VK_LAYER_KHRONOS_validation";
 
 /**
@@ -266,7 +266,9 @@ void reportFloorRefusal(DeviceCore& owner, const FloorRefusal refusal)
  * - EACH STEP OWNS ITS OWN REFUSAL: it reports the diagnostic and answers false; the caller's `close()` (`DeviceCore`
  *   via `Device::initialize()`'s one failure exit) releases whatever the earlier steps built.
  */
-class SessionOpen
+} // namespace
+
+class DeviceCore::SessionOpen
 {
   public:
     explicit SessionOpen(DeviceCore& core) noexcept
@@ -365,7 +367,7 @@ class SessionOpen
     std::vector<std::byte> initial_pipeline_cache_{};
 };
 
-bool SessionOpen::probeLoader()
+bool DeviceCore::SessionOpen::probeLoader()
 {
     if (volkInitialize() != VK_SUCCESS) {
         core_.report(deviceDiagnostic(DiagnosticSeverity::Error,
@@ -418,7 +420,7 @@ bool SessionOpen::probeLoader()
     return true;
 }
 
-bool SessionOpen::openPresentation()
+bool DeviceCore::SessionOpen::openPresentation()
 {
     // AT LEAST ONE SURFACE API HAS TO EXIST: with none, no window can present and the session runs off-screen. A
     // missing half is not fatal - the handle that needs it is refused where it is named (see `createSurface`).
@@ -430,7 +432,7 @@ bool SessionOpen::openPresentation()
     return core_.windows.prepare(core_.desc.native_handle, has_surface_extension_ && has_platform_extensions);
 }
 
-bool SessionOpen::createInstance()
+bool DeviceCore::SessionOpen::createInstance()
 {
     const bool want_validation = has_validation_;
     const bool want_debug      = want_validation && has_debug_utils_;
@@ -479,14 +481,14 @@ bool SessionOpen::createInstance()
     return true;
 }
 
-void SessionOpen::createSurfaces()
+void DeviceCore::SessionOpen::createSurfaces()
 {
     // THE SURFACES, while the instance is the newest object: a Vulkan surface is created on the instance and is what
     // the physical device is judged against, which is why it exists before the device is picked.
     core_.windows.createSurfaces(core_.instance);
 }
 
-void SessionOpen::installDebugSupport()
+void DeviceCore::SessionOpen::installDebugSupport()
 {
     if (!want_debug_) {
         return;
@@ -510,7 +512,7 @@ void SessionOpen::installDebugSupport()
     core_.debug_object_name = reinterpret_cast<PFN_vkSetDebugUtilsObjectNameEXT>(vkGetInstanceProcAddr(core_.instance, "vkSetDebugUtilsObjectNameEXT"));
 }
 
-bool SessionOpen::consumeInitializeDoor()
+bool DeviceCore::SessionOpen::consumeInitializeDoor()
 {
     // A TEST DOOR (see Device::refuseNextInitializeAfterInstance): the bring-up failure a healthy machine cannot
     // produce - after the instance and the surfaces created on it exist, before any device does - so the no-device
@@ -522,7 +524,7 @@ bool SessionOpen::consumeInitializeDoor()
     return true;
 }
 
-bool SessionOpen::choosePhysicalDevice()
+bool DeviceCore::SessionOpen::choosePhysicalDevice()
 {
     // THE DEVICE: the BEST one that can serve this session (a graphics queue, plus present support when a surface is
     // named) - see deviceTypeRank for why "first" is not the answer. A surface exists only when the session presents
@@ -625,7 +627,7 @@ bool SessionOpen::choosePhysicalDevice()
     return true;
 }
 
-bool SessionOpen::createDevice()
+bool DeviceCore::SessionOpen::createDevice()
 {
     constexpr float         kQueuePriority = 1.0F;
     VkDeviceQueueCreateInfo queue_info{};
@@ -709,7 +711,7 @@ bool SessionOpen::createDevice()
     return true;
 }
 
-bool SessionOpen::createSessionDriver()
+bool DeviceCore::SessionOpen::createSessionDriver()
 {
     // THE FRAME DRIVER: a session owns the command machinery a frame needs, and this device drives its frames through
     // it (see FrameDriver). Its submission timeline is reset here too, which is what arms the park queue.
@@ -737,7 +739,7 @@ bool SessionOpen::createSessionDriver()
     return true;
 }
 
-bool SessionOpen::openMemoryPool()
+bool DeviceCore::SessionOpen::openMemoryPool()
 {
     vkGetPhysicalDeviceMemoryProperties(core_.physical, &core_.memory);
 
@@ -783,14 +785,14 @@ bool SessionOpen::openMemoryPool()
     return true;
 }
 
-void SessionOpen::attachWindows()
+void DeviceCore::SessionOpen::attachWindows()
 {
     // THE TIMESLICE WHERE EACH TARGET IS BOUND: the device (and therefore its tables) exist, so each window's surface
     // can be created and checked against the queue (see DeviceWindows::attachSurfaces).
     core_.windows.attachSurfaces(core_.windowDevice());
 }
 
-void SessionOpen::probeCapabilities()
+void DeviceCore::SessionOpen::probeCapabilities()
 {
     const VkPhysicalDeviceProperties& properties = properties_;
 
@@ -892,7 +894,7 @@ void SessionOpen::probeCapabilities()
     core_.publishCapabilities(caps);
 }
 
-void SessionOpen::loadPipelineCache()
+void DeviceCore::SessionOpen::loadPipelineCache()
 {
     const VkPhysicalDeviceProperties& properties = properties_;
 
@@ -910,7 +912,7 @@ void SessionOpen::loadPipelineCache()
     }
 }
 
-bool SessionOpen::openContentCaches()
+bool DeviceCore::SessionOpen::openContentCaches()
 {
     const VkPhysicalDeviceProperties& properties = properties_;
 
@@ -946,7 +948,7 @@ bool SessionOpen::openContentCaches()
     return true;
 }
 
-bool SessionOpen::createDriverScratch()
+bool DeviceCore::SessionOpen::createDriverScratch()
 {
     // EVERY DRIVER COMES UP WITH THE DEVICE, not only the device's own: a session borrowed before initialize()
     // (R1 - an engine attaches first) gets its command machinery and its frame scratch HERE, where the layouts
@@ -980,7 +982,7 @@ bool SessionOpen::createDriverScratch()
     return true;
 }
 
-void SessionOpen::armRetirement()
+void DeviceCore::SessionOpen::armRetirement()
 {
     // THE PARK QUEUE'S WINDOW: a parked object must outlive the slot that could still name it, so the queue needs the
     // number of frames this device may have in flight. No driver has to exist for that - the watermark counts the
@@ -992,7 +994,7 @@ void SessionOpen::armRetirement()
         [core = &core_](std::weak_ptr<const void> named, std::function<void()> destroy) { core->releaseLater(std::move(named), std::move(destroy)); });
 }
 
-void SessionOpen::openTargetTable()
+void DeviceCore::SessionOpen::openTargetTable()
 {
     // THE TARGET TABLE'S SESSION (see TargetTable::open): the same park seam the caches got, plus the device facts a
     // build compares against - the sample counts, whether a multisampled depth resolves, and WHICH COLOUR FORMATS this
@@ -1022,7 +1024,7 @@ void SessionOpen::openTargetTable()
         });
 }
 
-void SessionOpen::finishBooks()
+void DeviceCore::SessionOpen::finishBooks()
 {
     // WHAT THE RECORDER DID WITH THE FILE, recorded where it will outlive the session (see pipelineCacheReport): the
     // hand-over and any refusal happen ONCE, at creation, and `content.destroy()` is what would erase them.
@@ -1030,8 +1032,6 @@ void SessionOpen::finishBooks()
     core_.cache_books.preload_handed  = core_.caches.pipelineCachePreloadHanded();
     core_.cache_books.preload_refused = core_.caches.pipelineCachePreloadRefused();
 }
-
-} // namespace
 
 bool DeviceCore::open()
 {

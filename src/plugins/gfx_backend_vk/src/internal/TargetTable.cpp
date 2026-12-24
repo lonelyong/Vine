@@ -327,8 +327,7 @@ std::shared_ptr<TargetObjects> TargetTable::ensureLocked(const vn::graphics::Ren
         return nullptr;
     }
     episodes_.samples.rearm(); // a target with a count this device builds: the episode is over
-    wanted.shape.samples         = requested_samples;
-    wanted.shape.render_pass_key = kSingleSubpassRenderPass;
+    wanted.shape.samples = requested_samples;
     // A MULTISAMPLED DEPTH IS RESOLVED ONLY WHEN SOMEBODY READS IT, and a device whose modes cannot resolve it refuses
     // exactly the combination that asks for the resolve (ADR-2026-11-14). `TargetDesc::sampled_depth` is that request:
     // the target owns a single-sample picture (the resolve, `sample0`, so multisampling cannot change the depth a later

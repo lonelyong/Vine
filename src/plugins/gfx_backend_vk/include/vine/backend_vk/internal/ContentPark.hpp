@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <utility>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -25,5 +26,56 @@ VN_BACKEND_VK_NS_BEGIN
  * @see `ContentCaches::setRetirement` (the seam's one setter), `DeviceCore::releaseLater` (the device's answer).
  */
 using ContentParkFn = std::function<void(std::weak_ptr<const void> named, std::function<void()> destroy)>;
+
+/**
+ * @brief A content cache's holder of the park seam: one place that decides whether a release runs now or parks.
+ *
+ * @details
+ * - ONE BODY FOR THE THREE CACHES (`G1` / `G6`): `ContentImages`, `ContentGeometry` and `ContentPrograms` each used
+ *   to carry an identical `park` field plus a `releaseLater` method, and each teardown had to remember to clear the
+ *   seam before destroying its objects. This type owns both halves, so "park when the device is up, destroy now before
+ *   a session exists" cannot be spelled differently by one cache.
+ * - THE SEAM IS SET ONCE AND CLEARED AT TEARDOWN: empty destroys immediately, which is correct before `initialize()`
+ *   and during `shutdown()` once the device has idled its queue and flushed the park queue.
+ */
+class ContentRetirement final {
+  public:
+    /** @brief Builds a retirement holder with no seam: every release destroys immediately. */
+    ContentRetirement() = default;
+
+    /**
+     * @brief Installs the device's park seam.
+     *
+     * @param park The device's park operation, or empty to destroy immediately.
+     */
+    void set(ContentParkFn park)
+    {
+        park_ = std::move(park);
+    }
+
+    /** @brief Clears the seam before teardown so a release recorded afterwards cannot outlive the queue. */
+    void clear() noexcept
+    {
+        park_ = {};
+    }
+
+    /**
+     * @brief Runs @p destroy now, or hands it to the park seam with @p named as the share probe.
+     *
+     * @param named   The entry whose objects @p destroy will release (empty when no frame can hold a share).
+     * @param destroy What to run when the object may go; it keeps the entry alive until then.
+     */
+    void releaseLater(std::weak_ptr<const void> named, std::function<void()> destroy)
+    {
+        if (park_) {
+            park_(std::move(named), std::move(destroy));
+            return;
+        }
+        destroy();
+    }
+
+  private:
+    ContentParkFn park_{};
+};
 
 VN_BACKEND_VK_NS_END

@@ -90,7 +90,8 @@ enum class PipelineCacheRefusal : std::uint8_t
  * - IT DECIDES NOTHING AND REPORTS NOTHING: the refusal is a value the device classifies and reports once per episode;
  *   a cache that cannot be read is a slower start, never a failed session.
  *
- * @warning Not thread-safe, like the rest of the backend: one session at a time, on the thread that drives the device.
+ * @note Stateless in memory: the verbs touch only the paths they are given, and concurrent writers to one directory
+ *       use unique temporary names, so one whole blob wins instead of two writers truncating each other's file.
  */
 struct VN_BACKEND_VK_API PipelineCacheFile {
     /// The file name inside the host's directory (one cache per directory, because the directory is the host's unit).

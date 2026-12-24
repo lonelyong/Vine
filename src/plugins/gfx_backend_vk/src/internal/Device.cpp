@@ -45,17 +45,16 @@ using vn::graphics::SurfaceTargetStatus;
 Device::Device(const DeviceDesc& desc)
   : impl(std::make_unique<DeviceCore>())
 {
-    // THE DRIVER IS CREATED WITH THE DEVICE, not with the Vulkan session: it holds the bookkeeping a report reads
-    // before `initialize()` and after `shutdown()`, and `create()` is what gives it objects.
-    impl->session     = std::make_unique<FrameDriver>(*impl);
-    impl->desc        = desc;
+    // THE DRIVER IS CREATED BY `DeviceCore` WITH THE DEVICE, not with the Vulkan session: it holds the bookkeeping a
+    // report reads before `initialize()` and after `shutdown()`, and `create()` is what gives it objects.
+    impl->desc = desc;
     // THE CREATION INTENT IS ANSWERED BEFORE ANY SESSION EXISTS (see DeviceWindows::presenting): a host reads
     // `capabilities().presentation` before it drives a frame; a session that turns out to serve nothing (no surface
     // extension, a window that would not come up) says so when initialize() answers.
     impl->windows.setMode(desc.presentation);
     // THE HOST'S DIAGNOSTIC SINK: how many drivers' frames report to one host sink is the host's contract, so the
     // core hands every report to this lambda - and `DeviceCore::report` serialises the calls.
-    impl->report_sink = [this](const vn::graphics::RenderDiagnostic& diagnostic) { reportDiagnostic(diagnostic); };
+    impl->setReportSink([this](const vn::graphics::RenderDiagnostic& diagnostic) { reportDiagnostic(diagnostic); });
     // THE HOST'S DIRECTORY, converted ONCE: vn::String carries UTF-8 bytes, and std::filesystem::path is what the file
     // work speaks, so the two meet here instead of at every use.
     if (!desc.cache_directory.empty()) {
@@ -114,7 +113,12 @@ void Device::refuseNextInitializeAfterInstance() noexcept
 void Device::limitSamplerCountForTest(const std::uint32_t max_samplers) noexcept
 {
     // A NUMBER, NOT A VULKAN OBJECT, under the cache's own lock (see the header): a test sets it between frames and the
-    // next sampler state resolved by the frame head is refused past it.
+    // next sampler state resolved by the frame head is refused past it. Called from a frame body the verb is refused
+    // like every other host verb instead of racing the frame head that holds the cache lock.
+    const FrameGate::Exclusive device_lock = impl->enterHostVerb(u8"limitSamplerCountForTest()");
+    if (!device_lock) {
+        return;
+    }
     impl->caches.setMaxSamplerCount(max_samplers);
 }
 

@@ -1,12 +1,9 @@
 #include <vine/backend_vk/internal/ContentImages.hpp>
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <functional>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -19,7 +16,9 @@
 #include <vine/imaging/PixelFormat.hpp>
 
 #include <vine/backend_vk/internal/BarrierPlan.hpp>
+#include <vine/backend_vk/internal/ContentUploadBatch.hpp>
 #include <vine/backend_vk/internal/HostBuffer.hpp>
+#include <vine/backend_vk/internal/SamplerCache.hpp>
 
 VN_BACKEND_VK_NS_BEGIN
 
@@ -65,44 +64,6 @@ VkFormat formatOf(vn::imaging::PixelFormat format) noexcept
     return VK_FORMAT_UNDEFINED;
 }
 
-/** @brief The Vulkan filter for an SDK filter. */
-VkFilter filterOf(vn::graphics::Sampler::Filter filter) noexcept
-{
-    return filter == vn::graphics::Sampler::Filter::Nearest ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
-}
-
-/** @brief The Vulkan mip mode for an SDK mip mode. */
-VkSamplerMipmapMode mipmapModeOf(vn::graphics::Sampler::MipmapMode mode) noexcept
-{
-    return mode == vn::graphics::Sampler::MipmapMode::Nearest ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
-}
-
-/** @brief The Vulkan address mode for an SDK address mode. */
-VkSamplerAddressMode addressModeOf(vn::graphics::Sampler::AddressMode mode) noexcept
-{
-    using AddressMode = vn::graphics::Sampler::AddressMode;
-    switch (mode) {
-    case AddressMode::Repeat: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    case AddressMode::MirroredRepeat: return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT;
-    case AddressMode::ClampToEdge: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    case AddressMode::ClampToBorder: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
-    case AddressMode::MirrorClampToEdge: return VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE;
-    }
-    return VK_SAMPLER_ADDRESS_MODE_REPEAT;
-}
-
-/** @brief The Vulkan border colour for an SDK border colour. */
-VkBorderColor borderColorOf(vn::graphics::Sampler::BorderColor color) noexcept
-{
-    using BorderColor = vn::graphics::Sampler::BorderColor;
-    switch (color) {
-    case BorderColor::TransparentBlack: return VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-    case BorderColor::OpaqueBlack: return VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK;
-    case BorderColor::OpaqueWhite: return VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
-    }
-    return VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
-}
-
 /**
  * @brief Rounds @p offset up to a `VkBufferImageCopy` source offset boundary for @p alignment bytes per texel.
  *
@@ -127,51 +88,6 @@ constexpr VkDeviceSize alignedCopyOffset(const VkDeviceSize offset, const VkDevi
     }
     return ((offset + alignment - 1U) / alignment) * alignment;
 }
-
-/**
- * @brief The hash the sampler cache needs: every field `Sampler::operator==` reads, mixed once.
- *
- * @details
- * - EQUAL VALUES MUST HASH EQUALLY, and `Sampler::operator==` compares floats by value: `-0.0F == +0.0F`, so the
- *   zero is normalized before its bits are read. The cache refuses non-finite values before insertion, so the finite
- *   bit patterns are the only keys it stores; a NaN lookup still misses because equality is false.
- * - THE CACHE IS A HASH TABLE, NOT A LINEAR SCAN (review 55): the device's `maxSamplerAllocationCount` floor is 4000,
- *   and `samplerFor` runs for every textured slot and for the shadow sampler at every frame head, so a linear walk
- *   made the per-draw cost grow with the session's distinct sampler states.
- */
-struct SamplerHash {
-    /**
-     * @brief Hashes @p sampler over exactly the fields its equality reads.
-     *
-     * @param sampler The read state to hash.
-     * @return A stable hash of the state.
-     */
-    std::size_t operator()(const vn::graphics::Sampler& sampler) const noexcept
-    {
-        std::size_t hash = 0;
-        const auto  mix  = [&hash](const std::uint64_t value) noexcept {
-            hash ^= static_cast<std::size_t>(value) + 0x9e3779b97f4a7c15ULL + (hash << 6U) + (hash >> 2U);
-        };
-        const auto bits = [](const float value) noexcept {
-            const float normalized = value == 0.0F ? 0.0F : value;
-            std::uint32_t out      = 0U;
-            std::memcpy(&out, &normalized, sizeof(out));
-            return out;
-        };
-        mix(static_cast<std::uint64_t>(sampler.min_filter));
-        mix(static_cast<std::uint64_t>(sampler.mag_filter));
-        mix(static_cast<std::uint64_t>(sampler.mipmap_mode));
-        mix(static_cast<std::uint64_t>(sampler.address_u));
-        mix(static_cast<std::uint64_t>(sampler.address_v));
-        mix(static_cast<std::uint64_t>(sampler.address_w));
-        mix(static_cast<std::uint64_t>(sampler.border_color));
-        mix(bits(sampler.anisotropy));
-        mix(bits(sampler.lod_bias));
-        mix(bits(sampler.min_lod));
-        mix(bits(sampler.max_lod));
-        return hash;
-    }
-};
 
 } // namespace
 
@@ -202,27 +118,11 @@ struct ContentImages::Impl {
     /// The device's memory pool (borrowed: the device owns it and outlives this cache).
     MemoryAllocator* allocator{ nullptr };
 
-    /// The device's park seam (see ContentParkFn). Empty destroys immediately (before initialize, during teardown).
-    ContentParkFn park{};
-
-    /// The largest anisotropy factor the device honours (see setMaxAnisotropy): a sampler built above it would be an
-    /// invalid create, so the request is clamped here - the same number the capabilities report.
-    float max_anisotropy{ 1.0F };
-
-    /// The largest |mipLodBias| the device accepts (see setMaxSamplerLodBias); the request is clamped to ±it, the same
-    /// number `Capabilities::limits.max_sampler_lod_bias` states.
-    float max_sampler_lod_bias{ 2.0F };
-
-    /// How many samplers the device allows at once (see setMaxSamplerCount): creating the (N+1)th is undefined
-    /// behaviour per the spec's note on `maxSamplerAllocationCount`, so the cache refuses it. 0 = unstated.
-    std::uint32_t max_sampler_count{ 0 };
+    /// The device's park seam (see ContentRetirement). Empty destroys immediately (before initialize, during teardown).
+    ContentRetirement retirement{};
 
     /// The largest texture side the device creates (see setMaxTextureExtent); 0 = unstated, which refuses nothing.
     std::uint32_t max_texture_extent{ 0 };
-
-    /// Whether the device enabled `samplerMirrorClampToEdge` (see setSamplerMirrorClampToEdge): the address mode is
-    /// spec-invalid without it (VUID-VkSamplerCreateInfo-addressModeU-01079), so a sampler asking for it is refused.
-    bool sampler_mirror_clamp_to_edge{ false };
 
     std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<Entry>> textures;
     /// Resident rows by texture id (review 56): the table holds one revision per texture, so the id maps to its current
@@ -243,12 +143,8 @@ struct ContentImages::Impl {
      *   driver's submission. With two frames in flight, the frame that ends first must not free the staging of the
      *   frame that is still recording.
      */
-    struct Batch {
-        /// Pending copies keyed by texture identity: a frame that samples one texture twice finds its own copy in
-        /// O(1) instead of walking every upload the batch recorded (review 55).
-        std::unordered_map<vn::graphics::ContentRef, std::shared_ptr<Entry>> pending;
-        std::vector<std::shared_ptr<Entry>>           retired;
-        std::vector<std::pair<VkBuffer, MemorySlice>> staging;
+    struct Batch final : detail::UploadBatch<vn::graphics::ContentRef, Entry> {
+        std::vector<std::shared_ptr<Entry>> retired;
         /// THIS driver's stand-ins while their copies are unproven, indexed by StandInKind. A second driver that needs
         /// one while the first is still recording gets its own entry and copy instead of binding an image whose copy
         /// only exists in another command buffer (see ensureStandIn / batchCompleted).
@@ -277,7 +173,8 @@ struct ContentImages::Impl {
         std::uint64_t                  bytes{ 0 };               ///< Bytes copied in (the entry's residency weight).
     };
 
-    std::unordered_map<vn::graphics::Sampler, VkSampler, SamplerHash> samplers;
+    /// The device samplers this cache serves and the limits they are created against (see SamplerCache).
+    SamplerCache sampler_cache{};
 
     /// Which of the two 1x1 stand-ins an entry is (see StandIn).
     enum class StandInKind : std::size_t
@@ -297,7 +194,6 @@ struct ContentImages::Impl {
     /// BaseColor slot is absent; a 2D view bound to a cube sampler is a descriptor mismatch even when the slot's
     /// presence bit is clear. Each is an ENTRY like any other, so a frame keeps the view it bound (see TextureView).
     std::array<StandIn, 2U> stand_ins{};
-    VkSampler               stand_in_sampler{ VK_NULL_HANDLE };
 
     /// The numbers a report reads (see Progress): cumulative builds/copies/releases, plus the status counts.
     std::uint64_t built{ 0 };
@@ -308,9 +204,9 @@ struct ContentImages::Impl {
     /// every batch's pending map on each of a frame's content-number reads.
     std::uint32_t pending_count_{ 0 };
     std::uint64_t pending_bytes_{ 0 };
-    /// Cache-lookup witnesses (see Progress): how often the frame head asked for the stand-ins / a sampler.
+    /// Cache-lookup witness (see Progress): how often the frame head asked for the stand-ins (the sampler witness
+    /// lives on SamplerCache).
     std::uint64_t stand_in_requests{ 0 };
-    std::uint64_t sampler_lookups{ 0 };
 
     /** @brief Records one pending copy's bytes in the incremental pending totals. */
     void addPending(const std::uint64_t bytes) noexcept
@@ -358,28 +254,6 @@ struct ContentImages::Impl {
         }
     }
 
-    /**
-     * @brief Runs @p destroy now, or parks it with the device until no submitted frame - and no frame still recording -
-     *        can still name the entry.
-     *
-     * @details
-     * - The same rule the content cache states (see ContentCaches::setRetirement): the cache answers "is this image
-     *   resident", the queue answers "may this object be destroyed", and without a queue - before initialize, or during
-     *   a teardown that already idled the device - the destruction runs at once.
-     *
-     * @param named   The entry whose objects @p destroy will release (the park's share probe; empty = nobody else can
-     *                hold it).
-     * @param destroy What to run when the image may go (it keeps the entry alive until then).
-     */
-    void releaseLater(std::weak_ptr<const void> named, std::function<void()> destroy)
-    {
-        if (park) {
-            park(std::move(named), std::move(destroy));
-            return;
-        }
-        destroy();
-    }
-
     /** @brief Destroys one uploaded image entry (idempotent). */
     void destroyEntry(Entry& entry) const noexcept
     {
@@ -412,7 +286,7 @@ struct ContentImages::Impl {
             return;
         }
         const std::weak_ptr<const void> named = entry;
-        releaseLater(named, [target = this, entry = std::move(entry)]() { target->destroyEntry(*entry); });
+        retirement.releaseLater(named, [target = this, entry = std::move(entry)]() { target->destroyEntry(*entry); });
     }
 
     /**
@@ -423,8 +297,8 @@ struct ContentImages::Impl {
      */
     void parkBuffer(VkBuffer buffer, MemorySlice memory)
     {
-        releaseLater(std::weak_ptr<const void>{},
-                     [target = this, buffer, memory]() mutable { target->destroyBuffer(buffer, memory); });
+        retirement.releaseLater(std::weak_ptr<const void>{},
+                                [target = this, buffer, memory]() mutable { target->destroyBuffer(buffer, memory); });
     }
 
     /**
@@ -896,8 +770,7 @@ bool ContentImages::create(const VolkDeviceTable& table,
     impl->physical  = physical;
     impl->allocator = &allocator;
     // The stand-in sampler reads the 1x1 white stand-in; it is also what an absent slot is sampled with.
-    impl->stand_in_sampler = samplerFor(vn::graphics::Sampler{}, held);
-    if (impl->stand_in_sampler == VK_NULL_HANDLE) {
+    if (!impl->sampler_cache.create(table, device)) {
         destroy(); // a refused stand-in sampler leaves no half-built cache behind (see the header)
         return false;
     }
@@ -907,9 +780,7 @@ bool ContentImages::create(const VolkDeviceTable& table,
 void ContentImages::setMaxAnisotropy(const float max_anisotropy, const ContentLock::Lock& held) noexcept
 {
     (void)held;
-    // BELOW 2 THERE IS NOTHING TO FILTER ANISOTROPICALLY: the value is clamped up to 1 so a caller cannot build a
-    // sampler with a meaningless factor.
-    impl->max_anisotropy = max_anisotropy >= 1.0F ? max_anisotropy : 1.0F;
+    impl->sampler_cache.setMaxAnisotropy(max_anisotropy);
 }
 
 void ContentImages::setMaxTextureExtent(const std::uint32_t max_extent, const ContentLock::Lock& held) noexcept
@@ -921,34 +792,32 @@ void ContentImages::setMaxTextureExtent(const std::uint32_t max_extent, const Co
 void ContentImages::setMaxSamplerLodBias(const float max_lod_bias, const ContentLock::Lock& held) noexcept
 {
     (void)held;
-    // THE SPEC COMPARES THE ABSOLUTE VALUE, so the clamp is symmetric: a device answer below zero is not a smaller
-    // range, it is no range at all, and 0 keeps every bias at 0 rather than inverting the sign.
-    impl->max_sampler_lod_bias = max_lod_bias >= 0.0F ? max_lod_bias : 0.0F;
+    impl->sampler_cache.setMaxSamplerLodBias(max_lod_bias);
 }
 
 void ContentImages::setMaxSamplerCount(const std::uint32_t max_samplers, const ContentLock::Lock& held) noexcept
 {
     (void)held;
-    impl->max_sampler_count = max_samplers;
+    impl->sampler_cache.setMaxSamplerCount(max_samplers);
 }
 
 void ContentImages::setSamplerMirrorClampToEdge(const bool enabled, const ContentLock::Lock& held) noexcept
 {
     (void)held;
-    impl->sampler_mirror_clamp_to_edge = enabled;
+    impl->sampler_cache.setSamplerMirrorClampToEdge(enabled);
 }
 
 void ContentImages::setRetirement(ContentParkFn park, const ContentLock::Lock& held)
 {
     (void)held;
-    impl->park = std::move(park);
+    impl->retirement.set(std::move(park));
 }
 
 void ContentImages::destroy() noexcept
 {
-    // A TEARDOWN DESTROYS, IT DOES NOT PARK (see releaseLater): the device has idled its queue before calling this,
+    // A TEARDOWN DESTROYS, IT DOES NOT PARK (see retirement): the device has idled its queue before calling this,
     // and a park recorded here would outlive the queue that would have run it.
-    impl->park = {};
+    impl->retirement.clear();
     if (impl->device != VK_NULL_HANDLE && impl->table != nullptr) {
         for (auto& [texture, entry] : impl->textures) {
             (void)texture;
@@ -969,18 +838,9 @@ void ContentImages::destroy() noexcept
             for (std::shared_ptr<Impl::Entry>& retired : entry.retired) {
                 impl->destroyEntry(*retired);
             }
-            for (auto& [buffer, memory] : entry.staging) {
-                impl->destroyBuffer(buffer, memory);
-            }
+            entry.destroyStaging([target = impl.get()](VkBuffer& buffer, MemorySlice& memory) { target->destroyBuffer(buffer, memory); });
         }
         impl->batches.clear();
-        for (auto& [sampler, handle] : impl->samplers) {
-            (void)sampler;
-            if (handle != VK_NULL_HANDLE) {
-                impl->table->vkDestroySampler(impl->device, handle, nullptr);
-            }
-        }
-        impl->samplers.clear();
         for (Impl::StandIn& stand_in : impl->stand_ins) {
             if (stand_in.entry) {
                 impl->destroyEntry(*stand_in.entry);
@@ -988,26 +848,20 @@ void ContentImages::destroy() noexcept
             stand_in = Impl::StandIn{};
         }
     }
-    // The stand-in sampler is one of `samplers` (created through samplerFor), so it was destroyed with them.
+    impl->sampler_cache.destroy();
     impl->resident_by_id.clear();
-    impl->stand_in_sampler     = VK_NULL_HANDLE;
-    impl->table                = nullptr;
-    impl->device               = VK_NULL_HANDLE;
-    impl->physical             = VK_NULL_HANDLE;
-    impl->allocator            = nullptr;
-    impl->built                = 0;
-    impl->uploaded_bytes       = 0;
-    impl->released             = 0;
-    impl->bytes_total          = 0;
-    impl->pending_count_       = 0;
-    impl->pending_bytes_       = 0;
-    impl->stand_in_requests    = 0;
-    impl->sampler_lookups      = 0;
-    impl->max_anisotropy       = 1.0F;
-    impl->max_sampler_lod_bias = 2.0F;
-    impl->max_sampler_count    = 0U;
-    impl->max_texture_extent   = 0U;
-    impl->sampler_mirror_clamp_to_edge = false;
+    impl->table              = nullptr;
+    impl->device             = VK_NULL_HANDLE;
+    impl->physical           = VK_NULL_HANDLE;
+    impl->allocator          = nullptr;
+    impl->built              = 0;
+    impl->uploaded_bytes     = 0;
+    impl->released           = 0;
+    impl->bytes_total        = 0;
+    impl->pending_count_     = 0;
+    impl->pending_bytes_     = 0;
+    impl->stand_in_requests  = 0;
+    impl->max_texture_extent = 0U;
 }
 
 ContentImages::Progress ContentImages::progress(const ContentLock::Lock& held) const noexcept
@@ -1020,7 +874,7 @@ ContentImages::Progress ContentImages::progress(const ContentLock::Lock& held) c
     out.live       = static_cast<std::uint32_t>(impl->textures.size());
     out.live_bytes = impl->bytes_total;
     out.stand_in_requests = impl->stand_in_requests;
-    out.sampler_lookups   = impl->sampler_lookups;
+    out.sampler_lookups   = impl->sampler_cache.lookups();
     // WHAT IS NOT PUBLISHED YET: maintained where the pending books change (review 56), so "resident" and "recorded"
     // cannot be the same number by accident and a frame's `contentNumbers()` costs O(1), not O(pending uploads).
     out.pending       = impl->pending_count_;
@@ -1038,7 +892,7 @@ std::size_t ContentImages::releaseTexture(const vn::graphics::Texture& texture, 
     const vn::graphics::ContentRef ref     = texture.ref();
     // EVERY REVISION OF THIS TEXTURE GOES: an announcement names the OBJECT, not one version of it (the rule
     // `ContentGeometry::dropUploads` states for a buffer), so a superseded or pending revision leaves with the
-    // current one. THE IMAGES LEAVE THE TABLE NOW AND THE OBJECTS FOLLOW LATER (see releaseLater): the next frame
+    // current one. THE IMAGES LEAVE THE TABLE NOW AND THE OBJECTS FOLLOW LATER (see ContentRetirement): the next frame
     // uploads the texture again, while a frame that already resolved the view keeps its share until the watermark.
     if (const auto indexed = impl->resident_by_id.find(ref.id); indexed != impl->resident_by_id.end()) {
         const auto resident = impl->textures.find(indexed->second);
@@ -1213,11 +1067,8 @@ void ContentImages::batchCompleted(const BatchId batch, const ContentLock::Lock&
     }
     book.stand_ins = {};
     // THE STAGING BUFFERS MAY GO NOW: only THIS driver's command buffer named them, and its fence has been waited.
-    for (auto& [buffer, memory] : book.staging) {
-        impl->destroyBuffer(buffer, memory);
-    }
-    book.staging.clear();
-    // THE REPLACED IMAGES ARE PARKED, NOT DESTROYED (see releaseLater): another driver's frame may have resolved the
+    book.destroyStaging([target = impl.get()](VkBuffer& buffer, MemorySlice& memory) { target->destroyBuffer(buffer, memory); });
+    // THE REPLACED IMAGES ARE PARKED, NOT DESTROYED (see ContentRetirement): another driver's frame may have resolved the
     // view this driver replaced and still be recording, so only the entry's own share count proves nobody can sample
     // them.
     for (std::shared_ptr<Impl::Entry>& entry : book.retired) {
@@ -1259,10 +1110,7 @@ void ContentImages::batchAbandoned(const BatchId batch, const ContentLock::Lock&
     }
     book.stand_ins = {};
     // THE STAGING IS PARKED FOR THE SAME REASON the images are: the copy that read it may have run.
-    for (auto& [buffer, memory] : book.staging) {
-        impl->parkBuffer(buffer, memory);
-    }
-    book.staging.clear();
+    book.parkStaging([target = impl.get()](const VkBuffer buffer, const MemorySlice memory) { target->parkBuffer(buffer, memory); });
     for (std::shared_ptr<Impl::Entry>& entry : book.retired) {
         impl->parkEntry(std::move(entry));
     }
@@ -1276,8 +1124,8 @@ bool ContentImages::hasPendingUploads(const BatchId batch, const ContentLock::Lo
     // completed", and a pending entry from the same moment until it is published - so either being non-empty means
     // this batch has recorded work that has not run yet.
     const auto found = impl->batches.find(batch);
-    return found != impl->batches.end() && (!found->second.staging.empty() || !found->second.pending.empty() ||
-                                            found->second.stand_ins[0] != nullptr || found->second.stand_ins[1] != nullptr);
+    return found != impl->batches.end() &&
+           (!found->second.empty() || found->second.stand_ins[0] != nullptr || found->second.stand_ins[1] != nullptr);
 }
 
 ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graphics::Texture>& texture,
@@ -1354,96 +1202,7 @@ ContentImages::TextureView ContentImages::viewFor(const vn::sptr<const vn::graph
 VkSampler ContentImages::samplerFor(const vn::graphics::Sampler& sampler, const ContentLock::Lock& held, vn::String* why)
 {
     (void)held;
-    ++impl->sampler_lookups;
-    if (impl->device == VK_NULL_HANDLE || impl->table == nullptr) {
-        return VK_NULL_HANDLE;
-    }
-    if (const auto cached = impl->samplers.find(sampler); cached != impl->samplers.end()) {
-        return cached->second;
-    }
-
-    // A STATE THE DRIVER CANNOT BE HANDED IS REFUSED BY NAME, never mapped to the nearest legal one (see `Sampler`):
-    // a non-finite field makes `vkCreateSampler` a spec-invalid call (and a NaN would also never equal itself, so the
-    // cache would grow one sampler per frame), and an inverted LOD range satisfies no level at all - answering it with
-    // a different range would silently change what the host authored. The caller keeps its default sampler.
-    if (!std::isfinite(sampler.lod_bias) || !std::isfinite(sampler.min_lod) || !std::isfinite(sampler.max_lod) || !std::isfinite(sampler.anisotropy)) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: a sampler states a non-finite lod_bias / min_lod / max_lod / anisotropy value; "
-                              u8"the slot reads with the default sampler");
-        }
-        return VK_NULL_HANDLE;
-    }
-    if (sampler.min_lod > sampler.max_lod) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: a sampler asks for its LOD range to start after it ends (min_lod > max_lod, "
-                              u8"VUID-VkSamplerCreateInfo-maxLod-01973); the slot reads with the default sampler");
-        }
-        return VK_NULL_HANDLE;
-    }
-    const bool mirror_clamp = sampler.address_u == vn::graphics::Sampler::AddressMode::MirrorClampToEdge ||
-                              sampler.address_v == vn::graphics::Sampler::AddressMode::MirrorClampToEdge ||
-                              sampler.address_w == vn::graphics::Sampler::AddressMode::MirrorClampToEdge;
-    if (mirror_clamp && !impl->sampler_mirror_clamp_to_edge) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: a sampler asks for address mode MirrorClampToEdge, which this device does not "
-                              u8"offer (the samplerMirrorClampToEdge feature is not enabled); the slot reads with the "
-                              u8"default sampler");
-        }
-        return VK_NULL_HANDLE;
-    }
-    // THE DEVICE'S SAMPLER COUNT IS A CORRECTNESS BOUND, not a cost: the spec's note on `maxSamplerAllocationCount`
-    // says exceeding it is undefined behaviour, so the state that would be the (N+1)th is refused rather than created.
-    // Samplers are never evicted: a cached descriptor set (and an in-flight frame) may still name one, and proving
-    // otherwise would need a lifetime protocol with no consumer today (see `vk-backend.md` 2.27).
-    if (impl->max_sampler_count != 0U && impl->samplers.size() >= static_cast<std::size_t>(impl->max_sampler_count)) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: this device holds at most ") + vn::String::number(static_cast<unsigned long long>(impl->max_sampler_count)) +
-                   u8" sampler states and every one is in use; the slot reads with the default sampler "
-                   u8"(see Capabilities::limits.max_sampler_count)";
-        }
-        return VK_NULL_HANDLE;
-    }
-
-    VkSamplerCreateInfo info{};
-    info.sType                   = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    info.magFilter               = filterOf(sampler.mag_filter);
-    // THE MIPMAP AXIS IS `mipmapMode`'S, NOT THE MIN FILTER'S (Vulkan's composition, unlike OpenGL's single enum):
-    // `minFilter` filters WITHIN a level and `mipmapMode` BETWEEN two (the spec's OpenGL-mapping note pairs
-    // `VK_FILTER_LINEAR` + `MIPMAP_MODE_NEAREST` with `GL_LINEAR_MIPMAP_NEAREST`), while `minLod` / `maxLod` /
-    // `mipLodBias` below choose the level - Vulkan always mip-selects when the view has levels. So the base
-    // spelling here is the whole mapping, and a `VK_FILTER_*_MIPMAP_*` value would state the mip half twice.
-    // A host pins the base level with `maxLod = 0` (the spec defines that as always-magnification, so the MAG
-    // filter is what such a sampler applies). Witness: `VkContentDrawTest.ASamplerReadsTheMipLevelItsLodClampNames`.
-    info.minFilter               = filterOf(sampler.min_filter);
-    info.mipmapMode              = mipmapModeOf(sampler.mipmap_mode);
-    info.addressModeU            = addressModeOf(sampler.address_u);
-    info.addressModeV            = addressModeOf(sampler.address_v);
-    info.addressModeW            = addressModeOf(sampler.address_w);
-    info.borderColor             = borderColorOf(sampler.border_color);
-    // THE REQUESTS ARE CLAMPED, NEVER SILENTLY IGNORED: a factor above the device's maximum, or a bias whose
-    // magnitude is past `maxSamplerLodBias`, is an invalid sampler (`VUID-VkSamplerCreateInfo-maxAnisotropy-01728`,
-    // `VUID-VkSamplerCreateInfo-mipLodBias-01069`), so the answer is the device's best - and 1 (feature off) keeps
-    // `anisotropyEnable` false, which is what the spec requires beside a maximum of 1.
-    const float anisotropy       = std::clamp(sampler.anisotropy, 1.0F, impl->max_anisotropy);
-    const float lod_bias         = std::clamp(sampler.lod_bias, -impl->max_sampler_lod_bias, impl->max_sampler_lod_bias);
-    info.anisotropyEnable        = anisotropy > 1.0F ? VK_TRUE : VK_FALSE;
-    info.maxAnisotropy           = anisotropy;
-    info.compareEnable           = VK_FALSE;
-    info.compareOp               = VK_COMPARE_OP_NEVER;
-    info.minLod                  = sampler.min_lod;
-    info.maxLod                  = sampler.max_lod;
-    info.mipLodBias              = lod_bias;
-    info.unnormalizedCoordinates = VK_FALSE;
-
-    VkSampler handle = VK_NULL_HANDLE;
-    if (impl->table->vkCreateSampler(impl->device, &info, nullptr, &handle) != VK_SUCCESS) {
-        if (why != nullptr) {
-            *why = vn::String(u8"vk: vkCreateSampler refused the sampler state (see the loader's report)");
-        }
-        return VK_NULL_HANDLE;
-    }
-    impl->samplers.emplace(sampler, handle);
-    return handle;
+    return impl->sampler_cache.samplerFor(sampler, why);
 }
 
 ContentImages::StandInViews
@@ -1476,7 +1235,7 @@ VkImageView ContentImages::standInCubeView(const ContentLock::Lock& held) const 
 VkSampler ContentImages::standInSampler(const ContentLock::Lock& held) const noexcept
 {
     (void)held;
-    return impl->stand_in_sampler;
+    return impl->sampler_cache.standIn();
 }
 
 VN_BACKEND_VK_NS_END

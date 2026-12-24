@@ -30,20 +30,10 @@ bool DeviceFormat::operator<(const DeviceFormat& other) const noexcept
     return code < other.code;
 }
 
-bool RenderPassKey::operator==(const RenderPassKey& other) const noexcept
-{
-    return bits == other.bits;
-}
-
-bool RenderPassKey::operator<(const RenderPassKey& other) const noexcept
-{
-    return bits < other.bits;
-}
-
 bool RenderPassCompatibility::operator==(const RenderPassCompatibility& other) const noexcept
 {
     return color_formats == other.color_formats && depth_format == other.depth_format && device_color_formats == other.device_color_formats &&
-           device_depth_format == other.device_depth_format && samples == other.samples && render_pass_key == other.render_pass_key;
+           device_depth_format == other.device_depth_format && samples == other.samples;
 }
 
 bool PipelineKey::operator==(const PipelineKey& other) const noexcept
@@ -93,7 +83,6 @@ std::size_t PipelineKeyHash::operator()(const PipelineKey& key) const noexcept
     }
     mix(key.compatibility.device_depth_format.code);
     mix(key.compatibility.samples);
-    mix(key.compatibility.render_pass_key.bits);
     mix(key.depth_sampleable ? 1U : 0U);
     mix(key.sampled_color_count);
     mix(key.sampled_depth_count);
@@ -113,8 +102,7 @@ std::span<const KeyAuditEntry> keyAuditTable() noexcept
         {
          { "VertexLayoutKey", "one slot per declared attribute, IN BINDING ORDER: its location and its component count (the format) - \"which channels\" alone would share a pipeline across two widths" },
          { "RenderPassCompatibility",
-            "colour formats + depth format (or none) + the same attachments as OPAQUE DEVICE format codes + samples "
-            "+ the backend's render-pass key (the pass structure)" },
+            "colour formats + depth format (or none) + the same attachments as OPAQUE DEVICE format codes + samples" },
          { "PipelineKey",
             "program IDENTITY + revision + draw kind (content or full-screen) + vertex layout + compatibility + depth "
             "sampleability + sampled colour attachment count + sampled DEPTH count + the program VARIANT (the "
@@ -126,8 +114,8 @@ std::span<const KeyAuditEntry> keyAuditTable() noexcept
             "draw with set commands" },
          { "InstanceRecord", "model matrix + opacity + material identity + revision - per frame data" },
          { "TargetDesc.shape",
-            "attachment formats (the engine's spelling AND the device's opaque codes) + depth format + samples + "
-            "the backend's render-pass key - NEVER an extent" },
+            "attachment formats (the engine's spelling AND the device's opaque codes) + depth format + samples - "
+            "NEVER an extent" },
          }
     };
     return kAudit;

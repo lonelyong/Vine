@@ -115,10 +115,10 @@ vn::graphics::ReadbackResult<T> readImage(DeviceCore&                        cor
     // A READBACK ASKED FROM INSIDE A FRAME WOULD WAIT FOR THAT SAME FRAME (see DeviceCore::body_gate): it is refused,
     // not hung. `Failed` says the verb did not run; a hook or a sink calling back into the device is a host protocol
     // violation, not a device fact worth a report on the frame's diagnostic channel.
-    if (core.body_gate.heldByThisThread()) {
+    if (core.insideFrameBody()) {
         return fail(ReadbackStatus::Failed);
     }
-    if (!(core.device != VK_NULL_HANDLE && !core.device_lost)) {
+    if (!core.deviceUp()) {
         return fail(ReadbackStatus::Failed);
     }
     if (target == nullptr) {
@@ -130,7 +130,7 @@ vn::graphics::ReadbackResult<T> readImage(DeviceCore&                        cor
     // and the device's own ability to copy to the host at all. A frame may rebuild the target while this verb waits
     // below, so every answer is checked AGAIN under the gate; this pass only spares the device the stop, which is the
     // rule a refusal owes a caller.
-    if (const ReadbackStatus status = peek_check(core.target_table.peek(target)); status != ReadbackStatus::Ok) {
+    if (const ReadbackStatus status = peek_check(core.targets().peek(target)); status != ReadbackStatus::Ok) {
         return fail(status);
     }
 
@@ -138,19 +138,19 @@ vn::graphics::ReadbackResult<T> readImage(DeviceCore&                        cor
     // "between frames" is not a moment the host can see, so the gate says "no frame body runs while this verb runs" -
     // it waits for the frames in flight, not for a session. THE COMMAND MACHINERY IS THE READBACK'S OWN (see
     // ReadbackStaging): nothing here borrows a driver's command pool, fence or ring.
-    const FrameGate::Exclusive device_lock = core.body_gate.enterExclusive();
+    const FrameGate::Exclusive device_lock = core.enterReadbackGate();
     if (!device_lock) {
         return fail(ReadbackStatus::Failed); // the guard above covers this thread; a refused gate is still a refusal
     }
     // ONE COUNTED DEVICE STOP per readback (F7): this is the counter the host reads, and the same counter the device's
     // other destructive idles raise (G6). A refusal answered above never reaches this line.
     core.noteDeviceWait();
-    if (!(core.device != VK_NULL_HANDLE && !core.device_lost)) {
+    if (!core.deviceUp()) {
         return fail(ReadbackStatus::Failed); // the device went down while this verb waited for the gate
     }
 
     // THE AUTHORITATIVE LOOK: the frames that ran while this verb waited may have rebuilt or replaced the target.
-    const std::shared_ptr<TargetObjects> entry = core.target_table.lookup(target);
+    const std::shared_ptr<TargetObjects> entry = core.targets().lookup(target);
     if (entry == nullptr || !entry->built()) {
         return fail(ReadbackStatus::NotReady);
     }
@@ -165,7 +165,7 @@ vn::graphics::ReadbackResult<T> readImage(DeviceCore&                        cor
     // THE COPY MECHANISM IS ReadbackStaging's (its own command pool and fence, the staging buffer, submit, wait,
     // mapping); the verb says WHAT to copy and what the bytes mean.
     ReadbackStaging      staging;
-    const StagingRefusal opened = staging.open(core.device_table, core.device, core.allocator, core.queue_family, bytes);
+    const StagingRefusal opened = core.openReadbackStaging(staging, bytes);
     if (opened == StagingRefusal::Unsupported) {
         return fail(ReadbackStatus::Unsupported); // no host-visible coherent memory: this device cannot copy to the host
     }

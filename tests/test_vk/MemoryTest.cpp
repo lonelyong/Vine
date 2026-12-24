@@ -1157,7 +1157,7 @@ TEST(VkMemoryAllocatorTest, EveryMemoryPurposeHasItsOwnClauseAndStreamNamesDevic
 
     vn::backend_vk::DeviceCore core;
     std::vector<vn::graphics::RenderDiagnostic> reported;
-    core.report_sink = [&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); };
+    core.setReportSink([&reported](const vn::graphics::RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
     vn::backend_vk::MemoryRefusalReport report;
     report.refusal         = vn::backend_vk::MemoryRefusal::OutOfMemory;
     report.driver_result   = VK_ERROR_OUT_OF_DEVICE_MEMORY;

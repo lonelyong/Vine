@@ -49,8 +49,9 @@ VN_BACKEND_VK_NS_BEGIN
  *   instead of an address that has to be re-validated by every caller. The table compares refs.
  *
  * @warning Thread-safe as an object (one small mutex per verb), NOT as a permission to call `admit` per draw: the
- *          design's `C3` wants device cache reads at the frame START and a recording path that takes no lock. Until
- *          the frame-start snapshot lands (`S6`), this table is claimed once per build, not once per draw.
+ *          design's `C3` wants device cache reads at the frame START and a recording path that takes no lock. The
+ *          frame-head snapshot is `FrameAdmissions`' `Use` memo, so a frame asks for one geometry once per head, not
+ *          once per draw.
  *
  * @see `.ai/design/graphics-sessions.md` §2.4 (the three rules), §3.1.4 (F4), §9.3 step S4.
  */

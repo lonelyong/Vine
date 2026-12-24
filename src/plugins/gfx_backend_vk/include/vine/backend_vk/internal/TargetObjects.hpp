@@ -20,19 +20,6 @@
 VN_BACKEND_VK_NS_BEGIN
 
 /**
- * @brief The render-pass key every target of this backend states: one attachment set, no structure variants.
- *
- * @details
- * - This backend's passes each render into ONE attachment set in one instance, so every pair of its targets that agrees
- *   on formats/depth/samples is compatible - and one non-zero class states that. 0 is RenderPassKey's "not stated",
- *   which a plan that never learned the shape keeps; the two must not compare equal.
- * - THE KEY SURVIVES DYNAMIC RENDERING. It is a PIPELINE cache key fact (the attachment set a pipeline was built for),
- *   not a `VkRenderPass` handle: since Vulkan 1.3 states the attachments on the command buffer, the set is named by
- *   the compatibility the key belongs to (see `ContentPrograms` and `DynamicRendering`).
- */
-inline constexpr RenderPassKey kSingleSubpassRenderPass{ 1U };
-
-/**
  * @brief One off-screen target's Vulkan objects: the images a pass draws into and the layouts they are in.
  *
  * @details

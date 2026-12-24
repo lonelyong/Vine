@@ -45,15 +45,16 @@ std::uint32_t textureFormatFeatures() noexcept;
 bool supportsTextureFormat(std::uint32_t optimal_tiling_features) noexcept;
 
 /**
- * @brief The content path's sampled images: `Texture` objects uploaded once per revision, and the samplers that read
- *        them.
+ * @brief The content path's sampled images: `Texture` objects uploaded once per revision, the stand-ins absent slots
+ *        bind, and the upload batches that fill them.
  *
  * @details
  * - WHAT IT OWNS. A `VkImage`, the `MemorySlice` it is bound into and a `VkImageView` per texture REVISION (keyed by
  *   the texture's IDENTITY - `Texture::ref()`, its `(id, revision)` - with a WEAK HANDLE of it so an entry can learn
- *   that the texture ended), a `VkSampler` per distinct `Sampler` value (a hash table keyed by the value, review 55),
- *   and the 1x1 white 2D and cube images every absent material slot is bound to. The memory itself is the device
- *   pool's (see MemoryAllocator), not this cache's.
+ *   that the texture ended), and the 1x1 white 2D and cube images every absent material slot is bound to. The memory
+ *   itself is the device pool's (see MemoryAllocator), not this cache's. The device samplers that read these images
+ *   are `SamplerCache`'s (borrowed here and kept under the same `ContentLock`), so the image lifecycle names none of
+ *   the sampler limits or validation.
  * - IT NAMES THE TEXTURE, IT DOES NOT HOLD IT (`N11` superseded). A share would keep the texture alive for as long as
  *   its image is cached, so the cache could never learn that the host let go - the exact silence the frame-end sweep
  *   exists to break. The weak handle answers "did it end" without owning; the KEY answers "which value is this" and is
@@ -91,7 +92,8 @@ bool supportsTextureFormat(std::uint32_t optimal_tiling_features) noexcept;
  * - A texture that cannot be represented (a depth format, say) is reported once through @p why and treated as absent;
  *   the rest of the draw still happens.
  *
- * @note Not thread-safe: one frame at a time, on the thread that records it (the backend's contract).
+ * @note Shared by every frame driver under the device's one `ContentLock`: every table verb takes the lock proof, so
+ *       two concurrent frames resolve and upload safely while the recording path itself names no cache entry.
  */
 class VN_BACKEND_VK_API ContentImages final {
   public:
