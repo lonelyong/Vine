@@ -157,10 +157,9 @@ constexpr TypeF<T> safeMultiply(T first, T second)
  * - For integer types: promoted to double first, then calculated.
  */
 template <Arithmetic T, Arithmetic... Rest>
+    requires((std::is_same_v<T, Rest> && ...))
 constexpr TypeF<T> safeLengthSquared(T first, Rest... rest)
 {
-    // static_assert((std::is_same_v<T, Rest> && ...), "All parameters must have type T");
-
     if constexpr (FP<T>) {
         return first * first + (... + (rest * rest));
     }
@@ -182,6 +181,7 @@ constexpr TypeF<T> safeLengthSquared(T first, Rest... rest)
  * - For integer types: promoted to double first, then calculated.
  */
 template <Arithmetic T, Arithmetic... Rest>
+    requires((std::is_same_v<T, Rest> && ...))
 constexpr TypeF<T> safeLength(T first, Rest... rest)
 {
     if constexpr (FP<T>) {

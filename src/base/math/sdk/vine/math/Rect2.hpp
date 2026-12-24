@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <numeric>
 
 #include "Point2.hpp"
 #include "Vector2.hpp"
@@ -91,13 +92,13 @@ class Rect2 {
         return Point2<T>(xmax, ymax);
     }
 
-    /** @brief Width (xmax - xmin), negative if inverted. */
+    /** @brief Width (xmax - xmin), negative if inverted. Integral corners can overflow T at extreme ranges. */
     constexpr T width() const
     {
         return xmax - xmin;
     }
 
-    /** @brief Height (ymax - ymin), negative if inverted. */
+    /** @brief Height (ymax - ymin), negative if inverted. Integral corners can overflow T at extreme ranges. */
     constexpr T height() const
     {
         return ymax - ymin;
@@ -112,7 +113,7 @@ class Rect2 {
     /** @brief Center point. */
     constexpr Point2<T> center() const
     {
-        return Point2<T>((xmin + xmax) / T(2), (ymin + ymax) / T(2));
+        return Point2<T>(std::midpoint(xmin, xmax), std::midpoint(ymin, ymax));
     }
 
     /* ---- queries ---- */
@@ -163,7 +164,7 @@ class Rect2 {
      */
     constexpr bool isZero(T eps) const requires(Real<T>)
     {
-        return math::isZero<T>(width(), eps) && math::isZero<T>(height(), eps);
+        return math::isEqual(xmax, xmin, eps) && math::isEqual(ymax, ymin, eps);
     }
 
     /**

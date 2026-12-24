@@ -167,6 +167,56 @@ TEST(Matrix3x3, equalityIsExact)
     EXPECT_TRUE(a != c);
 }
 
+TEST(Matrix3x3, preMultiAndPostMultiAreAliasSafe)
+{
+    const Mat3d m(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0);
+    const Mat3d expected = m * m;
+
+    Mat3d pre = m;
+    pre.preMulti(pre);
+    Mat3d post = m;
+    post.postMulti(post);
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            EXPECT_DOUBLE_EQ(pre(i, j), expected(i, j));
+            EXPECT_DOUBLE_EQ(post(i, j), expected(i, j));
+        }
+    }
+}
+
+TEST(Matrix3x3, invertHandlesLargeAffineTranslation)
+{
+    const Mat3d m   = translate(Vec2d(1.0e100, -1.0e100));
+    Mat3d       inv = m;
+    ASSERT_TRUE(inv.invert());
+    EXPECT_DOUBLE_EQ(inv(0, 0), 1.0);
+    EXPECT_DOUBLE_EQ(inv(1, 1), 1.0);
+    EXPECT_DOUBLE_EQ(inv(0, 2), -1.0e100);
+    EXPECT_DOUBLE_EQ(inv(1, 2), 1.0e100);
+
+    const Mat3d id = m * inv;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            EXPECT_NEAR(id(i, j), (i == j) ? 1.0 : 0.0, 1e-12);
+
+    Matrix3x3<double, RowMajor> row_major = translate<double, RowMajor>(Vec2d(1.0e100, -1.0e100));
+    ASSERT_TRUE(row_major.invert());
+    EXPECT_DOUBLE_EQ(row_major(0, 2), -1.0e100);
+}
+
+TEST(Matrix3x3, invertNonAffineUsesGeneralPath)
+{
+    Mat3d m;
+    m(2, 0) = 0.5;
+
+    Mat3d inv = m;
+    ASSERT_TRUE(inv.invert());
+    const Mat3d id = m * inv;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            EXPECT_NEAR(id(i, j), (i == j) ? 1.0 : 0.0, 1e-12);
+}
+
 TEST(Matrix3x3, rowMajorStorage)
 {
     Matrix3x3<double, RowMajor> m(1, 2, 3, 4, 5, 6, 7, 8, 9);

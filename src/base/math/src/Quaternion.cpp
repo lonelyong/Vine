@@ -1,6 +1,7 @@
 ﻿#include <vine/math/Quaternion.hpp>
 
 #include <cmath>
+#include <limits>
 
 #include <vine/math/Point3.hpp>
 
@@ -61,14 +62,25 @@ TMPL_PREFIX void Quaternion<T>::makeRotate(const Vector3<T>& from, const Vector3
     else if (dot < T(-1))
         dot = T(-1);
 
-    const Vector3<T> cross  = f.cross(t);
-    const T          scalar = T(1) + dot;
+    const Vector3<T> cross     = f.cross(t);
+    const T          scalar    = T(1) + dot;
+    const T          cross_len2 = cross.length2();
+    const T          len2      = cross_len2 + scalar * scalar;
 
-    // Exact anti-parallel directions need an arbitrary perpendicular axis.
-    // A zero-length input normalizes to zero, yielding dot = 0 and the identity
-    // through the general branch below.
-    const T len2 = cross.length2() + scalar * scalar;
-    if (len2 == T(0)) {
+    if (!math::isFinite(len2)) {
+        // Non-finite input propagates through the components rather than becoming a
+        // silent identity.
+        x = cross.x;
+        y = cross.y;
+        z = cross.z;
+        w = scalar;
+        return;
+    }
+
+    // Normalization can round an exact half-turn to 1 + dot = O(epsilon); the
+    // cross magnitude, not len2 == 0, decides whether the turn has a direction.
+    const T axis_tolerance = T(8) * std::numeric_limits<T>::epsilon();
+    if (dot < T(0) && cross_len2 <= axis_tolerance * axis_tolerance) {
         const T ax = std::abs(f.x);
         const T ay = std::abs(f.y);
         const T az = std::abs(f.z);
@@ -89,7 +101,7 @@ TMPL_PREFIX void Quaternion<T>::makeRotate(const Vector3<T>& from, const Vector3
         return;
     }
 
-    if (math::isFinite(len2) && len2 > T(0)) {
+    if (len2 > T(0)) {
         const T inv = T(1) / std::sqrt(len2);
         x           = cross.x * inv;
         y           = cross.y * inv;
@@ -98,8 +110,6 @@ TMPL_PREFIX void Quaternion<T>::makeRotate(const Vector3<T>& from, const Vector3
         return;
     }
 
-    // Non-finite input propagates through the components rather than becoming a
-    // silent identity.
     x = cross.x;
     y = cross.y;
     z = cross.z;
@@ -120,6 +130,11 @@ TMPL_PREFIX void Quaternion<T>::getRotate(T& o_angle, Vector3<T>& o_axis) const
         qz = -qz;
         qw = -qw;
     }
+
+    // Canonicalize the scalar's signed zero: with a zero vector, atan2(+0, -0)
+    // would report a full turn instead of the identity angle 0.
+    if (qw == T(0))
+        qw = T(0);
 
     // 2 * atan2(sin(θ/2), cos(θ/2)) stays accurate near identity, unlike acos(w).
     const T s     = math::safeLength(qx, qy, qz);

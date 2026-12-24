@@ -100,6 +100,74 @@ TEST(Transform3, rotateUsesDirectionNotAxisMagnitude)
     EXPECT_TRUE(rotate(Vec3d(0.0, 0.0, 0.0), half_pi).isIdentity());
 }
 
+TEST(Transform3, rotateFromToHandlesArbitraryAntiParallelDirections)
+{
+    const Vec3d from(2.0, 11.0, 11.0);
+    const Vec3d to(-2.0, -11.0, -11.0);
+
+    const Mat4d rotation = rotate(from, to);
+    const Vec3d unit_from = from.normalized();
+    const Vec3d image     = rotation * unit_from;
+
+    EXPECT_NEAR(image.x, -unit_from.x, 1e-12);
+    EXPECT_NEAR(image.y, -unit_from.y, 1e-12);
+    EXPECT_NEAR(image.z, -unit_from.z, 1e-12);
+    EXPECT_TRUE(rotation.isRigid(1e-12));
+}
+
+TEST(Transform3, RowMajorSupportsRotateFromToAndMatrix3x3VectorTransform)
+{
+    const Quatd source(0.7, Vec3d(1.0, -2.0, 0.5).normalized());
+
+    const Matrix4x4<double, RowMajor> row_rotation =
+        rotate<double, RowMajor>(Vec3d(1.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
+    const Vec3d row_image = row_rotation * Vec3d(1.0, 0.0, 0.0);
+    EXPECT_NEAR(row_image.x, 0.0, 1e-12);
+    EXPECT_NEAR(row_image.y, 1.0, 1e-12);
+
+    const Matrix4x4<double, RowMajor> row_quaternion = rotate<double, RowMajor>(source);
+    const Vec3d                       expected_quaternion = rotate(source) * Vec3d(1.0, 0.0, 0.0);
+    const Vec3d                       actual_quaternion   = row_quaternion * Vec3d(1.0, 0.0, 0.0);
+    EXPECT_NEAR(actual_quaternion.x, expected_quaternion.x, 1e-12);
+    EXPECT_NEAR(actual_quaternion.y, expected_quaternion.y, 1e-12);
+    EXPECT_NEAR(actual_quaternion.z, expected_quaternion.z, 1e-12);
+
+    const Matrix3x3<double, RowMajor> row_linear = rotate3x3<double, RowMajor>(source);
+    const Vec3d                       expected   = rotate3x3(source) * Vec3d(1.0, 0.0, 0.0);
+    const Vec3d                       actual     = row_linear * Vec3d(1.0, 0.0, 0.0);
+    EXPECT_NEAR(actual.x, expected.x, 1e-12);
+    EXPECT_NEAR(actual.y, expected.y, 1e-12);
+    EXPECT_NEAR(actual.z, expected.z, 1e-12);
+}
+
+TEST(Transform3, matrix4x4MatchesQuaternionRotationAndTranslation)
+{
+    const Quatd   rotation(0.6, Vec3d(1.0, 2.0, 3.0).normalized());
+    const Point3d translation(4.0, -5.0, 6.0);
+    const Isometry3d iso(translation, rotation);
+
+    const Mat4d expected = translate(translation.toVector()) * rotate(rotation);
+    const Mat4d actual   = matrix4x4(iso);
+    for (int row = 0; row < 4; ++row)
+        for (int column = 0; column < 4; ++column)
+            EXPECT_NEAR(actual(row, column), expected(row, column), 1e-12);
+
+    const Matrix4x4<double, RowMajor> row_major = matrix4x4<double, RowMajor>(iso);
+    for (int row = 0; row < 4; ++row)
+        for (int column = 0; column < 4; ++column)
+            EXPECT_NEAR(row_major(row, column), actual(row, column), 1e-12);
+}
+
+TEST(Transform3, lookAtKeepsTiltedUpBeyondLinearTolerance)
+{
+    const double tilt = 1.0e-5;
+    const Mat4d  view = lookAt(Point3d(0.0, 0.0, 0.0), Point3d(0.0, 0.0, -1.0), Vec3d(0.0, std::sin(tilt), std::cos(tilt)));
+
+    EXPECT_NEAR(view(0, 0), 1.0, 1e-6);
+    EXPECT_NEAR(view(1, 1), 1.0, 1e-6);
+    EXPECT_TRUE(view.isRigid(1e-12));
+}
+
 TEST(Transform3, lookAtHasExplicitDegenerateAndScaleIndependentBehavior)
 {
     const Point3d eye(1.0, 2.0, 3.0);

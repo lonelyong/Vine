@@ -73,7 +73,8 @@ class Matrix3x3 {
     constexpr Matrix3x3() noexcept
       : vecs{}
     {
-        makeIdentity();
+        // vecs{} already value-initializes every component to T(0).
+        data[0] = data[4] = data[8] = T(1);
     }
 
     /**
@@ -137,10 +138,12 @@ class Matrix3x3 {
     constexpr Matrix3x3& preMulti(const Matrix3x3& left)
     {
         auto old = *this;
+        // m.preMulti(m) is allowed: the left operand then reads the saved copy.
+        const Matrix3x3& lhs = (&left == this) ? old : left;
         for (int j = 0; j < 3; ++j)
             for (int i = 0; i < 3; ++i) {
                 T v = T(0);
-                for (int k = 0; k < 3; ++k) v += left.element(i, k) * old.element(k, j);
+                for (int k = 0; k < 3; ++k) v += lhs.element(i, k) * old.element(k, j);
                 element(i, j) = v;
             }
         return *this;
@@ -152,10 +155,12 @@ class Matrix3x3 {
     constexpr Matrix3x3& postMulti(const Matrix3x3& right)
     {
         auto old = *this;
+        // m.postMulti(m) is allowed: the right operand then reads the saved copy.
+        const Matrix3x3& rhs = (&right == this) ? old : right;
         for (int j = 0; j < 3; ++j)
             for (int i = 0; i < 3; ++i) {
                 T v = T(0);
-                for (int k = 0; k < 3; ++k) v += old.element(i, k) * right.element(k, j);
+                for (int k = 0; k < 3; ++k) v += old.element(i, k) * rhs.element(k, j);
                 element(i, j) = v;
             }
         return *this;

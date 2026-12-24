@@ -14,10 +14,9 @@
  * @details
  * - Every module may depend on `math`, and `math` depends on nothing but `global` / `core`; nothing here may name a
  *   curve, a surface or a renderer.
- * - Two sub-namespaces live inside it and are opened by hand in their own headers rather than by a macro here:
- *   `numeric` holds numerical *processes* (the caller supplies the accuracy target and may be answered
- *   `std::nullopt`), `spline` holds the Bernstein evaluation formulas - a value sequence and a scalar, with no model of
- *   ours in the signature.
+ * - The module has one namespace and no sub-namespace: root finding, integration and the B-spline knot model live
+ *   in geometry, where their only consumers are; `symmetricEigen()` is the one process left here because its
+ *   budget is internal.
  * - Nothing geometric lives here, not even a representation convention: the B-spline knot model and the smoothness
  *   ladder sit in geometry, because their only consumers are curves and surfaces.
  * - Three headers do not earn three macros: this level offers one namespace, while `geom`'s global offers three because

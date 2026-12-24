@@ -18,7 +18,6 @@ TMPL_PREFIX Matrix4x4<T, Order> rotate(const Vector3<T>& axis, T angle)
     //   Zero angle or zero axis → identity.
     Matrix4x4<T, Order> m;
     if (angle == T(0) || axis.isZero()) {
-        m.makeIdentity();
         return m;
     }
 
@@ -64,7 +63,6 @@ TMPL_PREFIX Matrix4x4<T, Order> lookAt(const Point3<T>& eye, const Point3<T>& ta
     // Camera backward direction (+Z)
     Vector3<T> f = eye - target;
     if (f.normalize() == T(0)) {
-        m.makeIdentity();
         return m;
     }
 
@@ -74,7 +72,7 @@ TMPL_PREFIX Matrix4x4<T, Order> lookAt(const Point3<T>& eye, const Point3<T>& ta
     up_dir.normalize();
     Vector3<T> s = up_dir.cross(f);
 
-    if (math::isZero(s.length2(), EPS<T>())) {
+    if (math::isZero(s.length2(), EPS<T>() * EPS<T>())) {
         // Pick the axis least parallel to f.
         Vector3<T> ref;
 

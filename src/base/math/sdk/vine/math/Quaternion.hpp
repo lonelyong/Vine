@@ -141,7 +141,7 @@ class Quaternion {
     constexpr bool isUnit(T eps = EPS<T>()) const
     {
         const T norm2 = length2();
-        return math::isFinite(norm2) && std::abs(norm2 - T(1)) <= eps;
+        return math::isFinite(norm2) && math::isEqual(norm2, T(1), eps);
     }
 
     /**

@@ -81,7 +81,7 @@ class Vector2 {
      * @param other Right-hand vector.
      * @return Dot product value.
      */
-    T dot(const Vector2<T>& other) const requires(Real<T>)
+    constexpr T dot(const Vector2<T>& other) const requires(Real<T>)
     {
         return static_cast<T>(x * other.x + y * other.y);
     }
@@ -93,7 +93,7 @@ class Vector2 {
      * @param other Right-hand vector.
      * @return Signed scalar cross product.
      */
-    T cross(const Vector2<T>& other) const requires(Real<T>)
+    constexpr T cross(const Vector2<T>& other) const requires(Real<T>)
     {
         return static_cast<T>(x * other.y - y * other.x);
     }
@@ -101,7 +101,6 @@ class Vector2 {
     /**
      * @brief Length squared of the vector.
      *        only for real types (floating point and integers) not boolean.
-     *        for integer types, overflow is possible.
      * @return Squared vector length.
      */
     constexpr TypeF<T> length2() const requires(Real<T>)

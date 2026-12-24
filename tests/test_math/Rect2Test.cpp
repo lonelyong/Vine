@@ -1,5 +1,8 @@
 ﻿#include <gtest/gtest.h>
 
+#include <cmath>
+#include <limits>
+
 #include <vine/math/Math.hpp>
 #include <vine/math/Point2.hpp>
 #include <vine/math/Rect2.hpp>
@@ -25,6 +28,26 @@ TEST(Rect2, minMax)
     auto c = r.center();
     EXPECT_DOUBLE_EQ(c.x, -0.5);
     EXPECT_DOUBLE_EQ(c.y, 6.5);
+}
+
+TEST(Rect2, CenterAndZeroToleranceHandleExtremeCoordinates)
+{
+    constexpr int hi = std::numeric_limits<int>::max();
+
+    const Rect2i near_max(hi - 10, hi - 4, hi - 6, hi - 2);
+    const Point2i center = near_max.center();
+    EXPECT_EQ(center.x, hi - 8);
+    EXPECT_EQ(center.y, hi - 3);
+
+    const Rect2d huge(1.0e308, 1.0e308, 1.0e308, 1.0e308);
+    EXPECT_DOUBLE_EQ(huge.center().x, 1.0e308);
+    EXPECT_DOUBLE_EQ(huge.center().y, 1.0e308);
+
+    const Rect2i across(std::numeric_limits<int>::min(), 0, hi, 0);
+    EXPECT_FALSE(across.isZero(1));
+
+    const Rect2i narrow(hi - 2, hi - 3, hi - 1, hi - 2);
+    EXPECT_TRUE(narrow.isZero(1));
 }
 
 TEST(Rect2, intersectWith)

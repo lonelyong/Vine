@@ -205,6 +205,57 @@ TEST(Matrix4x4, invertRejectsNonFiniteAndLeavesTheMatrixUnchanged)
     EXPECT_TRUE(copy == singular);
 }
 
+TEST(Matrix4x4, preMultiAndPostMultiAreAliasSafe)
+{
+    const Mat4d m = translate(1.0, 2.0, 3.0) * rotate(Vec3d(0.0, 0.0, 1.0), 0.3) * scale(2.0, 3.0, 4.0);
+    const Mat4d expected = m * m;
+
+    Mat4d pre = m;
+    pre.preMulti(pre);
+    Mat4d post = m;
+    post.postMulti(post);
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 4; ++j) {
+            EXPECT_NEAR(pre(i, j), expected(i, j), 1e-12);
+            EXPECT_NEAR(post(i, j), expected(i, j), 1e-12);
+        }
+    }
+}
+
+TEST(Matrix4x4, invertHandlesLargeAffineTranslation)
+{
+    const Mat4d m   = translate(1.0e100, -1.0e100, 2.0e100);
+    Mat4d       inv = m;
+    ASSERT_TRUE(inv.invert());
+    EXPECT_DOUBLE_EQ(inv(0, 0), 1.0);
+    EXPECT_DOUBLE_EQ(inv(1, 1), 1.0);
+    EXPECT_DOUBLE_EQ(inv(2, 2), 1.0);
+    EXPECT_DOUBLE_EQ(inv(0, 3), -1.0e100);
+    EXPECT_DOUBLE_EQ(inv(1, 3), 1.0e100);
+    EXPECT_DOUBLE_EQ(inv(2, 3), -2.0e100);
+
+    const Mat4d id = m * inv;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            EXPECT_NEAR(id(i, j), (i == j) ? 1.0 : 0.0, 1e-12);
+
+    Matrix4x4<double, RowMajor> row_major = translate<double, RowMajor>(1.0e100, -1.0e100, 2.0e100);
+    ASSERT_TRUE(row_major.invert());
+    EXPECT_DOUBLE_EQ(row_major(0, 3), -1.0e100);
+}
+
+TEST(Matrix4x4, invertNonAffineUsesGeneralPath)
+{
+    const Mat4d projection = perspective<double>(0.9, 1.5, 0.1, 100.0);
+    Mat4d       inv        = projection;
+    ASSERT_TRUE(inv.invert());
+
+    const Mat4d id = projection * inv;
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)
+            EXPECT_NEAR(id(i, j), (i == j) ? 1.0 : 0.0, 1e-9);
+}
+
 TEST(Matrix4x4, PointTransformDividesByExactHomogeneousW)
 {
     Mat4d near_identity;

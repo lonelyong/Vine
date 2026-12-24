@@ -22,7 +22,6 @@ template <typename T, typename Order = ColMajor>
 Matrix4x4<T, Order> translate(const Vector3<T>& offset)
 {
     Matrix4x4<T, Order> m;
-    m.makeIdentity();
     m(0, 3) = offset.x;
     m(1, 3) = offset.y;
     m(2, 3) = offset.z;
@@ -40,7 +39,6 @@ template <typename T, typename Order = ColMajor>
 Matrix4x4<T, Order> translate(T x, T y, T z)
 {
     Matrix4x4<T, Order> m;
-    m.makeIdentity();
     m(0, 3) = x;
     m(1, 3) = y;
     m(2, 3) = z;
@@ -108,24 +106,11 @@ Quaternion<T> toQuaternion(const Matrix3x3<T, Order>& m);
 template <typename T, typename Order = ColMajor>
 Matrix4x4<T, Order> rotate(const Quaternion<T>& quat)
 {
-    const auto          R = rotate3x3(quat);
+    const auto          R = rotate3x3<T, Order>(quat);
     Matrix4x4<T, Order> m;
-    m(0, 0) = R(0, 0);
-    m(0, 1) = R(0, 1);
-    m(0, 2) = R(0, 2);
-    m(0, 3) = T(0);
-    m(1, 0) = R(1, 0);
-    m(1, 1) = R(1, 1);
-    m(1, 2) = R(1, 2);
-    m(1, 3) = T(0);
-    m(2, 0) = R(2, 0);
-    m(2, 1) = R(2, 1);
-    m(2, 2) = R(2, 2);
-    m(2, 3) = T(0);
-    m(3, 0) = T(0);
-    m(3, 1) = T(0);
-    m(3, 2) = T(0);
-    m(3, 3) = T(1);
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column)
+            m(row, column) = R(row, column);
     return m;
 }
 
@@ -152,7 +137,7 @@ Matrix4x4<T, Order> rotate(const Vector3<T>& from, const Vector3<T>& to)
 {
     Quaternion<T> q;
     q.makeRotate(from, to);
-    return rotate(q);
+    return rotate<T, Order>(q);
 }
 
 /**
@@ -164,7 +149,6 @@ template <typename T, typename Order = ColMajor>
 Matrix4x4<T, Order> scale(const Vector3<T>& vec)
 {
     Matrix4x4<T, Order> m;
-    m.makeIdentity();
     m(0, 0) = vec.x;
     m(1, 1) = vec.y;
     m(2, 2) = vec.z;
@@ -182,7 +166,6 @@ template <typename T, typename Order = ColMajor>
 Matrix4x4<T, Order> scale(T x, T y, T z)
 {
     Matrix4x4<T, Order> m;
-    m.makeIdentity();
     m(0, 0) = x;
     m(1, 1) = y;
     m(2, 2) = z;
@@ -198,7 +181,6 @@ template <typename T, typename Order = ColMajor>
 Matrix4x4<T, Order> scale(T factor)
 {
     Matrix4x4<T, Order> m;
-    m.makeIdentity();
     m(0, 0) = factor;
     m(1, 1) = factor;
     m(2, 2) = factor;
@@ -281,7 +263,6 @@ Matrix4x4<T, Order> perspective(double fovy, double aspect_ratio, double z_near,
 {
     Matrix4x4<T, Order> m;
     const auto          f = T(1) / std::tan(fovy / 2.0);
-    m.makeIdentity();
     m(0, 0) = T(0);
     m(1, 1) = T(0);
     m(2, 2) = T(0);
@@ -381,8 +362,8 @@ Point3<T> operator*(const Matrix4x4<T, Order>& m, const Point3<T>& p)
  * @param v Input vector.
  * @return Transformed vector.
  */
-template <typename T>
-Vector3<T> operator*(const Matrix3x3<T>& m, const Vector3<T>& v)
+template <typename T, typename Order>
+Vector3<T> operator*(const Matrix3x3<T, Order>& m, const Vector3<T>& v)
 {
     return Vector3<T>(m(0, 0) * v.x + m(0, 1) * v.y + m(0, 2) * v.z,
                       m(1, 0) * v.x + m(1, 1) * v.y + m(1, 2) * v.z,
@@ -395,8 +376,8 @@ Vector3<T> operator*(const Matrix3x3<T>& m, const Vector3<T>& v)
  * @param p Input point.
  * @return Transformed point.
  */
-template <typename T>
-Point3<T> operator*(const Matrix3x3<T>& m, const Point3<T>& p)
+template <typename T, typename Order>
+Point3<T> operator*(const Matrix3x3<T, Order>& m, const Point3<T>& p)
 {
     return Point3<T>(m(0, 0) * p.x + m(0, 1) * p.y + m(0, 2) * p.z,
                      m(1, 0) * p.x + m(1, 1) * p.y + m(1, 2) * p.z,
@@ -411,27 +392,27 @@ Point3<T> operator*(const Matrix3x3<T>& m, const Point3<T>& p)
 template <typename T, typename Order = ColMajor>
 Matrix4x4<T, Order> matrix4x4(const Isometry3<T>& tf)
 {
-    const auto x = tf.axisX();
-    const auto y = tf.axisY();
-    const auto z = tf.axisZ();
+    // Same linear formula as axisX()/axisY()/axisZ(), with the shared products
+    // formed once instead of three separate quaternion-vector rotations.
+    const Quaternion<T>& q = tf.rotation;
+    const T              x = q.x, y = q.y, z = q.z, w = q.w;
+    const T              xx = x * x, yy = y * y, zz = z * z;
+    const T              xy = x * y, xz = x * z, yz = y * z;
+    const T              xw = x * w, yw = y * w, zw = z * w;
 
     Matrix4x4<T, Order> m;
-    m(0, 0) = x.x;
-    m(0, 1) = y.x;
-    m(0, 2) = z.x;
+    m(0, 0) = T(1) - T(2) * (yy + zz);
+    m(0, 1) = T(2) * (xy - zw);
+    m(0, 2) = T(2) * (xz + yw);
     m(0, 3) = tf.translation.x;
-    m(1, 0) = x.y;
-    m(1, 1) = y.y;
-    m(1, 2) = z.y;
+    m(1, 0) = T(2) * (xy + zw);
+    m(1, 1) = T(1) - T(2) * (xx + zz);
+    m(1, 2) = T(2) * (yz - xw);
     m(1, 3) = tf.translation.y;
-    m(2, 0) = x.z;
-    m(2, 1) = y.z;
-    m(2, 2) = z.z;
+    m(2, 0) = T(2) * (xz - yw);
+    m(2, 1) = T(2) * (yz + xw);
+    m(2, 2) = T(1) - T(2) * (xx + yy);
     m(2, 3) = tf.translation.z;
-    m(3, 0) = T(0);
-    m(3, 1) = T(0);
-    m(3, 2) = T(0);
-    m(3, 3) = T(1);
     return m;
 }
 

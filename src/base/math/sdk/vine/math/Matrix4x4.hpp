@@ -6,6 +6,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "Math.hpp"
 #include "Types.hpp"
 #include "Vector4.hpp"
 
@@ -68,7 +69,8 @@ class Matrix4x4 {
     constexpr Matrix4x4() noexcept
       : vecs{}
     {
-        makeIdentity();
+        // vecs{} already value-initializes every component to T(0).
+        data[0] = data[5] = data[10] = data[15] = T(1);
     }
 
     /**
@@ -168,10 +170,12 @@ class Matrix4x4 {
     constexpr Matrix4x4& preMulti(const Matrix4x4& left)
     {
         auto old = *this;
+        // m.preMulti(m) is allowed: the left operand then reads the saved copy.
+        const Matrix4x4& lhs = (&left == this) ? old : left;
         for (int j = 0; j < 4; ++j)
             for (int i = 0; i < 4; ++i) {
                 T v = T(0);
-                for (int k = 0; k < 4; ++k) v += left.element(i, k) * old.element(k, j);
+                for (int k = 0; k < 4; ++k) v += lhs.element(i, k) * old.element(k, j);
                 element(i, j) = v;
             }
         return *this;
@@ -189,10 +193,12 @@ class Matrix4x4 {
     constexpr Matrix4x4& postMulti(const Matrix4x4& right)
     {
         auto old = *this;
+        // m.postMulti(m) is allowed: the right operand then reads the saved copy.
+        const Matrix4x4& rhs = (&right == this) ? old : right;
         for (int j = 0; j < 4; ++j)
             for (int i = 0; i < 4; ++i) {
                 T v = T(0);
-                for (int k = 0; k < 4; ++k) v += old.element(i, k) * right.element(k, j);
+                for (int k = 0; k < 4; ++k) v += old.element(i, k) * rhs.element(k, j);
                 element(i, j) = v;
             }
         return *this;
@@ -394,7 +400,7 @@ class Matrix4x4 {
      * @param col Column index.
      * @return Element value at (row, col).
      */
-    T operator()(int row, int col) const
+    constexpr T operator()(int row, int col) const
     {
         assert(row >= 0 && row < 4);
         assert(col >= 0 && col < 4);
@@ -407,7 +413,7 @@ class Matrix4x4 {
      * @param col Column index.
      * @return Mutable element reference at (row, col).
      */
-    T& operator()(int row, int col)
+    constexpr T& operator()(int row, int col)
     {
         assert(row >= 0 && row < 4);
         assert(col >= 0 && col < 4);
@@ -434,9 +440,7 @@ class Matrix4x4 {
      */
     constexpr Matrix4x4& operator*=(const Matrix4x4& right)
     {
-        auto m = *this * right;
-        for (int i = 0; i < 4; ++i)
-            for (int j = 0; j < 4; ++j) element(i, j) = m.element(i, j);
+        *this = *this * right;
         return *this;
     }
 

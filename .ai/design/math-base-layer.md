@@ -3,7 +3,7 @@
 > **Status**: current
 > **Last verified**: 2026-12-24
 > **Scope**: `src/base/math` — the value types (vector, point, matrix, quaternion, isometry, rectangle), the mathematical constants and predicates, the concepts and tags, and the 3×3 symmetric eigen-decomposition. **No procedure at all** (root finding, integration and spline evaluation live in `geom/detail`), and no geometric vocabulary or representation convention.
-> **Sources**: the headers under `src/base/math/sdk/vine/math/`, the explicit-instantiation units in `src/base/math/src/`, and `tests/test_math/` (`CMakeLists.txt` lists the case files). The decision is `../decisions/ADR-2026-11-06-math-keeps-only-vocabulary.md`.
+> **Sources**: the headers under `src/base/math/sdk/vine/math/`, the explicit-instantiation units and private implementation headers in `src/base/math/src/`, and `tests/test_math/` (`CMakeLists.txt` lists the case files). The decision is `../decisions/ADR-2026-11-06-math-keeps-only-vocabulary.md`.
 > **Backlog**: none
 
 ## 1. Overview
@@ -12,7 +12,7 @@
 
 `math` is the only layer in the repository that **every module depends on**: graphics needs `Vec3d` / `Mat4d` / `Point3d`, robotics needs `Vec3d` / `Quatd`, geometry needs `Point2` / `Rect2`, the model and loaders need `Vec3f`, and core needs `Vec3f` as the vertex element type.
 
-Root finding, integration, the B-spline knot model and the continuity ladder live in the geometry module (`geom/detail/` and `geom/Continuity.hpp`): **`math` holds mathematical vocabulary only and has no subdirectory at all.** The two reasons differ — the knot model and `Continuity` because “the signature carries our own data model”, root finding / integration / `deCasteljau` because “today's only consumer is geometry”, and the consequences plus the reversal condition are written in `ADR-2026-11-06-math-keeps-only-vocabulary.md`.
+Root finding, integration, the B-spline knot model and the continuity ladder live in the geometry module (`geom/detail/` and `geom/Continuity.hpp`): **`math` holds mathematical vocabulary only, and its SDK has no subdirectory at all.** The two reasons differ — the knot model and `Continuity` because “the signature carries our own data model”, root finding / integration / `deCasteljau` because “today's only consumer is geometry”, and the consequences plus the reversal condition are written in `ADR-2026-11-06-math-keeps-only-vocabulary.md`.
 
 ### 1.2 Goals
 
@@ -49,11 +49,11 @@ There is no second category in `math`. The numeric procedures (`adaptiveSimpson`
 - **The criterion has to be able to say no**: a `tolerance` in a signature does not make a procedure — `Vector3::isEqual(b, eps)`'s `eps` is a **comparison tolerance** and the answer is immediate; a procedure means “I try to approach the target you gave and may fail”.
 - **Why not keep a “general numeric” layer**: three functions are not a module (`G8`), and their only consumer today is geometry. The cost is explicit: a non-geometric module needing integration or root finding must depend on `vn::Geom`, copy it, or promote the kernel into its own module — the last is the reversal path in `../decisions/ADR-2026-11-06-math-keeps-only-vocabulary.md`.
 
-### 2.3 Why `math` holds no geometric vocabulary and no `detail`
+### 2.3 Why `math` holds no geometric vocabulary and no public `detail`
 
 - **Geometric vocabulary belongs to geometry**: the B-spline knot model (`knotSpan` / `isClampedKnotVector` / `knotContinuity` / `basisValue`) carries our own data model in its signatures, and `Continuity` appears in the pure-virtual signatures of `Curve<T>` / `Surface<T>`, whose only consumer is geometry. They live in `geom/detail/BSplineBasis.hpp` and `geom/Continuity.hpp` (`G1`, `G2`). The criterion is **“does the signature carry our own data model”**.
-- **`math` has no `detail`**: `detail` answers “is this a public interface”, and every header in `math` is public vocabulary — there is neither a “non-public shared implementation” nor a second content category to tell apart. The trigger for creating `math/detail` is “two or more `math` headers need the same implementation that must not be exposed”, and there is none (`G8`).
-- **No sub-namespace is left either**: `numeric` and `spline` left with their content, and `math_global.hpp` provides the root-level namespace macro only.
+- **`math` has no public `detail`**: every header under `sdk/vine/math/` is public vocabulary, so no `detail` tree is added there. Implementation-only helpers shared by several `math` translation units live under `src/` and are neither installed nor exported — e.g. `src/MatrixInverse.hpp` holds the 3×3/4×4 inversion shared by `Matrix3x3.cpp` and `Matrix4x4.cpp`. A private header exists only when one implementation serves two or more of the module's own units (`G1`, `G5`, `G8`); it does not become a second public content category.
+- **No public sub-namespace is left either**: `numeric` and `spline` left with their content, and `math_global.hpp` provides the root-level namespace macro only.
 
 ### 2.4 The precision strategy: a template + explicit instantiation + aliases
 
@@ -172,7 +172,7 @@ The integration, root-finding and spline-evaluation cases live in `test_geom_spa
 
 ## 10. References
 
-- Code: `src/base/math/sdk/vine/math/` (headers, no subdirectory), `src/base/math/src/` (explicit-instantiation units), `tests/test_math/` (`CMakeLists.txt` lists the case files).
+- Code: `src/base/math/sdk/vine/math/` (public headers, no subdirectory), `src/base/math/src/` (explicit-instantiation units and private implementation headers), `tests/test_math/` (`CMakeLists.txt` lists the case files).
 - Decisions: `../decisions/ADR-2026-11-06-math-keeps-only-vocabulary.md`, `../decisions/ADR-2026-11-06-spline-model-moves-to-geom.md`, `../decisions/ADR-2026-11-06-math-is-the-base-layer.md` (superseded), `../decisions/ADR-2026-11-06-shared-numeric-kernels-in-math.md` (superseded).
 - Related design: `geometry-module.md` (the geometry side's directories, naming and shared sub-tree), `geometry-intersection.md` 2.7 (why the root finder sits on the geometry side), `geometry-primitives.md` 2.7 (why `symmetricEigen` does not go into geometry).
 - Postmortem: `../bugs/spline-knotspan-hang.md` (`knotSpan` looping forever; the header lives in geometry now).

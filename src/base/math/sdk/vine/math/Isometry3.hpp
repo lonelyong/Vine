@@ -11,6 +11,11 @@ VN_MATH_NS_BEGIN
 /**
  * @brief 3D rigid transformation class that represents translation, rotation.
  * @tparam T Only accepts float and double
+ *
+ * @details
+ * - The rotation quaternion must be unit length for this transform to behave as a rigid isometry; the constructor
+ *   stores it as given. `Quaternion::normalized()` produces a unit value and `isFinite()` checks only numeric
+ *   finiteness, not unit length.
  */
 template <typename T>
 class Isometry3 {
@@ -29,7 +34,7 @@ class Isometry3 {
     /**
      * @brief Construct from translation and rotation.
      * @param t Translation offset.
-     * @param q Rotation quaternion.
+     * @param q Unit rotation quaternion.
      */
     constexpr Isometry3(const Point3<T>& t, const Quaternion<T>& q) noexcept
       : translation(t)
@@ -134,7 +139,8 @@ class Isometry3 {
     }
 
   public:
-    Point3<T>     translation;
+    Point3<T> translation;
+    /// Unit rotation quaternion; a non-unit value does not describe a rigid rotation.
     Quaternion<T> rotation;
 };
 

@@ -21,7 +21,6 @@ template <typename T, typename Order = ColMajor>
 Matrix3x3<T, Order> translate(const Vector2<T>& offset)
 {
     Matrix3x3<T, Order> m;
-    m.makeIdentity();
     m(0, 2) = offset.x;
     m(1, 2) = offset.y;
     return m;
@@ -37,7 +36,6 @@ template <typename T, typename Order = ColMajor>
 Matrix3x3<T, Order> translate(T x, T y)
 {
     Matrix3x3<T, Order> m;
-    m.makeIdentity();
     m(0, 2) = x;
     m(1, 2) = y;
     return m;
@@ -125,7 +123,6 @@ template <typename T, typename Order = ColMajor>
 Matrix3x3<T, Order> scale(const Vector2<T>& vec)
 {
     Matrix3x3<T, Order> m;
-    m.makeIdentity();
     m(0, 0) = vec.x;
     m(1, 1) = vec.y;
     return m;
@@ -141,7 +138,6 @@ template <typename T, typename Order = ColMajor>
 Matrix3x3<T, Order> scale(T x, T y)
 {
     Matrix3x3<T, Order> m;
-    m.makeIdentity();
     m(0, 0) = x;
     m(1, 1) = y;
     return m;
@@ -156,7 +152,6 @@ template <typename T, typename Order = ColMajor>
 Matrix3x3<T, Order> scale(T factor)
 {
     Matrix3x3<T, Order> m;
-    m.makeIdentity();
     m(0, 0) = factor;
     m(1, 1) = factor;
     return m;

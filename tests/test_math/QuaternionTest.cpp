@@ -312,6 +312,42 @@ TEST(Quaternion, slerp)
     }
 }
 
+TEST(Quaternion, MakeRotateHandlesArbitraryAntiParallelDirections)
+{
+    const Vec3d from(2.0, 11.0, 11.0);
+    const Vec3d to(-2.0, -11.0, -11.0);
+
+    const Quatd q(from, to);
+    const Vec3d unit_from = from.normalized();
+    const Vec3d image     = q * unit_from;
+
+    EXPECT_NEAR(q.length(), 1.0, 1e-12);
+    EXPECT_NEAR(image.x, -unit_from.x, 1e-12);
+    EXPECT_NEAR(image.y, -unit_from.y, 1e-12);
+    EXPECT_NEAR(image.z, -unit_from.z, 1e-12);
+    EXPECT_NEAR(q.x * unit_from.x + q.y * unit_from.y + q.z * unit_from.z, 0.0, 1e-12);
+}
+
+TEST(Quaternion, GetRotateTreatsNegativeZeroScalarAsIdentityAngle)
+{
+    const Quatd q(0.0, 0.0, 0.0, -0.0);
+    double      angle = 123.0;
+    Vec3d       axis;
+    q.getRotate(angle, axis);
+
+    EXPECT_DOUBLE_EQ(angle, 0.0);
+    EXPECT_DOUBLE_EQ(axis.x, 1.0);
+    EXPECT_DOUBLE_EQ(axis.y, 0.0);
+    EXPECT_DOUBLE_EQ(axis.z, 0.0);
+}
+
+TEST(Quaternion, IsUnitUsesModuleToleranceSemantics)
+{
+    EXPECT_TRUE(Quatd{}.isUnit(-1e-6));
+    EXPECT_FALSE(Quatd(0.0, 0.0, 0.0, 2.0).isUnit(-1e-6));
+    EXPECT_TRUE(Quatd{}.isUnit(std::numeric_limits<double>::quiet_NaN()));
+}
+
 TEST(Quaternion, MakeRotatePreservesSmallRotationsAndScalesDirections)
 {
     constexpr double PI_LOCAL = 3.14159265358979323846;
