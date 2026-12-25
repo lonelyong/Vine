@@ -178,15 +178,22 @@ void SceneView::applySurfaceGeometry()
     // and a host that had to remember it would forget it once. Bounded, because this runs on the application thread:
     // a frame that never answers must not freeze it for the engine's default five seconds, and the wait is normally
     // already done (an inline engine, or a threaded one between frames).
+    // A TIMEOUT DEFERS THE CHAIN RESTATEMENT: the pass table cannot change while a frame records, so retrying here
+    // would be refused AND reported as a protocol violation the host did not commit (`engine.pass.changed_during_frame`).
+    // The camera and the manipulator follow the announced size now; the chain follows on the next surface event.
+    // `waitForFrame` answers false before the first frame too (`wait` refuses a number the pump never handed out), so
+    // "no frame yet" is the empty frame number rather than a timeout.
+    bool may_restate_chain = true;
     if (const sptr<RenderEngine> engine = engine_.lock()) {
-        (void)engine->waitForFrame(std::chrono::milliseconds(250));
+        const std::uint64_t built = engine->frameNumber();
+        may_restate_chain         = built == 0U || engine->waitForFrame(std::chrono::milliseconds(250));
     }
 
     // The view's own step runs first and in one place: the camera's shape, the manipulator's aspect, then the
     // adopted pipeline's targets and HUD boxes. Everything else is a step registered against the layout (see
     // ResizeParticipant), which runs after this one and in registration order. The SIZE is the effective one
     // (surface's while this view presents one), not the participant's recorded copy.
-    resize_.applySize(surface_w, surface_h, surfacePixelRatio(), [this](int width, int height, double ratio) {
+    resize_.applySize(surface_w, surface_h, surfacePixelRatio(), [this, may_restate_chain](int width, int height, double ratio) {
         // 1) The camera's shape: the surface IS the picture this view's projection is built for (one camera, one
         //    shape - see Camera), so the shape is pushed where the size is known. The manipulator is told the same
         //    size for its own aspect, and it drags the camera rather than holding a shape of its own.
@@ -199,8 +206,9 @@ void SceneView::applySurfaceGeometry()
 
         // 2) The adopted pipeline: its off-screen targets and HUD boxes are sized for the surface, and its window
         //    pass draws the whole of it (a pass with no viewport of its own - the view states none: one area draws
-        //    one picture, and its rectangle is the area).
-        if (pipeline_ != nullptr) {
+        //    one picture, and its rectangle is the area). A restatement deferred by the timed-out wait above is left
+        //    to the next surface event (see the note before the wait).
+        if (pipeline_ != nullptr && may_restate_chain) {
             pipeline_->resize(width, height, ratio);
         }
     });

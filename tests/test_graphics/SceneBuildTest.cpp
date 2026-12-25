@@ -13,6 +13,10 @@
 #include <cstdint>
 #include <vector>
 
+#include <vine/brep/Construction.hpp>
+#include <vine/brep/Tessellation.hpp>
+#include <vine/models/Box.hpp>
+#include <vine/models/BrepShape.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/models/Material.hpp>
@@ -481,4 +485,43 @@ TEST(SceneBuildTest, EachLeafCarriesTheModelNodeAndEntryItDraws)
     EXPECT_EQ(twice.leaf_entries[1].node, 1U);
     EXPECT_EQ(twice.leaf_entries[0].entry, 0U);
     EXPECT_EQ(twice.leaf_entries[1].entry, 0U);
+}
+
+TEST(SceneBuildTest, ABrepTessellatesIntoOneGeometryPerFaceWithoutMerging)
+{
+    if (!vn::brep::hasBackend()) {
+        GTEST_SKIP() << "a B-rep has no triangles without the OpenCASCADE backend";
+    }
+
+    const auto solid = vn::brep::makeBrep(vn::models::Box(2.0f, 4.0f, 6.0f));
+    ASSERT_NE(solid.get(), nullptr);
+
+    // The tessellation is a model with one node and one mesh per face. `sceneFromModel()` renders it as it is:
+    // one Geometry leaf per face, each reading that face mesh's own buffers - nothing is merged into one draw.
+    const auto model = vn::brep::tessellateToModel(*solid);
+    ASSERT_TRUE(model);
+
+    const vn::graphics::SceneBuild scene = sceneFromModel(*model);
+    ASSERT_NE(scene.root, nullptr);
+    EXPECT_EQ(scene.geometries, 6U) << "a box has six faces: one geometry leaf per face";
+    ASSERT_EQ(scene.leaf_entries.size(), 6U);
+    ASSERT_EQ(scene.nodes.size(), model->nodes().size());
+
+    for (const vn::graphics::SceneBuild::LeafEntry& row : scene.leaf_entries) {
+        ASSERT_LT(row.entry, model->meshes().size());
+        const vn::models::Model::Entry& entry = model->meshes()[row.entry];
+        ASSERT_NE(entry.mesh, nullptr);
+
+        const auto* face_group = dynamic_cast<const Group*>(scene.nodes[row.node].get());
+        ASSERT_NE(face_group, nullptr);
+        ASSERT_EQ(face_group->children().size(), 1U);
+        const auto* leaf = dynamic_cast<const Geometry*>(face_group->children()[0].get());
+        ASSERT_NE(leaf, nullptr);
+        EXPECT_EQ(leaf->positionCount(), entry.mesh->vertexCount()) << "the leaf is that face's mesh alone";
+
+        const vn::graphics::AttributeChannel* positions = leaf->buffer(0);
+        ASSERT_NE(positions, nullptr);
+        EXPECT_EQ(positions->values.get(), entry.mesh->positionsBuffer().get())
+            << "the face mesh's buffer is shared, not copied";
+    }
 }

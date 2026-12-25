@@ -291,6 +291,55 @@ TEST(VkUniformRingTest, TwoDrawablesWithDifferentMaterialsShareTheRing)
     backend->shutdown();
 }
 
+TEST(VkUniformRingTest, AFrameWithMoreDrawsThanTheInitialRingSizesItBeforeRecording)
+{
+    // A FRAME THAT STATES ITS DRAW COUNT IS SIZED BEFORE IT RECORDS (see FrameScratch::beginFrame): the head knows
+    // every command the frame draws, so a heavy frame must not overflow the ring's initial capacity and skip the rest
+    // of its picture (`vk.content.uniform_ring_full`).
+    auto backend = RenderBackendRegistry::instance().create(u8"vk", DeviceDesc{ DevicePresentation::None, nullptr });
+    ASSERT_NE(backend, nullptr);
+    if (!backend->initialize()) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+    auto* const device = dynamic_cast<vn::backend_vk::Device*>(backend.get());
+    ASSERT_NE(device, nullptr);
+
+    const sptr<RenderTarget>  target   = makeTarget();
+    const sptr<ShaderProgram> program  = makeProgram();
+    const sptr<Geometry>      geometry = makeTriangle();
+    const sptr<Material>      material = vn::make_shared<Material>();
+    material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
+
+    // 300 slices outgrow the 256 KiB initial ring (one slice is 1.5 KiB with the content ABI's four blocks).
+    std::vector<DrawItem> commands;
+    commands.reserve(300U);
+    for (std::size_t index = 0U; index < 300U; ++index) {
+        DrawItem command(geometry, nullptr, vn::math::Mat4d{});
+        command.program              = program;
+        command.program_description  = program->description();
+        command.material             = material;
+        command.material_description = material->description();
+        commands.push_back(std::move(command));
+    }
+    const FrameDescription frame =
+        drawingFrame(target.get(), std::make_shared<const std::vector<DrawItem>>(std::move(commands)));
+
+    (void)backend->executeFrame(frame, nullptr);
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U)
+        << "the frame outgrew the initial ring and skipped draws instead of growing it first";
+
+    const ColorReadback read = backend->readColorImage(target, 0);
+    ASSERT_TRUE(read.ok());
+    EXPECT_EQ(pixelAt(read.values, kTargetSize / 2, kTargetSize / 2), (std::array<int, 4>{ 255, 0, 0, 255 }));
+
+    // AND THE RING STAYS: the same frame again rebuilds nothing.
+    const vn::backend_vk::ContentCacheCounters first = device->contentCacheCounters();
+    (void)backend->executeFrame(frame, nullptr);
+    EXPECT_EQ(device->contentCacheCounters().ring_builds, first.ring_builds) << "a steady heavy frame replaced the ring";
+    EXPECT_EQ(backend->diagnosticCount(vn::graphics::DiagnosticCategory::ContentSkipped), 0U);
+    backend->shutdown();
+}
+
 TEST(VkDeviceClockTest, AFrameReportsItsDeviceTime)
 {
     // THE FRAMEWORK'S `FrameReport::timing` (see FrameTiming): what a frame cost ON THE DEVICE, not on the CPU. This

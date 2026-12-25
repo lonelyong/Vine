@@ -21,9 +21,6 @@ foreach(vn_image ${GRAPHICS_TARGET_NAME} ${GRAPHICS_OBJECTS})
     # it was compiled against - not the host it happens to be loaded into.
     target_compile_definitions(${vn_image} PUBLIC VN_GRAPHICS_VERSION="${PROJECT_VERSION}")
     target_link_libraries(${vn_image} PUBLIC vn::Core vn::Global vn::Geom vn::Models vn::Windowing vn::Imaging)
-    # PRIVATE: geometryFromShape() tessellates a BrepShape through vn::brep::tessellate(), so the link stays inside the
-    # module - no consumer of the graphics SDK inherits OpenCASCADE or the B-rep vocabulary.
-    target_link_libraries(${vn_image} PRIVATE vn::Brep)
 endforeach()
 
 # Source files (src/*.cpp, incl. the HUD overlays AxisGizmo.cpp / FpsOverlay.cpp and the shared

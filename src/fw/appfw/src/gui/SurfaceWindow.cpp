@@ -1,6 +1,7 @@
 #include "SurfaceWindow.hpp"
 
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -742,6 +743,19 @@ void SurfaceWindow::handleUpdate()
         // established session follows), or a first attach that had no usable window yet. Both attach here.
         init();
         return;
+    }
+
+    // THE SIZE HANDED TO THE AREA IS A PASS-TABLE CHANGE ONCE THE VIEW OWNS A CHAIN (its HUD boxes and off-screen
+    // targets are re-laid out by PassChain::resize, and the engine refuses a plan while a frame is being recorded), so
+    // the frame in flight is waited out FIRST. This is the same wait the attach takes (init) and the one
+    // renderFrame()'s frame() would take a moment later anyway (`beginFrame` waits for the previous answer), taken
+    // here so the resize lands between frames instead of being deferred by SceneView::applySurfaceGeometry's bounded
+    // wait. The default wait is five seconds and a heavy frame can outlast it (the first frame of a large model is
+    // one), so a timed-out chunk waits again: the frame() below would block for this same frame without a bound.
+    for (std::uint64_t pending = d->engine->frameNumber(); pending != 0U; pending = d->engine->frameNumber()) {
+        if (d->engine->waitForFrame(pending)) {
+            break;
+        }
     }
 
     // The resize: swapchain at the final size, view aspect, ONE frame at that size - and no frame before the

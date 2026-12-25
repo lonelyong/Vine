@@ -31,6 +31,7 @@
 #endif
 
 #include <vine/models/Model.hpp>
+#include <vine/models/TriangleMesh.hpp>
 
 #include "FaceTessellation.hpp"
 
@@ -223,10 +224,66 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
 
 } // namespace detail
 
-vn::sptr<vn::models::TriangleMesh>
-tessellate(const vn::models::BrepShape& shape, const TessellationOptions& options)
+vn::sptr<vn::models::Model>
+tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options)
 {
     try {
+        // Edges: `models` has no curve geometry yet, so `options.edges` contributes nothing today
+        // (`.ai/backlog/brep.md`); only the face pass can produce geometry.
+        std::vector<detail::FaceTriangulation> faces =
+            options.faces ? detail::tessellateFaces(shape, options) : std::vector<detail::FaceTriangulation>{};
+        if (faces.empty()) {
+            return {};
+        }
+
+        std::vector<vn::models::Model::Node> nodes;
+        nodes.reserve(faces.size() + 1u);
+        nodes.emplace_back(); // node 0 is the solid itself: named after it and drawing nothing directly
+        nodes.front().name = shape.name();
+        nodes.front().children.reserve(faces.size());
+
+        std::vector<vn::models::Model::Entry> entries;
+        entries.reserve(faces.size());
+
+        for (detail::FaceTriangulation& face : faces) {
+            auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+            mesh->setPositions(std::move(face.positions));
+            mesh->setIndices(std::move(face.indices));
+            if (options.compute_normals) {
+                mesh->setNormals(std::move(face.normals));
+            }
+
+            const auto entry_index = static_cast<std::uint32_t>(entries.size());
+            vn::models::Model::Entry entry;
+            entry.mesh = std::move(mesh);
+            entries.push_back(std::move(entry));
+
+            // One node per face: a face is addressed by its own node, not by an entry the solid's root carries.
+            vn::models::Model::Node face_node;
+            face_node.meshes.push_back(entry_index);
+            nodes.front().children.push_back(static_cast<std::uint32_t>(nodes.size()));
+            nodes.push_back(std::move(face_node));
+        }
+
+        auto model = vn::make_shared<vn::models::Model>();
+        model->setRoot(0u);
+        model->setNodes(std::move(nodes));
+        model->setMeshes(std::move(entries));
+        return model;
+    }
+    catch (const std::exception&) {
+        return {}; // allocation failure is "no model", the same answer as no backend
+    }
+}
+
+vn::sptr<vn::models::TriangleMesh>
+tessellateToMesh(const vn::models::BrepShape& shape, const TessellationOptions& options)
+{
+    try {
+        // Edges: `models` has no curve geometry yet, so `options.edges` contributes nothing today.
+        if (!options.faces) {
+            return {};
+        }
         const std::vector<detail::FaceTriangulation> faces = detail::tessellateFaces(shape, options);
 
         std::size_t position_count = 0u;
@@ -270,50 +327,6 @@ tessellate(const vn::models::BrepShape& shape, const TessellationOptions& option
     }
     catch (const std::exception&) {
         return {};
-    }
-}
-
-vn::sptr<vn::models::Model>
-modelFromBrep(const vn::models::BrepShape& shape, const TessellationOptions& options)
-{
-    try {
-        std::vector<detail::FaceTriangulation> faces = detail::tessellateFaces(shape, options);
-        if (faces.empty()) {
-            return {};
-        }
-
-        std::vector<vn::models::Model::Entry> entries;
-        entries.reserve(faces.size());
-
-        std::vector<vn::models::Model::Node> nodes(1u);
-        vn::models::Model::Node& root = nodes.front();
-        root.name = shape.name();
-        root.meshes.reserve(faces.size());
-
-        for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
-            detail::FaceTriangulation& face = faces[face_index];
-
-            auto mesh = vn::make_shared<vn::models::TriangleMesh>();
-            mesh->setPositions(std::move(face.positions));
-            mesh->setIndices(std::move(face.indices));
-            if (options.compute_normals) {
-                mesh->setNormals(std::move(face.normals));
-            }
-
-            vn::models::Model::Entry entry;
-            entry.mesh = std::move(mesh);
-            entries.push_back(std::move(entry));
-            root.meshes.push_back(static_cast<std::uint32_t>(face_index));
-        }
-
-        auto model = vn::make_shared<vn::models::Model>();
-        model->setRoot(0u);
-        model->setNodes(std::move(nodes));
-        model->setMeshes(std::move(entries));
-        return model;
-    }
-    catch (const std::exception&) {
-        return {}; // allocation failure is "no model", the same answer as no backend
     }
 }
 

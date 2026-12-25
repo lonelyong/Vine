@@ -84,7 +84,7 @@
   `EmbeddedShadersTest.TheShadowTermAveragesATapGridBecauseMultisamplingCannotSmoothIt`, and on a device
   `VkMsaaTest.AMultisampledPictureIsWhatTheFullScreenCopyShows`.
 - **One mesh-append vocabulary (private)**: `detail::appendTriangulation` / `detail::appendBox` (`src/MeshAppend.hpp`) copy a `vn::geom::spatial::Triangulationf` into authoring arrays, re-basing the indices and applying a rotation plus offset; `FpsOverlay` (bars) and the axes marker (arrows) therefore read geom's one definition of each solid.
-- **A box, quad, triangle or B-rep needs no hand-written vertex**: `geometryFromShape()` takes `models::Box` / `QuadMesh` / `TriangleMesh`, tessellates, and states the indexed draw itself; a `BrepShape` goes through `vn::brep::tessellate()` with the default options (`vn::Graphics` links `vn::Brep` PRIVATE, so libvnGraphics has a DT_NEEDED on libvnBrep and its OCCT runtime). The raw `packAttribute` path is for a custom channel (e.g. a vec3 cube-map texcoord) or an in-place rewrite only.
+- **A box, quad, triangle or B-rep needs no hand-written vertex**: `geometryFromShape()` takes `models::Box` / `QuadMesh` / `TriangleMesh`, tessellates, and states the indexed draw itself; a `BrepShape` goes through `vn::brep::tessellateToModel()` with the default options and `sceneFromModel()` renders its model as one `Geometry` leaf per face (each sharing its face mesh's buffers, nothing merged) - `vn::Graphics` links no `vn::Brep`. The raw `packAttribute` path is for a custom channel (e.g. a vec3 cube-map texcoord) or an in-place rewrite only.
 - **A coordinate frame is `makeAxesMarker(AxesStyle)`** (`AxesMarker.hpp`): ONE geometry, ONE primitive, arrows told apart by vertex colour (white diffuse material), and a bounded prototype cache keyed on the exact style - every marker of a style reads the same vertex/index/colour buffers, so N markers cost N draws and ONE upload. `axis_mask` is a build parameter; `AxisGizmo` is its first caller (one node, one draw) and adds the shading itself: an ambient floor (0.45) plus a camera-locked key light (0.75) in its own scene, because a HUD scene otherwise gets only the backends' 0.15 ambient fallback and the arrows read as flat silhouettes.
 - **A HUD owns the depth inside its box (2026-11-20, respelled 2026-12-14)**: a pass states its clear as ONE value
   (`AttachmentPolicy`: the colour and depth dimensions, the colour value and the per-attachment ops) and the state it
@@ -5836,3 +5836,34 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   removal token, `DiagnosticsHandle` coded-report overload, `EngineCompile` subject metadata, `PassTable` stale
   pointer-keyed episodes, `BuiltinPipeline` background RTTI, `MaterialBinding` accessor asymmetry and
   `ShaderProgram::setName()` cached description name; details in the review page §3.
+
+## 2026-12-25 — a heavy STEP model: pass-table refusal on resize and the ring's first frame
+
+- **Symptom** (user's run of MeshStudio opening a STEP solid): after `open_document` succeeded the log carried
+  `engine.pass.changed_during_frame` twice (applyPlan refused) and once `vk.content.uniform_ring_full` ("this draw
+  was skipped").
+- **Cause 1 (resize during a slow frame)**: `SceneView::applySurfaceGeometry` waited only 250 ms and then called
+  `PassChain::resize` anyway, which is a pass-table change - refused while the engine thread was answering the model's
+  multi-second frame, AND reported as a host protocol violation. The queued `SurfaceWindow::handleUpdate` runs right
+  after `activate()` returns while the frame it just submitted is in flight, so the 250 ms wait timed out and the chain
+  was never re-laid out (HUD boxes / off-screen targets stale). The design's sentence "a timeout costs a deferred
+  resize" was not implemented: the code still attempted the plan.
+- **Fix 1**: `applySurfaceGeometry` checks the wait's answer (`frameNumber() == 0 || waitForFrame(250ms)`) and skips
+  `pipeline_->resize` when the frame did not answer (camera aspect / manipulator / host steps still apply);
+  `SurfaceWindow::handleUpdate` waits the in-flight frame out before `feedSurfaceSize` - the same wait
+  `renderFrame()`'s `frame()` takes a moment later inside `FramePump::beginFrame`, so no extra blocking.
+  Witness: `RenderEngineTest.AViewResizeThatTimesOutDefersTheChainAndReportsNothing`.
+- **Cause 2 (ring full on the first full-view frame)**: the uniform ring starts at 256 KiB (`kInitialRingBytes`), which
+  is ~170 slices with today's content ABI (one slice is 1536 B with 256 alignment: material + lights + draw + shadow),
+  so any frame with more drawables discovers the shortage mid-record: `reserveSlice` refuses, the rest of the picture is
+  skipped, `vk.content.uniform_ring_full` is reported once and the ring only grows at the NEXT `beginFrame`. The default
+  camera culled most of the model on frame 1; `fitToScreen` put the whole solid in view on frame 2 and that is the
+  frame that overflowed.
+- **Fix 2**: `FrameScratch::beginFrame(std::size_t slices = 0)` grows the ring to `max(demand, slices * sliceSize())`
+  before anything records; `FrameDriver::recordFrame` counts the claimed passes' camera-present packets (one slice per
+  content command, one per full-screen packet) and passes the count. The old demand fallback stays for a frame whose
+  count was not stated. Witnesses: `VkUniformRingTest.AFrameWithMoreDrawsThanTheInitialRingSizesItBeforeRecording`
+  (300 commands, zero ContentSkipped, steady second frame builds no ring) and
+  `VkFrameScratchTest.AStatedSliceCountGrowsTheRingBeforeRecording`.
+- **Notes**: `kInitialRingBytes`'s "~650 draws" comment was stale (that was the pre-shadow-block slice); it now states
+  no count. The ring-full diagnostic was never a per-frame flood (ReportOnce per driver), so the log showed it once.

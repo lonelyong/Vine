@@ -1351,9 +1351,15 @@ TEST_F(MeshOperationsTest, ReadsAStepFileIntoOneMeshEntryPerFace)
     ASSERT_TRUE(loaded.ok()) << vn::io::ioErrorName(loaded.error());
     auto model = loaded.take();
     ASSERT_NE(model.get(), nullptr);
-    ASSERT_EQ(model->nodes().size(), std::size_t{ 1 });
     ASSERT_FALSE(model->meshes().empty());
-    EXPECT_EQ(model->nodes().front().meshes.size(), model->meshes().size()) << "the root draws every face entry";
+    ASSERT_EQ(model->nodes().size(), model->meshes().size() + 1u) << "the root plus one node per face";
+    const vn::models::Model::Node& root = model->nodes()[model->root()];
+    EXPECT_TRUE(root.meshes.empty()) << "the root draws nothing; every face is its own node";
+    ASSERT_EQ(root.children.size(), model->meshes().size());
+    for (const std::uint32_t node_index : root.children) {
+        ASSERT_LT(node_index, model->nodes().size());
+        EXPECT_EQ(model->nodes()[node_index].meshes.size(), 1u) << "one face mesh per node";
+    }
     for (const vn::models::Model::Entry& entry : model->meshes()) {
         const auto* mesh = vn::obj_cast<vn::models::TriangleMesh>(entry.mesh.get());
         ASSERT_NE(mesh, nullptr);

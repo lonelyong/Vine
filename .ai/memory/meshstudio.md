@@ -57,7 +57,7 @@
   owns the registration, the precision keys `meshstudio.step.deflection` / `meshstudio.step.angle` (product tab
   `Mesh Studio` → group `STEP`, defaults from `vn::brep::TessellationOptions`), and `stepTessellationOptions()` (values
   outside finite/positive fall back to the brep defaults). `kit::loadModel()` routes a B-rep suffix through
-  `BrepLoader` + `modelFromBrep()`: loader local to the call, `clearCache()` right after the conversion, so the
+  `BrepLoader` + `tessellateToModel()`: loader local to the call, `clearCache()` right after the conversion, so the
   `BrepShape` is released before the model returns; progress is two bands (read 0.4, tessellation 0.6), cancellation
   only before the read and between the bands (OCCT has no stop seam) (`meshstudio.md` 2.21 / F19 / C20-C21).
 - **OCCT runtime on Linux**: `vn_link_opencascade` appends `VN_OCCT_LIBRARY_DIR` to the backend targets'

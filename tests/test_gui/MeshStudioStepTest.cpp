@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <random>
@@ -196,10 +197,17 @@ TEST_F(MeshStudioStepTest, AReadStepModelCarriesOnlyFaceMeshes)
     const auto* model_payload           = vn::obj_cast<meshstudio::kit::ModelDocumentPayload>(payload.get());
     ASSERT_NE(model_payload, nullptr);
     ASSERT_NE(model_payload->model.get(), nullptr);
-    ASSERT_EQ(model_payload->model->nodes().size(), std::size_t{ 1 });
-    ASSERT_FALSE(model_payload->model->meshes().empty());
-    EXPECT_EQ(model_payload->model->nodes().front().meshes.size(), model_payload->model->meshes().size());
-    EXPECT_GT(totalTriangles(*model_payload->model), std::size_t{ 0 });
+    const vn::models::Model& model = *model_payload->model;
+    ASSERT_FALSE(model.meshes().empty());
+    ASSERT_EQ(model.nodes().size(), model.meshes().size() + 1u) << "the root plus one node per face";
+    const vn::models::Model::Node& root = model.nodes()[model.root()];
+    EXPECT_TRUE(root.meshes.empty()) << "the root draws nothing; every face is its own node";
+    ASSERT_EQ(root.children.size(), model.meshes().size());
+    for (const std::uint32_t node_index : root.children) {
+        ASSERT_LT(node_index, model.nodes().size());
+        EXPECT_EQ(model.nodes()[node_index].meshes.size(), 1u) << "one face mesh per node";
+    }
+    EXPECT_GT(totalTriangles(model), std::size_t{ 0 });
 }
 
 } // namespace

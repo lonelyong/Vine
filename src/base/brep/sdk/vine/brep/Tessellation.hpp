@@ -12,7 +12,8 @@
 VN_BREP_NS_BEGIN
 
 /**
- * @brief Options that trade triangle count against how closely the mesh follows a curved face.
+ * @brief Options that trade triangle count against how closely the mesh follows a curved face, and select which
+ *        parts of the solid the tessellation converts.
  */
 struct TessellationOptions {
     /// Maximum distance between a face and the triangles that stand in for it, in the solid's units.
@@ -23,58 +24,72 @@ struct TessellationOptions {
 
     /// Whether a normal is produced for every vertex; false keeps positions and indices only.
     bool compute_normals{ true };
+
+    /// Whether faces are triangulated into the model, one node and one mesh entry per face.
+    bool faces{ true };
+
+    /// Whether edges are converted into the model; `models` has no curve geometry yet, so an edge produces nothing today.
+    bool edges{ false };
 };
 
 /**
- * @brief Triangulates a B-rep solid into a triangle mesh.
+ * @brief Tessellates a B-rep solid into a model: one node and one mesh entry per face.
  *
  * @details
+ * - The model holds one root node (index 0) named after the solid's `name()`, and one child node per face that
+ *   produced triangles, in face order. Each face node draws one mesh entry of its own - the same index as the
+ *   face's ordinal among triangulated faces - and carries no name, because a B-rep face names none.
+ * - Every entry's mesh is a `TriangleMesh` of that face alone, in the solid's own space - nothing is placed,
+ *   scaled or transformed - with zero-based vertex indices and, when `compute_normals` is set, one normal per
+ *   vertex. `Entry::material` is null because a B-rep declares no material.
+ * - Vertices are not welded across a face seam: two faces meeting at an edge keep one vertex each, because their
+ *   normals differ there. Each face's index stream is wound counter-clockwise as the face sees it.
+ * - `faces` selects the faces and `edges` the edges: `models` has no curve geometry yet, so `edges` produces no
+ *   entry today and an edge request is answered with the face entries alone (`.ai/backlog/brep.md`).
+ * - A face the mesher could not triangulate, or whose triangulation holds no triangle, contributes no node and no
+ *   entry; the nodes and entries that remain keep face order.
+ * - `tessellateToMesh()` runs the same per-face pass and serializes the blocks directly into one `TriangleMesh`,
+ *   for a caller that needs the triangles and no structure.
+ * - Failure is a null model: this build has no backend (ask hasBackend()), the solid holds no shape, or nothing
+ *   the options asked for produced geometry (no triangulated face, or `faces` is false).
+ *
+ * @note
+ * - The OpenCASCADE body is compiled only when the backend is found (`VN_BREP_HAS_OCCT`); a build without it
+ *   returns a null model and reports false from hasBackend().
+ *
+ * @param shape   The solid to tessellate.
+ * @param options Deflection, angular tolerance, normal production and which parts of the solid to convert.
+ * @return The model holding one node and one mesh entry per triangulated face, or null when nothing was produced.
+ */
+[[nodiscard]] VN_BREP_API vn::sptr<vn::models::Model>
+tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options = {});
+
+/**
+ * @brief Triangulates a B-rep solid into one triangle mesh: the direct serialization of its tessellation.
+ *
+ * @details
+ * - Every face's block lands back to back in one mesh: each block's vertices land at a fixed base and its
+ *   zero-based indices are shifted by that base. A caller that needs per-face identity uses
+ *   tessellateToModel()'s model instead.
  * - The mesh stays in the solid's own space: nothing is placed, scaled or transformed here, so a caller applies
  *   its own transform to the result.
  * - Vertices are per face, not welded across a seam: two faces meeting at an edge keep one vertex each, because
  *   their normals differ there. The index stream is wound counter-clockwise as the owning face sees it.
  * - The result carries no bounds: a caller that needs them measures the returned positions with `Aabb::compute()`.
- * - Failure is a null mesh, and it has exactly two causes: this build has no backend (ask hasBackend() when the
- *   reason matters) or the solid holds no shape.
+ * - `faces` selects the faces and `edges` the edges: `models` has no curve geometry yet, so `edges` produces
+ *   nothing today (`.ai/backlog/brep.md`).
+ * - Failure is a null mesh: this build has no backend (ask hasBackend()), the solid holds no shape, or nothing the
+ *   options asked for produced geometry (no triangulated face, or `faces` is false).
  *
  * @note
  * - The OpenCASCADE body is compiled only when the backend is found (`VN_BREP_HAS_OCCT`); a build without it
- *   returns a null mesh and reports false from hasBackend(). That branch still needs a build with the backend to be
- *   verified (see `.ai/backlog/brep.md`).
+ *   returns a null mesh and reports false from hasBackend().
  *
  * @param shape   The solid to triangulate.
- * @param options Deflection, angular tolerance and normal production.
+ * @param options Deflection, angular tolerance, normal production and which parts of the solid to convert.
  * @return The triangle mesh, or null when nothing was produced.
  */
 [[nodiscard]] VN_BREP_API vn::sptr<vn::models::TriangleMesh>
-tessellate(const vn::models::BrepShape& shape, const TessellationOptions& options = {});
-
-/**
- * @brief Converts a B-rep solid into a model with one mesh entry per face.
- *
- * @details
- * - The model holds one root node (index 0) named after the solid's `name()`, and its `meshes` list names every
- *   entry in face order: one entry per face that produced triangles.
- * - Each entry's mesh is a `TriangleMesh` in the solid's own space - nothing is placed, scaled or transformed - with
- *   zero-based vertex indices and, when `compute_normals` is set, one normal per vertex. `Entry::material` is null
- *   because a B-rep declares no material.
- * - Faces are meshed by the same pass as tessellate(): `deflection` and `angle` mean the same thing, vertices are
- *   not welded across a face seam, and each face's index stream is wound counter-clockwise as the face sees it.
- * - Edges and vertices of the B-rep are not converted: the model carries face geometry only.
- * - A face the mesher could not triangulate, or whose triangulation holds no triangle, contributes no entry; the
- *   entries that remain keep face order.
- * - Failure is a null model: this build has no backend (ask hasBackend()), the solid holds no shape, or the solid
- *   produced no triangulated face.
- *
- * @note
- * - The backend body is compiled only when the backend is found (`VN_BREP_HAS_OCCT`); a build without it returns a
- *   null model and reports false from hasBackend().
- *
- * @param shape   The solid to convert.
- * @param options Deflection, angular tolerance and normal production for each face.
- * @return The model holding the face entries, or null when nothing was produced.
- */
-[[nodiscard]] VN_BREP_API vn::sptr<vn::models::Model>
-modelFromBrep(const vn::models::BrepShape& shape, const TessellationOptions& options = {});
+tessellateToMesh(const vn::models::BrepShape& shape, const TessellationOptions& options = {});
 
 VN_BREP_NS_END

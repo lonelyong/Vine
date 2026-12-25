@@ -4,7 +4,10 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <functional>
+#include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -137,6 +140,16 @@ class StubBackend : public vn::graphics::RenderBackend {
     vn::graphics::PresentOutcome executeFrame(const vn::graphics::FrameDescription& frame,
                                               vn::graphics::PresentTarget*               present_to = nullptr) override
     {
+        // THE GATE makes "a frame is being recorded" a deterministic fact: armed, a frame stops here until
+        // releaseFrame() (see AResizeWaitsForTheFrameInFlightBeforeItRestatesTheChain).
+        {
+            std::unique_lock<std::mutex> lock(gate_mutex);
+            if (gated) {
+                entered = true;
+                gate_changed.notify_all();
+                gate_changed.wait(lock, [this] { return released; });
+            }
+        }
         ++frames;
         {
             const std::lock_guard<std::mutex> lock(witness_mutex);
@@ -174,6 +187,31 @@ class StubBackend : public vn::graphics::RenderBackend {
     }
 
   public:
+    /// Arms the frame gate: the next executeFrame() stops inside until releaseFrame().
+    void armGate()
+    {
+        const std::lock_guard<std::mutex> lock(gate_mutex);
+        gated    = true;
+        entered  = false;
+        released = false;
+    }
+
+    /// Waits until the armed frame reached its stop inside executeFrame().
+    void waitInFrame()
+    {
+        std::unique_lock<std::mutex> lock(gate_mutex);
+        gate_changed.wait(lock, [this] { return entered; });
+    }
+
+    /// Lets the gated frame continue (later frames pass straight through).
+    void releaseFrame()
+    {
+        const std::lock_guard<std::mutex> lock(gate_mutex);
+        released = true;
+        gate_changed.notify_all();
+    }
+
+  public:
     StubSurface surface_half;
 
     /// How many initialize() calls should report failure.
@@ -199,6 +237,12 @@ class StubBackend : public vn::graphics::RenderBackend {
     std::atomic<std::size_t>                                            draws{ 0 };
     mutable std::mutex                                                  witness_mutex;
     std::vector<vn::graphics::PresentTarget*>                           present_targets;
+    /// The frame gate's state (see armGate / waitInFrame / releaseFrame).
+    std::mutex              gate_mutex;
+    std::condition_variable gate_changed;
+    bool                    gated{ false };
+    bool                    entered{ false };
+    bool                    released{ false };
 };
 
 /**
@@ -556,6 +600,52 @@ TEST(RenderControlTest, TheSurfaceSizeAndRatioReachTheViewTogether)
     EXPECT_GT(got_w, 0);
     EXPECT_GT(got_h, 0);
     EXPECT_DOUBLE_EQ(got_pr, host.control()->devicePixelRatio());
+}
+
+// A RESIZE THAT ARRIVES WHILE A FRAME IS IN FLIGHT WAITS THAT FRAME OUT (see SurfaceWindow::handleUpdate): the chain's
+// HUD boxes are a pass-table change and the engine refuses a plan while a frame records. A heavy frame outlasts the
+// 250 ms bound in SceneView::applySurfaceGeometry, so the wait lives in the window's update path - the same wait the
+// next frame() takes in FramePump::beginFrame - and the resize still lands between frames with no protocol-violation
+// report.
+TEST(RenderControlTest, AResizeWaitsForTheFrameInFlightBeforeItRestatesTheChain)
+{
+    HostedControl host;
+    host.show();
+    ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
+
+    auto* const control = host.control();
+    // The FPS overlay is the chain row a resize re-lays out (a plain forward chain declares no viewport at all).
+    vn::appfw::gui::PipelineRecipe recipe = control->viewerOptions().recipe;
+    recipe.stats_overlay                  = true;
+    ASSERT_TRUE(control->setRecipe(recipe));
+
+    vn::sptr<vn::graphics::PassChain> chain = control->view()->chain();
+    ASSERT_NE(chain, nullptr);
+    const vn::sptr<vn::graphics::RenderPass> overlay = chain->pass(vn::String(vn::graphics::BuiltinPipeline::kStatsRole));
+    ASSERT_NE(overlay, nullptr);
+    const std::optional<vn::graphics::Viewport> laid_out = overlay->declaration().viewport;
+    ASSERT_TRUE(laid_out.has_value());
+
+    // PUT A FRAME IN FLIGHT AND HOLD IT THERE LONGER THAN SceneView::applySurfaceGeometry's 250 ms bound.
+    const int frames_before = host.stub()->frames.load();
+    host.stub()->armGate();
+    control->renderFrame();
+    host.stub()->waitInFrame();
+
+    const std::size_t diagnostics_before = control->engine()->diagnosticCount();
+    std::thread       releaser([stub = host.stub()] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        stub->releaseFrame();
+    });
+    host.resizeWindow(640, 480); // the resize event lands while the frame is gated
+    const bool served = pumpUntil([&] { return host.stub()->frames.load() > frames_before && settle(control); }, 3000);
+    releaser.join();
+    ASSERT_TRUE(served) << "the window never served the resize and the frame after it";
+
+    EXPECT_EQ(control->engine()->diagnosticCount(), diagnostics_before) << "the resize reported itself as a pass-table violation";
+    ASSERT_TRUE(overlay->declaration().viewport.has_value());
+    EXPECT_NE(overlay->declaration().viewport->x, laid_out->x) << "the chain's HUD box never followed the resize";
+    EXPECT_NE(overlay->declaration().viewport->y, laid_out->y) << "the chain's HUD box never followed the resize";
 }
 
 // 一块区只画一幅画（多格已下线）：输入没有"路由"可谈 —— 每个事件都属于这个视图，而**按下捕获**仍然有用：

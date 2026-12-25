@@ -11,10 +11,11 @@
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/models/TriangleMesh.hpp>
 
 using vn::brep::hasBackend;
-using vn::brep::modelFromBrep;
-using vn::brep::tessellate;
+using vn::brep::tessellateToMesh;
+using vn::brep::tessellateToModel;
 
 namespace
 {
@@ -22,7 +23,7 @@ namespace
 /// How far a normal's length may sit from 1.
 constexpr float kUnitNormalTolerance = 1.0e-4f;
 
-/// One face's mesh as a triangle mesh, which is what modelFromBrep() puts in every entry.
+/// One face's mesh as a triangle mesh, which is what tessellateToModel() puts in every face node's entry.
 const vn::models::TriangleMesh& triangleMeshOf(const vn::models::Model::Entry& entry)
 {
     return vn::obj_cast<vn::models::TriangleMesh>(*entry.mesh);
@@ -36,18 +37,14 @@ TEST(Tessellation, aBuildWithoutABackendProducesNoMesh)
         GTEST_SKIP() << "this build has the backend";
     }
 
-    // The module carries the contract without a backend: the capability query says so, and a call produces nothing.
     const vn::models::BrepShape shape;
-
-    EXPECT_FALSE(tessellate(shape));
+    EXPECT_FALSE(tessellateToMesh(shape));
 }
 
 TEST(Tessellation, aSolidWithoutAShapeProducesNoMesh)
 {
-    // Holds in every build: an empty BrepShape has nothing to triangulate, backend or not.
     const vn::models::BrepShape shape;
-
-    EXPECT_FALSE(tessellate(shape));
+    EXPECT_FALSE(tessellateToMesh(shape));
 }
 
 TEST(Tessellation, aBoxTessellatesIntoTwelveTrianglesWithUnitNormals)
@@ -59,7 +56,7 @@ TEST(Tessellation, aBoxTessellatesIntoTwelveTrianglesWithUnitNormals)
     const auto solid = vn::brep::makeBrep(vn::models::Box(2.0f, 4.0f, 6.0f));
     ASSERT_NE(solid.get(), nullptr);
 
-    const auto mesh = tessellate(*solid);
+    const auto mesh = tessellateToMesh(*solid);
     ASSERT_NE(mesh.get(), nullptr);
 
     // A box is six flat faces, two triangles each, and the per-face vertices stay unwelded (six faces of four
@@ -69,29 +66,31 @@ TEST(Tessellation, aBoxTessellatesIntoTwelveTrianglesWithUnitNormals)
     ASSERT_EQ(mesh->normals().size(), mesh->vertexCount());
 
     for (const auto& normal : mesh->normals()) {
-        EXPECT_NEAR(std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z), 1.0f, 1.0e-4f);
+        EXPECT_NEAR(std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z), 1.0f, kUnitNormalTolerance);
     }
 }
 
-TEST(ModelFromBrep, aBuildWithoutABackendProducesNoModel)
+TEST(Tessellation, aBuildWithoutABackendProducesNoModel)
 {
     if (hasBackend()) {
         GTEST_SKIP() << "this build has the backend";
     }
 
-    // Without the backend the entry exists and answers null, the same contract tessellate() carries.
+    // The module carries the contract without a backend: the capability query says so, and a call produces nothing.
     const vn::models::BrepShape shape;
-    EXPECT_FALSE(modelFromBrep(shape));
+
+    EXPECT_FALSE(tessellateToModel(shape));
 }
 
-TEST(ModelFromBrep, aSolidWithoutAShapeProducesNoModel)
+TEST(Tessellation, aSolidWithoutAShapeProducesNoModel)
 {
-    // Holds in every build: an empty BrepShape describes no face.
+    // Holds in every build: an empty BrepShape has nothing to tessellate, backend or not.
     const vn::models::BrepShape shape;
-    EXPECT_FALSE(modelFromBrep(shape));
+
+    EXPECT_FALSE(tessellateToModel(shape));
 }
 
-TEST(ModelFromBrep, aBoxBecomesOneFaceEntryPerFace)
+TEST(Tessellation, aBoxBecomesOneNodeAndOneMeshEntryPerFace)
 {
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid needs the backend to exist";
@@ -100,25 +99,32 @@ TEST(ModelFromBrep, aBoxBecomesOneFaceEntryPerFace)
     vn::models::Box box(2.0f, 4.0f, 6.0f);
     box.setName(vn::String::fromUtf8("part"));
     const auto solid = vn::brep::makeBrep(box);
-    ASSERT_TRUE(solid);
+    ASSERT_NE(solid.get(), nullptr);
 
-    const auto model = modelFromBrep(*solid);
+    const auto model = tessellateToModel(*solid);
     ASSERT_TRUE(model);
 
-    // One root node names the solid and draws every face entry, one per B-rep face.
+    // One root node names the solid and draws nothing itself; each of the six faces is a node of its own that
+    // draws one mesh entry.
     ASSERT_EQ(model->root(), 0u);
-    ASSERT_EQ(model->nodes().size(), 1u);
+    ASSERT_EQ(model->nodes().size(), 7u);
     const vn::models::Model::Node& root = model->nodes()[0];
     EXPECT_EQ(root.name.as_std_str(), std::string("part"));
     EXPECT_TRUE(root.transform.isIdentity());
-    EXPECT_TRUE(root.children.empty());
-    EXPECT_EQ(root.meshes.size(), 6u);
+    EXPECT_TRUE(root.meshes.empty());
+    ASSERT_EQ(root.children.size(), 6u);
     ASSERT_EQ(model->meshes().size(), 6u);
 
     std::size_t total_triangles = 0u;
-    for (std::size_t entry_index = 0u; entry_index < root.meshes.size(); ++entry_index) {
-        EXPECT_EQ(root.meshes[entry_index], entry_index);
-        const vn::models::Model::Entry& entry = model->meshes()[entry_index];
+    for (std::size_t face_index = 0u; face_index < root.children.size(); ++face_index) {
+        const std::uint32_t node_index = root.children[face_index];
+        ASSERT_LT(node_index, model->nodes().size());
+        const vn::models::Model::Node& face_node = model->nodes()[node_index];
+        EXPECT_TRUE(face_node.children.empty());
+        ASSERT_EQ(face_node.meshes.size(), 1u);
+        EXPECT_EQ(face_node.meshes[0], face_index);
+
+        const vn::models::Model::Entry& entry = model->meshes()[face_node.meshes[0]];
         EXPECT_EQ(entry.material, nullptr);
         ASSERT_TRUE(entry.mesh);
 
@@ -126,7 +132,6 @@ TEST(ModelFromBrep, aBoxBecomesOneFaceEntryPerFace)
         EXPECT_EQ(face.triangleCount(), 2u);
         EXPECT_EQ(face.vertexCount(), 4u);
         ASSERT_EQ(face.normals().size(), face.vertexCount());
-
         for (const auto& normal : face.normals()) {
             EXPECT_NEAR(std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z), 1.0f, kUnitNormalTolerance);
         }
@@ -136,12 +141,12 @@ TEST(ModelFromBrep, aBoxBecomesOneFaceEntryPerFace)
         total_triangles += face.triangleCount();
     }
 
-    // A box is six flat faces of two triangles: the per-face entries sum to the same twelve triangles
-    // tessellate() produces in its single mesh.
+    // A box is six flat faces of two triangles each: the per-face entries sum to twelve triangles, and the
+    // default options produce the unit normals of every face.
     EXPECT_EQ(total_triangles, 12u);
 }
 
-TEST(ModelFromBrep, theOptionsReachEveryFace)
+TEST(Tessellation, theOptionsReachEveryFace)
 {
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid needs the backend to exist";
@@ -151,7 +156,7 @@ TEST(ModelFromBrep, theOptionsReachEveryFace)
     ASSERT_TRUE(solid);
 
     const vn::brep::TessellationOptions options{ 0.1, 0.5, false };
-    const auto                          model = modelFromBrep(*solid, options);
+    const auto                          model = tessellateToModel(*solid, options);
     ASSERT_TRUE(model);
     ASSERT_EQ(model->meshes().size(), 6u);
 
@@ -160,4 +165,44 @@ TEST(ModelFromBrep, theOptionsReachEveryFace)
         const vn::models::TriangleMesh& face = triangleMeshOf(entry);
         EXPECT_TRUE(face.normals().empty());
     }
+}
+
+TEST(Tessellation, withoutFacesNothingIsProduced)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    const auto solid = vn::brep::makeBrep(vn::models::Box(2.0f, 4.0f, 6.0f));
+    ASSERT_TRUE(solid);
+
+    vn::brep::TessellationOptions options;
+    options.faces = false;
+
+    EXPECT_FALSE(tessellateToModel(*solid, options)) << "faces are the only geometry the tessellation converts today";
+    EXPECT_FALSE(tessellateToMesh(*solid, options));
+}
+
+TEST(Tessellation, anEdgeRequestProducesNoEntryYet)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    const auto solid = vn::brep::makeBrep(vn::models::Box(2.0f, 4.0f, 6.0f));
+    ASSERT_TRUE(solid);
+
+    vn::brep::TessellationOptions options;
+    options.edges = true;
+
+    // The option is the mechanism for edges; models has no curve geometry yet, so a box with edges requested is
+    // still the six face nodes alone.
+    const auto model = tessellateToModel(*solid, options);
+    ASSERT_TRUE(model);
+    EXPECT_EQ(model->nodes().size(), 7u);
+    EXPECT_EQ(model->meshes().size(), 6u);
+
+    const auto mesh = tessellateToMesh(*solid, options);
+    ASSERT_TRUE(mesh);
+    EXPECT_EQ(mesh->triangleCount(), 12u);
 }

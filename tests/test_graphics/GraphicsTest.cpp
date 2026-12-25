@@ -9,8 +9,6 @@
 #include <vine/Buffer.hpp>
 #include <vine/Color.hpp>
 #include <vine/Colorf.hpp>
-#include <vine/brep/Backend.hpp>
-#include <vine/brep/Construction.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/geom/spatial/Ray.hpp>
 #include <vine/graphics/AxesMarker.hpp>
@@ -52,7 +50,6 @@
 #include <vine/imaging/PixelFormat.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/models/Box.hpp>
-#include <vine/models/BrepShape.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -12433,29 +12430,6 @@ TEST(GeometryTest, ConverterTessellatesAnAnalyticBox)
     EXPECT_EQ(geom->primitive(0)->indices.span().size(), 36u);
 }
 
-TEST(GeometryTest, ConverterTessellatesABrepSolid)
-{
-    // A BrepShape owns no vertices either: geometryFromShape() tessellates it at this boundary through
-    // vn::brep::tessellate(), so the renderer sees the same indexed triangle draw a mesh shape would state.
-    const vn::models::BrepShape empty;
-    EXPECT_EQ(geometryFromShape(empty).get(), nullptr) << "a solid with no shape has nothing to tessellate";
-
-    if (!vn::brep::hasBackend()) {
-        GTEST_SKIP() << "a B-rep has no triangles without the OpenCASCADE backend";
-    }
-
-    const auto solid = vn::brep::makeBrep(vn::models::Box(2.0f, 4.0f, 6.0f));
-    ASSERT_NE(solid.get(), nullptr);
-
-    const auto geom = geometryFromShape(*solid);
-    ASSERT_NE(geom.get(), nullptr);
-    EXPECT_GT(geom->positionCount(), 0u);
-    EXPECT_EQ(geom->normalCount(), geom->positionCount());
-    ASSERT_EQ(geom->primitiveCount(), 1u);
-    EXPECT_TRUE(geom->primitive(0)->isIndexed());
-    EXPECT_EQ(geom->primitive(0)->indices.span().size() % 3u, 0u);
-}
-
 TEST(GeometryTest, ConverterSharesTheMeshVertexStorage)
 {
     auto mesh = vn::make_shared<vn::models::TriangleMesh>();
@@ -16163,6 +16137,56 @@ TEST(RenderEngineTest, ADeviceSwapWaitsForTheContentHalfOfAFrameBeingBuilt)
     EXPECT_EQ(engine->device(), second.get());
     EXPECT_EQ(first->sessions_released, 1);
     EXPECT_EQ(second->sessions_created, 1);
+}
+
+TEST(RenderEngineTest, AViewResizeThatTimesOutDefersTheChainAndReportsNothing)
+{
+    // A FRAME SLOWER THAN THE BOUND IS A DEFERRED RESIZE, NOT A REFUSAL TO REPORT (graphics-frame-pipeline.md 3.6):
+    // `SceneView::applySurfaceGeometry` waits 250 ms for the frame in flight; when that times out it leaves the
+    // chain's layout alone, because `PassChain::resize` would be refused AND report `engine.pass.changed_during_frame`
+    // for a resize the host did nothing wrong in. The camera still follows the announced size; the next surface
+    // event between frames lands the chain's boxes.
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize(engine));
+
+    auto view = vn::make_shared<SceneView>();
+    view->setEngine(engine);
+    BuiltinPipelineDesc request;
+    request.camera              = view->camera();
+    request.content             = view->scene();
+    request.gizmo.source_camera = view->camera(); // the overlay whose box the resize re-lays out
+    sptr<PassChain> pipeline = BuiltinPipeline::build(engine, request, view.get());
+    ASSERT_NE(pipeline, nullptr);
+    view->setChain(pipeline);
+    view->resize(320, 240, 1.0); // the first layout: nothing is in flight, so the box is laid out
+
+    const sptr<RenderPass> gizmo = pipeline->pass(String(BuiltinPipeline::kGizmoRole));
+    ASSERT_NE(gizmo, nullptr);
+    const std::optional<Viewport> laid_out = gizmo->declaration().viewport;
+    ASSERT_TRUE(laid_out.has_value());
+
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    backend->arm();
+    ASSERT_TRUE(engine->frame(engine).submitted());
+    backend->waitEntered(); // the frame is in flight for longer than the bound
+
+    const std::size_t diagnostics_before = engine->diagnosticCount();
+    view->resize(640, 480, 1.0);
+    EXPECT_EQ(engine->diagnosticCount(), diagnostics_before) << "a deferred resize is a protocol violation the host did not commit";
+    ASSERT_TRUE(gizmo->declaration().viewport.has_value());
+    EXPECT_EQ(gizmo->declaration().viewport->y, laid_out->y) << "the restatement was deferred, so the box must still be the old one";
+
+    backend->release();
+    ASSERT_TRUE(engine->waitForFrame());
+    view->resize(640, 480, 1.0); // the next surface event between frames lands the deferred layout
+    ASSERT_TRUE(gizmo->declaration().viewport.has_value());
+    EXPECT_NE(gizmo->declaration().viewport->y, laid_out->y) << "the deferred resize never reached the chain";
+    EXPECT_EQ(engine->diagnosticCount(), diagnostics_before);
+
+    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->shutdown(engine);
 }
 
 TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)

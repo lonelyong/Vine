@@ -10,9 +10,9 @@
 - **What**: `TKBO` / `TKBool`, switched on through `vn_link_opencascade(... BOOLEANS)`; not introduced before the need
   appears.
 
-## 2. Edges and vertices in the model conversion
+## 2. Edges and vertices in the tessellated model
 
 - **Trigger**: a consumer needs B-rep edges or vertices as model data (wireframe display, edge highlight, vertex
-  picking).
-- **What**: `modelFromBrep()` carries faces only, one mesh entry per face; edges and vertices would become further
-  entries built from the same topology walk.
+  picking), and `models` has a curve geometry to put them in.
+- **What**: `tessellateToModel()` carries faces only, one node and one mesh entry per face; `TessellationOptions::edges` is
+  the option that selects edge output, and an edge would become a node of its own built from the same topology walk.

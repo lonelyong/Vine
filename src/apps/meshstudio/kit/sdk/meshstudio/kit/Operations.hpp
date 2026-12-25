@@ -188,7 +188,7 @@ MESHSTUDIO_KIT_API vn::meshio::MeshFormat formatFromName(const vn::String& name)
  * @details
  * - The one loader the product uses: a mesh format goes through `MeshLoader::load()` with scaling disabled, so a
  *   read never rewrites a coordinate; a B-rep format (STEP, IGES, B-rep) goes through `vn::brepio::BrepLoader` and
- *   `vn::brep::modelFromBrep()` with the default tessellation options, one mesh entry per face. The opened
+ *   `vn::brep::tessellateToModel()` with the default tessellation options, one node and one mesh entry per face. The opened
  *   document and the headless `convert` command both go through here.
  * - The B-rep solid lives for the read only: the loader is local to the call and its cached shape is dropped as soon
  *   as the mesh model owns the geometry, so the returned model holds no `BrepShape` (`meshstudio.md` 2.21).

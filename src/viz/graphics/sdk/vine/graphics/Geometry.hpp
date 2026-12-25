@@ -1244,7 +1244,7 @@ VN_GRAPHICS_API sptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec2
 VN_GRAPHICS_API sptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uint32_t> indices);
 
 /**
- * @brief Builds a Geometry from a triangle-mesh shape, an analytic primitive, or a B-rep solid.
+ * @brief Builds a Geometry from a triangle-mesh shape or an analytic primitive.
  *
  * @details
  * - A MESH shares its positions, normals, texture coordinates AND indices with the geometry - the geometry
@@ -1252,11 +1252,10 @@ VN_GRAPHICS_API sptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uin
  * - An analytic primitive (`vn::models::Primitive`) owns no vertices, so it is triangulated at this boundary
  *   (`tessellateSolid`) and the resulting mesh is shared exactly like a mesh shape's would be; the consumer therefore
  *   keeps the geometry, not the temporary mesh. An unusable primitive yields null.
- * - A B-rep solid (`vn::models::BrepShape`) owns no vertices either: it is tessellated at this boundary through
- *   `vn::brep::tessellate()` with its default options, and the resulting mesh is shared the same way. A build without
- *   the OpenCASCADE backend, or a solid holding no shape, yields null.
- * - Shapes beyond these three (a point cloud, ...) are not convertible and yield null. This is the bridge that lets
- *   Shape live purely in the geometry module while Geometry stays vertex-data only.
+ * - Shapes beyond these two (a B-rep solid, a point cloud, ...) are not convertible here and yield null; a
+ *   `BrepShape` is tessellated into a `models::Model` by `vn::brep::tessellateToModel()`, whose per-face nodes
+ *   `sceneFromModel()` turns into one geometry per face. This is the bridge that lets Shape live purely in the
+ *   geometry module while Geometry stays vertex-data only.
  *
  * @note
  * - This is the ONLY Shape -> Geometry conversion: Geometry has no setShape(), because a setter named after

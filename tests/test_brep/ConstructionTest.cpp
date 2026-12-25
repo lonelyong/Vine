@@ -39,7 +39,7 @@ void expectRoundTrip(const vn::models::Primitive& primitive, const vn::geom::spa
     EXPECT_TRUE(solid->isValid());
 
     const vn::brep::TessellationOptions options{ 0.01, 0.2, false };
-    const auto                          mesh = vn::brep::tessellate(*solid, options);
+    const auto                          mesh = vn::brep::tessellateToMesh(*solid, options);
     ASSERT_TRUE(mesh);
     ASSERT_GT(mesh->vertexCount(), std::size_t{ 0 });
 

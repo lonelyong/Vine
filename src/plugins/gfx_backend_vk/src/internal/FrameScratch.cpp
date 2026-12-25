@@ -238,7 +238,7 @@ bool FrameScratch::ready() const noexcept
     return impl->device != VK_NULL_HANDLE && impl->table != nullptr;
 }
 
-void FrameScratch::beginFrame()
+void FrameScratch::beginFrame(const std::size_t slices)
 {
     if (!ready()) {
         return;
@@ -246,11 +246,14 @@ void FrameScratch::beginFrame()
     // A NEW FRAME'S SLICES START AT THE BEGINNING: the driver submits and waits inside executeFrame, so the previous
     // frame's reads are done (see UniformRing).
     impl->ring.cursor = 0;
-    // THE FRAME THAT DID NOT FIT IS PAID FOR HERE, between frames: growing inside a frame would destroy a buffer the
-    // command buffer being recorded already names (see ensureRing). A growth that fails leaves the demand standing, so
-    // the next frame tries again and the draws that do not fit keep saying so.
-    if (impl->ring.demand > impl->ring.capacity) {
-        if (impl->ensureRing(impl->ring.demand)) {
+    // THE RING GROWS HERE, BETWEEN FRAMES: growing inside a frame would destroy a buffer the command buffer being
+    // recorded already names (see ensureRing). Two asks meet in one capacity: the slices THIS frame says it will
+    // reserve (the head knows its draw count before recording starts, so a heavy frame is complete on its first
+    // frame) and what the previous frame reported when it did not fit. A growth that fails leaves the demand
+    // standing, so the next frame tries again and the draws that do not fit keep saying so.
+    const VkDeviceSize needed = std::max(impl->ring.demand, impl->sliceSize() * static_cast<VkDeviceSize>(slices));
+    if (needed > impl->ring.capacity) {
+        if (impl->ensureRing(needed)) {
             impl->ring.demand = 0;
         }
         // A GROWTH THAT FAILED KEEPS THE DEMAND: the next frame tries again, and the draws that do not fit keep

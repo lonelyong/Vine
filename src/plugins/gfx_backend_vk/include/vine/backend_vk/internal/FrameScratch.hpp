@@ -17,7 +17,8 @@ VN_BACKEND_VK_NS_BEGIN
 
 namespace detail {
 
-/// @brief The ring's first capacity: 256 KiB of constants is ~650 draws of one slice each (see FrameScratch).
+/// @brief The ring's first capacity (256 KiB of constants): a small frame's slices fit without a rebuild, while a
+///        frame that knows it needs more grows the ring to its own slice count at beginFrame (see FrameScratch).
 inline constexpr VkDeviceSize kInitialRingBytes = 256U * 1024U;
 
 } // namespace detail
@@ -28,8 +29,10 @@ inline constexpr VkDeviceSize kInitialRingBytes = 256U * 1024U;
  *
  * @details
  * - WHY THIS IS NOT THE DEVICE'S. A ring is a frame's scratch: `beginFrame()` hands out slices from the beginning
- *   again, and a frame that does not fit records nothing more and grows the ring BEFORE the next frame (growing inside
- *   a frame would destroy a buffer the command buffer being recorded already names). Two drivers with one ring would
+ *   again, and a frame that knows how many slices it needs states that count at `beginFrame` - the ring grows to it
+ *   BEFORE the frame records anything, so a heavy frame is complete on its first frame. A frame that did not fit (its
+ *   count was not stated or was short) records nothing more and grows the ring BEFORE the next frame (growing inside a
+ *   frame would destroy a buffer the command buffer being recorded already names). Two drivers with one ring would
  *   interleave slices and each rewrite what the other's submitted frame may still read - so the ring and the set cache
  *   move with the frame, which is what makes a second `createFrameDriver()` "one more driver" rather than "one more way
  *   to corrupt the first".
@@ -97,15 +100,20 @@ class VN_BACKEND_VK_API FrameScratch final {
     bool ready() const noexcept;
 
     /**
-     * @brief Opens one frame's scratch: the slices start at the beginning, and the frame that did not fit is paid for.
+     * @brief Opens one frame's scratch: the slices start at the beginning, and the ring is sized for the frame.
      *
      * @details
      * - THE PREVIOUS FRAME IS DONE: this driver submits and waits inside its frame call, so when this runs nothing
      *   recorded against the ring is still reading it.
      * - A RING THAT RAN OUT LAST FRAME IS GROWN HERE, between frames, because growing destroys a buffer and doing
      *   that while recording would pull the buffer out from under the command buffer being built.
+     * - @p slices IS THE FRAME'S OWN COUNT when its drawer already knows it (one slice per content command and per
+     *   full-screen pass): the ring is grown to it HERE, before anything records, so the frame never discovers the
+     *   shortage draw by draw and skips the rest of its picture.
+     *
+     * @param slices Slices this frame will reserve (0 = only what the previous frame reported as unmet).
      */
-    void beginFrame();
+    void beginFrame(std::size_t slices = 0);
 
     /** @brief Byte offset of the light block inside one draw's slice (material starts at 0). */
     VkDeviceSize lightsOffset() const noexcept;

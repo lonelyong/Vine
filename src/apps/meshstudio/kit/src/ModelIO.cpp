@@ -23,7 +23,7 @@ constexpr double kBrepReadShare = 0.4;
  *
  * @details
  * - A fresh `BrepLoader` per read: its content cache dies with the call, and `clearCache()` drops the solid right
- *   after `modelFromBrep()` copied the face geometry into the mesh model - no `BrepShape` outlives the read
+ *   after `tessellateToModel()` copied the face geometry into the mesh model - no `BrepShape` outlives the read
  *   (`meshstudio.md` 2.21).
  * - Progress is two bands of @p progress: the read owns `kBrepReadShare`, the face tessellation owns the rest. The
  *   reader has no cancellation seam of its own, so a stop is observed before the read starts and between the read
@@ -57,7 +57,7 @@ vn::io::Result<vn::sptr<vn::models::Model>> loadBrepModel(const std::filesystem:
         }
 
         vn::progress::ProgressRange tessellation = scope.next(1.0 - kBrepReadShare);
-        model                                    = vn::brep::modelFromBrep(*loaded.value(), options);
+        model                                    = vn::brep::tessellateToModel(*loaded.value(), options);
         loader.clearCache(); // the solid is no longer needed once the face meshes hold its geometry
         tessellation.complete();
     }

@@ -266,6 +266,40 @@ TEST(VkFrameScratchTest, AFrameThatOverflowsTheRingGrowsItToTheFramesWholeDemand
     scratch.destroy();
 }
 
+TEST(VkFrameScratchTest, AStatedSliceCountGrowsTheRingBeforeRecording)
+{
+    // A FRAME THAT KNOWS ITS DRAW COUNT STATES IT AT beginFrame (see FrameScratch::beginFrame): the ring is grown for
+    // the whole frame BEFORE a slice is handed out, so no draw of that frame is skipped and the fallback demand
+    // path is never reached.
+    ScratchDevice fixture;
+    if (!fixture.ready) {
+        GTEST_SKIP() << "this machine has no Vulkan device the backend can come up on";
+    }
+
+    FrameScratch scratch;
+    ASSERT_TRUE(scratch.create(fixture.table,
+                               fixture.handles.device,
+                               fixture.allocator,
+                               256U,
+                               fixture.content_layout,
+                               fixture.draw_layout,
+                               fixture.fullscreen_layout));
+
+    const VkDeviceSize  slice         = vn::backend_vk::detail::alignedUp(scratch.uniformSize(), 256U);
+    const std::size_t   needed        = static_cast<std::size_t>(vn::backend_vk::detail::kInitialRingBytes / slice) + 2U;
+    const std::uint64_t builds_before = scratch.ringBuilds();
+    scratch.beginFrame(needed);
+    EXPECT_EQ(scratch.ringBuilds(), builds_before + 1U) << "beginFrame did not grow the ring to the frame's slice count";
+    for (std::size_t index = 0U; index < needed; ++index) {
+        VkDeviceSize slice_offset = 0;
+        ASSERT_TRUE(scratch.reserveSlice(slice_offset)) << "slice " << index << " of the stated count was refused";
+    }
+    const std::uint64_t builds_after = scratch.ringBuilds();
+    scratch.beginFrame(needed);
+    EXPECT_EQ(scratch.ringBuilds(), builds_after) << "a steady frame of the same slice count rebuilt the ring";
+    scratch.destroy();
+}
+
 TEST(VkFrameScratchTest, AFullSetCacheEvictsAStaleSetButNeverOneUsedThisFrame)
 {
     ScratchDevice fixture;

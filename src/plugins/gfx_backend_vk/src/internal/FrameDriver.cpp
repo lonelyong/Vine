@@ -923,7 +923,29 @@ bool FrameDriver::recordFrame()
     // submission is complete by now (the device submits synchronously), but a CACHED descriptor set has to outlive the
     // frame that built it - the pool is never reset, entries are freed one at a time and swept after many frames
     // (`N1`). What restarts is the uniform ring's write cursor, not the pool.
-    scratch_.beginFrame();
+    // THE FRAME'S SLICE COUNT IS KNOWN BEFORE ANYTHING RECORDS: each content command and each full-screen packet
+    // takes one slice, and the head has already CLAIMED the passes it will run - so the ring is sized for the whole
+    // frame HERE instead of discovering the shortage draw by draw and skipping the rest of the picture (a skipped
+    // draw also reports `vk.content.uniform_ring_full`). Failed plans over-count and are harmless: the ring is simply
+    // a little larger.
+    std::size_t slices = 0U;
+    for (const FrameHead::Pass& pass : frame_head_.passes()) {
+        if (pass.draw == nullptr) {
+            continue;
+        }
+        for (const vn::graphics::DrawPacket& packet : pass.draw->packets) {
+            if (!packet.view.camera.present) {
+                continue;
+            }
+            if (packet.kind == vn::graphics::DrawKind::Fullscreen) {
+                ++slices;
+            }
+            else if (packet.commands != nullptr) {
+                slices += packet.commands->size();
+            }
+        }
+    }
+    scratch_.beginFrame(slices);
     // AND A NEW COMMAND BUFFER HOLDS NO STATE (see ContentDraw::beginFrame): the recorder's shadow of what is already
     // stated starts empty, so the first draw of every frame states its own.
     recorder_.beginFrame();
