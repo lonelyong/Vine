@@ -91,6 +91,10 @@ struct VN_GRAPHICS_API ContentBindOutcome {
  * - THE ENGINE MAY OUTLIVE OR PRECEDE THE HANDLE, and the handle knows it (a `wptr`): once the engine is
  *   destroyed `isValid()` answers false and every call is a no-op (a lookup answers null) instead of reaching into
  *   freed memory. That is what lets a chain outlive its engine safely.
+ * - THREAD [ANY-THREAD LOCKED] (default): lookups are any-thread locked reads over the engine pass table and return
+ *   borrowed nodes/values (node state is `CONTENT THREAD`); `apply` / `bindContent` are `INTERVAL ENTRY`s following
+ *   RenderEngine's phase gate; `clearOwnedBy` is an any-thread locked take-back from a destructor that never refuses
+ *   and never waits, deferring while a frame records.
  */
 class VN_GRAPHICS_API PassRegistry {
   public:
@@ -99,6 +103,10 @@ class VN_GRAPHICS_API PassRegistry {
 
   public:
     /** @brief Gets whether the engine this handle reads is still alive.
+     *
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: checks the weak lease without locking the engine.
      *
      * @return true when the engine is there and the calls below reach it.
      */
@@ -111,6 +119,11 @@ class VN_GRAPHICS_API PassRegistry {
      * @param owner The contributor the rows belong to.
      * @param scope What to do with this owner's rows the plan does not name (see PlanScope): a chain states its WHOLE
      *              row set, so it passes #PlanScope::Replace - a row it no longer states leaves the frame.
+     *
+     * @details
+     * - THREAD [INTERVAL ENTRY]: uses PlanWait::Refuse: takes the phase gate and answers Busy while a frame records, changing nothing; a gone engine
+     *   answers Refused with PlanRefusal::EngineGone.
+     *
      * @return What the call did (see PlanResult); a handle whose engine is gone answers
      *         `Refused` with `PlanRefusal::EngineGone`.
      */
@@ -120,6 +133,8 @@ class VN_GRAPHICS_API PassRegistry {
      * @brief Applies @p plan as @p owner's rows, doing what @p wait states when a frame is being built or answered.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: same phase-gate entry; PlanWait::Wait waits for the frame in flight, while the interval holder is still refused Busy, and
+     *   a refused or invalid plan changes nothing.
      * - THE OVERLOAD A CHAIN COMMITS THROUGH: #PlanWait::Wait is what makes a chain's live edit land between frames
      *   instead of being refused by a frame in flight (see PlanWait and RenderEngine::applyPlan).
      *
@@ -135,6 +150,11 @@ class VN_GRAPHICS_API PassRegistry {
      * @brief Finds the registered pass whose name is @p name.
      *
      * @param name Pass name (a plan's identity).
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock through the engine and returns a borrowed node handle; the node's own accessors are CONTENT
+     *   THREAD state.
+     *
      * @return The registered node, or an empty handle when no row carries that name.
      */
     sptr<RenderPass> find(const String& name) const;
@@ -144,11 +164,20 @@ class VN_GRAPHICS_API PassRegistry {
      *
      * @param name  Pass name.
      * @param owner The scope that stated it.
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock through the engine and returns a borrowed node handle; the node's own accessors are CONTENT
+     *   THREAD state.
+     *
      * @return The node, or an empty handle.
      */
     sptr<RenderPass> findFor(const String& name, const void* owner) const;
 
     /** @brief Gets how many passes are registered.
+     *
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock through the engine and returns a value.
      *
      * @return The number of rows in the engine's table.
      */
@@ -157,6 +186,10 @@ class VN_GRAPHICS_API PassRegistry {
     /** @brief Gets the order a registered pass runs at.
      *
      * @param pass Pass to look up (an empty handle answers nothing).
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock through the engine and returns a value.
+     *
      * @return The pass' order, or nullopt when it is not registered (which is also its liveness answer).
      */
     std::optional<int> orderOf(const sptr<RenderPass>& pass) const;
@@ -164,6 +197,8 @@ class VN_GRAPHICS_API PassRegistry {
     /** @brief Rebinds which scene a registered pass renders.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: uses PlanWait::Refuse: takes the phase gate and answers Refused while a frame records; an unregistered pass answers
+     *   NotRegistered and nothing changes.
      * - The binding is written into the pass' declaration (`PassDesc::content`); the registry keeps no copy.
      * - A SHAPE CHANGE, so it is refused while a frame is being built or answered (see ContentBindOutcome and C20): the
      *   declaration is what a compile walks, and the same call is accepted between frames.
@@ -178,6 +213,10 @@ class VN_GRAPHICS_API PassRegistry {
     /** @brief Gets the content scene a registered pass renders.
      *
      * @param pass Pass registered through this handle (an empty handle answers nullptr).
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock through the engine and returns a borrowed scene handle from the node's declaration.
+     *
      * @return The bound content, or nullptr when the pass has none or is not registered.
      */
     rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
@@ -197,6 +236,8 @@ class VN_GRAPHICS_API PassRegistry {
      * @brief Removes every pass filed under @p owner (the scope's teardown; null is a no-op).
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: a take-back from a destructor: never refuses and never waits; takes the phase gate and either removes now or defers to the
+     *   next frame head, removing only the entries the owner had when it asked.
      * - A contributor's rows leave with the contributor (see RenderEngine::applyPlan(plan, owner)): a view drops its
      *   chain, a chain that owns its own scope drops itself.
      * - IT NEVER FAILS AND IT NEVER WAITS (see `graphics-threading.md` 2.19): a teardown runs from a destructor, which

@@ -140,8 +140,19 @@ struct VN_GRAPHICS_API ChainOutcome {
  *   adoption, resize, restyle, a switch, a rebind - are changes that must land (`graphics-threading.md` R8: a UI
  *   call waits for the previous frame's engine half). Only a commit asked from the frame's own thread (a hook or a
  *   diagnostic sink) is refused, because there is no wait that could end.
+ * - THREAD [CONTENT THREAD] (default): the chain, its row table, overlay declarations, named targets and scope are
+ *   content-thread state. Commit verbs (`apply` / `restate` / `resize` / `rebindContent` / style switches /
+ *   `setPassEnabled`) are pass-table changes that wait for the frame interval (`PlanWait::Wait`) and refuse from the
+ *   frame thread; overlay workers, layout and resize steps are `BORROWED CALLBACK`s invoked on the calling thread.
  * - The two built-in pictures are recipes on top of this type (see BuiltinPipeline); a host that wants another
  *   composition states its own declarations here, or through RenderEngine::applyPlan.
+ * - CALLBACK LIFETIME (`graphics-threading.md` 2.21 / 2.23): an overlay's content, worker, layout callback and
+ *   resize steps are BORROWED callables, invoked on the caller's (content) thread. `update()` and `resize()` copy
+ *   the callable they are about to invoke before calling it, and the step list runs the snapshot it started with,
+ *   so a callback MAY restate rows or, for a resize step, add/remove/clear steps for the next event. A callback
+ *   must NOT destroy this chain, the SceneView that adopted it, the worker/content it is called for, or release
+ *   the engine's last owning handle: the method continues on `this` after the callback returns, and lifetimes
+ *   that outlive the object owning the call are out of contract (`G4` / `G10`).
  *
  * @note
  * - This is a PASS CHAIN and its registration, not a graphics-API pipeline state object (PSO): the GPU pipeline
@@ -187,6 +198,7 @@ class VN_GRAPHICS_API PassChain {
      * @brief Declares one pass of this chain (see apply for the commit).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: edits the chain row table on the content thread; nothing reaches the engine until a commit verb (apply/restate).
      * - A DECLARATION, not a registration: the chain collects every declaration and hands them over as ONE plan
      *   (apply), because a pass may read a name another pass of the same chain publishes - the plan is validated as
      *   a whole. A host that states one row still calls apply() once, and every live edit is restate().
@@ -207,6 +219,8 @@ class VN_GRAPHICS_API PassChain {
      *        RenderEngine::applyPlan(plan, owner)).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: commits the row table as a pass-table change: waits for the frame interval (PlanWait::Wait), refuses from the frame
+     *   thread, and leaves the rows unchanged on a refused or invalid plan.
      * - THE CHAIN'S COMMIT VERB: addPass() and addOverlay() only collect declarations (a host names its passes and
      *   their boards, and some of those boards read names another pass of the same chain publishes - so the plan is
      *   validated as a whole, whatever order the rows were written in). This states the whole shape once; every live
@@ -221,6 +235,8 @@ class VN_GRAPHICS_API PassChain {
     /** @brief Restates ONE of this chain's declarations (the explicit diff a live edit is).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: commits one restated row as a pass-table change: waits for the frame interval (PlanWait::Wait), refuses from the frame
+     *   thread, and changes nothing unless the plan is applied.
      * - The ONLY way a pass this chain registered changes: read the declaration it IS
      *   (`PassDesc d = pass->declaration();`), change the fields the edit is about, hand it back. The chain applies its
      *   whole shape again, so the engine validates the diff as one plan and the node keeps its identity (and every
@@ -242,6 +258,8 @@ class VN_GRAPHICS_API PassChain {
      * @brief States SEVERAL of this chain's declarations as ONE plan: either every one lands or none does.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: commits the restated rows all-or-nothing as a pass-table change: waits for the frame interval (PlanWait::Wait) and refuses
+     *   from the frame thread.
      * - A SET OF FIELDS IS ONE SHAPE CHANGE (`G4` / `G10`): what a picture means is the picture row plus the enabled
      *   flag of each overlay row, so stating them one commit at a time would let a refusal land between two fields -
      *   a picture nobody described - and would apply this chain's whole plan once per field for nothing.
@@ -342,6 +360,8 @@ class VN_GRAPHICS_API PassChain {
      * @brief Rebinds every PASS OF THIS CHAIN that draws @p previous to draw @p replacement instead.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: rebinds this chain's passes as one pass-table change: waits for the frame interval (PlanWait::Wait), refuses from the
+     *   frame thread, and leaves the rows unchanged on refusal.
      * - "This chain is for that content" is a property of the whole chain, not of its presenting pass: a deferred
      *   chain draws the content in its G-buffer pass and presents a full-screen result, so rebinding only what
      *   presents leaves the picture drawing the replaced scene.
@@ -361,6 +381,7 @@ class VN_GRAPHICS_API PassChain {
      * @brief Publishes the scenes this chain owns (see addOwnedScene).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: publishes the chain-owned scenes on the content thread; the next frame built draws those immutable values.
      * - Cheap when nothing moved (`Unchanged`) and inside an edit batch it posts nothing, so a host may call it every
      *   frame before driving one.
      */
@@ -413,7 +434,8 @@ class VN_GRAPHICS_API PassChain {
      * - @p content is BORROWED, like every object a pass draws: whoever registers the overlay keeps it alive (a
      *   layout callback that reads the object captures it, which is how the recipe's two overlays stay alive). The
      *   chain owns the scenes it was given (addOwnedScene) and the targets it sizes (addTarget); it cannot own an
-     *   arbitrary Object, because the intrusive count is a per-concrete-type mixin.
+     *   arbitrary Object, because the intrusive count is a per-concrete-type mixin. Neither @p content nor a
+     *   callback may be destroyed while `update()` / `resize()` is running for it (see the class note).
      * - @p layout runs from resize() with the surface size and the ratio and ANSWERS the rectangle the pass draws
      *   into; empty means the pass states its own rectangle and nothing has to be re-laid-out.
      * - A @p content that implements FrameUpdate becomes the overlay's per-frame worker (see update()); a host that
@@ -431,6 +453,7 @@ class VN_GRAPHICS_API PassChain {
     /** @brief Names the object that does an overlay's per-frame work, instead of taking it from the content.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: states the overlay worker on the content thread; a later update() invokes it as a BORROWED CALLBACK on that same thread.
      * - WHO DOES THE PER-FRAME WORK IS A STATEMENT, NOT ONLY A CAST. addOverlay takes the worker from the content
      *   when the content implements FrameUpdate; a host whose CONTROLLER refills content it does not own states that
      *   controller here, so the controller does not have to subclass the scene and inherit the hook.
@@ -452,6 +475,8 @@ class VN_GRAPHICS_API PassChain {
     /** @brief Does the per-frame work of this chain's overlays, in registration order.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: runs each overlay worker as a BORROWED CALLBACK on the content thread with no engine lock held; a worker may restate rows
+     *   for the next commit.
      * - Each overlay's WORKER does the work (see FrameUpdate): its content when that implements FrameUpdate, or the
      *   object setOverlayUpdater named. A gizmo mirrors its source camera, a readout repaints its digits, and what
      *   they publish is what the next frame draws. The chain only says WHEN (once, before the frame) and in what
@@ -495,6 +520,8 @@ class VN_GRAPHICS_API PassChain {
      * @brief Shows or hides ONE pass of this chain by role (a switch, never a rebuild).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: a declaration diff committed as a pass-table change: waits for the frame interval (PlanWait::Wait) and refuses from the
+     *   frame thread.
      * - THE SWITCH IS FOR A LEAF PASS: one whose output no other pass reads - a HUD overlay (a gizmo, a readout), a
      *   background. A STRUCTURAL pass (a shadow map, a G-buffer, a lighting result, the picture) is never switched:
      *   it is a declared input of a pass that still runs, and turning it off would leave that consumer bound to a
@@ -521,6 +548,8 @@ class VN_GRAPHICS_API PassChain {
     /** @brief Resizes the named targets and re-anchors the overlays for a new surface size.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: runs overlay layout callbacks as BORROWED CALLBACKs on the content thread, then commits the restated rows as a pass-table
+     *   change (PlanWait::Wait; refused from the frame thread).
      * - Creator-maintained sizing: the host calls this on surface changes (e.g. from a SceneView::addSurfaceResizeHandler
      *   step) so every off-screen target this chain registered tracks the window (the backend rebuilds the
      *   attachments on the next frame) and an overlay stays pinned to its corner.
@@ -569,6 +598,8 @@ class VN_GRAPHICS_API PassChain {
     /** @brief Sets what the picture MEANS on a LIVE chain (see ShadingMode).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: a picture-style change committed as a pass-table change: waits for the frame interval (PlanWait::Wait) and refuses from
+     *   the frame thread.
      * - The PICTURE pass' program override (and, for Wireframe, its rasterisation mode) - a pass property, so a mode
      *   this chain can express costs one override and NOT a rebuild: the next frame draws differently with nothing
      *   re-registered.
@@ -605,6 +636,8 @@ class VN_GRAPHICS_API PassChain {
      *        plan: a whole style, atomically.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: a picture-style/row change committed as a pass-table change: waits for the frame interval (PlanWait::Wait) and refuses
+     *   from the frame thread.
      * - THE STYLE IS THIS CHAIN'S VOCABULARY, NOT THE CALLER'S (`G1`): which override a mode is, and where the
      *   backface-culling switch lands, belongs to the chain, so the caller names the style (PictureStyle) and the
      *   rows it also wants stated rather than spelling pass rows itself. A full-screen picture has no mode override

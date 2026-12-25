@@ -24,12 +24,6 @@ struct PassSchedule {
     {
         return cycles.empty();
     }
-
-    /** @brief Gets how many cyclic components were found (two independent cycles are two problems). */
-    std::size_t cycleCount() const noexcept
-    {
-        return cycles.size();
-    }
 };
 
 /**

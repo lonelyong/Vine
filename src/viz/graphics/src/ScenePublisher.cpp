@@ -111,7 +111,8 @@ ScenePublisher::collectDrawItems(const vn::graphics::View& view) const
 }
 
 vn::graphics::ScenePublishResult ScenePublisher::publish()
-{    // A BATCH HOLDS THE PUBLICATION BACK (see Scene::beginEdit): the previous snapshot stays the answer, so a frame that
+{
+    // A BATCH HOLDS THE PUBLICATION BACK (see Scene::beginEdit): the previous snapshot stays the answer, so a frame that
     // lands mid-batch draws the state the batch started from - and the answer says which picture that is.
     if (edit_depth_ > 0) {
         return vn::graphics::ScenePublishResult{ vn::graphics::ScenePublishStatus::InsideBatch, published_snapshot_ };

@@ -250,6 +250,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Brings the device up: queues, caches, pipelines - and the windows it was asked to serve.
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: the device creator calls it; for a Probe device it creates the window on this call's thread, which must also drive every
+     *   presenting frame. Serialize with shutdown, engine detach and frames.
      * - THE CREATOR CALLS IT, not the engine (see the class note): the host that made the device is the only party
      *   that knows when it is no longer needed, and an engine that drove this would take a shared device down under
      *   whoever else is still drawing through it.
@@ -271,6 +273,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Releases everything the device owns for the current session.
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: the device creator calls it; serialize with initialize and all engine users, and do not tear the device down while a
+     *   borrowed engine or frame still names it.
      * - Safe to call after a failed initialize(), before any initialize(), or twice: when it returns, the device must
      *   be in the state of a freshly constructed one and initializable again.
      * - Every window / GPU object the session created must be gone. Its CREATOR calls it - when the device is being
@@ -282,6 +286,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Gets whether the device is up (see @ref initialize).
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: lifecycle read; changes only on the creator's serialized initialize/shutdown calls and is read by an engine during its
+     *   interval attach.
      * - The question an engine asks before it attaches: a borrowed device that is not up would take its frames and
      *   draw them nowhere, so this is what turns that into one report instead of a silently empty picture.
      * - A device that has never come up, one whose initialize() failed, and one that was shut down all answer false.
@@ -305,6 +311,8 @@ class VN_GRAPHICS_API RenderDevice {
      * @brief Borrows a frame executor from this device: the object a host drives frames through.
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: a device host verb gated by the backend: another host thread waits for frames in flight, and a frame-body reentry is
+     *   refused/reported rather than waiting for itself; an engine calls it from its lifecycle interval.
      * - ONE DEVICE, ONE OR MORE DRIVERS. The default answers executor() - the device's own driver - so every backend
      *   that has not split its frame machinery keeps the exact shape it had, and a host that drives one engine sees no
      *   difference. A backend that hands out more than one (see `.ai/design/graphics-sessions.md`) answers a NEW
@@ -325,6 +333,8 @@ class VN_GRAPHICS_API RenderDevice {
      * @brief Returns an executor a host borrowed through @ref createFrameDriver.
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: call only when no frame is driving that executor any more; the device may destroy the driver's objects at once. An engine
+     *   returns it during its serialized lifecycle teardown.
      * - The default does nothing: a device whose createFrameDriver() answers its own executor has nothing to reclaim.
      * - Releasing the device's OWN executor is a no-op, so a host that releases what it borrowed can do so
      *   unconditionally.
@@ -341,6 +351,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Creates a target this device presents a window through (see WindowPresentTarget).
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: gated device host verb: another host thread waits for frames in flight, a frame-body reentry is refused/reported by the
+     *   backend gate, and an engine calls it from its serialized attach.
      * - THE WINDOW HALF, created where the swapchain will live: one live target per window, because a window carries
      *   one live swapchain (a platform constraint, not a choice - see WindowPresentTarget).
      * - The handle is a CREATION input rather than a later announcement, which is what a device needs before it comes
@@ -375,6 +387,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Sets a render target the host will use.
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: gated device host verb: another host thread waits for frames in flight and a frame-body reentry is refused rather than
+     *   waiting for itself; call it between frames.
      * - The host's announcement of a target it is about to draw into or read back - a RESOURCE announcement, not a
      *   frame call: which pass draws into which target travels inside the frame value (see PassDraw::target),
      *   and this is how a host configures a target BEFORE any frame names it. The device BUILDS the target's GPU
@@ -390,6 +404,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Forgets every piece of state the device keyed by this pass' identity.
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: called by the engine after the pass table removes the row; the caller guarantees no frame in flight will name the pass
+     *   again, and an async backend parks its retained state.
      * - WHAT THIS IS: the host (through RenderEngine::removePassesOwnedBy, or a whole-session applyPlan) says "this
      *   pass will not exist again", so a backend may drop whatever it retained UNDER THAT IDENTITY. A backend that retains nothing by pass
      *   identity has nothing to forget; one that keys a slot by it forgets that slot.
@@ -413,6 +429,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Releases device GPU resources for a removed render target.
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: the caller guarantees no frame in flight still names the target; a backend that submits inside its frame frees now, an
+     *   async backend parks the free. Called during engine table changes or teardown.
      * - Called by the engine before a target's owning pass/slot is dropped: the device frees the attachments it built
      *   for that target (and the sampling slots that referenced it).
      * - The RenderTarget object stays a logical description owned by the caller, and the device must not keep a
@@ -441,6 +459,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Releases the device's GPU residency of a content object the host still owns.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: the tables a release names are locked and the release is parked without waiting for frames; callable while another thread
+     *   records, and reports run through borrowed routes.
      * - Recognized content: Geometry, ShaderProgram and Texture - and, through the overloads below, the stream
      *   buffers a geometry reads. Materials are not Objects: their values are packed into each draw's uniform
      *   buffer and they keep no per-material GPU state, so they use the typed Material / MaterialInstance
@@ -450,9 +470,9 @@ class VN_GRAPHICS_API RenderDevice {
      * - The release is SCHEDULED, not synchronous: rows and compiled objects are parked through the session's
      *   retirement queue, so a command buffer that already names them is past before they leave. Textures leave
      *   the image cache immediately; retained descriptor sets keep their own shares.
-     * - ANY THREAD, INCLUDING DURING A FRAME (R6): the tables a release names are locked and what it finds is parked, so
-     *   a release that lands while another thread records is the case this shape exists for. It is not a between-frames
-     *   verb - the same sentence `RenderEngine::releaseContent` states, because the two layers are one contract.
+     * - A release that lands while another thread records is the case this shape exists for (see the THREAD bullet
+     *   above); it is not a between-frames verb - the same sentence `RenderEngine::releaseContent` states, because
+     *   the two layers are one contract.
      * - WHAT IT NAMES IS THE VALUE THE OBJECT HAS CACHED, never one built to find out (graphics-content-lifecycle.md
      *   2.4): a revision nobody has described has nothing resident, and a SUPERSEDED revision ends at the frame end that
      *   finds its value ended. The default returns false (a device that keeps no content residency has nothing to
@@ -473,6 +493,7 @@ class VN_GRAPHICS_API RenderDevice {
      * @brief Releases the GPU residency of a material asset.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: same any-thread locked/parked release contract as the Object overload.
      * - A material keeps no per-material GPU state: its values are packed into each draw's uniform buffer, so a
      *   release is recognized and accepted as a no-op.
      *
@@ -490,6 +511,7 @@ class VN_GRAPHICS_API RenderDevice {
      * @brief Releases the GPU residency of a material instance.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: same any-thread locked/parked release contract as the Object overload.
      * - A material keeps no per-material GPU state: its values are packed into each draw's uniform buffer, so a
      *   release is recognized and accepted as a no-op.
      *
@@ -506,6 +528,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Releases the GPU residency of a vertex-or-instance stream read from @p buffer.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: the bytes are named by address and the release is locked/parked without waiting for frames; callable while another thread
+     *   records.
      * - WHY A BUFFER IS ITS OWN ENTRY AND NOT AN `Object`: a `Buffer` is content DATA, not a scene object (see
      *   graphics-content-lifecycle.md 2.6) - it has no identity a plan names, and the residency is keyed by its
      *   ADDRESS plus its revision. An overload names exactly the thing that is released without pretending a buffer
@@ -517,8 +541,8 @@ class VN_GRAPHICS_API RenderDevice {
      *   frame that draws it uploads the stream again - which is what this release costs. To drop the residency of
      *   every stream a geometry reads, release the Geometry.
      * - A buffer no stream was uploaded from is already released (true).
-     * - ANY THREAD, INCLUDING DURING A FRAME (R6), exactly as the object overload states: the release names bytes by
-     *   their address, so the thread that announced them is irrelevant.
+     * - The release names bytes by their address, so the thread that announced them is irrelevant (see the object
+     *   overload's THREAD bullet).
      *
      * @param buffer Stream buffer (a geometry's vertex channel or its instance transforms).
      * @return true when the buffer was recognized and the release was accepted (scheduled, or nothing was
@@ -533,6 +557,11 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Releases the GPU residency of the index stream read from @p buffer (see the float overload above).
      *
      * @param buffer Index buffer (a geometry's primitive indices).
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: the bytes are named by address and the release is locked/parked without waiting for frames; callable while another thread
+     *   records.
+     *
      * @return true when the buffer was recognized and the release was accepted (see the float overload).
      */
     virtual bool releaseContent(const vn::Buffer<std::uint32_t>& buffer)
@@ -544,6 +573,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Reads back one colour image of an off-screen target, blocking until the copy has completed.
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: blocks until frames in flight and the copy complete; another host thread waits at the device gate, while a call from
+     *   inside a frame is answered InsideFrame/Failed instead of self-waiting.
      * - @p image names the target AND which image of it, exactly as a declared pass input does (see ImageRef):
      *   `Kind::Color` with an attachment index (the depth counterpart is readDepthImage). Reading pixels changes
      *   nothing about the target, and the image may be borrowed/const - a host reading a target it did not create can
@@ -588,6 +619,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Reads back the depth image of an off-screen target, blocking until the copy has completed.
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: same blocking device-gate contract as readColorImage: waits for frames in flight and the copy, and a frame-body call
+     *   answers a refusal instead of self-waiting.
      * - Synchronously reads the target's depth buffer as width * height floats in [0, 1], row-major, answering with
      *   them in `DepthReadback::values`. @p image must be a bound `Kind::Depth` image; anything else is `Invalid`.
      * - Ownership, blocking, support and answer model match readColorImage(): one value carrying picture and
@@ -607,6 +640,7 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Reads attachment @p attachment of @p target: the short spelling of the image verb above.
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: forwards to the virtual image readback with the same blocking device-gate contract.
      * - It builds the `Kind::Color` image for (@p target, @p attachment) and calls the virtual above, so the two
      *   spellings cannot diverge: "attachment N of that target" is a convenience over "this declared image", not a
      *   second readback path (`G1`, `G4`).
@@ -626,6 +660,10 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Reads the depth attachment of @p target: the short spelling of the image verb above.
      *
      * @param target Off-screen target whose depth buffer to read (an empty handle answers Invalid).
+     *
+     * @details
+     * - THREAD [ANY-THREAD WAIT]: forwards to the virtual image readback with the same blocking device-gate contract.
+     *
      * @return The answer (see readDepthImage(const ImageRef&)).
      */
     [[nodiscard]] DepthReadback readDepthImage(const sptr<RenderTarget>& target)
@@ -636,6 +674,7 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Gets what this device can do (see Capabilities).
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: returns the device's fixed capability description as a value; safe to query while frames run.
      * - The engine asks this where a capability decides how a frame is driven - before a pass staged through a target
      *   is handed over, and once per frame, because a capability that changes under a running session would mean the
      *   host planned the last frame against a stale description (see RenderEngine::frame).
@@ -652,6 +691,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Installs a route every diagnostic this device reports goes through.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: synchronized with reports through the device's shared route snapshot; an in-flight report keeps its route state alive, and
+     *   removal never races a report.
      * - The engine owns its own route (see Diagnostics.hpp) and hands it to the device it drives, so the engine's
      *   own reports and this device's reports are counted and forwarded in the same place: a host that asks the
      *   engine "did anything unexpected happen" gets one answer, not half of one.
@@ -674,6 +715,8 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Stops reporting into a route a previous @ref setDiagnosticsRoute installed.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: synchronized with reports through the device's shared route snapshot; an in-flight report keeps its route state alive
+     *   until it returns and no later report sees the removed route.
      * - Called by the engine that installed the route when it stops driving this device. A report already in flight
      *   keeps the route's shared state alive until it returns; no later report sees the removed route.
      * - Removing a route nobody installed changes nothing; the device's own route is never removed.
@@ -685,6 +728,7 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Installs the sink that receives device diagnostics.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: replaces the device's own route sink under that route's lock; concurrent report sinks must serialize their own state.
      * - A device reports what it could not serve (a rejected geometry, a dropped channel, a shader that fell back to
      *   the built-in one, an off-screen target it could not build) instead of degrading silently, so a host can
      *   surface it — log, overlay, telemetry — without the device having to link a logging framework or write to
@@ -705,6 +749,7 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Gets a COPY of the sink reports currently reach (empty when none).
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: copies the active route sink so a concurrent replacement cannot race the read.
      * - A borrowed engine route's non-empty sink is preferred (the first such route in installation order); when no
      *   borrowed route has one, this device's own sink answers.
      * - A copy: the route may have its sink replaced from another thread while this reads it, so a reference into
@@ -717,6 +762,7 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Gets how many diagnostics were reported through this device's OWN route.
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic count read from the device's own route.
      * - Counted whether or not a sink is installed, so a host can gate on "did anything unexpected happen" without
      *   listening. The device's own route receives every report this device (and the sessions it builds) makes, so
      *   this is the device-side total; each borrowed engine's route keeps its own total too (RenderEngine::diagnosticCount).
@@ -730,6 +776,10 @@ class VN_GRAPHICS_API RenderDevice {
     /** @brief Gets how many diagnostics of @p category were reported through this device's own route.
      *
      * @param category Category to count.
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic per-category count read from the device's own route.
+     *
      * @return Number of reported diagnostics in that category on this device's own route.
      */
     std::size_t diagnosticCount(DiagnosticCategory category) const;

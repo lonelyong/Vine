@@ -3,24 +3,13 @@
 #include <utility>
 #include <vector>
 
-#include "ScenePublisher.hpp"
-
 VN_GRAPHICS_NS_BEGIN
 
 namespace detail
 {
 
-void SnapshotSource::setSnapshot(SceneSnapshotPtr snapshot)
+const SceneSnapshotPtr& SnapshotSource::snapshot() const noexcept
 {
-    const std::lock_guard<std::mutex> lock(snapshot_mutex_);
-    snapshot_ = std::move(snapshot);
-    // The memo belongs to the engine thread, so it is NOT cleared here: a new snapshot has a new revision, every
-    // old entry is a miss, and `beginFrame` drops the ones nothing asked for. Clearing here would race a collection.
-}
-
-SceneSnapshotPtr SnapshotSource::snapshot() const
-{
-    const std::lock_guard<std::mutex> lock(snapshot_mutex_);
     return snapshot_;
 }
 
@@ -45,23 +34,18 @@ std::uint64_t SnapshotSource::memoStores() const noexcept
 std::shared_ptr<const std::vector<vn::graphics::DrawItem>> SnapshotSource::collectDrawItems(
     const vn::graphics::View& view) const
 {
-    SceneSnapshotPtr snapshot;
-    {
-        const std::lock_guard<std::mutex> lock(snapshot_mutex_);
-        snapshot = snapshot_;
-    }
-    if (snapshot == nullptr) {
-        return noCommands(); // the shared empty list, not a fresh allocation per call
-    }
+    // NO LOCK ON THE READ PATH: a source is the immutable face of ONE publication (see the class note) - the
+    // snapshot pointer is fixed at construction and handed over once, and the memo below is the engine thread's.
+    const SceneSnapshot& snapshot = *snapshot_;
 
-    if (DrawListMemo::Entry* entry = memo_.find(view.camera, view.viewport, view.layer_mask, snapshot->revision)) {
+    if (DrawListMemo::Entry* entry = memo_.find(view.camera, view.viewport, view.layer_mask, snapshot.revision)) {
         entry->last_used_frame = frame_;
         return entry->commands;
     }
 
-    Selection selection = selectSnapshot(*snapshot, view);
+    Selection selection = selectSnapshot(snapshot, view);
     auto      shared    = std::make_shared<const std::vector<vn::graphics::DrawItem>>(std::move(selection.commands));
-    (void)memo_.store(view.camera, view.viewport, view.layer_mask, selection.viewport_used, snapshot->revision, shared, frame_);
+    (void)memo_.store(view.camera, view.viewport, view.layer_mask, selection.viewport_used, snapshot.revision, shared, frame_);
     return shared;
 }
 

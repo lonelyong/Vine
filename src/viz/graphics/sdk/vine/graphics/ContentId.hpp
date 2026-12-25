@@ -260,8 +260,9 @@ class VN_GRAPHICS_API ContentRegistry {
      *   unit's static (a prototype cache, a host's own table), whose destructor runs during library finalisation - after
      *   a function-local static constructed at first use would already have been destroyed. A registry that died first
      *   would be read after its own destruction while that object released its last handle.
-     * - Thread-safe on first use (C++11 function-local static initialisation), and there is no static-init-order
-     *   dependency on a content object built in another translation unit.
+     * - THREAD [ANY-THREAD LOCKED] (default): allocate / release / alive / counters take the registry's short mutex;
+     *   `instance()` is constructed once by the language's function-local static guarantee, so first use from any
+     *   thread is safe and there is no static-init-order dependency on a content object built in another module.
      *
      * @return The registry; it lives as long as the process.
      */

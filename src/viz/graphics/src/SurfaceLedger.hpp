@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include <vine/Ptr.hpp>
 
 #include <vine/graphics/Diagnostics.hpp>
@@ -34,6 +36,10 @@ namespace detail
  *   is being answered belongs to the next one (design 2.12).
  * - The target itself is NOT owned: it is one of the device's objects (RenderDevice::createSurfaceTarget), so the
  *   ledger only borrows it and hands it back when the engine detaches (see `detach`).
+ * - THE BINDING IS A VALUE, NOT A FIELD TWO THREADS SHARE: the content side owns `RenderArea` and its binding token;
+ *   the frame head captures target + token into the frame, and the applied-size cache below is read/written only by
+ *   the engine half (and cleared by `detach` with the interval quiet). A host binding while a frame is answered
+ *   therefore moves the NEXT frame's token without touching this cache or racing `applyFrameSize`.
  *
  * @note The present table (which pass is the picture) lives on `RenderArea`, where a declaration belongs; the ledger
  *       answers "which target does the frame resolve to", never "who presents".
@@ -89,8 +95,22 @@ class SurfaceLedger {
     /** @brief Gets whether an area exists. */
     bool hasArea() const noexcept;
 
-    /** @brief Gets the target this frame resolves to: the area's window, else the device's own, else null. */
-    rptr<PresentTarget> frameTarget() const noexcept;
+    /**
+     * @brief Gets the target a frame resolves to and the binding token that names its latest binding.
+     *
+     * @details
+     * - THE BINDING IS A VALUE TAKEN AT THE FRAME HEAD: the area owns the target and moves its token whenever
+     *   `RenderArea::bindTarget` changes the binding, so a target bound at the same address later is still a new
+     *   binding. The content half captures both into the frame; the engine half compares them with what it has
+     *   applied and never reads the area's mutable target field.
+     *
+     * @return The target and its token (a null target has token 0).
+     */
+    struct FrameTarget {
+        rptr<PresentTarget> target{ nullptr }; ///< The borrowed target this frame presents through, or null.
+        std::uint64_t       generation{ 0 };    ///< The content-side binding token (changes whenever the binding moves).
+    };
+    FrameTarget frameTarget() const noexcept;
 
     /**
      * @brief Hands the size a frame was LAID OUT on to the window half, when it changed.
@@ -98,12 +118,15 @@ class SurfaceLedger {
      * @details
      * - One place a frame waits on the device: the swapchain follows the frame, so a host resizing twice between two
      *   frames costs one resize instead of two.
+     * - ENGINE THREAD ONLY: called from the frame's engine half with the target and token its content half captured.
+     *   The applied cache is read and written here alone (and cleared by `detach`, which runs with the interval quiet);
+     *   a target binding from the host never mutates it.
      *
-     * @param target Target of the frame being answered (null: nothing to tell).
-     * @param width  Width the frame was laid out on.
-     * @param height Height the frame was laid out on.
+     * @param binding The target and binding token the frame captured at its head.
+     * @param width   Width the frame was laid out on.
+     * @param height  Height the frame was laid out on.
      */
-    void applyFrameSize(rptr<PresentTarget> target, int width, int height);
+    void applyFrameSize(const FrameTarget& binding, int width, int height);
 
     /**
      * @brief Forgets what the target was told, so the next frame hands it the size again.
@@ -113,8 +136,9 @@ class SurfaceLedger {
      *   picture did not reach it (`Lost`) is rebuilt by re-announcing the extent, so either frame forgets the applied
      *   size and the next frame re-applies it - one repair attempt, on the side that owns the size; a presenter that
      *   cannot distinguish the two still gets that attempt, while a surface that is really gone keeps answering
-     *   `Lost` until the host re-attaches. Also called when a different target is bound to the area (that target has
-     *   received nothing yet).
+     *   `Lost` until the host re-attaches.
+     * - ENGINE-HALF CALL ONLY: a host binding a different target does not call this; its binding token is different,
+     *   so the next frame resizes the new target without anyone touching engine-half state from the content thread.
      */
     void forgetFrameSize() noexcept;
 
@@ -147,6 +171,8 @@ class SurfaceLedger {
     int applied_height_{ 0 };
     /// WHICH target the applied size was handed to: a newly bound target at the same extent still needs its resize.
     rptr<PresentTarget> applied_target_{ nullptr };
+    /// The content-side binding token the applied size belongs to: a new binding at a recycled address is new work.
+    std::uint64_t       applied_generation_{ 0 };
     /// "A second area was asked for" is one condition, not a per-call event (see createArea).
     ReportOnce area_refused_{};
 };

@@ -24,6 +24,9 @@ class RenderEngine;
  *   route.
  * - The engine may be destroyed first and the handle knows it (a `wptr`): once it is gone a report is a
  *   no-op and the counts answer zero.
+ * - THREAD [ANY-THREAD VALUE] / [ANY-THREAD LOCKED]: the weak handle itself is safe to hold and query after its
+ *   engine dies; reads are `ANY-THREAD VALUE`, route mutations and reports are `ANY-THREAD LOCKED` (the sink runs on
+ *   the caller's thread with no route lock held).
  */
 class VN_GRAPHICS_API DiagnosticsHandle {
   public:
@@ -33,17 +36,29 @@ class VN_GRAPHICS_API DiagnosticsHandle {
   public:
     /** @brief Gets whether the engine this handle reads is still alive.
      *
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: checks the weak lease without locking the engine.
+     *
      * @return true when the engine is there and the calls below reach it.
      */
     bool isValid() const noexcept;
 
     /** @brief Installs the host's sink, or clears it with an empty one.
      *
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: swaps the route sink under its lock and destroys the replaced callback after releasing it.
+     *
      * @param sink Callback invoked for every report; must only record and return.
      */
     void setSink(vn::graphics::DiagnosticSink sink);
 
     /** @brief Gets how many diagnostics the ENGINE and its DEVICE reported through the route.
+     *
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic count read; 0 when the engine is gone.
      *
      * @return The total count (0 when the engine is gone).
      */
@@ -52,6 +67,10 @@ class VN_GRAPHICS_API DiagnosticsHandle {
     /** @brief Gets how many diagnostics of @p origin the route has seen.
      *
      * @param origin Origin to count.
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic count read; 0 when the engine is gone.
+     *
      * @return The count for that origin (0 when the engine is gone).
      */
     std::size_t count(vn::graphics::DiagnosticOrigin origin) const noexcept;
@@ -59,11 +78,19 @@ class VN_GRAPHICS_API DiagnosticsHandle {
     /** @brief Gets how many diagnostics of @p category the ENGINE and its DEVICE reported.
      *
      * @param category Category to count.
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic count read; 0 when the engine is gone.
+     *
      * @return The count for that category (0 when the engine is gone).
      */
     std::size_t count(vn::graphics::DiagnosticCategory category) const noexcept;
 
     /** @brief Gets whether nothing has been reported.
+     *
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic count read; true when the engine is gone.
      *
      * @return true when the count is zero (also true when the engine is gone).
      */
@@ -72,6 +99,8 @@ class VN_GRAPHICS_API DiagnosticsHandle {
     /** @brief Reports one diagnostic through the engine's route: the cause is the ENGINE's finding.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: forwards through the engine route; the sink is copied under the route lock and invoked on the calling thread with no lock
+     *   held.
      * - The call is counted and forwarded to the sink exactly as a report from the engine itself, when it is called.
      *   The compile's own findings are collected separately by the pass table and emitted once per episode (see
      *   `detail::PassTable::reportCompileProblems`); this handle is the immediate recipe/engine-door report. The
@@ -86,6 +115,22 @@ class VN_GRAPHICS_API DiagnosticsHandle {
      * @param message  Human-readable sentence.
      */
     void report(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message);
+
+    /**
+     * @brief Reports one coded diagnostic through the engine's route, with the handle's Engine origin.
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: forwards through the engine route; the sink is copied under the route lock and invoked on the calling thread with no lock
+     *   held.
+     * - THE FORM THAT CARRIES A CODE: a recipe that refuses a request names the cause in `diagnostic.code`, the
+     *   subject in `diagnostic.subject`, and the sentence the host can read - through the same route and episode
+     *   counters as a report from the engine itself.
+     * - The origin is set to Engine: the handle is the engine-side door a recipe uses on the engine's behalf; a host
+     *   reporting its own finding uses RenderEngine::reportEngineProblem (origin Host).
+     *
+     * @param diagnostic The diagnostic to report.
+     */
+    void report(const vn::graphics::RenderDiagnostic& diagnostic);
 
   private:
     friend class RenderEngine;

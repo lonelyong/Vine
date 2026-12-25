@@ -144,8 +144,7 @@ void SceneView::checkChainContent()
                               u8"this view adopted a pipeline whose passes draw other content: none of them draws the view's scene, so the"
                               u8" view's content never reaches the surface - build the chain for the view's scene"
                               u8" (BuiltinPipelineDesc::content), or bind the pass that should draw it"
-                              u8" (RenderEngine::bindPassContent)"),
-        engine);
+                              u8" (RenderEngine::bindPassContent)"));
 }
 
 int SceneView::areaWidth() const noexcept
@@ -266,8 +265,7 @@ SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
                                                   u8"this view's scene was not changed: its chain refused the rebind because the shape"
                                                   u8" is invalid (see the chain's own report). The view keeps the previous scene;"
-                                                  u8" repair the chain's declarations and call setScene again"),
-                            engine);
+                                                  u8" repair the chain's declarations and call setScene again"));
                     }
                     else {
                         engine->reportEngineProblem(
@@ -277,8 +275,7 @@ SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
                                                   u8" being built or answered on this thread (a hook or a diagnostic sink inside"
                                                   u8" it), which cannot wait for itself, or the chain's engine is gone (see"
                                                   u8" SceneBindOutcome::chain). The view keeps the previous scene; call setScene"
-                                                  u8" again after the frame returns"),
-                            engine);
+                                                  u8" again after the frame returns"));
                     }
                 }
                 return SceneBindOutcome{ SceneBindOutcome::Status::NotBound, rebound };
@@ -490,14 +487,19 @@ void SceneView::setOwnSurfaceSize(int width, int height, double pixel_ratio)
     applySurfaceGeometry();
 }
 
-void SceneView::addSurfaceResizeHandler(std::function<void(int width, int height)> handler)
+ResizeParticipant::StepId SceneView::addSurfaceResizeHandler(std::function<void(int width, int height)> handler)
 {
-    resize_.addStep(std::move(handler));
+    return resize_.addStep(std::move(handler));
 }
 
-void SceneView::addSurfaceResizeHandler(std::function<void(int width, int height, double pixel_ratio)> handler)
+ResizeParticipant::StepId SceneView::addSurfaceResizeHandler(std::function<void(int width, int height, double pixel_ratio)> handler)
 {
-    resize_.addStep(std::move(handler));
+    return resize_.addStep(std::move(handler));
+}
+
+bool SceneView::removeSurfaceResizeHandler(ResizeParticipant::StepId id) noexcept
+{
+    return resize_.removeStep(id);
 }
 
 void SceneView::clearSurfaceResizeHandlers()

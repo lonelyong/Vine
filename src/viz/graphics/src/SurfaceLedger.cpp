@@ -70,10 +70,11 @@ void SurfaceLedger::detach()
     if (area_ != nullptr) {
         area_->bindTarget(nullptr);
     }
-    own_target_     = nullptr;
-    applied_target_ = nullptr;
-    applied_width_  = 0;
-    applied_height_ = 0;
+    own_target_         = nullptr;
+    applied_target_     = nullptr;
+    applied_generation_ = 0;
+    applied_width_      = 0;
+    applied_height_     = 0;
 }
 
 rptr<RenderArea> SurfaceLedger::area() const noexcept
@@ -86,39 +87,46 @@ bool SurfaceLedger::hasArea() const noexcept
     return area_ != nullptr;
 }
 
-rptr<PresentTarget> SurfaceLedger::frameTarget() const noexcept
+SurfaceLedger::FrameTarget SurfaceLedger::frameTarget() const noexcept
 {
-    if (area_ != nullptr) {
-        if (rptr<WindowPresentTarget> bound = area_->target(); bound != nullptr) {
-            return bound;
-        }
+    // THE CONTENT SIDE'S BINDING, READ ONCE AT THE FRAME HEAD: the area owns the target and its token, while the
+    // engine half receives the captured value; no host binding ever writes the applied cache below.
+    FrameTarget binding;
+    if (area_ != nullptr && area_->target_ != nullptr) {
+        binding.target     = area_->target_;
+        binding.generation = area_->target_generation_;
+        return binding;
     }
-    return own_target_;
+    binding.target = own_target_;
+    return binding;
 }
 
-void SurfaceLedger::applyFrameSize(rptr<PresentTarget> target, int width, int height)
+void SurfaceLedger::applyFrameSize(const FrameTarget& binding, int width, int height)
 {
     // THE WINDOW HALF OF THE SIZE FOLLOWS THE FRAME (design 2.12): the size is the FRAME's (taken when it started, see
     // EngineFrame), so a host resizing while this frame is answered costs the NEXT frame its resize and leaves this
     // one whole. The swapchain is told here, at the frame's head, once per changed size - it is the one place a frame
     // waits on the device, and a host resizing twice between two frames costs one resize instead of two.
-    if (target == nullptr || width <= 0 || height <= 0) {
+    if (binding.target == nullptr || width <= 0 || height <= 0) {
         return;
     }
-    if (target == applied_target_ && width == applied_width_ && height == applied_height_) {
+    if (binding.target == applied_target_ && binding.generation == applied_generation_ && width == applied_width_ &&
+        height == applied_height_) {
         return;
     }
-    target->resize(width, height);
-    applied_target_ = target;
-    applied_width_  = width;
-    applied_height_ = height;
+    binding.target->resize(width, height);
+    applied_target_     = binding.target;
+    applied_generation_ = binding.generation;
+    applied_width_      = width;
+    applied_height_     = height;
 }
 
 void SurfaceLedger::forgetFrameSize() noexcept
 {
-    applied_target_ = nullptr;
-    applied_width_  = 0;
-    applied_height_ = 0;
+    applied_target_     = nullptr;
+    applied_generation_ = 0;
+    applied_width_      = 0;
+    applied_height_     = 0;
 }
 
 int SurfaceLedger::width() const noexcept

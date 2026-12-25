@@ -90,7 +90,7 @@ PlanResult twoPassOffscreenToWindow(const vn::sptr<RenderEngine>& engine,
     // The wire is the object the two rows share: the compose row samples the target the scene row renders into.
     compose_pass.inputs        = { ImageInput::byTarget(scene_rt) };
 
-    const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner, PlanScope::Merge, engine);
+    const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner, PlanScope::Merge);
     return applied;
 }
 
@@ -169,7 +169,7 @@ PlanResult deferredFourPass(const vn::sptr<RenderEngine>& engine,
     present_pass.program       = fullscreenCopyProgram();
     present_pass.inputs        = { ImageInput::byTarget(composite) };
 
-    const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner, PlanScope::Merge, engine);
+    const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner, PlanScope::Merge);
     return applied;
 }
 

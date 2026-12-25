@@ -273,6 +273,32 @@ TEST(FramePumpTest, ThePhaseCoversTheBuildAndTheAnswer)
     EXPECT_FALSE(pump.recording()) << "a build nobody answered ends the interval with its guard";
 }
 
+TEST(FramePumpTest, AClaimedFrameIsNumberedOnlyWhenTheFrameStarts)
+{
+    FramePump pump;
+    {
+        const FramePump::Build claimed = pump.claimFrame();
+        ASSERT_TRUE(claimed);
+        EXPECT_EQ(claimed.frame().number, 0U) << "claiming the interval does not consume a frame id";
+        EXPECT_EQ(pump.lastNumber(), 0U);
+        EXPECT_TRUE(pump.recording()) << "the claimed interval is held, so the pass table is fixed";
+    }
+    EXPECT_EQ(pump.lastNumber(), 0U) << "a claimed frame that never starts consumes no id";
+    {
+        const FramePump::Build claimed = pump.claimFrame();
+        ASSERT_TRUE(claimed);
+        const std::uint64_t id = claimed.number();
+        EXPECT_EQ(id, 1U);
+        EXPECT_EQ(claimed.frame().number, id);
+        EXPECT_EQ(pump.lastNumber(), id);
+    }
+    {
+        const FramePump::Build build = pump.beginFrame();
+        ASSERT_TRUE(build);
+        EXPECT_EQ(build.frame().number, 2U) << "beginFrame is claim + start, so numbering continues monotonically";
+    }
+}
+
 TEST(FramePumpTest, ThePhaseStaysOpenUntilAFrameHandedToItsThreadIsAnswered)
 {
     FramePump pump;
@@ -416,6 +442,74 @@ TEST(FramePumpTest, TheIntervalAnswersWhyASecondEntryWasRefused)
     const FramePump::Build afterwards = pump.beginFrame();
     ASSERT_TRUE(afterwards);
     EXPECT_EQ(afterwards.frame().number, 2U) << "numbers continue where the accepted frame left them";
+}
+
+/*
+ * @brief The refusal cause names the CALLER's own thread even while another host thread holds the interval waiting for it.
+ *
+ * The interval is claimed BEFORE a frame's build waits for the previous answer (`claimFrame`): the content thread can
+ * hold `compiling_` while blocked in `waitIdle` for the answer this thread is inside. A callback on the engine thread
+ * asking then is still the answering thread refusing itself - not a second host thread - so the cause is Reentrant.
+ * The old check only classified a losing claim by the build thread-local, which is null on the engine thread.
+ */
+TEST(FramePumpTest, ARefusalNamesTheCallersThreadEvenWhileAnotherWaitsForItsAnswer)
+{
+    FramePump pump;
+    ASSERT_EQ(pump.setThreaded(true), FramePump::Build::Refusal::None);
+
+    std::mutex              gate;
+    std::condition_variable changed;
+    bool                    entered = false;
+    bool                    proceed = false;
+    std::uint64_t           first_number{ 0 };
+    FramePump::Build::Refusal refusal = FramePump::Build::Refusal::None;
+
+    {
+        const FramePump::Build build = pump.beginFrame();
+        ASSERT_TRUE(build);
+        first_number = build.frame().number;
+        pump.submit([&]() {
+            {
+                std::unique_lock<std::mutex> lock(gate);
+                entered = true;
+                changed.notify_all();
+                changed.wait(lock, [&] { return proceed; });
+            }
+            // Another host thread has claimed the interval for frame 2 and waits here for this answer; the ask from
+            // this (the answering) thread must still be Reentrant.
+            refusal = pump.beginFrame().refusal();
+            pump.publishAnswer(first_number, vn::graphics::PresentOutcome::Skipped, vn::graphics::FrameResult{}, {});
+        });
+    }
+    {
+        std::unique_lock<std::mutex> lock(gate);
+        ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [&] { return entered; }));
+    }
+
+    std::uint64_t      second_number{ 0 };
+    FramePump::Build::Refusal second_refusal = FramePump::Build::Refusal::Concurrent;
+    std::thread        second([&]() {
+        const FramePump::Build build = pump.beginFrame();
+        second_refusal                = build.refusal();
+        if (build) {
+            second_number = build.frame().number;
+        }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    {
+        const std::lock_guard<std::mutex> lock(gate);
+        proceed = true;
+    }
+    changed.notify_all();
+    second.join();
+
+    EXPECT_EQ(refusal, FramePump::Build::Refusal::Reentrant) << "the answering thread's own ask is a self-wait";
+    EXPECT_EQ(second_refusal, FramePump::Build::Refusal::None) << "the waiting frame then runs";
+    EXPECT_EQ(second_number, 2U);
+    EXPECT_EQ(pump.lastNumber(), 2U);
+    EXPECT_TRUE(pump.wait(1U, std::chrono::milliseconds(5000)));
+    EXPECT_FALSE(pump.recording()) << "the answered frame closed the interval";
+    pump.stop();
 }
 
 /*
@@ -591,4 +685,84 @@ TEST(FramePumpTest, AStopAskedFromTheFrameThreadLeavesAnInlinePump)
     std::atomic<bool> ran{ false };
     pump.submit([&ran]() { ran = true; });
     EXPECT_TRUE(ran.load());
+}
+
+/*
+ * @brief A number the pump has handed out is PENDING until that frame is answered - not "not answered, so false".
+ *
+ * The wait used to ride the runner's "nothing in flight" signal, which is already quiet while the content half builds
+ * (the job is not handed over yet) and always quiet inline: another thread asking for a numbered frame got false at
+ * once instead of waiting for the answer. The pump owns the completion condition now.
+ */
+TEST(FramePumpTest, AWaitForANumberedFrameWaitsThroughItsBuild)
+{
+    FramePump               pump;
+    const FramePump::Build  build = pump.beginFrame();
+    ASSERT_TRUE(build);
+    ASSERT_EQ(build.frame().number, 1U);
+
+    std::atomic<bool> waiting{ true };
+    std::atomic<bool> answered{ false };
+    std::thread       waiter([&]() {
+        answered = pump.wait(1U, std::chrono::milliseconds(5000));
+        waiting  = false;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_TRUE(waiting.load()) << "the frame was numbered, so the wait is pending through its build";
+
+    pump.publishAnswer(1U, vn::graphics::PresentOutcome::Skipped, vn::graphics::FrameResult{}, {});
+    waiter.join();
+    EXPECT_TRUE(answered.load()) << "the wait ends when the answer is published";
+}
+
+/*
+ * @brief A wait asked from the thread building the frame answers false at once instead of waiting for itself.
+ */
+TEST(FramePumpTest, AWaitInsideTheFramesOwnBuildAnswersFalseAtOnce)
+{
+    FramePump              pump;
+    const FramePump::Build build = pump.beginFrame();
+    ASSERT_TRUE(build);
+    const auto started = std::chrono::steady_clock::now();
+    EXPECT_FALSE(pump.wait(1U, std::chrono::milliseconds(5000)));
+    const auto spent = std::chrono::steady_clock::now() - started;
+    EXPECT_LT(spent, std::chrono::milliseconds(1000)) << "the build's own thread cannot wait for its own completion";
+}
+
+/*
+ * @brief A poller that sees frame N in `presentRecord()` then reads `frameResult()` must see N's answer, not N-1's.
+ *
+ * The packed present word and the whole answer are published under ONE lock, with the word stored after the answer:
+ * a later read of `frameResult()` (or `presentedCamera()`) acquires the same lock, so the poller's two reads cannot
+ * straddle one answer and report frame N's picture beside frame N-1's numbers.
+ */
+TEST(FramePumpTest, APublishedAnswerAndItsPresentWordAreVisibleTogether)
+{
+    FramePump         pump;
+    std::atomic<bool> done{ false };
+    std::atomic<bool> inconsistent{ false };
+    std::thread       reader([&]() {
+        std::uint64_t seen = 0;
+        while (!done.load(std::memory_order_acquire)) {
+            const std::uint64_t packed = pump.packedPresent();
+            const std::uint64_t frame  = packed >> 8U;
+            if (frame == 0 || frame == seen) {
+                continue;
+            }
+            if (pump.result().frame < frame) {
+                inconsistent.store(true, std::memory_order_release);
+            }
+            seen = frame;
+        }
+    });
+    for (std::uint64_t number = 1U; number <= 2000U; ++number) {
+        vn::graphics::FrameResult answer;
+        answer.frame   = number;
+        answer.present = vn::graphics::PresentOutcome::Presented;
+        pump.publishAnswer(number, vn::graphics::PresentOutcome::Presented, std::move(answer), {});
+    }
+    done.store(true, std::memory_order_release);
+    reader.join();
+    EXPECT_FALSE(inconsistent.load(std::memory_order_acquire))
+        << "a poller saw a present word before the answer the same publication made readable";
 }

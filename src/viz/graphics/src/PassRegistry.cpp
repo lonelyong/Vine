@@ -24,7 +24,7 @@ PlanResult PassRegistry::apply(const Plan& plan, const void* owner, PlanScope sc
 PlanResult PassRegistry::apply(const Plan& plan, const void* owner, PlanScope scope, const PlanWait wait)
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
-        return engine->applyPlan(plan, owner, scope, wait, engine);
+        return engine->applyPlan(plan, owner, scope, wait);
     }
     PlanResult refused;
     refused.outcome = PlanResult::Outcome::Refused;
@@ -59,7 +59,7 @@ std::optional<int> PassRegistry::orderOf(const sptr<RenderPass>& pass) const
 ContentBindOutcome PassRegistry::bindContent(const sptr<RenderPass>& pass, sptr<Scene> content)
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
-        return engine->bindPassContent(pass, std::move(content), engine);
+        return engine->bindPassContent(pass, std::move(content));
     }
     // A GONE ENGINE KNOWS NO SUCH PASS: the same answer `find` / `contentOf` give (null), and the honest one - the
     // pass is not in a table this handle can reach, so nothing changed.
@@ -75,7 +75,7 @@ rptr<Scene> PassRegistry::contentOf(const sptr<RenderPass>& pass) const
 void PassRegistry::clearOwnedBy(const void* owner) noexcept
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
-        engine->removePassesOwnedBy(owner, engine);
+        engine->removePassesOwnedBy(owner);
     }
 }
 

@@ -417,11 +417,15 @@ class VN_GRAPHICS_API BuiltinPipeline final {
      *   a later map needs no rebuild and costs no registration.
      * - The scene the chain owns is re-published by the next PassChain::publishContent(), so a frame that had already
      *   collected it keeps the picture it started with (see Scene::publish).
+     * - ONLY THE RECIPE'S OWN BACKGROUND ANSWERS: a chain with no row under `kBackgroundRole` reports the absent role
+     *   once and changes nothing; a row under that role that this recipe did not build is left untouched (no map is
+     *   installed and its enabled flag is not changed), so a host's own pass that happens to use the role is never
+     *   switched off by a call that answers false.
      *
      * @param chain The chain a build with BuiltinPipelineDesc::background produced.
      * @param map   The environment to sample, or null to draw no background.
-     * @return true when this chain HAS a background (it now samples @p map); false when it declared none - build with
-     *         BuiltinPipelineDesc::background to get one.
+     * @return true when this chain HAS the recipe's background (it now samples @p map); false when it declared none
+     *         (or the role belongs to a foreign row).
      */
     static bool setBackgroundMap(PassChain& chain, sptr<CubeMap> map);
 

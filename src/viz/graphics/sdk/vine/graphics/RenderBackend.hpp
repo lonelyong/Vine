@@ -33,6 +33,10 @@ class RenderTarget;
  *   arguments of a frame, what may be retained, the threading rules and the failure rules.
  * - RenderBackend is reference-counted: factories return an sptr and RenderEngine keeps its own reference,
  *   so ownership and lifetime are explicit.
+ * - THREAD [HOST SERIALIZED] / [ANY-THREAD WAIT]: no verbs of its own; each base keeps its labels - device
+ *   lifecycle (`RenderDevice::initialize` / `shutdown`) is the creator's serialized act, device host verbs and frame
+ *   bodies are `ANY-THREAD WAIT` (or `ANY-THREAD LOCKED` for locked/parked releases), and a frame executor
+ *   serializes one frame in flight per executor.
  *
  * @note
  * - THIS HEADER NAMES EXACTLY THE TWO CONTRACTS IT COMPOSES: the pass model, the frame value and the

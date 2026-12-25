@@ -13,6 +13,7 @@
 #include <vine/String.hpp>
 #include <vine/Ptr.hpp>
 
+#include <vine/graphics/DepthView.hpp>
 #include <vine/graphics/Diagnostics.hpp>
 #include <vine/graphics/FrameTable.hpp>
 #include <vine/graphics/ImageInput.hpp>
@@ -88,7 +89,7 @@ class PassTable {
         /// Monotonic ticket taken when the entry was inserted: a take-back that had to wait removes only the entries
         /// that were already here when it was asked for, so an address a later object reuses keeps its own entries.
         std::uint64_t ticket{ 0 };
-        /// The transient the compile allocated for this pass (null when it declares none).
+        /// The transient the compile allocated for this pass, non-null only while its declaration is transient.
         sptr<RenderTarget> transient;
     };
 
@@ -130,8 +131,16 @@ class PassTable {
     };
 
   public:
-    /** @brief Gets the registered pass entries, in engine order. */
-    std::span<const Entry> entries() const noexcept;
+    /** @brief Marks every declared scene as belonging to frame @p token (the content half's per-frame token).
+     *
+     * @details
+     * - ONE VERB INSTEAD OF RETURNING THE ENTRY LIST: the entries are guarded by the table's lock against compile
+     *   writes and take-backs, so a borrowed span would escape that guard. The caller asks what it needs done to
+     *   the current rows; it never holds the storage.
+     *
+     * @param token Frame token to pass to every declared scene (see Scene::setContentFrame).
+     */
+    void announceContentFrame(std::uint64_t token);
 
     /** @brief Gets the number of registered passes. */
     std::size_t passCount() const noexcept;
@@ -188,8 +197,15 @@ class PassTable {
      */
     [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects);
 
-    /** @brief Rebinds which scene a registered pass renders (the declaration's one storage). */
-    bool bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content);
+    /**
+     * @brief Rebinds which scene a registered pass renders (the declaration's one storage).
+     *
+     * @param pass    Registered pass to rebind.
+     * @param content New content scene; null clears it.
+     * @param effects Collects any depth-edge refusal the re-adoption produces, for the caller after the gate.
+     * @return true when @p pass is registered and the binding was adopted; false when it is not registered.
+     */
+    bool bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, PendingEffects& effects);
 
     /** @brief Gets the content scene a registered pass renders, or null. */
     rptr<Scene> contentOf(const sptr<RenderPass>& pass) const;
@@ -272,8 +288,9 @@ class PassTable {
 
   private:
     struct CompileContext {
-        EngineFrame&   frame;
-        RenderBackend* device;
+        EngineFrame&                    frame;
+        RenderBackend*                  device;
+        std::vector<sptr<RenderTarget>> retired_transients;
     };
 
     /** @brief One take-back that met a recording frame: whose entries, and the ticket that was current when it asked. */
@@ -292,10 +309,11 @@ class PassTable {
         std::vector<ImageSource> inputs;
     };
 
-    /** @brief One pass whose rectangle and camera picture disagreed, and whether that episode was said. */
+    /** @brief One pass whose rectangle and camera picture disagreed, whether that episode was said, and the row's
+     *         registration ticket (see Entry) - a replacement node at the same address is a different row. */
     struct PictureMismatchEpisode {
-        rptr<const RenderPass> pass = nullptr;
-        ReportOnce              reported;
+        std::uint64_t ticket = 0;
+        ReportOnce    reported;
     };
 
   private:
@@ -387,10 +405,42 @@ class PassTable {
     /** @brief Removes every entry @p owner registered before ticket @p before_ticket (the one walk both take-back forms use). */
     void removeOwnedPasses(const void* owner, std::uint64_t before_ticket, PendingEffects& effects);
 
+    /** @brief Collects the plan rows while the table lock is held (null owner: every row). */
+    Plan collectPlan(const void* owner) const;
+
+    /**
+     * @brief Applies one declaration's depth-edge rules against its explicit target and collects a refusal.
+     *
+     * @details
+     * - ONE PLACE FOR BOTH ENTRY POINTS (adding a node and updating one in place): a layered view is refused, and a
+     *   valid view contradicting the target's existing edge is refused while the first edge stands. A refusal resets
+     *   `desc.depth_view` before adoption, so a declaration the SDK cannot honour is never stored as accepted.
+     * - A transient target does not exist yet; its declaration is checked at compile when the target resolves.
+     *
+     * @param desc    The declaration about to be adopted (its `depth_view` is cleared on refusal).
+     * @param reports Receives the code/category/subject diagnostic when this is a new episode.
+     */
+    void admitExplicitDepthView(PassDesc& desc, std::vector<vn::graphics::RenderDiagnostic>& reports);
+
+    /** @brief Records a (target, refused view) episode; false when this pair was already reported. */
+    bool firstDepthViewConflict(rptr<const RenderTarget> target, const DepthView& view);
+
+    /** @brief Ends depth-view episodes whose target is no longer declared by any current row (called under the lock). */
+    void pruneDepthViewConflicts();
+
+    /** @brief Ends depth-view episodes for @p target (a transient object was just replaced; called under the lock). */
+    void clearDepthViewConflictsFor(rptr<const RenderTarget> target);
+
   private:
     Diagnostics&       diagnostics_;
     PublicationStore&  publications_;
     FrameResources&    resources_;
+
+    /// Guards the registered entries, their declarations and the execution facts a compile writes into a node while a
+    /// host may ask the table what it holds (plan / pass / passCount / frameTable / passOrder). Held only around table
+    /// work and NEVER across host callbacks, a backend call or a diagnostic report: the compile releases it before
+    /// releasing retired targets and before reporting its problems, and a take-back flushes its effects outside it.
+    mutable std::mutex table_mutex_;
 
     /// Uniform ordered pass registry: one entry per registered pass, in announced order.
     std::vector<Entry> entries_;
@@ -426,8 +476,14 @@ class PassTable {
     std::vector<PictureMismatchEpisode> picture_mismatches_last_frame_;
     /// "A pass names a layered depth view" is one condition, not a per-pass event (see PassDesc::depth_view).
     ReportOnce layered_depth_reported_{};
-    /// The depth-view conflicts already said, keyed by (target, the image it was refused).
-    std::set<std::pair<rptr<RenderTarget>, rptr<RenderTarget>>> depth_view_conflicts_{};
+    /// One reported depth-view conflict: the target that kept its first edge and the refused view (the view keeps
+    /// its image alive so its address cannot be recycled while the episode is remembered). Pruned whenever a target
+    /// leaves the table or a transient object is replaced (see pruneDepthViewConflicts).
+    struct DepthViewConflict {
+        rptr<const RenderTarget> target{ nullptr };
+        DepthView                view{};
+    };
+    std::vector<DepthViewConflict> depth_view_conflicts_;
 };
 
 } // namespace detail

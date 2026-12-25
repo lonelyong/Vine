@@ -291,7 +291,7 @@ overloads, and the backend keeps no per-material GPU state because the block is 
 | `MaterialInstance::setNormalScale` / `setOcclusionStrength` / `setDoubleSided` | Sparse overrides of the same items (`MaterialParameterId::NormalScale` / `OcclusionStrength` / `DoubleSided`) |
 | `MaterialInstance::parent()` / `overrideMask()` / `clearOverride(item)` | Sparse override over a `MaterialParameterId`; `overrideMask()` is a `MaterialParameterMask` |
 | `Material` / `MaterialInstance` `revision()` / `name()` / `resolved()` / `description()` / `cachedDescription()` | The asset's own revision; an instance's composite revision and resolved values; the immutable value per revision |
-| `MaterialBinding` | A value naming a `Material` or `MaterialInstance` (or empty for the engine default); forwards `resolved()` / `revision()` / `description()` / `name()` / `asset()`; no vtable, no `Object` base |
+| `MaterialBinding` | A value naming a `Material` or `MaterialInstance` (or empty for the engine default); forwards `resolved()` / `revision()` / `description()` / `name()` / `asset()` / `instance()` (both accessors return an owning handle); no vtable, no `Object` base |
 | `MaterialParameterId` / `MaterialParameterMask` | Stable override bits (one per parameter and per texture slot) and the set of items an instance states |
 | `MaterialBinding` | The value held by `DrawItem` / `Geometry` / `Primitive` / `StateNode` (replaces the old `sptr<MaterialValues>` base handle) |
 

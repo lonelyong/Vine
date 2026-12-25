@@ -375,8 +375,7 @@ TEST(SelectTest, AViewportlessCollectionIsNotReusedForAViewportView)
     ASSERT_TRUE(with_viewport.hasViewport());
 
     {
-        SnapshotSource source;
-        source.setSnapshot(collect(/*auto_scale*/ true));
+        SnapshotSource source{ collect(/*auto_scale*/ true) };
 
         source.beginFrame(1U);
         const auto first = source.collectDrawItems(without_viewport);
@@ -393,8 +392,7 @@ TEST(SelectTest, AViewportlessCollectionIsNotReusedForAViewportView)
     }
 
     {
-        SnapshotSource source;
-        source.setSnapshot(collect(/*auto_scale*/ false));
+        SnapshotSource source{ collect(/*auto_scale*/ false) };
 
         source.beginFrame(1U);
         ASSERT_EQ(source.collectDrawItems(without_viewport)->size(), 1U);
@@ -428,8 +426,7 @@ TEST(SelectTest, AViewportSensitivePlacementDistinguishesTheViewportOrigin)
     ASSERT_EQ(base.viewport.width, shifted.viewport.width);
     ASSERT_EQ(base.viewport.height, shifted.viewport.height);
 
-    SnapshotSource source;
-    source.setSnapshot(snapshot);
+    SnapshotSource source{ snapshot };
 
     source.beginFrame(1U);
     const auto first = source.collectDrawItems(base);
@@ -518,8 +515,7 @@ TEST(SelectTest, AViewWhoseProductAgreesButWhoseBasisDiffersIsNotReused)
         ASSERT_FALSE(expected_a.front().model_matrix == expected_b.front().model_matrix)
             << "the two views must draw the billboard differently, or the case proves nothing";
 
-        SnapshotSource source;
-        source.setSnapshot(snapshot);
+        SnapshotSource source{ snapshot };
         source.beginFrame(1U);
         ASSERT_EQ(source.collectDrawItems(base)->size(), 1U);
         source.beginFrame(2U);
@@ -542,8 +538,7 @@ TEST(SelectTest, AViewWhoseProductAgreesButWhoseBasisDiffersIsNotReused)
         const auto expected = selectSnapshot(*snapshot, rolled).commands;
         ASSERT_EQ(expected.size(), 1U);
 
-        SnapshotSource source;
-        source.setSnapshot(snapshot);
+        SnapshotSource source{ snapshot };
         source.beginFrame(1U);
         ASSERT_EQ(source.collectDrawItems(same_view)->size(), 1U);
         source.beginFrame(2U);
@@ -686,8 +681,7 @@ TEST(SelectTest, MeasureWhatOneSelectCostsWithAMovingCamera)
             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - select_began).count() / kRepetitions;
         EXPECT_EQ(selected.size(), drawables);
 
-        SnapshotSource source;
-        source.setSnapshot(snapshot);
+        SnapshotSource source{ snapshot };
         const auto source_began = std::chrono::steady_clock::now();
         for (int step = 0; step < kRepetitions; ++step) {
             source.beginFrame(static_cast<std::uint64_t>(step) + 1U);

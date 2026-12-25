@@ -131,7 +131,6 @@ TEST(SnapshotSourceTest, ThePublishedSourceMatchesTheSceneAcrossSixHundredFrames
     Scene    scene;
     scene.setRoot(assembly.root);
 
-    SnapshotSource source;
     const View view = clipBoxView();
     for (std::uint64_t frame = 1; frame <= 600U; ++frame) {
         const double phase = static_cast<double>(frame) * 0.01;
@@ -147,7 +146,7 @@ TEST(SnapshotSourceTest, ThePublishedSourceMatchesTheSceneAcrossSixHundredFrames
         }
 
         EXPECT_NE(scene.publish().status, ScenePublishStatus::InsideBatch) << "frame " << frame;
-        source.setSnapshot(SceneRows::snapshot(scene));
+        SnapshotSource source{ SceneRows::snapshot(scene) };
         source.beginFrame(frame);
         ASSERT_NE(source.snapshot(), nullptr) << "frame " << frame << " has no published snapshot";
         expectSourceAgrees(source, scene, view, "animated frame");
@@ -163,9 +162,8 @@ TEST(SnapshotSourceTest, AnEditBatchKeepsTheSourceOnTheOldPicture)
     Scene    scene;
     scene.setRoot(assembly.root);
 
-    SnapshotSource source;
     ASSERT_NE(scene.publish().status, ScenePublishStatus::InsideBatch);
-    source.setSnapshot(SceneRows::snapshot(scene));
+    SnapshotSource source{ SceneRows::snapshot(scene) };
     source.beginFrame(1U);
 
     const View view = clipBoxView();
@@ -176,15 +174,17 @@ TEST(SnapshotSourceTest, AnEditBatchKeepsTheSourceOnTheOldPicture)
     assembly.arm->setMatrix(vn::math::translate(0.4, 0.0, 0.0));
     assembly.link_geometry->setOpacity(0.25F);
     EXPECT_EQ(scene.publish().status, ScenePublishStatus::InsideBatch);
+    // A frame inside the batch still draws its source's snapshot - the batch publishes nothing, so the source the
+    // frame built from is the same immutable publication.
     source.beginFrame(2U);
     const auto inside = source.collectDrawItems(view);
     EXPECT_TRUE(diffDrawLists(*inside, *before).same) << "a frame inside the batch keeps the batch's starting picture";
 
     scene.endEdit();
     EXPECT_EQ(scene.publish().status, ScenePublishStatus::Posted);
-    source.setSnapshot(SceneRows::snapshot(scene));
-    source.beginFrame(3U);
-    expectSourceAgrees(source, scene, view, "after the batch");
+    SnapshotSource after{ SceneRows::snapshot(scene) };
+    after.beginFrame(3U);
+    expectSourceAgrees(after, scene, view, "after the batch");
 }
 
 TEST(SnapshotSourceTest, AnOlderSnapshotKeepsTheShapeAndProgramItWasPublishedWith)
@@ -283,16 +283,16 @@ TEST(SnapshotSourceTest, ADifferentSnapshotIsReportedAsADifference)
     scene.setRoot(assembly.root);
 
     ASSERT_NE(scene.publish().status, ScenePublishStatus::InsideBatch);
-    SnapshotSource source;
-    source.setSnapshot(SceneRows::snapshot(scene));
+    SnapshotSource source{ SceneRows::snapshot(scene) };
     source.beginFrame(1U);
 
     const View view = clipBoxView();
     const auto        scene_list = scene.collectDrawItems(view);
     ASSERT_FALSE(scene_list->empty());
 
-    source.setSnapshot(nullptr);
-    const auto        empty = source.collectDrawItems(view);
+    // An empty publication (zero rows) is the "nothing published" answer, and a source of its own.
+    SnapshotSource empty_source{ std::make_shared<const vn::graphics::detail::SceneSnapshot>() };
+    const auto     empty = empty_source.collectDrawItems(view);
     const DrawListDiff diff = diffDrawLists(*scene_list, *empty);
     EXPECT_FALSE(diff.same);
     EXPECT_STREQ(diff.field, "count");

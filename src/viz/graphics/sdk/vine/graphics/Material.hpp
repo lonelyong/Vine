@@ -38,6 +38,8 @@ VN_GRAPHICS_NS_BEGIN
  * - Transparency is not a material value: `AlphaMode` says how alpha is USED, and the per-drawable opacity
  *   (`Node::setOpacity` / `Scene::setOpacity`) is the only magnitude, because one material is shared by every
  *   drawable that uses it (graphics-material.md §2.7).
+ * - THREAD [CONTENT THREAD] (default): material setters belong to the owning content thread; `description()` /
+ *   `cachedDescription()` are `THREAD [ANY-THREAD LOCKED]` through the description cache (C22).
  * - Emissive is HDR: its colour is linear and unbounded, and its ALPHA is the strength the colour is scaled by
  *   (`Colorf`'s fourth component is a scalar slot here, not an opacity, exactly as the block's `emissive.a`
  *   states).
@@ -217,6 +219,9 @@ class VN_GRAPHICS_API Material final {
      *   call: a material edit must reach a frame at a publication boundary, not in the middle of one (design
      *   graphics-threading.md C18).
      *
+     * - THREAD [ANY-THREAD LOCKED]: measures, compares and builds under the description cache's lock, so concurrent
+     *   readers of one revision share the one immutable value; edits remain content-thread acts.
+     *
      * @return The cached description for the current revision.
      */
     sptr<const MaterialDescription> description() const;
@@ -228,6 +233,8 @@ class VN_GRAPHICS_API Material final {
      *   cache from a thread that does not own the content. A null answer means the material moved on since it was
      *   published, and the picture keeps the values it was given (one publication of lag - the rule every other content
      *   fact follows).
+     *
+     * - THREAD [ANY-THREAD LOCKED]: reads the cache under its lock and never builds into it.
      *
      * @return The value built for the current revision, or null.
      */

@@ -33,18 +33,31 @@ PassTable::PassTable(Diagnostics& diagnostics, PublicationStore& publications, F
 
 PassTable::~PassTable() = default;
 
-std::span<const PassTable::Entry> PassTable::entries() const noexcept
+void PassTable::announceContentFrame(std::uint64_t token)
 {
-    return std::span<const Entry>(entries_.data(), entries_.size());
+    // THE TABLE LOCK KEEPS THE ROW LIST STILL WHILE THE CONTENT HALF ANNOUNCES ITS TOKEN: a deferred take-back or a
+    // plan change cannot erase a node an iteration is walking. Scene::setContentFrame stores one number (it calls no
+    // host code), so holding the lock across the walk is the whole contract.
+    const std::lock_guard<std::mutex> lock(table_mutex_);
+    for (const Entry& entry : entries_) {
+        if (entry.pass == nullptr) {
+            continue;
+        }
+        if (rptr<Scene> scene = entry.pass->content()) {
+            scene->setContentFrame(token);
+        }
+    }
 }
 
 std::size_t PassTable::passCount() const noexcept
 {
+    const std::lock_guard<std::mutex> lock(table_mutex_);
     return entries_.size();
 }
 
 sptr<RenderPass> PassTable::pass(const String& name) const
 {
+    const std::lock_guard<std::mutex> lock(table_mutex_);
     for (const Entry& entry : entries_) {
         if (entry.pass != nullptr && entry.pass->name() == name) {
             return entry.pass;
@@ -55,11 +68,9 @@ sptr<RenderPass> PassTable::pass(const String& name) const
 
 sptr<RenderPass> PassTable::passFor(const String& name, const void* owner) const
 {
-    if (owner == nullptr) {
-        return pass(name);
-    }
+    const std::lock_guard<std::mutex> lock(table_mutex_);
     for (const Entry& entry : entries_) {
-        if (entry.pass != nullptr && entry.owner == owner && entry.pass->name() == name) {
+        if (entry.pass != nullptr && (owner == nullptr || entry.owner == owner) && entry.pass->name() == name) {
             return entry.pass;
         }
     }
@@ -68,6 +79,7 @@ sptr<RenderPass> PassTable::passFor(const String& name, const void* owner) const
 
 std::optional<int> PassTable::passOrder(const sptr<RenderPass>& pass) const
 {
+    const std::lock_guard<std::mutex> lock(table_mutex_);
     for (const auto& entry : entries_) {
         if (entry.pass != nullptr && entry.pass == pass) {
             return entry.order;
@@ -76,29 +88,12 @@ std::optional<int> PassTable::passOrder(const sptr<RenderPass>& pass) const
     return std::nullopt;
 }
 
-Plan PassTable::planFor(const void* owner) const
-{
-    if (owner == nullptr) {
-        return plan();
-    }
-    Plan plan;
-    for (const Entry& entry : entries_) {
-        if (entry.pass == nullptr || entry.owner != owner) {
-            continue;
-        }
-        PassDesc desc = entry.pass->declaration();
-        desc.order    = entry.order;
-        plan.passes.push_back(std::move(desc));
-    }
-    return plan;
-}
-
-Plan PassTable::plan() const
+Plan PassTable::collectPlan(const void* owner) const
 {
     Plan plan;
     plan.passes.reserve(entries_.size());
     for (const Entry& entry : entries_) {
-        if (entry.pass == nullptr) {
+        if (entry.pass == nullptr || (owner != nullptr && entry.owner != owner)) {
             continue;
         }
         PassDesc desc = entry.pass->declaration();
@@ -110,8 +105,21 @@ Plan PassTable::plan() const
     return plan;
 }
 
+Plan PassTable::planFor(const void* owner) const
+{
+    const std::lock_guard<std::mutex> lock(table_mutex_);
+    return collectPlan(owner);
+}
+
+Plan PassTable::plan() const
+{
+    const std::lock_guard<std::mutex> lock(table_mutex_);
+    return collectPlan(nullptr);
+}
+
 FrameTable PassTable::frameTable(std::span<const PassCost> answered) const
 {
+    const std::lock_guard<std::mutex> lock(table_mutex_);
     FrameTable table;
     table.passes.reserve(entries_.size());
     for (const Entry& entry : entries_) {
@@ -159,6 +167,19 @@ FrameTable PassTable::frameTable(std::span<const PassCost> answered) const
 
 PlanResult PassTable::applyPlan(const Plan& plan, const void* owner, PlanScope scope, PendingEffects& effects)
 {
+    // THE WHOLE DIFF IS ONE TABLE TRANSACTION AGAINST READERS: a getter running concurrently sees the table before or
+    // after it, never a row erased on the way to its replacement. No host callback runs here (reports and releases
+    // are collected in @p effects and flushed by the caller after the phase gate and this lock are gone).
+    const std::lock_guard<std::mutex> lock(table_mutex_);
+    // A LAYERED-DEPTH EPISODE ENDS WHEN A PLAN DECLARES NONE: the refused declaration is dropped from the node, so a
+    // later plan carrying a layered view is a new mistake and gets its own sentence (once per episode, not once per
+    // engine lifetime).
+    const bool declares_layered = std::any_of(plan.passes.begin(), plan.passes.end(), [](const PassDesc& desc) {
+        return desc.depth_view.has_value() && desc.depth_view->isValid() && desc.depth_view->layer() != 0;
+    });
+    if (!declares_layered) {
+        layered_depth_reported_.rearm();
+    }
     // The host's own bindings serve names too (see RenderEngine::publish), so validation must know them or it would
     // refuse a plan that reads a picture the host hands in. A SCOPED plan also reads names its siblings publish: those
     // passes are not in this plan, so they are external inputs exactly like a host binding. THE LIVE NAMES, not the
@@ -301,8 +322,18 @@ void PassTable::applyValidatedPlan(const Plan& plan, const void* owner, PlanScop
 
         if (existing != nullptr && existing->pass->declaration().kind == desc.kind) {
             // IN PLACE: the node survives, so everything the backend keyed by it survives too - and a declaration
-            // that only changed its target is an update, not a remove plus an add (see P7).
-            detail::PassNode::adopt(*existing->pass, desc);
+            // that only changed its target is an update, not a remove plus an add (see P7). The depth-edge rules
+            // run HERE TOO: an in-place update used to adopt a conflicting or layered view directly, bypassing the
+            // refusal new nodes undergo and silently re-pointing the target's depth.
+            PassDesc admitted = desc;
+            admitExplicitDepthView(admitted, effects.reports);
+            detail::PassNode::adopt(*existing->pass, std::move(admitted));
+            if (!existing->pass->declaration().target.isTransient()) {
+                // The entry's resolved transient belonged to the previous declaration: an update away from a
+                // transient drops it now, so removePass() before the next compile cannot mistake a later explicit
+                // target at that address for engine-owned storage and skip its release.
+                existing->transient.reset();
+            }
             existing->order = order;
             continue;
         }
@@ -323,17 +354,21 @@ void PassTable::applyValidatedPlan(const Plan& plan, const void* owner, PlanScop
 
     // PHASE 3 - the table is ordered by the orders the plan just stated (an update can move a pass in the frame).
     std::stable_sort(entries_.begin(), entries_.end(), [](const Entry& left, const Entry& right) { return left.order < right.order; });
+    pruneDepthViewConflicts();
 }
 
-bool PassTable::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content)
+bool PassTable::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, PendingEffects& effects)
 {
+    const std::lock_guard<std::mutex> lock(table_mutex_);
     for (auto& entry : entries_) {
         if (entry.pass != nullptr && entry.pass == pass) {
             // The declaration owns it (PassDesc::content), so there is one storage and the compile reads the same
             // scene this call bound. A CONTENT BINDING IS ONE DECLARATION DIFF, not a setter: the node adopts the
-            // declaration it already stated with the content field replaced.
-            PassDesc desc  = entry.pass->declaration();
-            desc.content   = std::move(content);
+            // declaration it already stated with the content field replaced. Re-adoption runs the depth-edge rule
+            // too, so a target whose edge changed since registration cannot be silently re-pointed by a content edit.
+            PassDesc desc = entry.pass->declaration();
+            desc.content  = std::move(content);
+            admitExplicitDepthView(desc, effects.reports);
             detail::PassNode::adopt(*entry.pass, std::move(desc));
             return true;
         }
@@ -345,6 +380,7 @@ bool PassTable::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> conten
 
 rptr<Scene> PassTable::contentOf(const sptr<RenderPass>& pass) const
 {
+    const std::lock_guard<std::mutex> lock(table_mutex_);
     for (const auto& entry : entries_) {
         if (entry.pass != nullptr && entry.pass == pass) {
             return entry.pass->content();
@@ -355,6 +391,7 @@ rptr<Scene> PassTable::contentOf(const sptr<RenderPass>& pass) const
 
 void PassTable::removePassesOwnedBy(const void* owner, PendingEffects& effects)
 {
+    const std::lock_guard<std::mutex> lock(table_mutex_);
     // EVERY entry of that owner: the bound is the ticket not handed out yet, so every entry that exists now is inside
     // it. (A deferred take-back passes the ticket it recorded when it was asked, see applyDeferredTakeBacks.)
     removeOwnedPasses(owner, next_ticket_, effects);
@@ -383,7 +420,12 @@ void PassTable::applyDeferredTakeBacks(RenderBackend* device)
     }
     for (const DeferredTakeBack& request : asked) {
         PendingEffects effects;
-        removeOwnedPasses(request.owner, request.ticket, effects);
+        {
+            // THE REMOVAL IS THE TABLE TRANSACTION; THE RELEASE AND REPORTS RUN AFTER THE LOCK IS RELEASED, so a
+            // device report or diagnostic sink can ask the table what it holds without deadlocking.
+            const std::lock_guard<std::mutex> lock(table_mutex_);
+            removeOwnedPasses(request.owner, request.ticket, effects);
+        }
         flushPendingEffects(effects, device);
     }
 }
@@ -430,6 +472,7 @@ void PassTable::removeOwnedPasses(const void* owner, std::uint64_t before_ticket
 
 rptr<const RenderPass> PassTable::firstEnabledPassWithATarget() const noexcept
 {
+    const std::lock_guard<std::mutex> lock(table_mutex_);
     for (const Entry& entry : entries_) {
         if (entry.pass != nullptr && entry.pass->isEnabled() && entry.pass->renderTarget() != nullptr) {
             return entry.pass.get();
@@ -461,6 +504,86 @@ sptr<RenderPass> PassTable::insertEntry(Entry entry)
     return registered->pass;
 }
 
+void PassTable::admitExplicitDepthView(PassDesc& desc, std::vector<vn::graphics::RenderDiagnostic>& reports)
+{
+    if (!desc.depth_view.has_value()) {
+        return;
+    }
+    const String    subject  = desc.name.empty() ? String(u8"(unnamed)") : desc.name;
+    const DepthView declared = *desc.depth_view;
+    if (declared.isValid() && declared.layer() != 0) {
+        if (layered_depth_reported_.shouldReport()) {
+            reports.push_back(detail::engineProblem(u8"engine.compile.layered_depth_refused",
+                                                    vn::graphics::DiagnosticCategory::UnsupportedRequest,
+                                                    vn::format(u8"pass '{}' names a layered depth view; layered targets are not "
+                                                               u8"built yet, so the declaration is refused",
+                                                               subject),
+                                                    subject));
+        }
+        desc.depth_view.reset();
+        return;
+    }
+    if (!declared.isValid()) {
+        return; // an engaged invalid view is the explicit "no borrowed depth" statement
+    }
+    rptr<RenderTarget> target = desc.target.target();
+    if (target == nullptr) {
+        return; // transient target: the compile checks the edge against the resolved instance below
+    }
+    const DepthView current = target->sharedDepth();
+    if (current.isValid() && current.target() != declared.target()) {
+        if (firstDepthViewConflict(target, declared)) {
+            reports.push_back(detail::engineProblem(
+                u8"engine.compile.depth_view_conflict", vn::graphics::DiagnosticCategory::UnsupportedRequest,
+                vn::format(u8"pass '{}' names a different depth view for one target than the edge it already carries; the first "
+                           u8"declaration stands and this one is refused",
+                           subject),
+                subject));
+        }
+        desc.depth_view.reset();
+    }
+}
+
+bool PassTable::firstDepthViewConflict(rptr<const RenderTarget> target, const DepthView& view)
+{
+    for (const DepthViewConflict& conflict : depth_view_conflicts_) {
+        if (conflict.target == target && conflict.view.target() == view.target()) {
+            return false;
+        }
+    }
+    depth_view_conflicts_.push_back(DepthViewConflict{ target, view });
+    return true;
+}
+
+void PassTable::pruneDepthViewConflicts()
+{
+    const auto is_declared = [this](rptr<const RenderTarget> target) {
+        for (const Entry& entry : entries_) {
+            if (entry.pass == nullptr) {
+                continue;
+            }
+            if (entry.pass->declaration().target.target() == target || entry.transient.get() == target) {
+                return true;
+            }
+        }
+        return false;
+    };
+    depth_view_conflicts_.erase(std::remove_if(depth_view_conflicts_.begin(),
+                                               depth_view_conflicts_.end(),
+                                               [&is_declared](const DepthViewConflict& conflict) {
+                                                   return !is_declared(conflict.target);
+                                               }),
+                                depth_view_conflicts_.end());
+}
+
+void PassTable::clearDepthViewConflictsFor(rptr<const RenderTarget> target)
+{
+    depth_view_conflicts_.erase(std::remove_if(depth_view_conflicts_.begin(),
+                                               depth_view_conflicts_.end(),
+                                               [target](const DepthViewConflict& conflict) { return conflict.target == target; }),
+                                depth_view_conflicts_.end());
+}
+
 sptr<RenderPass> PassTable::makePassNode(const PassDesc& desc, PendingEffects& effects)
 {
     // The declaration is turned into the engine's ONE node type ONCE, and the node then IS the declaration
@@ -468,42 +591,12 @@ sptr<RenderPass> PassTable::makePassNode(const PassDesc& desc, PendingEffects& e
     // time the engine holds it, it is a hand-built pass whose kind is the declaration's own (see RenderPass).
     sptr<RenderPass> node = vn::make_shared<RenderPass>();
 
-    // The depth edge comes with the pass that states it (see PassDesc::depth_view). Three answers, in the order a
-    // host can act on them:
-    //   * a LAYERED view is not a mechanism this SDK has yet (a target carries one depth image) - refused, said
-    //     once, and never silently turned into "the whole image";
-    //   * a target draws against ONE depth image, so a second, DIFFERENT declaration is refused too, once per
-    //     (target, image) pair - the first declaration stands;
-    //   * otherwise the declaration becomes the target's mechanism (adoptDesc applies it, and the pass keeps it, so a
-    //     later setRenderTarget carries the edge along).
-    // A refused view is dropped from what the pass adopts rather than left to the pass: the refusal is this compile's
-    // judgement, and a declaration the SDK cannot honour must not look accepted on the node.
-    PassDesc adopted = desc;
-    if (adopted.depth_view.has_value()) {
-        const DepthView declared = *adopted.depth_view;
-        if (declared.isValid() && declared.layer() != 0) {
-            if (layered_depth_reported_.shouldReport()) {
-                effects.reports.push_back(detail::engineProblem(u8"engine.compile.layered_depth_refused",
-                                                                vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                                                u8"a pass names a layered depth view; layered targets are not built yet, so "
-                                                                u8"the declaration is refused"));
-            }
-            adopted.depth_view.reset();
-        }
-        else if (adopted.target.target() != nullptr && declared.isValid()) {
-            const DepthView current = adopted.target.target()->sharedDepth();
-            if (current.isValid() && current.target() != declared.target()) {
-                if (depth_view_conflicts_.insert(std::make_pair(adopted.target.target(), declared.target())).second) {
-                    effects.reports.push_back(detail::engineProblem(u8"engine.compile.depth_view_conflict",
-                                                                    vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                                                    u8"two passes name different depth views for one target; the first "
-                                                                    u8"declaration stands and this one is refused"));
-                }
-                adopted.depth_view.reset();
-            }
-        }
-    }
-    detail::PassNode::adopt(*node, std::move(adopted));
+    // The depth edge comes with the pass that states it (see PassDesc::depth_view). The rules live in one helper so
+    // adding a node and updating one in place give the same answer; a refused view is dropped from what the pass
+    // adopts rather than stored as accepted.
+    PassDesc admitted = desc;
+    admitExplicitDepthView(admitted, effects.reports);
+    detail::PassNode::adopt(*node, std::move(admitted));
     return node;
 }
 
@@ -540,6 +633,10 @@ void PassTable::removePass(const sptr<RenderPass>& pass, PendingEffects& effects
             owned_target = nullptr;
         }
         effects.releases.push_back(PendingEffects::Release{ keep_alive, owned_target });
+        // The last row naming a target just left: its conflict episodes describe a target the table no longer holds,
+        // and the allocator may hand the address to the next one. Pruning here keeps the next target from inheriting
+        // an episode it never had.
+        pruneDepthViewConflicts();
     }
 }
 

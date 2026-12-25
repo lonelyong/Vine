@@ -20,7 +20,8 @@ VN_GRAPHICS_NS_BEGIN
  *   (one frame, or one edit batch - see `Scene::beginEdit`), never by a live re-read in the middle of one.
  * - ONE PER REVISION: `Material::description()` / `MaterialInstance::description()` return the cached instance for the
  *   current revision, so a frame with no material edit shares one object and the backend's rows stay put.
- * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
+ * - THREAD [ANY-THREAD VALUE]: every field is set by the constructor and read-only afterwards, so concurrent
+ *   readers need no lock; the type has no mutator.
  *
  * @note
  * - `values` is the RESOLVED set (an instance answers with its parent's values overlaid), so an asset and an instance

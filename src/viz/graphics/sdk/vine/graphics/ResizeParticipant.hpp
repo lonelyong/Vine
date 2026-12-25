@@ -1,6 +1,7 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <vector>
 
@@ -28,6 +29,10 @@ VN_GRAPHICS_NS_BEGIN
  *   replaces. Registering the same step twice runs it twice (the list is a sequence, not a set).
  * - An EMPTY step is ignored (registering it changes nothing); a resize dispatch runs the steps that were
  *   registered when the event began, so a step may register or clear steps for the next event.
+ * - THREAD [CONTENT THREAD] (default): the recorded size and step list belong to the content thread (the view's
+ *   layout state). Each step is a `BORROWED CALLBACK`: it runs synchronously on the calling content thread with no
+ *   engine lock held, may edit documented layout state for the next event, and must not destroy the participant,
+ *   the view/area that owns it, or release the engine root's last owning handle.
  */
 class VN_GRAPHICS_API ResizeParticipant {
   public:
@@ -36,6 +41,9 @@ class VN_GRAPHICS_API ResizeParticipant {
 
     /** @brief A layout step that also wants the device pixel ratio. */
     using StepWithRatio = std::function<void(int width, int height, double pixel_ratio)>;
+
+    /** @brief A registration token returned by addStep; 0 means no step was registered. */
+    using StepId = std::uint64_t;
 
   public:
     /** @brief Records an announced size (a non-positive width/height is ignored, as is a non-positive ratio).
@@ -93,16 +101,29 @@ class VN_GRAPHICS_API ResizeParticipant {
     /** @brief Registers a resize step in logical pixels.
      *
      * @param step Step to run on every change (appended: the list keeps registration order).
+     * @return The step's token for removeStep(), or 0 when @p step is empty.
      */
-    void addStep(Step step);
+    StepId addStep(Step step);
 
     /** @brief Registers a resize step that also wants the device pixel ratio.
      *
      * @param step Step to run on every change (appended: the list keeps registration order).
+     * @return The step's token for removeStep(), or 0 when @p step is empty.
      */
-    void addStep(StepWithRatio step);
+    StepId addStep(StepWithRatio step);
 
-    /** @brief Removes every registered step (the recorded size is untouched). */
+    /** @brief Removes one registered step by the token addStep returned.
+     *
+     * @details
+     * - Remaining steps keep their registration order; removing an already-removed or unknown token is a no-op.
+     *   Tokens stay unique across clearSteps(), so a stale token never names a later step.
+     *
+     * @param id Token returned by addStep (0 is ignored).
+     * @return true when a step was removed.
+     */
+    bool removeStep(StepId id) noexcept;
+
+    /** @brief Removes every registered step (the recorded size and issued tokens are untouched). */
     void clearSteps();
 
     /**
@@ -136,11 +157,17 @@ class VN_GRAPHICS_API ResizeParticipant {
     void applySize(int width, int height, double pixel_ratio, const StepWithRatio& view_step) const;
 
   private:
+    struct RegisteredStep {
+        StepId          id{ 0 };
+        StepWithRatio   step;
+    };
+
     int    width_       = 0;
     int    height_      = 0;
     double pixel_ratio_ = 1.0;
+    StepId next_step_id_{ 1 };
 
-    std::vector<StepWithRatio> steps_;
+    std::vector<RegisteredStep> steps_;
 };
 
 VN_GRAPHICS_NS_END

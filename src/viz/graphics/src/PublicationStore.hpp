@@ -26,9 +26,9 @@ namespace detail
  *   more") - because a publication is produced where the content is written.
  * - KEYED BY IDENTITY, NEVER BY ADDRESS. Every row names its scene by `Scene::id()`, the handle the scene holds for
  *   its whole life, because these rows OUTLIVE a scene: a host may destroy a scene while this engine still holds an
- *   override for it, and an address would let the next scene allocated at the same address inherit the old picture
- *A binding whose scene has died is dropped when the store next opens a frame, so an override's
- *   lifetime is its scene's - never longer.
+ *   override for it, and an address would let the next scene allocated at the same address inherit the old picture.
+ *   A binding whose scene has died is dropped when the store next opens a frame, so an override's lifetime is its
+ *   scene's - never longer.
  * - KEYED BY PUBLICATION, NOT BY CONTENT. A source is the `DrawListSource` face of ONE immutable value, so a new
  *   publication gets its own source: a frame that was already built keeps drawing the value it took, and a publish
  *   landing while it is answered cannot change its picture (`G4`: the guarantee is the value, not an ordering rule).

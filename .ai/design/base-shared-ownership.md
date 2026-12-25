@@ -24,7 +24,7 @@ This design replaces that system with one factory-owned control block and the pu
 - **Ordinary values stay ordinary**: a class managed by `sptr` need not derive anything, override class allocation functions or hide its destructor. A stack, member or vector `T` is a legal plain object, but it cannot be passed where a `sptr<T>` is required.
 - **Thread-safe strong and weak counts**: copying and dropping strong handles, copying and dropping weak handles, `lock()`, and the last release/destroy sequence are race-safe with no lock and no allocation on `lock()`.
 - **No callback on death**: the strong `1 -> 0` transition destroys the payload and the weak `1 -> 0` transition frees the allocation; no observer list, lock or allocation runs on that path.
-- **Self-keep by the caller's handle**: a method that must keep `this` alive across the call takes the caller's own `const sptr<T>& self` parameter; no function converts a `T*` into a handle, and no object carries a weak-self member or base. `RenderEngine` and `Window` use it for their keep-alive guards.
+- **Self-keep by the caller's handle**: a method that must keep `this` alive across the call takes the caller's own `const sptr<T>& self` parameter; no function converts a `T*` into a handle, and no object carries a weak-self member or base. `Window` uses it for its keep-alive guard; `RenderEngine`’s handle/area factories (`passes` / `outputs` / `diagnostics` / `createArea`) use it to mint a `wptr` observer. The engine itself is a host-owned root and its public verbs take no `self` guard (`graphics-threading.md` 2.21 / 2.23).
 - **One ownership system**: the legacy `RefCounted` / `intrusive_ptr` family is removed, so there is one handle vocabulary and one lifetime protocol in the tree.
 
 ### 1.3 Non-goals
@@ -68,7 +68,7 @@ This design replaces that system with one factory-owned control block and the pu
 
 ### 2.5 Self-keep takes the caller's handle (G1, G4, G8, G10, G11)
 
-- **What it is**: a method that must keep `this` alive for the duration of the call takes the caller's own owning handle as `const sptr<T>& self` (e.g. `RenderEngine::frame(const sptr<RenderEngine>& self)`, `Window::processEvents(const sptr<Window>& self)`, `RenderEngine::passes(const sptr<RenderEngine>& self)`). The callee keeps a local copy of `self` (or builds a `wptr<T>` from it) when it hands out a reference that must not outlive the call.
+- **What it is**: a method that must keep `this` alive for the duration of the call takes the caller's own owning handle as `const sptr<T>& self` (e.g. `Window::processEvents(const sptr<Window>& self)`, `RenderEngine::passes(const sptr<RenderEngine>& self)`). The callee keeps a local copy of `self` (or builds a `wptr<T>` from it) when it hands out a reference that must not outlive the call.
 - **Why**: the caller already owns the object (it made it with `make_shared<T>`), so passing that handle states the lifetime in the signature and keeps raw pointers out of ownership paths (`G4`). A `T*` cannot be promoted to a handle, which removes the "is this pointer a factory object" question entirely; an opt-in base or per-object weak-self member would add bytes or a per-type declaration (`D8`, `D11`).
 - **Boundary**: the parameter is the caller's own handle for this object; a caller that holds no handle cannot call such a method (compile-time refusal, `C6`). Inside the call the local copy is what keeps the object alive; the callee must not store it beyond the call unless the stored value is an explicit `wptr<T>`. `lock()` remains the only weak-to-strong operation.
 
@@ -365,7 +365,7 @@ Implemented in `src/base/core/sdk/vine/Ptr.hpp` with `tests/test_core/SharedPtrT
 - `tests/test_core/SharedPtrTest.cpp` - `SharedPtrTest` acceptance suite.
 - `src/base/windowing/sdk/vine/windowing/Window.hpp` / `src/base/windowing/src/Window.cpp` - `Window::processEvents(const sptr<Window>& self)`, the keep-alive-by-caller-handle site.
 - `tests/test_windowing/WindowTest.cpp` - `WindowTest.TheOwnerMayReleaseTheWindowFromASignalHandler`, the self-handle witness.
-- `src/viz/graphics/sdk/vine/graphics/RenderEngine.hpp` / `src/viz/graphics/src/RenderEngine.cpp` - the graphics `self`-handle keep-alive rule.
+- `src/viz/graphics/sdk/vine/graphics/RenderEngine.hpp` / `src/viz/graphics/src/RenderEngine.cpp` - the weak-handle factories make a `wptr` from the caller's handle; public verbs are root-owned and take no `self` guard (`graphics-threading.md` 2.21 / 2.23).
 - `src/viz/graphics/src/PassTable.cpp` and the backend content tables - `wptr` users.
 
 ### 10.2 Documents and ADRs

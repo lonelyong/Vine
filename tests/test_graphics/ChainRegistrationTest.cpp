@@ -419,6 +419,33 @@ TEST(ChainRegistrationTest, TheHandlesOutliveTheirEngineAndThenAnswerNothing)
 }
 
 /*
+ * @brief A coded report through the handle keeps its code and subject and is counted as the engine's finding.
+ */
+TEST(ChainRegistrationTest, ACodedDiagnosticReportedThroughTheHandleKeepsItsCodeAndOrigin)
+{
+    auto engine = vn::make_shared<RenderEngine>();
+    std::vector<RenderDiagnostic> reported;
+    engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
+    DiagnosticsHandle diagnostics = engine->diagnostics(engine);
+
+    RenderDiagnostic coded;
+    coded.origin   = DiagnosticOrigin::Host; // the handle is the engine-side door: the origin is replaced
+    coded.severity = DiagnosticSeverity::Warning;
+    coded.category = DiagnosticCategory::UnsupportedRequest;
+    coded.code     = u8"recipe.option.unsupported";
+    coded.subject  = u8"my_overlay";
+    coded.message  = u8"the recipe could not express a request";
+    diagnostics.report(coded);
+
+    ASSERT_EQ(reported.size(), 1u);
+    EXPECT_EQ(reported.front().code, String(u8"recipe.option.unsupported"));
+    EXPECT_EQ(reported.front().subject, String(u8"my_overlay"));
+    EXPECT_EQ(reported.front().origin, DiagnosticOrigin::Engine) << "a recipe speaks on the engine's behalf";
+    EXPECT_EQ(engine->diagnosticCount(), 1u);
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticOrigin::Host), 0u);
+}
+
+/*
  * @brief A chain registers through the handle it was given - the engine's own count is that table's count.
  */
 TEST(ChainRegistrationTest, AChainRegistersThroughTheHandleItWasGiven)

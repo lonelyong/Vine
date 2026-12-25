@@ -24,6 +24,12 @@ using vn::math::Mat4d;
  *   no device handle (the same split Texture states for itself); a backend builds the images from this description.
  * - Readback belongs to the DEVICE (RenderDevice::readColorImage / readDepthImage), not to the target: a target
  *   says what the picture IS, it does not hold a copy of the pixels.
+ * - THREAD [HOST SERIALIZED] (default): a target is created and configured by its content owner, while the frame's
+ *   engine half reads its shape when it executes a frame that names it (`FrameDescription::Pass::draw::target` is
+ *   borrowed). Its mutators (`attachColor` / `attachDepth` / `setSize` / `setSamples` / `setDepthPromotion` /
+ *   `shareDepth` / `setProducerViewProjection` / `setShadowOf`) are content-thread acts that must land between
+ *   frames - `PassChain::resize` waits for the frame interval before restating its named targets. A setter racing a
+ *   recording frame is a data race, not a late update.
  */
 class VN_GRAPHICS_API RenderTarget {
 

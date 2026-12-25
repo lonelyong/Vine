@@ -39,10 +39,12 @@ sptr<Material> MaterialBinding::asset() const
     return {};
 }
 
-rptr<MaterialInstance> MaterialBinding::instance() const noexcept
+sptr<MaterialInstance> MaterialBinding::instance() const
 {
-    const auto* instance = std::get_if<sptr<MaterialInstance>>(&target_);
-    return instance != nullptr ? instance->get() : nullptr;
+    if (const auto* instance = std::get_if<sptr<MaterialInstance>>(&target_)) {
+        return *instance;
+    }
+    return {};
 }
 
 const MaterialParameters& MaterialBinding::resolved() const noexcept

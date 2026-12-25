@@ -104,6 +104,7 @@ engine.screen.no_input                — a FullscreenPass declared no input at 
 engine.screen.no_camera               — a FullscreenPass with a fullscreen program has no camera to build its view from
 engine.device.not_up                  — the device an engine borrows is not initialized: the party that created it brings it up
 engine.device.refused_from_frame     — setDevice() was asked on the thread that holds the engine's frame interval: the swap cannot wait for itself, so nothing changed
+engine.initialize.refused_from_frame  — initialize() was asked on the thread that holds the engine's frame interval: the attach cannot wait for itself, so nothing changed
 engine.target.unsupported_offscreen   — the backend reports no off-screen target support, so a pass staged through one lands in the window
 engine.target.publish_refused         — publishing a named target was refused (the name is taken or the target is unusable)
 engine.area.second_refused            — an engine already drives one render area: a second one was refused

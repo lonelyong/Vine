@@ -4,7 +4,7 @@
 > "an immutable snapshot produced by one publication" and "two atomic revisions". The history (why it used to be that way, which option was rejected) is in
 > `../decisions/ADR-2026-11-12-adopt-graphics-next.md`, `../decisions/ADR-2026-11-12-snapshot-takes-over-collection.md`
 > and git history; the `C1–C15` and `N1–N14` entries that only served the deleted mechanism are retired, and their numbers are not reused (see §5.1, §5.3).
-> **Last verified**: 2026-11-28
+> **Last verified**: 2026-12-25
 > **Scope**: who owns what of one frame's work on each of the two threads — what the content side and the engine side own, which values may cross the seam, who owns the surface and the swap chain,
 > where parallelism sits, and how shutdown finishes.
 > **Excludes** appfw's general async (`appfw-startup-phases.md`, `async-design.md`) and the Vulkan synchronisation details (`vk-backend.md`).
@@ -91,24 +91,39 @@ There is exactly one answer to "when does this copy expire": the publication val
   "what I changed"; handoff (ownership transfer) is the **thread pool/loader**'s general shape, not this module's channel. No channel without a consumer (`G8`).
 - **Boundary**: publication has no return value and does not queue — it is **one pointer swap**, and "full" is not a state it has.
 
-### 2.4 Byte content: the counters are atomic, the bytes still do not take the value channel
+### 2.4 Byte content: the counters are atomic, and the bytes are updated on the content thread at the frame boundary
 
-- **What it is**: a geometry's **shape** (channel set, slices, primitives) goes through the published description value; a geometry's/texture's **bytes** do not — bytes are written on the writer's own
-  thread (a loading worker, a streaming write), and a residency entry asks "is the revision I uploaded still the one it uploaded" (`ContentGeometry::Progress`' `streams_live` and the revision in the
-  residency key).
-- **Where the synchronisation is**: `Buffer::revision` and `Texture::revision` are `std::atomic<std::uint64_t>` — the writer (the `Edit` scope
-  ending / `setRevision` / one fill) releases, the reader (`revision()`) acquires, so "observing the new revision" means "seeing the bytes written before
-  the revision". `Geometry` / `ShaderProgram` / `Material` revisions stay plain numbers: the frame side reads the published description value
-  (`GeometryDescription` / `ShaderProgramDescription` / `MaterialDescription`), not the live object — and the one verb another thread does reach,
-  `X::description()`, measures that number inside `detail::DescriptionCache`'s lock, which is the C22 rule (§2.16).
-- **Why keep polling**: turning every `Buffer::edit()` into a publication would couple "edit" and "frame" tightly, and a publication would have to carry thousands per frame.
-- **Boundary**: the atomic covers only "the counter + the bytes before it"; a host that keeps writing the same bytes **after** announcing (without a new revision) is still outside the contract —
-  the frame reads what was written. The frame payload's **content** (shape, material values, program text, lights) does not use this channel; it is all §2.14's values.
-  The storage itself is the writer's to keep still: rewriting the same elements and announcing is the streaming path, while growing or replacing them must wait for the frame (or be handed over as a new `Buffer` object).
-  `Buffer` holds no lock for this — `ADR-2026-11-26-buffer-bytes-are-caller-managed` is the decision and `Buffer<T>::Edit`'s warning is where a host reads it.
-  **Regression case**: a threaded engine answers the same picture and says when it landed (`RenderEngineTest.AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLanded`), and a host verb
-  racing another driver's frame waits instead of racing (`VkMultiSessionTest.AHostVerbWaitsForTheOtherDriversFrameInsteadOfRacingIt`); both must be green in a normal build and under TSan
-  (before the atomics, TSan reported the `bumpRevision()` vs `revision()` pair).
+- **What it is**: a geometry's **shape** (channel set, slices, primitives) and the material/program/lights values take the value
+  channel; a geometry's/texture's **bytes** stay in their `Buffer` / `Texture` objects and do not. The engine half reads those
+  bytes during execution (compiling the streams / uploading the images), so they must not be written while that read is in
+  flight.
+- **Who writes them**: only the **content thread**, never another thread directly - not a loading worker, not a streaming write.
+  The bytes are updated at the frame boundary: directly before `RenderEngine::frame()`, or inside a frame-start update callback
+  (`RenderEngine::addFrameUpdate`, §2.26). The callback runs after the previous frame is answered and before this frame is built,
+  so no engine half is reading the bytes while it edits them; the frame that follows reads the new bytes and the content thread
+  does not touch them again until this frame is answered. Other threads queue their work on the host side and the content thread
+  drains that queue in the callback; they never mutate `Buffer::Edit` / `Texture::setLayer` themselves.
+- **Where the synchronisation is**: `Buffer::revision` and `Texture::revision` remain `std::atomic<std::uint64_t>` - a content
+  thread edit (the `Edit` scope ending / `setRevision` / one fill) releases, the engine's reader (`revision()`) acquires, so
+  "observing the new revision" means "seeing the bytes written before the announcement", and the upload cache re-reads a stream
+  or image whose buffer/texture revision moved. `Geometry` / `ShaderProgram` / `Material` revisions stay plain numbers: the frame
+  side reads the published description value (`GeometryDescription` / `ShaderProgramDescription` / `MaterialDescription`), not
+  the live object; their `description()` calls measure that number under `detail::DescriptionCache`'s lock (C22).
+- **Why no snapshot of bytes**: copying every changed buffer into the publication would add an O(changed bytes) copy on the
+  content thread per edit and put the bytes in the value channel, which the 2026-11-26 decision rejected (`G10`, accepted in the
+  ADR amendment of 2026-12-25). The frame-start update point gives the same "in-flight frame sees no concurrent write" property
+  by ordering the edit before the build and after the previous answer, without touching `Buffer` or its layout.
+- **Boundary**: the atomic covers only "the counter + the bytes before it"; it does not make concurrent writes safe. A second
+  thread writing a buffer or texture, or a content-thread byte edit while a frame that reads it is still answering, is outside
+  the contract. Growing or replacing storage moves the elements and must happen at the same frame boundary; a replacement
+  buffer is a new identity. `Buffer` holds no lock - `ADR-2026-11-26-buffer-bytes-are-caller-managed` is the decision, amended
+  2026-12-25 to state the content-thread writer + frame-start update rule; `Buffer<T>::Edit`'s warning is where an editor reads it.
+  **Regression cases**: threaded engines answer a frame and say when it landed
+  (`RenderEngineTest.AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLanded`); a host verb racing another driver's frame
+  waits instead of racing (`VkMultiSessionTest.AHostVerbWaitsForTheOtherDriversFrameInsteadOfRacingIt`); frame-start updates run
+  on the content thread and wait for the previous answer before touching content
+  (`RenderEngineTest.AFrameUpdateRunsAtFrameStartOnTheContentThreadAndItsEditReachesThatFrame`,
+  `RenderEngineTest.AFrameUpdateWaitsForThePreviousAnswerBeforeItRuns`); TSan must report zero races.
 
 ### 2.5 A publication is a pointer swap, not a transaction
 
@@ -131,6 +146,9 @@ There is exactly one answer to "when does this copy expire": the publication val
   and a call from inside a frame body is refused (`vk.device.reentry`); `releaseRenderTarget` / `releaseContent` park instead of waiting (`R6`).
   Two duties stay with the host, each because the framework has no object to gate: `device->initialize()` is the creator's and happens before any frame,
   and a window target's `setWindowHandle` belongs to the surface the host owns (call it between frames - `waitBetweenFrames()` first, P3).
+- **The binding is a content-side value**: `RenderArea` (size, presentation, target binding) is content-thread state, and `bindTarget` moves
+  a binding token on every change; the frame's content half captures target + token into the frame value, and the engine half keeps the
+  applied-size cache (2.24). So a target bound while a frame is answered belongs to the next frame, and no host call writes engine-half state.
   `RenderEngine::setDevice` takes the frame interval for its whole swap (`FramePump::beginLifecycle`): from another host thread it waits for a build or an answer to finish and keeps the interval while it releases the old driver,
   the session guard and the surface target, so no frame starts half-swapped; from the thread that already holds the interval (a hook/sink on the frame thread or the engine thread) it changes nothing and reports
   `engine.device.refused_from_frame` once per episode - the rule `applyPlan` (refuse while busy) and `setFrameThreading` (refuse while the interval is held, 2.17) already followed.
@@ -188,16 +206,23 @@ There is exactly one answer to "when does this copy expire": the publication val
 | Thing | Holder | Sole writer | Shape across the boundary |
 |---|---|---|---|
 | native window handle / display | UI (Qt) | UI | value (size, visibility) |
-| `RenderArea` (the area) | engine (the share `createArea` returns) | engine thread | — |
+| `RenderArea` (the area) | engine (owns the object; host shares the handle) | content/UI thread (presentation, size, target binding) | content half captures size + target binding at the frame head; engine half never reads the area |
 | `WindowPresentTarget` + swap chain | engine (made by the device, `createSurfaceTarget`) | engine thread | — |
 | `RenderDevice` / session / frame values / retirement queue | engine | engine thread | — |
-| the frame's **content half**: frame number, `compileFrame`, publication (once per frame per scene), `describe` (an overlay's `FrameUpdate::onFrame()`, before the frame, called by the host/chain) | content thread | content thread | the frame value is handed over |
+| the frame's **content half**: frame-start updates (`RenderEngine::addFrameUpdate`), frame number, `compileFrame`, publication (once per frame per scene), `describe` (an overlay's `FrameUpdate::onFrame()`, before the frame, called by the host/chain) | content thread | content thread | the frame value is handed over |
 | the frame's **engine half**: surface events, `expandFrame` (expanding the bound views), `executeFrame`, present | engine thread | engine thread | — |
 
-- **One frame, two halves, one frame in flight on each side**: while the content thread builds frame N+1 the engine thread is running frame N, **so the picture is one frame behind the content**
-  (N15). That is the only semantic cost, and what it buys is that a UI-side call costs only O(passes): no expand (O(drawables)), no present
-  (which may wait for v-sync). Frame values therefore rotate between two slots (`frame_slots_`), the frame number travels with the frame (`detail::EngineFrame::number`), and
-  `frame()` **only waits for the previous frame's engine half** before building (`waitIdle`, usually already done), and answers `waitForFrame` with the completion state.
+- **One frame, two halves, one frame in flight**: the engine half of frame N runs on the engine thread, and the
+  content thread is free to edit value content and publish while it answers; live byte content (`Buffer` / `Texture`)
+  is updated only at the frame boundary (§2.4 / §2.26), not while the engine half reads it. The next frame's BUILD
+  waits for N to be answered (`waitIdle` at `beginFrame`), so no second frame is queued or built beside it. The
+  frame value is ONE reused `detail::EngineFrame` (`detail::FramePump::frame_`), not two rotating slots: the content
+  half fills it, the hand-over happens inside the interval, and the engine half answers it after. The frame number
+  travels with the frame (`detail::EngineFrame::number`), and `frame()` **waits for the previous frame's engine
+  half** before building (`waitIdle`, usually already done); the picture is one frame behind the content (N15)
+  because `frame()` returns once the engine half is handed over. What overlaps the engine half is content EDITING
+  and PUBLICATION of values (the next build reads), and the delegated byte updates happen at the frame-start update
+  after `waitIdle` and before the build, never beside the answer.
 - **What being one frame ahead means for interaction** (written down because it can be felt):
   - the camera is content and `CameraManipulator` is **event-driven** (no inertia, no dt), so **an operation takes effect at once**, with a constant one-frame delay;
   - the picture shows **the camera snapshot taken one frame ago**. At 60 fps 16 ms is imperceptible; at 10 fps it is 100 ms, and it feels like "drag one step, jump one cell"
@@ -207,7 +232,9 @@ There is exactly one answer to "when does this copy expire": the publication val
   - **the UI only "stops paying for expand and present", it is not "no longer throttled by rendering"**: every frame request waits for **the previous frame's engine half**, so at a low frame rate
     the UI's paint cadence is dragged along; input events still land normally between two requests (the accurate reading of R8).
 - **"Wait until this frame" is an explicit action** (`G4`): `waitForFrame(frame_id)` — for screenshots, after a resize settles, for exit, for measurement; the default path
-  `frame()` only guarantees "built and handed over".
+  `frame()` only guarantees "built and handed over". The wait is on the pump's answer condition (`detail::FramePump::answer_cv_`), so a number it has already handed out is
+  pending through the content half as well as the engine half, and `publishAnswer` ends the wait under the same lock that stores the answer. A call from the thread that is
+  building or answering that frame (the same two self-wait guards the interval uses) answers false at once, as does a number the pump never handed out.
 - **A frame is being RECORDED from its first compile until its answer, and the pump owns that phase** (`G1` / `G4`): the
   content half (hooks, publication, `compileFrame`) and the engine half are one interval, so the pass table is fixed
   for all of it - inline as well as threaded. `detail::FramePump` keeps the two facts (`compiling`, owned by the guard a
@@ -233,7 +260,7 @@ There is exactly one answer to "when does this copy expire": the publication val
   publish at the same moment - the old "engine share lands at the next frame's start" shape broke all five
   (ADR-2026-11-26-a-pass-cost-belongs-to-the-frame).
 - **The completion notification is a report, not a callback** (`G10`): a frame's **present outcome** is the `PresentOutcome` value, published with its frame number through
-  `RenderEngine::presentRecord()` (packed into one atomic word, readable from any thread at any time). The engine thread **never** calls back into the UI, and never
+  `RenderEngine::presentRecord()` (packed into one atomic word, readable from any thread at any time). `publishAnswer` stores that word under the answer lock AFTER `FrameResult` and the per-pass costs and BEFORE `completed_`, so a poller that observes frame N's word and then reads `frameResult()` / `presentedCamera()` locks the same mutex and sees N's answer - never N's outcome beside N-1's numbers. The engine thread **never** calls back into the UI, and never
   reads back from it. To "wait for frame N to be on screen" call `waitForFrame(N)`; to know "what happened to this frame" read `presentRecord()`.- **A frame is always ANSWERED, even when its engine half throws** (`G4` / `G11`): the half is handed over through `RenderEngine::answerEngineHalf`, which reports
   `engine.frame.failed` (Error) and answers `PresentOutcome::Failed` - the same `presentRecord` / `frameResult` / completion a drawn frame uses. Neither escaping shape
   is an answer: inline the exception used to reach the host out of `frame()`, and on a frame thread it left the thread function, which is `std::terminate`.
@@ -241,9 +268,12 @@ There is exactly one answer to "when does this copy expire": the publication val
   `FrameRunner::failures()`), because a `has_request_` left set would block every later submit forever. The report travels through the host's sink, so the answer
   is published even when that sink throws: the route counts before it calls the sink, and the publication does not depend on the callback returning (a throwing
   sink is the host's to keep - `RenderEngine::setDiagnosticSink`).
-- **The size travels with the frame, and the swap chain follows at the frame head**: `RenderArea::resize` does two things only — record this area's own size,
-  and hand the geometry to the presenting view — and **does not touch** the target; `frame()` hands "this frame's size" to the target after assembly and before execution,
-  and **only when the number changed**. So: a host resizing mid-frame does not wait for the device, and several resizes between two frames pay one swap-chain rebuild.
+- **The size and binding travel with the frame, and the swap chain follows at the frame head**: `RenderArea::resize` records this area's own size and hands
+  the geometry to the presenting view; a chain relayout is a pass-table change and takes the interval wait (`PlanWait::Wait`, R8), never a device verb called
+  from the area. `RenderArea::bindTarget` moves a content-side binding token. Neither touches the swap chain or the engine's applied-size cache: the content
+  half captures size, ratio, target and token into the frame, and the engine half hands the captured size to the captured target after assembly and before
+  execution, **only when target + token + extent changed**. A host resizing or binding while a frame is answered affects the NEXT frame; several resizes
+  between two frames pay one swap-chain rebuild.
 - **Shutdown** (F10): `stop()` posts "no more frames" → the engine half finishes the frame in hand (or discards it) → release the present target,
   the session and the device on the engine thread → join (bounded, an error on timeout). The destruction order follows N11's rule (the thread ends before the device and the tables). The UI may now freely destroy its own
   window, because the engine side has no edge back. The call itself is an INTERVAL ENTRY (§2.20 / C25): from a frame body it is refused, not
@@ -311,8 +341,8 @@ There is exactly one answer to "when does this copy expire": the publication val
   `publicationFor` / `sourceFor` (plus the table-level `beginFrame`, the engine half's single call).
   The frame's binding and expansion are in `detail::FrameExpand`: `bindSceneDraws` points each scene draw at its publication source, and `expandFrame`
   reads values only and collects per view.
-- **Why one source per publication**: a source is one immutable value's `DrawListSource` face. A new publication gets a new source, so a frame already built keeps drawing
-  the one it took, and a publication landing mid-frame cannot change its picture; an unchanged publication reuses the same source, so a static scene's per-view memo survives as usual.
+- **Why one source per publication**: a source is one immutable value's `DrawListSource` face and is CONSTRUCTED WITH that snapshot (fixed for its lifetime; a new publication gets a new source), so a frame already built keeps drawing
+  the one it took, and a publication landing mid-frame cannot change its picture; an unchanged publication reuses the same source, so a static scene's per-view memo survives as usual. The read path takes no lock: the snapshot is immutable and the memo is the engine thread's alone.
   A source is named by only one or two frames, and `beginFrame` drops the ones nobody draws any more (there is one in-flight frame ⇒ at most two per content).
 - **Why**: publication (content side) is divided from bind + expand (engine side) into `PublicationStore` / `FrameExpander`, so there is no back edge
   "the content half must know the engine half's objects". Binding belongs to the content side as well: `RenderPass::describe` writes only the VIEW,
@@ -320,7 +350,7 @@ There is exactly one answer to "when does this copy expire": the publication val
   expands values, and the frame value carries no live content across threads (`G2`); `Scene` is no longer a `DrawListSource` either (`G12`: the author tree is not the frame's source).
 - **Boundary**: what was split is objects, not threads. `FrameRunner` still hands only the engine half's expansion to the engine thread; `bindSnapshot` / `unbindSnapshot` must still happen
   between frames (`PublicationStore`'s class comment pins this invariant), so frames may not overlap before "publication creation" enters the handshake.
-- **Publication granularity**: the host/chain runs the overlays' `update()` (`FrameUpdate`) **before** the frame, and `buildFrameValue` takes the publication "once per frame per scene" and then describes. The same
+- **Publication granularity**: the host/chain runs the overlays' `update()` (`FrameUpdate`) **before** the frame, and `RenderEngine::frame()` runs its registered frame-start updates at the head of the content half before `buildFrameValue`; then `buildFrameValue` takes the publication "once per frame per scene" and describes. The same
   scene's N passes therefore publish once; and "describe first, publish after" would put two instants inside one frame, so the update and the publication must finish before the frame
   (that is how N16's "all passes see the same one" holds).
 - **A scene that was never published**: the frame does not publish on its behalf and does not read its live content — the draw gets no source and expansion collects nothing (the backend records nothing),
@@ -393,11 +423,15 @@ There is exactly one answer to "when does this copy expire": the publication val
 - **What one spelling buys**: `detail::FramePump::Build` is the engine's lease on the same interval the device gates,
   and it answers the same way - false, with a reason - so "refused, never queued" is one rule with two implementations
   instead of two policies that can drift. The two reasons stay apart (`G4`): `Reentrant` is a call from the thread that
-  holds the interval (a hook or a diagnostic sink driving this engine), `Concurrent` is a call from another host thread.
-  The claim is a compare-exchange, not a lock: a refused caller does not block, and two threads may still drive the
-  engine in TURN - only not at once. **The turn is ordered, not merely tolerated**: the claim's release/acquire pair is
-  what makes the next thread's write of the slots, of `current_` and of the frame clock read safely, which is why the
-  same thread-local (`s_building_`) that names the refusal reason can be a plain pointer.
+  is building or answering the frame (the content-half caller, or the engine thread whose answer the interval is
+  carrying), `Concurrent` is a call from another host thread. **The caller's half is decided before the claim, not from
+  who won it** (`takeInterval`): the next frame's content thread sets `compiling_` and then waits in `claimFrame` for
+  the previous answer, so a callback on the engine thread asking at that instant sees the interval already taken by
+  someone else but is still the answering thread refusing itself - `Reentrant`, not `Concurrent`. The claim is an
+  atomic exchange under the phase gate, not a waiting lock: a refused caller does not block, and two threads may still
+  drive the engine in TURN - only not at once. **The turn is ordered, not merely tolerated**: the claim's
+  release/acquire pair is what makes the next thread's write of the frame value and of the frame clock read safely,
+  which is why the same thread-local (`s_building_`) that names the refusal reason can be a plain pointer.
 - **A MODE CHANGE IS ONE OF THOSE ENTRIES, not a bystander** (`G4` / `G6`): `setFrameThreading` replaces the fact a
   frame asks before it builds ("where does my other half run"), and switching back joins the thread an answer runs on -
   so `FramePump::setThreaded` takes the same interval (`takeInterval`) and answers the same two refusals, and the engine
@@ -424,11 +458,16 @@ There is exactly one answer to "when does this copy expire": the publication val
 
 - **What it is**: the engine has two families of state a host can reach while a frame records, and each family has ONE
   door rule, enforced where the state lives:
-  - **the pass table** (pass declarations) is one critical section under `detail::FramePump::phaseGate()`
-    (`RenderEngine::beginPassTableChange`), and EVERY mutator of it stands behind that gate: `applyPlan` (in any form),
-    `bindPassContent` / `PassRegistry::bindContent`, and the take-back `removePassesOwnedBy`. Each answers the caller a
-    value - `PlanResult{Refused, Busy}`, `ContentBindOutcome::Status::Refused` - and reports one
-    `engine.pass.changed_during_frame` per episode (C20).
+  - **the pass table** (pass declarations) has TWO doors, each enforced by `detail::PassTable`: MUTATORS stand behind
+    `detail::FramePump::phaseGate()` (`RenderEngine::beginPassTableChange`) - `applyPlan` (in any form),
+    `bindPassContent` / `PassRegistry::bindContent`, and the take-back `removePassesOwnedBy`; each answers the caller a
+    value (`PlanResult{Refused, Busy}`, `ContentBindOutcome::Status::Refused`) and reports one
+    `engine.pass.changed_during_frame` per episode (C20) - while READERS and the compile's row mutations stand behind
+    `PassTable::table_mutex_`. Every host reader (`passCount`, `pass`, `passFor`, `passOrder`, `plan`, `planFor`,
+    `frameTable`, `contentOf`, `firstEnabledPassWithATarget`) takes `table_mutex_`, and so does every write: a plan diff,
+    a content bind, an immediate or deferred take-back, the compile's update of each entry's transient/resolved target,
+    and `announceContentFrame` (the content half's token walk). A getter therefore sees the table before or after a
+    change, never a half-erased row list; `entries()` is gone so a borrowed span cannot escape the lock.
   - **the image tables** (`detail::FrameResources`: the host's standing bindings, the frame's publications, the
     transients) belong to TWO worlds, so the lock is the type's own rule: every verb a host can reach takes
     `tables_mutex_` for a lookup, an insert or an eviction, never across a device call; and the frame head takes the
@@ -441,6 +480,14 @@ There is exactly one answer to "when does this copy expire": the publication val
   storage a plan writes and the compile reads" without the gate `applyPlan` takes (review 19 `Z1` / `Z2`). Fixing the
   call sites one at a time would leave the next door free to make the same mistake; the fix is the rule, stated once per
   family and enforced by the type that owns the state (`G12`: the class boundary shows the concurrency model).
+- **The compile's lock covers no callback** (`G4` / `G10`): `PassTable::compile` takes `table_mutex_` around
+  `compileFrame` only. A transient a shape change replaces and a transient retired this compile travel in
+  `CompileContext::retired_transients`; `FrameResources` returns them instead of calling the device under the lock. The
+  compile releases `table_mutex_` first, then `FrameResources::releaseTargets` tells the device and lets the old handles
+  go, then `reportCompileProblems` emits the collected diagnostics. A device report or a sink may therefore ask the
+  table what it holds without self-deadlock, and an instant that drops a retired target never runs while a reader could
+  still receive it. A deferred take-back's removal takes `table_mutex_` per request and flushes its backend releases and
+  reports after dropping it.
 - **What the lock does NOT promise, and why that is not a gap** (`G4`): a borrowed answer (`resolve`, `transientTarget`)
   says "the instance that was live at this instant", never "it survives" - a compile that later replaces or retires a
   transient leaves a handle describing a target that has been let go, which is the contract the single-threaded path
@@ -450,10 +497,12 @@ There is exactly one answer to "when does this copy expire": the publication val
 - **One question, two answers, both stated**: `RenderEngine::resolve` answers the HOST - the live standing binding, so
   a host that just published asks what it just published - while the compile resolves against the frame's own copy
   (`FrameResources::resolveForFrame`), so the two can never disagree inside one frame.
-- **The one lock order this introduces** (`G10` / `G11`): the pass-table gate (`FramePump::phaseGate()`) may be held while the
-  image tables' lock is taken - `applyPlan` validates against `hostBindingNames()` - and the table's lock is never held
-  across anything that takes the gate, because `FrameResources` calls nothing in the engine. So the order is
-  `phaseGate` then `tables_mutex`, and nothing reverses it.
+- **The one lock order this introduces** (`G10` / `G11`): the pass-table gate (`FramePump::phaseGate()`) may be held while
+  the table lock is taken, and the table lock may be held while an image table's lock is taken - `applyPlan` validates
+  against `hostBindingNames()` and the compile resolves against `FrameResources`/`PublicationStore` - so the order is
+  `phaseGate` then `table_mutex_` then `tables_mutex` (and the publication store's lock). Nothing reverses it: neither
+  `FrameResources` nor `PublicationStore` calls `PassTable`, the compile takes no `phaseGate`, and no table lock is held
+  across a device call or a diagnostic callback.
 - **The gate protects the table, not host callbacks** (`G4` / `G10`): a pass-table change collects its refusal reports,
   its depth-edge reports and the removed passes' backend releases in `detail::PassTable::PendingEffects` while the
   gate is held, and `RenderEngine` releases the gate before `flushPendingEffects` runs them. A sink or a backend report
@@ -501,8 +550,8 @@ There is exactly one answer to "when does this copy expire": the publication val
 - **The queue's own lock** (`G10` / `G11`): `deferred_take_backs_` is written from a destructor on any thread and read
   by a drain that runs inside a frame, so it has a leaf `std::mutex` - the phase gate is already held by the asker and is
   NOT this thread's to take in the drain. Lock order: `phaseGate` then `deferred_mutex_` (append), never the reverse;
-  the drain holds it only across the swap and releases backend state after it, as `FrameResources` releases a transient
-  after `tables_mutex_`.
+  the drain holds `deferred_mutex_` only across the swap, takes `table_mutex_` per removal and flushes backend state and
+  reports after releasing the table lock (as `FrameResources` releases a retired transient after `table_mutex_`).
 - **Cost**: one lock-guarded vector append per dead owner (2.8 ns uncontended, the same plain mutex C22 / C23 use) and
   one `swap` per frame, empty in the steady state. THE APPEND CAN ALLOCATE, and the declarations say so: the record
   count is the host's number of dead owners during one frame, so there is no table capacity a fixed buffer could state,
@@ -546,68 +595,67 @@ There is exactly one answer to "when does this copy expire": the publication val
   while its last job is still inside the device - which is the one-in-flight rule `beginFrame` relies on.
 - **What it does not change**: `applyPlan` / `bindPassContent` / the take-back keep their answers (C20 / C24); a
   `frame()` handed over just before the stop is run. The interval entry closes the whole teardown, so a second host
-  thread's `frame()` is refused (not queued) while one runs.
+  thread's `frame()` is refused (not queued) while one runs; a callback on the frame thread calling `shutdown` while
+  that thread is inside an answer is still `refused_from_frame` even when the content thread is already waiting for
+  that answer (2.17 / C29).
 - **Cost**: none on the hot path - `threaded()` is one atomic load per frame, and `submit`'s locked path is the one the
   threaded mode already took.
 - **Boundary**: the engine decides `Ran` / `Submitted` from `threaded()` before handing the frame over, and a mode
   change cannot land between the two decisions (2.17's interval).
 - **Acceptance**: T45.
 
-### 2.21 The interval owns the engine, and a thread handle may be released by its own thread (`G4` / `G10`)
+### 2.21 The engine is the root: callbacks are borrowed, and the destructor joins an in-flight frame (`G1` / `G4` / `G10`)
 
-- **What it is**: two ownership facts that together remove "destroyed from inside its own frame" as a state:
-  - **a frame interval holds the caller's reference to its engine**. `RenderEngine::frame(const sptr<RenderEngine>& self)` and
-    `prepare(const sptr<RenderEngine>& self)` copy `self` into a local `keep` on entry (before the build guard, so it is
-    released after it), and the job handed to the frame thread carries a copy too. The engine is therefore alive for the
-    whole interval, and a host MAY release its last reference from a hook, a pass' `describe` or a diagnostic sink:
-    destruction is deferred to the end of the half that is running - the return of `frame()` / `prepare()`, or the end of
-    the job.
-  - **the runner's handshake outlives its handle, and a handle released on its own thread DETACHES**. Every fact a
-    job's completion is decided on (mutex, both condition variables, the request, the counters, the phase) lives in
-    one block the loop and the handle share. `~FrameRunner` on the runner's own thread asks the loop to leave and
-    detaches; every other thread still joins.
-- **Why**: the defect (review 42 `F3`) was a destructor calling a verb that could refuse it. `~RenderEngine` called
-  `shutdown()`, which answers `engine.shutdown.refused_from_frame` from the frame's own thread - and the destructor
-  then went on to release the driver, remove the diagnostics route and destroy the pump while the frame's engine half
-  was using all three. The process died on `~std::thread` with "a joinable thread", a message about the join rather
-  than about the engine being destroyed from its own frame.
-- **Why this shape and not an abort** (`G4`, "fix the cause"): a destructor reporting a sentence and aborting only
-  names the symptom. The cause is that nothing owned the engine during the interval, while the repo's own callback
-  rule already says a callback may capture the registrant - it just has to be kept alive. With the interval holding
-  it, the destructor never runs inside a frame, so it needs no refusable entry at all: `~RenderEngine` calls the
-  teardown body directly (`RenderEngine::teardown`), and the interval is free there by construction. `shutdown()`'s
-  two refusals stay, because a host CAN be told.
-- **What the detach costs, stated**: a `FrameRunner` handle released on the frame thread leaves a DETACHED thread that
-  finishes its last statement and exits, so `stop()` afterwards cannot report "joined" - it reports the truth
-  (`accepting()` false, nothing in flight) and there is nothing left to join. Every other thread still joins, which is
-  what `shutdown()` relies on. The handshake block is one allocation per threaded runner; the inline mode allocates
-  nothing extra the engine did not already have.
-- **The one ordering the loop owes** (`G10`): the caller's closure is released OUTSIDE the handshake lock. The
-  closure holds the reference that may run this very engine's teardown, and that teardown asks `stop()` - the lock.
-  Released under the lock it would deadlock the thread against itself, which is exactly the class of defect the block
-  exists to remove.
-- **Boundary: the rule is EVERY entry that can run host code, not only the frame's** (`G4`; review 42's teardown finding, closed for every entry). Host
-  code runs from two places - a report to the host's sink, and a device call, whose backend reports through this
-  engine's own route - and both can arrive from a verb that is not a frame: `initialize()` (a device that is not up,
-  or the target report its attach path runs), `reportEngineProblem()` (the host's own report), `releaseContent()`
-  (a device release that reports), `createArea()` (the second-area refusal), `setDevice()` (a driver that reports as
-  it is borrowed), `applyPlan` / `bindPassContent` (a refusal), `shutdown`, `setFrameThreading`, `publish`,
-  `removePassesOwnedBy`, `setDefaultContentProgram`. Each takes the caller's own `const sptr<RenderEngine>& self` and copies it to
-  `const auto keep = self;` as its FIRST statement, so the destruction a sink may trigger lands when the verb returns -
-  the verb's own member writes after the report used to land in freed memory (ASan: heap-use-after-free at
-  `setDevice`'s `session_` assignment; `initialize()`'s ready write after the attach's target report is the other
-  branch). Internal helpers whose public entry already holds that guard report through the same route directly; a host
-  and a borrowed handle report through the public entries. A caller with no owning handle cannot call
-  those verbs at all (a `T*` does not convert to `sptr`), so there is no "resurrect an unowned object" path. Listed
-  rather than guessed: the VALUE GETTERS (`capabilities`, `device`, `frameReport`, `diagnosticCount`, ...) run no host
-  code and take none, and `teardown()` / `~RenderEngine` take none because the callers have already dropped their handle
-  (a copied handle there would keep the dying object alive).
-  `frame()` / `prepare()` keep `self` for the whole interval, and the job carries a copy for the engine half.
-  `~RenderEngine` detaches its diagnostic route and clears its sink BEFORE the teardown's device releases and driver
-  release, so no host callback can run from the destructor body (the route state is shared, so an already in-flight
-  report still finishes safely); a `Diagnostics` sink replacement destroys the replaced callback's captures outside
-  the route lock.
-- **Acceptance**: T47.
+- **What it is**: the public ownership contract of the render engine (`RenderEngine`, `SceneView`, `RenderArea`,
+  `PassChain`, `PassRegistry` / `OutputRegistry` / `DiagnosticsHandle`):
+  - **the host owns the engine root**. A `RenderEngine` is created through `vn::make_shared` and kept alive by the
+    host until every dependent object and callback that can reach it is gone; `RenderEngine` is destroyed LAST. The
+    verbs that can run host code take the caller's own reference as the contract, not a per-call `self` keep-guard:
+    diagnostic reports, overlay update/layout callbacks, resize steps and device route reports all run inside a
+    call the host made while holding the engine. The factory accessors that MINT a weak observer -
+    `RenderEngine::passes(self)`, `outputs(self)`, `diagnostics(self)`, `createArea(self)` - still take the caller's
+    handle because the repository's ownership vocabulary makes a `wptr` from a handle, never from `this` (C6).
+  - **synchronous callbacks are borrowed**. They run on the caller's thread with the calling verb still on the stack.
+    They MAY edit their own state through the documented API (a chain worker restates rows, a resize step removes
+    itself); they MUST NOT destroy the engine, the object whose method is running (the chain, view, area, or the
+    worker/content being invoked), or release the engine's last owning handle. Those lifetimes cannot be deferred
+    inside a borrowed call; a host that needs "destroy after return" uses its own event queue / `deleteLater`
+    equivalent.
+  - **a synchronous callback never runs under an internal table lock**. Reports and releases a table change collects
+    leave the lock/gate first (`PendingEffects`), so a sink may re-enter a read or ask for another change; it still
+    must not destroy the engine (the previous bullet).
+  - **async frames do not hold the engine**. In `FrameThreading::EngineThread`, `frame()` returns `Submitted` while
+    the engine half runs on the engine's own thread. The host may release its last owning handle on any thread
+    OTHER than that frame thread: `~RenderEngine` waits for the submitted frame to be answered and joins the thread
+    (`teardown`). Releasing the last handle from inside a hook, sink or device callback running on the frame thread
+    is out of contract: the destructor would destroy members the job is still using. `shutdown()`'s two refusals
+    stay (a host can be told; nothing is torn down from a frame body or beside a build).
+  - **the destructor runs no host callback**: `~RenderEngine` clears its diagnostic sink, detaches its route from the
+    device before `teardown()` runs device releases, and calls `teardown()` directly (a destructor cannot be
+    refused). A thread handle released on the frame thread still detaches in `detail::FrameRunner` as its own
+    detail availability rule, but the public engine contract no longer requires the engine to survive being
+    destroyed from its own frame thread.
+- **Weak observers stay available**: `PassRegistry`, `OutputRegistry`, `DiagnosticsHandle`, `SceneView::engine()` and
+  `RenderArea` hold `wptr<RenderEngine>`; when the engine is gone they answer invalid/empty/no-op instead of reaching
+  into freed memory. This is an availability layer for handles that outlive the root by mistake, not an ownership
+  claim: the documented host order is still engine last, and removing the last owner remains the caller's
+  responsibility.
+- **Why**: the earlier self-guard design made every host-facing verb carry `const sptr<RenderEngine>& self` and made
+  the engine survive being released from a callback, which is a lifetime the framework cannot make coherent (the
+  verb, the sink and the engine all continue after the last owner is dropped). Treating the engine as the root
+  matches the repository's shared-ownership model (base-shared-ownership 2.5: keep-alive is a caller-handle protocol
+  for objects that must survive an event; a root application object is kept alive by its host) and matches industry
+  practice (device / application roots outlive resources and callbacks; callbacks borrow their owner).
+- **What remains at the boundary**: `shutdown()` still refuses from inside a frame or beside a build with the two
+  existing diagnostic codes; `setFrameThreading()` / `setDevice()` still refuse from the thread holding the interval;
+  `initialize()` joins them as an interval entry and reports `engine.initialize.refused_from_frame`; the destructor
+  still waits for the in-flight frame and joins; the frame runner still has one stop/join handshake and detaches only
+  in the detail-level "handle released on its own thread" case.
+- **Lifecycle state follows the interval** (`graphics-threading.md` 2.24 / C28): every mutator of device / session /
+  ready / default program is an interval entry, a frame re-checks readiness after claiming the interval before taking
+  an id, and composition snapshots (`frameReport`, `device`, `capabilities`) read under one state lock; clearing the
+  last handle from a frame callback stays out of contract.
+- **Acceptance**: T47 / T52.
 
 ### 2.22 A lifetime ends where it is owned: the death is STATED, never called back (`G1` / `G10` / `G11`)
 
@@ -639,6 +687,238 @@ There is exactly one answer to "when does this copy expire": the publication val
   inside a destructor is the ABBA above, and the weak count already answers the question with no announcement to place.
 - **Acceptance**: T48.
 
+### 2.23 The public ownership, callback and thread contract (`G1` / `G4` / `G6` / `G10` / `G14`)
+
+One page states the boundary every host, callback and backend relies on; the mechanism sections above are its
+consequences.
+
+**Ownership and lifetime**
+
+- `RenderEngine` is the root: created by `vn::make_shared<RenderEngine>`, held by the host, destroyed LAST after every
+  dependent object (`RenderArea`, `SceneView`, `PassChain`, registries/handles, worker/content/layout objects) and
+  in-flight call is done. Releasing the root from a callback that is running inside it is out of contract (UB).
+- A dependent object may outlive the engine only through a weak observer (`PassRegistry`, `OutputRegistry`,
+  `DiagnosticsHandle`, `SceneView::engine()`, `RenderArea`): it answers invalid/empty/no-op, never a freed pointer.
+- `~RenderEngine` waits for a submitted frame and joins its engine thread, so the host may release its last owning
+  handle on any non-frame thread. `shutdown()` is the explicit teardown verb; its refusal from a frame body or beside
+  a build is a diagnostic, not a partial teardown.
+- Device and resource lifetime: the engine borrows a shared `RenderBackend` and never calls `initialize()` /
+  `shutdown()` on it; its creator keeps the device up and outlives every engine borrowing it. The engine owns its
+  transients and releases/announces them before the device goes; device verbs keep their own wait/park rules.
+
+**Callbacks**
+
+- Every host callback (diagnostic sink, engine frame-start update, `FrameUpdate` overlay worker, `PassChain` layout
+  callback, `SceneView`/`ResizeParticipant` steps, device routes) is synchronous and BORROWED: it runs on the caller's thread
+  before the call returns, may mutate its own documented state, and must not destroy the engine, the object whose
+  method is active, the callback object being invoked, or release the engine's last owning handle.
+- A callback may restate chain rows / register or remove resize steps for the next event; iteration snapshots the
+  callable/list it started with. It may throw (a sink throw is counted and contained so a frame is still answered),
+  but must not rely on exception safety to release the engine.
+- No host callback runs while a table/page/gate lock is held; reports and backend releases collected under a lock
+  are emitted after it is released.
+
+**Thread vocabulary (the `THREAD [...]` labels in public headers)**
+
+Public headers state the thread contract on the type as a default, and add a `- THREAD [...]` bullet to a method
+only when it differs from that default, waits, or refuses/serializes. The labels mean exactly this; a bare
+"thread-safe" is not a public claim without one of these consequences:
+
+- `ANY-THREAD VALUE` - callable from any thread; returns a copied value/snapshot or a borrowed handle whose
+  lifetime is documented; uses only short internal locks or atomics and runs no host callback under a lock.
+- `ANY-THREAD LOCKED` - callable from any thread, including while a frame runs; internal lock(s) guard the table or
+  state it touches; a lock is never held across a device call or host callback; returned borrowed handles are valid
+  only as the owning table documents.
+- `ANY-THREAD WAIT` - callable from any thread; may block on a documented condition (a frame answer or the interval
+  going quiet), and returns immediately when the caller is the thread that would satisfy its own wait, as specified.
+- `CONTENT THREAD` - belongs to the single content/UI thread; not concurrent with a frame build, another
+  content-thread call, or a lifecycle verb; values another thread needs cross only as immutable publications or
+  copied snapshots.
+- `INTERVAL ENTRY` - a frame/lifecycle/pass-table verb that claims the frame interval (or the build lease); its doc
+  says whether another host thread waits or gets a refusal, what the reentrant refusal is, and that a refusal changes
+  nothing.
+- `HOST SERIALIZED` - safe in the documented frame context, but the host must serialize it with lifecycle/device
+  changes (or with the build/answer of the frame value it reads); not a free any-thread call.
+- `BORROWED CALLBACK` - synchronous on the caller's thread, invoked with no internal table/gate lock held; may edit
+  documented state, must not destroy the object whose method is active or release the root's last owning handle.
+
+**Threads**
+
+- Content thread owns `Scene` (and its nodes/lights/publisher state), `Geometry`/`Material`/`ShaderProgram`/`Camera`,
+  `RenderPass` nodes and their execution facts, `SceneView`, `PassChain`, resize steps, and `RenderArea` (presentation,
+  size, target binding). `frame()`'s content half (hooks, publication, target/size capture, `compileFrame`) runs on
+  the thread that calls `frame()` / `prepare()`; one frame in flight.
+- Engine thread owns the frame engine half (`expandFrameValue` / `applyFrameSize` / `executeFrame` / present) and its
+  driver and applied-size state; it never calls content or UI and never reads the area's mutable fields.
+- Any-thread values (`ANY-THREAD VALUE` / `ANY-THREAD LOCKED` / `ANY-THREAD WAIT`): immutable `SceneSnapshotRef`
+  publications, `waitForFrame` (`ANY-THREAD WAIT`), `presentRecord`, `frameResult`, `presentedCamera`, `frameReport`,
+  `frameTable`, composition snapshots (`device`, `capabilities`, `defaultContentProgram`), the locked output table
+  (`publish` / `unpublish` / `resolve` / `transientTarget` / `transientTargetCount`) and atomic diagnostic counts /
+  sink installation. `frameDescription()` is an `HOST SERIALIZED` read of the frame value (wait for the answer before
+  reading it from another thread); `frameContext()` / `areaWidth()` / `areaHeight()` are `CONTENT THREAD` reads.
+  `RenderPass` accessors are `CONTENT THREAD` state: the table getters lock the row list and return a borrowed node,
+  not a snapshot of the node's declaration/execution fields.
+- `Scene::setContentFrame` / `invalidateContent` / `collectDrawItems` and `SceneView` / `PassChain` / `RenderArea`
+  edits are content-thread operations; sharing one Scene between engines on different threads requires the owner to
+  serialise them (the published snapshot is immutable and may cross; live editing may not). Lifecycle verbs
+  (`initialize` / `setDevice` / `shutdown`) may move to another host thread only while the content thread is idle;
+  the interval orders frames, not UI edits.
+
+**Diagnostics and errors**
+
+- Diagnostics are a side channel, not control flow: a fallible command answers its outcome value (`PlanResult`,
+  `ContentBindOutcome`, `FrameCallOutcome`, `PrepareReport`, `FrameThreadingOutcome`); a diagnostic says why and is
+  deduplicated per episode (`ReportOnce` / `PassTable`'s problems). Origins separate Host from Engine/Device.
+- The sink contract is record-and-return; it is invoked without locks held, may be called from any reporting thread
+  (host sink must serialise its own shared state), and a throwing sink is counted and contained.
+- `DiagnosticsHandle::report(RenderDiagnostic)` carries a stable code/subject through the engine's route; the
+  shorthand without a code remains the migration form.
+
+### 2.24 Composition state is a snapshot, and a frame id belongs to a driven frame (`G1` / `G4` / `G10` / `G14`)
+
+- **What it is**: the boundary between the engine's lifecycle state and the two frame halves:
+  - **Lifecycle statements enter the interval**: `setDevice`, `initialize`, `shutdown` and `setFrameThreading` take
+    the frame interval (`FramePump::beginLifecycle` / `beginBuild` / `setThreaded`); another host thread waits for a
+    build or answer where the verb says it waits, a call from the interval's own holder is refused with its code and
+    changes nothing.
+  - **A frame checks readiness under the interval it claims**: `frame()` / `prepare()` take a fast snapshot of
+    `notReadyReason()` and then claim the interval (`FramePump::claimFrame` / `beginBuild`) and re-check there. Only
+    a ready frame calls `Build::number()`: a shutdown or device swap that lands between the snapshot and the claim
+    makes the call `NotReady` without consuming a frame id or advancing the frame clock (`prepare()` never numbers).
+  - **The composition state has one lock and one interval owner**: `device_`, `session_`, `initialized_` and
+    `default_content_program_` are read/written under `state_mutex_` for any-thread snapshots and mutated only while
+    the interval is held. `frameReport()` calls the backend's published-books read under the lock; `device()` /
+    `capabilities()` / `defaultContentProgram()` copy their value under it. The frame path reads the fields without
+    the lock only while it holds the interval or its answer is outstanding (the lifecycle verbs wait for that answer).
+    `setDevice()` re-checks the same-device no-op **under the lifecycle lease** (the fast check before the lease can
+    go stale while it waits): a second host thread setting the device the first just applied returns without
+    releasing or creating another driver.
+  - **A release is bound to the device it belongs to**: a pass-table change captures `deviceSnapshot()` under the
+    phase gate before releasing it and flushing `PendingEffects`; `setDevice` detaches `session_` under the state lock
+    before returning the old driver; `teardown` keeps a strong device snapshot across its releases.
+  - **The applied-size cache belongs to the engine half**: `SurfaceLedger::frameTarget()` returns the content-side
+    target plus its binding token; `EngineFrame` carries both; `SurfaceLedger::applyFrameSize()` compares target,
+    token and extent and writes the cache. `RenderArea::bindTarget` only moves the area's target and token (no engine
+    state), so binding during an answered frame affects the next frame and `~RenderEngine` / `shutdown` clearing the
+    binding never races a frame's `applyFrameSize`. The repair path (`forgetFrameSize`) is engine-half only.
+  - **The configuration verb that stays outside the interval**: `setDefaultContentProgram` is safe while a frame runs
+    (the backend serialises it), so it does not wait for the interval; the host serialises it with device/attach
+    lifecycle changes, and its value/session snapshot is read under `state_mutex_`.
+- **Why**: the old shape checked readiness before claiming the interval, so a `shutdown()` completing between the two
+  let a stale "ready" drive a frame; `initialize()` was not an interval entry at all, so it could mutate the surface
+  and `initialized_` beside a compile; and `RenderArea::bindTarget` wrote the engine's `applied_*` fields from the
+  host thread while the frame thread wrote them too. One rule - state changes under the interval, frames read a
+  snapshot or hold the interval, the surface binding is a value with a token - closes all three without a lock on the
+  frame's hot derivation path or a new public outcome type.
+- **Boundary**: `RenderArea` remains a content-thread object whose lifetime the engine owns; `frameReport()` holding
+  `state_mutex_` across the backend's read is acceptable because that read returns published books and runs no host
+  callback. Lifecycle verbs and `setDefaultContentProgram` are host-thread operations: moving one to another host
+  thread is allowed only while the content thread is not using content or the area (the interval orders frames, not UI
+  edits), and `setDefaultContentProgram` concurrent with `setDevice` / `initialize` / `shutdown` remains out of
+  contract.
+- **Trade-off** (`G10`): one small mutex per any-thread getter and per readiness check; the frame path's field reads
+  under the interval take no extra lock, and `bindTarget` gets cheaper (no engine lock, no cache reset) while the
+  next frame's target comparison absorbs the one changed field. A stale target at a recycled address is distinguished
+  by the token, not by a lock around the cache.
+- **Acceptance**: T52 / T54.
+
+### 2.25 The synchronization map, lock order and liveness argument (`G1` / `G4` / `G10` / `G11`)
+
+- **What it is**: one inventory of the mutable facts two threads reach, the one guard or handoff that governs each,
+  the order in which the guards nest, and the waits that can occur - so the thread model is a set of checkable
+  contracts instead of a property claimed in prose. A field not listed here belongs to one thread and is reached only
+  as a value or under the interval (§2.12 / §2.23).
+- **The facts and their doors**:
+
+| State | Writers | Guard / ordering | Readers |
+|---|---|---|---|
+| interval phase (`compiling_`, `answering_`) | content caller, submit, `publishAnswer`, `stop` | every write under `phase_mutex_`; `setAnswering(false)` notifies `interval_cv_` after releasing the gate; `recording()` is a lock-free fast predicate only | `waitPhaseGate` / `phaseGate` decisions re-check under the gate; `recording()` callers |
+| one frame value, frame clock, frame number | content half fills on the caller's thread; engine half reads its own fields | one `Build` lease (the interval); `number_` atomic `acq_rel`; the value crosses only after the build returns | published answer copies; only the compiling/answering thread touches the live value |
+| last answer (`result_`, pass costs, `completed_`, `present_`) | answering thread (`publishAnswer`) | `mutex_` guards result/costs; phase closes before `completed_` is stored; `completed_` and `present_` release stores | `result()` / costs copy under `mutex_`; `wait` reads `completed_` acquire; `presentRecord` reads `present_` acquire |
+| composition state (`device_`, `session_`, `initialized_`, `default_content_program_`) | lifecycle interval verbs (`setDevice`, `initialize`, `shutdown`, destructor) | `state_mutex_` for snapshots; mutation only while the interval is held; `setDevice` re-checks no-op under the lease | any-thread getters copy under `state_mutex_`; frame path while holding the interval or with an answer outstanding |
+| runner pointer and loop state | interval owner (`setThreaded`, `stop`) / loop thread | `runner_` is an atomic `shared_ptr`; `Loop::mutex` guards request/counters and the Stopping/Stopped transitions; `Loop::state` is atomic | waiters load a shared runner; `threaded()` / `onEngineThread()` ask that object; no raw runner pointer |
+| pass table (`entries_`, plan diff, compile rows) | plan/bind/take-back/compile | mutators take the phase gate (`beginPassTableChange`); `table_mutex_` guards the table for readers, writes and compile; effects flush after the gate and table lock are gone | `passCount` / `pass` / `plan` / `frameTable` etc. under `table_mutex_`; `compile` holds it around `compileFrame` only |
+| image tables and publications | host `publish` / `unpublish`; compile transients/publications | `tables_mutex_` per verb; `frame_bindings_` / `produced_` are compile-only after `beginFrame` copied them; `publications_mutex_` for the snapshot sources | host getters under `tables_mutex_`; compile under its lock/own tables; engine half uses immutable snapshot values |
+| surface target binding vs applied size | content `RenderArea::bindTarget` / `resize`; engine `SurfaceLedger::applyFrameSize` | binding token + target captured into `EngineFrame` at the head under the interval; `applied_*` is engine-half-only | engine half compares target + token + extent; content never reads `applied_*` |
+| diagnostics route | any reporting thread / `setSink` | counters relaxed atomics; `sink_mutex_` guards the sink copy; sink invoked outside the lock; route state is shared (`shared_ptr`) | counts atomic; sink copied under lock; a replaced sink destroyed outside it |
+| content ids / per-revision descriptions | content creation/edit; concurrent describers | `ContentRegistry` mutex; `Detail::DescriptionCache` lock builds one immutable value per revision | any thread calls `alive` / `description` / `cachedDescription` under those locks |
+| frame-start update list | content thread `addFrameUpdate` / `removeFrameUpdate` / `frame()` | content thread only; `frame()` holds the interval and has completed the previous answer before invoking the snapshot list; no engine lock held across callbacks | content thread during the content half |
+
+- **Lock order and why it cannot cycle** (`G10` / `G11`):
+
+```text
+phase_mutex_
+  -> state_mutex_ (deviceSnapshot under a gate)
+  -> table_mutex_
+       -> tables_mutex_ (FrameResources)
+       -> publications_mutex_ (PublicationStore)
+  -> deferred_mutex_ (deferTakeBack only; applyDeferredTakeBacks swaps under it and drops it before table_mutex_)
+
+FramePump::mutex_     leaf: result/costs/completed, never held while taking another engine lock
+FrameRunner::Loop::mutex_  leaf relative to engine locks: guards the handshake, released across the job and waits
+DiagnosticsState::sink_mutex_  leaf: copied out and dropped before the callback
+```
+
+  `publishAnswer` used to hold `mutex_` while taking `phase_mutex_`; it now closes the phase before publishing
+  `completed_` (2.12), so the answer lock is a leaf. No path takes `state_mutex_` and then `phase_mutex_`; no path
+  takes `table_mutex_` and then `phase_mutex_`; `FrameRunner` never calls back into the engine under its own lock.
+  No engine-layer lock is held across a host callback, and no lock is held across a device call except
+  `frameReport()`'s published-books read under `state_mutex_`: that read runs no callback and takes only the
+  backend's own leaf locks (`vk-backend.md` / 2.16). Callbacks run after gates and table locks are released
+  (`PendingEffects`), so a sink may report, apply a plan or inspect the table without self-deadlock.
+- **Waits and why they end** (`G4` / `G11`):
+
+| Wait | Waiter | Completion | Self-wait / bound |
+|---|---|---|---|
+| `waitForFrame(number, timeout)` | any host thread | `publishAnswer` stores `completed_`; engine-half exceptions are turned into a `Failed` answer (`answerEngineHalf`) and sink throws are swallowed | returns false at once for a self-build/answer thread or an unknown number; timeout bounds the caller |
+| `waitBetweenFrames()` / `PlanWait::Wait` / `beginLifecycle` | host/content thread | `releaseInterval`, `publishAnswer`, or `stop` closes the phase and notifies `interval_cv_` | returns immediately to the interval's own thread; no timeout by design (a frame body that never returns holds it) |
+| `prepare` / `beginFrame` / `claimFrame` `waitIdle` | host/content thread | runner clears `has_request` after the job returns, including a job that threw | returns immediately on the runner thread; runner state is shared so a stopped loop cannot strand a waiter |
+| `FrameRunner::stop` join | non-frame stopper | loop leaves after the job in flight; one joiner publishes Stopped and wakes other stoppers | frame-thread stop only asks the loop to leave and leaves the join to another thread; frame-thread jobs never wait on themselves |
+| device host verbs | host thread | backend `FrameGate` waits for the frame body to finish; release verbs park instead of waiting | a frame-body reentry is refused; `releaseContent` / `releaseRenderTarget` only require "no frame still names it" |
+| deferred take-back | destructor | never waits: applied at the next compile head or `shutdown` | accepted-and-deferred, never refused (C24) |
+
+  Every condition wait releases its mutex while sleeping, the engine thread never claims the frame interval and
+  every interval entry from it is refused before blocking, and no lock is held while a callback runs. A wait can
+  therefore be unbounded only because a host callback or device call it depends on does not return - the host's own
+  choice; a bounded check (`waitForFrame`) returns false instead of waiting past its timeout.
+- **Why this is the industrial shape** (`G1` / `G4` / `G8`): Vulkan states external-synchronisation rules per object
+  (command pool/buffer, queue, descriptor set) and validation reports concurrent access; D3D12 command lists are
+  single-recorder while command queues are free-threaded; Metal command queues accept work from multiple threads while
+  an encoder/command buffer belongs to one thread; WebGPU serialises submissions on the device queue while its
+  objects carry explicit thread rules. The peers separate one-writer recording state from serialised submission and
+  state the boundary per object; none derives it from a global lock over all verbs (D13) or a free-threaded mutable
+  scene (D2). This module keeps that split with one content thread, one engine thread per frame, per-object locks with
+  the order above, refusal for entries that cannot wait, and immutable values on the publication channel.
+- **Boundary**: this map covers the engine layer's locks; backend-internal locks and GPU synchronisation are
+  `vk-backend.md`'s (§2.16's device lock list) and are reached only through the backend boundary. A host callback
+  that returns late is outside the framework's control; its contract is to be borrowed and fast (§2.21).
+- **Acceptance**: T53 (refusal attribution), T54 (lifecycle lease re-check), T55 (public thread-contract gate).
+
+### 2.26 Frame-start updates delegate content edits to the content thread (`G1` / `G4` / `G10` / `G14`)
+
+- **What it is**: `RenderEngine::addFrameUpdate(rptr<FrameUpdate>)` / `removeFrameUpdate(rptr<FrameUpdate>)` register
+  a content-thread callback that `frame()` runs at the head of its content half, after the frame interval is claimed
+  and the previous frame is answered (`claimFrame` -> `waitIdle`) and before the frame value is compiled or the frame
+  number and clock advance. The callback receives the frame's `FrameContext` (`frame_number` is the frame being
+  prepared) and is the point where the content thread applies updates delegated by other threads: a worker posts a
+  request to a host-owned queue, and the callback drains it, edits content and publishes it.
+- **Why**: a second writer thread cannot touch `Scene` / `Node` / `Geometry` / `StateNode` / `Camera` or live
+  `Buffer` / `Texture` bytes without a data race (`G1` / `G10`). Copying every content object into the frame value
+  (or locking the scene graph / `Buffer`) was rejected (`D2`, 2026-11-26 ADR): the single content thread owns the
+  edit, and the frame interval already orders the edit against the previous answer. The callback reuses the existing
+  `FrameUpdate` reaction shape and `FrameContext` value (no new callback vocabulary), runs in the content half with
+  no engine lock held, and its edits reach the frame it is preparing when it publishes them
+  (`Scene::publish` / `SceneView::publishContent`).
+- **Boundary**: registration/removal and invocation belong to the content thread; callbacks are synchronous and
+  BORROWED, run in registration order over the list as it stood when the frame began (a callback may add/remove for
+  the next frame), ignore null, treat a duplicate pointer as one registration, and must not destroy the engine/callback
+  object or release the engine's last owning handle. A callback that throws leaves the interval released and consumes
+  no frame number or clock tick; `prepare()` does not run the callbacks. The older `SceneView::update` /
+  `PassChain::update` overlay path is unchanged for overlays; engine frame updates cover hosts that drive
+  `RenderEngine::frame()` directly. `Texture` fills and `Buffer` byte edits follow the same frame-boundary rule
+  (§2.4) - no snapshot or `Buffer` change.
+- **Acceptance**: T56.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -653,7 +933,7 @@ There is exactly one answer to "when does this copy expire": the publication val
 | F6 | Camera updates | the camera is content and an event takes effect at once; a query uses the snapshot of the frame that was answered (N17) | Landed |
 | F7 | Byte content and streaming | `Buffer::edit()` only advances the revision (the revision is atomic; writers release, readers acquire); the engine side polls through residency entries (see §2.4) | Landed |
 | F8 | Per frame | content half: hooks → publication → describe; engine half: bind → expand → execute → present → report | Landed |
-| F9 | Surface events and the swap chain | the size is the frame's own value; device verbs are between-frame operations; the present outcome is a value | Landed |
+| F9 | Surface events and the swap chain | size + target binding token are the frame's own captured values; device verbs are between-frame operations; the present outcome is a value | Landed |
 | F10 | Shutdown and teardown | stop frames → the engine half finishes → the engine thread releases → join | Landed |
 | F11 | Parallel select | the derivation layer goes parallel per chunk, bit-identical to serial | Not done (a pure function is its precondition) |
 | F12 | `inline` mode | no thread is built; the "engine thread" is the calling thread | Landed (default) |
@@ -687,7 +967,7 @@ There is exactly one answer to "when does this copy expire": the publication val
 
 ### 3.1.3 F9 Surface events and the swap chain
 
-- **Behaviour**: the size is **the frame's own value** (handed to the target at the frame head, only when it changes); **a device verb waits for the frames in flight**
+- **Behaviour**: the size and target binding are **the frame's own values** (captured at the head, handed to that captured target only when target, binding token or extent changes); **a device verb waits for the frames in flight**
   (the device's gate - `createSurfaceTarget` / `setRenderTarget` / `createFrameDriver` / the readbacks / `shutdown`), while `initialize()` is the creator's before any
   frame and a window target's `setWindowHandle` stays a between-frames call the host makes after `waitBetweenFrames()` (P3); each frame's present outcome is
   the `PresentOutcome{Presented, Skipped, Outdated, Lost}` value (`RenderEngine::presentRecord()`); the two misses are **different facts**:
@@ -765,18 +1045,22 @@ There is exactly one answer to "when does this copy expire": the publication val
 
 | # | Constraint |
 |---|---|
-| C16 | One frame's two halves go to one thread each: the content half (hooks / publication / describe) on the content thread, the engine half (bind / expand / execute / present) on the engine thread; the frame value rotates between two slots, with one frame in flight per side. |
+| C16 | One frame's two halves go to one thread each: the content half (hooks / publication / describe) on the content thread, the engine half (bind / expand / execute / present) on the engine thread; one frame value is reused, with one frame in flight at a time. |
 | C17 | A surface event is applied once at the frame head; the swap chain is rebuilt on the engine thread only; the UI side writes no engine-side state. |
 | C18 | The version does not advance inside a batch: after `beginEdit()` and before the outermost `endEdit()`, publication stays where it is — a frame landing mid-batch **publishes nothing** and draws the state at the batch's start; the whole batch lands as **one** publication on the frame after `endEdit()`. |
 | C19 | Material crosses the frame as a **value**: a command carries an `sptr<const MaterialDescription>` (`revision` + resolved parameters), and the engine side reads the value only, not `Material::resolved()`. The values are taken on the content side, and not inside a batch. |
-| C20 | The pass table (pass set, resource tables, backend retained state) changes **only between frames**: while this engine is BUILDING a frame (its content half - hooks, publication, `compileFrame`) or ANSWERING one (its engine half), and while a `prepare()` compiles, every mutator of it that EXPANDS or REWRITES the table is refused - `applyPlan` (in any form) answers `PlanResult::Refused` + `PlanRefusal::Busy`, `bindPassContent` / `PassRegistry::bindContent` answer `ContentBindOutcome::Status::Refused` - and each reports **one** `PassProtocolViolation` per episode. A caller whose change MUST land asks the waiting form (`PlanWait::Wait`: the `applyPlan` / `bindPassContent` overloads and every `PassChain` commit): it waits for the frame in flight to be answered and applies the change in the same critical section (`FramePump::waitPhaseGate` holds the phase gate across the wait and the change; `graphics-frame-pipeline.md` 3.6 "Who waits, and where"), so no frame starts in between - and a call from the interval's own thread (a hook, a sink on the frame thread) cannot wait for itself and gets the same `Busy` refusal and report. The ONE exception is the take-back `removePassesOwnedBy`, whose caller cannot retry: it takes the same gate but is **never refused** - accepted and applied at the next frame head (C24, 2.19). The gate is `detail::FramePump::recording()`, and the decision plus the change are ONE critical section (`RenderEngine::beginPassTableChange` holds `FramePump::phaseGate()`, or waits for it through `FramePump::waitPhaseGate()`, the same lock a build is entered under) - so a change seen as allowed cannot be applied into a compile that started in between, and inline counts exactly like threaded. Reports and backend releases the change collects (`PassTable::PendingEffects`) run AFTER the gate is released, so a sink may call another table verb without self-deadlock and a removed pass stays alive until its release announcement. |
+| C20 | The pass table (pass set, resource tables, backend retained state) changes **only between frames**: while this engine is BUILDING a frame (its content half - hooks, publication, `compileFrame`) or ANSWERING one (its engine half), and while a `prepare()` compiles, every mutator of it that EXPANDS or REWRITES the table is refused - `applyPlan` (in any form) answers `PlanResult::Refused` + `PlanRefusal::Busy`, `bindPassContent` / `PassRegistry::bindContent` answer `ContentBindOutcome::Status::Refused` - and each reports **one** `PassProtocolViolation` per episode. A caller whose change MUST land asks the waiting form (`PlanWait::Wait`: the `applyPlan` / `bindPassContent` overloads and every `PassChain` commit): it waits for the frame in flight to be answered and applies the change in the same critical section (`FramePump::waitPhaseGate` holds the phase gate across the wait and the change; `graphics-frame-pipeline.md` 3.6 "Who waits, and where"), so no frame starts in between - and a call from the interval's own thread (a hook, a sink on the frame thread) cannot wait for itself and gets the same `Busy` refusal and report. The ONE exception is the take-back `removePassesOwnedBy`, whose caller cannot retry: it takes the same gate but is **never refused** - accepted and applied at the next frame head (C24, 2.19). The gate is `detail::FramePump::recording()`, and the decision plus the change are ONE critical section (`RenderEngine::beginPassTableChange` holds `FramePump::phaseGate()`, or waits for it through `FramePump::waitPhaseGate()`, the same lock a build is entered under) - so a change seen as allowed cannot be applied into a compile that started in between, and inline counts exactly like threaded. Reports and backend releases the change collects (`PassTable::PendingEffects`) run AFTER the gate and `PassTable::table_mutex_` are released, so a sink may call another table verb without self-deadlock and a removed pass stays alive until its release announcement. |
 | C21 | **One device can be borrowed by several engines, and frames are concurrent per session**: content residency is shared by identity (one upload, one compile); one window has one target; a frame's machinery (command pool / fence / constant ring / descriptor pool) is **session-level**, so different sessions' frame bodies can run at the same time. Two frames of the same session are still serialised by its `FrameGate` / frame claim: another thread **waits**, and a same-thread reentry is **refused** and reported once (`PresentOutcome::Refused` / `PrepareReport::Outcome::Refused`). Device-level shared pieces each have their own lock (the cache is taken only at the frame head; the allocator / target map / clock / report sink); a frame outside a window takes the body gate exclusively, and a host verb is **the device's promise** (wait and count, or under `R6` park without waiting for a frame); **a host verb called from a frame-body thread is refused rather than waiting for itself** (`vk.device.reentry`; a readback inside a frame answers `InsideFrame`), and the refusal comes from **one backend type**: `FrameGate`'s shared/exclusive sides plus a per-thread nested-gate stack. Shared content's descriptions are safe for concurrent readers through one cache type (C22); shape editing is still the content thread's action. **Every frame also reports what it spent on the content lock** (`FrameReport::locking`: `acquisitions` is this frame's own phase count, `waits` how many of them really waited — the steady state is a constant with `waits` 0, measured the same way every run). |
 | C22 | **A content description is built once per revision and shared by every reader, under one lock**: `Geometry::description()`, `Material::description()` / `MaterialInstance::description()` and `ShaderProgram::description()` are one verb on one type (`detail::DescriptionCache`), which measures the source's revision, compares it with the cached value's and builds on a miss in ONE critical section — so several threads describing one object (two engines publishing one scene) get the same identity and no second value for one revision. The key is measured INSIDE the lock because a material instance's `revision()` resolves on read, and the lock is the plain kind (2.8 ns uncontended against 13.2 ns for the shared lock it replaced, measured 2026-11-27). An EDIT is still the owning thread's act: the cache makes readers safe, not a concurrent edit. |
-| C23 | **A door is gated or locked, never neither: the two families a host can reach while a frame records each have ONE rule, enforced by the type that owns the state** (`G1` / `G4` / `G6`). The pass table's mutators all take `RenderEngine::beginPassTableChange` (C20) - except the take-back, which takes the same gate and is deferred instead of refused (C24). The image tables (`detail::FrameResources`: the standing bindings, the frame's publications, the transients) take `tables_mutex_` in every verb a host can reach - `publish` / `unpublish` / `resolve` / `transientTarget` / `transientCount` may run during a frame and never tear - and the frame head copies the host's bindings (`beginFrame`), so the seeding, the wiring checks and the input resolution of one frame answer ONE set, while the host's own `resolve` still answers the live table (the compile resolves through `resolveForFrame`). The lock covers a lookup, an insert or an eviction, never a device call; it makes READERS safe, not a concurrent edit (as C22 does for descriptions), and a borrowed answer (`rptr`) means "the instance that was live at this instant", not "it survives". |
+| C23 | **A door is gated or locked, never neither: the two families a host can reach while a frame records each have ONE rule, enforced by the type that owns the state** (`G1` / `G4` / `G6`). The pass table's mutators all take `RenderEngine::beginPassTableChange` (C20) - except the take-back, which takes the same gate and is deferred instead of refused (C24) - AND its readers, writes and compile state share `PassTable::table_mutex_`: `plan` / `planFor` / `pass` / `passFor` / `passCount` / `passOrder` / `frameTable` / `contentOf` / `firstEnabledPassWithATarget` and `announceContentFrame` take it, as do `applyPlan` / `bindPassContent` / both take-back forms / the compile's entry writes; the compile holds it around `compileFrame` only and releases it before telling the device about a retired transient or reporting a problem. The image tables (`detail::FrameResources`: the standing bindings, the frame's publications, the transients) take `tables_mutex_` in every verb a host can reach - `publish` / `unpublish` / `resolve` / `transientTarget` / `transientCount` may run during a frame and never tear - and the frame head copies the host's bindings (`beginFrame`), so the seeding, the wiring checks and the input resolution of one frame answer ONE set, while the host's own `resolve` still answers the live table (the compile resolves through `resolveForFrame`). The locks cover a lookup, an insert, an eviction or one compile step, never a device call or a host callback; they make READERS safe, not a concurrent edit (as C22 does for descriptions), and a borrowed answer (`rptr`) means "the instance that was live at this instant", not "it survives". Lock order: `phaseGate` -> `table_mutex_` -> `tables_mutex` / publication store. |
 | C24 | **A take-back is accepted, never refused, and it names the entries its owner had when it asked** (`G4` / `G7` / `G10`). `RenderEngine::removePassesOwnedBy` (reached from `~PassChain`, `PassRegistry::clearOwnedBy`, `~SceneView`) is the one pass-table change whose caller is a destructor and cannot retry: between frames it is applied at once (backend release collected in `PendingEffects` and run after the gate is released), and while a frame records it is recorded and applied at the **next compile head** - and by `shutdown()` after the pump stopped, so it never outlives the engine. It does NOT report `engine.pass.changed_during_frame`, because that sentence asks for a retry a destructor cannot make. The record carries the registration ticket current when it was asked (`Entry::ticket`, stamped by `insertEntry` under the same `phaseGate`), so the drain removes the entries that existed THEN and never an entry a new object at a recycled address registered meanwhile; a frame already built keeps the plan it compiled, and a drained removal runs the same `removePass` walk (and release) an immediate one does. `applyPlan` / `bindPassContent` answer `PlanWait::Refuse` by default and offer `PlanWait::Wait` for a change that must land (C20) - a refusal never sits beside a change that was silently dropped. |
 | C25 | **A teardown is an interval entry, and a runner answers where a job will run before one is handed to it** (`G1` / `G4` / `G10`). `RenderEngine::shutdown()` takes the lease `prepare()` takes (`FramePump::beginBuild`) and holds it across the whole teardown (pump stopped, deferred take-backs applied, transients released, surface detached); a call from a frame body refuses with `engine.shutdown.refused_from_frame`, one from another host thread mid-build with `engine.shutdown.refused_in_flight` - one report per episode, and NOTHING is torn down - while a frame ANSWERED on the engine thread is waited for and joined, as a device verb waits. `detail::FrameRunner` has ONE life fact (`Inline` / `Running` / `Stopping` / `Stopped`): `accepting()` answers "a job submitted now is handed to the engine thread", `stop()` publishes `Stopping` under the lock `submit` decides under BEFORE it returns - including from the frame thread, where the join belongs to somebody else - a job handed over just before the stop is still run, and `wait` / `waitIdle` answer from the job in flight, never from "is there a thread". `FramePump::threaded()` publishes the runner's own answer, so the fact `frame()` reads stops being true when the stop is ASKED for, not when somebody joins. |
-| C26 | **The frame interval owns its engine, a destructor calls no refusable verb, and a thread handle may be released by the thread it drives** (`G4` / `G10`). `RenderEngine::frame(self)` and `prepare(self)` copy the caller's `const sptr<RenderEngine>& self` into a local `keep` for their whole duration (taken before the build guard, released after it) and the job handed to the frame thread carries a copy too, so a host may release its last reference from a hook or a diagnostic sink and destruction lands at the end of that half. Every other public entry that can run host code - `initialize`, `reportEngineProblem`, `releaseContent`, `createArea`, `setDevice`, `shutdown`, `setFrameThreading`, `applyPlan`, `bindPassContent`, `publish`, `removePassesOwnedBy`, `setDefaultContentProgram`, and the borrowed-handle accessors - takes the caller's handle and keeps it for the call, so a report's sink may release the last reference without freeing the engine underneath the verb. `~RenderEngine` therefore calls the teardown body directly (`teardown`) instead of `shutdown()`: a destructor cannot be refused and has no later call to retry with, and the interval is free there by construction; it clears its sink and detaches its route first, so no host callback runs from the destructor body. `detail::FrameRunner`'s handshake lives in a block the loop and the handle share; `~FrameRunner` on the runner's own thread asks the loop to leave and DETACHES (every other thread joins), and the loop releases the caller's closure OUTSIDE the handshake lock, because that closure may run the teardown that asks `stop()`. |
+| C26 | **The engine is the root; callbacks are borrowed; an in-flight frame is joined by the destructor** (`G1` / `G4` / `G10`). `RenderEngine` is created through `vn::make_shared`, owned by the host and destroyed LAST after every dependent object and callback (`graphics-threading.md` 2.21 / 2.23). Public verbs that can run host code take no `self` keep-guard; the host's own reference is the contract and a callback must not release the engine's last owning handle. The handle/area factories (`passes(self)`, `outputs(self)`, `diagnostics(self)`, `createArea(self)`) still take the caller's handle because they mint a `wptr` observer (C6). Synchronous callbacks (diagnostic sink, overlay worker/layout, resize step, device route) are borrowed: they run on the caller's thread, may edit their own documented state, must not destroy the engine or the object whose method is running, and never run under an internal table lock. `frame()` / `prepare()` hold no owning reference for the interval; in `EngineThread` mode `~RenderEngine` waits for the submitted frame to be answered and joins the engine thread (`teardown`), so the last handle is released on a non-frame thread; releasing it from the frame thread callback is out of contract. A destructor calls no refusable verb: `~RenderEngine` clears the sink and detaches the route before `teardown()`, and `detail::FrameRunner` still shares one handshake block and detaches when its own handle is released on the runner thread (detail availability). |
 | C27 | **A lifetime ends where it is owned: the owner's last handle ends the value, and nothing is called back** (`G1` / `G10` / `G11`). A value another thread caches (`Buffer`, `GeometryDescription`, `ShaderProgramDescription`, `Texture`) is created through `make_shared`; a cache entry that names it holds a `wptr`, never an `sptr`, and answers liveness with `expired()` / `lock()`, acting on the EMPTY answer (evict at its own boundary) - a live weak handle is "alive at the load", never "alive while I use it". No destructor calls a sink, takes a lock, allocates, or runs cache code: the last strong release destroys the payload through the control block and calls nothing, because its caller holds locks nobody can see and the callee could be the cache whose lock a frame head holds (§2.22). |
+| C28 | **Lifecycle state changes under the interval, a frame id belongs to a driven frame, and a surface binding is a content-side token** (`G1` / `G4` / `G10` / `G14`). `setDevice`, `initialize`, `shutdown` and `setFrameThreading` are interval entries; `initialize()` from the interval's holder returns false and reports `engine.initialize.refused_from_frame` once per episode, changing nothing. `frame()` / `prepare()` re-check `notReadyReason()` after claiming the interval (`FramePump::claimFrame` / `beginBuild`); only a ready frame calls `Build::number()`, so a `NotReady` call consumes no frame id and advances no clock. `device_`, `session_`, `initialized_` and `default_content_program_` are guarded by `state_mutex_` for any-thread snapshots (`frameReport` holds it across the backend's published-books read; `device` / `capabilities` / `defaultContentProgram` copy a value), while frame-path field reads happen only under the interval or an outstanding answer. Pass-table `PendingEffects` capture a strong device snapshot under the phase gate; `setDevice` clears `session_` under the state lock before releasing the driver and re-checks its same-device no-op under the lifecycle lease; `teardown` holds a device snapshot across releases. The surface binding is split: `RenderArea` owns target + content-side token (`bindTarget` writes no engine state), the frame carries target + token, and `SurfaceLedger`'s applied-size cache is engine-half only. |
+| C29 | **A refusal names the caller's relation to the interval, and every phase flip goes through one gate** (`G1` / `G4` / `G6`). `FramePump::takeInterval` classifies the caller BEFORE claiming: a thread that already holds a build (`s_building_`) or is the engine thread answering a job (`onEngineThread()`, including while the content thread has claimed the interval and is waiting for that answer) gets #Build::Refusal::Reentrant; another host thread gets #Build::Refusal::Concurrent. Every `compiling_` / `answering_` write happens under `phase_mutex_`, and every close notifies `interval_cv_` after the store; `publishAnswer` closes the phase before storing `completed_`, so the answer mutex is a leaf and a waiter that returns sees the interval already open. `recording()` is only a lock-free fast predicate; a gate decision re-reads under `phase_mutex_`. All public headers state thread contracts with the canonical vocabulary in 2.23; `scripts/check_thread_contracts.py` refuses a bare "thread-safe" claim, an invented label, or a core header with no `THREAD` tag. |
+| C30 | **The frame-start update is the content side's delegated edit point, and it runs after the previous answer and before the build** (`G1` / `G4` / `G10` / `G14`). `RenderEngine::addFrameUpdate` / `removeFrameUpdate` register a borrowed `FrameUpdate` on the content thread (idempotent pointer; null ignored). `frame()` invokes the registered list, copied so a callback may add/remove for the next frame, after its `claimFrame` has waited for the previous answer and before `build.number()` / `advanceFrameClock()` / `buildContentHalf`; the callback gets the frame's `FrameContext` and must publish any content edit for it to reach the frame. A throwing callback leaves the interval free and consumes no frame number or clock tick; `prepare()` does not run callbacks; callbacks must not drive the frame/lifecycle or destroy the engine. This is the content-thread rule for live `Buffer` / `Texture` bytes too: bytes are edited only on the content thread at this boundary (or directly before `frame()`), never while the engine half reads them; other threads delegate through their host's queue. |
+
 ### 5.2 Requirements (R#)
 
 | # | Requirement |
@@ -791,6 +1075,7 @@ There is exactly one answer to "when does this copy expire": the publication val
 | R16 | After threading, `frame()` costs only O(passes) (build + hand over) plus one handshake; expand and present are off the caller's critical path. |
 | R17 | One simulation step / one assembly = **one publication**, not one per joint. |
 | R18 | Concurrent frames on a shared device must be **provable**: (a) two sessions' frame bodies really do overlap in time (with one stopped by a diagnostic sink the other completes whole, `VkMultiSessionTest.AFrameBodyDoesNotWaitForAnotherDriversFrame`); (b) **the recording path is lock-free** (`contentCacheCounters().cache_lock_acquisitions` is a fixed 4 per frame and does not grow with the draw count); (c) **TSan evidence**: `scripts/tsan_check.sh` prints **0 race reports** per suite (the 2026-11-17 reading: `test_vk` 169/169 and `test_graphics` 617/617, 0 reports; the third suite then present has since retired). |
+| R19 | Content edits delegated from other threads land on the content thread at the frame-start update, after the previous frame is answered and before the next frame builds; no other thread writes scene content or live `Buffer` / `Texture` bytes, and published edits in the callback appear in that frame (R13 still applies to values). |
 
 **The three commands of R18(c)** (rerun after every concurrency change; the numbers move with the case count):
 
@@ -807,7 +1092,7 @@ VN_TSAN_TARGET=test_vk VN_TSAN_FILTER='-*Window*:*Probe*:*Plugin*' scripts/tsan_
 | # | Invariant | Which bug it kills |
 |---|---|---|
 | N15 | After threading the picture is one frame behind the content (the engine half runs the previous frame); `waitForFrame` is the only way to "wait for that frame". | taking "submitted" for "on screen" |
-| N16 | Within one frame there is only one publication: what a hook writes is visible to all of that frame's passes. | half-new, half-old inside a frame |
+| N16 | Within one frame there is only one publication: what an overlay's update writes before the frame is visible to all of that frame's passes. | half-new, half-old inside a frame |
 | N17 | The camera is on the content side and an event takes effect at once, so the picture is the previous frame's camera snapshot. Therefore **a query that turns a pointer into a world point (picking, anchors) uses the camera of "the frame the user saw"**: `RenderEngine::frameResult().query` (`view` + the `snapshot` it draws) publishes it, `presentedCamera()` is shorthand for its `view`; it reaches the manipulator through `SceneView::setPresentedCamera`; with no published value it falls back to the current camera. | at a low frame rate the pivot/selection is one frame off |
 | N18 | The default content program belongs to **the session** (replacing "one device-level slot"): when two engines declare different default programs each shades with its own (`VkMultiSessionTest.TwoDriversShadeWithTheirOwnDefaultProgram`); diagnostic routing was already multi-way (each engine gets its own copy, `setDiagnosticsRoute`). | the second engine quietly changes the first one's shading |
 | N19 | A binding is keyed by the scene's IDENTITY (`Scene::id()`, a handle), never by its address, and it ends with the scene (`beginFrame` drops a row whose scene answers gone) or with `RenderEngine::unbindSnapshot`. An empty handle binds an EMPTY PICTURE, not a withdrawal. | a scene destroyed while bound leaves an override that the next scene at that address inherits - the new picture is silently the old one |
@@ -921,8 +1206,16 @@ VN_TSAN_TARGET=test_vk VN_TSAN_FILTER='-*Window*:*Probe*:*Plugin*' scripts/tsan_
 | T44 | a take-back is never refused: asked from inside a compile it leaves the row the compile walks, reports no refusal, lands at the next frame head with its backend release, removes only the rows that existed when it asked (a row a later object registers at the same address survives), applies at once between frames, is applied by `shutdown()` when no frame came, and WAITS while the engine half answers a frame (the shipped host's order) | `PlanTest.ATakeBackAskedInsideAFrameLandsOnTheNextFrame` / `PlanTest.ATakeBackThatWaitedLeavesRowsRegisteredAfterTheAskAlone` / `PlanTest.ATakeBackStillWaitingWhenTheEngineStopsIsApplied` / `PlanTest.ATakeBackWhileAFrameIsAnsweredWaitsForTheNextHead` | implemented |
 | T45 | a teardown is an interval entry and a runner says where a job will run: a shutdown from the frame thread (a sink reacting to a device report) is refused with the cause, said once, and tears nothing down - the engine keeps driving and the next frame is answered; a shutdown from another host thread mid-build is refused the same way and lands between frames; a stop asked from the frame thread leaves an inline runner and an inline pump BEFORE the join, and the next job runs instead of being handed to a loop that left | `RenderEngineTest.AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunning` / `RenderEngineTest.ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBuilt` / `FrameRunnerReentryTest.ARunnerAStopHasLeftRunsTheNextJobOnTheCaller` / `FramePumpTest.AStopAskedFromTheFrameThreadLeavesAnInlinePump` | implemented |
 | T46 | an override is keyed by the scene's identity and ends with a withdrawal or with its scene: an empty handle binds an empty picture (not the withdrawal), `unbindSnapshot` hands the scene's latest publication back, a scene at a recycled address does not inherit the override, and the dead scene's row leaves the table at the frame open | `PublicationStoreTest.ABindingOverridesTheScenesLatestPublication` / `PublicationStoreTest.ASceneAtARecycledAddressDoesNotInheritAnOverride` / `FrameExpandTest.ABoundPublicationIsThePictureTheFrameDraws` | implemented |
-| T47 | the interval owns the engine, and a handle released on the frame thread detaches: an engine released from a diagnostic sink ON the frame thread is torn down at the end of its job (the answer still published, no UAF), the same release inline is honoured when `frame()` returns, a release from a sink OUTSIDE a frame (`initialize()`'s device-not-up and attach-target reports, `createArea()`'s second-area refusal, the host's `reportEngineProblem`, `releaseContent()`'s forwarded device call, and `setDevice()`'s borrowed driver reporting) is torn down when that verb returns, a sink may destroy another engine sharing the device while the device is walking its routes, and the destructor detaches the route and clears the sink before its device releases run; a runner handle released by its own job detaches instead of terminating - with the two take-back declarations pinned as non-`noexcept` | `RenderEngineTest.AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame` / `RenderEngineTest.AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringInitializeIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringInitializeAttachIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringCreateAreaRefusalIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringAHostReportIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringAContentReleaseIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineReleasedFromASinkDuringSetDeviceIsTornDownWhenTheCallReturns` / `RenderEngineTest.AnEngineDestructorDoesNotDeliverDeviceReportsToTheSink` / `RenderEngineTest.ADiagnosticSinkMayDestroyAnotherEngineSharingTheDevice` / `FrameRunnerReentryTest.AHandleReleasedOnTheFrameThreadDetachesInsteadOfTerminating` + `ChainRegistrationTest`'s `static_assert`s + `scripts/asan_check.sh` (the ASan run is what turns the last two red without their guard) / `scripts/tsan_check.sh` | implemented |
+| T47 | the engine is the root and its destructor joins an in-flight frame: releasing the last owning handle on a host thread while a frame is submitted in EngineThread mode blocks until the backend releases the frame, then joins the engine thread and destroys the engine; the destructor detaches the route and silences the sink before device releases run; a sink may destroy ANOTHER engine sharing the device while the device walks its routes (its own route state is shared and survives); a throwing sink still leaves the frame answered; a plan-refusal sink may re-enter applyPlan without deadlocking; a detail `FrameRunner` handle released on its own thread detaches instead of terminating; the two take-back declarations are pinned non-`noexcept` | `RenderEngineTest.AnEngineReleasedOnAHostThreadWaitsForASubmittedFrameAndJoins` / `RenderEngineTest.AnEngineDestructorDoesNotDeliverDeviceReportsToTheSink` / `RenderEngineTest.ADiagnosticSinkMayDestroyAnotherEngineSharingTheDevice` / `RenderEngineTest.AThrowingSinkStillLeavesTheFrameAnswered` / `RenderEngineTest.APlanRefusalSinkMayApplyAPassTableChangeWithoutDeadlocking` / `FrameRunnerReentryTest.AHandleReleasedOnTheFrameThreadDetachesInsteadOfTerminating` + `ChainRegistrationTest`'s `static_assert`s / `scripts/asan_check.sh` / `scripts/tsan_check.sh` | implemented |
 | T48 | a death is STATED, not called back: one value cached by two devices, the host's last reference dropped on a THIRD thread while both frame, and both residency ledgers at zero at their own next frame end (each entry holds its own `wptr`, so neither device reads the other as an outside holder); a holder may ask from another thread while the owner dies, with TSan at zero reports | `VkResidencyTest.TwoDevicesEndTheirOwnEntryForOneSharedValue` (red on BOTH devices when an entry holds the value again) / `SharedPtrTest.LockRacesWithLastRelease` / `SharedPtrTest.DestructionAndReclamation` / `scripts/tsan_check.sh` | implemented |
+| T50 | pass-table readers see rows whole while frames compile and plans swap the table: a host thread repeatedly reads `passCount` / `plan` / `pass` / `passOrder` / `frameTable` while another driver frames a transient pass and applies/removes whole-session plans; the compile's transient updates and deferred take-backs run under `table_mutex_` and no callback runs under it | `PlanTest.ReadersSeeThePassTableWholeWhileFramesCompileAndPlansSwapIt` + `scripts/tsan_check.sh` | implemented |
+| T51 | depth-edge admission and episodes are target-aware: adding a node and updating one in place run the same layered/conflicting-view refusals (the first edge stands, a refused declaration is dropped), and a conflict episode ends when its target leaves the table so a recycled target address starts a new episode | `DepthViewTest.AnInPlaceUpdateRunsTheSameDepthEdgeRulesAsRegistration` / `DepthViewTest.ADepthConflictEpisodeEndsWhenItsTargetLeavesTheTable` | implemented |
+| T52 | lifecycle state and the surface binding are snapshots at the interval boundary: `initialize()` from another host thread waits for a frame in flight and from the interval's own thread is refused with `engine.initialize.refused_from_frame` (false, state unchanged); a frame/prepare that loses readiness on claiming the interval takes no frame id and advances no clock; any-thread snapshots (`device`, `capabilities`, `frameReport`, `defaultContentProgram`) stay whole while another thread swaps the device; a target bound while a frame is answered does not touch that frame and receives the established size on the next frame | `RenderEngineTest.AnInitializeFromTheFrameThreadIsRefusedAndLeavesTheEngineReady` / `RenderEngineTest.AnInitializeFromAnotherThreadWaitsForTheFrameInFlight` / `RenderEngineTest.TheCompositionStateIsReadSafelyWhileAnotherThreadSwapsTheDevice` / `RenderEngineTest.ATargetBoundWhileAFrameIsAnsweredTakesEffectOnTheNextFrame` / `FramePumpTest.AClaimedFrameIsNumberedOnlyWhenTheFrameStarts` + `scripts/tsan_check.sh` | implemented |
+| T53 | a refusal names the caller's own thread even while another host thread holds the interval waiting for that thread's answer: frame/prepare from the answering thread answer `Reentrant`, `setFrameThreading` answers `RefusedFromFrame`, `shutdown` reports `engine.shutdown.refused_from_frame` once and tears nothing down; the waiting frame then runs and is numbered once | `FramePumpTest.ARefusalNamesTheCallersThreadEvenWhileAnotherWaitsForItsAnswer` / `RenderEngineTest.AFrameThreadCallbackIsRefusedAsReentrantWhileAnotherThreadWaitsForItsAnswer` + `scripts/tsan_check.sh` | implemented |
+| T54 | two host threads setting the same new device create one driver and release none: the second passes the fast check before the first applies the device, waits for the lease, and finds the same device applied - no driver recreation and the engine initializes on the new device | `RenderEngineTest.ASecondSetterOfTheSameDeviceFindsItAppliedAndTearsNothingDown` + `scripts/tsan_check.sh` | implemented |
+| T55 | the public thread-contract gate is green: no bare "thread-safe" claim, every `THREAD [...]` label is one of the seven canonical labels, and every core cross-thread header states at least one contract | `python3 scripts/check_thread_contracts.py --self-test` / `python3 scripts/check_thread_contracts.py` | implemented |
+| T56 | frame-start updates are the content thread's delegated edit point: a callback runs on the content thread with the frame's own context before the frame compiles, its scene/transform/camera/buffer-byte edits published in it reach that frame, `prepare()` does not invoke it, a duplicate registration calls once, removal stops it, in EngineThread mode the next frame's update waits for the previous answer before running, and a throwing update consumes no frame id or clock tick | `RenderEngineTest.AFrameUpdateRunsAtFrameStartOnTheContentThreadAndItsEditReachesThatFrame` / `RenderEngineTest.AFrameUpdateWaitsForThePreviousAnswerBeforeItRuns` / `RenderEngineTest.AThrowingFrameUpdateConsumesNoFrameNumberOrClock` + `scripts/tsan_check.sh` | implemented |
+| T49 | waiting is the pump's answer condition, and a runner's stop has one joiner: a numbered frame waits through its content half in both run positions and wakes when answered; a wait asked inside the frame's own build answers false at once; two callers stopping one runner wait for the job in flight and the single join instead of joining twice | `FramePumpTest.AWaitForANumberedFrameWaitsThroughItsBuild` / `FramePumpTest.AWaitInsideTheFramesOwnBuildAnswersFalseAtOnce` / `RenderEngineTest.WaitingForASubmittedNumberWaitsThroughItsContentHalf` / `FrameRunnerReentryTest.TwoCallersStoppingOneRunnerShareTheSingleJoin` + `scripts/tsan_check.sh` | implemented |
 
 ## 9. Status and Evolution
 
@@ -1002,4 +1295,17 @@ This file describes the **present**, not the target. The target shape and its re
 
 ### 10.4 External sources
 
-- Qt Quick's `sync()` / Unreal's `ENQUEUE_RENDER_COMMAND` (compared in §2.9; this repository brings in no third party).
+- Qt Quick's `sync()` / Unreal's `ENQUEUE_RENDER_COMMAND` / Godot's `CommandQueueMT` (compared in §2.9; this repository brings in no third party).
+- Vulkan Specification, "Threading and External Synchronization" - per-object external-synchronisation rules
+  (command pools/buffers, queues, descriptor sets) and validation-layer concurrent-access reports; the shape behind
+  one-writer tables and the per-device gate (§2.17 / §2.25).
+- Direct3D 12 programming guide, "Managing Command Allocators and Command Lists" / "Command Queues" - command lists
+  are single-recorder while command queues are free-threaded; the same separation of recording state from serialised
+  submission (§2.25).
+- Apple Metal documentation, `MTLCommandQueue` / command buffer encoding rules - a queue accepts command buffers from
+  multiple threads while one encoder/command buffer belongs to one thread; the same per-executor single-frame rule.
+- WebGPU specification, device queue / object thread rules and validation - submissions serialise on the device
+  timeline while invalid concurrent access is a validation error; this module's host entries refuse rather than
+  queue (D12 / §2.17).
+- Chromium compositor design notes (Viz/Skia compositor commit) - the UI commits a frame value to another thread
+  rather than letting it mutate the compositor's frame state mid-record; the value-channel shape (§2.2).

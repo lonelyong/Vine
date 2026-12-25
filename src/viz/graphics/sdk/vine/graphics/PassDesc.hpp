@@ -87,6 +87,9 @@ struct VN_GRAPHICS_API PassDesc {
     /// is what draws; the engine applies the declaration to the target when the pass is registered (the target's
     /// borrow is the mechanism a backend builds its framebuffer from). An ENGAGED INVALID view is the explicit
     /// statement "no borrowed depth" (it clears the mechanism the target had); the two are different statements.
+    /// A declaration the engine refuses (a layered view, or one conflicting with the target's existing edge) is
+    /// DROPPED from the adopted pass, not stored; restating it after the conflicting edge or pass is gone re-applies
+    /// it (the refusal is per declaration, not a permanent ban).
     std::optional<DepthView> depth_view;
 
     /// What this pass READS, in declaration order: one entry per declaration, each naming one identity

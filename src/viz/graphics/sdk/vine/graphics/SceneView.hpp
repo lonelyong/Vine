@@ -90,6 +90,10 @@ struct VN_GRAPHICS_API SceneBindOutcome {
  * - Several views may share one engine, but each area draws ONE of them (one area, one picture). A host wanting
  *   several pictures at once owns the layout that produces them - its own passes with their own sub-viewports
  *   (PassDesc::viewport) and clear policy; the engine never manages layout.
+ * - THREAD [CONTENT THREAD] (default): the view, its camera/scene/manipulator/input router and its adopted chain are
+ *   content-thread state. Calls that adopt a chain or restate its layout (`setScene`, `setChain`, `resize`) may wait
+ *   for the frame interval through the chain commit (`PlanWait::Wait`) and refuse from the frame thread; overlays
+ *   and resize steps are `BORROWED CALLBACK`s invoked on the calling content thread.
  *
  * @note
  * - Whether a pass presents the surface is the SURFACE's declaration (RenderArea::present), never a guess: a
@@ -136,6 +140,8 @@ class VN_GRAPHICS_API SceneView {
     /** @brief Sets the content scene drawn by this view (the view keeps a reference).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: the chain rebind is a pass-table change: its commit waits for the frame interval (PlanWait::Wait) and is refused from the
+     *   frame thread; a refused or invalid rebind leaves the view on its previous scene.
      * - THE VIEW AND ITS CHAIN CHANGE TOGETHER: when an adopted chain draws the previous scene, it is re-bound
      *   FIRST, and the view commits the new scene only when the chain took it - a refused re-bind leaves the view
      *   naming the previous scene (see SceneBindOutcome::chain for why), so a retry with the same scene reaches the
@@ -155,6 +161,8 @@ class VN_GRAPHICS_API SceneView {
      * @brief Does the per-frame work of what this view adopted: its chain's overlays (see FrameUpdate).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: updates the adopted chain's overlays on the calling content thread; each overlay worker is a BORROWED CALLBACK invoked
+     *   with no engine lock held.
      * - THE PER-FRAME VERB BEFORE THE FRAME: an overlay (the axis gizmo, the FPS readout) updates its own content
      *   here, and the publication it posts is what the next frame draws. Call it before `publishContent()` and
      *   before the frame that should show the result.
@@ -171,6 +179,8 @@ class VN_GRAPHICS_API SceneView {
      * @brief Publishes the content this view draws: its scene, and the extra scene its chain owns.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: publishes the view's scene and its chain-owned scenes on the content thread; frames take the publication that stood at
+     *   build time.
      * - THE HOST'S PER-FRAME VERB (see Scene::publish): publishing is the content writer's act, and a frame draws the
      *   publication that stood when it was built - so a host that publishes before driving a frame always draws its
      *   own content, and an edit landing while a frame is answered never changes that frame's picture.
@@ -202,6 +212,7 @@ class VN_GRAPHICS_API SceneView {
     /** @brief Tells this view which picture the user is LOOKING AT, so pointer queries aim with that camera.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: feeds the answered frame's camera snapshot into the content-thread pointer-query state.
      * - The view is where input becomes a question about content, and the camera may have moved since the frame on
      *   screen was answered (design graphics-threading.md N17). The host feeds the frame's own value here
      *   (`RenderEngine::presentedCamera()`), and it reaches the manipulator this view drives - including one set
@@ -233,6 +244,8 @@ class VN_GRAPHICS_API SceneView {
     /** @brief Refreshes this view's geometry for a new surface size and device pixel ratio.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: a presenting view forwards to RenderArea::resize; otherwise applies the geometry here. A chain relayout is a pass-table
+     *   change and takes the frame interval wait (PlanWait::Wait).
      * - The size is the whole surface the host renders into: this view's area IS that surface (one area draws one
      *   picture - see RenderArea), so there is no second rectangle to state.
      * - What the one size becomes, in order: the camera aspect and the manipulator's resize, the adopted
@@ -253,6 +266,8 @@ class VN_GRAPHICS_API SceneView {
     /** @brief Registers a creator-managed surface-resize step.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: registers a BORROWED CALLBACK on the content thread; it runs synchronously from a geometry event with no engine lock held
+     *   and may edit the step list for the next event.
      * - The callback receives the new surface size on every surface change and updates whatever its creator owns
      *   (an off-screen target's size, a pass's viewport - restate the declaration with `viewport` set); this keeps each
      *   pipeline's resize policy with its creator (deferred chains at native / fractional resolution, fixed
@@ -267,22 +282,42 @@ class VN_GRAPHICS_API SceneView {
      *   logically and apply the ratio themselves).
      *
      * @param handler Callback taking the new surface width and height the host reported.
+     * @return The step's token for removeSurfaceResizeHandler(), or 0 when @p handler is empty.
      */
-    void addSurfaceResizeHandler(std::function<void(int width, int height)> handler);
+    ResizeParticipant::StepId addSurfaceResizeHandler(std::function<void(int width, int height)> handler);
 
     /** @brief Registers a creator-managed surface-resize step that also wants the device pixel ratio.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: registers a BORROWED CALLBACK on the content thread; it runs synchronously from a geometry event with no engine lock held
+     *   and may edit the step list for the next event.
      * - Same as the two-argument overload plus the ratio: the consumer that needs it lays out in DEVICE pixels
      *   (`desc.viewport = Viewport{...}`, an off-screen target at native resolution), and multiplying here
      *   is what keeps a layer-1 host from reaching back into appfw for RenderControl::devicePixelRatio().
      * - The size is again the AREA's size (one area draws one picture), in the host's logical space.
      *
      * @param handler Callback taking the view's width, height and the host's pixel ratio.
+     * @return The step's token for removeSurfaceResizeHandler(), or 0 when @p handler is empty.
      */
-    void addSurfaceResizeHandler(std::function<void(int width, int height, double pixel_ratio)> handler);
+    ResizeParticipant::StepId addSurfaceResizeHandler(std::function<void(int width, int height, double pixel_ratio)> handler);
 
-    /** @brief Removes all registered surface-resize steps. */
+    /** @brief Removes one surface-resize step by the token addSurfaceResizeHandler returned.
+     *
+     * @param id Token returned by addSurfaceResizeHandler (0 is ignored).
+     *
+     * @details
+     * - THREAD [CONTENT THREAD]: edits the content-thread step list; safe from inside a resize step because iteration runs a snapshot of the list it
+     *   started with.
+     *
+     * @return true when a step was removed.
+     */
+    bool removeSurfaceResizeHandler(ResizeParticipant::StepId id) noexcept;
+
+    /** @brief Removes all registered surface-resize steps.      *
+     * @details
+     * - THREAD [CONTENT THREAD]: edits the content-thread step list; safe from inside a resize step because iteration runs a snapshot it started with.
+     *
+*/
     void clearSurfaceResizeHandlers();
 
     /** @brief The surface width (logical px) this view derives its picture from.
@@ -387,6 +422,8 @@ class VN_GRAPHICS_API SceneView {
     /** @brief Binds the engine this view renders through (borrowed through a weak handle; null detaches).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: host/content-thread binding update; serialize it with frames and lifecycle verbs. The engine is observed weakly and the
+     *   adopted chain is dropped with the old engine.
      * - BORROWED, AND THE BORROW KNOWS WHEN IT ENDS (see wptr): the engine is the owner's to keep alive,
      *   so this view never pins it. When the owner drops the engine the weak handle empties, engine() answers an empty
      *   handle, and every use here sees "no engine" instead of a pointer into freed memory.
@@ -419,6 +456,8 @@ class VN_GRAPHICS_API SceneView {
     /** @brief Adopts @p pipeline as what draws this view (build one with BuiltinPipeline::build).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: adopts/replaces the chain and lays geometry out on the content thread; the relayout commit may wait for the frame interval
+     *   (PlanWait::Wait).
      * - THE one step connecting a view to a drawing: the view brings what a chain cannot know (its camera and
      *   content are the builder's inputs; the area's size and this view's layout steps are applied here), and
      *   the chain brings what a view must not own (which passes exist, the shading mode, the overlays).

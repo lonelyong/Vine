@@ -128,9 +128,8 @@ SnapshotSource* PublicationStore::sourceForLocked(Scene& scene, const SceneSnaps
     // One source per publication: the handshake is the first frame that draws this value. The vector is reserved for
     // the small number of publications a frame draws (a main scene, a HUD, an overlay, and the previous frame's).
     publications_.reserve(8U);
-    publications_.push_back(Publication{ scene.id(), snapshot.revision(), std::make_unique<SnapshotSource>(), frame_ + 1 });
+    publications_.push_back(Publication{ scene.id(), snapshot.revision(), std::make_unique<SnapshotSource>(snapshot.published()), frame_ + 1 });
     SnapshotSource* const source = publications_.back().source.get();
-    source->setSnapshot(snapshot.published());
     // A source born IN a frame joins that frame: the token was opened before it existed, so without this its first
     // frame would collect once per pass - the one frame where a new content costs the most. Opening the token here is
     // idempotent with the next beginFrame and never rewinds the memo (see DrawListMemo::beginFrame).

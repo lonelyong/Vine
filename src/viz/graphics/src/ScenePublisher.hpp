@@ -126,8 +126,7 @@ class ScenePublisher final
      *   private test door that forwards here).
      * - INSIDE AN EDIT BATCH it answers the PREVIOUS PUBLICATION - the very value `publish()` answers `InsideBatch`
      *   with - so a query that lands mid-batch draws what a frame mid-batch draws, whatever the batch has edited so
-     *   far (; building from the live rows there made the answer depend on whether a publication had
-     *   ever been cached).
+     *   far: building from the live rows there made the answer depend on whether a publication had ever been cached).
      * - Const because a query (see collectDrawItems) reads it too: everything it maintains is a mutable cache.
      *
      * @return The immutable publication; never null (an empty one before anything moved).

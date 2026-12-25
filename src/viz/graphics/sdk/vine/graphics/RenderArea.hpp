@@ -1,6 +1,8 @@
 #pragma once
 #include "graphics_global.hpp"
 
+#include <cstdint>
+
 #include <vine/Ptr.hpp>
 
 #include "RenderDiagnostic.hpp"
@@ -42,6 +44,14 @@ class SurfaceLedger; // the ONE creator (createArea), which owns the result (see
  *   re-announced ON the target, which moves the established session (device and compiled pipelines stay - see
  *   WindowPresentTarget::setWindowHandle).
  *
+ * - THREAD [CONTENT THREAD] (default): the area is content-thread state, like the view and pass chain. `present` /
+ *   `dismiss` / `resize` / `bindTarget` and the presentation reads belong to that thread; the engine owns the
+ *   object's lifetime and the content half of a frame captures its size and target binding as values at the frame
+ *   head. The engine half never reads the area, so an announcement or binding made while a frame is answered is safe
+ *   and belongs to the next frame. `resize` asks a presenting view to lay its chain out, and that chain commit waits
+ *   for the frame interval (`PlanWait::Wait`, R8) - the area itself still touches no device and waits on no device
+ *   verb.
+ *
  * @note
  * - Presentation used to be INFERRED (RenderEngine::hasWindowPass) [drift-ok]: a global, order-sensitive guess that silently
  *   dropped the second view sharing a camera and could not tell "draws HERE" from "exists". Declaring replaced it.
@@ -71,6 +81,8 @@ class VN_GRAPHICS_API RenderArea {
     /** @brief Declares that @p view presents this area: the pass of the chain the view adopted.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: declares the presentation on the content thread; resolves the view chain and pass table under their locks but keeps all
+     *   area state content-thread-owned.
      * - The declaration for a host with no main pass of its own; the area never builds the pass - it resolves it
      *   back through the view (SceneView::setChain), so a view with NO chain is refused and reported: the
      *   host would otherwise believe a window is drawn into while nothing draws.
@@ -156,13 +168,17 @@ class VN_GRAPHICS_API RenderArea {
     /** @brief Records the size of this area and gives it to the view that presents it.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: records the size and asks a presenting view to lay its chain out; that chain commit waits for the frame interval
+     *   (PlanWait::Wait) and refuses from the frame thread. The area touches no device.
      * - The size of the thing a picture ends up in is a fact about the SURFACE: a host reports it ONCE here (its
      *   window knows it - see SurfaceWindow), the view reads it back (SceneView::resize) rather than holding a
      *   second copy, and a view presented LATER is sized at once from what is remembered.
      * - The same ONE announcement serves the frame: the engine records it in the frame context every pass lays
      *   itself out on, and the WINDOW half (the swapchain, what hangs off the extent) is the frame's own call -
-     *   the engine hands this number to the target at the frame's head, once, and only when it changed (see
-     *   PresentTarget::resize). Nothing here waits on the device: a host may announce a size while a frame runs.
+     *   the engine hands this number to the target at the frame's head, once, and only when target, binding token or
+     *   extent changed (see PresentTarget::resize). The area's own recording waits on no device; a presenting view
+     *   lays its chain out through `SceneView::applySurfaceGeometry`, whose chain commit is a pass-table change and
+     *   takes the frame-interval wait (`PlanWait::Wait`, R8) - never a device verb called from here.
      * - A pass a host declared itself is not fed: it has no view, and such a pass states its own rectangle in
      *   device pixels (see PassDesc::viewport).
      *
@@ -185,6 +201,10 @@ class VN_GRAPHICS_API RenderArea {
     /** @brief Binds the target this area is presented through (its window), or unbinds it with nullptr.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: the target binding and its token are the area's own facts and the next frame's
+     *   content half captures them into the frame value. This call does not touch the engine's applied-size cache, so
+     *   a binding announced while a frame is answered is safe and takes effect on the frame AFTER it - the frame in
+     *   flight keeps the target it captured.
      * - THE WINDOW BELONGS TO THE AREA, and the TARGET names it: the object its DEVICE made for that window
      *   (RenderDevice::createSurfaceTarget, where a device that presents nothing refuses and says why).
      *   Everything the window half is told - a recreated handle, the size, the frame's present - goes to that
@@ -265,6 +285,9 @@ class VN_GRAPHICS_API RenderArea {
     rptr<SceneView>           view_ = nullptr;
     sptr<RenderPass>    pass_;
     rptr<WindowPresentTarget> target_      = nullptr;
+    /// Content-side binding token: moves whenever `bindTarget` changes the target; the frame captures it so a new
+    /// binding never inherits the applied size of a previous target at the same address (see SurfaceLedger).
+    std::uint64_t             target_generation_ = 0;
     int                          width_       = 0;
     int                          height_      = 0;
     double                       pixel_ratio_ = 1.0;

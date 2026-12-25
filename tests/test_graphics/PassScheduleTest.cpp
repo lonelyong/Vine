@@ -115,14 +115,14 @@ TEST(PassScheduleTest, PassesWithoutDependenciesKeepTheAnnouncedOrder)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
 
     vn::test::registerPassForTest(engine, writingPass(u8"late", colourTarget(), 10, camera));
     vn::test::registerPassForTest(engine, writingPass(u8"early", colourTarget(), -5, camera));
-    engine->frame(engine);
+    engine->frame();
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 2u);
@@ -140,8 +140,8 @@ TEST(PassScheduleTest, AProducerRunsBeforeAConsumerAnnouncedEarlier)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     auto source = colourTarget();
@@ -151,7 +151,7 @@ TEST(PassScheduleTest, AProducerRunsBeforeAConsumerAnnouncedEarlier)
     vn::test::registerPassForTest(engine, consumer); // announced first, stacked first
     vn::test::registerPassForTest(engine, writingPass(u8"producer", source, 100, camera));
 
-    engine->frame(engine);
+    engine->frame();
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 2u);
@@ -168,8 +168,8 @@ TEST(PassScheduleTest, ACycleIsSkippedAndTheRestOfTheFrameStillRuns)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     auto first  = colourTarget();
@@ -184,7 +184,7 @@ TEST(PassScheduleTest, ACycleIsSkippedAndTheRestOfTheFrameStillRuns)
     vn::test::registerPassForTest(engine, b);
     vn::test::registerPassForTest(engine, alone);
 
-    engine->frame(engine);
+    engine->frame();
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 1u) << "only the pass outside the cycle runs";
@@ -205,8 +205,8 @@ TEST(PassScheduleTest, ThePlanKeepsTheDeclarationOrderAndTheFrameTheExecutionOrd
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     auto source = colourTarget();
@@ -217,7 +217,7 @@ TEST(PassScheduleTest, ThePlanKeepsTheDeclarationOrderAndTheFrameTheExecutionOrd
     consumer.inputs   = { ImageInput::byTarget(source) };
     vn::test::registerPassForTest(engine, consumer);
     vn::test::registerPassForTest(engine, writingPass(u8"producer", source, 50, camera));
-    engine->frame(engine);
+    engine->frame();
 
     const FrameTable plan = engine->frameTable();
     ASSERT_EQ(plan.passes.size(), 2u);
@@ -244,8 +244,8 @@ TEST(PassScheduleTest, ATargetsSampleCountTravelsWithItAndDefaultsToOne)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto target = colourTarget();
     EXPECT_EQ(target->samples(), 1u) << "a target nobody configured is single-sample: the default cannot be 0";
@@ -259,7 +259,7 @@ TEST(PassScheduleTest, ATargetsSampleCountTravelsWithItAndDefaultsToOne)
     target->setSamples(4);
     auto camera = vn::make_shared<Camera>();
     vn::test::registerPassForTest(engine, writingPass(u8"msaa", target, 0, camera));
-    engine->frame(engine);
+    engine->frame();
 
     // The count stays the TARGET's through a frame: nothing in the schedule copies it into a pass or a
     // pipeline, so there is exactly one place it can be wrong - and it is the place the host set.
@@ -282,8 +282,8 @@ TEST(PassScheduleTest, AClearOnlyPassRunsBeforeTheConsumerThatSamplesItsTarget)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera  = vn::make_shared<Camera>();
     auto cleared = colourTarget();
@@ -297,7 +297,7 @@ TEST(PassScheduleTest, AClearOnlyPassRunsBeforeTheConsumerThatSamplesItsTarget)
     // The writer draws nothing at all: no camera, so its only effect is the clear it announces.
     vn::test::registerPassForTest(engine, writingPass(u8"clear", cleared, 100, nullptr));
 
-    engine->frame(engine);
+    engine->frame();
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 2u);
@@ -324,8 +324,8 @@ TEST(PassScheduleTest, TheWriterPredicateIsTheShapeOfTheAnnouncement)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<HeadlessBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera  = vn::make_shared<Camera>();
     auto content = vn::test::emptySceneForTest();

@@ -64,13 +64,13 @@ void FrameRunner::runHere(const Job& job)
     ++loop_->frames;
 }
 
-void FrameRunner::submit(Job job)
+bool FrameRunner::submit(Job job)
 {
     if (mode_ == RunnerMode::Inline || onRunnerThread()) {
         // Inline - and a job asked for FROM the engine thread runs where it stands (waiting on itself would deadlock).
         // Neither changes WHAT the job does; only where it runs.
         runHere(job);
-        return;
+        return false;
     }
     std::unique_lock<std::mutex> lock(loop_->mutex);
     // ONE IN FLIGHT: the previous job is finished before this one is handed over - which is also what makes a job that
@@ -80,11 +80,12 @@ void FrameRunner::submit(Job job)
         // A RUNNER A STOP HAS LEFT IS AN INLINE ONE (see stop): the loop takes no new job, so this one runs here.
         lock.unlock();
         runHere(job);
-        return;
+        return false;
     }
     loop_->request     = std::move(job);
     loop_->has_request = true;
     loop_->wake.notify_one();
+    return true;
 }
 
 bool FrameRunner::wait(std::chrono::milliseconds timeout)
@@ -117,12 +118,10 @@ void FrameRunner::waitIdle()
 
 void FrameRunner::run(Job job)
 {
-    submit(std::move(job));
     // WAIT FOR WHAT WAS HANDED OVER, whatever the state is by now: a stop landing between the two must not make the
-    // caller return before its own job ran (the loop drains the request it was woken for). `waitIdle` rather than
-    // the bounded `wait()`: the contract of run() is "returns when done", and a job slower than the default wait
-    // timeout must not look finished while it still runs.
-    if (mode_ == RunnerMode::Threaded && !onRunnerThread()) {
+    // caller return before its own job ran (the loop drains the request it was woken for). A job `submit` ran itself
+    // is already finished, so only a handed-over one is waited for.
+    if (submit(std::move(job))) {
         waitIdle();
     }
 }
@@ -132,31 +131,44 @@ void FrameRunner::stop()
     if (mode_ == RunnerMode::Inline) {
         return;
     }
-    if (loop_->state.load(std::memory_order_acquire) == State::Stopped) {
-        return; // already joined: idempotent
-    }
-    if (loop_->state.load(std::memory_order_acquire) == State::Running) {
-        {
+    {
+        std::unique_lock<std::mutex> lock(loop_->mutex);
+        const State                  phase = loop_->state.load(std::memory_order_acquire);
+        if (phase == State::Stopped) {
+            return; // already joined: idempotent
+        }
+        if (phase == State::Running) {
             // THE INLINE ANSWER LANDS UNDER THE SAME LOCK `submit` DECIDES UNDER (see `accepting` / `submit`): a job
             // submitted from here on runs on the caller's thread, and one already handed over is still run by the loop
             // (it drains the request it was woken for before leaving) - so a job is never accepted and then dropped.
-            const std::lock_guard<std::mutex> lock(loop_->mutex);
             loop_->state.store(State::Stopping, std::memory_order_release);
+            loop_->wake.notify_all();
         }
-        loop_->wake.notify_all();
-    }
-    if (onRunnerThread()) {
-        // A THREAD CANNOT JOIN ITSELF. The loop leaves after the job it is inside; a later stop() from another thread -
-        // the pump's destructor, shutdown - performs the join. This handle destroyed HERE detaches instead (see
-        // ~FrameRunner): the loop holds its own share of the handshake and finishes on its own terms.
-        return;
+        if (onRunnerThread()) {
+            // A THREAD CANNOT JOIN ITSELF. The loop leaves after the job it is inside; a later stop() from another
+            // thread - the pump's destructor, shutdown - performs the join. This handle destroyed HERE detaches
+            // instead (see ~FrameRunner): the loop holds its own share of the handshake and finishes on its own terms.
+            return;
+        }
+        if (loop_->joining) {
+            // ONE JOINER, AND A SECOND STOPPER WAITS FOR IT: two callers on the same runner must not join one
+            // `std::thread` twice. The joiner publishes Stopped under this lock and wakes us here.
+            loop_->joined.wait(lock, [this]() { return loop_->state.load(std::memory_order_acquire) == State::Stopped; });
+            return;
+        }
+        loop_->joining = true;
     }
     if (thread_.joinable()) {
         thread_.join();
     }
-    // A JOINED RUNNER IS AN INLINE ONE (see Loop::state): published after the join, so a waiter that sees it knows the
-    // thread is gone - and `accepting()` already answered false since the stop was asked for.
-    loop_->state.store(State::Stopped, std::memory_order_release);
+    // A JOINED RUNNER IS AN INLINE ONE (see Loop::state): published under the handshake lock, so a stopper waiting on
+    // `joined` sees the state with the flag and a waiter that sees it knows the thread is gone.
+    {
+        const std::lock_guard<std::mutex> lock(loop_->mutex);
+        loop_->state.store(State::Stopped, std::memory_order_release);
+        loop_->joining = false;
+    }
+    loop_->joined.notify_all();
 }
 
 RunnerMode FrameRunner::mode() const noexcept

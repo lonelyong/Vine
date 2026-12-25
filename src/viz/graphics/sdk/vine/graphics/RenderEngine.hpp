@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 #include <vine/Buffer.hpp>
 #include <vine/Object.hpp>
@@ -48,6 +49,7 @@ class FrameRunner;                   // The thread a frame's engine half runs on
 
 } // namespace detail
 
+class FrameUpdate;
 class Light;
 class Material;
 class MaterialInstance;
@@ -217,17 +219,29 @@ enum class FrameThreading : std::uint8_t
  *   (PresentTarget::present). A device that presents nothing presents nothing - a frame is complete
  *   without one.
  * - Drawing itself is delegated to the RenderDevice supplied via setDevice().
- * - EVERY ENTRY THAT CAN RUN HOST CODE HOLDS THIS ENGINE (`graphics-threading.md` 2.21 / C26): a report reaches the
- *   host's sink, and a device call reports through this engine's own route, so both run host code with a verb on the
- *   stack. A host may release its LAST reference from that sink (an engine that is normally released last is still
- *   allowed to be released there), so each such verb takes `const sptr<RenderEngine>& self` - the caller's OWN
- *   handle - and copies it into `const auto keep = self;` for its whole body: the destruction lands when the verb
- *   returns - never underneath it, which was freed memory. The handle is a parameter because a `sptr` cannot be
- *   minted from `this`; an entry with no handle to keep (a value getter) takes none. `frame()` and `prepare()` also
- *   give that reference to the job, so the engine half keeps it too. The VALUE GETTERS (`capabilities`, `device`,
- *   `frameReport`, `diagnosticCount`, ...) take none: they answer a stored value and run no host code. `teardown()`
- *   and `~RenderEngine` take none by necessity: the last reference is already gone there, and a new one would
- *   resurrect a dying object.
+ * - OWNERSHIP AND LIFETIME (`graphics-threading.md` 2.21 / C26): the host owns this engine and keeps it alive for
+ *   every dependent object and callback - RenderArea, SceneView, PassChain, PassRegistry / OutputRegistry /
+ *   DiagnosticsHandle, and every closure they hand in. It is the ROOT and is destroyed LAST. Synchronous callbacks
+ *   (the diagnostic sink, a frame update, an overlay's update / layout step, a resize step, a device route report) are BORROWED:
+ *   they may edit their own object through the documented API, and must not destroy the engine, the object whose
+ *   method is running, or release the engine's last owning handle. `~RenderEngine` waits for a submitted frame and
+ *   joins the frame thread, so the last owning handle may be released on any host thread - never from a callback
+ *   running on this engine's own frame thread. The verbs that can run host code take no `self` parameter: the
+ *   caller's own reference is the contract, not a per-call guard. The narrow handle / area factories (`passes`,
+ *   `outputs`, `diagnostics`, `createArea`) take `self` because they mint a `wptr` observer (C6: a handle is made
+ *   from a handle); an engine that is gone makes those handles answer "gone" instead of reaching into freed memory.
+ * - THREAD [HOST SERIALIZED] (default): unless an entry carries its own `THREAD` bullet, the verb belongs to
+ *   the host/content thread and is not called concurrently with a frame build/answer or a lifecycle verb.
+ * - THREAD READS: the PUBLISHED ANSWER getters (`presentRecord`, `frameResult`, `presentedCamera`, `frameTable`),
+ *   `frameReport` (the backend's published frame books), the atomic diagnostic counts / sink installation, the
+ *   composition snapshots (`device`, `capabilities`, `defaultContentProgram`) and the locked output verbs (`resolve`,
+ *   `transientTarget`, `transientTargetCount`, `publish`, `unpublish`) are readable from any thread at any time.
+ *   `frameDescription()` is not one of them: it reads the one frame value the building/answering thread fills.
+ *   `RenderPass` nodes (`declaration`, `renderTarget`, `drawSize`, `sourceTarget`, ...), `Scene` and content objects
+ *   are CONTENT-THREAD state: a handle returned by `pass` / `passFor` does not make its node safe to read beside a
+ *   compile or a plan edit. Lifecycle verbs (`setDevice`, `initialize`, `shutdown`, `setFrameThreading`) enter the
+ *   frame interval; the other mutators (`setDefaultContentProgram`, `bindSnapshot`, `unbindSnapshot`) run on the
+ *   host/content thread and are not concurrent with a device swap.
  */
 class VN_GRAPHICS_API RenderEngine {
 
@@ -244,13 +258,15 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the pass registry: the ONE table a frame runs from (see PassRegistry).
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: mints a weak observer from the caller's own handle; call it while that handle keeps the engine alive (the returned handle
+     *   carries its own lease).
      * - The narrow contract a recipe (PassChain) depends on: registration, order, content access, and the owner
      *   relation that makes "the chain takes back what it registered" one call. The flat methods below
      *   (`passCount`, `passOrder`, ...) are shorthands for this handle.
      * - The handle carries a lease, so it may outlive the engine: `isValid()` then answers false and every call is
      *   a no-op.
      *
-     * @param self The caller's own handle to this engine, kept alive for the call.
+     * @param self The caller's own handle to this engine; the returned handle observes it weakly (C6).
      * @return A handle over this engine's pass table.
      */
     PassRegistry passes(const sptr<RenderEngine>& self) noexcept;
@@ -258,10 +274,12 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the named-output table (see OutputRegistry).
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: mints a weak observer from the caller's own handle; call it while that handle keeps the engine alive (the returned handle
+     *   carries its own lease).
      * - The narrow contract for `publish` / `resolve` / `unpublish` and the compile's transients; the flat methods
      *   below are shorthands for this handle.
      *
-     * @param self The caller's own handle to this engine, kept alive for the call.
+     * @param self The caller's own handle to this engine; the returned handle observes it weakly (C6).
      * @return A handle over this engine's outputs.
      */
     OutputRegistry outputs(const sptr<RenderEngine>& self) noexcept;
@@ -269,16 +287,22 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the engine's one diagnostic route (see DiagnosticsHandle).
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: mints a weak observer from the caller's own handle; call it while that handle keeps the engine alive (the returned handle
+     *   carries its own lease).
      * - The narrow contract for counting and reporting; a recipe holds this instead of the whole engine, and the
      *   compile-time episode rule is preserved because the handle forwards to the engine's own report path.
      *
-     * @param self The caller's own handle to this engine, kept alive for the call.
+     * @param self The caller's own handle to this engine; the returned handle observes it weakly (C6).
      * @return A handle over this engine's diagnostic route.
      */
     DiagnosticsHandle diagnostics(const sptr<RenderEngine>& self) noexcept;
 
   public:
     /** @brief Gets the bound device.
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: copies the shared handle under the composition state lock; the returned rptr is borrowed and the device creator keeps it
+     *   alive.
      *
      * @return The device, or nullptr when unset.
      */
@@ -287,6 +311,8 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Sets the device used for drawing (see RenderDevice / RenderFrameExecutor).
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: waits for the frame in flight from another host thread and holds the interval across the swap; from the interval holder it
+     *   is refused with `engine.device.refused_from_frame`, changing nothing.
      * - SHARED OWNERSHIP, BORROWED LIFECYCLE AUTHORITY: the engine takes an intrusive reference, so the device
      *   cannot die while this engine still uses it, but it never brings the device up or takes it down - the party
      *   that created the device owns initialize()/shutdown() (see RenderDevice::initialize). That split is what
@@ -305,13 +331,13 @@ class VN_GRAPHICS_API RenderEngine {
      *   (the target a new device makes, or the one bound to the area, is then resolved afresh).
      *
      * @param device Device used for drawing, or null to clear.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void setDevice(sptr<RenderBackend> device, const sptr<RenderEngine>& self);
+    void setDevice(sptr<RenderBackend> device);
 
     /** @brief Installs the sink that receives diagnostics.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: the route swaps the sink under its lock and destroys the replaced callback after releasing it.
      * - The backend reports what it could not serve (rejected geometry, dropped channel, shader fallback,
      *   target it could not build) and the engine reports what it could not wire - both instead of degrading
      *   silently; this is the host's programmatic channel to them (log / overlay / telemetry).
@@ -329,6 +355,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets a COPY of the installed diagnostic sink (empty when unset).
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: returns a copy of the route's current sink.
      * - A copy, because the route may be replaced from another thread at any moment (see Diagnostics): a reference
      *   into its storage would be a handle on something a report is writing.
      *
@@ -343,6 +370,7 @@ class VN_GRAPHICS_API RenderEngine {
      * @brief Gets how many command lists this engine's frames have COLLECTED (one per distinct view).
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: reads the publication store's memo counters under its lock.
      * - The witness of the per-view memo on the engine's side: a frame whose passes share a camera collects once for it
      *   and answers the rest from the memo (see contentCollectReuseCount), which is what "one camera, two passes" must
      *   cost.
@@ -356,6 +384,10 @@ class VN_GRAPHICS_API RenderEngine {
     /**
      * @brief Gets how many collected lists this engine's frames answered from the per-view memo.
      *
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: reads the publication store's memo counters under its lock.
+     *
      * @return Total number of reuses since construction.
      */
     std::uint64_t contentCollectReuseCount() const noexcept;
@@ -363,6 +395,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets how many diagnostics the ENGINE and its DEVICE reported through this engine's route.
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic counter read; no lock and no host callback.
      * - ONE NUMBER, because there is one route: what the engine could not wire and what the backend could
      *   not serve are counted in the same place.
      * - THE HOST IS NOT PART OF IT (see DiagnosticOrigin): a report the layer above injected through
@@ -377,6 +410,10 @@ class VN_GRAPHICS_API RenderEngine {
 
     /** @brief Gets how many diagnostics of @p origin were reported through this engine's route.
      *
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic counter read; no lock and no host callback.
+     *
      * @param origin Origin to count.
      * @return Number of reported diagnostics with that origin.
      */
@@ -385,6 +422,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets how many diagnostics of @p category the ENGINE and its DEVICE reported.
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic counter read; no lock and no host callback.
      * - The same scope as @ref diagnosticCount(): the per-category answer is about what the engine and its
      *   device ran into, not about what the host itself injected.
      *
@@ -396,6 +434,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets whether neither the engine nor its device reported anything.
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: atomic counter read; no lock and no host callback.
      * - The gate a phase asserts on: a steady run that is expected to be uneventful asks this instead of
      *   reading the log. It uses the same scope as @ref diagnosticCount(), so the two answers agree.
      *
@@ -406,42 +445,46 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Reports one problem THE HOST found: counted, and marked with origin Host.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: counts atomically, then invokes a copied sink on the calling thread with no
+     *   lock held; concurrent callers must serialize the sink's own shared state.
      * - THE HOST'S ENTRY, and that is what the origin records: a problem the layer above noticed is real
      *   and belongs on the same route (so the host's sink and the engine's log agree), but it is not an
      *   engine finding - diagnosticCount() leaves it out and diagnosticCount(DiagnosticOrigin::Host) counts
      *   it.
      * - NAMING NO CODE: the caller's sentence is all there is, so this is the migration form the gate
      *   ratchets; a report whose cause is known carries it as a RenderDiagnostic instead.
-     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21 / C26): the sink runs on the caller's thread and
-     *   may release its last reference, so the teardown lands when this call returns - never underneath the report.
+     * - CALLBACK LIFETIME (`graphics-threading.md` 2.21 / C26): the sink runs borrowed on the caller's thread and
+     *   must keep the engine alive; it must not release the engine's last owning handle.
      *
      * @param severity How bad the situation is.
      * @param category What it is about.
      * @param message  Human-readable detail, naming the object it is about.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message, const sptr<RenderEngine>& self);
+    void reportEngineProblem(vn::graphics::DiagnosticSeverity severity, vn::graphics::DiagnosticCategory category, const String& message);
 
     /** @brief Reports one problem as a whole diagnostic (see RenderDiagnostic).
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: counts atomically, then invokes a copied sink on the calling thread with no
+     *   lock held; concurrent callers must serialize the sink's own shared state.
      * - THE FORM THAT CARRIES A CODE: a compile problem names its cause (`engine.compile.*`), its subject (the pass)
      *   and its own severity, so a host can act on it and a test can assert on it rather than on the sentence.
      * - DURING A COMPILE the compile's own checks collect their findings in the pass table and its episode rule
      *   emits the survivors (see `detail::PassTable::reportCompileProblems`); this entry is the host / borrowed-handle
      *   door and reports the diagnostic as it is called.
-     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21 / C26): the sink runs on the caller's thread and
-     *   may release its last reference, so the teardown lands when this call returns - never underneath the report.
+     * - CALLBACK LIFETIME (`graphics-threading.md` 2.21 / C26): the sink runs borrowed on the caller's thread and
+     *   must keep the engine alive; it must not release the engine's last owning handle.
      *
      * @param diagnostic What to report.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic, const sptr<RenderEngine>& self);
+    void reportEngineProblem(const vn::graphics::RenderDiagnostic& diagnostic);
 
 
     /** @brief Attaches this engine to the device it borrows: ready to drive frames.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: waits for the frame in flight from another host thread and attaches under the interval; from the interval holder it
+     *   returns false, reports `engine.initialize.refused_from_frame` once per episode, and changes nothing.
      * - The DEVICE IS NOT INITIALIZED HERE. It belongs to its creator (see RenderDevice::initialize), which brings it
      *   up (and follows a re-announced window) before this call; an engine that brought it up would tear a shared
      *   device down under whoever else is drawing through it.
@@ -451,18 +494,24 @@ class VN_GRAPHICS_API RenderEngine {
      *   window, or "no presentation" for a display-less device), and marks the engine ready. The size announced
      *   before attach is NOT replayed here: the first frame hands it to the target at its head, the same path every
      *   later size takes (see frame()'s engine half).
-     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21 / C26): the device may report through this engine's
-     *   route while it is asked for its target, and the host's sink may release its last reference there; the teardown
-     *   lands when this call returns, after the engine's own ready state is written.
+     * - AN INTERVAL ENTRY like setDevice (`graphics-threading.md` 2.24 / C28): another host thread waits for the
+     *   frame in flight before the attach mutates the surface and readiness; a call from the thread that already
+     *   holds the interval (a hook or a diagnostic sink inside a frame) cannot wait for itself, changes NOTHING and
+     *   returns false, reporting `engine.initialize.refused_from_frame` once per episode.
+     * - CALLBACK LIFETIME (`graphics-threading.md` 2.21 / C26): the device may report through this engine's route
+     *   while it is asked for its target; the host's sink runs borrowed and must keep the engine alive.
      *
-     * @param self The caller's own handle to this engine, kept alive for the call.
-     * @return true when the engine is ready to render; false when it has no device or the device is not up.
+     * @return true when the engine is ready to render; false when it has no device, the device is not up, or the
+     *         call was refused because the calling thread already holds the frame interval.
      */
-    bool initialize(const sptr<RenderEngine>& self);
+    bool initialize();
 
     /** @brief Detaches from the device: unbinds the area's target and stops driving frames.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: waits for an answered frame and joins while holding the lease; another thread mid-build is refused
+     *   (`engine.shutdown.refused_in_flight`), the interval holder is refused (`refused_from_frame`), and nothing is torn down on
+     *   refusal.
      * - THE DEVICE IS NOT SHUT DOWN: it is borrowed (see setDevice), and another engine may still be driving it. Its
      *   creator releases it - a host that also owns the device calls RenderDevice::shutdown() itself.
      * - The area's target is unbound FIRST, because it is one of the device's objects (see
@@ -476,18 +525,19 @@ class VN_GRAPHICS_API RenderEngine {
      *   asked for its own teardown cannot wait for itself, and a half-stopped pump is the state that wedged the engine.
      *   A frame ANSWERED on the thread is waited for, as before.
      * - THE DESTRUCTOR DOES NOT GO THROUGH THIS VERB (`graphics-threading.md` 2.21): a destructor cannot be refused
-     *   and has no later call to retry with, so it tears the session down directly (`teardown`). It can, because
-     *   the frame's entries hold a reference (see `frame` / `prepare`): the last release always happens outside a
-     *   frame, and the engine half's own release happens after its answer was published - the interval is free there
-     *   by construction, not by luck.
-     * @param self The caller's own handle to this engine, kept alive for the call.
+     *   and has no later call to retry with, so it tears the session down directly (`teardown`). A submitted frame
+     *   holds no owning handle, but the destructor waits for it to be answered and joins the frame thread first, so
+     *   the teardown runs with the interval quiet; releasing the last owning handle from the frame thread itself is
+     *   out of contract.
      */
-    void shutdown(const sptr<RenderEngine>& self);
+    void shutdown();
 
     /**
      * @brief States which publication of @p scene this engine draws from now on.
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: states what the NEXT frame takes on the host/content thread; not concurrent with setDevice/initialize/shutdown, and a
+     *   frame already built keeps the publication it took.
      * - THE EXPLICIT HALF OF PUBLISHING. `Scene::publish()` produces the value; this says which value THIS engine's
      *   frames draw. Together they are the whole handoff: a host publishes once, hands the answer over, and a frame
      *   then draws exactly that picture - not whatever the content happened to say when the frame ran.
@@ -515,6 +565,8 @@ class VN_GRAPHICS_API RenderEngine {
      * @brief Withdraws @p scene's override: this engine draws the scene's latest publication again.
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: states what the NEXT frame takes on the host/content thread; not concurrent with setDevice/initialize/shutdown, and a
+     *   frame already built keeps the publication it took.
      * - THE OTHER HALF OF bindSnapshot. Bind states "draw this one instead" and holds until something replaces it, so
      *   without a withdrawal an override would be a one-way door: a host that bound an older publication for an
      *   offscreen bake could never hand the engine back to that scene's live content without destroying the scene.
@@ -534,6 +586,8 @@ class VN_GRAPHICS_API RenderEngine {
      * @brief Prepares the frame the next frame() would build, without running it: a warm-up a host can budget.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: claims the build lease and waits for an answer in flight; another host thread is refused Concurrent and the interval
+     *   holder Reentrant. A prepare takes no frame number and re-checks readiness under the interval.
      * - WHAT IT IS. The frame is COMPILED exactly as frame() compiles it (the declarations are read as they stand,
      *   the same pass value comes out) and its draws are collected the same way, and then the compiled value is
      *   handed to the backend's `prepareFrame` - one wire, two verbs: what `prepare` builds is keyed by the same
@@ -555,19 +609,21 @@ class VN_GRAPHICS_API RenderEngine {
      *   EngineNotReadyReason::Concurrent - the same two answers `frame()` gives, from the same claim.
      * - A prepared identity only helps while it stays the same one: an edit between the call and the frame is a new
      *   identity, and that frame compiles it (correct, and the price of the edit).
-     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21): the compile runs host `describe` hooks, so a host
-     *   that releases its last reference from one is honoured when the call returns - never underneath it.
+     * - CALLBACK LIFETIME (`graphics-threading.md` 2.21): the compile may invoke the diagnostic sink borrowed (its
+     *   collected problems are emitted after the table lock); the sink must keep the engine alive and must not release
+     *   its last owning handle.
      *
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return What the request did, with what it built (see PrepareReport); `outcome` is `NotReady` with `reason`
      *         (`NoDevice` / `NotInitialized` / `Reentrant` / `Concurrent`) when this engine cannot prepare anything
      *         right now.
      */
-    PrepareReport prepare(const sptr<RenderEngine>& self);
+    PrepareReport prepare();
 
     /** @brief Renders one frame (compile, then announce the compiled value, end, swap).
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: claims the interval and waits for the previous answer; another host thread is refused Concurrent and the interval holder
+     *   Reentrant. A NotReady result takes no frame number and advances no clock.
      * - Nothing is drawn when no pass is registered. The frame is COMPILED first (compileFrame): the
      *   declarations are read as they stand - which pass runs when, what its declared inputs resolve to,
      *   what is wrong with the set - and that same pass produces the frame's VALUE (FrameDescription).
@@ -585,23 +641,65 @@ class VN_GRAPHICS_API RenderEngine {
      *   the interval (a hook or a diagnostic sink driving the same engine, see setFrameThreading) is
      *   EngineNotReadyReason::Reentrant, and one from ANOTHER host thread is EngineNotReadyReason::Concurrent.
      *   Nothing is queued - a second frame is not this design's pipeline (`graphics-threading.md` 2.17).
-     * - THE FRAME HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21): the content half, the hooks it runs and
-     *   the engine half the job answers all hold a reference, so a host MAY release its last one from a hook or a
-     *   diagnostic sink - the destruction then lands after the frame's half returned (here for an inline frame, at
-     *   the end of its job on a frame thread), and the teardown it runs always finds the interval free. There is no
-     *   state in which the engine is destroyed underneath a frame that is still using it.
+     * - LIFETIME (`graphics-threading.md` 2.21 / C26): the caller keeps this engine alive for the frame. In
+     *   EngineThread mode a submitted frame's engine half runs on this engine's own thread; the host may release its
+     *   last owning handle on any OTHER thread, and the destructor waits for the frame to be answered and joins the
+     *   thread. A hook or a sink running on the frame thread must not release the engine's last handle.
+     * - READINESS IS RE-CHECKED UNDER THE CLAIMED INTERVAL (`graphics-threading.md` 2.24 / C28): a call that finds the
+     *   engine `NotReady`, including one that lost readiness while claiming the interval, consumes NO frame number and
+     *   advances no frame clock.
+     * - FRAME UPDATES RUN AT THE START OF THE CONTENT HALF (`addFrameUpdate`): after the interval is claimed and the
+     *   previous answer is complete, on the caller's thread, before the frame number and clock advance and before the
+     *   content half compiles; a callback that edits content publishes it for this frame. `prepare()` does not run them.
      *
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see FrameCallOutcome): `status.ran()` when this engine has no frame thread and the frame
      *         was answered before returning, `status.submitted()` when it was handed to one; `NotReady` with
      *         `reason` (`NoDevice` / `NotInitialized` / `Reentrant` / `Concurrent`) when nothing was compiled or handed
      *         over.
      */
-    FrameCallOutcome frame(const sptr<RenderEngine>& self);
+    FrameCallOutcome frame();
+
+    /**
+     * @brief Registers a callback that runs on the content thread at the start of every frame.
+     *
+     * @details
+     * - THE FRAME-START UPDATE POINT: a host adds an object here when content must be refreshed before each frame is
+     *   compiled. `onFrame` runs inside `frame()` on the content thread after the frame interval is claimed and the
+     *   previous frame is answered, and before the frame's content half reads declarations or publications; edits and
+     *   the matching `Scene::publish` / `SceneView::publishContent` therefore belong to THIS frame.
+     * - WORK FROM OTHER THREADS IS DELEGATED HERE: worker threads do not mutate scene, buffer or texture content
+     *   directly. They hand requests to the content thread, which drains them here (the previous frame's engine half
+     *   is already finished, so no in-flight reader touches live bytes while the callback edits).
+     * - PUBLICATION IS THE CALLBACK'S: content edits become this frame's picture only when published before
+     *   `onFrame` returns (see `Scene::publish` / `SceneView::publishContent`). `prepare()` does not run frame updates.
+     * - ORDER AND LIFETIME: callbacks run in registration order, and one frame runs the list as it stood at its
+     *   start - a callback may add or remove for the next frame. null is ignored; adding the same pointer twice is one
+     *   registration. The pointer is BORROWED and content-thread state: keep the object alive until removed (or until
+     *   the engine is done) and do not destroy the engine or release its last owning handle from the callback.
+     * - THREAD [CONTENT THREAD]: registration, removal and invocation belong to the content thread.
+     *
+     * @param update The callback to run, or null to ignore.
+     */
+    void addFrameUpdate(rptr<FrameUpdate> update);
+
+    /**
+     * @brief Removes a callback registered with @ref addFrameUpdate.
+     *
+     * @details
+     * - Removing one that is not registered is a no-op. A callback removed while a frame is already running its
+     *   update list still finishes that frame (the frame walks the snapshot taken when it started) and is absent from
+     *   the next one.
+     * - THREAD [CONTENT THREAD]: mutates the content thread's callback list.
+     *
+     * @param update The callback to remove.
+     */
+    void removeFrameUpdate(rptr<FrameUpdate> update);
 
     /** @brief Chooses where the engine half of each frame runs (see FrameThreading).
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: waits for an answer in flight when switching inline; refuses another host thread mid-build (RefusedInFlight) and the
+     *   interval holder (RefusedFromFrame), leaving the mode unchanged.
      * - A LIFETIME DECISION, made once: switching to EngineThread starts this engine's frame thread, switching back to
      *   Inline stops and joins it. The switch takes the frame interval first, and joining still waits for an answer
      *   that is already in flight, so a host may switch between frames (not from inside a FrameUpdate::onFrame() call).
@@ -619,14 +717,17 @@ class VN_GRAPHICS_API RenderEngine {
      *   and only the publications, the surface's window half and the device are touched on the other side.
      *
      * @param mode Where to run the engine half.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return Which of the three answers this call got (see FrameThreadingOutcome): the mode is the one asked for, or
      *         a frame refused the switch and @ref status names the reason (`G4`).
      */
-    FrameThreadingOutcome setFrameThreading(FrameThreading mode, const sptr<RenderEngine>& self);
+    FrameThreadingOutcome setFrameThreading(FrameThreading mode);
 
     /**
      * @brief Gets where the engine half of a frame runs (Inline until setFrameThreading says otherwise).
+     *
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: reads the pump's atomic mode fact.
      *
      * @return Where the engine half of a frame runs (Inline until setFrameThreading says otherwise).
      */
@@ -635,6 +736,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the id of the last frame this engine built (0 before the first one).
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: reads the last handed-out frame id atomically.
      * - The number a host hands to waitForFrame: it is the same number the frame carried, so "wait for the frame I just
      *   asked for" is `waitForFrame(frameNumber())`.
       *
@@ -645,23 +747,35 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Waits until frame @p number has been answered (executed and presented, or refused by the device).
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: waits on the pump's answer condition; returns false at once from the thread building/answering that frame or for an id
+     *   never handed out.
      * - THE BOUNDED EXPLICIT WAIT OF THIS CLASS (design 2.12): `frame()` never waits for the device, so a host that
      *   needs "this frame is on screen" - a screenshot, a benchmark, shutdown - says so here. A lifecycle change that
      *   needs the interval quiet (an attach) has its own unbounded wait (waitBetweenFrames), and a pass-table change
      *   its own (PlanWait::Wait).
      * - Inline it is a no-op that answers true for every frame already built, because those were answered inside
      *   `frame()`.
-     * - It does not start a frame, and it does not spin: it waits on the frame thread's own completion signal.
-     * - A CALL FROM THE ENGINE'S OWN FRAME THREAD ANSWERS FALSE AT ONCE: the frame it would wait for is the one the
-     *   caller is inside, so waiting would be the thread waiting for itself.
+     * - It does not start a frame, and it does not spin: it waits on the pump's answer condition, which is published
+     *   when that frame is answered - whether its answer comes from this thread (inline) or the engine thread. A
+     *   number the pump has already handed out can therefore be waited for while its content half is still building,
+     *   not only after it was handed to an engine thread.
+     * - A CALL FROM THE THREAD THAT IS BUILDING OR ANSWERING THAT FRAME ANSWERS FALSE AT ONCE: the content thread
+     *   holding this pump's build (a hook or a sink), and the engine thread answering it, are the same frame the
+     *   caller is inside, so waiting would be the thread waiting for itself. A number this pump never handed out also
+     *   answers false at once, rather than burning the timeout.
      *
      * @param number  The frame id to wait for (see frameNumber).
      * @param timeout How long to wait.
-     * @return true when that frame has been answered, false on timeout (or when it was never built).
+     * @return true when that frame has been answered, false on timeout (or when it was never built, or from the
+     *         thread that is building/answering it).
      */
     bool waitForFrame(std::uint64_t number, std::chrono::milliseconds timeout = std::chrono::milliseconds(5000));
 
     /** @brief Waits until the last frame this engine built has been answered (see waitForFrame).
+     *
+     *
+     * @details
+     * - THREAD [ANY-THREAD WAIT]: the no-number form: waits for the last frame built to be answered, with the same self-wait and unknown-id answers.
      *
      * @param timeout How long to wait.
      * @return true when it has been answered, false on timeout.
@@ -672,6 +786,8 @@ class VN_GRAPHICS_API RenderEngine {
      * @brief Waits until no frame is being built or answered: the state between two frames.
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: waits for the interval to go quiet; returns immediately when the caller already holds the interval (a hook or a sink
+     *   inside a frame).
      * - THE WAIT FOR A LIFECYCLE CHANGE THAT MUST NOT LAND IN A FRAME - an attach that moves the device's surface, a
      *   session's first picture. It takes NO timeout and answers no value: a frame that outlasts any bound is still
      *   a frame the change must not land in (`graphics-threading.md` 2.12), so a bound here would only turn "wait
@@ -718,6 +834,10 @@ class VN_GRAPHICS_API RenderEngine {
     /**
      * @brief Gets what became of the last answered frame's picture (see PresentRecord).
      *
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: reads one packed atomic word (frame id and outcome).
+     *
      * @return What became of the last answered frame's picture (see PresentRecord).
      */
     PresentRecord presentRecord() const noexcept;
@@ -725,6 +845,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets what the last ANSWERED frame was: its picture, the world it saw, and what it cost (see FrameResult).
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: copies the last answered frame result under its answer lock.
      * - ONE ANSWER FOR ONE FRAME. Every field describes the frame that produced it, and the whole value is written once,
      *   when that frame is answered - so a host reading while the next frame is being recorded never sees this frame's
      *   id beside the last frame's picture.
@@ -746,6 +867,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the camera the last ANSWERED frame's picture was taken with, when something presents this area.
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: reads the last answered frame result; nullopt before an answer or when no presenting camera was captured.
      * - The value a pointer query should aim with (design graphics-threading.md N17): the camera moves on the content's
      *   side and takes effect at once, while the picture on screen is the frame answered last - one frame behind when
      *   the engine half runs elsewhere. Aiming with the LIVE camera asks about a pose nobody has seen yet, which shows
@@ -764,6 +886,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the width the frame is laid out on, as the host announced it (see RenderArea::resize).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: reads the area's announcement on the content thread; not an any-thread snapshot.
      * - The surface's shape is the one number a builder or a host needs from the engine while it is assembling
      *   passes (BuiltinPipeline::build lays its targets out on it). It is not a per-frame value: it changes when the
      *   surface is resized, and everything that reads it reads the same fact.
@@ -779,6 +902,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the height the frame is laid out on (see areaWidth).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: reads the area's announcement on the content thread; not an any-thread snapshot.
      * - The other axis of `areaWidth()`: same owner, same announcement, same content thread.
      *
      * @return Height in the units the host announced (0 until the first resize).
@@ -788,6 +912,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the context of the frame the engine is about to build (see FrameContext).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: reads the content-side frame clock and area announcement on the content thread.
      * - THE ONE VALUE THE PER-FRAME WORK SHARES: the host composes nothing, it asks once and hands the answer to
      *   `SceneView::update` / `PassChain::update`, which pass the same value to every object of that frame
      *   (`FrameUpdate::onFrame`).
@@ -801,6 +926,9 @@ class VN_GRAPHICS_API RenderEngine {
      *   `frame()` - the value a consumer of "how fast is the loop running" wants, and the price of keeping this call
      *   free of side effects. It is wall-clock; a host that needs a fixed step keeps its own clock.
      *
+     * - CONTENT-THREAD READ: the frame clock and the area's announcement are content-side state; this is not an
+     *   any-thread snapshot (the per-frame `FrameContext` handed to a frame update is).
+     *
      * @return The frame's context; `frame_number` is the next frame id (`frameNumber() + 1`, 1 before any frame
      *         ran), and the area fields are empty when no host announced a surface yet.
      */
@@ -809,6 +937,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets what the device can do, as one value (see RenderDevice::capabilities).
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: copies the device handle under the composition lock, then asks the device; the local copy keeps it alive for the call.
      * - The answer is the DEVICE's own, `presentation` included: "can this session show frames somewhere"
      *   is a device property, so a host reads ONE value from ONE object. The engine itself asks the same
      *   value where a capability decides how a frame is driven (see frame()).
@@ -821,6 +950,8 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the device's own report about its frames (see RenderFrameExecutor::frameReport).
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: holds the composition lock across the backend's published-books read, so a concurrent setDevice cannot return the driver
+     *   before the read.
      * - The frame half of the device is the only place that knows how a frame went; one question, one
      *   answer - the frame that just ended, what is retained, and where the frame clock is, with the parts
      *   this device does not keep left disengaged rather than reading as zeros.
@@ -832,6 +963,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the order a registered pass runs at in this engine's frame.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock and returns a value.
      * - The order lives in the ENGINE (a plan states it), not on the pass, so this is the one way to
      *   ask where it sits - and an answer doubles as the liveness query: a removed pass answers nothing, so
      *   an answer IS the pass being in the frame.
@@ -847,6 +979,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets what a frame of this engine consists of: the passes it runs, in order.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock and copies the last answered costs; returned rows name borrowed pass nodes.
      * - The table is COMPILED from the registered passes (see compileFrame); every frame compiles its own,
      *   so the answer is the last frame's table - what the ENGINE announced for it - or, before any
      *   frame, the table the current declarations would compile to. Both are the same compile, so a report
@@ -869,6 +1002,8 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Applies @p plan to this engine's pass table, diffing it by pass name.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: decides and applies under the phase gate; PlanWait::Refuse answers Busy while a frame records, PlanWait::Wait waits for
+     *   the answer (the interval holder is still refused Busy); an invalid or refused plan changes nothing.
      * - WHAT CHANGES: a name the engine does not have is added, a name it has is updated IN PLACE (the pass
      *   node survives, so the backend state keyed by it - pipeline variant, retained set, timing - does not
      *   have to be rebuilt), and a name the plan no longer states is removed (its backend state and owned
@@ -879,8 +1014,8 @@ class VN_GRAPHICS_API RenderEngine {
      *   PassDesc states is adopted as the pass' new declaration.
      * - THE PLAN'S VOCABULARY IS `DrawKind` (Scene / Fullscreen), and the node built from a declaration is the built-in
      *   of its kind: a custom pass CLASS (a subclass overriding `describe()`) is not registrable - what is custom
-     *   about a picture is stated as data (a program override, a viewport, a depth band, a hook). There is no
-     *   custom-kind registry (`G8`).
+     *   about a picture is stated as data (a program override, a viewport, a depth band, a declared input). There is
+     *   no custom-kind registry (`G8`).
      * - THE WHOLE PLAN IS CHECKED FIRST (see validatePlan) and a plan with ANY problem is applied ENTIRELY
      *   or not at all: a half-applied table would be a state nobody declared.
      * - A PASS THE PLAN DOES NOT NAME IS REMOVED (the whole-session form; a scoped plan removes nothing). A pass
@@ -895,29 +1030,31 @@ class VN_GRAPHICS_API RenderEngine {
      *   be answered and then applies, and is refused only from inside that frame.
      *
      * @param plan The plan to apply (see Plan).
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see PlanResult): applied, invalid (with every problem), or refused with a reason.
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const sptr<RenderEngine>& self);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan);
 
     /** @brief Applies @p plan, doing what @p wait states when a frame is being built or answered (see applyPlan).
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: decides and applies under the phase gate; PlanWait::Refuse answers Busy while a frame records, PlanWait::Wait waits for
+     *   the answer (the interval holder is still refused Busy); an invalid or refused plan changes nothing.
      * - THE WAITING FORM OF THE WHOLE-SESSION APPLY: with #PlanWait::Wait the call waits for the frame in flight to
      *   be answered and applies the plan between frames (refused only from inside that frame, which cannot wait for
-     *   itself); with #PlanWait::Refuse it is exactly `applyPlan(plan, self)`.
+     *   itself); with #PlanWait::Refuse it is exactly `applyPlan(plan)`.
      *
      * @param plan The plan to apply (see Plan).
      * @param wait What the call does when a frame is being built or answered (see PlanWait).
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see PlanResult).
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, PlanWait wait, const sptr<RenderEngine>& self);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, PlanWait wait);
 
     /**
      * @brief Applies @p plan as @p owner's rows: an upsert that leaves every other contributor's rows alone.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: decides and applies under the phase gate; PlanWait::Refuse answers Busy while a frame records, PlanWait::Wait waits for
+     *   the answer (the interval holder is still refused Busy); an invalid or refused plan changes nothing.
      * - WHAT A SCOPED PLAN IS FOR. One engine is drawn by several contributors (a view's chain, a demo's own passes,
      *   a host's overlay), and each states its own rows. A scoped apply resolves the plan against the rows @p owner
      *   already has: a name it already owns is updated IN PLACE (the node, and every backend state keyed by it,
@@ -944,31 +1081,32 @@ class VN_GRAPHICS_API RenderEngine {
      * @param owner The contributor the rows belong to (an identity; null means the whole session, see above).
      * @param scope What to do with this owner's rows the plan does not name (see PlanScope; meaningless without an
      *              owner, where the whole-session form always replaces).
-     * @param self  The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see PlanResult): applied, invalid (with every problem), or refused with a reason.
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, const sptr<RenderEngine>& self);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope);
 
     /** @brief Applies @p plan as @p owner's rows, doing what @p wait states when a frame is being built or answered.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: decides and applies under the phase gate; PlanWait::Refuse answers Busy while a frame records, PlanWait::Wait waits for
+     *   the answer (the interval holder is still refused Busy); an invalid or refused plan changes nothing.
      * - THE WAITING FORM OF THE SCOPED APPLY: with #PlanWait::Wait the call waits for the frame in flight to be
      *   answered and applies the plan between frames (refused only from inside that frame, which cannot wait for
-     *   itself); with #PlanWait::Refuse it is exactly `applyPlan(plan, owner, scope, self)`.
+     *   itself); with #PlanWait::Refuse it is exactly `applyPlan(plan, owner, scope)`.
      *
      * @param plan  The rows this contributor states (see Plan).
      * @param owner The contributor the rows belong to (see applyPlan).
      * @param scope What to do with this owner's rows the plan does not name (see PlanScope).
      * @param wait  What the call does when a frame is being built or answered (see PlanWait).
-     * @param self  The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see PlanResult).
      */
-    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, PlanWait wait, const sptr<RenderEngine>& self);
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, PlanWait wait);
 
     /**
      * @brief Finds the registered pass whose name is @p name.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock and returns a borrowed node handle; the node's own accessors remain CONTENT THREAD state.
      * - THE LOOKUP A PLAN IS APPLIED WITH: a plan identifies a pass by its name, so this is how a host finds the node
      *   it stated (the handle the old addPass family used to return).
      *
@@ -981,6 +1119,7 @@ class VN_GRAPHICS_API RenderEngine {
      * @brief Finds the pass @p owner stated under @p name.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock and returns a borrowed node handle; the node's own accessors remain CONTENT THREAD state.
      * - THE UNAMBIGUOUS LOOKUP. `pass(name)` answers the first row with that name; a plan's identity is
      *   `(owner, name)` on the scoped form (see applyPlan), so a contributor that reads its own rows back has to say
      *   whose they are - two views of one engine may each have a "main".
@@ -994,6 +1133,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Answers the Plan this engine runs, as a value (the inverse of applyPlan).
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock and returns a value copy.
      * - Built from the registered passes, each one stating its EFFECTIVE order, so `applyPlan(engine.plan())`
      *   is a no-op: the plan read back reproduces the pass table.
      * - THE ONE PRECONDITION IS A NAME. A plan identifies each pass by its name (`Plan`), and an empty name cannot be
@@ -1011,6 +1151,7 @@ class VN_GRAPHICS_API RenderEngine {
      * @brief Answers the rows one contributor stated, as a value (the scoped inverse of applyPlan(plan, owner)).
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock and returns a value copy.
      * - A scoped plan speaks only for its own entries, so reading them back is `planFor(owner)` - `plan()` is the
      *   whole table and cannot say which entry belongs to whom.
      *
@@ -1022,6 +1163,8 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets the frame the last compile produced, as a value (see FrameDescription).
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: borrowed reference to the frame value the current build/answer fills; wait for the answer before reading it from another
+     *   thread.
      * - THE FRAME THE ENGINE IS ABOUT TO RUN, in the form a backend consumes: every enabled pass in
      *   EXECUTION order (the engine's own stable topological sort) with its identity, order, resolved inputs
      *   and what it issues - assembled by the compile, before anything is dispatched. Read it to see exactly
@@ -1042,10 +1185,10 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Gets how many transient targets the current plan hands out (see PassDesc::target.name).
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the image-table lock and returns one instant count.
      * - The witness of the compile owning transient storage: one per DISTINCT transient a frame declares
      *   (same identity and shape = ONE shared target), it does not grow with the frame count, and a shape
      *   change replaces rather than adds.
-     * - ANY THREAD, INCLUDING DURING A FRAME (C23): the count is one instant of a table the compile may be rewriting.
      *
      * @return Number of live transient targets.
      */
@@ -1055,14 +1198,15 @@ class VN_GRAPHICS_API RenderEngine {
      * (PassDesc::target.name).
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the image-table lock and returns a borrowed target; the next compile may replace or retire it.
      * - A declared transient is owned by the compile, so this is how its OWNER reaches it (to preview it,
      *   read it back, or state a relationship the declaration cannot - "this target borrows that transient's
      *   depth" is a composition, RenderTarget::shareDepth its mechanism).
      * - The answer is the instance live NOW: re-ask after a pass-table change, because a transient is REPLACED
      *   when its declared shape moves (PassDesc::target.shape) - a handle kept across a resize describes a
      *   target the compile has already let go.
-     * - ANY THREAD, INCLUDING DURING A FRAME (`G4` / C23): the lookup takes the table's lock, and the answer is
-     *   BORROWED - what is guaranteed is "the instance that was live at this instant", not its survival.
+     * - The answer is BORROWED: what is guaranteed is "the instance that was live at this instant", not its
+     *   survival.
      *
      * @param identity Identity a pass declared (its target name).
      * @return The target, or null when nothing declares that identity (including every call before the
@@ -1073,6 +1217,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Sets the DEFAULT program for content: what a drawable naming none of its own gets.
      *
      * @details
+     * - THREAD [HOST SERIALIZED]: safe while a frame runs; serialize it with setDevice/initialize/shutdown. The backend is called with no engine lock held.
      * - A default, not an override: a drawable's own program (DrawItem::program, Geometry::setProgram,
      *   StateNode::setProgram) still wins. The name says so - "setContentProgram" would read as "shade all
      *   content with this".
@@ -1081,17 +1226,21 @@ class VN_GRAPHICS_API RenderEngine {
      * - SAFE WHILE A FRAME IS IN FLIGHT (`G4` / C23): the program is taken as a VALUE here (its description, not the
      *   live object) and the backend reads it under its own lock, so a host may switch the default shading while a
      *   frame runs - the same family as the `publish` table, while `releaseContent` parks what it drops instead.
+     *   SERIALISED WITH LIFECYCLE CHANGES: call it on the host/content thread, never concurrently with `setDevice`,
+     *   `initialize` or `shutdown` (the session it forwards to changes in those verbs).
      * - The engine's default is forwardProgram(): a NAMED program, chosen once in the constructor - not a
      *   lookup that hides which shading a scene gets. Hand it flatForwardProgram() to shade flat, or null to
      *   decline: content without its own program is then reported and not drawn, never shaded with something
      *   the host did not name.
      *
      * @param program Program to use, or null for none.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void setDefaultContentProgram(sptr<const ShaderProgram> program, const sptr<RenderEngine>& self);
+    void setDefaultContentProgram(sptr<const ShaderProgram> program);
 
     /** @brief Gets the default content program.
+     *
+     * @details
+     * - THREAD [ANY-THREAD VALUE]: returns a copy taken under the composition state lock.
      *
      * @return The program, or null when content without its own program is declined.
      */
@@ -1100,6 +1249,8 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Releases the device's GPU residency of a content object the host still owns.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
+     *   and may report through a borrowed callback.
      * - The object remains valid and keeps its revision; the next frame that names it uploads, compiles or
      *   builds its tables again. This is the explicit release for a host under memory pressure that still
      *   wants to keep its logical content.
@@ -1107,62 +1258,77 @@ class VN_GRAPHICS_API RenderEngine {
      *   buffers a geometry reads and materials (Material / MaterialInstance, which keep no per-material GPU state:
      *   their values are packed into each draw's uniform buffer). The release is scheduled through the backend's
      *   retirement queue (see RenderDevice::releaseContent), not done synchronously.
-     * - ANY THREAD, INCLUDING DURING A FRAME: the objects leave the tables at once and are destroyed only when the
-     *   device proves no submission names them, so a release that lands while a frame is being recorded is exactly the
-     *   case this shape exists for (see RenderDevice::releaseContent). It is not a between-frames verb.
+     * - The objects leave the tables at once and are destroyed only when the device proves no submission names them,
+     *   so a release that lands while a frame is being recorded is the covered case (see RenderDevice::releaseContent).
+     *   It is not a between-frames verb.
      * - It names the value the object has CACHED (`Geometry::cachedDescription()` / `ShaderProgram::cachedDescription()`)
      *   and never builds one, so it allocates nothing and writes no cache: a revision nobody has described has nothing
      *   resident, and a superseded revision ends at the frame end that finds its value ended.
-     * - IT HOLDS THIS ENGINE ALIVE (`graphics-threading.md` 2.21 / C26): the backend may report through this engine's
-     *   route while it releases, and the host's sink may release its last reference there; the teardown lands when
-     *   this call returns.
+     * - CALLBACK LIFETIME (`graphics-threading.md` 2.21 / C26): the backend may report through this engine's route
+     *   while it releases; the host's sink runs borrowed and must keep the engine alive.
      *
      * @param content Content object to evict; null is refused.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the object was recognized and the release was accepted; false when it is not content,
      *         no device is bound, or the backend cannot park the release safely.
      */
-    bool releaseContent(rptr<const Object> content, const sptr<RenderEngine>& self);
+    bool releaseContent(rptr<const Object> content);
 
     /**
      * @brief Releases the GPU residency of a material asset (recognized no-op: materials keep no GPU table).
      *
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
+     *   and may report through a borrowed callback.
+     *
      * @param material The material asset.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the release was accepted; false when no device is bound.
      */
-    bool releaseContent(const Material& material, const sptr<RenderEngine>& self);
+    bool releaseContent(const Material& material);
 
     /**
      * @brief Releases the GPU residency of a material instance (recognized no-op: materials keep no GPU table).
      *
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
+     *   and may report through a borrowed callback.
+     *
      * @param instance The material instance.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the release was accepted; false when no device is bound.
      */
-    bool releaseContent(const MaterialInstance& instance, const sptr<RenderEngine>& self);
+    bool releaseContent(const MaterialInstance& instance);
 
     /** @brief Releases the GPU residency of the streams a geometry reads from @p buffer (see RenderDevice).
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
+     *   and may report through a borrowed callback.
      * - The geometry that reads the buffer is NOT touched: only the GPU copy goes, and the next frame that draws
      *   it uploads the stream again. To drop every stream of a geometry, release the Geometry.
      *
      * @param buffer Vertex or instance stream buffer.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the buffer was recognized and the release was accepted.
      */
-    bool releaseContent(const vn::Buffer<float>& buffer, const sptr<RenderEngine>& self);
+    bool releaseContent(const vn::Buffer<float>& buffer);
 
     /** @brief Releases the GPU residency of the index stream read from @p buffer (see RenderDevice).
      *
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: copies the device snapshot under the composition lock and calls the device's release verb, which locks/parks internally
+     *   and may report through a borrowed callback.
+     *
      * @param buffer Index buffer.
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return true when the buffer was recognized and the release was accepted.
      */
-    bool releaseContent(const vn::Buffer<std::uint32_t>& buffer, const sptr<RenderEngine>& self);
+    bool releaseContent(const vn::Buffer<std::uint32_t>& buffer);
 
     /** @brief Gets the number of registered passes.
+     *
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock.
      *
      * @return Number of rows in the engine's pass table.
      */
@@ -1171,6 +1337,8 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Rebinds which scene a registered pass renders.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: decides and applies under the phase gate; PlanWait::Refuse answers Refused while a frame records, PlanWait::Wait waits for
+     *   the answer; an unregistered pass answers NotRegistered and changes nothing.
      * - The binding is written into the pass' declaration (`PassDesc::content`) - the same one storage a plan writes
      *   and the compile reads.
      * - A SHAPE CHANGE LIKE A PLAN (`G4` / C20): refused with `ContentBindOutcome::Status::Refused` while this engine
@@ -1181,28 +1349,32 @@ class VN_GRAPHICS_API RenderEngine {
      *
      * @param pass    Pass in the engine's table (an empty handle answers NotRegistered).
      * @param content New content scene; null clears the binding (a base scene pass then draws nothing).
-     * @param self The caller's own handle to this engine, kept alive for the call.
      * @return Which of the three answers this call got (see ContentBindOutcome): the declaration now states
      *         @p content, no such pass is registered, or a frame refused the change.
      */
-    [[nodiscard]] ContentBindOutcome bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, const sptr<RenderEngine>& self);
+    [[nodiscard]] ContentBindOutcome bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content);
 
     /** @brief Rebinds which scene @p pass renders, doing what @p wait states when a frame is being built or answered.
      *
      * @details
+     * - THREAD [INTERVAL ENTRY]: decides and applies under the phase gate; PlanWait::Refuse answers Refused while a frame records, PlanWait::Wait waits for
+     *   the answer; an unregistered pass answers NotRegistered and changes nothing.
      * - THE WAITING FORM OF THE CONTENT BIND: with #PlanWait::Wait the call waits for the frame in flight to be
      *   answered and rebinds between frames (refused only from inside that frame, which cannot wait for itself);
-     *   with #PlanWait::Refuse it is exactly `bindPassContent(pass, content, self)`.
+     *   with #PlanWait::Refuse it is exactly `bindPassContent(pass, content)`.
      *
      * @param pass    Pass in the engine's table (an empty handle answers NotRegistered).
      * @param content New content scene; null clears the binding.
      * @param wait    What the call does when a frame is being built or answered (see PlanWait).
-     * @param self    The caller's own handle to this engine, kept alive for the call.
      * @return Which of the three answers this call got (see ContentBindOutcome).
      */
-    [[nodiscard]] ContentBindOutcome bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, PlanWait wait, const sptr<RenderEngine>& self);
+    [[nodiscard]] ContentBindOutcome bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, PlanWait wait);
 
     /** @brief Gets the content scene a registered pass renders.
+     *
+     *
+     * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the pass-table lock and returns a borrowed scene handle from the node's declaration.
      *
      * @param pass Pass in the engine's table (an empty handle answers nullptr).
      * @return The bound content, or nullptr when the pass has none or is not registered.
@@ -1212,6 +1384,8 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Binds a render target to a published output name (a standing host binding).
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the image-table lock; a frame already building keeps the bindings its head took, so the change lands on the next
+     *   frame.
      * - The binding KEEPS until unpublish() (or another publish() replaces it) - unlike a pass' output,
      *   which is published once per frame: a host has no per-frame hook to re-publish from, so its binding
      *   must not be tied to a frame.
@@ -1222,24 +1396,21 @@ class VN_GRAPHICS_API RenderEngine {
      *   target is published or unpublish() withdraws the name) instead of ignored - the host would
      *   otherwise believe the name is served.
      *
-     * - ANY THREAD, INCLUDING DURING A FRAME (`G4` / C23): the table is locked for the insert, and a frame already
-     *   being built answers the binding its head took - the swap lands on the next frame instead of making one frame
-     *   see two answers.
      *
      * @param name   Output name consumers resolve against.
      * @param target Target to bind (a reference is kept; null is reported).
-     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void publish(const String& name, sptr<RenderTarget> target, const sptr<RenderEngine>& self);
+    void publish(const String& name, sptr<RenderTarget> target);
 
     /** @brief Looks up a published render target by output name.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the image-table lock; the returned target is borrowed from the binding or the pass publication.
      * - A pass' publication from THIS frame wins over a host binding of the same name (the pass ran and its
      *   content is this frame's); otherwise a standing host binding answers.
-     * - ANY THREAD, INCLUDING DURING A FRAME (`G4` / C23): the tables it walks are locked, so a lookup racing a
-     *   compile or another host's publish never tears. The answer is BORROWED - the target is kept alive by the
-     *   binding it came from (or by the pass that published it), not by the value handed back.
+     * - The tables it walks are locked, so a lookup racing a compile or another host's publish never tears. The
+     *   answer is BORROWED - the target is kept alive by the binding it came from (or by the pass that published it),
+     *   not by the value handed back.
      *
      * @param name Output name to look up.
      * @return The published target, or nullptr when nothing is published under @p name.
@@ -1249,11 +1420,10 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Removes a HOST binding: the standing target published under @p name is withdrawn.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: takes the image-table lock; a frame already building keeps the bindings its head took.
      * - A PASS' PUBLICATION IS NOT A HOST BINDING: it lives only for the frame that compiled it and is replaced or
      *   dropped at the next compile, so unpublishing a name only removes the host's standing binding; a pass output
      *   of the same name still serves this frame until the next frame is built.
-     * - ANY THREAD, INCLUDING DURING A FRAME: the same rule as `publish` (C23) - a withdrawal is a table edit, and
-     *   the frame that already took its bindings keeps answering them until it is answered.
      *
      * @param name Output name to remove (no-op when not published).
      */
@@ -1262,6 +1432,7 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Creates the ONE render area this engine drives (see RenderArea).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: content-thread setup before frames; the host serializes it with lifecycle verbs, and the engine owns the area.
      * - ONE ENGINE, ONE AREA, OWNED HERE: the engine keeps the area it created, so the 1:1 relation has an owner
      *   instead of a paragraph of documentation, and the host holds a handle to the same object (dropping it does
      *   not destroy the area; the engine does). Filament's `Engine` and its `SwapChain`, and O3DE's `WindowContext`,
@@ -1270,10 +1441,11 @@ class VN_GRAPHICS_API RenderEngine {
      *   picture for one frame (they draw over each other, and only one's target is the frame's default framebuffer)
      *   while the other's size quietly drove the passes. A host that wants a second window builds a second engine; a
      *   device may serve several.
-     * - The area outlives its host handle and never outlives the engine: an area a host kept after dropping the
-     *   control that owned the engine dies with the engine, so no path here can reach freed memory.
+     * - The ENGINE OWNS the area it created; a host handle keeps it alive too, and the area observes this engine
+     *   weakly: an area a host kept after the engine is gone answers "no presentation" instead of reaching into freed
+     *   memory (the same weak-observer rule as the narrow handles).
      *
-     * @param self The caller's own handle to this engine, kept alive for the call.
+     * @param self The caller's own handle to this engine; the area observes it weakly (C6).
      * @return The area this engine now drives, or nullptr when it already drives one (reported once).
      */
     [[nodiscard]] sptr<RenderArea> createArea(const sptr<RenderEngine>& self);
@@ -1304,7 +1476,7 @@ class VN_GRAPHICS_API RenderEngine {
      */
     void compileFrame(detail::EngineFrame& frame);
 
-    /** @brief Builds ONE frame's content half into @p frame (the pump's slot for this frame). */
+    /** @brief Builds ONE frame's content half into @p frame (the pump's one frame value). */
     void buildContentHalf(detail::EngineFrame& frame);
 
     /** @brief Runs the frame's ENGINE half: the window half of the size, the expansion of every draw, execute/present.
@@ -1312,12 +1484,12 @@ class VN_GRAPHICS_API RenderEngine {
      * @details
      * - The seam `buildContentHalf` hands over (see `.ai/design/graphics-threading.md` 2.12): it touches the publications,
      *   the target and the device - never the content - so it is what runs on the engine thread.
-     * - It takes the frame EXPLICITLY instead of reading a member: by the time it runs, the content half may already
-     *   be filling the other slot.
+     * - It takes the frame EXPLICITLY instead of reading a member: the build and the answer are two calls on one
+     *   value with the hand-over between them, so passing the value is the seam.
      * - The size it hands the window half is the one the frame was LAID OUT on, not the surface's current size: an
      *   announcement that arrived while the frame was being built belongs to the next frame.
      *
-     * @param frame The frame value to answer (borrowed; it outlives the call because it is one of this engine's slots).
+     * @param frame The frame value to answer (borrowed; it outlives the call because it is the pump's frame value).
      */
     void runEngineHalf(detail::EngineFrame& frame);
 
@@ -1342,7 +1514,7 @@ class VN_GRAPHICS_API RenderEngine {
      * - The failure is reported as `engine.frame.failed` and answered with #PresentOutcome::Failed: the frame is
      *   complete, the waiter wakes, and the picture is known not to have been drawn.
      *
-     * @param frame The frame value to answer (borrowed; one of this engine's slots).
+     * @param frame The frame value to answer (borrowed; one of the pump's one frame value).
      */
     void answerEngineHalf(detail::EngineFrame& frame);
 
@@ -1401,9 +1573,23 @@ class VN_GRAPHICS_API RenderEngine {
      *   memory exhaustion that destructor terminates - the cost of never dropping a take-back.
      *
      * @param owner Owner whose passes are taken back (null is a no-op: unowned passes belong to whoever added them).
-     * @param self The caller's own handle to this engine, kept alive for the call.
      */
-    void removePassesOwnedBy(const void* owner, const sptr<RenderEngine>& self);
+    void removePassesOwnedBy(const void* owner);
+
+    /**
+     * @brief Answers why this engine cannot drive a frame NOW, or nullopt when it is ready.
+     *
+     * @details
+     * - Reads the composition state under `state_mutex_`; callers that will build or prepare re-check it while
+     *   holding the frame interval, so a lifecycle change that landed between the fast answer and the claim is
+     *   observed before any work (and before a frame id) is taken.
+     *
+     * @return `NoDevice`, `NotInitialized`, or nullopt when device, readiness and session are all present.
+     */
+    [[nodiscard]] std::optional<EngineNotReadyReason> notReadyReason() const;
+
+    /** @brief Copies the attached device under the composition state lock (null when none is set). */
+    [[nodiscard]] sptr<RenderBackend> deviceSnapshot() const;
 
     /** @brief Returns the first enabled pass that needs a target this backend cannot draw into.
      *
@@ -1416,6 +1602,11 @@ class VN_GRAPHICS_API RenderEngine {
      */
     rptr<const RenderPass> passNeedingAnUnsupportedTarget() const;
 
+    // THE COMPOSITION STATE BELOW is read/written ONLY under `state_mutex_` for cross-thread snapshots, and its
+    // mutating verbs (`setDevice`, `initialize`, `shutdown`, destructor) hold the frame interval across the change
+    // (`graphics-threading.md` 2.24 / C28). The frame path may read it without the lock ONLY while it holds the
+    // interval (a build) or while its answer is outstanding (the lifecycle verbs wait for that answer).
+    mutable std::mutex state_mutex_;
     sptr<RenderBackend> device_;
     // THIS ENGINE'S FRAME DRIVER: borrowed from the device (RenderDevice::createFrameDriver) and returned to it
     // (RenderDevice::releaseFrameDriver) when the device is replaced or this engine dies. The device owns it, so a NULL
@@ -1437,6 +1628,7 @@ class VN_GRAPHICS_API RenderEngine {
     // it once per pass. 0 = no frame announced yet, which is also what a caller
     // that never renders sees (no memoising at all).
     std::uint64_t content_frame_       = 0;
+    /// Ready to drive frames, written under the frame interval + `state_mutex_` (see the composition state block).
     bool          initialized_         = false;
     // The frame clock (see frameContext): the head of frame() takes one reading and keeps the interval between the two
     // most recent frames in `frame_context_`, which is what a consumer asking "how fast is this loop running" wants.
@@ -1444,6 +1636,8 @@ class VN_GRAPHICS_API RenderEngine {
     FrameContext                           frame_context_{};
     std::chrono::steady_clock::time_point   last_frame_tick_{};
     bool                                    frame_tick_taken_ = false;
+    /// Frame-start update callbacks, borrowed and content-thread state (see addFrameUpdate / frame()).
+    std::vector<rptr<FrameUpdate>>          frame_updates_;
     /**
      * @brief Takes the frame clock's one reading and records the interval since the previous one (see frameContext).
      */
@@ -1465,8 +1659,8 @@ class VN_GRAPHICS_API RenderEngine {
     /// FrameResources).
     std::unique_ptr<detail::FrameResources> resources_;
 
-    /// THE FRAME PUMP: the frame numbers, the value being built beside the one being answered, the thread that may run
-    /// the engine half, and the answer a host waits for (see detail::FramePump).
+    /// THE FRAME PUMP: the frame numbers, the one frame value, the thread that may run the engine half, and the
+    /// answer a host waits for (see detail::FramePump).
     std::unique_ptr<detail::FramePump> pump_;
 
     /// The episode of the "the pass table cannot change during a frame" report (see beginPassTableChange).
@@ -1477,6 +1671,12 @@ class VN_GRAPHICS_API RenderEngine {
 
     /// The episode of "shutdown() was asked from inside a frame (or beside one)" (see shutdown).
     ReportOnce shutdown_episode_;
+
+    /// The episode of "setDevice() was asked from inside the frame interval and waited for itself" (see setDevice).
+    ReportOnce device_change_episode_{};
+
+    /// The episode of "initialize() was asked from the thread that already holds the frame interval" (see initialize).
+    ReportOnce initialize_episode_{};
 
     /**
      * @brief Decides whether a pass-table change may be applied now, and answers the gate that keeps it so.

@@ -118,7 +118,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | # | Feature | Notes |
 |---|---|---|
 | F17 | Geometry revision | `setRevision()` / `bumpRevision()`; it means a shape change only. |
-| F18 | Buffer revision | Announced when the `Buffer::edit()` scope ends (the only write entry point); `setRevision()` is only for "writes from outside the object". The upload cache only looks at the revision; the revision is a `std::atomic` (writers release, readers acquire), so polling across threads has a defined order. |
+| F18 | Buffer revision | Announced when the `Buffer::edit()` scope ends (the only write entry point); `setRevision()` is only for "writes from outside the object". The upload cache only looks at the revision; the revision is a `std::atomic` (the content thread releases, the engine's reader acquires) - byte and texture edits stay on the content thread at a frame boundary (`graphics-threading.md` 2.4 / 2.26), not from a second writer thread. |
 | F19 | Fact-row rebuild | A geometry revision change ⇒ rebuild the layout / channel set / counts. |
 | F20 | Local box cache | `localBounds()` + `localBoundsComputationCount()` as the witness. |
 | F21 | World box | The local box times the parent chain; `subtreeBounds` is in the node's own frame. |

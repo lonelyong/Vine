@@ -228,17 +228,10 @@ def forwards_a_diagnostic(args, name):
     shape: `reportDiagnostic(backendDiagnostic(...))` is a CONSTRUCTION the gate can look inside (and a literal must be
     there), while `reportDiagnostic(diagnostic)` and `reportDiagnostic(entry->diagnostic)` are plain expressions.
 
-    `RenderEngine::reportEngineProblem(const RenderDiagnostic&, const sptr<RenderEngine>& self)` carries the caller's
-    handle after the value (the C26 lifetime guard), so the diagnostic form has two arguments: the first is the
-    forwarded value and the trailing `self` is a plain handle expression. The uncoded severity/category/message form
-    has four arguments and is still counted.
+    A report entry that takes one diagnostic value (`reportEngineProblem(diagnostic)`, `reportDiagnostic(value)`)
+    is the forwarding shape and is exempt; a report that takes loose severity/category/message arguments has three or
+    more arguments and is still counted.
     """
-    if name == "reportEngineProblem":
-        if len(args) != 2:
-            return False
-        value, self = args
-        plain = lambda arg: "(" not in arg and "{" not in arg and '"' not in arg
-        return plain(value) and plain(self)
     if len(args) != 1:
         return False
     single = args[0]

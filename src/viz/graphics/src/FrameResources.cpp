@@ -165,68 +165,75 @@ void FrameResources::beginTransientCompile()
     }
 }
 
-sptr<RenderTarget> FrameResources::resolveTransient(const String& identity, const TransientShape& shape, int width, int height, RenderDevice* device)
+FrameResources::TransientResolution
+FrameResources::resolveTransient(const String& identity, const TransientShape& shape, int width, int height)
 {
+    TransientResolution resolution;
     if (identity.empty()) {
-        return nullptr;
+        return resolution;
     }
-    sptr<RenderTarget> replaced; // let go by a pass-table change: told to the device AFTER the lock
-    sptr<RenderTarget> answer;
-    {
-        const std::lock_guard<std::mutex> lock(tables_mutex_);
-        TransientTarget*                  declared = nullptr;
-        for (TransientTarget& transient : transients_) {
-            if (transient.identity == identity) {
-                declared = &transient;
-                break;
-            }
-        }
-        if (declared != nullptr) {
-            if (!sameTransientShape(declared->shape, shape) || declared->target->width() != width || declared->target->height() != height) {
-                // A different shape is a different TARGET: the attachments of a built one cannot change (see
-                // RenderTarget), so the compile replaces it and tells the backend the old one is done with. The build
-                // stays under the lock (it is an allocation, not a device call), so a host lookup never sees a row
-                // whose target is momentarily missing.
-                replaced         = std::move(declared->target);
-                declared->shape  = shape;
-                declared->target = makeTransientTarget(identity, width, height, shape);
-            }
-            declared->declared_now = true;
-            answer                 = declared->target;
-        }
-        else {
-            TransientTarget created;
-            created.identity     = identity;
-            created.shape        = shape;
-            created.target       = makeTransientTarget(identity, width, height, shape);
-            created.declared_now = true;
-            answer               = created.target;
-            transients_.push_back(std::move(created));
+    const std::lock_guard<std::mutex> lock(tables_mutex_);
+    TransientTarget*                  declared = nullptr;
+    for (TransientTarget& transient : transients_) {
+        if (transient.identity == identity) {
+            declared = &transient;
+            break;
         }
     }
-    // THE DEVICE IS NOT TOLD UNDER THE LOCK: releaseRenderTarget takes the backend's own locks, and holding this one
-    // across them would put the table's lock above the device's in an order nothing else states.
-    release(replaced.get(), device);
-    return answer;
+    if (declared != nullptr) {
+        if (!sameTransientShape(declared->shape, shape) || declared->target->width() != width || declared->target->height() != height) {
+            // A different shape is a different TARGET: the attachments of a built one cannot change (see
+            // RenderTarget), so the compile replaces it. The old object travels back to the caller: release is a
+            // device call and must stay outside every table lock. The build stays under the lock (it is an
+            // allocation, not a device call), so a host lookup never sees a row whose target is momentarily missing.
+            //
+            // STRONG EXCEPTION GUARANTEE: the replacement value and its shape copy are built BEFORE the row is
+            // touched, so an allocation failure leaves the old shape and target in place; the three commits below
+            // are no-throw moves/swaps.
+            TransientShape       new_shape = shape;
+            sptr<RenderTarget>   replacement = makeTransientTarget(identity, width, height, new_shape);
+            declared->shape                  = std::move(new_shape);
+            resolution.retired               = std::move(declared->target);
+            declared->target                 = std::move(replacement);
+            resolution.fresh                 = true;
+        }
+        declared->declared_now = true;
+        resolution.target      = declared->target;
+    }
+    else {
+        TransientTarget created;
+        created.identity     = identity;
+        created.shape        = shape;
+        created.target       = makeTransientTarget(identity, width, height, shape);
+        created.declared_now = true;
+        resolution.target    = created.target;
+        resolution.fresh     = true;
+        transients_.push_back(std::move(created));
+    }
+    return resolution;
 }
 
-void FrameResources::retireUndeclared(RenderDevice* device)
+std::vector<sptr<RenderTarget>> FrameResources::retireUndeclared()
 {
     std::vector<sptr<RenderTarget>> retired; // emptied normally; a pass-table change is what fills it
-    {
-        const std::lock_guard<std::mutex> lock(tables_mutex_);
-        for (auto transient = transients_.begin(); transient != transients_.end();) {
-            if (transient->declared_now) {
-                ++transient;
-                continue;
-            }
-            retired.push_back(std::move(transient->target));
-            transient = transients_.erase(transient);
+    const std::lock_guard<std::mutex> lock(tables_mutex_);
+    for (auto transient = transients_.begin(); transient != transients_.end();) {
+        if (transient->declared_now) {
+            ++transient;
+            continue;
         }
+        retired.push_back(std::move(transient->target));
+        transient = transients_.erase(transient);
     }
-    for (const sptr<RenderTarget>& target : retired) {
+    return retired;
+}
+
+void FrameResources::releaseTargets(std::vector<sptr<RenderTarget>>& targets, RenderDevice* device)
+{
+    for (const sptr<RenderTarget>& target : targets) {
         release(target.get(), device);
     }
+    targets.clear();
 }
 
 std::size_t FrameResources::transientCount() const noexcept

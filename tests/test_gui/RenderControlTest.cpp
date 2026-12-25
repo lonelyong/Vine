@@ -384,7 +384,7 @@ class HostedControl {
             auto stub         = vn::make_shared<StubBackend>();
             stub_             = stub.get();
             const auto engine = control_->engine();
-            engine->setDevice(std::move(stub), engine);
+            engine->setDevice(std::move(stub));
         }
 
         window_.resize(320, 240);
@@ -857,7 +857,7 @@ TEST(RenderControlTest, ReportsFailedWhenNoRenderBackendIsRegistered)
     // 之后后端来了（插件晚加载 / 宿主自己设）：下一次 attach 就成功，而**旧判决要一起消失** ——
     // failureReason() 只在 Failed 那一格上是答案，会话起来了还留着它，宿主会一直显示一个早就不成立的失败原因。
     const auto late_engine = host.control()->engine();
-    late_engine->setDevice(vn::make_shared<StubBackend>(), late_engine);
+    late_engine->setDevice(vn::make_shared<StubBackend>());
 
     ASSERT_TRUE(pumpUntil([&] { return host.control()->init(); }, 3000));
     EXPECT_EQ(host.control()->state(), RenderControl::SurfaceState::Presenting);

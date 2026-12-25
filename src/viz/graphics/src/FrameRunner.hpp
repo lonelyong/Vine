@@ -41,10 +41,12 @@ enum class RunnerMode : std::uint8_t
  *   itself; `submit` detects that and runs it where it stands. The same rule covers a stopped runner, which is an
  *   inline runner (see `stop`), so a caller cannot deadlock by not knowing which mode is live.
  * - ONE FACT SAYS WHERE A JOB WILL RUN (`G1` / `G4`): `accepting()` - true only while the thread exists AND has not
- *   been asked to leave. `submit` decides under the runner's own lock from that same fact, so there is no state in
- *   which the answer says "the thread" while the job runs here, and a `stop()` asked from the frame thread itself
- *   makes the runner inline BEFORE it returns (the loop can no longer take a job, even though the thread still has
- *   to be joined by somebody).
+ *   been asked to leave. `submit` decides under the runner's own lock from that same fact AND REPORTS WHICH WAY IT
+ *   DECIDED (`bool`): true when the job was handed to the frame thread, false when it ran on the caller's thread.
+ *   That is the one answer a consumer needs to turn a frame into `Submitted` or `Ran`, without asking the runner
+ *   another question that the hand-over itself could answer. A `stop()` asked from the frame thread itself makes the
+ *   runner inline BEFORE it returns (the loop can no longer take a job, even though the thread still has to be joined
+ *   by somebody).
  * - THE HANDSHAKE OUTLIVES THE HANDLE (`G10`): every fact a job's completion is decided on - the mutex, both
  *   condition variables, the request, the counters, the phase - lives in ONE block the loop and the handle share.
  *   A frame interval may hold the engine alive (see `RenderEngine`), so the last owner of the engine can be released
@@ -94,8 +96,10 @@ class FrameRunner {
      *   while the job is still to run, which is what `wait` is for.
      *
      * @param job What to run; it must be safe to run on the engine thread.
+     * @return true when the job was handed to the engine thread; false when it ran on the caller's thread before this
+     *         returned (inline mode, the engine thread itself, or a runner a stop has left).
      */
-    void submit(Job job);
+    bool submit(Job job);
 
     /** @brief Waits for the job in flight to finish.
      *
@@ -121,14 +125,16 @@ class FrameRunner {
     /** @brief Stops the engine thread and joins it.
      *
      * @details
-     * - Idempotent, and safe while the thread is idle. A job in flight is finished first (the thread is joined, not
-     *   detached). After it, the runner behaves as an inline runner: a job submitted later runs on the caller's thread
-     *   instead of waiting for a thread that is gone.
+     * - Idempotent, safe while the thread is idle, and SAFE FOR SEVERAL CALLERS AT ONCE (`G10`): the transition
+     *   Running -> Stopping is decided under the handshake lock, ONE non-frame caller claims the join, and a second
+     *   non-frame caller waits for that join to publish Stopped instead of joining the same thread twice. A job in
+     *   flight is finished first (the thread is joined, not detached). After it, the runner behaves as an inline
+     *   runner: a job submitted later runs on the caller's thread instead of waiting for a thread that is gone.
      * - THE INLINE ANSWER LANDS BEFORE THIS RETURNS, on every path (`accepting()`, and `submit` with it): a stop asked
      *   from the frame thread cannot join itself, but the loop takes no new job from that moment, so the runner must
      *   not keep advertising a thread that will never run one (: a job handed to a loop that had left
-     *   was accepted, never run, and left the one-in-flight handshake set for ever). The JOIN is what a later call
-     *   from another thread completes.
+     *   was accepted, never run, and left the one-in-flight handshake set for ever). The JOIN is what another call
+     *   from a non-frame thread completes; a frame-thread call returns at once without waiting for it.
      */
     void stop();
 
@@ -202,10 +208,12 @@ class FrameRunner {
         /// The frame thread's id, taken once at start: what onRunnerThread compares against.
         std::thread::id         thread_id{};
         mutable std::mutex      mutex;
-        std::condition_variable wake; ///< Engine thread: a job arrived, or the runner is stopping.
-        std::condition_variable done; ///< Caller: the job in flight finished.
+        std::condition_variable wake;   ///< Engine thread: a job arrived, or the runner is stopping.
+        std::condition_variable done;   ///< Caller: the job in flight finished.
+        std::condition_variable joined; ///< A second stopper: the one joiner finished joining the thread.
         Job                     request;
         bool                    has_request{ false }; ///< A job was handed over and has not finished.
+        bool                    joining{ false };     ///< A non-frame caller owns the join (see stop).
         std::uint64_t           frames{ 0 };
         std::uint64_t           failures{ 0 }; ///< Jobs that threw (see failures).
     };

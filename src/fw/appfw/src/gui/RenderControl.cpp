@@ -122,7 +122,7 @@ void RenderControl::setFrameThreading(vn::graphics::FrameThreading mode)
     // The engine owns the decision (and the thread); this is the control's spelling of it, so a host that owns a
     // control does not have to reach for engine()->... to ask for the one thing that changes how frames are driven.
     if (const vn::sptr<vn::graphics::RenderEngine> engine = this->engine(); engine != nullptr) {
-        engine->setFrameThreading(mode, engine);
+        engine->setFrameThreading(mode);
     }
 }
 

@@ -50,6 +50,13 @@ struct PassNode;
  *   writes (see writesTarget); there is no class per kind and no subclass hook. A host writes a declaration
  *   (`PassDesc`), never a pass class; the engine builds the one node the declaration asks for, so a graph and its
  *   picture cannot disagree about which kind is live.
+ * - THREAD [CONTENT THREAD] (default): a pass node and every accessor here are content-thread state. The frame's
+ *   content half compiles on the content thread and writes the execution facts (`resolved_target_`, `draw_size_`,
+ *   `source_`), while `applyPlan` / `bindPassContent` rewrite the declaration between frames; both use the engine's
+ *   pass-table lock only for the table itself. A handle returned by `RenderEngine::pass()` / `passFor()` is a shared
+ *   handle to that node, not a snapshot: reading a node from another thread while a frame compiles or a plan edits it
+ *   is a data race (out of contract). Cross-thread inspection reads a published value (`RenderEngine::frameTable()`,
+ *   `FrameDescription`) instead.
  *
  * @note
  * - Naming: this is an engine-level rendering STAGE (an OSG render stage, a VulkanSceneGraph view + target + clear

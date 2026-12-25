@@ -6,7 +6,7 @@
 
 ## 1. Layering and one frame
 
-- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter (`RenderEngine::frame(self)`). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 41u; appfw plugin ABI is 51u.
+- **Shared ownership uses `sptr` / `wptr` (2026-12-19, `.ai/design/base-shared-ownership.md`)**: `intrusive_ptr` / `RefCounted` / `weakRef` are gone; `vn::make_shared<T>` creates objects and keep-alive is the caller's `const sptr<T>& self` parameter when an object must survive a handler; `RenderEngine` is the host-owned root, its public verbs take no `self` guard, and only its weak-handle factories (`passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)`) take the caller's handle to mint a `wptr` (`graphics-threading.md` 2.21 / 2.23). `Lease.hpp` is deleted too: a cache entry that needs liveness without ownership holds a `wptr` and asks `expired()` / `lock()`. `VN_RENDER_BACKEND_ABI_VERSION` is 41u; appfw plugin ABI is 51u.
 - **No per-type pointer aliases (2026-12-19)**: every `XxxPtr` alias in the graphics SDK headers and appfw `UserIOPtr` is removed, as is the dead `VN_DEFINE_PTR` macro in `core_global.hpp`; public signatures spell `sptr<T>` / `sptr<const T>` / `rptr<T>` directly. `scripts/check_api_style.py` rule E refuses a new `XxxPtr` alias.
 - SDK: `src/viz/graphics/sdk/vine/graphics`; shipped backend: `src/plugins/gfx_backend_vk` (`include/vine/backend_vk/{internal,shell,support}` + `src/internal`).
 - **The SDK defines the contract; the backend owns its device state (2026-12-20; `ADR-2026-12-20-backend-mechanisms-belong-to-the-backend.md`)**: the frame gate, device clock / frame timeline, retirement queue, target plan, refusal draft and the pipeline-key half of `DrawState` live in `include/vine/backend_vk/internal/` + `src/internal/` (namespace `vn::backend_vk`, `VN_BACKEND_VK_API`); the SDK keeps interfaces, values, the host model, `Readback` and the shader ABI packers, with `LoadOp` / `StoreOp` / `AttachmentOps` in `AttachmentPolicy.hpp`. `tests/BackendSeamTest.cpp` keeps the readback contract values and `tests/test_vk/BackendMechanismTest.cpp` holds the mechanism cases; `SEAM_SHARED_HEADERS` is the measured SDK contract headers the shipped backend includes.
@@ -99,10 +99,14 @@
 - Scheduling happens only in the engine (`detail::FrameScheduler`: iterative Tarjan + a heap ready queue, zero allocation in steady state); the backend materialises the `FrameDescription.passes` it is handed and never reorders or reports a cycle.
 - Backend contract: `RenderBackend.hpp` + `ShaderAbi.hpp` (four zero-dependency L1 blocks) + `LightAbi.hpp` (the light block and packing); the types of the `backend/` half live in `core/`, `api/`.
 - **One frame has two halves**: the content half (hooks / publish / describe) on the calling thread and the engine half (drain / bind / expand / execute /
-  present) on the engine thread; two frame values rotate and the frame number travels with the frame (`detail::EngineFrame`). **The host is threaded by default**
+  present) on the engine thread; one frame value is reused (`detail::FramePump::frame_`, the frame number travels in `detail::EngineFrame`), and the next
+  build waits for the previous answer first - with one frame in flight, the content thread only edits/publishes while the engine answers. **The host is threaded by default**
   (`SurfaceWindow` starts with `setFrameThreading(EngineThread)`); `RenderControl::setFrameThreading(Inline)` is the fallback.
 - The perceptible cost of threading (do not report it as a bug): the picture is **one frame behind** the content (N15); `frame()` waits for at most **one engine half** (including
   acquire/present), so the UI is throttled by the render cadence — "does not block" means it does not pay the expansion and the whole frame, not that it is not throttled.
+- **`waitForFrame(n)` is the pump's answer condition** (`detail::FramePump::answer_cv_`): a number handed out by `beginFrame` is pending through its content half as well as
+  its engine half, and `publishAnswer` stores `completed_` with the answer under the same lock; a call from the building/answering thread answers false at once, and an
+  unknown number above `lastNumber()` answers false without waiting. `FrameRunner::stop()` is safe for concurrent callers: one owns the join, the rest wait for `Stopped`.
 - **Edit batches**: `Scene::beginEdit()` / `endEdit()` (or a `Scene::Edit` scope) hold back the mirror-compared version — frames inside the batch do not publish and
   draw the state from when the batch began, and the whole batch lands at once in the frame after it (C18/R17, a hard requirement of robot joint state). Queries (picking, `boundingBox`,
   direct collection) still see the current content inside the batch; `version()` returns `published_epoch_/published_boxes_`, not `bake_epoch_`.
@@ -110,6 +114,7 @@
   `SceneView::setPresentedCamera` hands it to the manipulator, and `OrbitCameraManipulator::makeScreenRay` prefers it; with no published value it falls back to
   the current camera (static picture / inline). One pixel → a world ray is `CameraSnapshot::screenRay` (back-project both ends; perspective and orthographic use the same path).
 - The present outcome is a value: `PresentOutcome{Presented, Skipped, Lost, Refused, Failed}` + `RenderEngine::presentRecord()` (frame number + outcome, one atomic word).
+  `publishAnswer` stores that word under the answer lock AFTER `FrameResult` and the costs and BEFORE `completed_`, so a poller that sees frame N's word then reads `frameResult()` / `presentedCamera()` sees N's answer.
   `Refused` means “the device did not record this frame at all”: the calling thread is already inside a frame (next bullet); it is neither `Skipped` (nothing to present) nor `Lost` (there is a surface but the picture did not arrive).
   `Failed` (2026-11-19) means the frame's engine half threw: the frame is still ANSWERED (`engine.frame.failed` at Error comes with it), and the host's move is the diagnostic, not a re-attach.
   `Lost` is repaired by the **engine** (forget the announced size → report it again next frame → the backend rebuilds the swap chain); the host only logs one line, does not tear down the session and does not hide the area
@@ -5891,3 +5896,169 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `RenderEngineTest.AViewResizeWaitsForTheFrameBeforeItRestatesItsChain` (now asserts the box moved),
   `RenderEngineTest.WaitingBetweenFramesWaitsForTheAnswerInFlight`,
   `RenderControlTest.AResizeWaitsForTheFrameInFlightBeforeItRestatesItsChain`.
+
+## 2026-12-25 — pass-table readers, depth-edge admission and episode lifetimes
+
+- **Pass-table read/write rule**: `detail::PassTable` now owns `table_mutex_`. Every host reader (`passCount` / `pass` /
+  `passFor` / `passOrder` / `plan` / `planFor` / `frameTable` / `contentOf` / `firstEnabledPassWithATarget`) and every
+  write (plan diff, content bind, immediate/deferred take-back, compile's transient/resolution updates and the content
+  token walk) takes it; `entries()` is deleted so no `span` escapes the lock. `compile()` holds it around `compileFrame`
+  only, releases it, then calls `FrameResources::releaseTargets` (a device callback) and `reportCompileProblems` (a sink
+  callback); a deferred take-back locks per removal and flushes releases/reports after unlocking. Lock order:
+  `phaseGate` -> `table_mutex_` -> `tables_mutex` / publication store. Witness:
+  `PlanTest.ReadersSeeThePassTableWholeWhileFramesCompileAndPlansSwapIt` (run under TSan).
+- **Deferred transient release**: `FrameResources::resolveTransient` returns `TransientResolution{target, retired, fresh}`
+  and `retireUndeclared()` returns the retired targets; it no longer calls the backend itself. `PassTable::compile`
+  collects them in `CompileContext::retired_transients` and releases after the table lock is dropped (so a device sink
+  may read pass-table getters). `FrameResourcesTest.AHostSwappingBindingsWhileAFrameCompilesNeverTearsTheTables` updated
+  to the new signatures.
+- **Depth-edge admission**: `makePassNode`, the in-place update branch of `applyValidatedPlan` and `bindPassContent` all
+  call `PassTable::admitExplicitDepthView`; an in-place update previously called `PassNode::adopt` directly and bypassed
+  both the layered-view and conflicting-edge refusals (silently re-pointing a target's shared depth). A conflict episode
+  is `DepthViewConflict{target, DepthView}` (the view holds its image alive) and `pruneDepthViewConflicts` drops any
+  whose target is no longer declared by a row (called after removal/plan apply/compile); a fresh transient target clears
+  episodes for its address before applying its edge. Transient conflict reports now travel through `compileProblem` /
+  `reportCompileProblems` with the pass subject, so they are emitted outside the table lock.
+- **Witnesses**: `DepthViewTest.AnInPlaceUpdateRunsTheSameDepthEdgeRulesAsRegistration` (conflict/layered update refused,
+  first edge stands, replay not reported twice), `DepthViewTest.ADepthConflictEpisodeEndsWhenItsTargetLeavesTheTable`
+  (allocator reuse of target address reports the new target's conflict), `PlanTest.ReadersSeeThePassTableWholeWhileFramesCompileAndPlansSwapIt`.
+- **Background cast follows the Object rule**: `detail::Backdrop` (private `Scene` subclass in `BuiltinPipeline.cpp`) gained
+  `VN_OBJECT_META(Backdrop, Scene)` and `BuiltinPipeline::setBackgroundMap` uses `vn::obj_cast<Backdrop>` instead of
+  `dynamic_cast` (`graphics-architecture.md` 2.24: Object-derived runtime queries go through the meta chain).
+- **Docs**: `graphics-threading.md` 2.18 / 2.19 / C20 / C23 / T50-T51 and `graphics-rendering.md` F3 / T14 updated.
+
+## 2026-12-25 — engine root contract, self-guard removal and boundary hardening
+
+- **Contract**: `graphics-threading.md` 2.21 rewritten and 2.23 added (ownership/callbacks/threads/diagnostics boundary);
+  C26 and T47 updated. `RenderEngine` is the host-owned root destroyed last; synchronous callbacks are borrowed and
+  must not destroy the engine/callback host or release its last owning handle. Public engine verbs no longer take
+  `const sptr<RenderEngine>& self` (no per-call keep-guard, no job keep reference): the host's own reference is the
+  contract. `passes(self)` / `outputs(self)` / `diagnostics(self)` / `createArea(self)` keep `self` only because they
+  mint a `wptr` weak observer (core C6); weak handles may outlive the engine and answer invalid/empty/no-op.
+- **Async lifetime**: in `EngineThread` mode `~RenderEngine` waits for a submitted frame to be answered and joins the
+  engine thread (`teardown`), so the last owning handle is released on any non-frame host thread. Releasing it from a
+  frame-thread hook/sink is out of contract. Out-of-contract self-release tests removed; new witness
+  `RenderEngineTest.AnEngineReleasedOnAHostThreadWaitsForASubmittedFrameAndJoins`; kept destructor-sink, shared-route
+  sink-destroys-other-engine, throwing-sink and plan-refusal-sink tests. `FrameRunner` detail detach stays.
+- **Real fixes**: `FrameResources::resolveTransient` builds the replacement target and shape copy before mutating
+  the row (strong exception guarantee on allocation failure); layered depth-view report is an episode that re-arms
+  when a later plan declares no layered view (extended `DepthViewTest.ALayeredDepthViewIsRefused...`);
+  `MaterialBinding::instance()` returns an owning `sptr<MaterialInstance>` like `asset()`; `DiagnosticsHandle` gained
+  `report(const RenderDiagnostic&)` (keeps code/subject, origin is Engine); `ResizeParticipant` has per-step
+  `StepId` tokens + `removeStep` (monotonic across `clearSteps`), `SceneView::addSurfaceResizeHandler` returns the
+  token and `removeSurfaceResizeHandler` removes one.
+- **Doc updates**: `RenderPass.hpp` node accessors are content-thread-only (table lock protects rows, not node
+  fields); `Scene.hpp` single-content-thread rule (`setContentFrame`/publish/collect); `PassChain.hpp` callback
+  borrowing/reentrancy rule (callbacks may restate rows or add/remove resize steps for the next event, may not
+  destroy the chain/worker/engine last handle); `PassDesc::depth_view` restatement rule; `ShaderProgram::setName`
+  revision note; `docs/guides/graphics.md` examples and root-ownership paragraph; `base-shared-ownership.md` reference
+  updated; `scripts/check_diagnostic_formats.py` forwarding rule updated to the one-argument API.
+- **Verification**: `test_graphics` 854/854, `test_gui` RenderControlTest 31/31, full `cmake --build build -j 8`
+  clean, targeted TSan/ASan (13/12 cases including new teardown + depth/resize/diagnostics/material cases) clean, all
+  static gates green.
+
+## 2026-12-25 — lifecycle state under the interval, content-side target binding token
+
+- **Contract**: `graphics-threading.md` 2.24 / C28 added; 2.6 / 2.12 / 2.21 / 2.23 / F9 / T52 updated. Lifecycle verbs
+  (`setDevice`, `initialize`, `shutdown`, `setFrameThreading`) take the frame interval. `initialize()` now reports
+  `engine.initialize.refused_from_frame` once per episode and returns false when called from the interval's own holder;
+  another host thread waits for the frame in flight. Composition state (`device_`, `session_`, `initialized_`,
+  `default_content_program_`) is guarded by `state_mutex_` for any-thread snapshots (`frameReport` holds it across the
+  backend's published-books read; `device` / `capabilities` / `defaultContentProgram` copy a value). Frame/prepare take a
+  fast readiness snapshot, claim the interval (`FramePump::claimFrame` / `beginBuild`), re-check readiness, and only a
+  ready frame calls `Build::number()`; a `NotReady` call consumes no frame id and advances no clock. Pass-table pending
+  effects capture `deviceSnapshot()` under the phase gate before flushing; `setDevice` clears `session_` under the state
+  lock before returning the old driver; `teardown` holds a strong device snapshot across releases.
+- **Surface binding**: `RenderArea` owns a content-side `target_generation_` token (incremented on `bindTarget`);
+  `RenderArea::bindTarget` no longer writes `SurfaceLedger::applied_*` (fixes a host/engine-thread race). `EngineFrame`
+  carries `target_generation`; `SurfaceLedger::frameTarget()` returns target + token; `applyFrameSize` is engine-half
+  only and compares target + token + extent. A target bound while a frame is answered affects the next frame.
+- **Docs**: `RenderArea.hpp` now states content-thread ownership and that a chain relayout triggered by `resize` uses the
+  frame interval (`PlanWait::Wait`, R8), not a device verb; corrected the old "resize does not wait for the device" claim.
+  `RenderEngine.hpp` shutdown destructor note fixed (root contract, no frame-owned reference) and class thread-read list
+  narrowed to published answers + composition snapshots. `graphics-architecture.md` 2.8 / F3 and `docs/guides/graphics.md`
+  updated.
+- **Tests**: new `RenderEngineTest.AnInitializeFromTheFrameThreadIsRefusedAndLeavesTheEngineReady`,
+  `RenderEngineTest.AnInitializeFromAnotherThreadWaitsForTheFrameInFlight`,
+  `RenderEngineTest.TheCompositionStateIsReadSafelyWhileAnotherThreadSwapsTheDevice`,
+  `RenderEngineTest.ATargetBoundWhileAFrameIsAnsweredTakesEffectOnTheNextFrame`,
+  `FramePumpTest.AClaimedFrameIsNumberedOnlyWhenTheFrameStarts`.
+
+- **Verification**: `test_graphics` 859/859, `test_gui` 649 passed / 2 skipped, full `cmake --build build -j 8` clean;
+  targeted TSan 11/11 (new lifecycle/surface tests + async teardown, device swap, shutdown, pass-table readers) 0 reports;
+  targeted ASan 9/9; all static gates green (128/128 diagnostic codes registered); `git diff --check` clean;
+  `VN_RENDER_BACKEND_ABI_VERSION` remains 41u.
+
+## 2026-12-25 — public thread-safety vocabulary and method-level THREAD tags
+
+- `graphics-threading.md` 2.23 now defines the canonical vocabulary used by public headers: `ANY-THREAD VALUE`,
+  `ANY-THREAD LOCKED`, `ANY-THREAD WAIT`, `CONTENT THREAD`, `INTERVAL ENTRY`, `HOST SERIALIZED`, and
+  `BORROWED CALLBACK`. Headers state a type-level default and add a `THREAD [...]` bullet only where a method
+  differs, waits, or serializes; no public header claims bare "thread-safe" without one of these consequences.
+- Tagged core SDK headers: `RenderEngine` (default `HOST SERIALIZED`, 64 tags), `RenderArea` (content-thread default),
+  `SceneView`, `Scene`, `RenderPass`, `PassChain`, `DiagnosticsHandle`, `PassRegistry`, `OutputRegistry`,
+  `RenderDevice`, and `RenderFrameExecutor`. Comments/docs only: no signatures, layouts, behavior or
+  `VN_RENDER_BACKEND_ABI_VERSION` changed (still 41u).
+- Verification: `test_graphics` 859/859; all static gates green; `git diff --check` clean.
+
+## 2026-12-25 — refusal attribution, phase-gate invariant, lifecycle lease re-check and thread-contract gate
+
+- **Caller-identity refusal**: `FramePump::takeInterval` now decides `Reentrant` / `Concurrent` from the CALLING
+  thread before claiming (`s_building_ == this || onEngineThread()`): a callback on the engine thread is `Reentrant`
+  even while the next frame's content thread has claimed `compiling_` and is blocked in `claimFrame`'s `waitIdle`
+  for that answer. `frame()` / `prepare()` / `setFrameThreading()` / `shutdown()` therefore answer `Reentrant` /
+  `RefusedFromFrame` / `refused_from_frame` instead of misreporting `Concurrent` / `RefusedInFlight` in that overlap.
+  Witnesses: `FramePumpTest.ARefusalNamesTheCallersThreadEvenWhileAnotherWaitsForItsAnswer`,
+  `RenderEngineTest.AFrameThreadCallbackIsRefusedAsReentrantWhileAnotherThreadWaitsForItsAnswer`.
+- **Phase invariant**: every write to `compiling_` / `answering_` happens under `phase_mutex_` via
+  `FramePump::setAnswering` (or the claim/release helpers), every close notifies `interval_cv_` after the store.
+  `publishAnswer` now stores the answer/costs/present word under `mutex_`, closes the phase outside that lock, then
+  stores `completed_` under `mutex_` and notifies `answer_cv_` — so `mutex_` is a leaf (no `mutex_ -> phase_mutex_`
+  nesting), and a wait that returns observes the interval already open. `publishAnswer` doc updated.
+- **Lifecycle linearizability**: `RenderEngine::setDevice` re-checks the same-device no-op under the acquired
+  lifecycle lease (the fast pre-lease check can go stale while waiting); a second concurrent setter of the device the
+  first just applied returns without releasing/creating another driver. Witness:
+  `RenderEngineTest.ASecondSetterOfTheSameDeviceFindsItAppliedAndTearsNothingDown`.
+- **Thread vocabulary completed + gated**: all core cross-thread SDK headers now carry canonical `THREAD [...]`
+  defaults/tags (`Diagnostics`, `RenderTarget`, `PresentTarget`, `WindowPresentTarget`, `RenderBackend`,
+  `SceneSnapshotRef`, `ResizeParticipant`, `FrameUpdate`, `ContentId`, `ReportOnce`, plus description/immutable
+  value tags in Geometry/Material/MaterialInstance/ShaderProgram). Bare "thread-safe" wording removed. New gate
+  `scripts/check_thread_contracts.py` (with `--self-test`) rejects bare claims, invented labels, and core headers
+  without a tag: 102 headers scanned, 21 core headers, 0 findings.
+- **Docs**: `graphics-threading.md` 2.17 / 2.20 / 2.21 / 2.24 updated; new 2.25 synchronization map (state/guard
+  table, lock-order diagram, wait/liveness table) and expanded external references (Vulkan external sync, D3D12
+  command lists/queues, Metal queues, WebGPU, Chromium compositor); C29 / T53 / T54 / T55 added; stale `setDevice(backend,
+  engine)` example and "describe hook" references corrected (callbacks are diagnostic sink, overlay update/layout,
+  resize steps, device route).
+- **Verification**: `test_graphics` 862/862; `test_gui` 649 passed / 2 skipped; full `cmake --build build -j 8`
+  clean; targeted TSan 7/7 0 warnings (new refusal/idempotence cases + phase/async/teardown/shutdown cases);
+  all static gates green including `check_thread_contracts.py --self-test`; `VN_RENDER_BACKEND_ABI_VERSION` stays 41u;
+  `git diff --check` clean.
+
+## 2026-12-25 — frame-start update callback and content-thread-only live bytes
+
+- **Decision kept simple**: no changes to `Buffer` / `Texture` / snapshotting of bytes. Scene content (including live
+  `Buffer::Edit` / `Texture::setLayer`) is written on the content thread only; other threads queue requests and the
+  content thread drains them at a frame boundary.
+- **New API**: `RenderEngine::addFrameUpdate(rptr<FrameUpdate>)` / `removeFrameUpdate`; `frame()` invokes the borrowed
+  callbacks, in registration order over a snapshot of the list, on the content thread after the frame interval is
+  claimed and the previous answer is complete (`claimFrame` -> `waitIdle`), with the frame's `FrameContext`, before
+  `build.number()` / `advanceFrameClock()` / `buildContentHalf`. `prepare()` does not run them; an update that throws
+  leaves the interval released and consumes no frame id or clock tick; null ignored, duplicate pointer deduped.
+  Registration/removal and invocation are `CONTENT THREAD`; callbacks must publish edits for them to reach that frame.
+  This orders live byte edits after the previous engine half and before the next build, so no Buffer copy/lock was
+  added.
+- **Docs**: `graphics-threading.md` 2.4 rewritten (byte content updated on the content thread at the frame boundary;
+  no worker writer thread; revision atomics order announcement, not concurrent writes), 2.12 ownership/frame overlap,
+  2.15 publication granularity, 2.23 callbacks/threads, 2.25 map row, new 2.26 + C30 + R19 + T56; `FrameUpdate.hpp`
+  and `RenderEngine.hpp` documented; `ADR-2026-11-26-buffer-bytes-are-caller-managed.md` amended (decision stands:
+  no lock/no snapshot; content-thread writer + frame-start update rule replaces worker-writer wording);
+  `graphics-geometry.md` F18 aligned; `docs/guides/graphics.md` added Chinese host guidance.
+- **Tests**: `RenderEngineTest.AFrameUpdateRunsAtFrameStartOnTheContentThreadAndItsEditReachesThatFrame` (content
+  thread, frame context id, transform/camera/position-byte edits reach that frame, `prepare()` skips, duplicate/null,
+  remove stops), `RenderEngineTest.AFrameUpdateWaitsForThePreviousAnswerBeforeItRuns` (EngineThread + gated backend),
+  `RenderEngineTest.AThrowingFrameUpdateConsumesNoFrameNumberOrClock`.
+- **Reverted earlier experiment**: removed temporary frozen-`Buffer` / frozen-geometry-description / backend
+  identity-stream changes and tests; `Buffer.hpp`, geometry description cache, `DrawListBake`, vk StreamCache /
+  ContentGeometry and ValueChannelTest returned to their prior state.
+- **Verification**: rebuild and targeted new tests green; docs/gates and full test runs recorded in the final batch.

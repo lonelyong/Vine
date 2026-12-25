@@ -52,8 +52,7 @@ void RenderArea::reportSecondPresentation()
                                                           u8"RenderArea::present: this area already draws a picture, and one area "
                                                           u8"draws one picture - dismiss the presentation that is there first (a second "
                                                           u8"one is a second pass writing the same window, which is neither an overlay "
-                                                          u8"nor a split)"),
-                                    engine);
+                                                          u8"nor a split)"));
     }
 }
 
@@ -80,8 +79,7 @@ bool RenderArea::present(SceneView& view)
                                       DiagnosticCategory::UnsupportedRequest,
                                       u8"RenderArea::present: this area is not the one its engine drives (an engine drives one area, "
                                       u8"see RenderEngine::createArea), so nothing it declares would reach the frame: give this window its "
-                                      u8"own engine"),
-                engine);
+                                      u8"own engine"));
         }
         return false;
     }
@@ -94,8 +92,7 @@ bool RenderArea::present(SceneView& view)
                                                               DiagnosticCategory::PassProtocolViolation,
                                                               u8"RenderArea::present: this view is not bound to the engine of this area, so its window pass "
                                                               u8"is registered on another frame and will never present this area; bind the view to the same "
-                                                              u8"engine first (SceneView::setEngine)"),
-                                        engine);
+                                                              u8"engine first (SceneView::setEngine)"));
         }
         return false;
     }
@@ -123,8 +120,7 @@ bool RenderArea::present(SceneView& view)
             engine->reportEngineProblem(detail::engineProblem(u8"engine.present.no_chain",
                                                               DiagnosticCategory::PassProtocolViolation,
                                                               u8"RenderArea::present: this view has no pipeline to draw with, so nothing could declare this "
-                                                              u8"area: build one (BuiltinPipeline::build) and adopt it (SceneView::setChain) first"),
-                                        engine);
+                                                              u8"area: build one (BuiltinPipeline::build) and adopt it (SceneView::setChain) first"));
         }
         return false;
     }
@@ -170,8 +166,7 @@ bool RenderArea::present(sptr<RenderPass> pass)
                                       DiagnosticCategory::PassProtocolViolation,
                                       u8"RenderArea::present: this pass is not registered on the engine of this area, so it draws "
                                       u8"nothing here; state it first (RenderEngine::applyPlan - a chain states its own when it is "
-                                      u8"built) and declare it again"),
-                engine);
+                                      u8"built) and declare it again"));
         }
         return false;
     }
@@ -274,11 +269,10 @@ void RenderArea::bindTarget(rptr<WindowPresentTarget> target)
         return;
     }
     target_ = target;
-    // A DIFFERENT TARGET HAS RECEIVED NOTHING YET: the ledger's applied-size cache is per target, so resetting it
-    // here makes the next frame announce the established extent to the new target instead of skipping on an equal size.
-    if (const sptr<RenderEngine> engine = engine_.lock()) {
-        engine->surface_->forgetFrameSize();
-    }
+    // A NEW BINDING HAS RECEIVED NOTHING YET: the token moves on every change, including a target at a recycled
+    // address or the same address rebound later. The next frame captures the pair; the engine half sees a token it
+    // has not applied and resizes the new target once. No engine-side cache is written from this thread.
+    ++target_generation_;
 }
 
 rptr<WindowPresentTarget> RenderArea::target() const noexcept

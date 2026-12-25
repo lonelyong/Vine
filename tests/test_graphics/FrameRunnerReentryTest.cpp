@@ -2,8 +2,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <future>
 #include <memory>
+#include <mutex>
+#include <thread>
 
 #include "FrameRunner.hpp"
 
@@ -80,8 +83,10 @@ TEST(FrameRunnerReentryTest, AHandleReleasedOnTheFrameThreadDetachesInsteadOfTer
         handed_over_future.wait();
         runner.reset(); // THE LAST HANDLE: `~FrameRunner` runs here, on the frame thread
         destroyed_inside = true;
-        job_done.set_value();
+        // PUBLISH THE LAST OBSERVATION BEFORE WAKING THE WAITER: the waiter returns as soon as job_done is ready, so
+        // a store after set_value() raced the assertion (TSan / timing).
         woken_after = true;
+        job_done.set_value();
     });
     handed_over.set_value();
 
@@ -127,4 +132,58 @@ TEST(FrameRunnerReentryTest, ARunnerAStopHasLeftRunsTheNextJobOnTheCaller)
     runner.stop(); // the join the frame thread could not do
     EXPECT_FALSE(runner.accepting());
     EXPECT_EQ(runner.mode(), RunnerMode::Threaded) << "the mode is a lifetime decision; only the thread is gone";
+}
+
+/*
+ * @brief Several callers stopping one runner join its thread ONCE, and none returns before the job in flight ends.
+ *
+ * `stop()` is an idempotent verb, but "call it twice" was only safe in sequence: two threads reaching it together both
+ * saw a joinable thread and both called join. One caller now claims the join and publishes Stopped; the other waits
+ * for that publication and returns with the thread gone.
+ */
+TEST(FrameRunnerReentryTest, TwoCallersStoppingOneRunnerShareTheSingleJoin)
+{
+    FrameRunner             runner{ RunnerMode::Threaded };
+    std::mutex              gate;
+    std::condition_variable changed;
+    bool                    entered = false;
+    bool                    release = false;
+    const bool              handed_over = runner.submit([&]() {
+        std::unique_lock<std::mutex> lock(gate);
+        entered = true;
+        changed.notify_all();
+        changed.wait(lock, [&]() { return release; });
+    });
+    ASSERT_TRUE(handed_over) << "the job is on the engine thread";
+    {
+        std::unique_lock<std::mutex> lock(gate);
+        ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [&]() { return entered; })) << "the job is running";
+    }
+
+    std::atomic<int> stopped{ 0 };
+    std::thread      first([&]() {
+        runner.stop();
+        stopped.fetch_add(1);
+    });
+    std::thread second([&]() {
+        runner.stop();
+        stopped.fetch_add(1);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(stopped.load(), 0) << "both stoppers wait for the job in flight, and only one owns the join";
+
+    {
+        const std::lock_guard<std::mutex> lock(gate);
+        release = true;
+    }
+    changed.notify_all();
+    first.join();
+    second.join();
+    EXPECT_EQ(stopped.load(), 2) << "the second stopper returned only after the join published Stopped";
+    EXPECT_FALSE(runner.accepting());
+
+    std::atomic<bool> ran{ false };
+    const bool        handed_after = runner.submit([&ran]() { ran = true; });
+    EXPECT_FALSE(handed_after) << "a stopped runner hands nothing to the thread";
+    EXPECT_TRUE(ran.load()) << "the job ran on the caller's thread";
 }

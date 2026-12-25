@@ -17,7 +17,7 @@ bool OutputRegistry::isValid() const noexcept
 void OutputRegistry::publish(const String& name, sptr<RenderTarget> target)
 {
     if (const sptr<RenderEngine> engine = engine_.lock()) {
-        engine->publish(name, std::move(target), engine);
+        engine->publish(name, std::move(target));
     }
 }
 

@@ -5,13 +5,7 @@ VN_GRAPHICS_NS_BEGIN
 namespace detail
 {
 
-FramePump::FramePump()
-  : slots_{ std::make_unique<EngineFrame>(), std::make_unique<EngineFrame>() }
-{
-    // THE CURRENT VALUE EXISTS FROM THE START (see frameDescription): before the first frame it is the empty value a
-    // host reads, not a null pointer.
-    current_ = slots_[0].get();
-}
+FramePump::FramePump() = default;
 
 FramePump::~FramePump()
 {
@@ -61,28 +55,24 @@ bool FramePump::claimInterval() noexcept
     // host waiting for the host's own hook. The gate is the same one a pass-table change holds, so "nothing is
     // recording" and "the phase flips" cannot be decided on either side of each other.
     const std::lock_guard<std::mutex> gate(phase_mutex_);
-    bool                              free = false;
-    return compiling_.compare_exchange_strong(free, true, std::memory_order_acq_rel, std::memory_order_acquire);
+    return !compiling_.exchange(true, std::memory_order_acq_rel);
 }
 
 FramePump::Build::Refusal FramePump::takeInterval() noexcept
 {
-    // ONE ENTRY, TWO REASONS (see Build): a claim that loses is told apart by the thread-local - "this thread holds
-    // it" is a call from inside a build whose next step would wait for itself, "another thread holds it" is a second
-    // driver. A claim that WINS on the engine thread is the same self-wait one step later (`waitIdle` would wait for
-    // the job this thread is inside), so it is refused here, before anything reads a slot - which is what lets
-    // `frame()` / `prepare()` / `setThreaded()` state the rule once, in the class that owns the thread.
-    //
-    // AND IT STAYS A REFUSAL FOR EVERY ENTRY, because no host code runs on the engine thread outside a recorded half:
-    // the one thing that happens there after the answer is the ENGINE'S OWN TEARDOWN, and that does not ask for the
-    // interval at all (see RenderEngine::teardown - a destructor cannot be refused, so it does not call a refusable
-    // verb; `G4`).
-    if (!claimInterval()) {
-        return s_building_ == this ? Build::Refusal::Reentrant : Build::Refusal::Concurrent;
-    }
-    if (onEngineThread()) {
-        releaseInterval();
+    // ONE ENTRY, TWO REASONS, NAMED BY THE CALLER (see Build): "this thread already builds or answers the frame"
+    // is `Reentrant` because the caller's next step would wait for itself; "another thread holds the interval" is
+    // `Concurrent` because a second driver is a different mistake. The caller's half is decided BEFORE the claim:
+    // the content thread may already have claimed the interval and be waiting for the ANSWER this thread is inside
+    // (`claimFrame` sets `compiling_` before its `waitIdle`), and a callback on the engine thread asking then is
+    // still the answering thread refusing itself - not a second host thread. The thread-local names an inline build,
+    // `onEngineThread()` names a job on the frame thread (Running or Stopping); a thread that is not either can never
+    // become the runner thread while it waits here (a mode switch is itself an interval entry).
+    if (s_building_ == this || onEngineThread()) {
         return Build::Refusal::Reentrant;
+    }
+    if (!claimInterval()) {
+        return Build::Refusal::Concurrent;
     }
     return Build::Refusal::None;
 }
@@ -92,11 +82,34 @@ EngineFrame& FramePump::Build::frame() const noexcept
     return *frame_;
 }
 
+std::uint64_t FramePump::Build::number() const noexcept
+{
+    const std::uint64_t id = pump_->number_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
+    frame_->number         = id;
+    return id;
+}
+
+FramePump::Build FramePump::claimFrame()
+{
+    // A SECOND FRAME IS REFUSED, NOT QUEUED (see takeInterval): the interval is claimed BEFORE anything is read or
+    // moved, so a caller on another thread - and the engine's own thread asking about a frame it is inside - is
+    // answered here, and the frame value is only touched by the winner.
+    const Build::Refusal refusal = takeInterval();
+    if (refusal != Build::Refusal::None) {
+        return Build{ refusal };
+    }
+    // ONE FRAME IN FLIGHT: the previous engine half is finished before this value moves, so a caller cannot queue
+    // frames and no two jobs ever touch the publications or the device at once (design 2.12, D12). The wait happens
+    // AFTER the claim, so the caller - while holding the interval - can inspect readiness before taking a frame id.
+    waitIdle();
+    return Build{ *this, frame_ };
+}
+
 FramePump::Build FramePump::beginFrame()
 {
     // A SECOND FRAME IS REFUSED, NOT QUEUED (see takeInterval): the interval is claimed BEFORE anything is read or
     // moved, so a caller on another thread - and the engine's own thread asking about a frame it is inside - is
-    // answered here, and the slot below is only rotated by the winner.
+    // answered here, and the frame value is only touched by the winner.
     const Build::Refusal refusal = takeInterval();
     if (refusal != Build::Refusal::None) {
         return Build{ refusal };
@@ -107,11 +120,8 @@ FramePump::Build FramePump::beginFrame()
     // still ANSWERING); the interval itself is already this caller's, which is what makes a second thread's entry a
     // refusal rather than a queue behind this wait.
     waitIdle();
-    EngineFrame& next = *slots_[slot_];
-    slot_             = (slot_ + 1) % slots_.size();
-    next.number       = number_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
-    current_          = &next;
-    return Build{ *this, next };
+    frame_.number = number_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
+    return Build{ *this, frame_ };
 }
 
 FramePump::Build FramePump::beginBuild()
@@ -122,7 +132,7 @@ FramePump::Build FramePump::beginBuild()
     if (refusal != Build::Refusal::None) {
         return Build{ refusal };
     }
-    return Build{ *this, *current_ };
+    return Build{ *this, frame_ };
 }
 
 FramePump::Build FramePump::beginLifecycle()
@@ -135,35 +145,36 @@ FramePump::Build FramePump::beginLifecycle()
         return Build{ Build::Refusal::Reentrant };
     }
     compiling_.store(true, std::memory_order_release);
-    return Build{ *this, *current_ };
-}
-
-bool FramePump::shouldReportDeviceChangeRefusal() noexcept
-{
-    return device_change_refused_.shouldReport();
-}
-
-void FramePump::rearmDeviceChangeRefusal() noexcept
-{
-    device_change_refused_.rearm();
+    return Build{ *this, frame_ };
 }
 
 EngineFrame& FramePump::currentFrame() noexcept
 {
-    return *current_;
+    return frame_;
 }
 
 const EngineFrame& FramePump::currentFrame() const noexcept
 {
-    return *current_;
+    return frame_;
 }
 
-void FramePump::submit(Job job)
+void FramePump::setAnswering(bool answering) noexcept
+{
+    {
+        const std::lock_guard<std::mutex> gate(phase_mutex_);
+        answering_.store(answering, std::memory_order_release);
+    }
+    if (!answering) {
+        interval_cv_.notify_all();
+    }
+}
+
+bool FramePump::submit(Job job)
 {
     // THE ENGINE HALF OWNS THE REST OF THE FRAME (see recording): from here until publishAnswer the shape must stay
     // put, whichever thread runs it. Set before the hand-over so the caller that just returned from frame() sees the
     // frame as open, not merely as "a job the runner may not have picked up yet".
-    answering_.store(true, std::memory_order_release);
+    setAnswering(true);
     try {
         // THE RUNNER IS COPIED, NOT READ TWICE (see runner_): this caller holds the interval, so no mode change can be
         // in flight - and the copy is what a hand-over needs if one ever were.
@@ -172,14 +183,14 @@ void FramePump::submit(Job job)
             // Inline: the calling thread IS the engine thread, so "hand it over" has nowhere else to go. The answer is
             // complete when this returns - which is what `frame()` reports as Ran.
             job();
-            return;
+            return false;
         }
-        runner->submit(std::move(job));
+        return runner->submit(std::move(job));
     }
     catch (...) {
         // A FAILED HAND-OVER LEAVES NOTHING TO ANSWER: the frame was never built, so the phase must not stay closed
         // (a stuck `answering` would refuse every later pass-table change for the life of the engine).
-        answering_.store(false, std::memory_order_release);
+        setAnswering(false);
         throw;
     }
 }
@@ -207,18 +218,18 @@ bool FramePump::wait(std::uint64_t number, std::chrono::milliseconds timeout)
     if (completed_.load(std::memory_order_acquire) >= number) {
         return true;
     }
-    // THE WAIT IS ON THE RUNNER, NOT ON THIS PUMP'S IDEA OF ONE (`G4`): a host may wait from any thread, and a host
-    // may also switch the mode from another one - so the object is taken by shared ownership and the wait cannot
-    // outlive it. A runner that was stopped meanwhile answers "nothing is in flight", which is the truth: the frame
-    // was answered, or it will never be.
-    const std::shared_ptr<FrameRunner> runner = runner_.load(std::memory_order_acquire);
-    if (runner == nullptr) {
-        // Inline: every frame this pump handed out was answered before submit() returned, so a number it does not know
-        // is simply not built yet.
-        return completed_.load(std::memory_order_acquire) >= number;
+    // A CALL FROM THE THREAD THAT HOLDS THE INTERVAL CANNOT WAIT FOR ITSELF: it is building this frame (a hook or a
+    // sink) or answering it on the engine thread, and only it can publish the completion. Same two self-wait guards
+    // as the interval (`beginFrame` / `waitPhaseGate`): one rule.
+    if (s_building_ == this || onEngineThread()) {
+        return false;
     }
-    (void)runner->wait(timeout);
-    return completed_.load(std::memory_order_acquire) >= number;
+    // THE WAIT IS THE PUMP'S COMPLETION CONDITION, NOT THE RUNNER'S IDLE SIGNAL: a numbered frame may still be in its
+    // content half (no job handed over yet) or be an inline frame whose answer comes from the calling thread - either
+    // way the answer is what completes the wait, and `publishAnswer` stores `completed_` under `mutex_` and wakes
+    // here. A runner that is stopped meanwhile has nothing to do with this wait's answer.
+    std::unique_lock<std::mutex> lock(mutex_);
+    return answer_cv_.wait_for(lock, timeout, [this, number]() { return completed_.load(std::memory_order_acquire) >= number; });
 }
 
 std::uint64_t FramePump::lastNumber() const noexcept
@@ -290,7 +301,7 @@ FramePump::Build::Refusal FramePump::setThreaded(bool threaded)
     }
     // THE INTERVAL ENDS WHEN THIS RETURNS, WHICHEVER WAY IT GOES: the same guard a build uses, over the value the last
     // compile filled (nothing is compiled here, so that value is never read).
-    const Build lease{ *this, *current_ };
+    const Build lease{ *this, frame_ };
     if (threaded == (runner_.load(std::memory_order_acquire) != nullptr)) {
         return Build::Refusal::None; // already there
     }
@@ -313,26 +324,28 @@ FramePump::Build::Refusal FramePump::setThreaded(bool threaded)
 
 void FramePump::publishAnswer(std::uint64_t number, PresentOutcome outcome, FrameResult result, std::span<const PassCost> pass_costs)
 {
-    // THE PICTURE'S FATE AND THE FRAME'S ID TRAVEL AS ONE WORD (see present_): a host that reads the record while the
-    // next frame is being answered must never see this frame's outcome beside that frame's id.
-    present_.store((number << 8U) | static_cast<std::uint64_t>(outcome), std::memory_order_release);
-    // THE WHOLE ANSWER LANDS TOGETHER: what the frame consisted of and what each of its passes cost are two halves of
-    // one fact a host reads, so they share this lock. The cost vector is a copy because the frame value it came from is
-    // reused by a later frame the moment this one is answered.
+    // THE ANSWER LANDS UNDER ONE LOCK AND THE PRESENT WORD IS STORED AFTER IT: a host that polls `presentRecord()`
+    // and then reads `frameResult()` / `presentedCamera()` must not observe frame N's word beside frame N-1's answer.
+    // Storing the word under `mutex_` after `result_` makes the lock acquisition of the second read the ordering
+    // edge that guarantees it sees the same frame. The cost vector is a copy because the frame value it came from
+    // is reused by a later frame the moment this one is answered.
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         result_ = std::move(result);
         answered_pass_costs_.assign(pass_costs.begin(), pass_costs.end());
+        present_.store((number << 8U) | static_cast<std::uint64_t>(outcome), std::memory_order_release);
     }
-    // ...AND THE FRAME IS ANSWERED LAST (what waitForFrame observes, and the release that publishes the two facts above
-    // to a host that waited), together with the phase it closes: the engine half is over, so the pass table may change again.
-    // The clear happens under the phase gate and wakes a lifecycle verb waiting for the interval to become free.
+    // THE PHASE CLOSES BEFORE THE COMPLETION BECOMES VISIBLE (`setAnswering`): a waiter that returns from the
+    // answer must observe the interval already open, and the two locks are never nested - interval waiters take
+    // only `phase_mutex_`, frame waiters only `mutex_`. `completed_` is stored LAST, so a returning waiter sees the
+    // whole answer (and the release store publishes the result and present word stored above to the fast path).
+    setAnswering(false);
     {
-        const std::lock_guard<std::mutex> gate(phase_mutex_);
-        answering_.store(false, std::memory_order_release);
+        const std::lock_guard<std::mutex> lock(mutex_);
         completed_.store(number, std::memory_order_release);
     }
-    interval_cv_.notify_all();
+    // ONE NOTIFICATION PER CONDITION: the interval waiter woke on the phase close, the frame waiter on the answer.
+    answer_cv_.notify_all();
 }
 
 FrameResult FramePump::result() const
@@ -370,11 +383,7 @@ void FramePump::stop()
     // NOTHING IS ANSWERING ANY MORE: the phase this pump owns is left where the next frame may start from, whether the
     // pump was stopped between frames or from its own frame thread (the frame it was inside has been answered by the
     // time its job returned).
-    {
-        const std::lock_guard<std::mutex> gate(phase_mutex_);
-        answering_.store(false, std::memory_order_release);
-    }
-    interval_cv_.notify_all();
+    setAnswering(false);
 }
 
 } // namespace detail

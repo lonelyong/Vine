@@ -72,3 +72,16 @@ extension point without a consumer today does not get built.
 - What the investigation did fix stays: a stream is re-uploaded when **its buffer** announces (the contract
   `Geometry.hpp` and `Buffer.hpp` always stated), and the draw count is derived from the uploaded bytes rather than a
   live channel length.
+
+## Amendment (2026-12-25): byte edits are content-thread, frame-boundary operations
+
+The decision stands: `Buffer<T>` holds **no lock**, keeps no snapshot, and makes no copy on read; a writer advances the
+revision pair and the renderer reads the bytes as a single-threaded consumer would. Only the earlier assumption that a
+*second writer thread* may edit those bytes while a frame runs is withdrawn: `graphics-threading.md` 2.4 / 2.26 now
+state that `Buffer::Edit`, `Buffer::setRevision`, `Texture::setLayer` and every scene-content mutation belong to the
+**content thread**. Other threads hand requests to the host/content thread, which applies them at the frame boundary -
+directly before `RenderEngine::frame()`, or in a callback registered with `RenderEngine::addFrameUpdate` (invoked at
+the head of `frame()`, after the previous answer is complete and before the frame is built). The frame that follows
+reads the new bytes and the content thread does not touch them again until that frame is answered. This preserves the
+single-threaded `Buffer` path (G10) while correcting the data-race window that the earlier writer-thread wording left;
+the current normative rule is `graphics-threading.md` 2.4 / 2.26 / C30 / R19.

@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <vine/graphics/Material.hpp>
+#include <vine/graphics/MaterialBinding.hpp>
 #include <vine/graphics/MaterialInstance.hpp>
 #include <vine/graphics/DrawItem.hpp>
 
@@ -52,6 +53,24 @@ TEST(MaterialInstanceTest, AnInstanceInheritsWhatItDoesNotState)
     EXPECT_EQ(instance->resolved().alpha_mode, asset->resolved().alpha_mode);
     EXPECT_EQ(instance->resolved().alpha_cutoff, asset->resolved().alpha_cutoff);
     EXPECT_EQ(instance->overrideMask(), MaterialParameterMask(static_cast<std::uint32_t>(MaterialParameterId::Roughness))) << "exactly one item is stated";
+}
+
+TEST(MaterialInstanceTest, ABindingHandsOutItsInstanceAndAssetWithTheSameOwnerLifetime)
+{
+    sptr<Material>              asset    = makeStatedMaterial();
+    auto                        instance = vn::make_shared<MaterialInstance>(asset);
+    const MaterialBinding       bound(instance);
+
+    sptr<MaterialInstance> held_instance = bound.instance();
+    sptr<Material>         held_asset    = bound.asset();
+    ASSERT_NE(held_instance, nullptr);
+    EXPECT_EQ(held_instance.get(), instance.get());
+    EXPECT_EQ(held_asset.get(), asset.get()) << "both accessors answer an owning handle, not one borrowed and one owned";
+
+    instance.reset();
+    asset.reset();
+    EXPECT_NE(held_instance, nullptr) << "the handle keeps the instance alive after the binding's own owners went";
+    EXPECT_NE(held_asset, nullptr);
 }
 
 TEST(MaterialInstanceTest, EditingTheAssetReachesEveryInstanceThatDoesNotOverrideTheItem)

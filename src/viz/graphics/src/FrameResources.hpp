@@ -185,28 +185,46 @@ class FrameResources {
     /** @brief Marks every transient as undeclared, ready for this compile's declarations. */
     void beginTransientCompile();
 
+    /** @brief What one transient resolution answered: the live target, the replaced object, and whether it is new. */
+    struct TransientResolution {
+        sptr<RenderTarget> target;  ///< The target the declaration now owns.
+        sptr<RenderTarget> retired; ///< The previous target a shape change replaced, or null.
+        /// True when a new object was built (first declaration, or a shape/extent change replaced the old one).
+        bool fresh{ false };
+    };
+
     /** @brief Makes sure the transient a declaration asks for exists at the requested shape.
      *
      * @details
      * - Same identity and shape = the same target (two passes share it). A shape or extent change REPLACES the
-     *   target, because a built target's attachment set cannot change; the old one is released through @p device
-     *   when there is one.
+     *   target, because a built target's attachment set cannot change. The replaced target is returned in
+     *   `retired`, NOT released here: the caller tells the backend after releasing every table lock (the compile
+     *   runs beside host readers, and a device callback must not run under a table lock).
      *
      * @param identity Declared identity (`PassDesc::target.name`).
      * @param shape    Attachment set the declaration asks for.
      * @param width    Extent in device pixels (> 0).
      * @param height   Extent in device pixels (> 0).
-     * @param device   Device to tell about a replaced target, or null before a device is set.
-     * @return The target the declaration now owns.
+     * @return The resolution: target, replaced object and whether the object is new.
      */
-    [[nodiscard]] sptr<RenderTarget>
-    resolveTransient(const String& identity, const TransientShape& shape, int width, int height, RenderDevice* device);
+    [[nodiscard]] TransientResolution
+    resolveTransient(const String& identity, const TransientShape& shape, int width, int height);
 
-    /** @brief Releases every transient no declaration named this compile, then forgets it.
+    /** @brief Forgets every transient no declaration named this compile and answers the objects to release.
      *
-     * @param device Device to tell about the released targets, or null.
+     * @details
+     * - The caller releases the answered targets after table locks are dropped, like a replaced transient.
+     *
+     * @return The retired targets (empty in a steady frame).
      */
-    void retireUndeclared(RenderDevice* device);
+    std::vector<sptr<RenderTarget>> retireUndeclared();
+
+    /** @brief Tells @p device about retired targets, then lets the handles go (call outside table locks).
+     *
+     * @param targets Retired targets; cleared even when there is no device.
+     * @param device  Device to notify, or null before a device is set.
+     */
+    static void releaseTargets(std::vector<sptr<RenderTarget>>& targets, RenderDevice* device);
 
     /** @brief Gets how many transient targets are live.
      *

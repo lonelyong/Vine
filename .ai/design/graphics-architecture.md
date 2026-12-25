@@ -72,7 +72,9 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 2.8 **`RenderEngine` is the composition root, not a home for features**: it owns and composes three mechanisms — the frame pump (`detail::FramePump`: frame number, one frame in flight,
     `waitForFrame`, `presentRecord`), the pass table (`detail::PassTable`: pass declarations, `plan` / `applyPlan`, frame compilation and wiring checks),
     the surface ledger (`detail::SurfaceLedger`: the one area, its window target and the last applied size; the announced size lives on the area) — and keeps only composition and lifetime (`initialize` /
-    `shutdown` / `device` / `createArea` and the forwarding of reports). Why: these mechanisms each have their own state and failure modes; inside the composition root,
+    `shutdown` / `device` / `createArea` and the forwarding of reports). Every lifecycle verb enters the frame interval (`graphics-threading.md` 2.24): a frame re-checks readiness after claiming the
+    interval before taking an id, and composition snapshots (`device`, `capabilities`, `frameReport`, `defaultContentProgram`) read under the engine's state lock. The area itself is content-thread state
+    (size, presentation, target binding): the frame head captures its size and binding token, and the applied-size cache is engine-half state only. The engine is also the host-owned ROOT (`graphics-threading.md` 2.21 / 2.23): dependent objects and callbacks are released before it, its public verbs carry no `self` keep-guard, and only the handle/area factories take the caller's handle to mint a weak observer (C6). Why: these mechanisms each have their own state and failure modes; inside the composition root,
     changing the threading policy touched 9 files and adding one wiring check meant a paragraph in a 1500-line header (`G5` / `G12`). Boundary: a new **mechanism** belongs to `detail::`,
     not to `RenderEngine`; `FramePump` only answers "where does the other half run, when does it answer", `PassTable` only "what does this frame run, in what order,
     where is it wired wrong", `SurfaceLedger` only "which target does this frame land on, what is the size" — each has a consumer today (two threading modes, the
@@ -454,7 +456,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 |---|---|---|
 | F1 | Device | `RenderDevice` (`RenderBackend`): device + queues; owns no window. |
 | F2 | Window target | `WindowPresentTarget`: window handle + swapchain; one target per window. |
-| F3 | Area | `RenderArea`: size + present table; created by `RenderEngine::createArea()`; one area, one picture. |
+| F3 | Area | `RenderArea`: size + present table + content-side target binding token; created by `RenderEngine::createArea()`; one area, one picture; the frame captures its size/binding at the head. |
 | F4 | View | `SceneView`: camera + scene + manipulator + input + the adopted `PassChain`; answers "which pass draws me" (input ownership is in `appfw-render-view.md` §2.1 / §2.4). |
 | F5 | Engine | `RenderEngine`: `initialize` / `shutdown` / `frame() → FrameCallOutcome`, device borrowing, size, capabilities, reports. |
 | F21 | Backend module handshake | `BackendAbi.hpp`: a module states `VN_RENDER_BACKEND_ABI_VERSION` through `vineRenderBackendAbi()`, and `registerFactory` refuses another revision with `engine.backend.abi_mismatch` / `engine.backend.abi_missing` on the registry's `diagnostics()` route. |

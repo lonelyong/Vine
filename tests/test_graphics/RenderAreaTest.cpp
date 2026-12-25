@@ -593,9 +593,9 @@ TEST(RenderAreaTest, ARepeatedInitializeKeepsTheDeviceTargetItWasGiven)
     // The no-area engine asks the device for its own window target once; a second initialize() must not request another.
     auto backend = vn::make_shared<AreaBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize());
     EXPECT_EQ(backend->target_requests, 1);
 }
 
@@ -605,17 +605,17 @@ TEST(RenderAreaTest, ANewlyBoundTargetAtTheSameSizeReceivesTheFramesSize)
     // not skip its first resize: the new target has never heard the size.
     auto backend = vn::make_shared<AreaBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     auto area = engine->createArea(engine);
     area->resize(320, 200, 1.0);
-    ASSERT_TRUE(engine->initialize(engine));
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->frame().ran());
     ASSERT_EQ(backend->target_.resize_calls, 1);
     EXPECT_EQ(area->target(), &backend->target_);
 
     RecordingWindowTarget second;
     area->bindTarget(&second);
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(second.resize_calls, 1) << "the new target receives the established size even though it matches the old one";
     EXPECT_EQ(second.last_width, 320);
     EXPECT_EQ(second.last_height, 200);

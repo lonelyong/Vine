@@ -56,7 +56,8 @@ struct VN_GRAPHICS_API ShaderStage {
  * - IT NAMES ITS OWN END. A cache that keys a compiled row by this value's IDENTITY holds a `wptr` of it,
  *   never a share: the weak handle keeps nothing alive, so the row can learn that this text ended, while the identity
  *   and revision the row's pipelines are keyed by travel with it as a `ContentRef`.
- * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
+ * - THREAD [ANY-THREAD VALUE]: every field is set by the constructor and read-only afterwards, so concurrent
+ *   readers need no lock; the type has no mutator.
  */
 class VN_GRAPHICS_API ShaderProgramDescription final {
   public:
@@ -129,6 +130,9 @@ class VN_GRAPHICS_API ShaderProgramDescription final {
  *   slots and pass-level inputs are layered on later (see .ai/design/graphics-rendering.md).
  * - A Geometry whose program() is null uses the session's default content program (material driven) -
  *   zero regression.
+ * - THREAD [CONTENT THREAD] (default): stage/name edits belong to the owning content thread. `description()` /
+ *   `cachedDescription()` are `THREAD [ANY-THREAD LOCKED]`: the per-revision value is built/read under its cache
+ *   lock, so several threads may describe one program and get the same immutable value (C22).
  */
 class VN_GRAPHICS_API ShaderProgram : public Object {
     VN_OBJECT_META_DECL;
@@ -159,6 +163,11 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
     String name() const;
 
     /** @brief Sets the program name.
+     *
+     * @details
+     * - A NAME IS DIAGNOSTICS, NOT CONTENT: the revision does not move, so compiled shader sets / pipelines stay
+     *   cached. An already-built ShaderProgramDescription keeps the name it was built with (the value is a snapshot
+     *   at that revision); `name()` answers the live name immediately.
      *
      * @param name New program name.
      */
@@ -240,6 +249,9 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
      *   `PassDraw::program_override_description`), never this call: a program edit must reach a frame at a
      *   publication boundary, not in the middle of one (design graphics-threading.md).
      *
+     * - THREAD [ANY-THREAD LOCKED]: measures, compares and builds under the description cache's lock, so concurrent
+     *   readers of one revision share the one immutable value; edits remain content-thread acts.
+     *
      * @return The cached description for the current revision.
      */
     sptr<const ShaderProgramDescription> description() const;
@@ -254,6 +266,8 @@ class VN_GRAPHICS_API ShaderProgram : public Object {
      *   asks this.
      * - The consumer is the release path: `RenderDevice::releaseContent(ShaderProgram)` names the entry this object
      *   already left, which is the cached value - a revision nobody has described has nothing resident to release.
+     *
+     * - THREAD [ANY-THREAD LOCKED]: reads the cache under its lock and never builds into it.
      *
      * @return The value built for the current revision, or null when the revision moved since it was built.
      */

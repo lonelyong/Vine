@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -14,7 +13,6 @@
 #include <vine/graphics/CameraSnapshot.hpp>
 #include <vine/graphics/FrameResult.hpp>
 #include <vine/graphics/PresentTarget.hpp>
-#include <vine/graphics/ReportOnce.hpp>
 #include <vine/graphics/graphics_global.hpp>
 
 #include "EngineFrame.hpp"
@@ -34,20 +32,23 @@ namespace detail
  *   MECHANISM. It lived in the composition root, so changing the threading policy meant editing the class that also
  *   composes passes, surfaces and diagnostics; here it is one unit whose contract is "where does the second half run,
  *   and how does a host learn it finished".
- * - WHAT IT OWNS: the two `EngineFrame` values (the content half fills one while the other is being answered), the
- *   monotonic frame number, the PHASE (is a frame being built or answered - see `recording`), the completion counter
- *   `waitForFrame` reads, the `FrameRunner`, and the last answered frame's whole answer - its outcome, its
- *   `FrameResult`, and what each of its passes cost.
+ * - WHAT IT OWNS: THE ONE `EngineFrame` value (the content half fills it, the hand-over happens in the interval, the
+ *   engine half answers it), the monotonic frame number, the PHASE (is a frame being built or answered - see
+ *   `recording`), the completion counter `waitForFrame` reads, the `FrameRunner`, and the last answered frame's whole
+ *   answer - its outcome, its `FrameResult`, and what each of its passes cost.
+ * - ONE VALUE, NOT TWO (`G1` / `G10`): the previous engine half is finished before the next build starts
+ *   (`beginFrame` waits idle first), so the content half and the engine half never hold two frames at once. A second
+ *   slot would imply an overlap the one-in-flight handshake forbids; the one value is what the frame IS.
  * - WHAT IT DOES NOT OWN: the content half, the engine half, the passes and the device. It hands out a frame value and
  *   accepts a job; building and answering stay in the engine (`G7`: the pump absorbs the threading, it does not take
  *   over the frame).
  * - INLINE IS A REAL MODE, not a fallback: with no thread the runner object does not exist (`setThreaded(false)` stops
- *   and joins it), `submit` runs the job here, and `wait` answers from the completion counter - so an engine that never
- *   asks for a thread allocates nothing and starts nothing.
+ *   and joins it), `submit` runs the job here and answers false, and `wait` answers from the completion condition - so
+ *   an engine that never asks for a thread allocates nothing and starts nothing.
  *
- * @warning The job handed to `submit` runs on the pump's thread, not the caller's. It must touch only what the engine
- *          half contract names (the frame value it was given, the publications, the device) - see `graphics-threading.md`
- *          2.12.
+ * @warning The job handed to `submit` may run on the pump's thread when the pump is threaded. It must touch only what
+ *          the engine half contract names (the frame value it was given, the publications, the device) - see
+ *          `graphics-threading.md` 2.12.
  */
 class FramePump {
   public:
@@ -109,6 +110,19 @@ class FramePump {
          */
         EngineFrame& frame() const noexcept;
 
+        /**
+         * @brief Numbers the frame value this build holds and returns its id (see beginFrame / claimFrame).
+         *
+         * @details
+         * - THE NUMBER IS TAKEN WHEN THE FRAME IS ACTUALLY DRIVEN, not when the interval is merely claimed: a caller
+         *   that claims the interval, checks something and declines does not consume a frame id. Calling this once
+         *   is part of starting a frame; a build that never calls it leaves the frame value unnumbered.
+         *
+         * @pre `*this` - the build owns the interval and has not been numbered already.
+         * @return The frame id (monotonic from 1).
+         */
+        std::uint64_t number() const noexcept;
+
       private:
         friend class FramePump;
 
@@ -128,7 +142,7 @@ class FramePump {
         Refusal          refusal_{ Refusal::None };
     };
 
-    /** @brief Creates an inline pump with two empty frame values (no thread, no frame built). */
+    /** @brief Creates an inline pump with one empty frame value (no thread, no frame built). */
     FramePump();
 
     /** @brief Stops the thread (if any) and joins it. */
@@ -138,8 +152,24 @@ class FramePump {
     FramePump& operator=(const FramePump&) = delete;
 
   public:
-    /** @brief Waits for the frame in flight, then rotates to the other value, numbers it and marks this session
-     *         as RECORDING.
+    /**
+     * @brief Claims the frame interval and waits for the frame in flight, WITHOUT numbering the frame value.
+     *
+     * @details
+     * - THE TWO STEPS A FRAME ENTRY NEEDS SEPARATED (`G1` / `G4`): a frame must decide "will I really drive this
+     *   engine?" (device attached, initialized, session present) while holding the interval - otherwise a shutdown
+     *   or device change can land between the readiness check and the claim - and only a frame it will drive takes
+     *   a frame id. A caller that claims and declines lets the guard release the interval without consuming a
+     *   number; a caller that proceeds calls `Build::number()` and then builds the frame.
+     * - Same one-in-flight wait as `beginFrame`: the previous engine half is finished before this value is handed
+     *   out, so the two halves never touch the frame value at once.
+     *
+     * @return The build that owns the interval (no frame number yet), or an empty build when another thread, or
+     *         this one, already holds the interval.
+     */
+    [[nodiscard]] Build claimFrame();
+
+    /** @brief Waits for the frame in flight, then numbers the one frame value and marks this session as RECORDING.
      *
      * @details
      * - ONE FRAME IN FLIGHT (design 2.12, D12): the previous engine half is finished before this value is handed out,
@@ -186,38 +216,44 @@ class FramePump {
      */
     [[nodiscard]] Build beginLifecycle();
 
-    /** @brief Gets whether a refused device swap should be reported (one episode per condition). */
-    bool shouldReportDeviceChangeRefusal() noexcept;
-
-    /** @brief Re-arms the refused-device-swap episode after a swap actually ran. */
-    void rearmDeviceChangeRefusal() noexcept;
-
-    /** @brief Gets the frame value the next `prepare()` would fill (no rotation, no number taken).
-     *
-     * @return The current frame value.
-     */
+    /** @brief Gets the one frame value the last compile filled (the one `frameDescription` answers). */
     EngineFrame& currentFrame() noexcept;
 
-    /** @brief Gets the frame value the last compile filled (see currentFrame).
-     *
-     * @return The current frame value.
-     */
+    /** @brief Gets the one frame value the last compile filled (const). */
     const EngineFrame& currentFrame() const noexcept;
 
-    /** @brief Hands the engine half over (threaded), or runs it here (inline).
+    /** @brief Hands the engine half to the engine thread, or runs it here when there is none.
+     *
+     * @details
+     * - THE ANSWER SAYS WHERE IT RAN (`G4`): true when `submit` handed the job to the engine thread, false when it ran
+     *   here before returning (inline mode, or a runner a stop has left). That is the one fact a frame's
+     *   `Submitted` / `Ran` outcome needs, so no caller has to ask `threaded()` and then hand over - the hand-over
+     *   itself answers.
      *
      * @param job What to run; it must be safe on the pump's thread.
+     * @return true when the job was handed to the engine thread; false when it already ran on the calling thread.
      */
-    void submit(Job job);
+    bool submit(Job job);
 
     /** @brief Waits until the frame in flight finished (no-op inline). */
     void waitIdle();
 
     /** @brief Waits until frame @p number has been answered.
      *
+     * @details
+     * - THE WAIT IS ON THE PUMP'S COMPLETION CONDITION, NOT ON THE RUNNER: a frame number is handed out when its
+     *   content half starts, so another thread may wait for it while the content half is still building or while the
+     *   engine half answers it - and the wait ends at the one moment `publishAnswer` publishes that frame's answer.
+     *   Piggybacking on the runner's "nothing in flight" signal answered false for a numbered frame whose engine half
+     *   had not been submitted yet (the content half window), and could never wait for an inline frame's answer.
+     * - A WAIT FROM INSIDE THE FRAME BEING BUILT OR ANSWERED CANNOT WAIT FOR ITSELF and answers false at once: the
+     *   content thread holding this pump's build (a hook or a sink) and the engine thread answering it are the same
+     *   two self-wait guards the interval uses (`G1`: one rule).
+     *
      * @param number  Frame id (see beginFrame).
      * @param timeout How long to wait.
-     * @return true when that frame has been answered, false on timeout (or when it was never built).
+     * @return true when that frame has been answered, false on timeout (or when it was never built, or from the
+     *         thread that is building/answering it).
      */
     bool wait(std::uint64_t number, std::chrono::milliseconds timeout);
 
@@ -330,6 +366,14 @@ class FramePump {
      *   `answeredPassCosts`), and that it is answered at all (`waitForFrame`). Publishing them from three calls let a
      *   host that polls WITHOUT waiting read one frame's picture beside the previous frame's numbers; they are
      *   published here, in that order, and the completion is the last (so a wait that returned sees all of it).
+     * - ONE PUBLICATION MOMENT, TWO SEQUENTIAL STEPS (`G1` / `G4`): the answer, its costs and the packed present word
+     *   land under `mutex_`; the present word is stored after the answer so a reader that observes a new
+     *   `presentRecord()` frame and then reads `frameResult()` / `presentedCamera()` acquires `mutex_` and sees the
+     *   same frame's answer, never the previous frame's numbers beside the new id. The phase then closes through
+     *   `setAnswering(false)`, and only after that is the completion counter stored under `mutex_` - so the answer
+     *   lock is never nested under the phase gate, a waiter that returns sees the whole answer, and the interval is
+     *   already open (the phase cannot close while holding `mutex_`; see the map in `.ai/design/graphics-threading.md`
+     *   2.25).
      * - The costs are copied: they live on a frame value the next frame reuses.
      *
      * @param number     The frame this answers (see beginFrame).
@@ -368,12 +412,9 @@ class FramePump {
     void stop();
 
   private:
-    /// Two frame values: one is being built while the other is being answered.
-    std::array<std::unique_ptr<EngineFrame>, 2> slots_;
-    /// Which slot `beginFrame` fills next.
-    std::size_t slot_{ 0 };
-    /// The value the last compile filled (what `frameDescription` answers).
-    EngineFrame* current_{ nullptr };
+    /// The ONE frame value: the content half fills it, the hand-over happens in the interval, the engine half answers
+    /// it (see the class note: one frame in flight means one value).
+    EngineFrame frame_{};
     /// How many frames this pump has handed out (monotonic; 0 before the first one). Atomic because a host reads
     /// `frameNumber()` from threads that do not drive frames, and because `wait` compares against it.
     std::atomic<std::uint64_t> number_{ 0 };
@@ -381,6 +422,10 @@ class FramePump {
     /// `phase_mutex_` and only after `claimInterval` won it, so "who holds the interval" is this flag plus the
     /// thread-local below.
     std::atomic<bool> compiling_{ false };
+    /// THE PHASE INVARIANT: every write to `compiling_` and `answering_` happens under `phase_mutex_`; every
+    /// true -> false transition notifies `interval_cv_` after it is stored. `recording()` reads the two flags
+    /// lock-free only as a fast predicate for a caller that re-checks under the gate (`waitPhaseGate` /
+    /// `phaseGate`), never as the decision itself.
     /// The pump THIS thread is building on (null when none): thread-local because the question "is the holder ME?"
     /// is about the caller, and the flag above says nothing about it. Same idiom as `FrameGate`'s entry stack, built
     /// without a lock and without an `atomic<std::thread::id>` (whose generic implementation may spin).
@@ -398,14 +443,24 @@ class FramePump {
      * @brief Ends the calling thread's ownership of the interval (the one place `compiling_` is cleared; see ~Build).
      */
     void releaseInterval() noexcept;
-    /// A frame was handed to the engine thread and has not been answered (set by submit, cleared by publishAnswer).
+    /// A frame was submitted to its engine half and has not been answered yet (set by submit, cleared by publishAnswer).
     std::atomic<bool> answering_{ false };
+    /**
+     * @brief Flips `answering_` under `phase_mutex_`, waking interval waiters when the answer closes.
+     *
+     * @details
+     * - ONE DOOR FOR THE ANSWER PHASE (`G1` / `G6`): `submit` opens it, `publishAnswer` / `stop` / a failed
+     *   hand-over close it - all under the same gate every `compiling_` write takes, so a reader deciding the
+     *   table is quiet cannot pass a phase flip in either direction. The notification happens after the store and
+     *   outside the gate, so a waiter that wakes always observes the closed phase.
+     *
+     * @param answering Whether an engine half is outstanding (true) or has been answered/abandoned (false).
+     */
+    void setAnswering(bool answering) noexcept;
     /// The gate a pass-table change holds across its decision and its change, against the phase flip that starts a build.
     mutable std::mutex phase_mutex_;
     /// Wakes a lifecycle verb waiting for the interval (see beginLifecycle); notified when a build or answer ends.
     std::condition_variable interval_cv_;
-    /// "A device swap was asked from inside the frame interval" is one condition, not a per-call event.
-    ReportOnce device_change_refused_{};
     /// The id of the last frame whose engine half finished (read by wait).
     std::atomic<std::uint64_t> completed_{ 0 };
     /// Where the engine half runs; null means inline - the thread exists only when a host asked for one. PUBLISHED BY
@@ -413,13 +468,18 @@ class FramePump {
     /// (`wait`, `threaded`, `onEngineThread`) while the thread that does may replace it: a caller takes the object, and
     /// a mode change ends on a runner a waiter still owns instead of freeing one underneath it.
     std::atomic<std::shared_ptr<FrameRunner>> runner_{};
-    /// The last answered frame's id and picture outcome, packed into one word so both halves of the answer are read
-    /// without a lock and without tearing.
+    /// The last answered frame's id and picture outcome, packed into one word so both halves are read without tearing.
+    /// Stored under `mutex_` with the answer (after it) and read lock-free, so observing a new word then reading
+    /// `result()` sees that frame's answer.
     std::atomic<std::uint64_t> present_{ 0 };
     /// The last answered frame's whole answer (see FrameResult), its per-pass cost, and the lock a host reads them under.
+    /// `answer_cv_` waits on this lock's completion condition (`completed_` is stored under it; `wait`'s fast path
+    /// reads `completed_` without it).
     mutable std::mutex    mutex_;
     FrameResult           result_;
     std::vector<PassCost> answered_pass_costs_;
+    /// Wakes a thread waiting for frame @p number (`wait`); notified by `publishAnswer` under `mutex_`.
+    std::condition_variable answer_cv_;
 };
 
 } // namespace detail

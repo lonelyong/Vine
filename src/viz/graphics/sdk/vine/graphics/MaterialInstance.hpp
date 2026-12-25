@@ -37,6 +37,8 @@ VN_GRAPHICS_NS_BEGIN
  *   revision moved (R1), so reading a resolved instance every frame costs two number comparisons.
  * - Transparency follows the resolved value: an instance that overrides the alpha mode to `Blend` is sorted as
  *   blended even when its asset is opaque (`resolved().alpha_mode`).
+ * - THREAD [CONTENT THREAD] (default): instance setters belong to the owning content thread; `description()` /
+ *   `cachedDescription()` are `THREAD [ANY-THREAD LOCKED]` through the description cache (C22).
  */
 class VN_GRAPHICS_API MaterialInstance final {
     VN_DISABLE_COPY_MOVE(MaterialInstance);
@@ -229,12 +231,17 @@ class VN_GRAPHICS_API MaterialInstance final {
     /**
      * @brief Gets the resolved values as an immutable value, building it when the revision moved.
      *
+     * - THREAD [ANY-THREAD LOCKED]: resolves and caches the value under the description cache's lock, so concurrent
+     *   readers share one immutable value; edits remain content-thread acts.
+     *
      * @return The cached description for the current revision.
      */
     sptr<const MaterialDescription> description() const;
 
     /**
      * @brief Gets the cached description WITHOUT building one - null when the revision moved since it was built.
+     *
+     * - THREAD [ANY-THREAD LOCKED]: reads the cache under its lock and never builds into it.
      *
      * @return The value built for the current revision, or null.
      */

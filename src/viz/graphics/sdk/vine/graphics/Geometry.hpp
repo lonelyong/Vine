@@ -336,7 +336,8 @@ struct VN_GRAPHICS_API GeometryChannel {
  *   it, never a share: a weak handle keeps nothing alive, so a cache can learn that the value ended, while the key
  *   itself never changes meaning - a later value the allocator places at the same address is a different key rather
  *   than a row that has to be re-validated.
- * - NOT thread-safe to mutate, and it never is: every field is set by the constructor and read-only afterwards.
+ * - THREAD [ANY-THREAD VALUE]: every field is set by the constructor and read-only afterwards, so concurrent
+ *   readers need no lock; the type has no mutator.
  */
 class VN_GRAPHICS_API GeometryDescription final {
   public:
@@ -828,6 +829,9 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   content-thread acts, exactly as before. The lock protects the cache, so describing is safe beside another
      *   reader - not beside an edit.
      *
+     * - THREAD [ANY-THREAD LOCKED]: measures, compares and builds under the description cache's lock, so concurrent
+     *   readers of one revision share the one immutable value; shape edits remain content-thread acts.
+     *
      * @return The description for the current revision (never null).
      */
     sptr<const GeometryDescription> description() const;
@@ -842,6 +846,8 @@ class VN_GRAPHICS_API Geometry : public Node {
      *   asks this.
      * - The consumer is the release path: `RenderDevice::releaseContent(Geometry)` names the entry this object already
      *   left, which is the cached value - a revision nobody has described has nothing resident to release.
+     *
+     * - THREAD [ANY-THREAD LOCKED]: reads the cache under its lock and never builds into it.
      *
      * @return The value built for the current revision, or null when the revision moved since it was built.
      */

@@ -55,7 +55,16 @@ void DiagnosticsHandle::report(vn::graphics::DiagnosticSeverity severity, vn::gr
         diagnostic.severity = severity;
         diagnostic.category = category;
         diagnostic.message  = message;
-        engine->reportEngineProblem(diagnostic, engine);
+        engine->reportEngineProblem(diagnostic);
+    }
+}
+
+void DiagnosticsHandle::report(const vn::graphics::RenderDiagnostic& diagnostic)
+{
+    if (const sptr<RenderEngine> engine = engine_.lock()) {
+        vn::graphics::RenderDiagnostic forwarded = diagnostic;
+        forwarded.origin                          = vn::graphics::DiagnosticOrigin::Engine;
+        engine->reportEngineProblem(forwarded);
     }
 }
 

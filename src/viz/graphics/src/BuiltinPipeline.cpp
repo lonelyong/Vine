@@ -54,6 +54,8 @@ sptr<Scene> makeBackgroundScene(const BackgroundOptions& options);
  *   verb that states both; setEnvironment is deliberately only the material half.
  */
 class Backdrop final : public Scene {
+    VN_OBJECT_META(Backdrop, Scene);
+
   public:
     explicit Backdrop(sptr<Material> material)
       : material_(std::move(material))
@@ -334,7 +336,7 @@ void BuiltinPipelineBuilder::reportBuildRefusal(const char8_t* code, String mess
     // at that call site), and the route only carries what was built (see DiagnosticsHandle::report).
     const RenderDiagnostic diagnostic =
         detail::engineProblem(code, vn::graphics::DiagnosticCategory::UnsupportedRequest, std::move(message), String(), std::move(limit));
-    engine_->reportEngineProblem(diagnostic, engine_);
+    engine_->reportEngineProblem(diagnostic);
 }
 
 BuiltinPipelineBuilder::OffscreenExtent BuiltinPipelineBuilder::offscreenExtent(const BuiltinPipelineDesc& request) const
@@ -973,9 +975,16 @@ bool BuiltinPipeline::setBackgroundMap(PassChain& chain, sptr<CubeMap> map)
     // it does not draw, or draw with none. A chain with no background answers through its own switch, which reports
     // the absent role once per episode: the same condition and the same sentence any role-keyed call gives.
     const sptr<RenderPass> pass     = chain.pass(String(kBackgroundRole));
-    auto* const            backdrop = pass != nullptr ? dynamic_cast<detail::Backdrop*>(pass->content()) : nullptr;
+    // THE OBJECT TYPE IS ASKED THROUGH THE SCENE META CHAIN (see graphics-architecture.md 2.24): the recipe's
+    // private Backdrop is an Object-derived Scene, and a host's own scene under the same role is never one.
+    auto* const backdrop = pass != nullptr ? vn::obj_cast<detail::Backdrop>(pass->content()) : nullptr;
     if (backdrop == nullptr) {
-        (void)chain.setPassEnabled(String(kBackgroundRole), false);
+        if (pass == nullptr) {
+            // The role is absent: this call's own switch reports the missing role once and changes nothing.
+            (void)chain.setPassEnabled(String(kBackgroundRole), false);
+        }
+        // A row under the role that this recipe did not build is the host's pass: this call has no background to
+        // switch, so it must not clear the row's enabled flag or replace its map.
         return false;
     }
     // THE COMMIT COMES FIRST, THE MATERIAL AFTER IT: the map and the pass' enabled flag are one answer, so a

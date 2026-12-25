@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <iterator>
 #include <span>
 #include <string>
 #include <typeinfo>
@@ -88,7 +89,7 @@ std::string aspectText(double aspect)
 vn::graphics::RenderDiagnostic compileProblem(const char8_t*                        code,
                                                            const vn::graphics::DiagnosticCategory category,
                                                            vn::String                             message,
-                                                           vn::String                             subject = {})
+                                                           vn::String                             subject)
 {
     return detail::engineProblem(code, category, std::move(message), std::move(subject));
 }
@@ -97,14 +98,37 @@ vn::graphics::RenderDiagnostic compileProblem(const char8_t*                    
 
 void PassTable::compile(EngineFrame& frame, RenderBackend* device)
 {
-    CompileContext context{ frame, device };
     // A TAKE-BACK THAT MET A FRAME LANDS HERE (see deferTakeBack): the engine holds the interval and the previous
     // frame is answered, so this is the first instant the table is nobody's to walk - and draining before
-    // compileFrame() means the frame being built no longer announces the entries a dead owner left behind.
-    applyDeferredTakeBacks(context.device);
-    compileFrame(context);
+    // compileFrame() means the frame being built no longer announces the entries a dead owner left behind. That
+    // drain takes the table lock per removal and runs its end-of-call effects outside the lock.
+    applyDeferredTakeBacks(device);
+    CompileContext context{ frame, device };
+    {
+        // TABLE READERS SEE ONE SIDE OF THE COMPILE: every public getter takes the table lock, so the compile walks
+        // and updates the same rows a host reads without a tear. The lock covers no host code: retired targets and
+        // diagnostic reports leave through the members below and are emitted after the lock is released.
+        std::unique_lock<std::mutex> lock(table_mutex_);
+        try {
+            compileFrame(context);
+            pruneDepthViewConflicts();
+        }
+        catch (...) {
+            // A RETIRED TARGET STILL HAS TO BE ANNOUNCED ON THE FAILURE PATH: the lock must be gone first, then the
+            // old handles may be released before the exception leaves the compile.
+            lock.unlock();
+            FrameResources::releaseTargets(context.retired_transients, context.device);
+            throw;
+        }
+        lock.unlock();
+    }
+    // A RETIRED TARGET IS A DEVICE ANNOUNCEMENT (a callback): tell the backend and let the old handles go only now
+    // that the table lock is gone. The compile built the new target under the lock; the old object was never dropped
+    // while the table could still hand it out.
+    FrameResources::releaseTargets(context.retired_transients, context.device);
     // The problems the compile found are reported once per episode: what the previous compile already found is not
-    // said again, and what is gone is forgotten (see reportCompileProblems).
+    // said again, and what is gone is forgotten (see reportCompileProblems). Reporting runs no table lock, so a sink
+    // may ask the table what it holds while handling the report.
     reportCompileProblems();
 }
 
@@ -131,8 +155,17 @@ void PassTable::compileFrame(CompileContext& context)
         if (entry.pass != nullptr && entry.pass->declaration().target.isTransient()) {
             resolveTransientTarget(entry, context);
         }
+        else {
+            // INVARIANT: Entry::transient is non-null only while the declaration IS transient. A declaration that
+            // moved away drops its resolved handle here too, so the entry never keeps a retired target alive or
+            // confuses removePass() about what the engine owns.
+            entry.transient.reset();
+        }
     }
-    resources_.retireUndeclared(context.device);
+    std::vector<sptr<RenderTarget>> retired = resources_.retireUndeclared();
+    context.retired_transients.insert(context.retired_transients.end(),
+                                      std::make_move_iterator(retired.begin()),
+                                      std::make_move_iterator(retired.end()));
 
     // The structural checks read DECLARATIONS only, so they run before anything is resolved: a wire the check
     // already spoke about is one problem, and the resolution below stays quiet about it (see unusableInputReported).
@@ -285,7 +318,8 @@ void PassTable::schedulePasses()
                                    vn::graphics::DiagnosticCategory::PassProtocolViolation,
                                    vn::format(u8"passes {} declare a dependency cycle (each reads what another writes), which no "
                                               u8"execution order can satisfy: those passes are skipped this frame, and the rest of "
-                                              u8"the frame still runs", members)));
+                                              u8"the frame still runs", members),
+                                   String{}));
     }
 }
 
@@ -447,11 +481,11 @@ void PassTable::collectPictureMismatches(CompileContext& context)
             continue;
         }
 
-        auto known = std::find_if(picture_mismatches_last_frame_.begin(), picture_mismatches_last_frame_.end(), [pass](const PictureMismatchEpisode& episode) {
-            return episode.pass == pass;
-        });
+        auto known = std::find_if(picture_mismatches_last_frame_.begin(),
+                                  picture_mismatches_last_frame_.end(),
+                                  [&entry](const PictureMismatchEpisode& episode) { return episode.ticket == entry.ticket; });
         PictureMismatchEpisode episode;
-        episode.pass = pass;
+        episode.ticket = entry.ticket;
         if (known != picture_mismatches_last_frame_.end()) {
             episode.reported = known->reported;
         }
@@ -489,7 +523,16 @@ void PassTable::resolveTransientTarget(Entry& entry, CompileContext& context)
         height = 1;
     }
 
-    entry.transient = resources_.resolveTransient(declared.name(), shape, width, height, context.device);
+    FrameResources::TransientResolution resolution = resources_.resolveTransient(declared.name(), shape, width, height);
+    if (resolution.retired != nullptr) {
+        context.retired_transients.push_back(std::move(resolution.retired));
+    }
+    entry.transient = std::move(resolution.target);
+    if (resolution.fresh) {
+        // A NEW OBJECT AT THIS ADDRESS: whatever episode the old target left behind describes a different target.
+        // The refused view kept its own image alive; only the row's key has to go before the new target is checked.
+        clearDepthViewConflictsFor(entry.transient.get());
+    }
     // THE PASS' DEPTH EDGE APPLIES TO THE TARGET IT ACTUALLY DRAWS INTO (`PassDesc::depth_view`): an explicit target
     // received it when the node adopted the declaration (RenderPass::adoptDesc), but a transient target exists only
     // here, and a pass-table change replaces it - so the edge is applied to the resolved instance on every compile, and a
@@ -500,11 +543,15 @@ void PassTable::resolveTransientTarget(Entry& entry, CompileContext& context)
         if (declared_view.isValid()) {
             const DepthView current = entry.transient->sharedDepth();
             if (current.isValid() && current.target() != declared_view.target()) {
-                if (depth_view_conflicts_.insert(std::make_pair(entry.transient.get(), declared_view.target())).second) {
-                    diagnostics_.report(detail::engineProblem(u8"engine.compile.depth_view_conflict",
-                                                              vn::graphics::DiagnosticCategory::UnsupportedRequest,
-                                                              u8"two passes name different depth views for one target; the first "
-                                                              u8"declaration stands and this one is refused"));
+                if (firstDepthViewConflict(entry.transient.get(), declared_view)) {
+                    // A compile problem, not an immediate report: the caller emits it after releasing the table lock,
+                    // and its subject travels with it so a host can badge the pass it is about.
+                    const String subject = reportedPassName(entry.pass.get());
+                    noteCompileProblem(compileProblem(
+                        u8"engine.compile.depth_view_conflict", vn::graphics::DiagnosticCategory::UnsupportedRequest,
+                        vn::format(u8"pass '{}' names a different depth view for one target than the edge it already carries; "
+                                   u8"the first declaration stands and this one is refused", subject),
+                        subject));
                 }
                 PassDesc adopted = entry.pass->declaration();
                 adopted.depth_view.reset();
@@ -636,7 +683,8 @@ void PassTable::publishPassOutput(rptr<RenderPass> pass)
                                    vn::graphics::DiagnosticCategory::ContentSkipped,
                                    vn::format(u8"pass output '{}' is published by two passes this frame (targets '{}' and "
                                               u8"'{}'); every consumer of '{}' samples whichever pass ran last",
-                                              name, first, second, name)));
+                                              name, first, second, name),
+                                   String{}));
     }
 }
 
@@ -735,7 +783,8 @@ void PassTable::reportUnproducedInput(rptr<RenderPass> pass, const OutputIdentit
                                vn::graphics::DiagnosticCategory::ContentSkipped,
                                vn::format(u8"pass '{}' declares {} but nothing produced it this frame, so the pass draws "
                                           u8"nothing (check the producer's order and its enabled state)",
-                                          reportedPassName(pass), what)));
+                                          reportedPassName(pass), what),
+                               reportedPassName(pass)));
 }
 
 OutputIdentity OutputIdentity::of(const ImageRef& image) noexcept
@@ -1038,7 +1087,10 @@ void PassTable::collectOutputClaims()
                             : vn::format(u8"two passes ('{}' and '{}') claim the image '{}' of target '{}', one of them as part "
                                          u8"of the whole target; a consumer of it gets whichever pass runs last", first, second,
                                          output->label(), targetName(output->target()));
-                    noteCompileProblem(detail::engineProblem(u8"engine.pass.output_collision", vn::graphics::DiagnosticCategory::ContentSkipped, message));
+                    noteCompileProblem(detail::engineProblem(u8"engine.pass.output_collision",
+                                                             vn::graphics::DiagnosticCategory::ContentSkipped,
+                                                             message,
+                                                             String{}));
                 }
             }
         }
@@ -1081,7 +1133,10 @@ void PassTable::collectUnproducedInputs()
                     const String consumer = reportedPassName(pass);
                     const String message  = vn::format(u8"pass '{}' declares the input target '{}' but no pass writes it, so "
                                                        u8"nothing fills it", consumer, targetName(target));
-                    noteCompileProblem(detail::engineProblem(u8"engine.pass.input_target_not_produced", vn::graphics::DiagnosticCategory::ContentSkipped, message));
+                    noteCompileProblem(detail::engineProblem(u8"engine.pass.input_target_not_produced",
+                                                             vn::graphics::DiagnosticCategory::ContentSkipped,
+                                                             message,
+                                                             consumer));
                 }
                 continue;
             }
@@ -1133,7 +1188,10 @@ void PassTable::collectUnproducedInputs()
                                             : vn::format(u8"pass '{}' declares the input image '{}' (the depth of target '{}') "
                                                          u8"but that target has no depth attachment, so nothing fills it",
                                                          consumer, image->label(), targetName(identity.target));
-                noteCompileProblem(detail::engineProblem(u8"engine.pass.input_image_not_produced", vn::graphics::DiagnosticCategory::ContentSkipped, message));
+                noteCompileProblem(detail::engineProblem(u8"engine.pass.input_image_not_produced",
+                                                         vn::graphics::DiagnosticCategory::ContentSkipped,
+                                                         message,
+                                                         consumer));
             }
         }
     }
@@ -1164,7 +1222,8 @@ void PassTable::collectFullscreenPassProblems()
                                                              u8"draw: name one (BuiltinShaders::fullscreenCopyProgram() for a "
                                                              u8"plain copy of the source's colour attachment, "
                                                              u8"deferredLightProgram() for deferred lighting, or your own "
-                                                             u8"fragment stage)", reportedPassName(pass))));
+                                                             u8"fragment stage)", reportedPassName(pass)),
+                                                  reportedPassName(pass)));
             }
             continue;
         }
@@ -1178,7 +1237,8 @@ void PassTable::collectFullscreenPassProblems()
                                                   vn::format(u8"pass '{}' is a full-screen pass that declares no input, so it can "
                                                              u8"never draw (state one in PassDesc::inputs - ImageInput::byTarget "
                                                              u8"for a whole published target, byName for a published name, "
-                                                             u8"byTexture for an imported texture)", reportedPassName(pass))));
+                                                             u8"byTexture for an imported texture)", reportedPassName(pass)),
+                                                  reportedPassName(pass)));
             }
             continue;
         }
@@ -1194,7 +1254,8 @@ void PassTable::collectFullscreenPassProblems()
                                                   vn::format(u8"pass '{}' has a fullscreen program but no camera, so it can never "
                                                              u8"draw: the fullscreen path builds its view from the pass camera (and "
                                                              u8"pushes the scene's lights through it) — state the pass' camera "
-                                                             u8"(PassDesc::camera)", reportedPassName(pass))));
+                                                             u8"(PassDesc::camera)", reportedPassName(pass)),
+                                                  reportedPassName(pass)));
             }
         }
     }
@@ -1222,7 +1283,8 @@ void PassTable::collectUnboundImages()
                              reportedPassName(unbound.pass), unbound.image->label())
                 : vn::format(u8"pass '{}' declares the input image '{}' but that image is not bound to a target, so nothing "
                              u8"can fill it — bind it (ImageRef::bind(target, attachment))",
-                             reportedPassName(unbound.pass), unbound.image->label())));
+                             reportedPassName(unbound.pass), unbound.image->label()),
+            reportedPassName(unbound.pass)));
     }
 }
 

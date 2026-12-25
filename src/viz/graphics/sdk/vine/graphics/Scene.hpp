@@ -105,6 +105,13 @@ struct VN_GRAPHICS_API ScenePublishResult {
  * - The root is a ROOT: the tree a scene renders is entered at a parentless node. setRoot() detaches a node
  *   that is still attached elsewhere, and a root attached elsewhere afterwards takes the scene out of the
  *   picture (see setRoot).
+ * - THREAD [CONTENT THREAD] (default): a Scene, its nodes/lights, and its derived publisher state (edit batch,
+ *   publication cache, per-view memo, content frame token) belong to ONE content thread. Editing, `publish()`,
+ *   `collectDrawItems()`, `boundingBox()` and `setContentFrame()` / `invalidateContent()` all run there. Only the
+ *   immutable `SceneSnapshotRef` produced by `publish()` may cross threads; two engines drawing the same scene need
+ *   its content published by that owner, and concurrent edits or frame announcements on one Scene are out of
+ *   contract. (`Scene::setContentFrame` is announced by the engine's content half under the pass-table lock, on the
+ *   thread that drives frames.)
  */
 class VN_GRAPHICS_API Scene : public Object {
     VN_OBJECT_META_DECL;
@@ -293,6 +300,7 @@ class VN_GRAPHICS_API Scene : public Object {
     /** @brief Computes the bounding box of the visible scene, as the picture with @p layer_mask sees it.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: walks the live tree on the content thread and answers the current content, including inside an edit batch.
      * - Hidden content contributes nothing at any depth: an invisible node prunes its whole subtree from the
      *   union, the same rule the collection and ray walks apply. Empty when the scene itself is hidden, has
      *   no root, the root is hidden, or the root is no longer a root (see setRoot).
@@ -310,6 +318,8 @@ class VN_GRAPHICS_API Scene : public Object {
     /** @brief Collects render commands for @p camera, as a picture of the camera's aspect sees it.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: collects from the live content on the content thread (a query for a host that holds the content); a frame draws published
+     *   snapshots instead.
      * - ONE COLLECTION, ONE ENTRY, ONE RULE. The list is SELECTED from the scene's current publication with the same
      *   `selectSnapshot` a frame's source runs (layer prune, frustum test against the camera's picture shape, and the
      *   one ordering below) - there is no second walk over the live rows. It is handed over SHARED: the passes of one
@@ -344,6 +354,8 @@ class VN_GRAPHICS_API Scene : public Object {
     /** @brief Collects the commands for one explicit view (the primary entry point).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: collects from the live content on the content thread and may reuse the per-frame memo; only the returned immutable list
+     *   may cross threads.
      * - The same rules as the camera overload; the caller states the view as one value: the camera snapshot, the
      *   device-pixel area and the layers to draw (see View). A host that drives a pass itself collects this way,
      *   without owning a Camera.
@@ -359,6 +371,8 @@ class VN_GRAPHICS_API Scene : public Object {
      * @brief Publishes the scene's current rows as an immutable snapshot, or answers why it did not.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: folds the live tree into one immutable snapshot on the content thread; the returned SceneSnapshotRef is the immutable
+     *   value that may cross threads.
      * - The ONE explicit publication entry. It brings the rows up to date (boxes and material values included),
      *   builds the chunked snapshot (sharing unchanged chunks with the previous one), and makes it the answer a
      *   frame's published-snapshot source reads.
@@ -381,6 +395,8 @@ class VN_GRAPHICS_API Scene : public Object {
      * @brief Gets the publication this scene last posted (see publish()): the picture a frame draws by default.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: reads the scene publisher on the content thread; the returned handle is immutable and may be read from other threads once
+     *   taken.
      * - THE VALUE A FRAME TAKES, NOT A LIVE HANDLE: a frame built after this call draws exactly this publication, and a
      *   later publish never changes what a frame already built draws - which is why publishing needs no ordering rule
      *   and no bind (`RenderEngine::bindSnapshot` is the explicit override for a host that wants another picture).
@@ -394,6 +410,8 @@ class VN_GRAPHICS_API Scene : public Object {
     /** @brief Opens the content frame the collected-command memo belongs to (and ages what nothing asked for).
      *
      * @details
+     * - THREAD [CONTENT THREAD]: announces the engine content half's frame token on the content thread (the engine takes the pass-table lock for the walk);
+     *   a scene shared by engines is serialized by its owner.
      * - The engine announces one content frame per rendered frame. Within a frame, every pass drawing this scene
      *   through the same camera shares one selection; ACROSS frames the list is reused for as long as this scene's
      *   publication does not change (a publication is rebuilt exactly when the graph, a box or a value moved - see
@@ -404,6 +422,8 @@ class VN_GRAPHICS_API Scene : public Object {
      * - Nothing is memoised until a frame has been opened, so a caller that drives the collection itself keeps the
      *   plain "select on every call" behaviour.
      * - Idempotent: announcing the same token again does nothing, so any number of passes may announce it.
+     * - CONTENT THREAD ONLY (see the class note): the token and memo live in the scene's derived state, so a scene
+     *   shared by two engines is still driven by ONE content thread (or serialised by its owner).
      *
      * @param frame Opaque frame token; the same token means the same frame.
      */
@@ -412,6 +432,7 @@ class VN_GRAPHICS_API Scene : public Object {
     /** @brief Drops the memoised collected commands.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: drops the content-side memo on the content thread; the next collection recomputes.
      * - The scene invalidates itself when its own folded content changes (opacity) and every built-in node mutator
      *   announces one too (see Node::announceContentChange) - while the ROOT and the scene's own VISIBILITY are read
      *   where the derived table is built, so neither needs an announcement. What this call
@@ -426,6 +447,7 @@ class VN_GRAPHICS_API Scene : public Object {
     /** @brief Opens an EDIT BATCH: every edit until endEdit() lands as ONE publication.
      *
      * @details
+     * - THREAD [CONTENT THREAD]: opens an edit batch on the content thread; a batch delimits visibility, not a transaction.
      * - WHAT A BATCH IS FOR: work that is only meaningful as a whole. A robot's joint state is the case it exists for -
      *   seventy poses that describe one configuration - and a frame that rendered half of them would be a WRONG picture,
      *   not an unfinished one. Inside a batch the derived table is not brought up to date - no reader asks for it, since
@@ -449,7 +471,11 @@ class VN_GRAPHICS_API Scene : public Object {
      */
     void beginEdit();
 
-    /** @brief Closes an edit batch (see beginEdit()); the outermost one lets the next frame publish the whole thing. */
+    /** @brief Closes an edit batch (see beginEdit()); the outermost one lets the next frame publish the whole thing.      *
+     * @details
+     * - THREAD [CONTENT THREAD]: closes an edit batch on the content thread; the next publication outside it lands the whole batch.
+     *
+*/
     void endEdit();
 
     /** @brief A scoped edit batch: `{ Scene::Edit batch(scene); ... }` */

@@ -43,7 +43,7 @@ graph TB
 
 ```cpp
 auto backend = vn::graphics::RenderBackendRegistry::instance().create(u8"vk");  // 需插件已加载
-engine->setDevice(backend, engine);
+engine->setDevice(backend);
 ```
 
 ## 2. 场景模型
@@ -361,7 +361,7 @@ camera->setAspect(16.0 / 9.0);                               // 投影的**形�
 // 引擎是**共享所有权**对象，链**强持**它（`BuiltinPipeline::build` 的参数就是 `sptr<RenderEngine>`）：句柄只能在工厂里造，
 // 栈/成员对象冒充不了 —— 它和别的 SDK 对象一样由 `sptr` 持有。
 auto engine = vn::make_shared<RenderEngine>();
-engine->setDevice(RenderBackendRegistry::instance().create(u8"vk"), engine);  // 需插件已加载
+engine->setDevice(RenderBackendRegistry::instance().create(u8"vk"));  // 需插件已加载
 
 // 窗口与尺寸归**区**（一块表面的表）：窗口那一半由**设备**造（S10a），尺寸在这里报一次 —— 引擎不收裸句柄。
 // 区**只能由引擎造**（`RenderEngine::createArea`）：一个引擎一块区，关系有主；第二次 createArea() 答 null 并报一次。
@@ -376,7 +376,7 @@ area->resize(width, height, dpr);         // 帧上下文 + 目标（窗口那�
 // 设备**属于它的创建者**（RenderDevice::initialize）：引擎只借用，绝不 bring up / tear down —— 这正是两个引擎
 // 能共用一个设备的原因。目标与尺寸是设备的**创建输入**，所以它们排在前面。
 if (!engine->device()->initialize()) { return false; }   // 平台重建窗口后再调一次 = 跟随新句柄
-if (!engine->initialize(engine)) { return false; }       // 引擎附着：就绪、记尺寸、向设备要它自己的目标
+if (!engine->initialize()) { return false; }       // 引擎附着：就绪、记尺寸、向设备要它自己的目标
 
 BuiltinPipelineDesc options;                            // 默认 = forward 路径
 options.content = scene;
@@ -387,14 +387,38 @@ if (pipeline == nullptr) { return false; }
 // ⑤ 帧循环。引擎**不收时间输入**：`frame()` 没有 dt —— 它自己读一次时钟，把两帧之间的间隔放进
 // `FrameContext`（`update()` 的入参）；宿主不需要交时钟，要动画就按自己的时钟改变换（见 `PositionAttitudeTransform`）。
 pipeline->resize(width, height, dpr);   // 离屏/合成 target 按 device 像素，HUD 叠加按逻辑像素（ratio 一次说清）
-engine->frame(engine);                  // 收集 → 录制 → 提交 → present
+engine->frame();                        // 收集 → 录制 → 提交 → present
 
-engine->shutdown(engine);
+engine->shutdown();
 ```
 
 **`shutdown()` 是"帧间动词"**：它释放 transient、解绑表面并 join 帧线程，所以**在一帧内部调用会被拒绝**
 （诊断 sink 跑在帧线程上，这很常见）——报告 `engine.shutdown.refused_from_frame`，**什么都不会拆**；
 等这一帧返回后再调用即可（规则见 `.ai/design/graphics-threading.md` 2.20 / C25）。
+拒绝原因按**调用者自己的线程**判定：即使另一宿主线程已经占住帧区间并在等这一帧的回答，帧线程回调里的
+`frame()` / `prepare()` / `setFrameThreading()` / `shutdown()` 仍分别回答 `Reentrant` / `RefusedFromFrame` /
+`refused_from_frame`，不会误报成 `Concurrent` / `refused_in_flight`（规则见同文档 2.17 / 2.25 / C29）。
+
+**`initialize()` 也是帧间动词**：它在同一帧区间里附着表面目标并置就绪——从另一宿主线程调用会等在途帧结束，
+从帧线程回调里调用则被拒绝（报告 `engine.initialize.refused_from_frame`，返回 false，什么都不改）。
+`RenderArea` 的呈现、尺寸和目标绑定是内容线程状态：帧头把它们作为值抓进帧里，帧回答期间 `resize` / `bindTarget`
+影响的是下一帧；`resize` 触发的链布局提交按 pass 表规则等待在途帧区间（不会直接调用设备动词）。
+规则见 `.ai/design/graphics-threading.md` 2.24 / C28。
+
+**场景内容只在内容线程修改（Buffer / Texture 也不从别的线程写）**：`Scene` / `Node` / `Geometry` / `StateNode` /
+`Camera` 以及 live 的 `Buffer` 字节、`Texture` 层都是内容线程状态；`Buffer::Edit` / `Texture::setLayer` 必须由内容线程在帧边界调用。
+需要从别的线程委托更新时，宿主把请求放进自己的线程安全队列，再在 `RenderEngine::addFrameUpdate` 注册的
+`FrameUpdate::onFrame()` 里（或直接调用 `frame()` 前）由内容线程取出、修改并 `publish`。这个引擎级 frame-start 回调在
+`frame()` 开头、上一帧回答结束并拿到帧区间之后、本帧编译之前运行；`prepare()` 不运行它，回调里改的内容要发布才进入本帧。
+因此 live 字节不会和正在渲染的引擎半并发读写；这也是为什么不需要改 `Buffer`（规则见 `.ai/design/graphics-threading.md`
+2.4 / 2.26 / C30）。
+
+**所有权边界**：`RenderEngine` 是宿主持有的根对象，必须在所有依赖它的对象（`RenderArea` / `SceneView` / `PassChain` /
+句柄 / 回调闭包）之后销毁。诊断 sink、overlay worker、layout / resize 回调都是**借用**的同步回调：可以按文档修改
+自己的状态（例如链的 row、resize step），但不能销毁引擎或正在调用回调的对象，也不能释放引擎最后一个持有句柄。
+异步帧（`EngineThread` 模式）里 `frame()` 返回 `Submitted` 后，宿主可以在**非帧线程**释放最后一个引用：析构会等待
+在途帧完成并 join 引擎线程；在帧线程回调里释放最后引用属于契约外调用（规则见 `.ai/design/graphics-threading.md`
+2.21 / 2.23 / C26）。
 
 **要一个四边形或盒子时，先看 `geometryFromShape`。** `models` 那边的形状已经够用，转换会**一并声明好 indexed
  triangle draw**，所以不存在「`setPositions` 顺带声明了默认 draw、必须用 `setPrimitive(0, …)` 覆盖」这一步。
@@ -467,7 +491,7 @@ compose_pass.program       = fullscreenCopyProgram();            // 画面是**�
 compose_pass.inputs        = { ImageInput::byTarget(scene_rt) };   // 声明的输入：这条线就是这张 target
 
 // 一个计划，两行：一条 pass 读另一条产出的名字，整份校验通过才生效 —— 答案是三态的值。
-const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner, PlanScope::Merge, engine);
+const PlanResult applied = engine->applyPlan(Plan{ { scene_pass, compose_pass } }, owner, PlanScope::Merge);
 return applied;
 ```
 
@@ -559,7 +583,7 @@ present_pass.program       = fullscreenCopyProgram();
 present_pass.inputs        = { ImageInput::byTarget(composite) };
 
 // 四条声明一个计划：名字是身份，差分由引擎做（新增 / 同名原地更新 / 消失的移除）。
-const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner, PlanScope::Merge, engine);
+const PlanResult applied = engine->applyPlan(Plan{ { gbuffer_pass, light_pass, forward_pass, present_pass } }, owner, PlanScope::Merge);
 return applied;
 ```
 
@@ -962,7 +986,7 @@ target 时用 `RGBA16F`，到窗口写出那一步才由硬件编码。三个后
 // 这个视图怎么画：选项 → 建 → 采纳（结构变了才有第二次建链）
 vn::graphics::BuiltinPipelineDesc options;
 options.path = vn::graphics::ShadingPath::Forward;               // 或 Deferred
-options.mode = vn::graphics::ShadingMode::Lit;                   // 见下："档"是选项也是运行期开关
+// 挡（ShadingMode）不是配方字段：它是运行期样式，建完链后在链上调 setShadingMode（见下）。
 options.gizmo.source_camera = view->camera();                    // 有源相机 = 有这个档
 options.fps.enabled = true;                                      // 帧率读数档
 options.content = view->scene();
@@ -1135,7 +1159,7 @@ desc.camera        = camera;
 desc.program       = vn::graphics::fullscreenCopyProgram();
 desc.inputs        = { vn::ImageInput::byName(u8"Composite") };   // 声明的输入：名字 / target / ImageRef / Texture 四种身份
 desc.output.name   = u8"Presented";
-engine->applyPlan(vn::graphics::Plan{ { desc } }, engine);   // 注册 = 把声明交给计划（W9d 起唯一的路）
+engine->applyPlan(vn::graphics::Plan{ { desc } });   // 注册 = 把声明交给计划（W9d 起唯一的路）
 ```
 
 - **位置**由 `stage` 决定；要精确插到某个数就用 `desc.order`（逃生口，见 `PassStage` 的刻度）。
@@ -1150,7 +1174,7 @@ vn::graphics::TransientShape shape;
 shape.colors = { RenderTarget::ColorFormat::RGBA8 };
 shape.depth  = RenderTarget::DepthFormat::D24;
 desc.target = vn::graphics::Target::transient(u8"gbuffer", shape);
-// 不写 extent ⇒ 跟着这一帧呈现的区域尺寸（engine->resize() 报的那个）
+// 不写 extent ⇒ 跟着这一帧呈现的区域尺寸（RenderArea::resize 报的那个）
 ```
 
   计数/复用可以用 `RenderEngine::transientTargetCount()` 直接断言（一张声明一张目标；稳态帧不重建；形状变则**替换**而不是新增）。

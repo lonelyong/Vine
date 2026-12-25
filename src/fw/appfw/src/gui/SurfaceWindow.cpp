@@ -365,7 +365,7 @@ SurfaceWindow::SurfaceWindow(QWidget* host)
     // respects it: an attach waits for the frame in flight, the first picture of a session is waited for so the area
     // is only shown with a picture in it, and `Presenting` is published on an ANSWERED frame, not a submitted one.
     // A host that wants the whole frame on its own thread says so: control->setFrameThreading(Inline).
-    d->engine->setFrameThreading(vn::graphics::FrameThreading::EngineThread, d->engine);
+    d->engine->setFrameThreading(vn::graphics::FrameThreading::EngineThread);
     // The engine is a pure scheduler (no passes, camera-agnostic); the view owns the camera, the content scene
     // and the orbit manipulator, and the pipeline it has adopted owns the passes that present them.
     d->view       = vn::make_shared<vn::graphics::SceneView>();
@@ -501,7 +501,7 @@ String SurfaceWindow::useDefaultBackend()
     // than left for createSurfaceTarget() to contradict.
     const vn::graphics::DeviceDesc desc{ vn::graphics::DevicePresentation::Handle, nativeHandle() };
     if (vn::sptr<vn::graphics::RenderBackend> backend = registry.create(choice.name, desc); backend != nullptr) {
-        d->engine->setDevice(std::move(backend), d->engine);
+        d->engine->setDevice(std::move(backend));
         return {};
     }
 
@@ -851,7 +851,7 @@ bool SurfaceWindow::init()
     // also what FOLLOWS a re-announced window (the engine, which only borrows the device, never drives this).
     // A device that does not come up is a RETRYABLE refusal, not a verdict: the reason is on the diagnostics channel
     // and the surface stays Pending, which is the same answer this attach gave when the engine drove the session.
-    d->backend_live = d->engine->device()->initialize() && d->engine->initialize(d->engine);
+    d->backend_live = d->engine->device()->initialize() && d->engine->initialize();
 
     if (!d->backend_live) {
         // This platform will not attach to a surface that is not on screen (Wayland): ask the control to show the
@@ -978,7 +978,7 @@ void SurfaceWindow::renderFrame()
         primary->publishContent();
     }
 
-    d->engine->frame(d->engine);
+    d->engine->frame();
     if (d->state != SurfaceState::Presenting) {
         // THE FIRST PICTURE OF A SESSION is what lets the control SHOW the area, so this one is waited for, and with
         // no bound (waitBetweenFrames): it is the attach's own frame (that is where a session's first picture comes

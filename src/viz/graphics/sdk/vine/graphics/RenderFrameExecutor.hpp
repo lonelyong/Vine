@@ -81,6 +81,9 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      * present_to.
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: one frame at a time per executor, enforced by the backend gate: a second host thread waits for the frame in flight; the
+     *   thread already driving one is refused with PresentOutcome::Refused and one diagnostic. Several executors may run
+     *   concurrently.
      * - THE FRAME'S BODY, and the one frame entry this contract has: the engine has already compiled the frame (which
      *   pass runs when, what its inputs resolved to, what each pass issues), so this is "run THIS", not "here is one
      *   call at a time, in an order you have to know". Nothing is announced to the executor before or after this call
@@ -115,6 +118,8 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      *         submitting anything.
      *
      * @details
+     * - THREAD [ANY-THREAD WAIT]: same per-executor gate as executeFrame: another host thread waits for the frame in flight; the thread already driving one
+     *   is refused with PrepareReport::Outcome::Refused.
      * - ONE WIRE, TWO VERBS. `prepare` takes the SAME value `executeFrame` takes - the engine compiles the frame once
      *   and hands that shape over - so there is no second description of a frame and no second grammar of what it
      *   contains. What differs is only how far the backend walks it: `prepare` stops where the CONTENT is complete
@@ -168,6 +173,8 @@ class VN_GRAPHICS_API RenderFrameExecutor {
     /** @brief Gets this executor's own report about its frames (see FrameReport).
      *
      * @details
+     * - THREAD [ANY-THREAD VALUE]: reads the last closed frame's published books; a caller may read while the next frame records, and the backend copies
+     *   under its own answer lock.
      * - The executor is the only place that knows how a frame actually went (how many pass scopes ran, how many draws
      *   they issued, what is retained and what letting go cost, and where the frame clock is), so a host, a HUD and a
      *   gate read ITS numbers instead of counting a second time from outside - and the report is ONE answer, so "how
@@ -186,6 +193,8 @@ class VN_GRAPHICS_API RenderFrameExecutor {
      * @brief Selects the DEFAULT program for content this executor draws: what a drawable naming none of its own gets.
      *
      * @details
+     * - THREAD [ANY-THREAD LOCKED]: session setting stored under the executor's own lock so a host may change it while a frame records; the program
+     *   description is the value that crosses.
      * - A SESSION SETTING, not a device one: the program is resolved while the frame is recorded (see
      *   DrawPacket / PassDraw), so it belongs to the object that records the frame - and two executors handed out
      *   by one device may be told different programs (`C8`).

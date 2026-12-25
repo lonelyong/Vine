@@ -113,7 +113,7 @@ inline vn::sptr<vn::graphics::RenderPass> applyPassForTest(const vn::sptr<vn::gr
                                      [&name](const vn::graphics::PassDesc& existing) { return existing.name == name; }),
                       plan.passes.end());
     plan.passes.push_back(std::move(desc));
-    if (!engine->applyPlan(plan, engine.get(), vn::graphics::PlanScope::Merge, engine).applied()) {
+    if (!engine->applyPlan(plan, engine.get(), vn::graphics::PlanScope::Merge).applied()) {
         return nullptr;
     }
     return engine->passFor(name, engine.get());
@@ -219,7 +219,7 @@ inline void removePassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine
             break;
         }
     }
-    (void)engine->applyPlan(plan, nullptr, vn::graphics::PlanScope::Merge, engine);
+    (void)engine->applyPlan(plan, nullptr, vn::graphics::PlanScope::Merge);
 }
 
 /** @brief The handle spelling of removePassForTest. */
@@ -231,7 +231,7 @@ inline void removePassForTest(const vn::sptr<vn::graphics::RenderEngine>& engine
 /** @brief Removes every registered pass (the empty whole-session plan). */
 inline void clearPassesForTest(const vn::sptr<vn::graphics::RenderEngine>& engine)
 {
-    (void)engine->applyPlan(vn::graphics::Plan{}, nullptr, vn::graphics::PlanScope::Merge, engine);
+    (void)engine->applyPlan(vn::graphics::Plan{}, nullptr, vn::graphics::PlanScope::Merge);
 }
 
 } // namespace vn::test

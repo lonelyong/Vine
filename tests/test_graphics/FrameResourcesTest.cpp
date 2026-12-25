@@ -95,9 +95,9 @@ TEST(FrameResourcesTest, AHostSwappingBindingsWhileAFrameCompilesNeverTearsTheTa
             // retirement), so the table is written, swept and read from both sides.
             if ((round % 7) != 0) {
                 const int extent = ((round % 2) == 0) ? 64 : 48;
-                (void)resources.resolveTransient(u8"gbuffer", TransientShape{}, extent, extent, nullptr);
+                (void)resources.resolveTransient(u8"gbuffer", TransientShape{}, extent, extent);
             }
-            resources.retireUndeclared(nullptr);
+            (void)resources.retireUndeclared();
             (void)resources.resolveForFrame(u8"Host");
             (void)resources.wasProduced(target_a.get());
         }

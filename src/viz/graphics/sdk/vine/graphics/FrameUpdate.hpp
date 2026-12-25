@@ -15,14 +15,21 @@ VN_GRAPHICS_NS_BEGIN
  * - WHO CALLS IT. Whoever drives the frame calls it first: `PassChain::update(context)` walks the chain's overlays in
  *   registration order, and `SceneView::update(context)` forwards to the chain it adopted. `SurfaceWindow::renderFrame`
  *   does both once per frame (update, then publish, then frame), so a host on the standard path gets the old
- *   behaviour without writing anything.
+ *   behaviour without writing anything. A general content-side update is also registered directly on the engine with
+ *   `RenderEngine::addFrameUpdate`: `frame()` invokes it on the content thread after the previous answer is complete and
+ *   before the frame is compiled (`prepare()` does not invoke it). That is the delegated-edit point for work queued by
+ *   other threads; a callback that edits content must publish it (`Scene::publish` / `SceneView::publishContent`) before
+ *   returning for the edit to reach that frame, and live `Buffer` / `Texture` bytes are edited only at that frame
+ *   boundary, never concurrently with a frame's engine half.
  * - WHAT IT IS GIVEN. One `FrameContext` per frame (see `FrameContext`), composed by the engine and handed to every
  *   object in that frame: the frame's id, what the previous frame cost, and the surface size in logical pixels with
  *   the ratio. It replaced "each object reads the clock itself" - one clock, and two overlays cannot disagree about
  *   which frame they are in.
  * - WHAT IT MAY TOUCH. Content and its own state, never a backend: it runs on the thread that builds the frame's
  *   content half, before any pass is described, and a publication it posts is what that frame draws (see
- *   `Scene::publish`).
+ *   `Scene::publish`). THREAD [CONTENT THREAD] / [BORROWED CALLBACK]: `onFrame` runs synchronously on the content
+ *   thread with no engine lock held; it must write content, not drive `RenderEngine::frame()`, and must not destroy
+ *   the object whose update is active or release the engine root's last owning handle.
  *
  * @note
  * - A DECLARATION CANNOT CARRY ONE: this is an object interface, so an overlay is identified by identity (the

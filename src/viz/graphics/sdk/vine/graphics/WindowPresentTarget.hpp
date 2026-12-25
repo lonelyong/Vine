@@ -23,7 +23,9 @@ VN_GRAPHICS_NS_BEGIN
  *   instead). The AREA holds it (RenderArea::bindTarget) and is what announces the host's window and size
  *   (RenderArea::resize, WindowPresentTarget::setWindowHandle), and the executor presents the frame it just ran
  *   through the presenter that frame named (see RenderFrameExecutor::executeFrame).
- * - THREADING and lifetime follow the device's own rules (see RenderDevice): one thread, serialised calls, and a
+ * - THREAD [HOST SERIALIZED] (default): lifetime and call serialization follow the device's rules (`RenderDevice`).
+ *   `resize` / `present` are the engine half's calls inside the frame interval; `setWindowHandle` is a host call
+ *   made between frames (the host waits for the frame interval first, `.ai/design/graphics-threading.md` P3). A
  *   target outlives neither the window it is on nor the device that made it.
  */
 class VN_GRAPHICS_API WindowPresentTarget : public PresentTarget {

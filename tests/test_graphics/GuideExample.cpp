@@ -147,7 +147,7 @@ bool guideHelloTriangle(vn::windowing::NativeWindowHandle window_handle, int wid
     auto camera = guideCamera();
 
     auto engine = vn::make_shared<RenderEngine>();
-    engine->setDevice(RenderBackendRegistry::instance().create(u8"vk"), engine);
+    engine->setDevice(RenderBackendRegistry::instance().create(u8"vk"));
 
     auto area = engine->createArea(engine);
     if (area == nullptr) { return false; }
@@ -157,7 +157,7 @@ bool guideHelloTriangle(vn::windowing::NativeWindowHandle window_handle, int wid
     area->resize(width, height, dpr);
 
     if (!engine->device()->initialize()) { return false; }
-    if (!engine->initialize(engine)) { return false; }
+    if (!engine->initialize()) { return false; }
 
     BuiltinPipelineDesc options;
     options.content = scene;
@@ -166,9 +166,9 @@ bool guideHelloTriangle(vn::windowing::NativeWindowHandle window_handle, int wid
     if (pipeline == nullptr) { return false; }
 
     pipeline->resize(width, height, dpr);
-    engine->frame(engine);
+    engine->frame();
 
-    engine->shutdown(engine);
+    engine->shutdown();
     return true;
 }
 

@@ -4799,21 +4799,21 @@ TEST(RenderEngineTest, AnEngineBorrowsADriverAndReturnsItWhenTheDeviceChangesOrI
     {
         const vn::sptr<MockBackend> backend = vn::make_shared<MockBackend>();
         auto                                 engine = vn::make_shared<RenderEngine>();
-        engine->setDevice(backend, engine);
+        engine->setDevice(backend);
         EXPECT_EQ(backend->sessions_created, 1) << "attaching a device did not borrow its frame driver";
         EXPECT_EQ(backend->sessions_released, 0);
 
-        engine->setDevice(backend, engine); // idempotent: same device, same driver
+        engine->setDevice(backend); // idempotent: same device, same driver
         EXPECT_EQ(backend->sessions_created, 1) << "re-announcing the same device borrowed another driver";
 
-        engine->setDevice(nullptr, engine);
+        engine->setDevice(nullptr);
         EXPECT_EQ(backend->sessions_released, 1) << "replacing the device did not return its driver";
     }
 
     const vn::sptr<MockBackend> backend = vn::make_shared<MockBackend>();
     {
         auto engine = vn::make_shared<RenderEngine>();
-        engine->setDevice(backend, engine);
+        engine->setDevice(backend);
         EXPECT_EQ(backend->sessions_created, 1);
     }
     EXPECT_EQ(backend->sessions_released, 1) << "a dying engine kept the driver it borrowed";
@@ -4827,28 +4827,28 @@ TEST(RenderEngineTest, ADeviceChangeDetachesTheOldSurfaceAndNeedsAnotherInitiali
     auto first  = vn::make_shared<MockBackend>();
     auto second = vn::make_shared<MockBackend>();
     auto engine = vn::make_shared<RenderEngine>();
-    engine->setDevice(first, engine);
+    engine->setDevice(first);
 
     auto area = engine->createArea(engine);
     area->resize(400, 300, 1.0);
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
     EXPECT_EQ(area->target(), &first->surface_half);
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(first->surface_half.resize_calls, 1);
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
 
-    engine->setDevice(second, engine);
+    engine->setDevice(second);
     EXPECT_EQ(engine->device(), second.get());
     EXPECT_EQ(area->target(), nullptr) << "the old device's target must not stay bound to the area";
     EXPECT_EQ(first->sessions_released, 1) << "the old device got its frame driver back";
 
-    const FrameCallOutcome not_attached = engine->frame(engine);
+    const FrameCallOutcome not_attached = engine->frame();
     EXPECT_FALSE(not_attached.ran());
     EXPECT_EQ(not_attached.reason, EngineNotReadyReason::NotInitialized) << "a device change ends the old attach";
 
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
     EXPECT_EQ(area->target(), &second->surface_half) << "the new device supplies the window target";
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(first->surface_half.resize_calls, 1) << "the old target is never touched again";
     EXPECT_EQ(second->surface_half.resize_calls, 1) << "the frame head hands the size to the new target";
     EXPECT_EQ(second->surface_half.last_surface_width, 400);
@@ -4891,7 +4891,7 @@ TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbse
 
     // 2. A backend that keeps none: the contract's default, and it SAYS so (disengaged, not zeros).
     const vn::sptr<RenderBackend> silent = vn::make_shared<MockBackend>();
-    engine->setDevice(silent, engine);
+    engine->setDevice(silent);
     report = engine->frameReport();
     EXPECT_FALSE(report.counters.has_value()) << "the default is \"no counters\", not an empty frame";
     EXPECT_FALSE(report.retention.has_value());
@@ -4900,7 +4900,7 @@ TEST(RenderEngineTest, TheFrameReportCrossesTheEngineWholeAndAbsentPartsStayAbse
 
     // 3. A backend that keeps them: the whole report crosses the engine unchanged.
     const vn::sptr<RenderBackend> reporting = vn::make_shared<ReportingBackend>();
-    engine->setDevice(reporting, engine);
+    engine->setDevice(reporting);
     report = engine->frameReport();
     ASSERT_TRUE(report.counters.has_value());
     EXPECT_EQ(report.counters->passes, 7U);
@@ -4949,7 +4949,7 @@ TEST(CapabilitiesTest, OneFeatureIsOneBitAndAnUnansweredFeatureIsFalse)
     auto backend                 = vn::make_shared<MockBackend>();
     backend->capability_features = Features::bit(Features::Feature::GpuTimings);
     auto engine                  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     EXPECT_TRUE(engine->capabilities().features.supports(Features::Feature::GpuTimings));
     EXPECT_FALSE(engine->capabilities().features.supports(Features::Feature::Wireframe));
 }
@@ -4973,7 +4973,7 @@ TEST(CapabilitiesTest, TheLimitsAreOneValueAndTheFeaturesAnother)
     backend->capability_max_anisotropy        = 16.0F;
     backend->capability_max_color_attachments = 8U;
     auto engine                               = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     const Capabilities caps = engine->capabilities();
     EXPECT_TRUE(caps.features.supports(Features::Feature::AnisotropicFiltering));
@@ -4991,8 +4991,8 @@ TEST(RenderEngineTest, EveryExecutedPassReachesTheBackendOnceAndADisabledOneDoes
     // executed and therefore has no entry.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     auto scene  = vn::make_shared<Scene>();
@@ -5011,7 +5011,7 @@ TEST(RenderEngineTest, EveryExecutedPassReachesTheBackendOnceAndADisabledOneDoes
     const auto pass_b = vn::test::applyPassForTest(engine, std::move(b_desc), 1);
     const auto hidden = vn::test::applyPassForTest(engine, std::move(hidden_desc), 2);
 
-    engine->frame(engine);
+    engine->frame();
 
     ASSERT_EQ(backend->pass_entries.size(), 2u);
     EXPECT_EQ(backend->pass_entries[0], pass_a.get());
@@ -5021,7 +5021,7 @@ TEST(RenderEngineTest, EveryExecutedPassReachesTheBackendOnceAndADisabledOneDoes
 
     // Enabling the pass again brings its entry (and drawing) back: one declaration diff, re-stated in place.
     vn::test::updatePassForTest(engine, hidden, [](PassDesc& desc) { desc.enabled = true; });
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->pass_entries.size(), 5u);
     EXPECT_EQ(backend->pass_entries[2], pass_a.get());
     EXPECT_EQ(backend->pass_entries[3], pass_b.get());
@@ -5036,7 +5036,7 @@ TEST(RenderEngineTest, RemovePassReleasesBackendPerPassState)
     // window-layer call.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     auto pass = vn::test::applyPassForTest(engine, PassDesc{}, 0);
     vn::test::removePassForTest(engine, pass.get());
@@ -5051,7 +5051,7 @@ TEST(RenderEngineTest, RemovePassReleasesBackendRenderTarget)
     // the backend to free that target's GPU resources before the target dies.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     auto target = vn::make_shared<RenderTarget>();
     PassDesc desc;
@@ -5070,7 +5070,7 @@ TEST(RenderEngineTest, RemovePassReleasesBackendStateAndTarget)
     // owns.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     auto camera = vn::make_shared<Camera>();
     auto target = vn::make_shared<RenderTarget>();
@@ -5093,7 +5093,7 @@ TEST(RenderEngineTest, ClearPassesReleasesEveryRegisteredPass)
     // needed).
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     auto cam_a  = vn::make_shared<Camera>();
     PassDesc a_desc;
@@ -5258,8 +5258,8 @@ TEST(RenderEngineTest, TheFrameTableIsWhatTheFrameActuallyRan)
     // story, which is worse than no dump at all.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     PassDesc early_desc;
@@ -5279,7 +5279,7 @@ TEST(RenderEngineTest, TheFrameTableIsWhatTheFrameActuallyRan)
     const auto early  = vn::test::applyPassForTest(engine, std::move(early_desc), -40);
     (void)hidden;
 
-    engine->frame(engine);
+    engine->frame();
 
     std::vector<const RenderPass*> planned;
     for (const PassRow& pass : engine->frameTable().passes) {
@@ -5309,8 +5309,8 @@ TEST(RenderEngineTest, TheFrameTableCarriesWhatEachPassLastCost)
     // expanding it is measurable, and a pass that did not run at all.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     // A scene, so the pass really has something to describe and collect - and enough of it that the measurement is
     // above the microsecond clock's resolution.
@@ -5336,7 +5336,7 @@ TEST(RenderEngineTest, TheFrameTableCarriesWhatEachPassLastCost)
     ASSERT_EQ(before.passes.size(), 2u);
     EXPECT_EQ(before.passes[0].record_micros, 0u);
 
-    engine->frame(engine);
+    engine->frame();
 
     const FrameTable after = engine->frameTable();
     ASSERT_EQ(after.passes.size(), 2u);
@@ -5353,8 +5353,8 @@ TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
     // healthy; the row's own registration ticket is the identity that survives.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -5370,8 +5370,8 @@ TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
     first.content = scene;
     Plan only_first;
     only_first.passes.push_back(first);
-    ASSERT_TRUE(engine->applyPlan(only_first, engine).applied());
-    engine->frame(engine);
+    ASSERT_TRUE(engine->applyPlan(only_first).applied());
+    engine->frame();
 
     const FrameTable measured = engine->frameTable();
     ASSERT_EQ(measured.passes.size(), 1u);
@@ -5389,7 +5389,7 @@ TEST(RenderEngineTest, ARecycledPassAddressDoesNotInheritTheRemovedPassesCost)
         next.name     = String(u8"second_") + String::number(round);
         Plan only_next;
         only_next.passes.push_back(next);
-        ASSERT_TRUE(engine->applyPlan(only_next, engine).applied());
+        ASSERT_TRUE(engine->applyPlan(only_next).applied());
 
         const FrameTable replaced = engine->frameTable();
         ASSERT_EQ(replaced.passes.size(), 1u);
@@ -5455,11 +5455,11 @@ TEST(RenderEngineTest, InitializeAttachesToTheDeviceItsCreatorBroughtUp)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     // A borrowed device is UP (its creator brought it up - RenderDevice::initialize), so the attach asks nothing of
     // the device's lifecycle: it binds to what is there.
-    EXPECT_TRUE(engine->initialize(engine));
+    EXPECT_TRUE(engine->initialize());
     EXPECT_FALSE(backend->ok) << "the engine never drives the device's lifecycle: initialize() is its creator's, "
                                  "which is what lets two engines drive one device";
     EXPECT_EQ(engine->device(), backend.get());
@@ -5471,12 +5471,12 @@ TEST(RenderEngineTest, ARepeatedInitializeKeepsTheDeviceTargetItWasGiven)
     // request a second target from the device.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
-    ASSERT_TRUE(engine->initialize(engine));
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_TRUE(engine->initialize());
     EXPECT_EQ(backend->target_creations, 1) << "the target already held is kept across initialize";
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
 }
 
 TEST(RenderEngineTest, AnAttachToADeviceThatIsNotUpIsRefusedOnce)
@@ -5484,13 +5484,13 @@ TEST(RenderEngineTest, AnAttachToADeviceThatIsNotUpIsRefusedOnce)
     auto backend = vn::make_shared<MockBackend>();
     backend->up  = false;
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
-    EXPECT_FALSE(engine->initialize(engine)) << "a frame driven through a device that is not up would draw nothing";
+    EXPECT_FALSE(engine->initialize()) << "a frame driven through a device that is not up would draw nothing";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
-    EXPECT_FALSE(engine->initialize(engine)) << "the same condition is one report, not one per call";
+    EXPECT_FALSE(engine->initialize()) << "the same condition is one report, not one per call";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
-    const FrameCallOutcome outcome = engine->frame(engine);
+    const FrameCallOutcome outcome = engine->frame();
     EXPECT_EQ(outcome.status, FrameCallOutcome::Status::NotReady);
     EXPECT_EQ(outcome.reason, EngineNotReadyReason::NotInitialized);
     EXPECT_EQ(backend->frames_executed, 0) << "and nothing runs until the creator brings the device up";
@@ -5501,23 +5501,23 @@ TEST(RenderEngineTest, FrameSaysWhetherItRan)
     auto engine = vn::make_shared<RenderEngine>();
 
     // No device: nothing to hand a frame to, and that is a different answer from "ran and drew nothing".
-    const FrameCallOutcome no_device = engine->frame(engine);
+    const FrameCallOutcome no_device = engine->frame();
     EXPECT_EQ(no_device.status, FrameCallOutcome::Status::NotReady);
     EXPECT_EQ(no_device.reason, EngineNotReadyReason::NoDevice);
 
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    const FrameCallOutcome not_attached = engine->frame(engine);
+    engine->setDevice(backend);
+    const FrameCallOutcome not_attached = engine->frame();
     EXPECT_EQ(not_attached.status, FrameCallOutcome::Status::NotReady) << "a frame through an engine that never attached is a frame nobody drove";
     EXPECT_EQ(not_attached.reason, EngineNotReadyReason::NotInitialized);
     EXPECT_EQ(backend->frames_executed, 0);
 
-    ASSERT_TRUE(engine->initialize(engine));
-    EXPECT_TRUE(engine->frame(engine).ran()) << "no registered pass still means the frame ran";
+    ASSERT_TRUE(engine->initialize());
+    EXPECT_TRUE(engine->frame().ran()) << "no registered pass still means the frame ran";
     EXPECT_EQ(backend->frames_executed, 1);
 
-    engine->shutdown(engine);
-    const FrameCallOutcome detached = engine->frame(engine);
+    engine->shutdown();
+    const FrameCallOutcome detached = engine->frame();
     EXPECT_EQ(detached.status, FrameCallOutcome::Status::NotReady);
     EXPECT_EQ(detached.reason, EngineNotReadyReason::NotInitialized);
     EXPECT_EQ(backend->frames_executed, 1) << "a detached engine drives nothing";
@@ -5527,8 +5527,8 @@ TEST(RenderEngineTest, FrameRunsPipeline)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     // An explicit pipeline: a window pass (order 0, null render target)
     // carrying a camera and an explicit content scene, drawing to the
@@ -5540,7 +5540,7 @@ TEST(RenderEngineTest, FrameRunsPipeline)
     desc.content = content;
     (void)vn::test::applyPassForTest(engine, std::move(desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
 
     EXPECT_EQ(backend->pass_entries.size(), 1u) << "the pass arrived in the frame's value";
     EXPECT_EQ(backend->entries_closed, backend->entries);
@@ -5552,8 +5552,8 @@ TEST(RenderEngineTest, APassAnnouncesItsClearPolicyToTheBackend)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -5574,7 +5574,7 @@ TEST(RenderEngineTest, APassAnnouncesItsClearPolicyToTheBackend)
     loading_desc.attachments = AttachmentPolicy::drawOver();
     (void)vn::test::applyPassForTest(engine, std::move(loading_desc), 1);
 
-    engine->frame(engine);
+    engine->frame();
 
     EXPECT_EQ(backend->clear_calls, 1);
     const Colorf authored = Color(10, 20, 30, 255).toLinear();
@@ -5588,8 +5588,8 @@ TEST(RenderEngineTest, APassAnnouncesPerAttachmentOpsToTheBackend)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -5605,7 +5605,7 @@ TEST(RenderEngineTest, APassAnnouncesPerAttachmentOpsToTheBackend)
     };
     (void)vn::test::applyPassForTest(engine, std::move(desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
 
     ASSERT_EQ(backend->clear_calls, 1) << "per-attachment ops are an announcement even without a group clear";
     ASSERT_EQ(backend->last_clear_policy.color_ops.size(), 1u);
@@ -5617,8 +5617,8 @@ TEST(RenderEngineTest, APassMayClearDepthAndKeepTheColourItIsDrawnOver)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -5633,7 +5633,7 @@ TEST(RenderEngineTest, APassMayClearDepthAndKeepTheColourItIsDrawnOver)
     hud_desc.attachments   = AttachmentPolicy::depthOnly(); // the picture stays, the box' depth is the pass' own
     (void)vn::test::applyPassForTest(engine, std::move(hud_desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
 
     ASSERT_EQ(backend->clear_calls, 1) << "a depth-only clear IS a clear: the backend must be told";
     EXPECT_FALSE(backend->last_clear_policy.clear_color) << "the picture underneath stays";
@@ -5644,8 +5644,8 @@ TEST(RenderEngineTest, ABackendThatCannotDrawTargetsIsToldOncePerEpisode)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -5657,14 +5657,14 @@ TEST(RenderEngineTest, ABackendThatCannotDrawTargetsIsToldOncePerEpisode)
     const auto pass = vn::test::applyPassForTest(engine, std::move(desc), 0);
 
     // This backend honours targets, so the pipeline means what it says and nothing is reported about it.
-    engine->frame(engine);
+    engine->frame();
     const std::size_t quiet           = engine->diagnosticCount();
     const std::size_t reported_before = reported.size();
 
     // The same pipeline on a backend that cannot draw into a target: the pass is recorded in the window
     // instead of where the pipeline put it (a wrong picture, not a slow one), so the engine says so.
     backend->supports_targets = false;
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(engine->diagnosticCount(), quiet + 1);
     ASSERT_EQ(reported.size(), reported_before + 1);
     const RenderDiagnostic& diagnostic = reported[reported_before];
@@ -5673,15 +5673,15 @@ TEST(RenderEngineTest, ABackendThatCannotDrawTargetsIsToldOncePerEpisode)
     EXPECT_NE(diagnostic.message.as_std_str().find("GBuffer"), std::string::npos) << "the report names the pass the host has to fix";
 
     // ONCE: a host looping on frames cannot fix this by drawing another one, so it is an episode.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), quiet + 1);
 
     // The ask stops (the pass is skipped), which re-arms the episode: asking again is a new problem.
     vn::test::updatePassForTest(engine, pass, [](PassDesc& stated) { stated.enabled = false; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), quiet + 1);
     vn::test::updatePassForTest(engine, pass, [](PassDesc& stated) { stated.enabled = true; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), quiet + 2);
 }
 
@@ -5696,7 +5696,7 @@ TEST(RenderEngineTest, AHostReportIsCountedApartFromTheEnginesOwnFindings)
     ASSERT_TRUE(engine->diagnosticsClean());
 
     // The host's entry: reported (sink and log), marked Host, and LEFT OUT of the engine's number.
-    engine->reportEngineProblem(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"the host noticed something", engine);
+    engine->reportEngineProblem(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"the host noticed something");
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "a host finding was counted as the engine's";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticOrigin::Host), 1u);
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 0u) << "the per-category count uses the same scope as the total";
@@ -5709,7 +5709,7 @@ TEST(RenderEngineTest, AHostReportIsCountedApartFromTheEnginesOwnFindings)
     engine_finding.category = DiagnosticCategory::ContentSkipped;
     engine_finding.code     = u8"engine.pass.input_not_produced";
     engine_finding.message  = u8"pass 'GBuffer' declares an input nothing produced";
-    engine->reportEngineProblem(engine_finding, engine);
+    engine->reportEngineProblem(engine_finding);
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 1u);
     EXPECT_FALSE(engine->diagnosticsClean());
@@ -5722,10 +5722,10 @@ TEST(RenderEngineTest, FrameBeforeInitializeIsNoOp)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     // Not initialized: frame should do nothing.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(backend->surface_half.present_calls, 0);
     EXPECT_TRUE(backend->pass_entries.empty());
 }
@@ -5736,7 +5736,7 @@ TEST(RenderEngineTest, EngineStartsEmpty)
     // no registered pass until the caller binds everything explicitly.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     EXPECT_EQ(engine->passCount(), 0u);
 }
@@ -5886,6 +5886,37 @@ TEST(ResizeParticipantTest, AResizeRunsTheSnapshotItStartedWithAndIgnoresEmptySt
     layout.addStep(ResizeParticipant::StepWithRatio{});
     layout.apply({});
     EXPECT_EQ(calls, 2) << "an empty step is not called as a bad_function_call";
+}
+
+/*
+ * @brief A step is removable by the token addStep returned, and a stale token names nothing later.
+ */
+TEST(ResizeParticipantTest, AStepIsRemovedByItsTokenAndLeavesTheOthersInOrder)
+{
+    ResizeParticipant layout;
+    std::vector<int>  order;
+    const auto        first  = layout.addStep([&order](int, int) { order.push_back(1); });
+    const auto        second = layout.addStep([&order](int, int, double) { order.push_back(2); });
+    const auto        third  = layout.addStep([&order](int, int) { order.push_back(3); });
+    ASSERT_NE(first, 0u);
+    ASSERT_NE(second, 0u);
+    ASSERT_NE(third, 0u);
+    EXPECT_EQ(layout.addStep(ResizeParticipant::Step{}), 0u);
+    EXPECT_EQ(layout.addStep(ResizeParticipant::StepWithRatio{}), 0u);
+
+    EXPECT_TRUE(layout.removeStep(second));
+    EXPECT_FALSE(layout.removeStep(second)) << "a token is removed once";
+    layout.resize(320, 200, 1.0);
+    layout.apply({});
+    EXPECT_EQ(order, (std::vector<int>{ 1, 3 }));
+
+    order.clear();
+    layout.clearSteps();
+    const auto later = layout.addStep([&order](int, int) { order.push_back(4); });
+    EXPECT_NE(later, third) << "tokens stay unique across clearSteps so a stale token never removes a later step";
+    EXPECT_FALSE(layout.removeStep(third)) << "a stale token is a no-op after clearSteps";
+    layout.apply({});
+    EXPECT_EQ(order, (std::vector<int>{ 4 }));
 }
 
 TEST(ResizeParticipantTest, TheViewsOwnStepRunsBeforeTheRegisteredOnes)
@@ -6444,8 +6475,8 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
 
     auto backend = vn::make_shared<MockBackend>();
     backend->ok  = true;
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
@@ -6456,7 +6487,7 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
     view->publishContent();
 
     // No override: the content's own Line reaches the backend (and the default is exactly that).
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->last_polygon_modes.size(), 1u);
     EXPECT_EQ(backend->last_polygon_modes[0], PolygonMode::Line);
     EXPECT_FALSE(window->polygonModeOverride().has_value());
@@ -6468,7 +6499,7 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->polygonModeOverride(), PolygonMode::Fill);
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->last_polygon_modes.size(), 1u);
     EXPECT_EQ(backend->last_polygon_modes[0], PolygonMode::Fill);
 
@@ -6479,7 +6510,7 @@ TEST(SceneViewViewportTest, ThePassLevelPolygonModeOverridesTheContentAndCanBeCl
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->polygonModeOverride().has_value());
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->last_polygon_modes.size(), 1u);
     EXPECT_EQ(backend->last_polygon_modes[0], PolygonMode::Line);
 }
@@ -6501,8 +6532,8 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
 
     auto backend = vn::make_shared<MockBackend>();
     backend->ok  = true;
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
@@ -6513,7 +6544,7 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
     view->publishContent();
 
     // The content's own size reaches the backend, and the default is one pixel.
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->last_point_sizes.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_point_sizes[0], 3.0F);
     EXPECT_FALSE(window->pointSizeOverride().has_value());
@@ -6525,7 +6556,7 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->pointSizeOverride(), 6.0F);
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->last_point_sizes.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_point_sizes[0], 6.0F);
 
@@ -6536,7 +6567,7 @@ TEST(SceneViewViewportTest, ThePassLevelPointSizeOverridesTheContentAndNeverReac
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->pointSizeOverride().has_value());
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->last_point_sizes.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_point_sizes[0], 3.0F);
 }
@@ -6556,8 +6587,8 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
 
     auto backend = vn::make_shared<MockBackend>();
     backend->ok  = true;
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto pipeline = buildFor(*view, engine);
     ASSERT_NE(pipeline, nullptr);
@@ -6566,7 +6597,7 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
 
     // THE HOST PUBLISHES WHAT THE VIEW OWNS (SceneView::publishContent) before each frame it asks for.
     view->publishContent();
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->last_line_widths.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_line_widths[0], 2.0F);
     EXPECT_FALSE(window->lineWidthOverride().has_value());
@@ -6577,7 +6608,7 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     ASSERT_EQ(window->lineWidthOverride(), 5.0F);
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->last_line_widths.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_line_widths[0], 5.0F);
 
@@ -6587,7 +6618,7 @@ TEST(SceneViewViewportTest, ThePassLevelLineWidthOverridesTheContentAndCanBeClea
         ASSERT_TRUE(pipeline->restate(desc).applied());
     }
     EXPECT_FALSE(window->lineWidthOverride().has_value());
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->last_line_widths.size(), 1u);
     EXPECT_FLOAT_EQ(backend->last_line_widths[0], 2.0F);
 }
@@ -6609,10 +6640,10 @@ TEST(RenderEngineTest, APassAnnouncesItsOwnStateForTheContentItDraws)
     const auto pass        = vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
 
     EXPECT_EQ(backend->pass_state.depth, DepthPolicy::TestOnly);
     ASSERT_TRUE(backend->pass_state.polygonMode.has_value());
@@ -7031,7 +7062,7 @@ TEST(SceneViewTest, SetSceneReachesDefaultWindowPassAndSceneAwareManipulator)
     // (a use-after-free once its last reference goes away).
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     auto view = vn::make_shared<SceneView>();
     view->setEngine(engine);
@@ -7058,9 +7089,9 @@ TEST(SceneViewTest, SetSceneReachesDefaultWindowPassAndSceneAwareManipulator)
 
     // One frame: the chain's window pass must now walk the REPLACEMENT scene
     // (its bound content) and no longer the scene it replaced.
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
     (void)replacement->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->contentCollectCount() - original_walks, 1u) << "the replacement scene's view was walked once";
     EXPECT_EQ(replacement->contentCollectCount(), 0u) << "the content's own collect is not called by a frame any more";
     EXPECT_EQ(original->contentCollectCount(), 0u);
@@ -7128,17 +7159,17 @@ TEST(RenderEngineTest, DefaultContentProgramForwardedToBackend)
     EXPECT_NE(engine->defaultContentProgram(), nullptr);
 
     const auto flat = vn::graphics::flatForwardProgram();
-    engine->setDefaultContentProgram(flat, engine);
+    engine->setDefaultContentProgram(flat);
     EXPECT_EQ(engine->defaultContentProgram(), flat);
 
-    engine->setDevice(backend, engine);
-    EXPECT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    EXPECT_TRUE(engine->initialize());
     EXPECT_EQ(backend->default_content_program_sets, 1);
     EXPECT_EQ(backend->last_default_content_program, flat);
 
     // A running session is told too (the backend rebuilds its shading side), and "none" is a legal
     // answer: content without its own program is then reported and skipped, not shaded with a guess.
-    engine->setDefaultContentProgram(nullptr, engine);
+    engine->setDefaultContentProgram(nullptr);
     EXPECT_EQ(backend->default_content_program_sets, 2);
     EXPECT_EQ(backend->last_default_content_program, nullptr);
     EXPECT_EQ(engine->defaultContentProgram(), nullptr);
@@ -7148,8 +7179,8 @@ TEST(RenderEngineTest, RegisteredPassesRunInAscendingOrder)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     // Passes are explicit: one content scene bound to three registered scene
     // passes (pre order<0, window pass order 0, post order>0).
@@ -7180,7 +7211,7 @@ TEST(RenderEngineTest, RegisteredPassesRunInAscendingOrder)
     (void)content->publish();
 
     const int before = backend->render_calls;
-    engine->frame(engine);
+    engine->frame();
     // pre + main + post = three render calls per frame.
     EXPECT_EQ(backend->render_calls - before, 3);
     // The last rendered pass is the highest-order (post) pass: its own VIEW, which is what a frame carries now.
@@ -7190,7 +7221,7 @@ TEST(RenderEngineTest, RegisteredPassesRunInAscendingOrder)
     vn::test::removePassForTest(engine, post.get());
     EXPECT_EQ(engine->passCount(), 2u);
     const int before2 = backend->render_calls;
-    engine->frame(engine);
+    engine->frame();
     // Only pre + main now.
     EXPECT_EQ(backend->render_calls - before2, 2);
 
@@ -7204,8 +7235,8 @@ TEST(RenderEngineTest, PassContentLivesInThePassDeclaration)
     // it, and the engine keeps no second copy. An unregistered pass is refused rather than silently "bound".
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto sceneA = vn::make_shared<Scene>();
     auto sceneB = vn::make_shared<Scene>();
@@ -7228,24 +7259,24 @@ TEST(RenderEngineTest, PassContentLivesInThePassDeclaration)
     EXPECT_EQ(engine->contentOf(nullptr), nullptr);
 
     // Runtime rebind of the registered pass.
-    EXPECT_TRUE(engine->bindPassContent(passA, sceneB, engine).bound());
+    EXPECT_TRUE(engine->bindPassContent(passA, sceneB).bound());
     EXPECT_EQ(engine->contentOf(passA), sceneB.get());
 
     // Bind the previously content-less pass.
     auto sceneC = vn::make_shared<Scene>();
-    EXPECT_TRUE(engine->bindPassContent(passB, sceneC, engine).bound());
+    EXPECT_TRUE(engine->bindPassContent(passB, sceneC).bound());
     EXPECT_EQ(engine->contentOf(passB), sceneC.get());
     EXPECT_EQ(engine->contentOf(passA), sceneB.get());
 
     // Clearing a binding leaves the pass content-less (draws nothing).
-    EXPECT_TRUE(engine->bindPassContent(passB, nullptr, engine).bound());
+    EXPECT_TRUE(engine->bindPassContent(passB, nullptr).bound());
     EXPECT_EQ(engine->contentOf(passB), nullptr);
     EXPECT_EQ(engine->contentOf(passA), sceneB.get());
 
     // A pass the engine does not know is a binding that did not happen, and it says so.
     auto unregistered = vn::make_shared<RenderPass>();
-    EXPECT_TRUE(engine->bindPassContent(unregistered, sceneC, engine).notRegistered());
-    EXPECT_TRUE(engine->bindPassContent(nullptr, sceneC, engine).notRegistered());
+    EXPECT_TRUE(engine->bindPassContent(unregistered, sceneC).notRegistered());
+    EXPECT_TRUE(engine->bindPassContent(nullptr, sceneC).notRegistered());
     EXPECT_EQ(unregistered->content(), nullptr) << "a refused bind must not edit the pass either";
 
     // The registry handle is the same call, so it answers the same thing.
@@ -7308,8 +7339,8 @@ TEST(RenderEngineTest, ResizeDoesNotManagePassLayout)
     // (e.g. via SceneView layout steps).
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -7340,18 +7371,18 @@ TEST(RenderEngineTest, NamedOutputRegistryPublishResolve)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto rt = vn::make_shared<RenderTarget>();
     EXPECT_EQ(engine->resolve(u8"SceneColor"), nullptr);
 
-    engine->publish(u8"SceneColor", rt, engine);
+    engine->publish(u8"SceneColor", rt);
     EXPECT_EQ(engine->resolve(u8"SceneColor"), rt.get());
 
     // Publishing under the same name replaces the entry.
     auto rt2 = vn::make_shared<RenderTarget>();
-    engine->publish(u8"SceneColor", rt2, engine);
+    engine->publish(u8"SceneColor", rt2);
     EXPECT_EQ(engine->resolve(u8"SceneColor"), rt2.get());
 
     engine->unpublish(u8"SceneColor");
@@ -7362,8 +7393,8 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     // An explicit producer pass: it renders into the off-screen target it
     // publishes as "SceneColor" (its content is null here; publishing only
@@ -7396,7 +7427,7 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     EXPECT_FALSE(screen->isClearEnabled());
 
     const int before = backend->program_draws;
-    engine->frame(engine);
+    engine->frame();
 
     // The FullscreenPass resolved "SceneColor" to the off-screen target and asked
     // the backend to composite it exactly once this frame, through its program.
@@ -7412,8 +7443,8 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     // PlanTest::AnUnknownInputIsRefusedWithItsCodeUnlessTheHostServesIt.)
     auto engine2  = vn::make_shared<RenderEngine>();
     auto backend2 = vn::make_shared<MockBackend>();
-    engine2->setDevice(backend2, engine2);
-    engine2->initialize(engine2);
+    engine2->setDevice(backend2);
+    engine2->initialize();
     PassDesc idle_desc;
     idle_desc.name        = u8"idle_producer";
     idle_desc.output      = Output::nameOnly(u8"SceneColor");
@@ -7425,7 +7456,7 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     orphan_desc.program     = vn::graphics::fullscreenCopyProgram();
     orphan_desc.inputs      = { ImageInput::byName(u8"SceneColor") };
     const auto orphan       = vn::test::applyPassForTest(engine2, std::move(orphan_desc), 100);
-    engine2->frame(engine2);
+    engine2->frame();
     EXPECT_EQ(backend2->program_draws, 0);
     EXPECT_EQ(orphan->sourceTarget(), nullptr);
 
@@ -7433,16 +7464,16 @@ TEST(RenderEngineTest, OffscreenPassPublishesThenFullscreenPassSamples)
     // engine says so (once) instead of a backend picking a shading for it.
     auto engine3  = vn::make_shared<RenderEngine>();
     auto backend3 = vn::make_shared<MockBackend>();
-    engine3->setDevice(backend3, engine3);
-    engine3->initialize(engine3);
+    engine3->setDevice(backend3);
+    engine3->initialize();
     PassDesc program_less_desc;
     program_less_desc.kind   = DrawKind::Fullscreen;
     program_less_desc.camera = cam;
     program_less_desc.inputs = { ImageInput::byName(u8"SceneColor") };
-    engine3->publish(u8"SceneColor", rt, engine3);
+    engine3->publish(u8"SceneColor", rt);
     const auto program_less = vn::test::applyPassForTest(engine3, std::move(program_less_desc), 100);
     EXPECT_EQ(engine3->diagnosticCount(), 0u);
-    engine3->frame(engine3);
+    engine3->frame();
     EXPECT_EQ(backend3->program_draws, 0);
     EXPECT_EQ(engine3->diagnosticCount(), 1u);
     EXPECT_EQ(program_less->sourceTarget(), rt.get()); // it resolved the source, and still drew nothing
@@ -7456,8 +7487,8 @@ TEST(PassDrawTest, WhatAScenePassDescribesIsWhatItAnnounces)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     // 内容：一颗三角形 + 一组非空的灯（灯非空才有意义：空列表也会被公告一次）
     auto scene = vn::make_shared<Scene>();
@@ -7543,8 +7574,8 @@ TEST(PassDrawTest, WhatAFullscreenPassDescribesIsWhatItAnnounces)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto cam = vn::make_shared<Camera>();
     setupLookAtCamera(*cam);
@@ -7597,8 +7628,8 @@ TEST(PassDrawTest, APassWithNothingToIssueAnnouncesNothingAtAll)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto target = vn::make_shared<RenderTarget>();
     target->setSize(64, 36);
@@ -7646,12 +7677,12 @@ TEST(RenderEngineTest, AStoppedEngineLeavesTheDeviceItBorrowsAlone)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     backend->ok = true; // the creator brought it up (the engine never does, see the attach cases)
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
     EXPECT_TRUE(backend->ok);
 
-    engine->shutdown(engine);
+    engine->shutdown();
     EXPECT_TRUE(backend->ok) << "the device belongs to its creator: an engine detaches, it never takes it down - a "
                                 "shared device must not be torn down under the other engine";
 }
@@ -7661,8 +7692,8 @@ TEST(RenderEngineTest, OneDeviceReportsIntoEveryEngineThatBorrowsIt)
     auto backend  = vn::make_shared<MockBackend>();
     auto engine_a = vn::make_shared<RenderEngine>();
     auto engine_b = vn::make_shared<RenderEngine>();
-    engine_a->setDevice(backend, engine_a);
-    engine_b->setDevice(backend, engine_b);
+    engine_a->setDevice(backend);
+    engine_b->setDevice(backend);
 
     backend->emitDiagnostic(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"one for both");
 
@@ -7680,8 +7711,8 @@ TEST(RenderEngineTest, FullscreenPassProgramCarriesTheAttachmentItReads)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
     auto cam = vn::make_shared<Camera>();
 
     // Producer: an MRT (multi-attachment) target published as one name.
@@ -7720,7 +7751,7 @@ TEST(RenderEngineTest, FullscreenPassProgramCarriesTheAttachmentItReads)
     const auto normal       = vn::test::applyPassForTest(engine, std::move(normal_desc), 101);
 
     const int before = backend->program_draws;
-    engine->frame(engine);
+    engine->frame();
 
     // Both resolved the published target (the MRT target is handed over, not copied) and each drew
     // through its own program.
@@ -7735,8 +7766,8 @@ TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
     auto cam = vn::make_shared<Camera>();
 
     // Producer: an MRT G-buffer target published as one name.
@@ -7773,7 +7804,7 @@ TEST(RenderEngineTest, FullscreenPassProgramSamplesMrtForDeferredLighting)
     EXPECT_EQ(light->program(), program.get());
 
     const int before = backend->program_draws;
-    engine->frame(engine);
+    engine->frame();
 
     // The fullscreen program pass asked the backend to draw through the
     // lighting program, sampling the MRT source under the pass camera.
@@ -8045,8 +8076,8 @@ TEST(RenderEngineTest, ShadowPassIsJustARegisteredScenePass)
     // the window pass by order alone.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     content->setRoot(makeTriangleNode(Vec3d(0.0, 0.0, 0.0), nullptr));
@@ -8079,7 +8110,7 @@ TEST(RenderEngineTest, ShadowPassIsJustARegisteredScenePass)
     (void)content->publish();
 
     const int renders_before = backend->render_calls;
-    engine->frame(engine);
+    engine->frame();
     // Depth-only shadow pass + window pass.
     EXPECT_EQ(backend->render_calls - renders_before, 2);
     EXPECT_TRUE(hasDepthOnlyShadow(backend->target_history));
@@ -8094,8 +8125,8 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     // The off-screen recipe needs an explicit view camera and explicit content
     // for its scene pass.
@@ -8127,7 +8158,7 @@ TEST(PassChainTest, OffscreenToScreenBuildsExpectedChain)
     EXPECT_EQ(screen->program()->name(), vn::graphics::fullscreenCopyProgram()->name());
 
     const int draws_before = backend->program_draws;
-    engine->frame(engine);
+    engine->frame();
     // The full-screen pass drew the published off-screen target exactly once, through that program.
     EXPECT_EQ(backend->program_draws - draws_before, 1);
     EXPECT_EQ(screen->sourceTarget(), engine->resolve(u8"SceneColor"));
@@ -8145,8 +8176,8 @@ TEST(PassChainTest, TwoOffscreenPreviewsShareAChainWithoutLeakingRows)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -8178,8 +8209,8 @@ TEST(PassChainTest, OffscreenToScreenReanchorAnswersTheChainCommit)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     // NEVER PUBLISHED, so this frame's compile reports it - that report is the hook this case needs.
     auto first_content = vn::make_shared<Scene>();
@@ -8204,7 +8235,7 @@ TEST(PassChainTest, OffscreenToScreenReanchorAnswersTheChainCommit)
         from_inside = chain->restate(moved);
     });
 
-    engine->frame(engine);
+    engine->frame();
     ASSERT_TRUE(asked) << "the case rests on the compile reporting from inside its own build";
     EXPECT_TRUE(from_inside.refused()) << "a chain commit inside a frame answers Busy, not a lookup's old node";
     EXPECT_EQ(from_inside.refusal, PlanRefusal::Busy);
@@ -8519,8 +8550,8 @@ TEST(PassChainTest, AMultisampledForwardPictureIsBakedAndPresented)
     auto backend                    = vn::make_shared<MockBackend>();
     backend->capability_max_samples = 4;
     auto engine                     = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -8581,8 +8612,8 @@ TEST(PassChainTest, TheForwardRecipesThreePassesShareOneMultisampledPicture)
     auto backend                    = vn::make_shared<MockBackend>();
     backend->capability_max_samples = 4;
     auto engine                     = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto overlay = vn::make_shared<Scene>();
@@ -8616,7 +8647,7 @@ TEST(PassChainTest, TheForwardRecipesThreePassesShareOneMultisampledPicture)
     EXPECT_EQ(written_by(BuiltinPipeline::kTransparentRole), shared) << "and the transparent content is the THIRD";
 
     // ...and the frame runs them in that order into that one target (the compile's promise, not a second table).
-    engine->frame(engine);
+    engine->frame();
     std::vector<const RenderTarget*> into_picture;
     for (const auto& row : engine->frameTable().passes) {
         if (row.target == shared.get()) {
@@ -8714,8 +8745,8 @@ TEST(PassChainTest, TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses)
     auto backend                    = vn::make_shared<MockBackend>();
     backend->capability_max_samples = 4;
     auto engine                     = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -8753,8 +8784,8 @@ TEST(PassChainTest, AModeAndTheRowsBesideItAreOneStatement)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -8832,8 +8863,8 @@ TEST(PassChainTest, ACullSwitchOnAFullScreenPictureCullsTheGeometryAndKeepsThePi
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -8877,8 +8908,8 @@ TEST(PassChainTest, ASampleCountAboveTheDeviceLimitRefusesTheBuild)
     auto backend                    = vn::make_shared<MockBackend>();
     backend->capability_max_samples = 2;
     auto engine                     = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -8916,8 +8947,8 @@ TEST(PassChainTest, AnOffscreenShapeAboveTheDeviceLimitsRefusesTheBuild)
     backend->capability_max_samples       = 2;
     backend->capability_max_target_extent = 512;
     auto engine                           = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -9048,8 +9079,8 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -9076,7 +9107,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheDeferredPath)
     backend->render_cameras.clear();
     const std::size_t problems_before = engine->diagnosticCount();
     (void)content->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
 
     ASSERT_GE(backend->target_history.size(), 2u);
     RenderTarget* shadow = backend->target_history.front();
@@ -9139,8 +9170,8 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheForwardPathToo)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -9161,7 +9192,7 @@ TEST(PassChainTest, ARequestedShadowIsBuiltOnTheForwardPathToo)
     backend->render_cameras.clear();
     const std::size_t problems_before = engine->diagnosticCount();
     (void)content->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
 
     // The frame OPENS with the shadow: it must be recorded before the pass that samples it.
     ASSERT_GE(backend->target_history.size(), 2u);
@@ -9201,8 +9232,8 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
     // is a matrix (see ShaderAbi's VineShadowBlock). A point caster is still reported rather than built (backlog S6).
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -9223,7 +9254,7 @@ TEST(PassChainTest, ASpotCasterIsBuiltAsOnePerspectiveShadowMap)
     backend->render_cameras.clear();
     const std::size_t problems_before = engine->diagnosticCount();
     (void)content->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
 
     ASSERT_GE(backend->target_history.size(), 2u);
     RenderTarget* shadow = backend->target_history.front();
@@ -9468,8 +9499,8 @@ TEST(PassChainTest, DeclaredPassInputsReachTheBackend)
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine)) << "a frame runs nothing until the engine is initialized";
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize()) << "a frame runs nothing until the engine is initialized";
 
     BuiltinPipelineDesc options;
     options.camera  = cam;
@@ -9481,7 +9512,7 @@ TEST(PassChainTest, DeclaredPassInputsReachTheBackend)
     auto produced = vn::make_shared<RenderTarget>();
     produced->setName(u8"Produced");
     produced->setSize(64, 64);
-    engine->publish(u8"Produced", produced, engine);
+    engine->publish(u8"Produced", produced);
 
     // A producer that does not RUN this frame: the name is stated (a plan naming an input nobody publishes is refused,
     // see PlanTest), and the compile is what reports that nothing produced it this frame.
@@ -9496,7 +9527,7 @@ TEST(PassChainTest, DeclaredPassInputsReachTheBackend)
     consumer_desc.inputs = { ImageInput::byName(u8"Produced"), ImageInput::byName(u8"NothingPublishesThis") };
     (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 1);
 
-    engine->frame(engine);
+    engine->frame();
 
     ASSERT_GE(backend->pass_input_sets, 1);
     ASSERT_NE(backend->last_pass_inputs.size(), 0u) << "the last pass declared two inputs";
@@ -9520,8 +9551,8 @@ TEST(PassChainTest, AnImportedTextureIsAnInputInDeclarationOrder)
     auto engine  = vn::make_shared<RenderEngine>();
     auto camera  = vn::make_shared<Camera>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine)) << "a frame runs nothing until the engine is initialized";
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize()) << "a frame runs nothing until the engine is initialized";
 
     auto source = vn::make_shared<RenderTarget>();
     source->setSize(64, 64);
@@ -9552,7 +9583,7 @@ TEST(PassChainTest, AnImportedTextureIsAnInputInDeclarationOrder)
     compose.inputs        = { ImageInput::byTexture(texture, point_clamp), ImageInput::byTarget(source) };
     vn::test::registerPassForTest(engine, compose);
 
-    engine->frame(engine);
+    engine->frame();
 
     const auto& inputs = backend->last_pass_inputs;
     ASSERT_EQ(inputs.size(), 2u) << "one entry per declaration, in declaration order";
@@ -9574,8 +9605,8 @@ TEST(PassChainTest, AFullscreenPassKeepsImportedTextureInputsForItsProgram)
     auto engine  = vn::make_shared<RenderEngine>();
     auto camera  = vn::make_shared<Camera>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto source = vn::make_shared<RenderTarget>();
     source->setSize(64, 64);
@@ -9599,7 +9630,7 @@ TEST(PassChainTest, AFullscreenPassKeepsImportedTextureInputsForItsProgram)
     vn::test::registerPassForTest(engine, screen);
 
     const std::size_t before = engine->diagnosticCount(DiagnosticCategory::ContentSkipped);
-    engine->frame(engine);
+    engine->frame();
 
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), before) << "the engine no longer rejects a FullscreenPass imported input";
     const auto& inputs = backend->last_pass_inputs;
@@ -9684,8 +9715,8 @@ TEST(DepthViewTest, APassStatesTheDepthEdgeAndItsTargetGetsTheMechanism)
     // A pass states the edge; the engine applies the declaration to the target the pass draws into.
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto drawn_into = vn::make_shared<RenderTarget>();
     drawn_into->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -9730,8 +9761,8 @@ TEST(DepthViewTest, ALayeredDepthViewIsRefusedRatherThanPointingAtTheWholeImage)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto lender = vn::make_shared<RenderTarget>();
     lender->attachDepth(RenderTarget::DepthFormat::D24);
@@ -9751,9 +9782,14 @@ TEST(DepthViewTest, ALayeredDepthViewIsRefusedRatherThanPointingAtTheWholeImage)
     EXPECT_FALSE(target->sharedDepth().isValid()) << "and nothing was applied to the target";
     EXPECT_EQ(engine->diagnosticCount(), 1U) << "the refusal is said once";
 
-    // The same condition, a second pass: no second sentence.
+    // The same condition, a second pass: no second sentence within the episode.
     vn::test::registerPassForTest(engine, desc);
     EXPECT_EQ(engine->diagnosticCount(), 1U);
+
+    // A plan that states no layered view ends the episode; a later layered declaration reports again.
+    ASSERT_TRUE(engine->applyPlan(Plan{}).applied());
+    vn::test::registerPassForTest(engine, desc);
+    EXPECT_EQ(engine->diagnosticCount(), 2U) << "a new layered declaration after a clean plan is a new episode";
 }
 
 /*
@@ -9767,8 +9803,8 @@ TEST(DepthViewTest, TwoDifferentDepthViewsForOneTargetAreRefusedOnce)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto first = vn::make_shared<RenderTarget>();
     first->attachDepth(RenderTarget::DepthFormat::D24);
@@ -9812,6 +9848,141 @@ TEST(DepthViewTest, TwoDifferentDepthViewsForOneTargetAreRefusedOnce)
 }
 
 /*
+ * @brief An IN-PLACE update runs the same depth-edge rules as adding a node.
+ *
+ * The node survives a same-kind plan update, so the update path used to adopt `PassDesc` directly - bypassing the
+ * layered and conflicting-view refusals that only `makePassNode` applied. A host could retarget one target's depth
+ * or store a layered declaration by updating an existing row instead of adding one. Both paths now go through one
+ * admission rule, and the refused declaration is dropped from the node as it is on addition.
+ */
+TEST(DepthViewTest, AnInPlaceUpdateRunsTheSameDepthEdgeRulesAsRegistration)
+{
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+
+    auto first_lender = vn::make_shared<RenderTarget>();
+    first_lender->attachDepth(RenderTarget::DepthFormat::D24);
+    first_lender->setSize(64, 64);
+    auto second_lender = vn::make_shared<RenderTarget>();
+    second_lender->attachDepth(RenderTarget::DepthFormat::D24);
+    second_lender->setSize(64, 64);
+    auto target = vn::make_shared<RenderTarget>();
+    target->attachColor(RenderTarget::ColorFormat::RGBA8);
+    target->setSize(64, 64);
+
+    PassDesc desc;
+    desc.name       = u8"main";
+    desc.kind       = DrawKind::Scene;
+    desc.target     = vn::graphics::Target::explicitTarget(target);
+    desc.depth_view = depthViewOf(first_lender);
+    const auto pass = vn::test::applyPassForTest(engine, desc);
+    ASSERT_NE(pass, nullptr);
+    ASSERT_TRUE(pass->depthView().has_value());
+    EXPECT_EQ(target->depthSource(), first_lender.get());
+
+    // A CONFLICTING UPDATE: the first edge stands and the refused view is not kept on the node.
+    const auto conflict = vn::test::updatePassForTest(engine, pass, [&](PassDesc& stated) { stated.depth_view = depthViewOf(second_lender); });
+    ASSERT_EQ(conflict, pass) << "a same-kind update keeps the node";
+    EXPECT_FALSE(conflict->depthView().has_value()) << "the conflicting declaration is refused and dropped";
+    EXPECT_EQ(target->depthSource(), first_lender.get()) << "the target kept its first edge";
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
+
+    // A LAYERED UPDATE: refused and dropped too, and the target is not touched.
+    const auto layered = vn::test::updatePassForTest(engine, pass, [&](PassDesc& stated) { stated.depth_view = depthViewOf(first_lender, 2); });
+    ASSERT_EQ(layered, pass);
+    EXPECT_FALSE(layered->depthView().has_value());
+    EXPECT_EQ(target->depthSource(), first_lender.get());
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 2u);
+
+    // Re-stating the same refused pair is the same episode, not a second report.
+    (void)vn::test::updatePassForTest(engine, pass, [&](PassDesc& stated) { stated.depth_view = depthViewOf(second_lender); });
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 2u);
+}
+
+/*
+ * @brief A depth-view episode ends with its target: a replacement at the same address is a new pair.
+ *
+ * The conflict set used to keep raw target addresses across removals; a destroyed target's block handed to a new
+ * target made the new target inherit the old target's "already reported" state. Pruning when the last row naming
+ * the target leaves makes the episode describe that target, not that address.
+ */
+TEST(DepthViewTest, ADepthConflictEpisodeEndsWhenItsTargetLeavesTheTable)
+{
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<MockBackend>();
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+
+    auto lender_a = vn::make_shared<RenderTarget>();
+    lender_a->attachDepth(RenderTarget::DepthFormat::D24);
+    lender_a->setSize(64, 64);
+    auto lender_b = vn::make_shared<RenderTarget>();
+    lender_b->attachDepth(RenderTarget::DepthFormat::D24);
+    lender_b->setSize(64, 64);
+
+    const auto make_drawn = [] {
+        auto target = vn::make_shared<RenderTarget>();
+        target->attachColor(RenderTarget::ColorFormat::RGBA8);
+        target->setSize(64, 64);
+        return target;
+    };
+    auto drawn = make_drawn();
+    RenderTarget* const old_address = drawn.get();
+
+    {
+        PassDesc accepted;
+        accepted.kind       = DrawKind::Scene;
+        accepted.target     = vn::graphics::Target::explicitTarget(drawn);
+        accepted.depth_view = depthViewOf(lender_a);
+        ASSERT_NE(vn::test::applyPassForTest(engine, accepted), nullptr);
+        ASSERT_EQ(drawn->depthSource(), lender_a.get());
+
+        PassDesc refused = accepted;
+        refused.depth_view = depthViewOf(lender_b);
+        ASSERT_NE(vn::test::applyPassForTest(engine, refused), nullptr);
+        EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u);
+    }
+
+    // THE TARGET LEAVES THE TABLE AND IS DESTROYED; the next live target takes its address back.
+    ASSERT_TRUE(engine->applyPlan(Plan{}).applied());
+    drawn.reset();
+    std::vector<vn::sptr<RenderTarget>> held;
+    vn::sptr<RenderTarget>              recycled;
+    for (int attempt = 0; attempt < 128 && recycled == nullptr; ++attempt) {
+        auto candidate = make_drawn();
+        if (candidate.get() == old_address) {
+            recycled = std::move(candidate);
+        }
+        else {
+            held.push_back(std::move(candidate));
+        }
+    }
+    if (recycled == nullptr) {
+        GTEST_SKIP() << "this allocator did not hand the removed target's address back";
+    }
+
+    // A new target starts without a shared depth; the first declaration installs its edge, and the conflicting second
+    // declaration is a new episode on the new target - not suppressed because the address is the same.
+    PassDesc fresh_a;
+    fresh_a.kind       = DrawKind::Scene;
+    fresh_a.target     = vn::graphics::Target::explicitTarget(recycled);
+    fresh_a.depth_view = depthViewOf(lender_a);
+    ASSERT_NE(vn::test::applyPassForTest(engine, fresh_a), nullptr);
+    ASSERT_EQ(recycled->depthSource(), lender_a.get());
+
+    PassDesc fresh_b = fresh_a;
+    fresh_b.depth_view = depthViewOf(lender_b);
+    const auto second = vn::test::applyPassForTest(engine, fresh_b);
+    ASSERT_NE(second, nullptr);
+    EXPECT_FALSE(second->depthView().has_value());
+    EXPECT_EQ(recycled->depthSource(), lender_a.get());
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 2u)
+        << "the new target's conflict must be reported, not suppressed by a recycled address";
+}
+
+/*
  * @brief A TRANSIENT target receives its pass' depth edge at compile, and a second, different edge is refused once.
  *
  * The transient target exists only during the frame compile, so the declaration is applied to the resolved target
@@ -9821,8 +9992,8 @@ TEST(DepthViewTest, ATransientTargetReceivesAndRefusesDepthEdgesAtCompile)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto first_lender  = vn::make_shared<RenderTarget>();
     first_lender->attachDepth(RenderTarget::DepthFormat::D24);
@@ -9848,8 +10019,8 @@ TEST(DepthViewTest, ATransientTargetReceivesAndRefusesDepthEdgesAtCompile)
     Plan plan;
     plan.passes.push_back(first);
     plan.passes.push_back(second);
-    ASSERT_TRUE(engine->applyPlan(plan, engine).applied());
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->applyPlan(plan).applied());
+    ASSERT_TRUE(engine->frame().ran());
 
     RenderTarget* const transient = engine->transientTarget(u8"temp");
     ASSERT_NE(transient, nullptr);
@@ -9857,7 +10028,7 @@ TEST(DepthViewTest, ATransientTargetReceivesAndRefusesDepthEdgesAtCompile)
     EXPECT_FALSE(engine->pass(u8"second_transient")->depthView().has_value()) << "the conflicting declaration is refused";
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u) << "and said once";
 
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::UnsupportedRequest), 1u) << "not repeated on the next frame";
 }
 
@@ -9988,8 +10159,8 @@ TEST(RenderPassTest, EachAttachmentClearColourTravelsWithThePassPolicy)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto target = vn::make_shared<RenderTarget>();
     target->attachColor(RenderTarget::ColorFormat::RGBA8);
@@ -10081,8 +10252,8 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto overlay = vn::make_shared<Scene>();
@@ -10144,7 +10315,7 @@ TEST(PassChainTest, ABackgroundIsAChainOwnedPassAboveTheShading)
     pipeline->publishContent();
     (void)content->publish();
     const std::size_t problems_before = engine->diagnosticCount();
-    engine->frame(engine);
+    engine->frame();
 
     EXPECT_EQ(engine->diagnosticCount(), problems_before);
     const FrameTable& table = engine->frameTable();
@@ -10258,6 +10429,32 @@ TEST(PassChainTest, ARefusedBackgroundSwitchLeavesTheMaterialUntouched)
         << "a refused switch must not install the environment";
 }
 
+TEST(PassChainTest, AHostPassUnderTheBackgroundRoleIsLeftUntouchedBySetBackgroundMap)
+{
+    // A CHAIN THAT IS NOT THE RECIPE'S BACKGROUND: a host may state its own pass under the role name (the role is
+    // public vocabulary). The background switch has no background to install, so it must answer false without
+    // clearing that pass' enabled flag or touching its content.
+    auto engine = vn::make_shared<RenderEngine>();
+    auto camera = vn::make_shared<Camera>();
+    auto content = vn::test::emptySceneForTest();
+
+    PassDesc own;
+    own.name    = u8"host_sky";
+    own.camera  = camera;
+    own.content = content;
+    PassChain chain(engine->passes(engine), engine->diagnostics(engine));
+    ASSERT_TRUE(chain.addPass(own, String(BuiltinPipeline::kBackgroundRole)));
+    ASSERT_TRUE(chain.apply().applied());
+
+    const sptr<RenderPass> pass = chain.pass(String(BuiltinPipeline::kBackgroundRole));
+    ASSERT_NE(pass, nullptr);
+    ASSERT_TRUE(pass->isEnabled());
+    const auto map = vn::make_shared<CubeMap>(4, PixelFormat::Rgba8Unorm);
+    EXPECT_FALSE(BuiltinPipeline::setBackgroundMap(chain, map));
+    EXPECT_TRUE(pass->isEnabled()) << "a foreign pass under the role is not switched off by a refused background call";
+    EXPECT_EQ(pass->content(), content.get());
+}
+
 /**
  * @brief What a recipe writes down is what the plan says: the tags, and the stages that place the passes.
  *
@@ -10310,8 +10507,8 @@ TEST(PassChainTest, TheHudOverlaysAreDeclarationsToo)
 {
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -10367,7 +10564,7 @@ TEST(PassChainTest, TheHudOverlaysAreDeclarationsToo)
     // (FrameUpdate / PassChain::update), which is what SurfaceWindow::renderFrame does once per frame.
     cam->lookAt(vn::math::Vec3d(2.0, 3.0, 6.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
     pipeline->update(engine->frameContext());
-    engine->frame(engine);
+    engine->frame();
 
     const Vec3d source_forward = (cam->target() - cam->eye()).normalized();
     const Vec3d shown_forward  = (gizmo->camera()->target() - gizmo->camera()->eye()).normalized();
@@ -10397,8 +10594,8 @@ TEST(PassChainTest, AnOverlaysUpdateRunsWhenTheChainUpdatesAndNeverInsideAFrame)
 
     auto engine  = vn::make_shared<RenderEngine>();
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto chain   = vn::make_shared<PassChain>(engine->passes(engine), engine->diagnostics(engine));
     auto overlay = vn::make_shared<CountingOverlay>();
@@ -10414,7 +10611,7 @@ TEST(PassChainTest, AnOverlaysUpdateRunsWhenTheChainUpdatesAndNeverInsideAFrame)
     chain->update(engine->frameContext());
     EXPECT_EQ(overlay->updates, 1) << "the chain runs its overlays' own per-frame work";
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(overlay->updates, 1) << "a frame does not run an object's per-frame work ";
 
     chain->update(engine->frameContext());
@@ -10619,8 +10816,8 @@ TEST(PassChainTest, GizmoOverlayConfiguredOnPreset)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     auto content = vn::make_shared<Scene>();
     auto cam     = vn::make_shared<Camera>();
@@ -10643,7 +10840,7 @@ TEST(PassChainTest, GizmoOverlayConfiguredOnPreset)
     // resize() re-anchors the gizmo even without an off-screen target; a
     // frame draws both the window and the gizmo without crashing.
     pipeline->resize(1600, 900, 2.0);
-    engine->frame(engine);
+    engine->frame();
 }
 
 TEST(PassChainTest, ResizeMapsOneSurfaceSizeIntoTheSpaceEachConsumerNeeds)
@@ -10760,8 +10957,8 @@ TEST(HudPassTest, EngineDrawsPassesInOrderAndSkipsDisabled)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     // A clearing window pass (explicit content scene) below the HUD passes, as
     // a real viewer would register; HUD passes draw on top.
@@ -10800,7 +10997,7 @@ TEST(HudPassTest, EngineDrawsPassesInOrderAndSkipsDisabled)
     const int before = backend->render_calls;
     (void)win_content->publish(); // both scenes this frame draws are published by their owner (see Scene::publish)
     (void)scene->publish();
-    engine->frame(engine);
+    engine->frame();
     // Window pass + the two enabled HUD passes (the disabled one is skipped).
     EXPECT_EQ(backend->render_calls - before, 3);
 }
@@ -10809,8 +11006,8 @@ TEST(HudPassTest, SubViewportAndClearPolicy)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    engine->initialize(engine);
+    engine->setDevice(backend);
+    engine->initialize();
 
     // A clearing window pass below the HUD pass (as a real viewer registers).
     auto win_content = vn::make_shared<Scene>();
@@ -10834,7 +11031,7 @@ TEST(HudPassTest, SubViewportAndClearPolicy)
     EXPECT_FALSE(hud->isClearEnabled());
 
     const int before = backend->clear_calls;
-    engine->frame(engine);
+    engine->frame();
     // The HUD sub-viewport was forwarded to the backend.
     EXPECT_EQ(backend->viewport_sets, 1);
     EXPECT_EQ(backend->last_viewport[0], 4);
@@ -13626,7 +13823,7 @@ TEST(DiagnosticsTest, EngineForwardsSinkToCurrentAndFutureBackend)
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
 
     auto backend = vn::make_shared<MockBackend>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     // The backend received the stored sink (installed after setBackend, the
     // engine applies it to the backend it currently holds).
@@ -13634,7 +13831,7 @@ TEST(DiagnosticsTest, EngineForwardsSinkToCurrentAndFutureBackend)
 
     // A backend set later gets it too.
     auto later = vn::make_shared<MockBackend>();
-    engine->setDevice(later, engine);
+    engine->setDevice(later);
     EXPECT_TRUE(static_cast<bool>(later->diagnosticSink()));
 
     // Emitting on the current backend reaches the host through that one route, and the engine reports
@@ -13653,7 +13850,7 @@ TEST(DiagnosticsTest, EngineForwardsSinkToCurrentAndFutureBackend)
     later->emitDiagnostic(DiagnosticSeverity::Error, DiagnosticCategory::GeometryRejected, u8"second");
     EXPECT_EQ(received.size(), 1u);
     EXPECT_EQ(engine->diagnosticCount(), 2u);
-    engine->setDevice(nullptr, engine);
+    engine->setDevice(nullptr);
     EXPECT_EQ(engine->diagnosticCount(), 2u) << "the route is the engine's, so the count outlives the backend";
 }
 
@@ -14318,8 +14515,8 @@ TEST(ContentLayersTest, APassThatSelectsNoLayerDrawsNothingAndSaysSoOnce)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -2), nullptr, u8"only"));
@@ -14336,13 +14533,13 @@ TEST(ContentLayersTest, APassThatSelectsNoLayerDrawsNothingAndSaysSoOnce)
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 0u) << "nothing ran yet";
 
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 1u);
     ASSERT_FALSE(backend->draw_item_counts.empty());
     EXPECT_EQ(backend->draw_item_counts.back(), 0u) << "the pass ran and issued a draw packet with no command in it";
 
     // The same declaration, the same frame: the episode has been said.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::ContentSkipped), 1u) << "one condition, one report";
 
     ASSERT_EQ(engine->frameTable().passes.size(), 1u);
@@ -14551,8 +14748,8 @@ TEST(RenderEngineTest, PassesSharingSceneAndCameraCollectOncePerCameraPerFrame)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -14588,20 +14785,20 @@ TEST(RenderEngineTest, PassesSharingSceneAndCameraCollectOncePerCameraPerFrame)
     // Each pass is described ONCE per frame: the compile describes it into the frame's value and the run announces
     // that value (see RenderEngine::buildFrameValue) - so the reuses are exactly the passes that shared the walk
     // this frame: pass_b's.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->contentCollectCount() - walks_before, 2u);       // one per view
     EXPECT_EQ(engine->contentCollectReuseCount() - reuses_before, 1u); // pass_b reused pass_a's
 
     // THE NEXT FRAME REUSES, because nothing in the graph changed: the memo outlives one frame and every view's
     // list is dropped only when the graph announces a change (Node::announceContentChange).
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->contentCollectCount() - walks_before, 2u) << "a still frame costs no walk";
     EXPECT_EQ(engine->contentCollectReuseCount() - reuses_before, 4u) << "every pass answered from the memo";
 
     // An EDIT is what buys the walk: one node setter, one announcement, one fresh list per view.
     root->addChild(makeTriangleNode(Vec3d(0.5, 0, -2), nullptr, u8"added"));
     (void)scene->publish(); // an edit is what the next frame draws, because the host published it
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->contentCollectCount() - walks_before, 4u) << "an edited frame collects again";
     EXPECT_EQ(engine->contentCollectReuseCount() - reuses_before, 5u)
         << "an edit drops every entry, so only the pass sharing a view with a walk in the same frame reuses one";
@@ -14615,8 +14812,8 @@ TEST(RenderEngineTest, AFrameLandedInsideAnEditBatchDrawsTheStateTheBatchStarted
     // still until then.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -14643,29 +14840,29 @@ TEST(RenderEngineTest, AFrameLandedInsideAnEditBatchDrawsTheStateTheBatchStarted
     // THE HOST PUBLISHES BEFORE EACH FRAME (see Scene::publish), exactly as SceneView::publishContent does; inside the
     // batch the answer is `InsideBatch` and the picture the batch started from stays the one a frame takes.
     ASSERT_EQ(scene->publish().status, ScenePublishStatus::Posted);
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_NEAR(joint_x(), 0.0, 1e-9);
 
     scene->beginEdit();
     joint->setMatrix(vn::math::translate(0.4, 0.0, -3.0)); // half a configuration
     EXPECT_EQ(scene->publish().status, ScenePublishStatus::InsideBatch);
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_NEAR(joint_x(), 0.0, 1e-9) << "a frame inside the batch draws the state the batch started from";
 
     joint->setMatrix(vn::math::translate(0.8, 0.0, -3.0)); // the other half
     EXPECT_EQ(scene->publish().status, ScenePublishStatus::InsideBatch);
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_NEAR(joint_x(), 0.0, 1e-9) << "still: nothing of the batch has been published";
 
     scene->endEdit();
     ASSERT_EQ(scene->publish().status, ScenePublishStatus::Posted);
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_NEAR(joint_x(), 0.8, 1e-9) << "the whole batch lands in ONE frame";
 
     // AND EVERYTHING IS ORDINARY AGAIN: one edit, one publish, one frame, visible at once.
     joint->setMatrix(vn::math::translate(0.2, 0.0, -3.0));
     (void)scene->publish();
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_NEAR(joint_x(), 0.2, 1e-9);
 }
 
@@ -14676,8 +14873,8 @@ TEST(RenderEngineTest, ADrawingPassAfterAPassThatIssuesNothingStillExpands)
     // otherwise a drawing pass after a silent one is never expanded and draws nothing.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
@@ -14701,7 +14898,7 @@ TEST(RenderEngineTest, ADrawingPassAfterAPassThatIssuesNothingStillExpands)
     drawing.content = scene;
     ASSERT_NE(vn::test::applyPassForTest(engine, std::move(drawing), 10), nullptr);
 
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 2u);
     EXPECT_FALSE(frame.passes[0].draw.has_value()) << "the silent pass still has its entry, with no description";
@@ -14720,8 +14917,8 @@ TEST(RenderEngineTest, AHiddenScenePublishesAnEmptyPicture)
     // objects, the same share story VkResidencyTest's hidden-content cases pin down).
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
@@ -14741,24 +14938,24 @@ TEST(RenderEngineTest, AHiddenScenePublishesAnEmptyPicture)
     };
 
     ASSERT_TRUE(scene->publish().posted());
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     ASSERT_EQ(command_count(), 1u);
 
     scene->setVisible(false);
     EXPECT_TRUE(scene->collectDrawItems(camera.get())->empty()) << "the query says nothing";
     EXPECT_TRUE(scene->publish().posted()) << "a hidden scene posts the empty picture";
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(command_count(), 0u) << "and the picture a frame draws says the same";
 
     // THE STEADY STATE OF "NOTHING TO DRAW" IS FREE: the version moved once, when the table emptied, so a second
     // publish while hidden is `Unchanged` and no new empty publication is built per frame.
     EXPECT_EQ(scene->publish().status, ScenePublishStatus::Unchanged);
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(command_count(), 0u);
 
     scene->setVisible(true);
     EXPECT_TRUE(scene->publish().posted());
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(command_count(), 1u) << "showing it again draws the content it never lost";
 }
 
@@ -14769,8 +14966,8 @@ TEST(RenderEngineTest, AHiddenRootPublishesAnEmptyPictureAndStaysSteady)
     // rebuild per frame.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -14791,19 +14988,19 @@ TEST(RenderEngineTest, AHiddenRootPublishesAnEmptyPictureAndStaysSteady)
     };
 
     ASSERT_TRUE(scene->publish().posted());
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     ASSERT_EQ(command_count(), 1u);
 
     root->setVisible(false);
     EXPECT_TRUE(scene->collectDrawItems(camera.get())->empty()) << "a hidden root draws nothing";
     ASSERT_TRUE(scene->publish().posted()) << "the first hidden publication posts the empty picture";
     EXPECT_EQ(scene->publish().status, ScenePublishStatus::Unchanged) << "and the steady hidden root is not rebuilt";
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(command_count(), 0u);
 
     root->setVisible(true);
     ASSERT_TRUE(scene->publish().posted());
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(command_count(), 1u) << "showing the root restores the content it never lost";
 }
 
@@ -14813,8 +15010,8 @@ TEST(RenderEngineTest, TheAnsweredFramesCameraIsWhatAPointerQueryShouldAimWith)
     // camera - taken when the frame was built - is what a pointer query must aim with once that frame is answered.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
@@ -14829,7 +15026,7 @@ TEST(RenderEngineTest, TheAnsweredFramesCameraIsWhatAPointerQueryShouldAimWith)
     const Camera& picture_camera = *view->camera();
 
     EXPECT_FALSE(engine->presentedCamera().has_value()) << "no frame has been answered yet";
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     const auto answered = engine->presentedCamera();
     ASSERT_TRUE(answered.has_value()) << "something presents this area, so the frame has a picture";
     EXPECT_NEAR(answered->eye.x, picture_camera.eye().x, 1e-9);
@@ -14844,7 +15041,7 @@ TEST(RenderEngineTest, TheAnsweredFramesCameraIsWhatAPointerQueryShouldAimWith)
 
     // A camera that moved between frames is the NEXT frame's picture, not this one's: the value follows the answer.
     view->camera()->lookAt(Vec3d(9, 9, 9), Vec3d(0, 0, 0), Vec3d(0, 1, 0));
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     const auto moved = engine->presentedCamera();
     ASSERT_TRUE(moved.has_value());
     EXPECT_NEAR(moved->eye.x, 9.0, 1e-6);
@@ -14857,8 +15054,8 @@ TEST(RenderEngineTest, TheFrameResultIsThePictureThatWasAnswered)
     // is answered it says so instead of presenting zeros as facts.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     EXPECT_FALSE(engine->frameResult().answered()) << "nothing has been answered yet";
     EXPECT_FALSE(engine->frameResult().query.snapshot.valid());
@@ -14881,7 +15078,7 @@ TEST(RenderEngineTest, TheFrameResultIsThePictureThatWasAnswered)
     ASSERT_TRUE(drawn.valid());
     const std::size_t diagnostics_before = engine->diagnosticCount();
 
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     const FrameResult result = engine->frameResult();
     EXPECT_TRUE(result.answered());
     EXPECT_EQ(result.frame, engine->frameNumber());
@@ -14899,7 +15096,7 @@ TEST(RenderEngineTest, TheFrameResultIsThePictureThatWasAnswered)
     EXPECT_EQ(engine->frameResult().query.snapshot.revision(), drawn.revision())
         << "nothing has been answered since; the published picture is not retroactively this frame's";
 
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->frameResult().query.snapshot.revision(), scene->publishedSnapshot().revision());
     EXPECT_NE(engine->frameResult().query.snapshot.revision(), drawn.revision());
 }
@@ -15069,8 +15266,8 @@ TEST(RenderEngineTest, TheFramesPictureOutcomeIsAFactOfTheFrame)
     // is not a failure: it is a frame that named no target at all (a device that presents nothing, an offline bake).
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -15083,14 +15280,14 @@ TEST(RenderEngineTest, TheFramesPictureOutcomeIsAFactOfTheFrame)
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     EXPECT_EQ(engine->presentRecord().frame, 0U) << "no frame has been answered yet";
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->presentRecord().frame, engine->frameNumber()) << "the answer belongs to the frame that produced it";
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
 
     // The surface could not take the next frame (the window went away under it): the frame is over and the picture is
     // lost - which is the one outcome a host has to act on.
     backend->surface_half.present_outcome = PresentOutcome::Lost;
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Lost);
     EXPECT_EQ(engine->presentRecord().frame, engine->frameNumber());
 
@@ -15100,10 +15297,10 @@ TEST(RenderEngineTest, TheFramesPictureOutcomeIsAFactOfTheFrame)
     // That is the fact `Outdated` carries on its own; folded into `Lost` it read as "re-attach", which is why a healthy
     // resize used to look like a fault.
     backend->surface_half.present_outcome = PresentOutcome::Outdated;
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Outdated);
     backend->surface_half.present_outcome = PresentOutcome::Presented;
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
 
     // And a frame that named NO target presents nowhere by design: Skipped, not Lost.
@@ -15111,13 +15308,13 @@ TEST(RenderEngineTest, TheFramesPictureOutcomeIsAFactOfTheFrame)
     auto windowless         = vn::make_shared<MockBackend>();
     windowless->has_surface = false;
     auto offline_engine     = vn::make_shared<RenderEngine>();
-    offline_engine->setDevice(windowless, offline_engine);
-    ASSERT_TRUE(offline_engine->initialize(engine));
+    offline_engine->setDevice(windowless);
+    ASSERT_TRUE(offline_engine->initialize());
     PassDesc offline_pass_desc; // the same declaration, stated on the windowless engine
     offline_pass_desc.camera  = camera;
     offline_pass_desc.content = scene;
     (void)vn::test::applyPassForTest(offline_engine, std::move(offline_pass_desc), 0);
-    ASSERT_TRUE(offline_engine->frame(offline_engine).ran());
+    ASSERT_TRUE(offline_engine->frame().ran());
     EXPECT_EQ(offline_engine->presentRecord().outcome, PresentOutcome::Skipped)
         << "a device that presents nothing is a first-class state, not a lost frame";
 }
@@ -15134,10 +15331,10 @@ TEST(RenderEngineTest, AnOutOfDateChainReAnnouncesTheSizeOnTheNextFrame)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     auto area = engine->createArea(engine);
     area->resize(800, 600);
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -15149,17 +15346,17 @@ TEST(RenderEngineTest, AnOutOfDateChainReAnnouncesTheSizeOnTheNextFrame)
     pass_desc.content = scene;
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     ASSERT_EQ(backend->surface_half.resize_calls, 1) << "the frame's own head announces the size it is laid out on";
 
     // The surface moved under the frame that was already holding its image.
     backend->surface_half.present_outcome = PresentOutcome::Outdated;
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Outdated);
 
     // The next frame re-announces the same numbers (that IS the rebuild), and the picture lands.
     backend->surface_half.present_outcome = PresentOutcome::Presented;
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(backend->surface_half.resize_calls, 2)
         << "an out-of-date chain is repaired by re-announcing the size the next frame is built on";
     EXPECT_EQ(backend->surface_half.last_surface_width, 800);
@@ -15187,8 +15384,8 @@ TEST(RenderEngineTest, AThrowingEngineHalfIsAnsweredInsteadOfKillingTheThread)
     // 2.12), so the throw becomes a Failed outcome plus one coded report in both modes.
     auto backend = vn::make_shared<ThrowingFrameBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     std::vector<RenderDiagnostic> reported;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic& diagnostic) { reported.push_back(diagnostic); });
@@ -15204,7 +15401,7 @@ TEST(RenderEngineTest, AThrowingEngineHalfIsAnsweredInsteadOfKillingTheThread)
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     // Inline: the frame is answered and the host is TOLD, instead of being handed an exception out of frame().
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Failed);
     EXPECT_EQ(engine->presentRecord().frame, engine->frameNumber());
     EXPECT_EQ(engine->frameResult().present, PresentOutcome::Failed) << "the whole answer says the same thing";
@@ -15225,9 +15422,9 @@ TEST(RenderEngineTest, AThrowingEngineHalfIsAnsweredInsteadOfKillingTheThread)
 
     // On the frame thread the same throw used to escape the thread function; the completion a host waits on is now
     // exactly what it was always meant to be - a frame that finished, not one that vanished.
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     reported.clear();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     EXPECT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000))) << "the frame is answered, so the wait returns";
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Failed);
     EXPECT_EQ(engine->frameResult().present, PresentOutcome::Failed);
@@ -15251,58 +15448,6 @@ struct EngineDeath {
 };
 
 /**
- * @brief A device that reports from INSIDE a call the engine makes, after the route is installed: the shape a backend's
- *        own report has, and the one where the enclosing verb keeps using the engine afterwards.
- */
-class ReportingFrameDriverBackend : public MockBackend {
-  public:
-    vn::graphics::RenderFrameExecutor* createFrameDriver() override
-    {
-        emitDiagnostic(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"the driver is late");
-        return MockBackend::createFrameDriver();
-    }
-};
-
-/**
- * @brief A device that reports while the engine asks it for its window target: the attach path reports after
- *        `RenderEngine::initialize()` checked the device, so the ready write comes after host code.
- */
-class ReportingSurfaceBackend : public MockBackend {
-  public:
-    SurfaceTargetResult createSurfaceTarget(vn::windowing::NativeWindowHandle native_handle) override
-    {
-        emitDiagnostic(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"the target reported");
-        return MockBackend::createSurfaceTarget(native_handle);
-    }
-};
-
-/**
- * @brief A device that reports while a content release is forwarded and records whether its route was removed
- *        before that call returned (the engine's destructor removes it, so the flag witnesses teardown timing).
- */
-class ReportingReleaseBackend : public MockBackend {
-  public:
-    bool releaseContent(vn::rptr<const vn::Object> content) override
-    {
-        (void)content;
-        emitDiagnostic(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"the release reported");
-        route_removed_during_release = route_removed_;
-        return true;
-    }
-
-    void removeDiagnosticsRoute(Diagnostics& route) override
-    {
-        route_removed_ = true;
-        MockBackend::removeDiagnosticsRoute(route);
-    }
-
-    bool route_removed_during_release = false;
-
-  private:
-    bool route_removed_ = false;
-};
-
-/**
  * @brief A device that reports while the engine releases its frame driver in the destructor: the destructor has
  *        detached the route and silenced the sink, so the report must not reach the host's callback.
  */
@@ -15318,176 +15463,7 @@ class ReportingShutdownBackend : public MockBackend {
 } // namespace
 
 /**
- * @brief A host that releases its LAST reference from the frame's own thread: the engine is torn down AFTER the frame,
- *        not underneath it (design `graphics-threading.md` 2.21).
- *
- * The sink runs on the frame thread, inside the frame's engine half - the exact shape of the vk backend's lost-device
- * report reaching a host that decides to drop the engine. Before the interval held the engine, the destructor ran
- * there, the teardown was refused, and the process died on a joinable thread with a message about the join rather than
- * about the engine being destroyed from its own frame. Now the frame's own reference is the last one, and it dies at
- * the end of the job - after the answer was published.
- */
-TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameIsTornDownAfterTheFrame)
-{
-    auto backend = vn::make_shared<ThrowingFrameBackend>();
-    // THE HOST'S ONLY OWNER, reached from the sink: where a real host's reference lives.
-    auto holder  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
-    (*holder)->setDevice(backend, *holder);
-    ASSERT_TRUE((*holder)->initialize((*holder)));
-
-    auto scene = vn::make_shared<Scene>();
-    auto root  = setIdentityRoot(*scene);
-    root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = vn::make_shared<Camera>();
-    setupLookAtCamera(*camera);
-    PassDesc pass_desc;
-    pass_desc.camera  = camera;
-    pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*holder, std::move(pass_desc), 0);
-    ASSERT_TRUE((*holder)->setFrameThreading(FrameThreading::EngineThread, *holder).applied());
-
-    auto              death     = std::make_shared<EngineDeath>();
-    std::future<void> torn_down = death->promise.get_future();
-    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) {
-        // The host gives up its last reference ON THE FRAME THREAD. The frame's own reference keeps the engine whole
-        // until its job ends, so this returns with a live engine on the stack above it.
-        holder->reset();
-    });
-    death.reset(); // the engine's route is the only owner now, so its death is the wait below
-
-    ASSERT_TRUE((*holder)->frame(*holder).submitted());
-    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
-        << "the engine was torn down after its frame instead of leaving a joinable thread behind";
-    EXPECT_EQ(holder->get(), nullptr) << "the reference the sink released was the host's last one";
-}
-
-/**
- * @brief The same release with no thread at all: the sink runs on the caller's thread, inside `frame()`, and the
- *        engine dies when that call is over - not during the report that released it.
- */
-TEST(RenderEngineTest, AnEngineReleasedFromItsOwnFrameInlineIsTornDownWhenTheCallReturns)
-{
-    auto backend = vn::make_shared<ThrowingFrameBackend>();
-    auto holder  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
-    (*holder)->setDevice(backend, *holder);
-    ASSERT_TRUE((*holder)->initialize((*holder)));
-
-    auto scene = vn::make_shared<Scene>();
-    auto root  = setIdentityRoot(*scene);
-    root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
-    auto camera = vn::make_shared<Camera>();
-    setupLookAtCamera(*camera);
-    PassDesc pass_desc;
-    pass_desc.camera  = camera;
-    pass_desc.content = scene;
-    (void)vn::test::applyPassForTest(*holder, std::move(pass_desc), 0);
-
-    auto              death     = std::make_shared<EngineDeath>();
-    std::future<void> torn_down = death->promise.get_future();
-    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) {
-        // THE REPORT IS NOT THE END OF THE CALL: the failure path still publishes the frame's answer after the sink
-        // returns, so destroying the engine here would be a use-after-free. It waits for the reference the interval
-        // itself holds.
-        holder->reset();
-    });
-    death.reset();
-
-    ASSERT_TRUE((*holder)->frame(*holder).ran());
-    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
-        << "the engine died when frame() was over, and the report that released it ran to its end";
-    EXPECT_EQ(holder->get(), nullptr);
-}
-
-/**
- * @brief The same release from a sink OUTSIDE a frame: `initialize()` reports a device that is not up, and that report
- *        is host code with the verb on the stack (the rule, closed for every entry that reports).
- *
- * An engine is normally released last, but "normally" is not a contract: a host whose sink tears the control down is
- * allowed to let go of the engine there, and doing it during `initialize()` used to run the teardown underneath the
- * report - `initialize()` then wrote `initialized_ = false` into freed memory.
- */
-TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringInitializeIsTornDownWhenTheCallReturns)
-{
-    auto backend = vn::make_shared<MockBackend>();
-    backend->up  = false; // the device its creator never brought up: the one state that reports
-
-    auto holder = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
-    (*holder)->setDevice(backend, *holder);
-
-    auto              death     = std::make_shared<EngineDeath>();
-    std::future<void> torn_down = death->promise.get_future();
-    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) { holder->reset(); });
-    death.reset();
-
-    EXPECT_FALSE((*holder)->initialize((*holder))) << "a device that is not up fails the attach, after saying why";
-    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
-        << "the engine died when initialize() was over, not underneath the report that released it";
-    EXPECT_EQ(holder->get(), nullptr) << "the reference the sink released was the host's last one";
-}
-
-/**
- * @brief The attach path of `initialize()`: the device reports while it is asked for the window target, and the
- *        engine writes its ready state AFTER that report returns.
- *
- * The not-up branch above reports before any later member write; this branch is the other one: without the entry's
- * own reference the sink freed the engine inside `createSurfaceTarget()`, and the ready write after the attach
- * landed in freed memory.
- */
-TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringCreateAreaRefusalIsTornDownWhenTheCallReturns)
-{
-    auto holder = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
-    auto first  = (*holder)->createArea(*holder);
-    ASSERT_NE(first, nullptr);
-
-    auto              death     = std::make_shared<EngineDeath>();
-    std::future<void> torn_down = death->promise.get_future();
-    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) { holder->reset(); });
-    death.reset();
-
-    EXPECT_EQ((*holder)->createArea(*holder), nullptr) << "the second area is refused, after saying why";
-    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
-        << "the engine died when createArea() was over, not underneath the refusal report";
-    EXPECT_EQ(holder->get(), nullptr) << "the reference the sink released was the host's last one";
-}
-
-TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringInitializeAttachIsTornDownWhenTheCallReturns)
-{
-    auto backend = vn::make_shared<ReportingSurfaceBackend>();
-    auto holder  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
-    (*holder)->setDevice(backend, *holder);
-
-    auto              death     = std::make_shared<EngineDeath>();
-    std::future<void> torn_down = death->promise.get_future();
-    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) { holder->reset(); });
-    death.reset();
-
-    EXPECT_TRUE((*holder)->initialize((*holder))) << "the target was handed out after the report, and the engine became ready";
-    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
-        << "the engine died when initialize() was over, not underneath the attach report";
-    EXPECT_EQ(holder->get(), nullptr) << "the reference the sink released was the host's last one";
-}
-
-/**
- * @brief The host's own report entry holds the engine for the call: the sink may release the last reference.
- */
-TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringAHostReportIsTornDownWhenTheCallReturns)
-{
-    auto holder = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
-
-    auto              death     = std::make_shared<EngineDeath>();
-    std::future<void> torn_down = death->promise.get_future();
-    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) { holder->reset(); });
-    death.reset();
-
-    (*holder)->reportEngineProblem(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"the host noticed", *holder);
-    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
-        << "the engine died when reportEngineProblem() was over, not underneath the report";
-    EXPECT_EQ(holder->get(), nullptr) << "the reference the sink released was the host's last one";
-}
-
-/**
- * @brief The content release entry holds the engine while the device forwards it, so a device report cannot tear
- *        the engine down underneath the backend call.
+ * @brief A refusal report runs after the phase gate is released, so a sink may ask for another pass-table change.
  */
 TEST(RenderEngineTest, APlanRefusalSinkMayApplyAPassTableChangeWithoutDeadlocking)
 {
@@ -15502,7 +15478,7 @@ TEST(RenderEngineTest, APlanRefusalSinkMayApplyAPassTableChangeWithoutDeadlockin
         }
         bool applied = false;
         if (const sptr<RenderEngine> locked = weak.lock()) {
-            applied = locked->applyPlan(Plan{}, locked).applied();
+            applied = locked->applyPlan(Plan{}).applied();
         }
         once->store(applied, std::memory_order_release);
         done->set_value();
@@ -15510,7 +15486,7 @@ TEST(RenderEngineTest, APlanRefusalSinkMayApplyAPassTableChangeWithoutDeadlockin
 
     auto       invalid = std::make_shared<Plan>();
     invalid->passes.push_back(PassDesc{}); // an unnamed pass: validation refuses the plan
-    std::thread worker([engine, invalid]() { (void)engine->applyPlan(*invalid, engine); });
+    std::thread worker([engine, invalid]() { (void)engine->applyPlan(*invalid); });
     const auto status = finished.wait_for(std::chrono::seconds(5));
     if (status == std::future_status::ready) {
         worker.join();
@@ -15527,8 +15503,8 @@ TEST(RenderEngineTest, ADiagnosticSinkMayDestroyAnotherEngineSharingTheDevice)
     auto backend = vn::make_shared<MockBackend>();
     auto first   = vn::make_shared<RenderEngine>();
     auto second  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
-    first->setDevice(backend, first);
-    (*second)->setDevice(backend, *second);
+    first->setDevice(backend);
+    (*second)->setDevice(backend);
 
     auto              death     = std::make_shared<EngineDeath>();
     std::future<void> torn_down = death->promise.get_future();
@@ -15552,7 +15528,7 @@ TEST(RenderEngineTest, AnEngineDestructorDoesNotDeliverDeviceReportsToTheSink)
 {
     auto backend = vn::make_shared<ReportingShutdownBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
 
     int reported = 0;
     engine->setDiagnosticSink([&reported](const RenderDiagnostic&) { ++reported; });
@@ -15560,51 +15536,6 @@ TEST(RenderEngineTest, AnEngineDestructorDoesNotDeliverDeviceReportsToTheSink)
 
     EXPECT_EQ(reported, 0) << "the destructor detached the route and silenced the sink before releasing the device";
 }
-
-TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringAContentReleaseIsTornDownWhenTheCallReturns)
-{
-    auto backend = vn::make_shared<ReportingReleaseBackend>();
-    auto holder  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
-    (*holder)->setDevice(backend, *holder);
-
-    auto              death     = std::make_shared<EngineDeath>();
-    std::future<void> torn_down = death->promise.get_future();
-    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) { holder->reset(); });
-    death.reset();
-
-    EXPECT_TRUE((*holder)->releaseContent(nullptr, *holder));
-    EXPECT_FALSE(backend->route_removed_during_release)
-        << "the engine's route was removed after the backend's release call returned, not inside its report";
-    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
-        << "the engine died when releaseContent() was over, not underneath the device call";
-    EXPECT_EQ(holder->get(), nullptr) << "the reference the sink released was the host's last one";
-}
-
-/**
- * @brief The case the guard exists for: a report arrives from INSIDE a device call and the verb KEEPS USING the engine
- *        afterwards (`setDevice()` stores the driver it just borrowed).
- *
- * Without the entry's own reference the engine died inside the report, and every member written after it was freed
- * memory - a corrupt heap that a plain build may not even notice, which is why the ASan run is the witness (see the
- * commit's `Verified`): `scripts/asan_check.sh` with this filter PASSES with the guard and reports heap-use-after-free
- * at the `session_` assignment without it.
- */
-TEST(RenderEngineTest, AnEngineReleasedFromASinkDuringSetDeviceIsTornDownWhenTheCallReturns)
-{
-    auto backend = vn::make_shared<ReportingFrameDriverBackend>();
-    auto holder  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
-
-    auto              death     = std::make_shared<EngineDeath>();
-    std::future<void> torn_down = death->promise.get_future();
-    (*holder)->setDiagnosticSink([holder, death](const RenderDiagnostic&) { holder->reset(); });
-    death.reset();
-
-    (*holder)->setDevice(backend, *holder); // borrows the driver, which reports once on the way
-    EXPECT_EQ(torn_down.wait_for(std::chrono::seconds(5)), std::future_status::ready)
-        << "the engine died when setDevice() was over, not underneath the report that released it";
-    EXPECT_EQ(holder->get(), nullptr);
-}
-
 TEST(RenderEngineTest, AThrowingSinkStillLeavesTheFrameAnswered)
 {
     // THE INVARIANT MUST NOT DEPEND ON HOST CODE. A diagnostic is counted, then handed to the host's sink - and the
@@ -15614,8 +15545,8 @@ TEST(RenderEngineTest, AThrowingSinkStillLeavesTheFrameAnswered)
     // survives the throw even though the host's observation of it does not.
     auto backend = vn::make_shared<ThrowingFrameBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     engine->setDiagnosticSink([](const RenderDiagnostic&) { throw std::runtime_error("a sink that throws"); });
 
@@ -15631,7 +15562,7 @@ TEST(RenderEngineTest, AThrowingSinkStillLeavesTheFrameAnswered)
     (void)scene->publish(); // so the only report the sink sees is the frame's own failure
 
     // The frame still runs: the exception belongs to the sink, not to the frame.
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     EXPECT_EQ(engine->presentRecord().frame, engine->frameNumber()) << "the answer was published anyway";
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Failed) << "the engine half threw, so nothing was drawn";
     EXPECT_EQ(engine->frameResult().present, PresentOutcome::Failed);
@@ -15639,8 +15570,8 @@ TEST(RenderEngineTest, AThrowingSinkStillLeavesTheFrameAnswered)
     EXPECT_EQ(engine->diagnosticCount(), 1u) << "the report is counted before the sink is called, so the throw cannot hide it";
 
     // The threaded position answers the same way: the sink's throw never escapes the frame thread.
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    engine->setFrameThreading(FrameThreading::EngineThread);
+    ASSERT_TRUE(engine->frame().submitted());
     const std::uint64_t number = engine->frameNumber();
     EXPECT_TRUE(engine->waitForFrame(number, std::chrono::milliseconds(5000))) << "the threaded frame is answered too";
     EXPECT_EQ(engine->presentRecord().frame, number);
@@ -15654,8 +15585,8 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
     // follows one frame later, and waitForFrame is the one explicit "is it there yet".
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -15669,7 +15600,7 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
     (void)scene->publish(); // the host's verb (see Scene::publish)
 
     // The reference: the inline path, which is what every other case in this file measures.
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     const std::uint64_t inline_frame = engine->frameNumber();
     ASSERT_EQ(inline_frame, 1U) << "a frame's id is its place in this engine's sequence";
     EXPECT_TRUE(engine->waitForFrame(inline_frame)) << "inline, every built frame is already answered";
@@ -15678,9 +15609,9 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
     ASSERT_EQ(inline_commands->size(), 1U);
 
     // Now the same frame with a thread behind it.
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     EXPECT_EQ(engine->frameThreading(), FrameThreading::EngineThread);
-    EXPECT_TRUE(engine->frame(engine).submitted()) << "the caller does not wait for the device";
+    EXPECT_TRUE(engine->frame().submitted()) << "the caller does not wait for the device";
     const std::uint64_t threaded_frame = engine->frameNumber();
     ASSERT_EQ(threaded_frame, 2U);
     EXPECT_TRUE(engine->waitForFrame(threaded_frame)) << "waitForFrame is how a host asks for it";
@@ -15711,7 +15642,7 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
         root->addChild(makeTriangleNode(Vec3d(0.5, 0.0, -3.0 - 0.1 * step), nullptr, u8"step"));
         ++added;
         (void)scene->publish(); // the content half publishes while the engine half answers the previous frame
-        EXPECT_TRUE(engine->frame(engine).submitted());
+        EXPECT_TRUE(engine->frame().submitted());
         EXPECT_TRUE(engine->waitForFrame()) << "frame " << engine->frameNumber();
         const auto& commands = engine->frameDescription().passes.at(0).draw->packets.at(0).commands;
         ASSERT_NE(commands, nullptr);
@@ -15719,8 +15650,8 @@ TEST(RenderEngineTest, AFrameThreadedEngineAnswersTheSamePictureAndSaysWhenItLan
     }
 
     // Back to inline: the next frame is answered before frame() returns, and the thread is joined.
-    engine->setFrameThreading(FrameThreading::Inline, engine);
-    EXPECT_TRUE(engine->frame(engine).ran());
+    engine->setFrameThreading(FrameThreading::Inline);
+    EXPECT_TRUE(engine->frame().ran());
     EXPECT_TRUE(engine->waitForFrame());
     EXPECT_EQ(backend->frames_executed, 11) << "every frame reached the device exactly once, whichever thread drove it";
 }
@@ -15784,6 +15715,53 @@ class GatedBackend : public MockBackend {
     bool                    released{ false };
 };
 
+/*
+ * @brief The host releases its last owning handle while a submitted frame is in flight: the destructor waits for
+ *        the frame to finish and joins the engine thread, so the root may be released on any host thread.
+ *
+ * This is the legal half of the async lifetime rule (`graphics-threading.md` 2.21): a frame half never owns the
+ * engine, and the destructor is the one place an in-flight engine half is joined.
+ */
+TEST(RenderEngineTest, AnEngineReleasedOnAHostThreadWaitsForASubmittedFrameAndJoins)
+{
+    auto backend = vn::make_shared<GatedBackend>();
+    auto holder  = std::make_shared<sptr<RenderEngine>>(vn::make_shared<RenderEngine>());
+    (*holder)->setDevice(backend);
+    ASSERT_TRUE((*holder)->initialize());
+
+    auto scene = vn::make_shared<Scene>();
+    auto root  = setIdentityRoot(*scene);
+    root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr, u8"tri"));
+    auto camera = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera);
+    PassDesc pass_desc;
+    pass_desc.camera  = camera;
+    pass_desc.content = scene;
+    (void)vn::test::applyPassForTest(*holder, std::move(pass_desc), 0);
+    (void)scene->publish();
+
+    ASSERT_TRUE((*holder)->setFrameThreading(FrameThreading::EngineThread).applied());
+    backend->arm();
+    ASSERT_TRUE((*holder)->frame().submitted());
+    backend->waitEntered();
+
+    auto              torn_down = std::make_shared<std::promise<void>>();
+    std::future<void> done      = torn_down->get_future();
+    std::thread release([holder, torn_down]() mutable {
+        holder->reset();
+        torn_down->set_value();
+    });
+    const auto early = done.wait_for(std::chrono::milliseconds(50));
+    backend->release();
+    const auto finished = done.wait_for(std::chrono::seconds(5));
+    release.join();
+
+    EXPECT_EQ(early, std::future_status::timeout)
+        << "the destructor waits for the submitted frame to finish before it joins the engine thread";
+    EXPECT_EQ(finished, std::future_status::ready) << "the released root joins its frame thread and dies";
+    EXPECT_EQ(holder->get(), nullptr);
+}
+
 TEST(RenderEngineTest, AFrameThreadedEnginesPassCostIsWholeOnceTheFrameIsAnswered)
 {
     // THE COST IS A FACT OF THE FRAME AND TRAVELS WITH ITS ANSWER (design 2.12,
@@ -15793,8 +15771,8 @@ TEST(RenderEngineTest, AFrameThreadedEnginesPassCostIsWholeOnceTheFrameIsAnswere
     // a race: the engine half stops inside executeFrame, which is after its expansion was measured.
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     // Enough content that describing AND expanding it is measurable at all: a 0 would let the assertions below pass for
     // the wrong reason.
@@ -15811,9 +15789,9 @@ TEST(RenderEngineTest, AFrameThreadedEnginesPassCostIsWholeOnceTheFrameIsAnswere
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered();
 
     // NOTHING HAS BEEN ANSWERED: the table has no number to report for this pass, and says so rather than reporting
@@ -15831,7 +15809,7 @@ TEST(RenderEngineTest, AFrameThreadedEnginesPassCostIsWholeOnceTheFrameIsAnswere
     // THE NEXT FRAME IS IN FLIGHT AND NOT ANSWERED: it publishes nothing, so the table keeps saying what the answered
     // frame cost (a frame folded in as it is built would show a mixture of two frames here).
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered();
     const FrameTable in_flight = engine->frameTable();
     ASSERT_EQ(in_flight.passes.size(), 1u);
@@ -15839,7 +15817,7 @@ TEST(RenderEngineTest, AFrameThreadedEnginesPassCostIsWholeOnceTheFrameIsAnswere
 
     backend->release();
     ASSERT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000)));
-    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->setFrameThreading(FrameThreading::Inline);
 }
 
 TEST(RenderEngineTest, PreparingAFrameDoesNotRewriteTheLastFramesNumbers)
@@ -15849,8 +15827,8 @@ TEST(RenderEngineTest, PreparingAFrameDoesNotRewriteTheLastFramesNumbers)
     // the last answered frame's cost must survive it untouched.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -15865,14 +15843,14 @@ TEST(RenderEngineTest, PreparingAFrameDoesNotRewriteTheLastFramesNumbers)
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    engine->setFrameThreading(FrameThreading::EngineThread);
+    ASSERT_TRUE(engine->frame().submitted());
     ASSERT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000)));
     const FrameTable answered = engine->frameTable();
     ASSERT_EQ(answered.passes.size(), 1u);
     ASSERT_GT(answered.passes[0].record_micros, 0u);
 
-    const PrepareReport warmed = engine->prepare(engine);
+    const PrepareReport warmed = engine->prepare();
     // The outcome is the BACKEND's answer (a test double keeps nothing compiled, so it says Unsupported); what this case
     // is about is that the call ran and changed nothing a host reads as a frame's cost.
     EXPECT_NE(warmed.outcome, PrepareReport::Outcome::NotReady) << "the engine is ready, so the rehearsal ran";
@@ -15880,7 +15858,7 @@ TEST(RenderEngineTest, PreparingAFrameDoesNotRewriteTheLastFramesNumbers)
     const FrameTable afterwards = engine->frameTable();
     ASSERT_EQ(afterwards.passes.size(), 1u);
     EXPECT_EQ(afterwards.passes[0].record_micros, answered.passes[0].record_micros) << "the table reports frames that ran, not the one a prepare rehearsed";
-    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->setFrameThreading(FrameThreading::Inline);
 }
 
 TEST(RenderEngineTest, APassAnswersItsOwnCostNotTheOneThatLeftItsSlot)
@@ -15890,8 +15868,8 @@ TEST(RenderEngineTest, APassAnswersItsOwnCostNotTheOneThatLeftItsSlot)
     // occupies the slot the measured pass used to occupy - a positional join would hand it a neighbour's number.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -15915,7 +15893,7 @@ TEST(RenderEngineTest, APassAnswersItsOwnCostNotTheOneThatLeftItsSlot)
     (void)vn::test::applyPassForTest(engine, busy_desc, 0);
     (void)vn::test::applyPassForTest(engine, idle_desc, 10);
 
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     const FrameTable measured = engine->frameTable();
     ASSERT_EQ(measured.passes.size(), 2u);
     ASSERT_EQ(measured.passes[0].name, u8"busy");
@@ -15925,7 +15903,7 @@ TEST(RenderEngineTest, APassAnswersItsOwnCostNotTheOneThatLeftItsSlot)
     // THE MEASURED PASS LEAVES: "idle" is the only row left, in the position "busy" held when it was measured.
     Plan only_idle;
     only_idle.passes.push_back(idle_desc);
-    ASSERT_TRUE(engine->applyPlan(only_idle, engine).applied());
+    ASSERT_TRUE(engine->applyPlan(only_idle).applied());
 
     const FrameTable after = engine->frameTable();
     ASSERT_EQ(after.passes.size(), 1u);
@@ -15940,8 +15918,8 @@ TEST(RenderEngineTest, ASessionsShapeIsEditedBetweenFramesNotDuringOne)
     // per episode, with a diagnostic that names the call - instead of editing a list something is already reading.
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -15954,9 +15932,9 @@ TEST(RenderEngineTest, ASessionsShapeIsEditedBetweenFramesNotDuringOne)
     ASSERT_NE(vn::test::applyPassForTest(engine, std::move(pass_desc), 0), nullptr);
     const std::size_t passes_before = engine->passCount();
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered(); // the engine thread is now INSIDE the frame
 
     const std::size_t diagnostics_before = engine->diagnosticCount();
@@ -15978,9 +15956,9 @@ TEST(RenderEngineTest, ASessionsShapeIsEditedBetweenFramesNotDuringOne)
     EXPECT_EQ(engine->passCount(), passes_before + 1U);
     EXPECT_EQ(engine->diagnosticCount(), diagnostics_before + 1U) << "an accepted change says nothing at all";
 
-    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->setFrameThreading(FrameThreading::Inline);
     vn::test::removePassForTest(engine, extra.get());
-    engine->shutdown(engine);
+    engine->shutdown();
 }
 
 TEST(RenderEngineTest, SwappingTheDeviceWaitsForTheFrameInFlight)
@@ -15991,8 +15969,8 @@ TEST(RenderEngineTest, SwappingTheDeviceWaitsForTheFrameInFlight)
     // lifecycle swap that returns the object a frame is running through.
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -16005,15 +15983,15 @@ TEST(RenderEngineTest, SwappingTheDeviceWaitsForTheFrameInFlight)
     ASSERT_NE(vn::test::applyPassForTest(engine, std::move(pass_desc), 0), nullptr);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered(); // the engine thread is INSIDE the frame, running through the driver this swap gives back
 
     auto              later    = vn::make_shared<MockBackend>();
     std::atomic<bool> returned{ false };
     std::thread       swapper([&engine, &later, &returned]() {
-        engine->setDevice(later, engine);
+        engine->setDevice(later);
         returned.store(true);
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -16034,8 +16012,8 @@ TEST(RenderEngineTest, ADeviceSwapFromInsideTheFrameIntervalChangesNothingAndSay
     auto first  = vn::make_shared<MockBackend>();
     auto second = vn::make_shared<MockBackend>();
     auto engine = vn::make_shared<RenderEngine>();
-    engine->setDevice(first, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(first);
+    ASSERT_TRUE(engine->initialize());
 
     auto unpublished = vn::make_shared<Scene>(); // never published, so the compile reports from inside the frame
     auto camera      = vn::make_shared<Camera>();
@@ -16052,11 +16030,11 @@ TEST(RenderEngineTest, ADeviceSwapFromInsideTheFrameIntervalChangesNothingAndSay
         received.push_back(diagnostic);
         if (!swapped_inside && diagnostic.code == String(u8"engine.compile.unpublished_scene")) {
             swapped_inside = true;
-            engine->setDevice(second, engine);
+            engine->setDevice(second);
         }
     });
 
-    const FrameCallOutcome outcome = engine->frame(engine);
+    const FrameCallOutcome outcome = engine->frame();
     EXPECT_TRUE(outcome.ran());
     ASSERT_TRUE(swapped_inside) << "the case rests on the compile reporting from inside its own frame";
     EXPECT_EQ(engine->device(), first.get()) << "the refused swap left the old device attached";
@@ -16071,7 +16049,7 @@ TEST(RenderEngineTest, ADeviceSwapFromInsideTheFrameIntervalChangesNothingAndSay
     EXPECT_TRUE(refusal_reported) << "the refusal is a named report, once per episode";
 
     // Between frames the same swap is accepted.
-    engine->setDevice(second, engine);
+    engine->setDevice(second);
     EXPECT_EQ(engine->device(), second.get());
     EXPECT_EQ(first->sessions_released, 1);
     EXPECT_EQ(second->sessions_created, 1);
@@ -16085,8 +16063,8 @@ TEST(RenderEngineTest, ADeviceSwapWaitsForTheContentHalfOfAFrameBeingBuilt)
     auto first  = vn::make_shared<MockBackend>();
     auto second = vn::make_shared<MockBackend>();
     auto engine = vn::make_shared<RenderEngine>();
-    engine->setDevice(first, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(first);
+    ASSERT_TRUE(engine->initialize());
 
     auto unpublished = vn::make_shared<Scene>();
     auto camera      = vn::make_shared<Camera>();
@@ -16111,7 +16089,7 @@ TEST(RenderEngineTest, ADeviceSwapWaitsForTheContentHalfOfAFrameBeingBuilt)
         changed.wait(lock, [&] { return release; });
     });
 
-    std::thread builder([engine] { (void)engine->frame(engine); });
+    std::thread builder([engine] { (void)engine->frame(); });
     {
         std::unique_lock<std::mutex> lock(gate);
         changed.wait(lock, [&] { return entered; });
@@ -16119,7 +16097,7 @@ TEST(RenderEngineTest, ADeviceSwapWaitsForTheContentHalfOfAFrameBeingBuilt)
 
     std::atomic<bool> returned{ false };
     std::thread       swapper([&engine, &second, &returned] {
-        engine->setDevice(second, engine);
+        engine->setDevice(second);
         returned.store(true);
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -16148,8 +16126,8 @@ TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
     // resized while a frame was being recorded: the surface went Pending at shutdown and the layout step was refused.)
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto view = vn::make_shared<SceneView>();
     view->setEngine(engine);
@@ -16167,9 +16145,9 @@ TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
     const std::optional<Viewport> laid_out = gizmo->declaration().viewport;
     ASSERT_TRUE(laid_out.has_value());
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered(); // the engine thread is inside a frame from here on
 
     const std::size_t diagnostics_before = engine->diagnosticCount();
@@ -16188,8 +16166,8 @@ TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
     EXPECT_NE(gizmo->declaration().viewport->y, laid_out->y) << "the resize waited, then the chain was re-laid out";
 
     ASSERT_TRUE(engine->waitForFrame());
-    engine->setFrameThreading(FrameThreading::Inline, engine);
-    engine->shutdown(engine);
+    engine->setFrameThreading(FrameThreading::Inline);
+    engine->shutdown();
 }
 
 TEST(SceneViewTest, ASetSceneDuringAFrameWaitsForItAndRebinds)
@@ -16199,8 +16177,8 @@ TEST(SceneViewTest, ASetSceneDuringAFrameWaitsForItAndRebinds)
     // host's protocol violation. The wait has no timeout, so a multi-second frame cannot lose it either.
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto view = vn::make_shared<SceneView>();
     view->setEngine(engine);
@@ -16210,9 +16188,9 @@ TEST(SceneViewTest, ASetSceneDuringAFrameWaitsForItAndRebinds)
     auto replacement = vn::make_shared<Scene>();
     replacement->setRoot(vn::make_shared<Group>());
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered(); // the engine thread is inside a frame from here on
 
     const std::size_t diagnostics_before = engine->diagnosticCount();
@@ -16233,8 +16211,8 @@ TEST(SceneViewTest, ASetSceneDuringAFrameWaitsForItAndRebinds)
     EXPECT_TRUE(pipeline->draws(replacement));
     EXPECT_EQ(engine->diagnosticCount(), diagnostics_before) << "a scene swap that waited is nothing to report";
 
-    engine->setFrameThreading(FrameThreading::Inline, engine);
-    engine->shutdown(engine);
+    engine->setFrameThreading(FrameThreading::Inline);
+    engine->shutdown();
 }
 
 TEST(RenderEngineTest, WaitingBetweenFramesWaitsForTheAnswerInFlight)
@@ -16244,8 +16222,8 @@ TEST(RenderEngineTest, WaitingBetweenFramesWaitsForTheAnswerInFlight)
     // frame is still a frame the change must not land in.
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -16258,9 +16236,9 @@ TEST(RenderEngineTest, WaitingBetweenFramesWaitsForTheAnswerInFlight)
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered(); // the answer is in flight and cannot finish on its own
 
     std::atomic<bool> returned{ false };
@@ -16274,7 +16252,7 @@ TEST(RenderEngineTest, WaitingBetweenFramesWaitsForTheAnswerInFlight)
     backend->release();
     waiter.join();
     EXPECT_TRUE(returned.load());
-    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->setFrameThreading(FrameThreading::Inline);
 }
 
 TEST(RenderEngineTest, AMaterialEditLandsOnTheNextFrameEvenWhileTheEngineThreadRecords){
@@ -16285,8 +16263,8 @@ TEST(RenderEngineTest, AMaterialEditLandsOnTheNextFrameEvenWhileTheEngineThreadR
     // thread; what an edit crossing a recording thread would actually break is what scripts/tsan_check.sh watches.
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto material = vn::make_shared<Material>();
     material->setBaseColor(Colorf(1.0F, 0.0F, 0.0F, 1.0F));
@@ -16312,13 +16290,13 @@ TEST(RenderEngineTest, AMaterialEditLandsOnTheNextFrameEvenWhileTheEngineThreadR
         return values != nullptr ? values->values().base_color.r : -1.0F;
     };
 
-    ASSERT_TRUE(engine->frame(engine).ran());
+    ASSERT_TRUE(engine->frame().ran());
     ASSERT_TRUE(engine->waitForFrame());
     ASSERT_FLOAT_EQ(red_of(), 1.0F) << "the frame draws the values the material holds";
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered(); // the engine thread is now recording a frame
 
     material->setBaseColor(Colorf(0.0F, 1.0F, 0.0F, 1.0F)); // edited on the content thread, mid-frame
@@ -16329,12 +16307,212 @@ TEST(RenderEngineTest, AMaterialEditLandsOnTheNextFrameEvenWhileTheEngineThreadR
     ASSERT_TRUE(engine->waitForFrame());
     EXPECT_FLOAT_EQ(red_of(), 1.0F) << "the frame that was in flight keeps the values it was published with";
 
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     ASSERT_TRUE(engine->waitForFrame());
     EXPECT_FLOAT_EQ(red_of(), 0.0F) << "and the next frame draws the edit: nothing is lost across the thread";
 
-    engine->setFrameThreading(FrameThreading::Inline, engine);
-    engine->shutdown(engine);
+    engine->setFrameThreading(FrameThreading::Inline);
+    engine->shutdown();
+}
+
+TEST(RenderEngineTest, AFrameUpdateRunsAtFrameStartOnTheContentThreadAndItsEditReachesThatFrame)
+{
+    // THE FRAME-START UPDATE POINT (RenderEngine::addFrameUpdate): a callback runs on the caller/content thread after the
+    // interval is claimed and the previous frame is answered, before this frame is compiled; what it edits and
+    // publishes belongs to THIS frame. The callback is the place a host delegates updates queued by other threads:
+    // scene content and byte buffers are never mutated from those threads.
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+
+    auto positions = vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0F, 0.0F, 0.5F, 1.0F, 0.0F, 0.5F, 0.0F, 1.0F, 0.5F });
+    auto geometry  = vn::make_shared<Geometry>();
+    geometry->setPositions(positions);
+    geometry->bumpRevision();
+    auto node = vn::make_shared<MatrixTransform>();
+    node->setMatrix(vn::math::translate(Vec3d(0.0, 0.0, -3.0)));
+    node->addChild(geometry);
+    auto scene = vn::make_shared<Scene>();
+    scene->setRoot(node);
+    auto camera = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera);
+
+    PassDesc desc;
+    desc.camera  = camera;
+    desc.content = scene;
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(desc), 0), nullptr);
+    (void)scene->publish();
+
+    struct Updating final : FrameUpdate {
+        const sptr<MatrixTransform>& node;
+        const sptr<Camera>&          camera;
+        const sptr<Scene>&           scene;
+        const sptr<vn::Buffer<float>>& positions;
+        std::thread::id               called_on{};
+        FrameContext                  context{};
+        int                           calls{ 0 };
+
+        Updating(const sptr<MatrixTransform>& node_value,
+                 const sptr<Camera>&          camera_value,
+                 const sptr<Scene>&           scene_value,
+                 const sptr<vn::Buffer<float>>& positions_value)
+          : node(node_value)
+          , camera(camera_value)
+          , scene(scene_value)
+          , positions(positions_value)
+        {}
+
+        void onFrame(const FrameContext& frame) override
+        {
+            called_on = std::this_thread::get_id();
+            context   = frame;
+            ++calls;
+            node->setMatrix(vn::math::translate(Vec3d(1.0, 0.0, -3.0)));
+            camera->lookAt(Vec3d(1.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
+            {
+                auto edit = positions->edit();
+                edit[0]   = 9.0F;
+            }
+            (void)scene->publish();
+        }
+    } update(node, camera, scene, positions);
+
+    engine->addFrameUpdate(nullptr);
+    engine->addFrameUpdate(&update);
+    engine->addFrameUpdate(&update); // idempotent: one registration, one call
+    (void)engine->prepare();
+    EXPECT_EQ(update.calls, 0) << "prepare() warms the next frame without running frame-start updates";
+    ASSERT_TRUE(engine->frame().ran());
+    EXPECT_EQ(update.calls, 1);
+    EXPECT_EQ(update.called_on, std::this_thread::get_id()) << "the update runs on the content thread that drives the frame";
+    EXPECT_EQ(update.context.frame_number, engine->frameNumber());
+    EXPECT_EQ(update.context.frame_number, 1U) << "the callback sees the frame it is preparing, not the previous one";
+
+    const FrameDescription& frame = engine->frameDescription();
+    ASSERT_EQ(frame.passes.size(), 1U);
+    ASSERT_TRUE(frame.passes[0].draw.has_value());
+    ASSERT_EQ(frame.passes[0].draw->packets.size(), 1U);
+    const DrawPacket& draw = frame.passes[0].draw->packets[0];
+    ASSERT_NE(draw.commands, nullptr);
+    ASSERT_EQ(draw.commands->size(), 1U);
+    EXPECT_NEAR((draw.commands->front().model_matrix * vn::math::Point3d(0.0, 0.0, 0.0)).x, 1.0, 1e-9)
+        << "the transform edited in the update reached this frame";
+    EXPECT_NEAR(draw.view.camera.eye.x, 1.0, 1e-9) << "the camera edited in the update reached this frame";
+    const auto& description = *draw.commands->front().description;
+    bool found_position = false;
+    for (const auto& channel : description.channels()) {
+        if (channel.location == vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Position)) {
+            found_position = true;
+            EXPECT_FLOAT_EQ((*channel.channel.values)[0], 9.0F) << "the buffer byte edit reached this frame";
+        }
+    }
+    EXPECT_TRUE(found_position);
+
+    // REMOVED UPDATES STOP RUNNING; THE REGISTRATION IS BORROWED AND CAN BE DROPPED ONCE REMOVED.
+    engine->removeFrameUpdate(&update);
+    ASSERT_TRUE(engine->frame().ran());
+    EXPECT_EQ(update.calls, 1);
+
+    engine->shutdown();
+}
+
+TEST(RenderEngineTest, AFrameUpdateWaitsForThePreviousAnswerBeforeItRuns)
+{
+    // THE PREVIOUS ANSWER IS COMPLETE BEFORE THE NEXT FRAME'S UPDATE RUNS: with EngineThread, a second frame() waits
+    // for the first engine half (claimFrame -> waitIdle) and only then invokes the frame update. That is what makes
+    // live Buffer/Texture edits in the callback safe without changing Buffer: no engine half is reading them.
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+
+    auto scene = vn::make_shared<Scene>();
+    auto root  = setIdentityRoot(*scene);
+    root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr, u8"tri"));
+    auto camera = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera);
+    PassDesc desc;
+    desc.camera  = camera;
+    desc.content = scene;
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(desc), 0), nullptr);
+    (void)scene->publish();
+
+    struct CountingUpdate final : FrameUpdate {
+        std::atomic<int> calls{ 0 };
+        void             onFrame(const FrameContext&) override { calls.fetch_add(1); }
+    } update;
+    engine->addFrameUpdate(&update);
+
+    engine->setFrameThreading(FrameThreading::EngineThread);
+    backend->arm();
+    ASSERT_TRUE(engine->frame().submitted());
+    backend->waitEntered();
+    EXPECT_EQ(update.calls.load(), 1) << "frame 1's update ran before its engine half entered the device";
+
+    FrameCallOutcome second;
+    std::atomic<bool> returned{ false };
+    std::thread       driver([&] {
+        second = engine->frame();
+        returned.store(true);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    EXPECT_FALSE(returned.load()) << "the next frame waits for the answer in flight";
+    EXPECT_EQ(update.calls.load(), 1) << "the next frame's update did not run while the previous engine half was running";
+
+    backend->release();
+    driver.join();
+    EXPECT_TRUE(returned.load());
+    EXPECT_TRUE(second.submitted());
+    EXPECT_EQ(update.calls.load(), 2) << "the update ran once the previous answer was complete";
+    ASSERT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000)));
+
+    engine->removeFrameUpdate(&update);
+    engine->setFrameThreading(FrameThreading::Inline);
+    engine->shutdown();
+}
+
+TEST(RenderEngineTest, AThrowingFrameUpdateConsumesNoFrameNumberOrClock)
+{
+    // A host update that throws leaves this call without a frame: no number, no clock tick and no stuck interval, so
+    // the next frame is the first frame and the engine remains usable.
+    auto backend = vn::make_shared<MockBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+
+    auto scene = vn::make_shared<Scene>();
+    auto root  = setIdentityRoot(*scene);
+    root->addChild(makeTriangleNode(Vec3d(0.0, 0.0, -3.0), nullptr, u8"tri"));
+    auto camera = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera);
+    PassDesc desc;
+    desc.camera  = camera;
+    desc.content = scene;
+    ASSERT_NE(vn::test::applyPassForTest(engine, std::move(desc), 0), nullptr);
+    (void)scene->publish();
+
+    struct ThrowingUpdate final : FrameUpdate {
+        bool armed{ true };
+        void onFrame(const FrameContext&) override
+        {
+            if (armed) {
+                throw std::runtime_error("synthetic update failure");
+            }
+        }
+    } update;
+    engine->addFrameUpdate(&update);
+
+    EXPECT_THROW((void)engine->frame(), std::runtime_error);
+    EXPECT_EQ(engine->frameNumber(), 0U) << "the throwing update consumed a frame id";
+
+    update.armed = false;
+    ASSERT_TRUE(engine->frame().ran());
+    EXPECT_EQ(engine->frameNumber(), 1U);
+    EXPECT_EQ(engine->frameContext().frame_number, 2U) << "the frame clock/number advanced only for the frame that ran";
+
+    engine->removeFrameUpdate(&update);
+    engine->shutdown();
 }
 
 TEST(RenderEngineTest, OneCameraCullsWithItsOwnShapeInEveryRectangle)
@@ -16345,8 +16523,8 @@ TEST(RenderEngineTest, OneCameraCullsWithItsOwnShapeInEveryRectangle)
     // rectangle buys is a different frustum or a walk of its own: the culling and the walk follow the CAMERA.
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -16369,7 +16547,7 @@ TEST(RenderEngineTest, OneCameraCullsWithItsOwnShapeInEveryRectangle)
     const auto        walks_before  = engine->contentCollectCount();
     const auto        reuses_before = engine->contentCollectReuseCount();
     const std::size_t calls_before  = backend->draw_item_counts.size();
-    engine->frame(engine);
+    engine->frame();
 
     // The wide rectangle does not widen the frustum: both passes cull with the camera's own (square) shape, which
     // puts the object off to the side of both.
@@ -16384,7 +16562,7 @@ TEST(RenderEngineTest, OneCameraCullsWithItsOwnShapeInEveryRectangle)
     // Giving the camera a wider shape gives BOTH rectangles the wider view - and the new shape its own walk.
     camera->setAspect(8.0 / 3.0);
     const std::size_t walks_before_wide = engine->contentCollectCount();
-    engine->frame(engine);
+    engine->frame();
 
     ASSERT_EQ(backend->draw_item_counts.size() - calls_before, 4u);
     EXPECT_EQ(backend->draw_item_counts[calls_before + 2], 1u) << "the wide shape holds the off-centre object";
@@ -16407,8 +16585,8 @@ TEST(RenderEngineTest, AFrameAnswersOneStateSoEveryPassSeesTheSamePublication)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -16440,7 +16618,7 @@ TEST(RenderEngineTest, AFrameAnswersOneStateSoEveryPassSeesTheSamePublication)
     node->setMatrix(vn::math::translate(Vec3d(1.5, 0, -3)));
     (void)scene->publish();
 
-    engine->frame(engine);
+    engine->frame();
 
     const FrameDescription& frame = engine->frameDescription();
     ASSERT_EQ(frame.passes.size(), 2u);
@@ -16468,8 +16646,8 @@ TEST(RenderEngineTest, AFrameIsRebuiltFromThePublicationThatStood)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -16483,7 +16661,7 @@ TEST(RenderEngineTest, AFrameIsRebuiltFromThePublicationThatStood)
     desc.content = scene;
     ASSERT_NE(vn::test::applyPassForTest(engine, desc), nullptr);
 
-    engine->frame(engine);
+    engine->frame();
     const FrameDescription& first = engine->frameDescription();
     ASSERT_EQ(first.passes.size(), 1u);
     ASSERT_TRUE(first.passes[0].draw.has_value());
@@ -16493,7 +16671,7 @@ TEST(RenderEngineTest, AFrameIsRebuiltFromThePublicationThatStood)
     // The content changes between frames and the host publishes it: the next frame draws what stands now.
     root->addChild(makeTriangleNode(Vec3d(0, 0, -6), nullptr, u8"readout"));
     (void)scene->publish();
-    engine->frame(engine);
+    engine->frame();
     ASSERT_TRUE(engine->frameDescription().passes[0].draw.has_value());
     EXPECT_EQ(engine->frameDescription().passes[0].draw->packets[0].commands->size(), 2u)
         << "the value is rebuilt per frame, never edited in place";
@@ -16512,8 +16690,8 @@ TEST(RenderEngineTest, TheFrameValueIsEveryPassAndEveryDrawTheFrameRan)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
@@ -16562,7 +16740,7 @@ TEST(RenderEngineTest, TheFrameValueIsEveryPassAndEveryDrawTheFrameRan)
     (void)vn::test::applyPassForTest(engine, std::move(fourth_desc), 3);
     (void)vn::test::applyPassForTest(engine, std::move(fifth_desc), 4);
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
 
     const FrameDescription& value = engine->frameDescription();
     ASSERT_EQ(value.passes.size(), 4u) << "the four enabled passes; the disabled one does not run";
@@ -16644,8 +16822,8 @@ TEST(RenderEngineTest, TheEngineRunsTheFrameValueAndDescribesEachPassOnce)
     // a shape the plan expresses - see PassDesc).
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
@@ -16658,9 +16836,9 @@ TEST(RenderEngineTest, TheEngineRunsTheFrameValueAndDescribesEachPassOnce)
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(engine->frameDescription().passes.size(), 1u) << "one entry for the one pass";
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(engine->frameDescription().passes.size(), 1u) << "and one again: the value is rebuilt, not appended to";
 
     EXPECT_EQ(backend->frames_executed, 2) << "one frame per call: the engine announces the value, and no pass is executed a second time";
@@ -16686,9 +16864,9 @@ TEST(RenderEngineTest, ACameraWhoseShapeIsNotThePassRectangleIsReportedOnce)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
@@ -16703,7 +16881,7 @@ TEST(RenderEngineTest, ACameraWhoseShapeIsNotThePassRectangleIsReportedOnce)
     area->resize(800, 600); // the window pass' rectangle: shape 4:3
 
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::PassProtocolViolation);
     EXPECT_TRUE(received[0].code.std_u8str_view() == u8"engine.compile.picture_shape_mismatch")
@@ -16715,29 +16893,85 @@ TEST(RenderEngineTest, ACameraWhoseShapeIsNotThePassRectangleIsReportedOnce)
 
     // The same mismatch: said once, not once per frame - even when a resize moves the rectangle, which is the same
     // mistake in a new size, not a new mistake.
-    engine->frame(engine);
+    engine->frame();
     area->resize(1600, 1200);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(received.size(), 1u);
 
     // The camera is given the rectangle's shape: there is nothing left to report, and the episode ends here.
     camera->setAspect(1600.0 / 1200.0);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(received.size(), 1u);
 
     // Wrong again: a mismatch that was fixed and came back is a NEW episode, not one the engine remembers forever.
     camera->setAspect(1.0);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(received.size(), 2u) << "a mismatch that was fixed and came back is reported again";
 
     // The pass is taken out of the frame, and comes back with the same mistake: a new episode, since the report is
     // about a pass IN a frame (there was no picture being stretched while it was gone).
     vn::test::removePassForTest(engine, pass.get());
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(received.size(), 2u) << "a pass that is not in the frame draws no picture to stretch";
     (void)vn::test::applyPassForTest(engine, pass_desc, 0);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(received.size(), 3u) << "and the same pass back in the frame is a new episode";
+}
+
+/**
+ * @brief A replaced pass at the removed node's address is a NEW picture-shape episode, not the old one's silence.
+ *
+ * The episode is joined by the row's registration ticket, never by the pass node's address: a whole-session plan
+ * removes the old row before allocating the replacement, so the allocator often hands the removed node's block to
+ * its successor. A join on the address then suppresses the new pass' report even though it has never run.
+ */
+TEST(RenderEngineTest, ARecycledPassAddressDoesNotSuppressANewPictureMismatch)
+{
+    std::vector<RenderDiagnostic> received;
+    auto                          backend = vn::make_shared<MockBackend>();
+    auto                          engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
+    ASSERT_TRUE(engine->initialize());
+
+    auto camera = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera); // shape 1.0
+    auto area = engine->createArea(engine);
+    area->resize(800, 600); // shape 4:3: a mismatch with the camera's picture
+
+    PassDesc first;
+    first.name    = u8"first";
+    first.camera  = camera;
+    first.content = vn::test::emptySceneForTest();
+    Plan only_first;
+    only_first.passes.push_back(first);
+    ASSERT_TRUE(engine->applyPlan(only_first).applied());
+    engine->frame();
+    ASSERT_EQ(received.size(), 1u);
+    ASSERT_EQ(received[0].code.std_u8str_view(), u8"engine.compile.picture_shape_mismatch");
+    const RenderPass* const first_address = engine->pass(first.name).get();
+    ASSERT_NE(first_address, nullptr);
+
+    // Remove the row (the node is released when the removal's backend release runs), then add fresh declarations
+    // until the allocator hands the removed node's address back.
+    bool recycled = false;
+    for (int round = 0; round < 64 && !recycled; ++round) {
+        ASSERT_TRUE(engine->applyPlan(Plan{}).applied());
+        PassDesc next = first;
+        next.name     = String(u8"next_") + String::number(round);
+        Plan only_next;
+        only_next.passes.push_back(next);
+        ASSERT_TRUE(engine->applyPlan(only_next).applied());
+        const sptr<RenderPass> pass = engine->pass(next.name);
+        ASSERT_NE(pass, nullptr);
+        engine->frame();
+        ASSERT_EQ(received.size(), static_cast<std::size_t>(round) + 2U)
+            << "the new pass has never run, so it must report its own picture mismatch";
+        recycled = pass.get() == first_address;
+    }
+    if (!recycled) {
+        GTEST_SKIP() << "this allocator did not hand the removed pass' address back";
+    }
 }
 
 /**
@@ -16754,9 +16988,9 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     setIdentityRoot(*scene)->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
@@ -16774,7 +17008,7 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     area->resize(800, 600); // the SURFACE is 4:3, the pass draws into a square
 
     (void)scene->publish(); // the host's verb (see Scene::publish)
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(received.size(), 0u) << "the camera is shaped for the box it draws into, not for the surface";
 
     // The same camera in the full window (4:3, its own picture 1:1): that IS a stretched picture.
@@ -16783,7 +17017,7 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     full_desc.camera  = camera;
     full_desc.content = scene;
     (void)vn::test::applyPassForTest(engine, std::move(full_desc), 1);
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(received.size(), 1u);
     EXPECT_NE(received[0].message.find(u8"full"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"800x600"), vn::String::npos) << "the whole surface, no viewport named";
@@ -16810,7 +17044,7 @@ TEST(RenderEngineTest, TheRectangleIsThePassViewportAndAFullscreenPassIsNotMeasu
     screen_desc.inputs      = { ImageInput::byName(u8"GBuffer") };
     (void)vn::test::applyPassForTest(engine, std::move(screen_desc), 3);
 
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(backend->program_draws, 1) << "the full-screen pass drew (its input resolved)";
     EXPECT_EQ(received.size(), 1u) << "a full-screen pass is not measured against its rectangle";
 }
@@ -16830,9 +17064,9 @@ TEST(RenderEngineTest, UnresolvedDeclaredInputIsReportedOnceAndRearmed)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -16856,7 +17090,7 @@ TEST(RenderEngineTest, UnresolvedDeclaredInputIsReportedOnceAndRearmed)
     const auto producer       = vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
     (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -16864,19 +17098,19 @@ TEST(RenderEngineTest, UnresolvedDeclaredInputIsReportedOnceAndRearmed)
     EXPECT_NE(received[0].message.find(u8"light"), vn::String::npos);
 
     // Still missing: reported once, not once per frame.
-    engine->frame(engine);
-    engine->frame(engine);
+    engine->frame();
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(received.size(), 1u);
 
     // The producer runs: the input resolves, nothing more to say.
     vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = true; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // The producer stops again: the same problem, so it is reported again.
     vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = false; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -16894,9 +17128,9 @@ TEST(RenderEngineTest, TwoProducersUnderOneOutputNameAreReportedOnce)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -16914,24 +17148,24 @@ TEST(RenderEngineTest, TwoProducersUnderOneOutputNameAreReportedOnce)
     const auto second      = vn::test::applyPassForTest(engine, second_desc, -1);
     (void)first;
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"shared"), vn::String::npos);
 
     // The same collision next frame is the SAME episode: not one message per frame.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // One producer leaves: the name is wired again, so the report re-arms...
     vn::test::removePassForTest(engine, second.get());
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // ...and the collision coming back is reported again.
     (void)vn::test::applyPassForTest(engine, second_desc, -1);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -16950,9 +17184,9 @@ TEST(RenderEngineTest, PublishingANameWithoutARenderTargetIsReported)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -16963,7 +17197,7 @@ TEST(RenderEngineTest, PublishingANameWithoutARenderTargetIsReported)
     presenter_desc.output      = Output::nameOnly(u8"SceneColor"); // renders into the window: nothing to publish
     const auto presenter       = vn::test::applyPassForTest(engine, std::move(presenter_desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -16971,16 +17205,16 @@ TEST(RenderEngineTest, PublishingANameWithoutARenderTargetIsReported)
     EXPECT_NE(received[0].message.find(u8"SceneColor"), vn::String::npos);
 
     // The same problem next frame is the same episode: one message, not one per frame.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // Giving the pass a target makes the publication possible, which ends the episode...
     vn::test::updatePassForTest(engine, presenter, [](PassDesc& stated) { stated.target = Target::explicitTarget(vn::make_shared<RenderTarget>()); });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     // ...so taking it away again is a NEW episode, reported again.
     vn::test::updatePassForTest(engine, presenter, [](PassDesc& stated) { stated.target = Target{}; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -17000,8 +17234,8 @@ TEST(RenderEngineTest, ADeclarationChangeLandsInTheFrameThatFollowsIt)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17012,38 +17246,38 @@ TEST(RenderEngineTest, ADeclarationChangeLandsInTheFrameThatFollowsIt)
 
     // A steady frame stream says nothing, and stays that way when a declaration moves LEGALLY: the frame
     // simply uses the new declaration.
-    engine->frame(engine);
-    engine->frame(engine);
+    engine->frame();
+    engine->frame();
     const std::size_t quiet        = engine->diagnosticCount();
     auto              first_target = vn::make_shared<RenderTarget>();
     vn::test::updatePassForTest(engine, main_pass, [&first_target](PassDesc& stated) { stated.target = Target::explicitTarget(first_target); });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), quiet) << "a pass drawing into a target is not a problem to report";
 
     // A declaration that becomes WRONG in place is reported by the frame that sees it - no setter had to tell
     // the engine it moved - and it stays ONE episode while it lasts.
     vn::test::updatePassForTest(engine, main_pass, [](PassDesc& stated) { stated.output = Output::nameOnly(u8"SceneColor"); });
-    engine->frame(engine);
+    engine->frame();
     const std::size_t problems_before = engine->diagnosticCount();
     vn::test::updatePassForTest(engine, main_pass, [](PassDesc& stated) { stated.target = Target{}; }); // publishes an output name while rendering into the window
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), problems_before + 1u) << "promising an output while rendering into the window is reported by the next frame";
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), problems_before + 1u) << "still one episode, not one per frame";
 
     // Fixed, then broken again: that is a NEW episode (the compile forgot the problem when it went away).
     vn::test::updatePassForTest(engine, main_pass, [&first_target](PassDesc& stated) { stated.target = Target::explicitTarget(first_target); });
-    engine->frame(engine);
+    engine->frame();
     vn::test::updatePassForTest(engine, main_pass, [](PassDesc& stated) { stated.target = Target{}; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), problems_before + 2u) << "a wire that breaks again is reported again";
 
     // The host's bindings are declarations the compile reads as well, and publish()/unpublish() have no pass to
     // state a revision through: what a frame resolves through a name is decided by the compile, so withdrawing
     // a binding is felt by the next frame with nothing to mark.
     auto host_target = vn::make_shared<RenderTarget>();
-    engine->publish(u8"Host", host_target, engine);
-    engine->frame(engine);
+    engine->publish(u8"Host", host_target);
+    engine->frame();
     EXPECT_EQ(engine->resolve(u8"Host"), host_target.get()) << "the compile reads the binding every frame";
     engine->unpublish(u8"Host");
     EXPECT_EQ(engine->resolve(u8"Host"), nullptr) << "and stops answering it as soon as the host withdraws it";
@@ -17060,8 +17294,8 @@ TEST(RenderEngineTest, APassCanBeDeclaredAsAValueAndRunsLikeAnyOther)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17079,7 +17313,7 @@ TEST(RenderEngineTest, APassCanBeDeclaredAsAValueAndRunsLikeAnyOther)
     desc.attachments   = AttachmentPolicy{};
     vn::test::registerPassForTest(engine, desc);
 
-    engine->frame(engine);
+    engine->frame();
 
     const FrameTable plan = engine->frameTable();
     ASSERT_EQ(plan.passes.size(), 1u);
@@ -17097,7 +17331,7 @@ TEST(RenderEngineTest, APassCanBeDeclaredAsAValueAndRunsLikeAnyOther)
     disabled.content = scene;
     disabled.enabled = false;
     vn::test::registerPassForTest(engine, disabled);
-    engine->frame(engine);
+    engine->frame();
     const FrameTable with_disabled = engine->frameTable();
     ASSERT_EQ(with_disabled.passes.size(), 2u);
     EXPECT_FALSE(with_disabled.passes[1].enabled);
@@ -17116,8 +17350,8 @@ TEST(RenderEngineTest, AFullscreenPassCanBeDeclaredAsAValueToo)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17144,7 +17378,7 @@ TEST(RenderEngineTest, AFullscreenPassCanBeDeclaredAsAValueToo)
     compose.inputs      = { ImageInput::byName(vn::String(u8"SceneColor")) };
     vn::test::registerPassForTest(engine, compose);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(backend->program_draws, 1u) << "the declared full-screen pass drew through its program";
     EXPECT_EQ(backend->last_program_source, source.get()) << "with the target the compile resolved for it";
     EXPECT_TRUE(backend->last_program_camera.view.isEqual(camera->viewMatrix(), 1e-12));
@@ -17216,8 +17450,8 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
     auto area = engine->createArea(engine);
     area->resize(320, 180);
 
@@ -17246,7 +17480,7 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
     declare(u8"gbuffer_pass", 0, 0, true);
     EXPECT_EQ(engine->transientTarget(u8"gbuffer"), nullptr)
         << "before the first compiled frame there is no transient: it is the compile's product, not the build's";
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(engine->transientTargetCount(), 1u) << "one declaration, one target";
     const RenderTarget* const first = engine->frameTable().passes[0].target;
     ASSERT_NE(first, nullptr) << "the declare-then-draw hand-off gives the pass the target it asked for";
@@ -17257,29 +17491,29 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
     EXPECT_TRUE(first->hasDepth()) << "the declaration asked for a depth attachment";
 
     for (int frame = 0; frame < 4; ++frame) {
-        engine->frame(engine);
+        engine->frame();
         ASSERT_EQ(engine->transientTargetCount(), 1u);
         EXPECT_EQ(engine->frameTable().passes[0].target, first) << "a steady frame stream reallocates nothing";
     }
 
     // A second pass declaring the SAME image and shape shares the target: one image, one attachment.
     declare(u8"gbuffer_second", 0, 0, true);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->transientTargetCount(), 1u);
     ASSERT_EQ(engine->frameTable().passes.size(), 2u);
     EXPECT_EQ(engine->frameTable().passes[1].target, first) << "the same declaration is the same target";
     vn::test::removePassForTest(engine, const_cast<RenderPass*>(engine->frameTable().passes[1].pass));
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->transientTargetCount(), 1u) << "the first declaration still needs it";
 
     // A DIFFERENT shape is a different target: the attachments of a built one cannot change.
     vn::test::clearPassesForTest(engine);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->transientTargetCount(), 0u) << "nothing declares it any more, so the compile let it go";
     EXPECT_EQ(engine->transientTarget(u8"gbuffer"), nullptr) << "and the query answers with what is live now";
 
     declare(u8"gbuffer_pass", 640, 360, false);
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(engine->transientTargetCount(), 1u);
     const RenderTarget* const second = engine->frameTable().passes[0].target;
     EXPECT_NE(second, nullptr);
@@ -17297,7 +17531,7 @@ TEST(RenderEngineTest, ATransientTargetIsOnePerDeclaredImageAndTheCompileOwnsIt)
     // the engine's OWN targets go back when it shuts down. The device is borrowed and may outlive the
     // engine (one device can serve several), so a table dropped in silence would leave it holding storage for targets
     // nothing will ever name again - and no `releaseRenderTarget` announcement would ever retire it.
-    engine->shutdown(engine);
+    engine->shutdown();
     EXPECT_EQ(engine->transientTargetCount(), 0u) << "a torn-down engine hands the device back what it declared";
 }
 
@@ -17314,8 +17548,8 @@ TEST(RenderEngineTest, ATransientWithoutAnExtentIsSizedInDevicePixels)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
     auto area = engine->createArea(engine);
 
     auto camera = vn::make_shared<Camera>();
@@ -17332,7 +17566,7 @@ TEST(RenderEngineTest, ATransientWithoutAnExtentIsSizedInDevicePixels)
     vn::test::registerPassForTest(engine, desc);
 
     area->resize(320, 200, 2.0);
-    engine->frame(engine);
+    engine->frame();
     const vn::rptr<RenderTarget> twice = engine->transientTarget(u8"blur");
     ASSERT_NE(twice, nullptr) << "the compile built the transient the declaration asked for";
     EXPECT_EQ(twice->width(), 640) << "a 320-logical-wide frame on a 2:1 surface is 640 device pixels wide";
@@ -17341,20 +17575,20 @@ TEST(RenderEngineTest, ATransientWithoutAnExtentIsSizedInDevicePixels)
     // THE ROUNDING IS toDeviceSize'S, so a transient and a pane of the same area cannot disagree by a texel: the
     // conversion truncates (320 * 1.5 and 200 * 1.5 land on whole pixels here; 201 * 1.5 does not).
     area->resize(320, 200, 1.5);
-    engine->frame(engine);
+    engine->frame();
     const vn::rptr<RenderTarget> one_and_a_half = engine->transientTarget(u8"blur");
     ASSERT_NE(one_and_a_half, nullptr);
     EXPECT_EQ(one_and_a_half->width(), 480);
     EXPECT_EQ(one_and_a_half->height(), 300);
 
     area->resize(201, 101, 1.5); // 301.5 x 151.5: the conversion the rest of the module uses truncates
-    engine->frame(engine);
+    engine->frame();
     const vn::rptr<RenderTarget> fractional = engine->transientTarget(u8"blur");
     ASSERT_NE(fractional, nullptr);
     EXPECT_EQ(fractional->width(), 301) << "a transient must round like PassChain::resize / AxisGizmo, not to nearest";
     EXPECT_EQ(fractional->height(), 151);
 
-    engine->shutdown(engine);
+    engine->shutdown();
 }
 
 /**
@@ -17369,11 +17603,11 @@ TEST(RenderEngineTest, PublishingANullTargetIsReported)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
-    engine->publish(u8"External", sptr<RenderTarget>(nullptr), engine);
+    engine->publish(u8"External", sptr<RenderTarget>(nullptr));
 
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17382,10 +17616,10 @@ TEST(RenderEngineTest, PublishingANullTargetIsReported)
 
     // The same call again is the same episode; a real target ends it, so the next failed publish
     // is a new episode.
-    engine->publish(u8"External", sptr<RenderTarget>(nullptr), engine);
+    engine->publish(u8"External", sptr<RenderTarget>(nullptr));
     EXPECT_EQ(received.size(), 1u);
-    engine->publish(u8"External", vn::make_shared<RenderTarget>(), engine);
-    engine->publish(u8"External", sptr<RenderTarget>(nullptr), engine);
+    engine->publish(u8"External", vn::make_shared<RenderTarget>());
+    engine->publish(u8"External", sptr<RenderTarget>(nullptr));
     EXPECT_EQ(received.size(), 2u);
 }
 
@@ -17405,9 +17639,9 @@ TEST(RenderEngineTest, OneWireIsReportedByOneCheckWhetherDeclaredByNameOrObject)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17429,7 +17663,7 @@ TEST(RenderEngineTest, OneWireIsReportedByOneCheckWhetherDeclaredByNameOrObject)
     shared_target->attachColor(RenderTarget::ColorFormat::RGBA8);
     const auto first  = vn::test::applyPassForTest(engine, make_pass(u8"first", shared_target, shared_target), -2);
     const auto second = vn::test::applyPassForTest(engine, make_pass(u8"second", shared_target, shared_target), -1);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_NE(received[0].message.find(u8"claim"), vn::String::npos);
@@ -17445,7 +17679,7 @@ TEST(RenderEngineTest, OneWireIsReportedByOneCheckWhetherDeclaredByNameOrObject)
     fourth_target->attachColor(RenderTarget::ColorFormat::RGBA8);
     (void)vn::test::applyPassForTest(engine, make_pass(u8"third", third_target, nullptr), -2);
     (void)vn::test::applyPassForTest(engine, make_pass(u8"fourth", fourth_target, nullptr), -1);
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(received.size(), 1u);
     EXPECT_NE(received[0].message.find(u8"shared"), vn::String::npos);
 }
@@ -17568,9 +17802,9 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17591,7 +17825,7 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
     const auto      first      = vn::test::applyPassForTest(engine, first_desc, -2);
     const auto      second     = vn::test::applyPassForTest(engine, second_desc, -1);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17600,7 +17834,7 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
     EXPECT_NE(received[0].message.find(u8"second"), vn::String::npos);
 
     // The same collision next frame is the SAME episode: not one message per frame.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // One producer leaves: the collision is over, and what is left is the promise of an UNBOUND image - which
@@ -17609,7 +17843,7 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
     // afterwards even though nothing had ever been said about it. In the compile, an episode is what was
     // actually reported, so a problem that was never spoken about is not treated as one that was.)
     vn::test::removePassForTest(engine, second.get());
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     ASSERT_EQ(received.size(), 2u);
     EXPECT_NE(received[1].message.find(u8"not bound to a target"), vn::String::npos);
@@ -17618,7 +17852,7 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
     // The collision coming back is reported again (the episode re-arms), and it takes the place of the
     // unbound-promise message: one image, one message, whichever of the two rules speaks for it.
     (void)vn::test::applyPassForTest(engine, second_desc, -1);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 3u);
     EXPECT_EQ(received.size(), 3u);
     EXPECT_NE(received[2].message.find(u8"declared as the output of two passes"), vn::String::npos);
@@ -17626,7 +17860,7 @@ TEST(RenderEngineTest, ImageDeclaredAsOutputByTwoPassesIsReportedOnce)
     // Two passes declaring the SAME object are one role, not a collision: only a second, DIFFERENT
     // pass on the image is. The same pass cannot collide with itself.
     vn::test::removePassForTest(engine, first.get());
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 4u) << "the remaining promise is about an unbound image, and says so";
     ASSERT_EQ(received.size(), 4u);
     EXPECT_NE(received[3].message.find(u8"not bound to a target"), vn::String::npos);
@@ -17647,9 +17881,9 @@ TEST(RenderEngineTest, TwoImageRefsOfOneAttachmentAreReportedOnce)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17675,7 +17909,7 @@ TEST(RenderEngineTest, TwoImageRefsOfOneAttachmentAreReportedOnce)
     const auto      first      = vn::test::applyPassForTest(engine, first_desc, -2);
     const auto      second     = vn::test::applyPassForTest(engine, second_desc, -1);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17685,17 +17919,17 @@ TEST(RenderEngineTest, TwoImageRefsOfOneAttachmentAreReportedOnce)
     EXPECT_NE(received[0].message.find(u8"first"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"second"), vn::String::npos);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // One producer leaves: the image has a single writer again, so the episode re-arms...
     vn::test::removePassForTest(engine, second.get());
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // ...and the collision coming back is reported again.
     (void)vn::test::applyPassForTest(engine, second_desc, -1);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -17713,9 +17947,9 @@ TEST(RenderEngineTest, TwoImagesOfOneTargetWithDifferentAttachmentsAreNotACollis
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17739,7 +17973,7 @@ TEST(RenderEngineTest, TwoImagesOfOneTargetWithDifferentAttachmentsAreNotACollis
     (void)vn::test::applyPassForTest(engine, make_pass(u8"gbuffer", albedo), -2);
     (void)vn::test::applyPassForTest(engine, make_pass(u8"light", normal), -1);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -17760,9 +17994,9 @@ TEST(RenderEngineTest, TwoDistinctUnboundImagesAreNotACollision)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17778,7 +18012,7 @@ TEST(RenderEngineTest, TwoDistinctUnboundImagesAreNotACollision)
     (void)vn::test::applyPassForTest(engine, make_pass(u8"first", vn::make_shared<ImageRef>(u8"not_bound_yet")), -2);
     (void)vn::test::applyPassForTest(engine, make_pass(u8"second", vn::make_shared<ImageRef>(u8"also_not_bound")), -1);
 
-    engine->frame(engine);
+    engine->frame();
 
     // One report per unbound image, neither of them about claiming an image: a collapsed identity
     // ("any unbound image") would make the two collide and say so instead.
@@ -17805,9 +18039,9 @@ TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17827,7 +18061,7 @@ TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
     consumer_desc.inputs.push_back(ImageInput::byImage(image));
     (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -17835,7 +18069,7 @@ TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
     EXPECT_NE(received[0].message.find(u8"GBuffer.albedo"), vn::String::npos);
 
     // Still nobody: reported once, not once per frame.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // A producer appears BEFORE the consumer, drawing into the very target it promises: the wire is
@@ -17847,12 +18081,12 @@ TEST(RenderEngineTest, DeclaredInputImageWithoutProducerIsReportedOnce)
     producer_desc.target       = Target::explicitTarget(source);
     producer_desc.output       = Output::oneImage(image);
     const auto producer        = vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // The producer leaves again: the same problem, so it is reported again.
     vn::test::removePassForTest(engine, producer.get());
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -17870,9 +18104,9 @@ TEST(RenderEngineTest, AProducerRegisteredLaterIsScheduledFirstAndAWholeMissingP
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17901,20 +18135,20 @@ TEST(RenderEngineTest, AProducerRegisteredLaterIsScheduledFirstAndAWholeMissingP
     producer_desc.output       = Output::oneImage(image);
     const auto producer        = vn::test::applyPassForTest(engine, std::move(producer_desc), 5);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u) << "registration order is not execution order: the scheduler runs the producer first";
     EXPECT_TRUE(received.empty());
 
     // Removing the producer leaves the image with NO writer at all: that is a wiring problem, said once.
     vn::test::removePassForTest(engine, producer.get());
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"light"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"GBuffer.albedo"), vn::String::npos);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u) << "the same missing writer is one episode, not one per frame";
 }
 
@@ -17931,9 +18165,9 @@ TEST(RenderEngineTest, PassReadingTheTargetItDrawsIntoIsLeftToTheBackend)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -17955,7 +18189,7 @@ TEST(RenderEngineTest, PassReadingTheTargetItDrawsIntoIsLeftToTheBackend)
     pass_desc.inputs.push_back(ImageInput::byImage(image));
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -17974,7 +18208,7 @@ TEST(RenderEngineTest, TheAreasSizeAnnouncedBeforeInitializeReachesTheBackend)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     auto area = engine->createArea(engine);
 
     // Announced first: the backend does not exist yet as far as the size is concerned.
@@ -17985,10 +18219,10 @@ TEST(RenderEngineTest, TheAreasSizeAnnouncedBeforeInitializeReachesTheBackend)
 
     // The size is recorded by the area and READ by the frame's layout; the WINDOW half is the frame's own call, made
     // at its head (design 2.12) - so initialize() itself hands nothing over and no frame has run yet.
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
     EXPECT_EQ(backend->surface_half.resize_calls, 0);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(backend->surface_half.resize_calls, 1);
     EXPECT_EQ(backend->surface_half.last_surface_width, 800);
     EXPECT_EQ(backend->surface_half.last_surface_height, 600);
@@ -17999,13 +18233,13 @@ TEST(RenderEngineTest, TheAreasSizeAnnouncedBeforeInitializeReachesTheBackend)
     EXPECT_EQ(backend->surface_half.resize_calls, 1) << "a host may resize while a frame runs: nothing waits on the device";
     EXPECT_EQ(engine->areaWidth(), 1024) << "the layout the next frame reads is already the new number";
     area->resize(1280, 720);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(backend->surface_half.resize_calls, 2) << "one resize for the frame, carrying the size it was built on";
     EXPECT_EQ(backend->surface_half.last_surface_width, 1280);
     EXPECT_EQ(backend->surface_half.last_surface_height, 720);
 
     // And a frame that does not change the size pays nothing: the window half is a device wait, not a per-frame tax.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(backend->surface_half.resize_calls, 2);
 }
 
@@ -18019,10 +18253,10 @@ TEST(RenderEngineTest, NoSurfaceSizeAnnouncementIsNotForwarded)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     auto area = engine->createArea(engine);
 
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
     EXPECT_EQ(backend->surface_half.resize_calls, 0);
 
     // A non-positive announcement is ignored (the engine does not record it either).
@@ -18044,9 +18278,9 @@ TEST(RenderEngineTest, WholeTargetPromiseSatisfiesAFineImageRead)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18078,7 +18312,7 @@ TEST(RenderEngineTest, WholeTargetPromiseSatisfiesAFineImageRead)
     consumer_desc.inputs.push_back(ImageInput::byImage(sampled));
     (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 10);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -18095,9 +18329,9 @@ TEST(RenderEngineTest, WholeTargetReadWithoutAnyWriterIsReported)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18115,14 +18349,14 @@ TEST(RenderEngineTest, WholeTargetReadWithoutAnyWriterIsReported)
     light_desc.inputs        = { ImageInput::byTarget(orphan) };
     (void)vn::test::applyPassForTest(engine, std::move(light_desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"deferred_lighting"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"never_written"), vn::String::npos);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // A writer appears (it fills the target; no promise needed): the read is answered.
@@ -18132,12 +18366,12 @@ TEST(RenderEngineTest, WholeTargetReadWithoutAnyWriterIsReported)
     producer_desc.content = vn::test::emptySceneForTest();
     producer_desc.target  = Target::explicitTarget(orphan);
     const auto producer   = vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // The writer leaves: reported again.
     vn::test::removePassForTest(engine, producer.get());
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
 }
 
@@ -18154,9 +18388,9 @@ TEST(RenderEngineTest, DepthReadIsReportedWhenTheTargetHasNoDepth)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18183,7 +18417,7 @@ TEST(RenderEngineTest, DepthReadIsReportedWhenTheTargetHasNoDepth)
     consumer_desc.inputs.push_back(ImageInput::byImage(depth_image));
     (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 1);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -18206,9 +18440,9 @@ TEST(RenderEngineTest, AnUnboundDeclaredImageIsReportedAtWiringTime)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18235,7 +18469,7 @@ TEST(RenderEngineTest, AnUnboundDeclaredImageIsReportedAtWiringTime)
     (void)vn::test::applyPassForTest(engine, std::move(consumer_desc), 1);
 
     const int draws_before = backend->program_draws;
-    engine->frame(engine);
+    engine->frame();
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"SceneColor"), vn::String::npos);
@@ -18244,12 +18478,12 @@ TEST(RenderEngineTest, AnUnboundDeclaredImageIsReportedAtWiringTime)
     EXPECT_EQ(backend->program_draws - draws_before, 0);
 
     // Same problem next frame: one episode, one message (the runtime path stays silent about it).
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // Binding the image wires the wire: the report stops and the consumer samples the target.
     unbound->bind(target, 0);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(backend->program_draws - draws_before, 1);
     EXPECT_EQ(backend->last_program_source, target.get());
@@ -18273,9 +18507,9 @@ TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18302,10 +18536,11 @@ TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
     consumer_desc.inputs.push_back(ImageInput::byImage(depth_image));
     const auto consumer  = vn::test::applyPassForTest(engine, std::move(consumer_desc), 1);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
+    EXPECT_EQ(received[0].subject, String(u8"reconstruct")) << "the diagnostic names the pass it is about, field and sentence";
     EXPECT_NE(received[0].message.find(u8"reconstruct"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"program"), vn::String::npos);
     // It resolved its source and still drew nothing: "no program" is not "no input".
@@ -18313,7 +18548,7 @@ TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
     EXPECT_EQ(backend->program_draws, 0);
 
     // Same problem next frame: one episode, one message.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(backend->program_draws, 0);
 
@@ -18321,7 +18556,7 @@ TEST(RenderEngineTest, FullscreenPassWithoutAProgramIsReportedAndDrawsNothing)
     // what the deleted "a full-screen pass cannot sample that" rule used to refuse.
     auto program = vn::graphics::fullscreenCopyProgram();
     vn::test::updatePassForTest(engine, consumer, [&program](PassDesc& stated) { stated.program = program; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(backend->program_draws, 1);
     EXPECT_EQ(backend->last_program_source, target.get());
@@ -18340,9 +18575,9 @@ TEST(RenderEngineTest, DepthAndColorAttachmentZeroAreDistinctImages)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18370,7 +18605,7 @@ TEST(RenderEngineTest, DepthAndColorAttachmentZeroAreDistinctImages)
     (void)vn::test::applyPassForTest(engine, std::move(depths_desc), 0);
     (void)vn::test::applyPassForTest(engine, std::move(colors_desc), 1);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -18387,9 +18622,9 @@ TEST(RenderEngineTest, WholeTargetPromiseCollidingWithAFineOneIsReported)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18414,7 +18649,7 @@ TEST(RenderEngineTest, WholeTargetPromiseCollidingWithAFineOneIsReported)
     (void)vn::test::applyPassForTest(engine, std::move(fine_desc), 0);
     (void)vn::test::applyPassForTest(engine, std::move(whole_desc), 1);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -18422,7 +18657,7 @@ TEST(RenderEngineTest, WholeTargetPromiseCollidingWithAFineOneIsReported)
     EXPECT_NE(received[0].message.find(u8"whole_owner"), vn::String::npos);
     EXPECT_NE(received[0].message.find(u8"shared"), vn::String::npos);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 }
 
@@ -18438,9 +18673,9 @@ TEST(RenderEngineTest, DeclaredImageDecidesWhichAttachmentIsSampled)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18471,7 +18706,7 @@ TEST(RenderEngineTest, DeclaredImageDecidesWhichAttachmentIsSampled)
     preview_desc.inputs.push_back(ImageInput::byImage(sampled));
     const auto preview   = vn::test::applyPassForTest(engine, std::move(preview_desc), 10);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_EQ(preview->sourceTarget(), source.get());
     EXPECT_EQ(backend->last_program_source, source.get());
@@ -18490,9 +18725,9 @@ TEST(RenderEngineTest, CoarseDeclarationAndTheProgramsBindingPickTheAttachment)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18516,7 +18751,7 @@ TEST(RenderEngineTest, CoarseDeclarationAndTheProgramsBindingPickTheAttachment)
     pip_desc.inputs        = { ImageInput::byTarget(baked) };
     const auto pip         = vn::test::applyPassForTest(engine, std::move(pip_desc), 100);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_EQ(pip->sourceTarget(), baked.get());
     EXPECT_EQ(backend->last_program_source, baked.get());
@@ -18534,9 +18769,9 @@ TEST(RenderEngineTest, DeclaredInputNotProducedThisFrameIsReportedOnce)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18562,13 +18797,13 @@ TEST(RenderEngineTest, DeclaredInputNotProducedThisFrameIsReportedOnce)
     preview_desc.inputs.push_back(ImageInput::byImage(sampled));
     (void)vn::test::applyPassForTest(engine, std::move(preview_desc), 10);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u); // wired and produced: silent
     const int draws_before_pause = backend->program_draws;
 
     // The producer is paused (a legitimate runtime toggle, not a wiring mistake).
     vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = false; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -18577,16 +18812,16 @@ TEST(RenderEngineTest, DeclaredInputNotProducedThisFrameIsReportedOnce)
     EXPECT_EQ(backend->program_draws, draws_before_pause); // nothing to draw from
 
     // Still paused: one message for this episode, not one per frame.
-    engine->frame(engine);
-    engine->frame(engine);
+    engine->frame();
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // It runs again, and breaks again later: a new episode, reported again.
     vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = true; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     vn::test::updatePassForTest(engine, producer, [](PassDesc& stated) { stated.enabled = false; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
 }
 
@@ -18602,9 +18837,9 @@ TEST(RenderEngineTest, NameAndObjectDeclarationResolveTheWireOnce)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18632,7 +18867,7 @@ TEST(RenderEngineTest, NameAndObjectDeclarationResolveTheWireOnce)
     preview_desc.inputs      = { ImageInput::byImage(sampled) };
     const auto preview       = vn::test::applyPassForTest(engine, std::move(preview_desc), 10);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_EQ(preview->sourceTarget(), source.get());
     EXPECT_EQ(backend->last_program_source, source.get());
@@ -18651,9 +18886,9 @@ TEST(RenderEngineTest, PromiseAboutATargetThePassDoesNotWriteIsReported)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18684,7 +18919,7 @@ TEST(RenderEngineTest, PromiseAboutATargetThePassDoesNotWriteIsReported)
     const auto coarse      = vn::test::applyPassForTest(engine, std::move(coarse_desc), 0);
     const auto fine        = vn::test::applyPassForTest(engine, std::move(fine_desc), 1);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u); // one per declaration form
     ASSERT_EQ(received.size(), 2u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -18695,18 +18930,18 @@ TEST(RenderEngineTest, PromiseAboutATargetThePassDoesNotWriteIsReported)
     EXPECT_NE(received[1].message.find(u8"promised_fine"), vn::String::npos);
 
     // The same broken promise next frame is the same episode: one message each, not one per frame.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
 
     // Promising what it draws into is what the rule asks for: silent.
     vn::test::updatePassForTest(engine, coarse, [&drawn_into](PassDesc& stated) { stated.target = Target::explicitTarget(drawn_into); });
     vn::test::updatePassForTest(engine, fine, [&promised_fine](PassDesc& stated) { stated.target = Target::explicitTarget(promised_fine); });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
 
     // Breaking it again is a new episode: the coarse pass stops drawing into the target it claims.
     vn::test::updatePassForTest(engine, coarse, [](PassDesc& stated) { stated.target = Target{}; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 3u);
 }
 
@@ -18724,9 +18959,9 @@ TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18734,7 +18969,7 @@ TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
     auto external = vn::make_shared<RenderTarget>();
     external->setName(u8"external");
     external->attachColor(RenderTarget::ColorFormat::RGBA8);
-    engine->publish(u8"External", external, engine);
+    engine->publish(u8"External", external);
 
     // A consumer that resolves the name.
     PassDesc by_name_desc;
@@ -18760,7 +18995,7 @@ TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
     (void)vn::test::applyPassForTest(engine, std::move(by_object_desc), 1);
 
     for (int frame_index = 0; frame_index < 3; ++frame_index) {
-        engine->frame(engine);
+        engine->frame();
         EXPECT_EQ(engine->diagnosticCount(), 0u) << "frame " << frame_index;
     }
     EXPECT_EQ(engine->resolve(u8"External"), external.get());
@@ -18769,7 +19004,7 @@ TEST(RenderEngineTest, HostPublishedTargetSurvivesTheFrame)
     // unpublish() is what ends a host binding.
     engine->unpublish(u8"External");
     EXPECT_EQ(engine->resolve(u8"External"), nullptr);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u); // both consumers now have nothing
     EXPECT_TRUE(received.empty() || received.size() >= 2u);
 }
@@ -18788,9 +19023,9 @@ TEST(RenderEngineTest, FullscreenPassWithAProgramAndNoCameraIsReported)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18817,7 +19052,7 @@ TEST(RenderEngineTest, FullscreenPassWithAProgramAndNoCameraIsReported)
     const auto light = vn::test::applyPassForTest(engine, std::move(light_desc), 1);
 
     const int draws_before = backend->program_draws;
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
@@ -18827,12 +19062,12 @@ TEST(RenderEngineTest, FullscreenPassWithAProgramAndNoCameraIsReported)
     EXPECT_EQ(backend->program_draws - draws_before, 0);
 
     // Same problem next frame: one episode, one message.
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // Giving it a camera ends the episode, and the pass draws.
     vn::test::updatePassForTest(engine, light, [&camera](PassDesc& stated) { stated.camera = camera; });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     EXPECT_EQ(backend->program_draws - draws_before, 1);
 }
@@ -18842,9 +19077,9 @@ TEST(RenderEngineTest, FullscreenPassWithoutAnyInputIsReportedOnce)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18858,13 +19093,13 @@ TEST(RenderEngineTest, FullscreenPassWithoutAnyInputIsReportedOnce)
     consumer_desc.program = vn::graphics::fullscreenCopyProgram();
     const auto consumer   = vn::test::applyPassForTest(engine, std::move(consumer_desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
     ASSERT_EQ(received.size(), 1u);
     EXPECT_EQ(received[0].category, DiagnosticCategory::ContentSkipped);
     EXPECT_NE(received[0].message.find(u8"overlay"), vn::String::npos);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // An input appears (a bound image with a producer registered earlier): the pass can draw, so
@@ -18882,12 +19117,12 @@ TEST(RenderEngineTest, FullscreenPassWithoutAnyInputIsReportedOnce)
     producer_desc.target       = Target::explicitTarget(source);
     producer_desc.output       = Output::oneImage(image);
     (void)vn::test::applyPassForTest(engine, std::move(producer_desc), -1);
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 1u);
 
     // Its input leaves again: the same problem, so it is reported again.
     vn::test::updatePassForTest(engine, consumer, [](PassDesc& stated) { stated.inputs.clear(); });
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 2u);
     EXPECT_EQ(received.size(), 2u);
 }
@@ -18903,9 +19138,9 @@ TEST(RenderEngineTest, ScenePassWithoutInputIsNotReported)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18915,7 +19150,7 @@ TEST(RenderEngineTest, ScenePassWithoutInputIsNotReported)
     pass_desc.target = Target::explicitTarget(vn::make_shared<RenderTarget>());
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -18925,9 +19160,9 @@ TEST(RenderEngineTest, PublishingOneTargetUnderOneNameTwiceIsNotACollision)
     std::vector<RenderDiagnostic> received;
     auto                          backend = vn::make_shared<MockBackend>();
     auto                          engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
+    engine->setDevice(backend);
     engine->setDiagnosticSink([&received](const RenderDiagnostic& diagnostic) { received.push_back(diagnostic); });
-    ASSERT_TRUE(engine->initialize(engine));
+    ASSERT_TRUE(engine->initialize());
 
     auto camera = vn::make_shared<Camera>();
     setupLookAtCamera(*camera);
@@ -18946,7 +19181,7 @@ TEST(RenderEngineTest, PublishingOneTargetUnderOneNameTwiceIsNotACollision)
     (void)vn::test::applyPassForTest(engine, first.first, first.second);
     (void)vn::test::applyPassForTest(engine, second.first, second.second);
 
-    engine->frame(engine);
+    engine->frame();
     EXPECT_EQ(engine->diagnosticCount(), 0u);
     EXPECT_TRUE(received.empty());
 }
@@ -19515,8 +19750,8 @@ TEST(RenderEngineTest, AFrameAskedFromInsideAFrameIsRefusedInsteadOfWaitingForIt
         {
             if (!asked && reenter_engine != nullptr) {
                 asked          = true;
-                nested_frame   = reenter_engine->frame(reenter_engine);
-                nested_prepare = reenter_engine->prepare(reenter_engine);
+                nested_frame   = reenter_engine->frame();
+                nested_prepare = reenter_engine->prepare();
                 nested_wait    = reenter_engine->waitForFrame(std::chrono::milliseconds(0));
             }
             return MockBackend::executeFrame(frame, present_to);
@@ -19525,8 +19760,8 @@ TEST(RenderEngineTest, AFrameAskedFromInsideAFrameIsRefusedInsteadOfWaitingForIt
 
     auto backend = vn::make_shared<ReentrantBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -19540,8 +19775,8 @@ TEST(RenderEngineTest, AFrameAskedFromInsideAFrameIsRefusedInsteadOfWaitingForIt
     (void)scene->publish(); // the host's verb (see Scene::publish)
 
     backend->reenter_engine = engine;
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    engine->setFrameThreading(FrameThreading::EngineThread);
+    ASSERT_TRUE(engine->frame().submitted());
     ASSERT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000)))
         << "the outer frame is answered: the ask from inside it did not take the engine down";
 
@@ -19563,8 +19798,8 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
     // what the queue-less design allows (UE/Godot accept several producers only through a command queue).
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     // A PASS NAMED A SCENE NOBODY PUBLISHED: the compile says so, which is the one report this test can stop inside
     // (the same trick `PlanTest.APlanFromAnotherThreadIsRefusedWhileThisOneCompiles` uses).
@@ -19585,7 +19820,7 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
         if (!nested_asked) {
             // THE SAME THREAD, INSIDE THE CONTENT HALF: "I already hold it" is the other refusal (`Reentrant`).
             nested_asked = true;
-            nested       = engine->frame(engine);
+            nested       = engine->frame();
         }
         std::unique_lock<std::mutex> lock(gate);
         if (inside) {
@@ -19597,7 +19832,7 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
     });
 
     FrameCallOutcome outer{};
-    std::thread      driver([&] { outer = engine->frame(engine); });
+    std::thread      driver([&] { outer = engine->frame(); });
     {
         std::unique_lock<std::mutex> lock(gate);
         const bool                   entered = changed.wait_for(lock, std::chrono::seconds(5), [&] { return inside; });
@@ -19605,10 +19840,10 @@ TEST(RenderEngineTest, AFrameFromASecondHostThreadIsRefusedInsteadOfRacingTheCom
     }
 
     // THE OTHER HOST THREAD, WHILE THE FIRST ONE IS STOPPED INSIDE ITS COMPILE.
-    const FrameCallOutcome second = engine->frame(engine);
+    const FrameCallOutcome second = engine->frame();
     EXPECT_EQ(second.status, FrameCallOutcome::Status::NotReady) << "nothing was driven";
     EXPECT_EQ(second.reason, EngineNotReadyReason::Concurrent);
-    const PrepareReport second_prepare = engine->prepare(engine);
+    const PrepareReport second_prepare = engine->prepare();
     EXPECT_EQ(second_prepare.outcome, PrepareReport::Outcome::NotReady);
     EXPECT_EQ(second_prepare.reason, EngineNotReadyReason::Concurrent);
     EXPECT_EQ(engine->frameNumber(), 1U) << "a refused call takes no frame number";
@@ -19638,8 +19873,8 @@ TEST(RenderEngineTest, APrepareFromInsideAPreparesCompileIsRefusedInsteadOfWaiti
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto     camera      = vn::make_shared<Camera>();
     auto     unpublished = vn::make_shared<Scene>();
@@ -19656,11 +19891,11 @@ TEST(RenderEngineTest, APrepareFromInsideAPreparesCompileIsRefusedInsteadOfWaiti
             return;
         }
         nested_asked   = true;
-        nested_frame   = engine->frame(engine);
-        nested_prepare = engine->prepare(engine);
+        nested_frame   = engine->frame();
+        nested_prepare = engine->prepare();
     });
 
-    const PrepareReport outer = engine->prepare(engine);
+    const PrepareReport outer = engine->prepare();
     EXPECT_TRUE(nested_asked) << "the compile reported, so the interval was held while the sink ran";
     EXPECT_EQ(nested_frame.status, FrameCallOutcome::Status::NotReady) << "a frame asked from inside the prepare drove nothing";
     EXPECT_EQ(nested_frame.reason, EngineNotReadyReason::Reentrant);
@@ -19668,7 +19903,7 @@ TEST(RenderEngineTest, APrepareFromInsideAPreparesCompileIsRefusedInsteadOfWaiti
     EXPECT_EQ(nested_prepare.reason, EngineNotReadyReason::Reentrant) << "and a prepare asked from inside it says the same";
     EXPECT_NE(outer.outcome, PrepareReport::Outcome::NotReady) << "the outer prepare is the one that ran";
     EXPECT_EQ(engine->frameNumber(), 0U) << "a prepare takes no frame number, and the refusals took none either";
-    EXPECT_TRUE(engine->frame(engine).ran()) << "the interval was released: the next frame is not refused";
+    EXPECT_TRUE(engine->frame().ran()) << "the interval was released: the next frame is not refused";
 }
 
 /*
@@ -19682,8 +19917,8 @@ TEST(RenderEngineTest, TwoHostThreadsPreparingAtOnceLeaveOneAnswered)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto     camera      = vn::make_shared<Camera>();
     auto     unpublished = vn::make_shared<Scene>();
@@ -19709,13 +19944,13 @@ TEST(RenderEngineTest, TwoHostThreadsPreparingAtOnceLeaveOneAnswered)
     });
 
     PrepareReport first{};
-    std::thread   driver([&] { first = engine->prepare(engine); });
+    std::thread   driver([&] { first = engine->prepare(); });
     {
         std::unique_lock<std::mutex> lock(gate);
         ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [&] { return inside; })) << "the driver is inside";
     }
 
-    const PrepareReport second = engine->prepare(engine);
+    const PrepareReport second = engine->prepare();
     EXPECT_EQ(second.outcome, PrepareReport::Outcome::NotReady) << "nothing was prepared by the second caller";
     EXPECT_EQ(second.reason, EngineNotReadyReason::Concurrent) << "and it was told why, at once";
     EXPECT_EQ(engine->frameNumber(), 0U);
@@ -19727,7 +19962,7 @@ TEST(RenderEngineTest, TwoHostThreadsPreparingAtOnceLeaveOneAnswered)
     changed.notify_all();
     driver.join();
     EXPECT_NE(first.outcome, PrepareReport::Outcome::NotReady) << "the prepare that held the interval still answered";
-    EXPECT_TRUE(engine->frame(engine).ran()) << "and it released it";
+    EXPECT_TRUE(engine->frame().ran()) << "and it released it";
 }
 
 /*
@@ -19741,8 +19976,8 @@ TEST(RenderEngineTest, ASecondHostThreadDrivesTheNextFrameOnceTheIntervalIsFree)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -19755,19 +19990,19 @@ TEST(RenderEngineTest, ASecondHostThreadDrivesTheNextFrameOnceTheIntervalIsFree)
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     constexpr int              kFrames = 6;
     std::vector<std::uint64_t> numbers;
     numbers.reserve(kFrames);
     for (int frame = 0; frame < kFrames; ++frame) {
         std::thread driver([&] {
-            EXPECT_TRUE(engine->frame(engine).submitted()) << "turn " << frame << " drove a frame";
+            EXPECT_TRUE(engine->frame().submitted()) << "turn " << frame << " drove a frame";
             EXPECT_TRUE(engine->waitForFrame(std::chrono::milliseconds(5000))) << "turn " << frame << " was answered";
             numbers.push_back(engine->frameNumber());
         });
         driver.join();
     }
-    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->setFrameThreading(FrameThreading::Inline);
 
     ASSERT_EQ(numbers.size(), static_cast<std::size_t>(kFrames));
     for (int frame = 0; frame < kFrames; ++frame) {
@@ -19790,8 +20025,8 @@ TEST(RenderEngineTest, TwoThreadsWaitingForOneFrameAreBothAnswered)
 {
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -19804,9 +20039,9 @@ TEST(RenderEngineTest, TwoThreadsWaitingForOneFrameAreBothAnswered)
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered(); // the frame is IN FLIGHT, and cannot finish on its own
 
     std::atomic<int> answered{ 0 };
@@ -19826,7 +20061,7 @@ TEST(RenderEngineTest, TwoThreadsWaitingForOneFrameAreBothAnswered)
     EXPECT_EQ(answered.load(), 2) << "both waiters were answered by the same completion";
     EXPECT_EQ(engine->presentRecord().frame, 1U);
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
-    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->setFrameThreading(FrameThreading::Inline);
 }
 
 /*
@@ -19840,8 +20075,8 @@ TEST(RenderEngineTest, ASinkDrivingAnotherEngineLeavesTheFirstOneWhole)
 {
     auto backend_a = vn::make_shared<MockBackend>();
     auto engine_a  = vn::make_shared<RenderEngine>();
-    engine_a->setDevice(backend_a, engine_a);
-    ASSERT_TRUE(engine_a->initialize(engine_a));
+    engine_a->setDevice(backend_a);
+    ASSERT_TRUE(engine_a->initialize());
 
     auto scene_b = vn::make_shared<Scene>();
     auto root_b  = setIdentityRoot(*scene_b);
@@ -19850,8 +20085,8 @@ TEST(RenderEngineTest, ASinkDrivingAnotherEngineLeavesTheFirstOneWhole)
     setupLookAtCamera(*camera_b);
     auto backend_b = vn::make_shared<MockBackend>();
     auto engine_b  = vn::make_shared<RenderEngine>();
-    engine_b->setDevice(backend_b, engine_b);
-    ASSERT_TRUE(engine_b->initialize(engine_b));
+    engine_b->setDevice(backend_b);
+    ASSERT_TRUE(engine_b->initialize());
     PassDesc pass_b;
     pass_b.camera  = camera_b;
     pass_b.content = scene_b;
@@ -19875,13 +20110,13 @@ TEST(RenderEngineTest, ASinkDrivingAnotherEngineLeavesTheFirstOneWhole)
             return;
         }
         nested_asked        = true;
-        nested_other        = engine_b->frame(engine_b);
+        nested_other        = engine_b->frame();
         nested_other_number = engine_b->frameNumber();
         // ...AND THE OUTER ENGINE'S INTERVAL IS STILL ITS OWN, which is what the restore has to get right.
-        nested_own          = engine_a->frame(engine_a);
+        nested_own          = engine_a->frame();
     });
 
-    const FrameCallOutcome outer = engine_a->frame(engine_a);
+    const FrameCallOutcome outer = engine_a->frame();
     EXPECT_TRUE(outer.ran()) << "the interrupted frame still ran";
     EXPECT_TRUE(nested_asked) << "the sink ran inside A's compile";
     EXPECT_TRUE(nested_other.ran()) << "another engine's interval is not A's - it ran whole, inline";
@@ -19901,12 +20136,167 @@ TEST(RenderEngineTest, ASinkDrivingAnotherEngineLeavesTheFirstOneWhole)
  * reads of it - a race on a `unique_ptr` instead of a refusal - and it said nothing, so a host believed its frames had
  * moved. Now the mode stays put and `engine.threading.refused_in_flight` says why, once.
  */
+TEST(RenderEngineTest, AnInitializeFromTheFrameThreadIsRefusedAndLeavesTheEngineReady)
+{
+    class ReportingInitializeBackend : public MockBackend
+    {
+      public:
+        PresentOutcome executeFrame(const FrameDescription& frame, PresentTarget* present_to = nullptr) override
+        {
+            if (report_next) {
+                report_next = false;
+                emitDiagnostic(DiagnosticSeverity::Error, DiagnosticCategory::SubmissionFailed, u8"synthetic frame failure");
+            }
+            return MockBackend::executeFrame(frame, present_to);
+        }
+        bool report_next = false;
+    };
+
+    auto backend = vn::make_shared<ReportingInitializeBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_EQ(engine->setFrameThreading(FrameThreading::EngineThread).status, FrameThreadingOutcome::Status::Applied);
+
+    std::atomic<int>  calls{ 0 };
+    std::atomic<int>  refusals{ 0 };
+    std::atomic<bool> returned{ true };
+    engine->setDiagnosticSink([&](const RenderDiagnostic& diagnostic) {
+        if (diagnostic.category == DiagnosticCategory::SubmissionFailed) {
+            calls.fetch_add(1);
+            returned.store(engine->initialize()); // the attach asked from inside a frame cannot wait for itself
+            return;
+        }
+        if (diagnostic.code == u8"engine.initialize.refused_from_frame") {
+            refusals.fetch_add(1);
+        }
+    });
+
+    backend->report_next = true;
+    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->waitForFrame(std::chrono::seconds(5))) << "the frame that reported is still answered";
+    EXPECT_EQ(calls.load(), 1);
+    EXPECT_FALSE(returned.load()) << "initialize() was refused and reported false";
+    EXPECT_EQ(refusals.load(), 1) << "one report per episode, with its own code";
+    EXPECT_EQ(engine->frameThreading(), FrameThreading::EngineThread) << "the refused attach changed nothing";
+
+    ASSERT_TRUE(engine->frame().submitted()) << "the engine still drives frames after the refusal";
+    ASSERT_TRUE(engine->waitForFrame(std::chrono::seconds(5)));
+    EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
+
+    EXPECT_TRUE(engine->initialize()) << "between frames the same attach is accepted";
+    engine->setFrameThreading(FrameThreading::Inline);
+    engine->shutdown();
+}
+
+TEST(RenderEngineTest, AnInitializeFromAnotherThreadWaitsForTheFrameInFlight)
+{
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_EQ(engine->setFrameThreading(FrameThreading::EngineThread).status, FrameThreadingOutcome::Status::Applied);
+
+    backend->arm();
+    ASSERT_TRUE(engine->frame().submitted());
+    backend->waitEntered(); // the engine half is inside the frame, and the interval is still answering
+
+    std::atomic<bool> returned{ false };
+    std::atomic<bool> ready{ false };
+    std::thread       initializer([&] {
+        ready.store(engine->initialize());
+        returned.store(true);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_FALSE(returned.load()) << "an attach from another thread waits for the frame in flight, not races it";
+
+    backend->release();
+    initializer.join();
+    EXPECT_TRUE(returned.load());
+    EXPECT_TRUE(ready.load()) << "the waiting attach succeeds once the interval is quiet";
+    EXPECT_TRUE(engine->waitForFrame(std::chrono::seconds(5)));
+
+    engine->setFrameThreading(FrameThreading::Inline);
+    engine->shutdown();
+}
+
+TEST(RenderEngineTest, TheCompositionStateIsReadSafelyWhileAnotherThreadSwapsTheDevice)
+{
+    auto first  = vn::make_shared<MockBackend>();
+    auto second = vn::make_shared<MockBackend>();
+    auto engine = vn::make_shared<RenderEngine>();
+    engine->setDevice(first);
+    ASSERT_TRUE(engine->initialize());
+
+    std::atomic<bool> stop{ false };
+    std::thread       reader([&] {
+        while (!stop.load(std::memory_order_acquire)) {
+            (void)engine->device();
+            (void)engine->capabilities();
+            (void)engine->frameReport();
+            (void)engine->defaultContentProgram();
+            (void)engine->diagnosticCount();
+        }
+    });
+
+    for (int iteration = 0; iteration < 200; ++iteration) {
+        engine->setDevice((iteration % 2 == 0) ? second : first);
+        (void)engine->initialize();
+    }
+    stop.store(true, std::memory_order_release);
+    reader.join();
+
+    // The engine still drives a frame after the concurrent readers and swaps.
+    ASSERT_TRUE(engine->initialize());
+    EXPECT_TRUE(engine->frame().ran());
+    engine->shutdown();
+}
+
+TEST(RenderEngineTest, ATargetBoundWhileAFrameIsAnsweredTakesEffectOnTheNextFrame)
+{
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    auto area = engine->createArea(engine);
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_EQ(area->target(), &backend->surface_half);
+    area->resize(320, 200, 1.0);
+    ASSERT_EQ(engine->setFrameThreading(FrameThreading::EngineThread).status, FrameThreadingOutcome::Status::Applied);
+
+    backend->arm();
+    ASSERT_TRUE(engine->frame().submitted());
+    backend->waitEntered(); // the frame's engine half already applied the first target's size and is inside present
+    EXPECT_EQ(backend->surface_half.resize_calls, 1);
+
+    MockBackend::MockSurface second;
+    area->bindTarget(&second);
+    EXPECT_EQ(second.resize_calls, 0) << "the answered frame keeps the target it captured";
+    EXPECT_EQ(second.present_calls, 0);
+
+    backend->release();
+    ASSERT_TRUE(engine->waitForFrame(std::chrono::seconds(5)));
+    EXPECT_EQ(backend->surface_half.present_calls, 1) << "the frame in flight presented through the old target";
+    EXPECT_EQ(second.resize_calls, 0) << "a binding made while a frame is answered belongs to the next frame";
+    EXPECT_EQ(second.present_calls, 0);
+
+    ASSERT_TRUE(engine->frame().submitted());
+    ASSERT_TRUE(engine->waitForFrame(std::chrono::seconds(5)));
+    EXPECT_EQ(second.resize_calls, 1) << "the next frame hands the established size to the new target once";
+    EXPECT_EQ(second.last_surface_width, 320);
+    EXPECT_EQ(second.last_surface_height, 200);
+    EXPECT_EQ(second.present_calls, 1);
+    EXPECT_EQ(backend->surface_half.resize_calls, 1) << "the old target is not touched again";
+
+    engine->setFrameThreading(FrameThreading::Inline);
+    engine->shutdown();
+}
+
 TEST(RenderEngineTest, ASecondThreadCannotChangeTheFrameThreadWhileAFrameIsInFlight)
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto     camera      = vn::make_shared<Camera>();
     auto     unpublished = vn::make_shared<Scene>();
@@ -19934,15 +20324,15 @@ TEST(RenderEngineTest, ASecondThreadCannotChangeTheFrameThreadWhileAFrameIsInFli
     });
 
     FrameCallOutcome outer{};
-    std::thread      driver([&] { outer = engine->frame(engine); });
+    std::thread      driver([&] { outer = engine->frame(); });
     {
         std::unique_lock<std::mutex> lock(gate);
         ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [&] { return inside; })) << "the driver is inside its compile";
     }
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     EXPECT_EQ(engine->frameThreading(), FrameThreading::Inline) << "the mode did not change under the frame";
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     {
         const std::lock_guard<std::mutex> lock(gate);
         EXPECT_EQ(refusals, 1) << "the same refusal is reported once per episode, not once per call";
@@ -19958,9 +20348,9 @@ TEST(RenderEngineTest, ASecondThreadCannotChangeTheFrameThreadWhileAFrameIsInFli
     }
 
     // BETWEEN FRAMES THE SAME CALL LANDS, and the mode is readable from any thread.
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     EXPECT_EQ(engine->frameThreading(), FrameThreading::EngineThread);
-    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->setFrameThreading(FrameThreading::Inline);
     EXPECT_EQ(engine->frameThreading(), FrameThreading::Inline);
 }
 
@@ -19993,8 +20383,8 @@ TEST(RenderEngineTest, AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunn
 
     auto backend = vn::make_shared<ReportingBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -20006,13 +20396,13 @@ TEST(RenderEngineTest, AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunn
     pass_desc.content = scene;
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
 
     std::atomic<int> refusals{ 0 };
     engine->setDiagnosticSink([&](const RenderDiagnostic& diagnostic) {
         if (diagnostic.category == DiagnosticCategory::SubmissionFailed) {
             // THE HOST'S REACTION, ON THE THREAD THE BACKEND REPORTED FROM: the frame asking for its own teardown.
-            engine->shutdown(engine);
+            engine->shutdown();
             return;
         }
         if (diagnostic.code == u8"engine.shutdown.refused_from_frame") {
@@ -20021,20 +20411,20 @@ TEST(RenderEngineTest, AShutdownFromTheFrameThreadIsRefusedAndTheEngineKeepsRunn
     });
 
     backend->report_next = true;
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     ASSERT_TRUE(engine->waitForFrame(std::chrono::seconds(5))) << "the frame that reported is answered";
     EXPECT_EQ(refusals.load(), 1) << "the refusal is said once, with the cause";
     EXPECT_EQ(engine->frameThreading(), FrameThreading::EngineThread) << "nothing was torn down: the pump still has its thread";
 
     // THE WEDGE THIS RECORDS: with a runner that had left its loop, this frame was handed over, never run, and every
     // later frame blocked in `beginFrame`'s `waitIdle`.
-    ASSERT_TRUE(engine->frame(engine).submitted()) << "the engine still drives frames";
+    ASSERT_TRUE(engine->frame().submitted()) << "the engine still drives frames";
     EXPECT_TRUE(engine->waitForFrame(std::chrono::seconds(5))) << "the frame after the refusal is answered";
     EXPECT_EQ(engine->presentRecord().frame, 2U);
 
     // AND THE SAME CALL LANDS BETWEEN FRAMES.
-    engine->shutdown(engine);
-    EXPECT_EQ(engine->frame(engine).status, FrameCallOutcome::Status::NotReady) << "the engine is detached";
+    engine->shutdown();
+    EXPECT_EQ(engine->frame().status, FrameCallOutcome::Status::NotReady) << "the engine is detached";
 }
 
 /*
@@ -20048,8 +20438,8 @@ TEST(RenderEngineTest, ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBui
 {
     auto backend = vn::make_shared<MockBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto camera      = vn::make_shared<Camera>();
     auto unpublished = vn::make_shared<Scene>();
@@ -20077,14 +20467,14 @@ TEST(RenderEngineTest, ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBui
     });
 
     FrameCallOutcome outer{};
-    std::thread      driver([&] { outer = engine->frame(engine); });
+    std::thread      driver([&] { outer = engine->frame(); });
     {
         std::unique_lock<std::mutex> lock(gate);
         ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [&] { return inside; }))
             << "the driver is inside its compile";
     }
 
-    engine->shutdown(engine);
+    engine->shutdown();
     {
         const std::lock_guard<std::mutex> lock(gate);
         EXPECT_EQ(refusals.load(), 1) << "the refusal is said once, with the cause";
@@ -20095,8 +20485,8 @@ TEST(RenderEngineTest, ASecondThreadCannotShutTheEngineDownWhileAFrameIsBeingBui
     EXPECT_TRUE(outer.ran()) << "the frame that held the interval was left alone";
 
     // BETWEEN FRAMES THE SAME CALL LANDS, and the detach is visible: a frame is no longer driven.
-    engine->shutdown(engine);
-    EXPECT_EQ(engine->frame(engine).status, FrameCallOutcome::Status::NotReady);
+    engine->shutdown();
+    EXPECT_EQ(engine->frame().status, FrameCallOutcome::Status::NotReady);
 }
 
 /*
@@ -20111,8 +20501,8 @@ TEST(RenderEngineTest, SwitchingBackToInlineWaitsForAnAnswerInsteadOfRefusingIt)
 {
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
 
     auto scene = vn::make_shared<Scene>();
     auto root  = setIdentityRoot(*scene);
@@ -20125,14 +20515,14 @@ TEST(RenderEngineTest, SwitchingBackToInlineWaitsForAnAnswerInsteadOfRefusingIt)
     (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
     (void)scene->publish();
 
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    engine->setFrameThreading(FrameThreading::EngineThread);
     backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
+    ASSERT_TRUE(engine->frame().submitted());
     backend->waitEntered(); // the ANSWER half is inside the device
 
     std::atomic<bool> returned{ false };
     std::thread       switcher([&] {
-        engine->setFrameThreading(FrameThreading::Inline, engine);
+        engine->setFrameThreading(FrameThreading::Inline);
         returned.store(true);
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -20145,4 +20535,274 @@ TEST(RenderEngineTest, SwitchingBackToInlineWaitsForAnAnswerInsteadOfRefusingIt)
     EXPECT_EQ(engine->frameThreading(), FrameThreading::Inline);
     EXPECT_EQ(engine->presentRecord().frame, 1U) << "the frame in flight was answered, not disturbed";
     EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
+}
+
+/*
+ * @brief A callback on the engine thread is refused as Reentrant/from-frame while another host thread waits for that answer.
+ *
+ * The content thread's next `frame()` claims the interval BEFORE it waits in `claimFrame` for the previous answer
+ * (`waitIdle`), so the engine thread's callback runs with `compiling_` already set by another thread. Its ask is
+ * still a self-wait of the thread that is answering the frame, not a second host thread's concurrent entry: the cause
+ * is Reentrant and the lifecycle refusals are the from-frame ones. Every entry shares `FramePump::takeInterval`, so
+ * one case observes all four outcomes.
+ */
+TEST(RenderEngineTest, AFrameThreadCallbackIsRefusedAsReentrantWhileAnotherThreadWaitsForItsAnswer)
+{
+    class GateThenReportBackend : public MockBackend
+    {
+      public:
+        PresentOutcome executeFrame(const FrameDescription& frame, PresentTarget* present_to = nullptr) override
+        {
+            if (first.exchange(false)) {
+                {
+                    std::unique_lock<std::mutex> lock(gate);
+                    entered = true;
+                    changed.notify_all();
+                    changed.wait(lock, [this] { return released; });
+                }
+                // The probe report runs on the engine thread while the second frame's caller is blocked in
+                // `claimFrame`'s wait for this very answer.
+                emitDiagnostic(DiagnosticSeverity::Warning, DiagnosticCategory::UnsupportedRequest, u8"probe");
+            }
+            return MockBackend::executeFrame(frame, present_to);
+        }
+
+        void waitEntered()
+        {
+            std::unique_lock<std::mutex> lock(gate);
+            changed.wait(lock, [this] { return entered; });
+        }
+
+        void release()
+        {
+            const std::lock_guard<std::mutex> lock(gate);
+            released = true;
+            changed.notify_all();
+        }
+
+      private:
+        std::atomic<bool>       first{ true };
+        std::mutex              gate;
+        std::condition_variable changed;
+        bool                    entered{ false };
+        bool                    released{ false };
+    };
+
+    auto backend = vn::make_shared<GateThenReportBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend);
+    ASSERT_TRUE(engine->initialize());
+    ASSERT_EQ(engine->setFrameThreading(FrameThreading::EngineThread).status, FrameThreadingOutcome::Status::Applied);
+
+    std::atomic<bool>     probed{ false };
+    std::atomic<int>      threading_from_frame{ 0 };
+    std::atomic<int>      threading_in_flight{ 0 };
+    std::atomic<int>      shutdown_from_frame{ 0 };
+    std::atomic<int>      shutdown_in_flight{ 0 };
+    FrameCallOutcome      nested_frame{};
+    PrepareReport         nested_prepare{};
+    FrameThreadingOutcome nested_mode{};
+    engine->setDiagnosticSink([&](const RenderDiagnostic& diagnostic) {
+        if (diagnostic.code == u8"engine.threading.refused_from_frame") {
+            threading_from_frame.fetch_add(1);
+        }
+        if (diagnostic.code == u8"engine.threading.refused_in_flight") {
+            threading_in_flight.fetch_add(1);
+        }
+        if (diagnostic.code == u8"engine.shutdown.refused_from_frame") {
+            shutdown_from_frame.fetch_add(1);
+        }
+        if (diagnostic.code == u8"engine.shutdown.refused_in_flight") {
+            shutdown_in_flight.fetch_add(1);
+        }
+        if (!probed.exchange(true)) {
+            nested_frame   = engine->frame();
+            nested_prepare = engine->prepare();
+            nested_mode    = engine->setFrameThreading(FrameThreading::Inline);
+            engine->shutdown();
+        }
+    });
+
+    ASSERT_TRUE(engine->frame().submitted()) << "frame 1 is answering on the engine thread";
+    backend->waitEntered();
+
+    FrameCallOutcome second{};
+    std::thread      driver([&] { second = engine->frame(); }); // claims the interval, waits for frame 1's answer
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    backend->release();
+    driver.join();
+
+    EXPECT_TRUE(engine->waitForFrame(std::chrono::seconds(5)));
+    EXPECT_TRUE(engine->waitForFrame(1U, std::chrono::milliseconds(5000)));
+    EXPECT_EQ(nested_frame.status, FrameCallOutcome::Status::NotReady);
+    EXPECT_EQ(nested_frame.reason, EngineNotReadyReason::Reentrant);
+    EXPECT_EQ(nested_prepare.outcome, PrepareReport::Outcome::NotReady);
+    EXPECT_EQ(nested_prepare.reason, EngineNotReadyReason::Reentrant);
+    EXPECT_EQ(nested_mode.status, FrameThreadingOutcome::Status::RefusedFromFrame);
+    EXPECT_EQ(threading_from_frame.load(), 1) << "the mode change is refused with the from-frame cause, once";
+    EXPECT_EQ(threading_in_flight.load(), 0) << "the engine thread is not a second host thread";
+    EXPECT_EQ(shutdown_from_frame.load(), 1) << "the teardown is refused with the from-frame cause, once";
+    EXPECT_EQ(shutdown_in_flight.load(), 0);
+    EXPECT_EQ(engine->frameThreading(), FrameThreading::EngineThread) << "nothing was torn down or switched";
+    EXPECT_EQ(second.status, FrameCallOutcome::Status::Submitted) << "the waiting frame ran once the first answered";
+    EXPECT_EQ(engine->presentRecord().frame, 2U);
+
+    engine->setDiagnosticSink({});
+    engine->setFrameThreading(FrameThreading::Inline);
+    engine->shutdown();
+}
+
+/*
+ * @brief Two host threads setting the SAME new device create and release one driver: the waiting call is a no-op.
+ *
+ * The idempotence check used to sit before the lifecycle lease, so a second caller that read the old device and then
+ * waited could tear down and rebuild the device the first caller had just applied - two drivers, one needless split of
+ * the session the first was about to use. Re-checking under the lease makes "setting the same instance again is a
+ * no-op" linearizable.
+ */
+TEST(RenderEngineTest, ASecondSetterOfTheSameDeviceFindsItAppliedAndTearsNothingDown)
+{
+    class BlockingReleaseBackend : public MockBackend
+    {
+      public:
+        void releaseFrameDriver(RenderFrameExecutor& session) override
+        {
+            ++release_calls;
+            {
+                std::unique_lock<std::mutex> lock(gate);
+                release_entered = true;
+                changed.notify_all();
+                changed.wait(lock, [this] { return release_may_proceed; });
+            }
+            MockBackend::releaseFrameDriver(session);
+        }
+
+        void waitReleaseEntered()
+        {
+            std::unique_lock<std::mutex> lock(gate);
+            changed.wait(lock, [this] { return release_entered; });
+        }
+
+        void allowRelease()
+        {
+            const std::lock_guard<std::mutex> lock(gate);
+            release_may_proceed = true;
+            changed.notify_all();
+        }
+
+        std::atomic<int> release_calls{ 0 };
+
+      private:
+        std::mutex              gate;
+        std::condition_variable changed;
+        bool                    release_entered{ false };
+        bool                    release_may_proceed{ false };
+    };
+
+    auto first  = vn::make_shared<BlockingReleaseBackend>();
+    auto second = vn::make_shared<MockBackend>();
+    auto engine = vn::make_shared<RenderEngine>();
+    engine->setDevice(first);
+    ASSERT_TRUE(engine->initialize());
+
+    // The first swap blocks inside the old device's driver release, after passing its own fast check and while
+    // still holding the lifecycle interval - the window in which the second caller passes its fast check too.
+    std::thread      first_swap([&] { engine->setDevice(second); });
+    first->waitReleaseEntered();
+
+    std::atomic<bool> second_done{ false };
+    std::thread       second_swap([&] {
+        engine->setDevice(second);
+        second_done.store(true);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_FALSE(second_done.load()) << "the second swap waits for the interval the first holds";
+    first->allowRelease();
+    first_swap.join();
+    second_swap.join();
+
+    EXPECT_TRUE(second_done.load());
+    EXPECT_EQ(first->release_calls.load(), 1) << "the old device's driver was returned once";
+    EXPECT_EQ(second->sessions_created, 1) << "the waiting setDevice saw the same device already applied";
+    EXPECT_EQ(second->sessions_released, 0) << "and did not release and recreate its driver";
+    EXPECT_EQ(engine->device(), second.get());
+    EXPECT_TRUE(engine->initialize());
+    EXPECT_TRUE(engine->frame().ran());
+    engine->shutdown();
+}
+
+/*
+ * @brief A numbered frame waits through its CONTENT half in both run positions, not only after it was handed over.
+ *
+ * The frame number is handed out when the build starts. A host thread waiting for that number used to ride the
+ * runner's idle signal (quiet before the engine half is submitted, and always quiet inline), so it answered false
+ * before the frame was answered. The pump's answer condition is the one completion, and it covers both halves.
+ */
+TEST(RenderEngineTest, WaitingForASubmittedNumberWaitsThroughItsContentHalf)
+{
+    for (const FrameThreading mode : { FrameThreading::Inline, FrameThreading::EngineThread }) {
+        auto backend = vn::make_shared<MockBackend>();
+        auto engine  = vn::make_shared<RenderEngine>();
+        engine->setDevice(backend);
+        ASSERT_TRUE(engine->initialize());
+
+        auto     camera      = vn::make_shared<Camera>();
+        auto     unpublished = vn::make_shared<Scene>();
+        PassDesc pass_desc;
+        pass_desc.camera  = camera;
+        pass_desc.content = unpublished;
+        ASSERT_NE(vn::test::applyPassForTest(engine, std::move(pass_desc), 0), nullptr);
+
+        std::mutex              gate;
+        std::condition_variable changed;
+        bool                    inside   = false;
+        bool                    released = false;
+        engine->setDiagnosticSink([&](const RenderDiagnostic& diagnostic) {
+            if (diagnostic.code != u8"engine.compile.unpublished_scene") {
+                return;
+            }
+            std::unique_lock<std::mutex> lock(gate);
+            inside = true;
+            changed.notify_all();
+            changed.wait(lock, [&]() { return released; });
+        });
+
+        if (mode == FrameThreading::EngineThread) {
+            ASSERT_EQ(engine->setFrameThreading(mode).status, FrameThreadingOutcome::Status::Applied);
+        }
+
+        FrameCallOutcome outcome{};
+        std::thread      driver([&]() { outcome = engine->frame(); });
+        {
+            std::unique_lock<std::mutex> lock(gate);
+            ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(5), [&]() { return inside; }))
+                << "the compile is inside its content half and has a frame number";
+        }
+
+        std::atomic<bool> waiting{ true };
+        std::atomic<bool> answered{ false };
+        std::thread       waiter([&]() {
+            answered = engine->waitForFrame(1U, std::chrono::milliseconds(5000));
+            waiting  = false;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        EXPECT_TRUE(waiting.load()) << "a numbered frame is pending through its content half (" << static_cast<int>(mode) << ")";
+
+        {
+            const std::lock_guard<std::mutex> lock(gate);
+            released = true;
+        }
+        changed.notify_all();
+        driver.join();
+        waiter.join();
+        EXPECT_EQ(outcome.status, mode == FrameThreading::Inline ? FrameCallOutcome::Status::Ran : FrameCallOutcome::Status::Submitted);
+        EXPECT_TRUE(answered.load()) << "the wait ends when the frame is answered (" << static_cast<int>(mode) << ")";
+        EXPECT_TRUE(engine->waitForFrame(1U));
+        EXPECT_EQ(engine->presentRecord().frame, 1U);
+        EXPECT_EQ(engine->presentRecord().outcome, PresentOutcome::Presented);
+
+        engine->setDiagnosticSink({});
+        engine->setFrameThreading(FrameThreading::Inline);
+        engine->shutdown();
+    }
 }

@@ -800,7 +800,7 @@ bool addDemoPass(const vn::sptr<vn::graphics::RenderEngine>& engine,
     // takes in FramePump::beginFrame, taken by the party that changes the pass table.
     const vn::graphics::Plan       plan{ { desc } };
     const vn::graphics::PlanResult result =
-        engine->applyPlan(plan, owner, vn::graphics::PlanScope::Merge, vn::graphics::PlanWait::Wait, engine);
+        engine->applyPlan(plan, owner, vn::graphics::PlanScope::Merge, vn::graphics::PlanWait::Wait);
     return result.applied();
 }
 
@@ -1715,7 +1715,7 @@ void DemoScene::install()
     // exercising the whole engine/backend path (default = forwardProgram(), set by the engine).
     if (std::getenv("VN_SHADER_PRESET") != nullptr) {
         const auto engine = render_control->engine();
-        engine->setDefaultContentProgram(vn::graphics::flatForwardProgram(), engine);
+        engine->setDefaultContentProgram(vn::graphics::flatForwardProgram());
     }
 }
 
@@ -1754,7 +1754,7 @@ bool DemoScene::runFrameBenchmark()
         }
         const auto timed_prepare = [engine] {
             const auto began  = std::chrono::steady_clock::now();
-            const auto report = engine->prepare(engine);
+            const auto report = engine->prepare();
             const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began).count();
             return std::pair{ report, micros };
         };

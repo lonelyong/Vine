@@ -85,9 +85,13 @@ class VN_GRAPHICS_API MaterialBinding final {
     /**
      * @brief Gets the bound instance, when the binding names one.
      *
-     * @return The instance, or null for an asset or an empty binding. Borrowed: the binding owns it.
+     * @details
+     * - The same ownership answer as asset(): the returned handle keeps the instance alive for the caller, so a
+     *   call site that only held the binding can still inspect or edit the instance it names.
+     *
+     * @return The instance, or null for an asset or an empty binding.
      */
-    rptr<MaterialInstance> instance() const noexcept;
+    sptr<MaterialInstance> instance() const;
 
     /**
      * @brief Gets the values this drawable is shaded with.

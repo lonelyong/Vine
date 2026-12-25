@@ -34,6 +34,9 @@
  * - SHARED STATE: the route handle owns its counters and sink through one shared state, and a device snapshots the
  *   state handles of its borrowed routes before reporting, so a route may be installed or removed while another
  *   engine's report is in flight without invalidating that call.
+ * - THREAD [ANY-THREAD LOCKED] (default): every verb is callable from any thread. Counters are atomics; the sink is
+ *   copied out under `sink_mutex_` and invoked with none held, so a sink may report again or run on two threads at
+ *   once, and a replaced sink is destroyed after the lock is released.
  */
 VN_GRAPHICS_NS_BEGIN
 
@@ -45,15 +48,11 @@ struct DiagnosticsState;
 /**
  * @brief The diagnostic route: counting, and forwarding to the host's sink (see the file note).
  *
- * @warning ONE ROUTE, TWO THREADS. `report` is called from the engine thread (a backend refusing a draw, a frame
- *          that could not be submitted) and from the host thread (a refused `applyPlan`, a host's own injection)
- *          while the other side may be reporting too: the counters are atomics, and the sink is copied out under a
- *          lock and invoked with none held - so a sink may itself report, and it MAY be entered by two threads at
- *          once. A sink that touches shared state has to serialise it. `setSink` may run while a report is in
- *          flight; it never blocks a frame (the sink is not called under the lock, and the replaced sink's captures
- *          are destroyed after the lock is released). A SINK'S EXCEPTION IS SWALLOWED:
- *          the report is counted first, and the throw is the host's to keep rather than the framework's to propagate
- *          - otherwise a diagnostic would be able to cost a frame its answer (design 2.12).
+ * @warning A SINK IS CALLED ON THE REPORTING THREAD WITH NO ROUTE LOCK HELD and may be entered by two threads at
+ *          once: it must only record and return, and must serialize its own shared state. `setSink` may run while
+ *          a report is in flight; it never blocks a frame, and the replaced sink's captures are destroyed after the
+ *          lock is released. A sink's exception is swallowed: the report is counted first, so a diagnostic cannot
+ *          cost a frame its answer (design 2.12).
  */
 class VN_GRAPHICS_API Diagnostics {
   public:

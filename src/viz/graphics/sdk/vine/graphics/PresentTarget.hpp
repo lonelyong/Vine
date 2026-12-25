@@ -62,8 +62,11 @@ enum class PresentOutcome : std::uint8_t
  *   hands out no presenter at all (RenderDevice::createSurfaceTarget answers "no presentation" - see
  *   Capabilities::presentation), and a frame that names none presents nowhere: a first-class state (an offline bake,
  *   a display-less run), not an empty implementation of the two calls below waiting to be written.
- * - THREADING and lifetime follow the DEVICE's own rules (see RenderDevice): one thread, serialised calls, and a
- *   presenter outlives neither the surface it presents through nor the device that made it.
+ * - THREAD [HOST SERIALIZED] (default): one presenter is never called by two host threads at once. The frame's
+ *   engine half calls `resize` at the frame head (only when target, binding token or extent changed) and `present`
+ *   at the frame tail, inside the frame interval; a host driving a device itself serializes its own calls with
+ *   frames. Lifetime follows the DEVICE's rules: a presenter outlives neither the surface it presents through nor
+ *   the device that made it.
  */
 class VN_GRAPHICS_API PresentTarget {
   public:

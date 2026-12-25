@@ -27,6 +27,8 @@ class ScenePublisher;    // The derived side of a scene: builds the publication 
  * - WHAT IT DOES NOT OWN. Nothing: it shares the publication with whoever else holds it (the scene keeps the one it
  *   last posted, the engine keeps the one it was bound to, an in-flight frame keeps the one it started with). The
  *   rows leave when the last holder does.
+ * - THREAD [ANY-THREAD VALUE]: the handle and the publication it names are immutable; copying it, reading
+ *   `revision()` and inspecting the snapshot from another thread need no lock.
  * - AN EMPTY HANDLE IS A VALUE, NOT AN ERROR: it means "no publication" (a scene that has never published, or a bind
  *   that hands over an empty picture), and every view then answers with an empty list. It is not the withdrawal of an
  *   override - `RenderEngine::unbindSnapshot` is.
