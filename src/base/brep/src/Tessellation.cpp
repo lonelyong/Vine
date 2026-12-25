@@ -1,7 +1,10 @@
 #include <vine/brep/Tessellation.hpp>
 
+#include <atomic>
 #include <cstdint>
 #include <exception>
+#include <future>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -30,6 +33,7 @@
 #    include <gp_XYZ.hxx>
 #endif
 
+#include <vine/ThreadPool.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
@@ -128,6 +132,133 @@ void appendFaceNormals(const TopoDS_Face&                     face,
     }
 }
 
+/**
+ * @brief Copies one meshed face's triangulation into a block, in the solid's own space.
+ *
+ * @details
+ * - A read-only walk over the meshed shape: the triangulation is already attached to the face, so several faces
+ *   are extracted concurrently; the returned block is the only state this call creates.
+ *
+ * @param face            Face whose triangulation the mesher produced.
+ * @param compute_normals Whether one normal per vertex is produced.
+ * @return The face's positions, zero-based indices and, when requested, normals; empty when the face holds no triangle.
+ */
+[[nodiscard]] std::optional<detail::FaceTriangulation> extractFace(const TopoDS_Face& face, bool compute_normals)
+{
+    TopLoc_Location location;
+
+    const Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(face, location);
+    if (triangulation.IsNull()) {
+        return std::nullopt; // a face the mesher could not triangulate contributes nothing
+    }
+    if (triangulation->NbTriangles() == 0) {
+        return std::nullopt; // no triangle means no drawable face: an empty block would make an invalid mesh
+    }
+
+    detail::FaceTriangulation block;
+    block.positions.reserve(static_cast<std::size_t>(triangulation->NbNodes()));
+    block.indices.reserve(static_cast<std::size_t>(triangulation->NbTriangles()) * 3u);
+
+    for (int node = 1; node <= triangulation->NbNodes(); ++node) {
+        gp_Pnt vertex = triangulation->Node(node);
+        vertex.Transform(location.Transformation());
+        block.positions.emplace_back(static_cast<float>(vertex.X()), static_cast<float>(vertex.Y()), static_cast<float>(vertex.Z()));
+    }
+
+    for (int triangle_index = 1; triangle_index <= triangulation->NbTriangles(); ++triangle_index) {
+        Standard_Integer first  = 0;
+        Standard_Integer second = 0;
+        Standard_Integer third  = 0;
+        triangulation->Triangle(triangle_index).Get(first, second, third);
+
+        if (face.Orientation() == TopAbs_REVERSED) {
+            std::swap(first, second); // the winding follows the face, not the surface
+        }
+
+        block.indices.push_back(static_cast<std::uint32_t>(first - 1));
+        block.indices.push_back(static_cast<std::uint32_t>(second - 1));
+        block.indices.push_back(static_cast<std::uint32_t>(third - 1));
+    }
+
+    if (compute_normals) {
+        appendFaceNormals(face, triangulation, location, block.normals);
+    }
+
+    return block;
+}
+
+/**
+ * @brief Extracts every face's block, one task per face on the process-wide pool.
+ *
+ * @details
+ * - OCCT meshes the faces in parallel (`IMeshTools_Parameters::InParallel`), but the extraction that follows is ours.
+ *   After `Perform()` the triangulations are attached to the read-only shape, so each face is an independent task.
+ * - The first task that throws marks the run failed: tasks that have not started return without doing any work,
+ *   while the ones already running finish. That exception is rethrown once every enqueued task has joined.
+ * - Results land in per-face slots and are compacted in face order, so the blocks and their order match a serial walk.
+ *
+ * @param faces           Faces of the meshed shape, in face order.
+ * @param compute_normals Whether one normal per vertex is produced.
+ * @return One block per face that produced triangles, in the order of @p faces.
+ */
+std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoDS_Face>& faces, bool compute_normals)
+{
+    std::vector<std::optional<detail::FaceTriangulation>> slots(faces.size());
+    std::atomic<bool>                                     failed{ false };
+
+    vn::ThreadPool&                pool = vn::ThreadPool::defaultPool();
+    std::vector<std::future<void>> tasks;
+    tasks.reserve(faces.size());
+
+    std::exception_ptr failure;
+    try {
+        for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
+            tasks.push_back(pool.enqueue([&faces, &slots, &failed, compute_normals, face_index]() {
+                if (failed.load(std::memory_order_acquire)) {
+                    return; // an earlier face failed: do not start another one
+                }
+                try {
+                    slots[face_index] = extractFace(faces[face_index], compute_normals);
+                }
+                catch (...) {
+                    failed.store(true, std::memory_order_release);
+                    throw; // the packaged task keeps the original exception for the join below
+                }
+            }));
+        }
+    }
+    catch (...) {
+        // A refusal (a stopped pool) leaves the already-queued tasks running: they are drained below.
+        failed.store(true, std::memory_order_release);
+        failure = std::current_exception();
+    }
+
+    // Join EVERY enqueued task before leaving this frame: the callables hold references to the locals above, so the
+    // first `get()` that throws must not skip the others still writing into them.
+    for (std::future<void>& task : tasks) {
+        try {
+            task.get();
+        }
+        catch (...) {
+            if (failure == nullptr) {
+                failure = std::current_exception();
+            }
+        }
+    }
+    if (failure != nullptr) {
+        std::rethrow_exception(failure);
+    }
+
+    std::vector<detail::FaceTriangulation> blocks;
+    blocks.reserve(faces.size());
+    for (std::optional<detail::FaceTriangulation>& slot : slots) {
+        if (slot.has_value()) {
+            blocks.push_back(std::move(*slot));
+        }
+    }
+    return blocks;
+}
+
 } // namespace
 
 #endif // defined(VN_BREP_HAS_OCCT)
@@ -158,54 +289,12 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
         NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
         TopExp::MapShapes(*solid, TopAbs_FACE, faces);
 
-        std::vector<FaceTriangulation> blocks;
-        blocks.reserve(static_cast<std::size_t>(faces.Extent()));
-
+        std::vector<TopoDS_Face> face_list;
+        face_list.reserve(static_cast<std::size_t>(faces.Extent()));
         for (int face_index = 1; face_index <= faces.Extent(); ++face_index) {
-            const TopoDS_Face face = TopoDS::Face(faces.FindKey(face_index));
-            TopLoc_Location   location;
-
-            const Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(face, location);
-            if (triangulation.IsNull()) {
-                continue; // a face the mesher could not triangulate contributes nothing
-            }
-            if (triangulation->NbTriangles() == 0) {
-                continue; // no triangle means no drawable face: an empty block would make an invalid mesh
-            }
-
-            FaceTriangulation block;
-            block.positions.reserve(static_cast<std::size_t>(triangulation->NbNodes()));
-            block.indices.reserve(static_cast<std::size_t>(triangulation->NbTriangles()) * 3u);
-
-            for (int node = 1; node <= triangulation->NbNodes(); ++node) {
-                gp_Pnt vertex = triangulation->Node(node);
-                vertex.Transform(location.Transformation());
-                block.positions.emplace_back(static_cast<float>(vertex.X()), static_cast<float>(vertex.Y()), static_cast<float>(vertex.Z()));
-            }
-
-            for (int triangle_index = 1; triangle_index <= triangulation->NbTriangles(); ++triangle_index) {
-                Standard_Integer first  = 0;
-                Standard_Integer second = 0;
-                Standard_Integer third  = 0;
-                triangulation->Triangle(triangle_index).Get(first, second, third);
-
-                if (face.Orientation() == TopAbs_REVERSED) {
-                    std::swap(first, second); // the winding follows the face, not the surface
-                }
-
-                block.indices.push_back(static_cast<std::uint32_t>(first - 1));
-                block.indices.push_back(static_cast<std::uint32_t>(second - 1));
-                block.indices.push_back(static_cast<std::uint32_t>(third - 1));
-            }
-
-            if (options.compute_normals) {
-                appendFaceNormals(face, triangulation, location, block.normals);
-            }
-
-            blocks.push_back(std::move(block));
+            face_list.push_back(TopoDS::Face(faces.FindKey(face_index)));
         }
-
-        return blocks;
+        return extractFaceBlocks(face_list, options.compute_normals);
     }
     catch (const Standard_Failure&) {
         return {}; // a backend failure is "no mesh", the same answer as no backend

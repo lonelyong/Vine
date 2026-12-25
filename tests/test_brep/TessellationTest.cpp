@@ -10,6 +10,7 @@
 #include <vine/brep/Tessellation.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
+#include <vine/models/Cylinder.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
@@ -205,4 +206,50 @@ TEST(Tessellation, anEdgeRequestProducesNoEntryYet)
     const auto mesh = tessellateToMesh(*solid, options);
     ASSERT_TRUE(mesh);
     EXPECT_EQ(mesh->triangleCount(), 12u);
+}
+
+TEST(Tessellation, aCurvedFaceKeepsItsBlockAndOrderAcrossRuns)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    // A cylinder has one curved side and two caps: the faces differ in triangle count, and the extraction runs one
+    // task per face. A block that landed in another face's slot - or an order that followed task completion instead
+    // of face order - would show as a different mesh between the reference run and a repeated run.
+    const auto solid = vn::brep::makeBrep(vn::models::Cylinder(2.0f, 5.0f));
+    ASSERT_TRUE(solid);
+
+    const auto reference = tessellateToModel(*solid);
+    ASSERT_TRUE(reference);
+    ASSERT_EQ(reference->meshes().size(), 3u);
+
+    for (int run = 0; run < 8; ++run) {
+        const auto model = tessellateToModel(*solid);
+        ASSERT_TRUE(model);
+        ASSERT_EQ(model->meshes().size(), reference->meshes().size());
+
+        for (std::size_t index = 0u; index < model->meshes().size(); ++index) {
+            const vn::models::TriangleMesh& face     = triangleMeshOf(model->meshes()[index]);
+            const vn::models::TriangleMesh& expected = triangleMeshOf(reference->meshes()[index]);
+            ASSERT_EQ(face.vertexCount(), expected.vertexCount());
+            ASSERT_EQ(face.triangleCount(), expected.triangleCount());
+
+            const auto positions          = face.positions();
+            const auto expected_positions = expected.positions();
+            ASSERT_EQ(positions.size(), expected_positions.size());
+            for (std::size_t vertex = 0u; vertex < positions.size(); ++vertex) {
+                EXPECT_EQ(positions[vertex].x, expected_positions[vertex].x);
+                EXPECT_EQ(positions[vertex].y, expected_positions[vertex].y);
+                EXPECT_EQ(positions[vertex].z, expected_positions[vertex].z);
+            }
+
+            const auto indices          = face.indices();
+            const auto expected_indices = expected.indices();
+            ASSERT_EQ(indices.size(), expected_indices.size());
+            for (std::size_t corner = 0u; corner < indices.size(); ++corner) {
+                EXPECT_EQ(indices[corner], expected_indices[corner]);
+            }
+        }
+    }
 }
