@@ -20,6 +20,7 @@
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Scene.hpp>
+#include <vine/graphics/StateNode.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
@@ -255,11 +256,20 @@ TEST(BrepSelectionTest, PickKindChordsSwitchTheActiveDomainAndKeepFaceAndEdgeSet
     fixture.openBox();
     ASSERT_NE(fixture.view_, nullptr);
 
-    // Default Part mode: a plain click selects the solid node.
+    // A B-rep document opens in Face mode: a plain click selects one face, not the solid node.
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+    EXPECT_FALSE(fixture.view_->selectedNode().has_value());
+
+    // `1` switches to Part mode and drops the element selection; clicking selects the solid node.
+    BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D1);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
+    EXPECT_TRUE(fixture.view_->elementSelection().empty());
     BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
     ASSERT_TRUE(fixture.view_->selectedNode().has_value());
 
-    // `2` switches to Face mode and drops the point selection; clicking the face selects one face.
+    // `2` switches back to Face mode and drops the point selection; clicking the face selects one face.
     BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D2);
     EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
     EXPECT_FALSE(fixture.view_->selectedNode().has_value());
@@ -300,6 +310,10 @@ TEST(BrepSelectionTest, TheStructurePanelShowsAndSwitchesThePickKindAndReadout)
 
     ModelStructurePanel panel;
     panel.follow(fixture.documents_, fixture.window_);
+    EXPECT_EQ(panel.pickKindText(), QStringLiteral("Face"));
+
+    panel.setPickKind(PickKind::Part);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
     EXPECT_EQ(panel.pickKindText(), QStringLiteral("Part"));
 
     panel.setPickKind(PickKind::Face);
@@ -317,6 +331,75 @@ TEST(BrepSelectionTest, TheStructurePanelShowsAndSwitchesThePickKindAndReadout)
     EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
     EXPECT_TRUE(fixture.view_->elementSelection().empty());
     EXPECT_EQ(panel.selectedText(), QStringLiteral("— (nothing selected)"));
+}
+
+TEST(BrepSelectionTest, ATopologyBackedModelOpensInFaceAndLosingTheMapReturnsToPart)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.view_, nullptr);
+    ASSERT_NE(fixture.document_->topologyMap(), nullptr);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face)
+      << "a B-rep solid is one node, so opening it must allow selecting an individual face directly";
+
+    BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+
+    fixture.document_->commitChange(ModelDocument::TopologyUpdate::Preserve);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    EXPECT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+
+    fixture.document_->commitChange(); // drops the topology map
+    ASSERT_EQ(fixture.document_->topologyMap(), nullptr);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part)
+      << "face selection is unavailable once the topology map is gone";
+    EXPECT_TRUE(fixture.view_->elementSelection().empty());
+}
+
+TEST(BrepSelectionTest, VisibleEdgesDrawOverFacesWhileHiddenEdgesStayOccluded)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.view_, nullptr);
+    const auto scene = fixture.scene_view_->scene();
+    const auto edge_scene = fixture.view_->renderControl()->viewerOptions().recipe.transparent;
+    ASSERT_NE(scene, nullptr);
+    ASSERT_NE(edge_scene, nullptr);
+
+    // Faces are pushed back (reverse-Z: negative offset moves away), so a coincident edge wins the depth test.
+    const auto* face_state = dynamic_cast<const vn::graphics::StateNode*>(scene->root().get());
+    ASSERT_NE(face_state, nullptr) << "the face scene root is a view-owned state wrapper";
+    ASSERT_TRUE(face_state->polygonOffset().has_value());
+    EXPECT_LT(face_state->polygonOffset()->factor, 0.0f);
+    EXPECT_LT(face_state->polygonOffset()->units, 0.0f);
+
+    // Edges keep the depth test (hidden edges behind the solid stay occluded), never write depth in the transparent
+    // pass, and accept equal depth so a boundary line is not dropped.
+    const auto* edge_state = dynamic_cast<const vn::graphics::StateNode*>(edge_scene->root().get());
+    ASSERT_NE(edge_state, nullptr) << "the edge scene root is a view-owned state wrapper";
+    ASSERT_TRUE(edge_state->depth().has_value());
+    EXPECT_TRUE(edge_state->depth()->test);
+    EXPECT_FALSE(edge_state->depth()->write);
+    EXPECT_EQ(edge_state->depth()->compare, vn::graphics::CompareOp::LessEqual);
+    ASSERT_TRUE(edge_state->lineWidth().has_value());
+    EXPECT_GE(*edge_state->lineWidth(), 1.0f);
+
+    // A partial face overlay sits between the pushed-back base face and the zero-offset edge line.
+    BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+    ASSERT_EQ(face_state->children().size(), 1u);
+    const auto* face_group = dynamic_cast<const vn::graphics::Group*>(face_state->children()[0].get());
+    ASSERT_NE(face_group, nullptr);
+    const vn::graphics::StateNode* overlay_state = nullptr;
+    for (const auto& child : face_group->children()) {
+        if (const auto* state = dynamic_cast<const vn::graphics::StateNode*>(child.get()); state != nullptr) {
+            overlay_state = state;
+        }
+    }
+    ASSERT_NE(overlay_state, nullptr);
+    ASSERT_TRUE(overlay_state->polygonOffset().has_value());
+    EXPECT_FLOAT_EQ(overlay_state->polygonOffset()->factor, -1.0f);
+    EXPECT_FLOAT_EQ(overlay_state->polygonOffset()->units, -1.0f);
 }
 
 TEST(BrepSelectionTest, SelectingAnElementAndASelectedPartAreMutuallyExclusive)

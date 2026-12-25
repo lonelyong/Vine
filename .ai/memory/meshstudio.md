@@ -61,12 +61,18 @@
   (`meshstudio.md` C16 / T32).
 - **B-rep selection is view state with two selection domains**: `Part`/`Triangle` (node or `TriangleRef` set)
   and `Face`/`Edge` (topology-map bitsets); selecting in one domain clears the other, while switching between
-  `Face` and `Edge` keeps both bitsets. The structure panel carries a pick-kind combo and a selection readout
-  (`selected / total` for elements); keys `1`-`4` (top row or numpad) switch Part/Face/Edge/Triangle through
-  `ModelRenderView::handleKey()` and `activePickKindChanged`. Selection is paired with the `TopologyMap` instance,
-  so a `Preserve` edit/scene rebuild keeps it and a map replacement, invalidation or discarded mismatch clears it.
-  Partial highlight spans coalesce adjacent selected ranges; highlight bindings are cached per leaf in the view and
-  built as `MaterialInstance`s over the base material, preserving culling/alpha for both element and node highlight.
+  `Face` and `Edge` keeps both bitsets. A topology-backed document opens in `Face` (a solid is one node, so a click
+  must address a face); a topology-less model keeps `Part`, and losing the map returns an element mode to `Part`. The
+  structure panel carries a pick-kind combo and a selection readout (`selected / total` for elements); keys `1`-`4`
+  (top row or numpad) switch Part/Face/Edge/Triangle through `ModelRenderView::handleKey()` and
+  `activePickKindChanged`. Selection is paired with the `TopologyMap` instance, so a `Preserve` edit/scene rebuild
+  keeps it and a map replacement, invalidation or discarded mismatch clears it. Partial highlight spans coalesce
+  adjacent selected ranges; highlight bindings are cached per leaf in the view and built as `MaterialInstance`s over
+  the base material, preserving culling/alpha for both element and node highlight. The split face/edge scenes wrap
+  the face root in a `StateNode` with negative `PolygonOffset{-1,-2}` (reverse-Z pushes faces away) and the edge root
+  in a `StateNode` with `DepthState{test=true, write=false, compare=LessEqual}` and `lineWidth=1.5`, so visible
+  edges draw over coincident face boundaries while hidden edges stay occluded; face overlays in that split scene use
+  `PolygonOffset{-1,-1}` between the base face (`-1,-2`) and the zero-offset edge.
 - **STEP opens through the `model` type's readable `step` format (`stp`, `step`)**, registered only while
   `vn::brepio::BrepLoader::supportedExtensions()` is non-empty. `ModelStepFormat.hpp` (header-only so `test_gui` drives it)
   owns the registration, the precision keys `meshstudio.step.deflection` / `meshstudio.step.angle` (product tab

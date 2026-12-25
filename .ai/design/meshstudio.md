@@ -3,7 +3,7 @@
 > **Status**: current (open through the shell's format flow, including STEP files, simplify, generate_normals, export
 > and convert work; triangle selection/deletion and part merging work; the GUI carries editing and reload on an Edit
 > ribbon tab and file operations on the shell's Backstage)
-> **Last verified**: 2026-12-25
+> **Last verified**: 2026-12-26
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
 > (`meshstudio::Kit`) they link, the Edit ribbon tab and the Export Backstage page (Open/Save are the shell's
 > `FilePages`), the document-centric commands (`simplify`, `generate_normals`, `export`), the `model` type's
@@ -260,8 +260,9 @@ the headless `convert` chain - run the same operations.**
   ordinal)`), and B-rep face/edge selection plus per-placement highlight in `brep-display.md` 2.6-2.8
   (`(kind, ordinal)` over the paired `brep::TopologyMap` with one active pick kind); all of it stays view state,
   while this state names whole parts. `Part`/`Triangle` are the point-selection domain and `Face`/`Edge` the
-  element-selection domain; selecting in one clears the other, and the pick kind is switchable by the structure
-  panel's combo, keys `1`-`4`, or `setActivePickKind()`.
+  element-selection domain; selecting in one clears the other, the pick kind is switchable by the structure panel's
+  combo, keys `1`-`4`, or `setActivePickKind()`, and a topology-backed document opens in Face mode (a topology-less
+  model opens in Part; losing the map returns an element mode to Part).
 
 ### 2.13 The structure panel reads the model's own node tree
 
@@ -616,8 +617,9 @@ the headless `convert` chain - run the same operations.**
   row each: the node's name (`(unnamed part)` when the source named none), the triangles that node itself draws,
   and a checkbox stating that node's own visibility. Three readouts sit under the tree: the model's box size in the
   source's units (three numbers, or `— (empty)`), the pick-kind combo (`Part`, `Face`, `Edge`, `Triangle`;
-  mirrored with keys `1`-`4`), and the active domain's selection readout (`— (nothing selected)` when empty, the
-  selected part's name in Part mode, or `selected / total` counts for triangles, faces or edges).
+  mirrored with keys `1`-`4`, starting at `Face` for a topology-backed model and `Part` otherwise), and the active
+  domain's selection readout (`— (nothing selected)` when empty, the selected part's name in Part mode, or
+  `selected / total` counts for triangles, faces or edges).
   `follow()` binds it to the document manager's current document; a content change rebuilds the rows, and node,
   element, triangle and pick-kind changes update the matching row/readout.
 - **Constraints**: `C12`, `C13`.

@@ -2,7 +2,7 @@
 
 > **Status**: current (the editing commands are implemented; the operation layer, the view selection and the
 > delete/merge commands are in place)
-> **Last verified**: 2026-12-04
+> **Last verified**: 2026-12-26
 > **Scope**: how the product addresses and changes the CURRENT model's parts and triangles: the element
 > address, triangle selection and its highlight, triangle deletion, and flattening selected parts into one
 > part. It also states the two lower-layer adaptations those need (a leaf-to-entry row in `SceneBuild`, and
@@ -97,10 +97,11 @@ adopt published vertex channels.**
   click's `ModifierKey` from the input event (the router interprets no modifier,
   `graphics-interaction.md` 2.8), so it reads the chord itself. Selecting triangles clears the node selection
   and vice versa: one selection kind is active at a time, so a command has one answer to "what does this act on".
-  The view also has an explicit `PickKind` (Part, Face, Edge, Triangle; `brep-display.md` 2.6): in Triangle mode a
-  plain click replaces the triangle selection and Ctrl+click toggles it, while Part mode keeps the Ctrl+click chord;
-  selecting a B-rep element clears the node/triangle selection, selecting a part clears element selection (and makes
-  Part active), and selecting a triangle clears element selection.
+  The view also has an explicit `PickKind` (Part, Face, Edge, Triangle; `brep-display.md` 2.6; a topology-backed
+  document opens in Face, a topology-less one in Part): in Triangle mode a plain click replaces the triangle
+  selection and Ctrl+click toggles it, while Part mode keeps the Ctrl+click chord; selecting a B-rep element clears
+  the node/triangle selection, selecting a part clears element selection (and makes Part active), and selecting a
+  triangle clears element selection.
 - **Why**: `G13`, `G11` - clicking is "how the model is looked at", not "what the model is"; keeping it in
   the view leaves the document clean and costs no undo entry. `G4` - an entry index plus an ordinal is the
   model's own address, so a command can act on it without a scene pointer; and the chord has to be one the

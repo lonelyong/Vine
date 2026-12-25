@@ -1,7 +1,7 @@
 # B-rep display: generic models, topology map and chunk placements
 
 > **Status**: current (implemented; the 200,000-face/edge benchmark thresholds remain to be recorded - see 9.1-9.2)
-> **Last verified**: 2026-12-25
+> **Last verified**: 2026-12-26
 > **Scope**: how a B-rep solid becomes a generic `models::Model` and a rendered, selectable picture: the model stays
 > topology-free, B-rep face/edge identity lives in a `brep::TopologyMap` sidecar paired with the model,
 > tessellation emits bounded chunk entries, and MeshStudio owns element selection, highlight and picking over
@@ -221,7 +221,12 @@ face is not a node, a B-rep element needs its own address and its own displaying
   one `Buffer`, not a new field on `models::Mesh`. The view never rewrites an entry's shared mesh bytes for
   visibility or selection (`N2`); per-element hide/filtering is not in this design (1.3), and node/scene visibility
   hides whole leaves without changing the shared stream (`C7`). Edge base colour/width and highlight material are
-  view-owned render state (entries carry no material, as faces do not), not new `models` material vocabulary.
+  view-owned render state (entries carry no material, as faces do not), not new `models` material vocabulary. When
+  both scenes exist, the view wraps the face root in a `StateNode` with a small negative polygon offset (reverse-Z:
+  moves faces away) and the edge root in a `StateNode` with `LessEqual` depth test and writes disabled, so a visible
+  edge on a face boundary draws over the face instead of z-fighting while an edge behind a face stays occluded; a
+  face highlight overlay in that split scene takes an intermediate offset so it stays in front of the base face yet
+  behind the edge line.
 
 ### 2.6 Selection is product state addressed by element ordinals
 
@@ -238,8 +243,10 @@ face is not a node, a B-rep element needs its own address and its own displaying
   triangle chord, while Triangle mode replaces on a plain click and toggles on `Ctrl+click`. Face/edge clicks replace
   the kind's selection on a plain click and toggle on `Ctrl+click`. The structure panel carries the pick-kind combo
   (synced to `activePickKind()`) and the view consumes bare `1`/`2`/`3`/`4` (top row or numpad) to switch to Part,
-  Face, Edge and Triangle; selecting a node (including a structure-panel row) clears element selection and makes Part
-  the active kind; the panel's selection readout reports the active domain's name or selected/total count.
+  Face, Edge and Triangle; a topology-backed document opens with Face active (a solid is one model node, so a plain
+  click must address one face), a topology-less model keeps Part, and losing the map returns an element mode to Part;
+  selecting a node (including a structure-panel row) clears element selection and makes Part the active kind; the
+  panel's selection readout reports the active domain's name or selected/total count.
   `Ctrl+A` fills the active element kind's bitset for every visible element; it does not hide or clear elements
   outside that set (elements outside it simply remain unselected). An element with no visible placement left is
   removed from selection; an element with another visible placement remains selected there. The element span
@@ -465,7 +472,9 @@ face is not a node, a B-rep element needs its own address and its own displaying
   leaf with one `Primitive`; geometry channels share the entry's mesh buffers through `AttributeChannel`. It
   partitions face entries into the opaque face scene and edge entries into the product-owned forward-only edge
   scene (the built-in recipe's `transparent` content path), so face placements cast shadows and edge placements do
-  not; both scenes share buffers. Each built leaf records `(node, entry)` in the same shape as
+  not; both scenes share buffers. In the split scene the view pushes rendered faces back with a negative polygon
+  offset and draws edges with a `LessEqual`, non-writing depth state (and a view-owned line width), so visible
+  edges win coincident face depth while hidden edges stay behind the solid. Each built leaf records `(node, entry)` in the same shape as
   `SceneBuild::leaf_entries`. A product display map built from those rows and `brep::TopologyMap` maps
   `(placement, primitive, triangleOrdinal)` to a face record and
   `(placement, primitive, segmentIndex)` to an edge record; face records are ordered by triangle range, so the
@@ -504,9 +513,10 @@ face is not a node, a B-rep element needs its own address and its own displaying
 ### 3.7 F6 Element selection and select-all
 
 - **Behaviour**: the product view keeps face and edge bitsets plus the existing node/triangle selection, with one
-  active pick kind at a time (Part, Face, Edge or Triangle). The structure panel's pick-kind combo and keys `1`-`4`
-  switch the active kind; the panel's selection readout reports the active domain (part name, triangle count or
-  face/edge selected/total). Selecting in the element domain clears the node/triangle selection and selecting in
+  active pick kind at a time (Part, Face, Edge or Triangle); a topology-backed document starts in Face and a
+  topology-less one in Part, and losing the topology map returns Face/Edge to Part. The structure panel's pick-kind
+  combo and keys `1`-`4` switch the active kind; the panel's selection readout reports the active domain (part name,
+  triangle count or face/edge selected/total). Selecting in the element domain clears the node/triangle selection and selecting in
   the point domain clears the element bitsets; switching between Face and Edge retains both element bitsets, so a
   mixed element selection stays displayed and highlighted, while switching between the point and element domains
   clears the domain being left. Face/edge clicks replace on a plain click and toggle with `Ctrl`; Triangle mode
@@ -717,8 +727,9 @@ only.
   picks a face behind it.
 - **How to prevent it**: put edge chunks in a product-owned forward-only content scene/pass that draws with depth
   against the face scene and casts no shadow (`BuiltinPipelineDesc::transparent` is the existing path; a layer bit
-  alone cannot split the shadow pass), and pick edges through the generic line query with pixel tolerance
-  (`Picker::pickLine`; `2.8`, `R8`, `T7`).
+  alone cannot split the shadow pass), push faces back with a negative polygon offset and draw edges with
+  `LessEqual` non-writing depth so coincident boundaries appear over faces without exposing hidden edges, and pick
+  edges through the generic line query with pixel tolerance (`Picker::pickLine`; `2.8`, `R8`, `T7`).
 
 ### 6.7 P7 A shared highlight material colours every view
 
@@ -789,8 +800,8 @@ triangle BVH build. Thresholds are recorded with that benchmark, not invented in
 | T2 | Topology map covers all face/edge ordinals and pairs with one document slot; tessellated records resolve to expected `ElementSpan`s; untessellated records have no span; a map that does not fit the paired model is discarded at the document door | `tests/test_brep/TessellationTest.cpp` (`TopologyMapTest.MatchesSpanRangesAgainstThePairedModel`), `tests/test_gui/BrepSelectionTest.cpp` (`AStructuralMismatchDiscardsTheTopologyMapAtTheDocumentDoor`) |
 | T3 | B-rep tessellation emits one solid node and bounded chunk entries; no per-face node/mesh; per-face triangle counts match direct mesh; edge chunks use `Lines` pairs | `tests/test_brep/TessellationTest.cpp` |
 | T4 | Large fixture has geometry leaves bounded by chunk placements and draw count bounded; a hit resolves to the owning face; shared entry placements map to one element and two placement highlight states; 200,000 faces + 200,000 edges select and plan by placement | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_gui/ModelElementsTest.cpp` (`TwoHundredThousandFacesAndEdgesSelectAndPlanByPlacement`); 200k draw-count benchmark remains open |
-| T5 | Partial face/edge selection with one active kind and mixed retained bitsets; pick-kind chords and the structure-panel combo switch modes and update the selection readout; selecting an element and a selected part are mutually exclusive; `Ctrl+A` selects active kind's visible elements; hiding an element's last visible placement removes it from selection; selection survives a `Preserve` edit/scene rebuild while the topology map is valid and clears when the map is replaced or invalidated | `tests/test_gui/BrepSelectionTest.cpp` (`PickKindChordsSwitchTheActiveDomainAndKeepFaceAndEdgeSetsTogether`, `TheStructurePanelShowsAndSwitchesThePickKindAndReadout`, `SelectingAnElementAndASelectedPartAreMutuallyExclusive`, `ARevisionPreservingEditKeepsSelectionWhileInvalidationDropsIt`), `tests/test_gui/ModelElementsTest.cpp` |
-| T6 | `Ctrl+A` over faces and edges adds no overlay and recolours all visible placements by material switch; one-face selection adds one partial overlay; near-full partial selection coalesces contiguous spans; culling/alpha are inherited from the base material | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_gui/ModelElementsTest.cpp` (`SelectionAndHighlightPlanKeepSharedPlacementsIndependent`, `TwoHundredThousandFacesAndEdgesSelectAndPlanByPlacement`) |
+| T5 | Partial face/edge selection with one active kind and mixed retained bitsets; a topology-backed model opens in Face while losing the map returns to Part; pick-kind chords and the structure-panel combo switch modes and update the selection readout; selecting an element and a selected part are mutually exclusive; `Ctrl+A` selects active kind's visible elements; hiding an element's last visible placement removes it from selection; selection survives a `Preserve` edit/scene rebuild while the topology map is valid and clears when the map is replaced or invalidated | `tests/test_gui/BrepSelectionTest.cpp` (`ATopologyBackedModelOpensInFaceAndLosingTheMapReturnsToPart`, `PickKindChordsSwitchTheActiveDomainAndKeepFaceAndEdgeSetsTogether`, `TheStructurePanelShowsAndSwitchesThePickKindAndReadout`, `SelectingAnElementAndASelectedPartAreMutuallyExclusive`, `ARevisionPreservingEditKeepsSelectionWhileInvalidationDropsIt`), `tests/test_gui/ModelElementsTest.cpp` |
+| T6 | `Ctrl+A` over faces and edges adds no overlay and recolours all visible placements by material switch; one-face selection adds one partial overlay; near-full partial selection coalesces contiguous spans; culling/alpha are inherited from the base material; split face/edge scenes carry the face depth offset and edge `LessEqual` non-writing depth state | `tests/test_gui/BrepSelectionTest.cpp` (`VisibleEdgesDrawOverFacesWhileHiddenEdgesStayOccluded`), `tests/test_gui/ModelElementsTest.cpp` (`SelectionAndHighlightPlanKeepSharedPlacementsIndependent`, `TwoHundredThousandFacesAndEdgesSelectAndPlanByPlacement`) |
 | T7 | Face/edge picking finds known elements; hidden placements and untessellated records are not picked; no whole-model triangle BVH at open; edge tolerance picks an edge via generic line query | `tests/test_graphics/PickerTest.cpp`, `tests/test_gui/MeshStudioTest.cpp` (`ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick`) |
 | T8 | Generic kit stays topology-free; document/adapter invalidates the topology map for range-changing edits (or updates records once a remap contract exists); reload replaces model+topology map atomically; `generate_normals` keeps records | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_meshstudio/MeshOperationsTest.cpp` |
 | T9 | Edge element records exist without an `ElementSpan` when `edges` is false; `edges` produces `LineMesh` chunks with `Lines` pairs and edge spans; line entries are omitted from triangle export | `tests/test_brep/TessellationTest.cpp`, `tests/test_graphics/MeshShapeTest.cpp`, `tests/test_meshio/MeshIoTest.cpp` |
@@ -806,9 +817,10 @@ slot revision; installation refuses a map that does not fit the paired model (`T
 `generate_normals` preserves the map and range-changing generic edits invalidate it. MeshStudio's headless
 `ModelDisplay`/`ModelElements` module partitions face and edge placements, builds the bidirectional display map and
 per-placement highlight plan (coalescing contiguous partial spans), and `ModelRenderView` exposes face/edge
-selection, one active pick kind switchable by keys `1`-`4` or the structure panel's pick-kind combo, `Ctrl+A`
-select-all, exclusive point/element selection domains, per-leaf cached highlight bindings and edge-scene picking
-over the generic line query. A headless 200,000-face + 200,000-edge structural case exercises selection and
+selection, one active pick kind (Face by default for a topology-backed model) switchable by keys `1`-`4` or the
+structure panel's pick-kind combo, `Ctrl+A` select-all, exclusive point/element selection domains, per-leaf cached
+highlight bindings, edge-scene picking over the generic line query and face/edge depth state so visible edges draw
+over faces without exposing hidden edges. A headless 200,000-face + 200,000-edge structural case exercises selection and
 highlight planning; the fixed-fixture rendering/open/pick benchmark remains to be measured and recorded.
 
 ### 9.2 Known gaps and backlog

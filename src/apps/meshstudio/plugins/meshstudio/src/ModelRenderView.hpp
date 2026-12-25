@@ -782,6 +782,15 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     vn::sptr<vn::graphics::Material> highlight_;
     /// Edge base material applied to line leaves that declare none (wire colour is view-owned).
     vn::sptr<vn::graphics::Material> edge_material_;
+    /// True once the first topology map has chosen the initial Face pick kind (see buildScene()).
+    bool topology_pick_kind_default_applied_{ false };
+
+    /// Polygon offset pushing faces away from the viewer (reverse-Z: negative) so B-rep edges win coincident depth.
+    inline static constexpr vn::graphics::PolygonOffset kFaceDepthOffset{ -1.0F, -2.0F };
+    /// Face overlay offset in a split scene: closer than the base face, still farther than the coincident edge.
+    inline static constexpr vn::graphics::PolygonOffset kFaceOverlayDepthOffset{ -1.0F, -1.0F };
+    /// Width of the B-rep edge lines in the transparent edge scene, in framebuffer pixels (device-clamped).
+    inline static constexpr float kEdgeLineWidth = 1.5F;
 };
 
 inline void ModelRenderView::applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared)
@@ -1195,9 +1204,17 @@ inline bool ModelRenderView::addOverlay(const vn::sptr<vn::graphics::Geometry>& 
 
     auto state = vn::make_shared<vn::graphics::StateNode>();
     state->setLayers(ModelPickTool::kOverlayLayer);
+    // In a split face/edge scene the base faces sit at kFaceDepthOffset and the edges at zero: a face overlay uses
+    // the intermediate offset so it stays in front of its base face yet behind the edge line drawn over the boundary.
+    // Without an edge scene the usual positive offset lifts the overlay over a face at zero offset.
     vn::graphics::PolygonOffset offset;
-    offset.factor = 1.0f;
-    offset.units  = 1.0f;
+    if (edge_scene_active_ && topology == vn::graphics::Topology::Triangles) {
+        offset = kFaceOverlayDepthOffset;
+    }
+    else {
+        offset.factor = 1.0f;
+        offset.units  = 1.0f;
+    }
     state->setPolygonOffset(offset);
     state->addChild(overlay);
 
@@ -1530,31 +1547,58 @@ inline void ModelRenderView::buildScene()
 {
     const vn::sptr<const vn::brep::TopologyMap> topology = model_ != nullptr ? model_->sharedTopologyMap() : vn::sptr<const vn::brep::TopologyMap>{};
     const bool topology_changed = topology != selection_topology_;
+    bool       active_kind_changed = false;
     if (topology_changed) {
         selection_topology_ = topology;
         element_selection_.resize(topology != nullptr ? topology->faceCount() : 0u,
                                   topology != nullptr ? topology->edgeCount() : 0u);
+        // A topology-backed model is a solid over chunk entries: a click has to address an individual element
+        // immediately, so the first valid map opens in Face mode and a map without topology keeps Part. Removing
+        // the map returns an element mode to Part because face/edge selection is unavailable without it.
+        if (topology != nullptr && !topology_pick_kind_default_applied_) {
+            topology_pick_kind_default_applied_ = true;
+            if (element_selection_.activeKind() == PickKind::Part) {
+                element_selection_.setActiveKind(PickKind::Face);
+                active_kind_changed = true;
+            }
+        }
+        else if (topology == nullptr) {
+            topology_pick_kind_default_applied_ = false;
+            const PickKind kind = element_selection_.activeKind();
+            if (kind == PickKind::Face || kind == PickKind::Edge) {
+                element_selection_.setActiveKind(PickKind::Part);
+                active_kind_changed = true;
+            }
+        }
     }
+    const auto notify_scene_state = [&]() {
+        if (topology_changed) {
+            elementSelectionChanged.trigger(*this);
+        }
+        if (active_kind_changed) {
+            activePickKindChanged.trigger(*this);
+        }
+    };
 
     const vn::models::Model* source = model_ != nullptr ? model_->model() : nullptr;
     if (source == nullptr) {
         display_map_ = ElementDisplayMap{};
-        if (topology_changed) {
-            elementSelectionChanged.trigger(*this);
-        }
+        notify_scene_state();
         return; // 空文档：让 activate() 什么都不呈现，而不是建个空场景。
     }
 
     ModelDisplay display = buildModelDisplay(*source);
     if (display.faces.root == nullptr && display.edges.root == nullptr) {
         display_map_.build(topology, std::move(display.placements));
-        bool changed = topology_changed;
+        const bool topology_or_selection_changed = topology_changed || !element_selection_.empty();
         if (!element_selection_.empty()) {
             element_selection_.clear();
-            changed = true;
         }
-        if (changed) {
+        if (topology_or_selection_changed) {
             elementSelectionChanged.trigger(*this);
+        }
+        if (active_kind_changed) {
+            activePickKindChanged.trigger(*this);
         }
         return;
     }
@@ -1563,16 +1607,12 @@ inline void ModelRenderView::buildScene()
     // `SceneView`（在那儿 setEngine，后端也只绑它），挂到别的 `SceneView` 上的东西屏幕上什么都不会有
     // —— 这正是"打开模型却看不到"的成因（demo_plugin 也是这么写的：`render_control->view()->scene()`）。
     if (control_ == nullptr) {
-        if (topology_changed) {
-            elementSelectionChanged.trigger(*this);
-        }
+        notify_scene_state();
         return;
     }
     view_ = control_->view();
     if (view_ == nullptr) {
-        if (topology_changed) {
-            elementSelectionChanged.trigger(*this);
-        }
+        notify_scene_state();
         return;
     }
 
@@ -1619,20 +1659,43 @@ inline void ModelRenderView::buildScene()
 
     // The opaque face scene is the view's main scene. When both face and edge leaves exist, the edge scene is the
     // product-owned forward-only transparent scene so edges do not cast shadows; an edge-only model draws its line
-    // leaves in the main scene instead.
+    // leaves in the main scene instead. Faces are pushed back by a small polygon offset (reverse-Z: negative moves
+    // away) while edges test LessEqual without writing depth, so an edge on a face boundary wins the depth test
+    // instead of z-fighting with the coincident face, while an edge genuinely behind a face stays hidden.
+    const bool split_edge_scene = display.faces.root != nullptr && display.edges.root != nullptr;
+    vn::sptr<vn::graphics::Node> edge_root = display.edges.root;
+    if (display.edges.root != nullptr) {
+        auto edge_state = vn::make_shared<vn::graphics::StateNode>();
+        if (split_edge_scene) {
+            edge_state->setDepth(vn::graphics::DepthState{ true, false, vn::graphics::CompareOp::LessEqual });
+        }
+        edge_state->setLineWidth(kEdgeLineWidth);
+        edge_state->addChild(display.edges.root);
+        edge_root = edge_state;
+    }
+    vn::sptr<vn::graphics::Node> main_root = display.faces.root;
+    if (split_edge_scene) {
+        auto face_state = vn::make_shared<vn::graphics::StateNode>();
+        face_state->setPolygonOffset(kFaceDepthOffset);
+        face_state->addChild(display.faces.root);
+        main_root = face_state;
+    }
+    else if (main_root == nullptr) {
+        main_root = edge_root;
+    }
+
     auto main_scene = view_->scene();
     main_scene->setName(model_ != nullptr ? model_->title() : vn::String());
-    main_scene->setRoot(display.faces.root != nullptr ? display.faces.root : display.edges.root);
+    main_scene->setRoot(main_root);
     addLighting(*main_scene);
 
-    const bool split_edge_scene = display.faces.root != nullptr && display.edges.root != nullptr;
     edge_scene_active_ = split_edge_scene;
     if (split_edge_scene) {
         if (edge_scene_ == nullptr) {
             edge_scene_ = vn::make_shared<vn::graphics::Scene>();
         }
         edge_scene_->setName(model_ != nullptr ? model_->title() : vn::String());
-        edge_scene_->setRoot(display.edges.root);
+        edge_scene_->setRoot(edge_root);
         if (!edge_scene_->hasLights()) {
             edge_scene_->addLighting(vn::graphics::LightRig::studio());
         }
@@ -1666,9 +1729,7 @@ inline void ModelRenderView::buildScene()
     control_->setRecipe(recipe);
 
     refreshHighlights();
-    if (topology_changed) {
-        elementSelectionChanged.trigger(*this);
-    }
+    notify_scene_state();
 }
 
 inline void ModelRenderView::onModelChanged()
