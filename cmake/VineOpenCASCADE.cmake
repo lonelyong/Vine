@@ -2,18 +2,20 @@
 #
 # Two modules want it for different reasons — `brep` for runtime operations
 # (tessellation), `brepio` for file formats — so the search lives here instead
-# of being repeated in both. Include this file from a module's CMakeLists and
-# call vn_link_opencascade(); including it twice is harmless, the find result is
-# cached and the modules are the same imported targets.
+# of being repeated in both. The top-level CMakeLists includes this file once, so
+# the imported targets OpenCASCADE exports live in the root directory scope and
+# every module below sees the same targets; a module includes it again before
+# calling vn_link_opencascade(), which the guard turns into a no-op.
 include_guard(GLOBAL)
 
 find_package(OpenCASCADE CONFIG QUIET)
 
 if(OpenCASCADE_FOUND)
     set(VN_HAS_OCCT TRUE CACHE INTERNAL "OpenCASCADE was found")
-    # OpenCASCADE publishes its directories as plain variables and relies on directory scope for the include path and for
-    # its imported targets, so only the module that happens to run the lookup inherits them - and this file is guarded to
-    # run once. Both directories are promoted to the cache here and attached to each target in vn_link_opencascade().
+    # OpenCASCADE publishes its directories as plain variables. The upstream config exports imported targets, so the
+    # link names in vn_link_opencascade() resolve per configuration; the vcpkg-shaped config names plain libraries and
+    # relies on these directories. Both are promoted to the cache here and attached to each target in
+    # vn_link_opencascade().
     set(VN_OCCT_INCLUDE_DIR "${OpenCASCADE_INCLUDE_DIR}" CACHE INTERNAL "OpenCASCADE include directory")
     set(VN_OCCT_LIBRARY_DIR "${OpenCASCADE_LIBRARY_DIR}" CACHE INTERNAL "OpenCASCADE library directory")
     set(VN_OCCT_BINARY_DIR "${OpenCASCADE_BINARY_DIR}" CACHE INTERNAL "OpenCASCADE runtime directory")
@@ -42,9 +44,9 @@ function(vn_link_opencascade target module_macro)
     target_compile_definitions(${target} PRIVATE ${module_macro})
 
     # The vcpkg config exports no imported targets: it sets `OpenCASCADE_INCLUDE_DIR` / `OpenCASCADE_LIBRARY_DIR` and
-    # leaves the modules as plain library names. Whatever the package did to its own directory scope is not inherited by
-    # a second module either - `include_guard` above makes the lookup run exactly once, in whatever module happened to
-    # be configured first. Both directories are therefore attached to the target.
+    # leaves the modules as plain library names. The top-level include above makes upstream OpenCASCADE's imported
+    # targets visible to every directory below, so the names below resolve as targets and pick the per-configuration
+    # file; attaching both directories still covers the vcpkg shape (and the include path).
     if(VN_OCCT_INCLUDE_DIR)
         target_include_directories(${target} SYSTEM PRIVATE ${VN_OCCT_INCLUDE_DIR})
     endif()
@@ -63,16 +65,37 @@ function(vn_link_opencascade target module_macro)
         target_link_libraries(${target} PRIVATE TKBO TKBool)
     endif()
 
-    # Runtime: the modules are DLLs, so anything that links the backend has to find the OCCT DLLs when it runs. vcpkg's
-    # applocal step only runs when the project is configured with its toolchain, which a build that merely points
-    # OpenCASCADE_DIR at an installed tree is not, so the OCCT runtime is copied next to the target instead. All targets
-    # share one output directory and the copy is `copy_if_different`, so calling this from several modules is cheap.
-    if(VN_OCCT_BINARY_DIR)
-        file(GLOB VN_OCCT_RUNTIME_DLLS "${VN_OCCT_BINARY_DIR}/TK*.dll")
-        if(VN_OCCT_RUNTIME_DLLS)
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${VN_OCCT_RUNTIME_DLLS} $<TARGET_FILE_DIR:${target}>
-                COMMENT "Copying OpenCASCADE runtime next to ${target}")
+    # Runtime: the modules are shared libraries, so anything that links the backend has to find them when it runs.
+    # Windows: the modules are DLLs and vcpkg's applocal step only runs when the project is configured with its
+    # toolchain, which a build that merely points OpenCASCADE_DIR at an installed tree is not, so the OCCT runtime is
+    # copied next to the target instead. All targets share one output directory and the copy is `copy_if_different`,
+    # so calling this from several modules is cheap.
+    # Unix: the libraries stay in the OCCT installation and the backend targets name that directory in their RPATH
+    # (old dtags, inherited by the modules' own dependencies), so a program that links vn::Brep / vn::BrepIO (or a
+    # plugin that links them) starts from the build or install tree without LD_LIBRARY_PATH. The project's
+    # `CMAKE_BUILD_WITH_INSTALL_RPATH` is ON, so INSTALL_RPATH covers both trees; the existing `$ORIGIN` entries stay
+    # in front so the Vine libraries themselves are still found first.
+    if(WIN32)
+        if(VN_OCCT_BINARY_DIR)
+            file(GLOB VN_OCCT_RUNTIME_DLLS "${VN_OCCT_BINARY_DIR}/TK*.dll")
+            if(VN_OCCT_RUNTIME_DLLS)
+                add_custom_command(TARGET ${target} POST_BUILD
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${VN_OCCT_RUNTIME_DLLS} $<TARGET_FILE_DIR:${target}>
+                    COMMENT "Copying OpenCASCADE runtime next to ${target}")
+            endif()
+        endif()
+    elseif(UNIX AND VN_OCCT_LIBRARY_DIR)
+        get_target_property(_vn_occt_rpath ${target} INSTALL_RPATH)
+        if(NOT _vn_occt_rpath)
+            set(_vn_occt_rpath "${CMAKE_INSTALL_RPATH}")
+        endif()
+        list(APPEND _vn_occt_rpath "${VN_OCCT_LIBRARY_DIR}")
+        set_target_properties(${target} PROPERTIES INSTALL_RPATH "${_vn_occt_rpath}")
+        # The OCCT modules carry no RUNPATH of their own, so their own dependencies (TKShHealing and the rest) are
+        # found only when this target's RPATH is the old, inherited DT_RPATH: DT_RUNPATH is searched for the direct
+        # dependencies alone, which leaves the modules' transitive dependencies unresolved at run time.
+        if(NOT APPLE)
+            target_link_options(${target} PRIVATE "-Wl,--disable-new-dtags")
         endif()
     endif()
 endfunction()

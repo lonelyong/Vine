@@ -98,9 +98,14 @@ therefore never see them and are never forced to build them.
 - An iobase trap (a real defect, fixed): libzip does not support seeking in **compressed** entries, and one
   refused seek poisons the reader — `zip_file_is_seekable()` branches, and an unseekable entry is reopened
   with `zip_fopen_index` (see `../design/iobase-vfs-design.md`).
-- **OCCT runtime must not go into `build/bin`**: do not copy the DLLs; just have
-  `F:/vcpkg/installed/x64-windows/bin` on `PATH`. A vcpkg-toolchain build copies them via applocal; a
-  hand-written glob copy is the wrong approach (it once dumped 50 `TK*.dll` into bin).
+- **OCCT runtime deployment belongs to `vn_link_opencascade` (2026-12-25)**: Windows copies `TK*.dll` next to the
+  backend targets when `VN_OCCT_BINARY_DIR` exists (a build pointing `OpenCASCADE_DIR` at an installed tree gets no
+  vcpkg applocal step); Unix appends `VN_OCCT_LIBRARY_DIR` to the backend targets' `INSTALL_RPATH` with
+  `-Wl,--disable-new-dtags`. The old-dtags switch is load-bearing: the OCCT `.so` files carry no RUNPATH of their
+  own, so plain `DT_RUNPATH` resolves only their direct dependencies and `ldd build/bin/meshstudio` still reports
+  `libTKShHealingd.so.8.0` / `libTKG3dd.so.8.0` missing; `DT_RPATH` is inherited down the loader chain and finds
+  them. `CMAKE_BUILD_WITH_INSTALL_RPATH` is ON, so the install-tree RPATH is the build-tree RPATH too. Do not copy
+  the `.so` files into `build/lib` / `build/bin`.
 - **Manifest mode and the global install cannot be combined**: the manifest was renamed `_vcpkg.json` (CMake /
   vcpkg only recognise `vcpkg.json`, so renaming it turns manifest mode off), and the dependency declarations
   stay inside for CI; this machine's `CMAKE_TOOLCHAIN_FILE=F:/vcpkg/scripts/buildsystems/vcpkg.cmake` is written

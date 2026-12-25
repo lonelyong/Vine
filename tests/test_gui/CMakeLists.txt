@@ -157,6 +157,10 @@ target_link_libraries(${TEST_NAME}
     # The algorithms those cases run through the plugin's real commands: the kit, compiled once and linked exactly
     # as the plugin links it (its include root is what makes meshstudio/kit/*.hpp resolvable).
     meshstudio::Kit
+    # The STEP format cases build their fixture through the same construction and exporter the product reads with,
+    # and drive the same STEP precision header the plugin registers (`StepFormat.hpp`).
+    vn::Brep
+    vn::BrepIO
     # The RobotStudio cases drive the product's real view over the product's real file rules: the device case opens
     # the shared .rsdev fixture through the kit, so the suite needs exactly what the plugin links.
     robotstudio::Kit)

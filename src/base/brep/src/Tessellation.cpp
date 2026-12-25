@@ -1,5 +1,10 @@
 #include <vine/brep/Tessellation.hpp>
 
+#include <cstdint>
+#include <exception>
+#include <utility>
+#include <vector>
+
 #if defined(VN_BREP_HAS_OCCT)
 #    include <BRepMesh_IncrementalMesh.hxx>
 #    include <BRep_Tool.hxx>
@@ -23,11 +28,11 @@
 #    include <gp_Pnt.hxx>
 #    include <gp_Trsf.hxx>
 #    include <gp_XYZ.hxx>
-
-#    include <cstdint>
-#    include <exception>
-#    include <utility>
 #endif
+
+#include <vine/models/Model.hpp>
+
+#include "FaceTessellation.hpp"
 
 VN_BREP_NS_BEGIN
 
@@ -126,8 +131,10 @@ void appendFaceNormals(const TopoDS_Face&                     face,
 
 #endif // defined(VN_BREP_HAS_OCCT)
 
-vn::sptr<vn::models::TriangleMesh>
-tessellate(const vn::models::BrepShape& shape, const TessellationOptions& options)
+namespace detail {
+
+std::vector<FaceTriangulation>
+tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& options)
 {
 #if defined(VN_BREP_HAS_OCCT)
     const TopoDS_Shape* const solid = shape.shape();
@@ -150,9 +157,8 @@ tessellate(const vn::models::BrepShape& shape, const TessellationOptions& option
         NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
         TopExp::MapShapes(*solid, TopAbs_FACE, faces);
 
-        vn::models::Vec3fArray   positions;
-        vn::models::UInt32Array indices;
-        vn::models::Vec3fArray   normals;
+        std::vector<FaceTriangulation> blocks;
+        blocks.reserve(static_cast<std::size_t>(faces.Extent()));
 
         for (int face_index = 1; face_index <= faces.Extent(); ++face_index) {
             const TopoDS_Face face = TopoDS::Face(faces.FindKey(face_index));
@@ -162,13 +168,18 @@ tessellate(const vn::models::BrepShape& shape, const TessellationOptions& option
             if (triangulation.IsNull()) {
                 continue; // a face the mesher could not triangulate contributes nothing
             }
+            if (triangulation->NbTriangles() == 0) {
+                continue; // no triangle means no drawable face: an empty block would make an invalid mesh
+            }
 
-            const auto base = static_cast<std::uint32_t>(positions.size());
+            FaceTriangulation block;
+            block.positions.reserve(static_cast<std::size_t>(triangulation->NbNodes()));
+            block.indices.reserve(static_cast<std::size_t>(triangulation->NbTriangles()) * 3u);
 
             for (int node = 1; node <= triangulation->NbNodes(); ++node) {
                 gp_Pnt vertex = triangulation->Node(node);
                 vertex.Transform(location.Transformation());
-                positions.emplace_back(static_cast<float>(vertex.X()), static_cast<float>(vertex.Y()), static_cast<float>(vertex.Z()));
+                block.positions.emplace_back(static_cast<float>(vertex.X()), static_cast<float>(vertex.Y()), static_cast<float>(vertex.Z()));
             }
 
             for (int triangle_index = 1; triangle_index <= triangulation->NbTriangles(); ++triangle_index) {
@@ -181,27 +192,19 @@ tessellate(const vn::models::BrepShape& shape, const TessellationOptions& option
                     std::swap(first, second); // the winding follows the face, not the surface
                 }
 
-                indices.push_back(base + static_cast<std::uint32_t>(first - 1));
-                indices.push_back(base + static_cast<std::uint32_t>(second - 1));
-                indices.push_back(base + static_cast<std::uint32_t>(third - 1));
+                block.indices.push_back(static_cast<std::uint32_t>(first - 1));
+                block.indices.push_back(static_cast<std::uint32_t>(second - 1));
+                block.indices.push_back(static_cast<std::uint32_t>(third - 1));
             }
 
             if (options.compute_normals) {
-                appendFaceNormals(face, triangulation, location, normals);
+                appendFaceNormals(face, triangulation, location, block.normals);
             }
+
+            blocks.push_back(std::move(block));
         }
 
-        if (indices.empty()) {
-            return {};
-        }
-
-        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
-        mesh->setPositions(std::move(positions));
-        mesh->setIndices(std::move(indices));
-        if (options.compute_normals) {
-            mesh->setNormals(std::move(normals));
-        }
-        return mesh;
+        return blocks;
     }
     catch (const Standard_Failure&) {
         return {}; // a backend failure is "no mesh", the same answer as no backend
@@ -213,10 +216,105 @@ tessellate(const vn::models::BrepShape& shape, const TessellationOptions& option
     (void)shape;
     (void)options;
 
-    // Nothing is produced without the backend. The contract in the header names the two causes of a null mesh;
-    // hasBackend() tells a build-level cause from an input-level one.
+    // Nothing is produced without the backend. hasBackend() tells a build-level cause from an input-level one.
     return {};
 #endif
+}
+
+} // namespace detail
+
+vn::sptr<vn::models::TriangleMesh>
+tessellate(const vn::models::BrepShape& shape, const TessellationOptions& options)
+{
+    try {
+        const std::vector<detail::FaceTriangulation> faces = detail::tessellateFaces(shape, options);
+
+        std::size_t position_count = 0u;
+        std::size_t index_count    = 0u;
+        std::size_t normal_count   = 0u;
+        for (const detail::FaceTriangulation& face : faces) {
+            position_count += face.positions.size();
+            index_count += face.indices.size();
+            normal_count += face.normals.size();
+        }
+        if (index_count == 0u) {
+            return {};
+        }
+
+        // The one merged mesh keeps the per-face blocks back to back: each block's positions land at a fixed
+        // base and its zero-based indices are shifted by that base, which is what makes the merged mesh identical
+        // to one triangulated in this space in the first place.
+        vn::models::Vec3fArray   positions;
+        vn::models::UInt32Array  indices;
+        vn::models::Vec3fArray   normals;
+        positions.reserve(position_count);
+        indices.reserve(index_count);
+        normals.reserve(normal_count);
+
+        for (const detail::FaceTriangulation& face : faces) {
+            const auto base = static_cast<std::uint32_t>(positions.size());
+            positions.insert(positions.end(), face.positions.begin(), face.positions.end());
+            for (const std::uint32_t index : face.indices) {
+                indices.push_back(base + index);
+            }
+            normals.insert(normals.end(), face.normals.begin(), face.normals.end());
+        }
+
+        auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+        mesh->setPositions(std::move(positions));
+        mesh->setIndices(std::move(indices));
+        if (options.compute_normals) {
+            mesh->setNormals(std::move(normals));
+        }
+        return mesh;
+    }
+    catch (const std::exception&) {
+        return {};
+    }
+}
+
+vn::sptr<vn::models::Model>
+modelFromBrep(const vn::models::BrepShape& shape, const TessellationOptions& options)
+{
+    try {
+        std::vector<detail::FaceTriangulation> faces = detail::tessellateFaces(shape, options);
+        if (faces.empty()) {
+            return {};
+        }
+
+        std::vector<vn::models::Model::Entry> entries;
+        entries.reserve(faces.size());
+
+        std::vector<vn::models::Model::Node> nodes(1u);
+        vn::models::Model::Node& root = nodes.front();
+        root.name = shape.name();
+        root.meshes.reserve(faces.size());
+
+        for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
+            detail::FaceTriangulation& face = faces[face_index];
+
+            auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+            mesh->setPositions(std::move(face.positions));
+            mesh->setIndices(std::move(face.indices));
+            if (options.compute_normals) {
+                mesh->setNormals(std::move(face.normals));
+            }
+
+            vn::models::Model::Entry entry;
+            entry.mesh = std::move(mesh);
+            entries.push_back(std::move(entry));
+            root.meshes.push_back(static_cast<std::uint32_t>(face_index));
+        }
+
+        auto model = vn::make_shared<vn::models::Model>();
+        model->setRoot(0u);
+        model->setNodes(std::move(nodes));
+        model->setMeshes(std::move(entries));
+        return model;
+    }
+    catch (const std::exception&) {
+        return {}; // allocation failure is "no model", the same answer as no backend
+    }
 }
 
 VN_BREP_NS_END

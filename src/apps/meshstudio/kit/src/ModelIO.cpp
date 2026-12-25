@@ -3,10 +3,71 @@
 #include <utility>
 #include <vector>
 
+#include <vine/brep/Tessellation.hpp>
+#include <vine/brepio/BrepFormat.hpp>
+#include <vine/brepio/BrepLoader.hpp>
 #include <vine/meshio/MeshExporter.hpp>
+#include <vine/progress/ProgressScope.hpp>
 
 namespace meshstudio::kit
 {
+
+namespace
+{
+
+/// Share of a B-rep load's scale the file read owns before face tessellation starts; the rest belongs to conversion.
+constexpr double kBrepReadShare = 0.4;
+
+/**
+ * @brief Reads a B-rep file into a mesh model, releasing the solid as soon as the faces are meshed.
+ *
+ * @details
+ * - A fresh `BrepLoader` per read: its content cache dies with the call, and `clearCache()` drops the solid right
+ *   after `modelFromBrep()` copied the face geometry into the mesh model - no `BrepShape` outlives the read
+ *   (`meshstudio.md` 2.21).
+ * - Progress is two bands of @p progress: the read owns `kBrepReadShare`, the face tessellation owns the rest. The
+ *   reader has no cancellation seam of its own, so a stop is observed before the read starts and between the read
+ *   and the tessellation.
+ *
+ * @param input    File to read; `BrepLoader` selects the reader by its extension.
+ * @param options  Deflection, angle and normal production for the per-face tessellation.
+ * @param progress Portion of the caller's scale the read reports into, consumed.
+ * @return The model, or the failure class: `Unsupported` without a backend, `NotFound` / `IoFailure` / `InvalidData`
+ *         from the reader or from a file that produced no triangulated face, `Cancelled` when asked to stop.
+ */
+vn::io::Result<vn::sptr<vn::models::Model>> loadBrepModel(const std::filesystem::path& input,
+                                                           const vn::brep::TessellationOptions& options,
+                                                           vn::progress::ProgressRange progress)
+{
+    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
+    if (scope.isCancelled()) {
+        return vn::io::IoError::Cancelled;
+    }
+
+    vn::sptr<vn::models::Model> model;
+    {
+        vn::brepio::BrepLoader loader;
+        auto                    loaded = loader.load(input);
+        (void)scope.next(kBrepReadShare); // the read band reports once the file read returned
+        if (!loaded) {
+            return loaded.error();
+        }
+        if (scope.isCancelled()) {
+            return vn::io::IoError::Cancelled;
+        }
+
+        vn::progress::ProgressRange tessellation = scope.next(1.0 - kBrepReadShare);
+        model                                    = vn::brep::modelFromBrep(*loaded.value(), options);
+        loader.clearCache(); // the solid is no longer needed once the face meshes hold its geometry
+        tessellation.complete();
+    }
+    if (model == nullptr) {
+        return vn::io::IoError::InvalidData;
+    }
+    return model;
+}
+
+} // namespace
 
 vn::String pathText(const std::filesystem::path& path)
 {
@@ -34,6 +95,20 @@ vn::meshio::MeshFormat formatFromName(const vn::String& name)
 
 vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress)
 {
+    return loadModel(input, vn::brep::TessellationOptions{}, std::move(progress));
+}
+
+vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input,
+                                                       const vn::brep::TessellationOptions& brep_tessellation,
+                                                       vn::progress::ProgressRange progress)
+{
+    // The B-rep format table decides: `formatFromPath()` names a B-rep format whether or not this build has the
+    // backend, and `loadBrepModel()` answers Unsupported when it does not - the same answer a mesh loader gives for a
+    // format it cannot read. Mesh and B-rep suffixes do not overlap, so the two tables never compete.
+    if (vn::brepio::formatFromPath(input) != vn::brepio::BrepFormat::Unknown) {
+        return loadBrepModel(input, brep_tessellation, std::move(progress));
+    }
+
     // The loader has the byte-level progress AND cancellation seam of its own now, so this is one pass-through: the
     // range is the loader's, and it is the first place a read reports anything finer than "done".
     vn::meshio::MeshLoader loader(loadOptions());

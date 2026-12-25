@@ -52,3 +52,16 @@
   over the caller's range (never from a step's message, per ADR-2026-12-05 `D14`) and answers not-ok, and the command
   maps its own `context->isCancelled()` to `Cancelled` (exit 130) before the failure mapping
   (`meshstudio.md` C16 / T32).
+- **STEP opens through the `model` type's readable `step` format (`stp`, `step`)**, registered only while
+  `vn::brepio::BrepLoader::supportedExtensions()` is non-empty. `StepFormat.hpp` (header-only so `test_gui` drives it)
+  owns the registration, the precision keys `meshstudio.step.deflection` / `meshstudio.step.angle` (product tab
+  `Mesh Studio` → group `STEP`, defaults from `vn::brep::TessellationOptions`), and `stepTessellationOptions()` (values
+  outside finite/positive fall back to the brep defaults). `kit::loadModel()` routes a B-rep suffix through
+  `BrepLoader` + `modelFromBrep()`: loader local to the call, `clearCache()` right after the conversion, so the
+  `BrepShape` is released before the model returns; progress is two bands (read 0.4, tessellation 0.6), cancellation
+  only before the read and between the bands (OCCT has no stop seam) (`meshstudio.md` 2.21 / F19 / C20-C21).
+- **OCCT runtime on Linux**: `vn_link_opencascade` appends `VN_OCCT_LIBRARY_DIR` to the backend targets'
+  `INSTALL_RPATH` and adds `-Wl,--disable-new-dtags` (inherited `DT_RPATH`). The switch is load-bearing: the OCCT
+  `.so` files carry no RUNPATH, so plain `DT_RUNPATH` leaves `libTKShHealingd.so.8.0` and `libTKG3dd.so.8.0`
+  unresolved when running `build/bin/meshstudio`; `CMAKE_BUILD_WITH_INSTALL_RPATH` is ON, so one property covers both
+  trees. Do not copy the OCCT `.so` files into `build/lib`.

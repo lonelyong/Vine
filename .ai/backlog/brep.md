@@ -9,3 +9,10 @@
 - **Trigger**: a concrete need appears (a robot link's difference, an assembly fuse, a capsule).
 - **What**: `TKBO` / `TKBool`, switched on through `vn_link_opencascade(... BOOLEANS)`; not introduced before the need
   appears.
+
+## 2. Edges and vertices in the model conversion
+
+- **Trigger**: a consumer needs B-rep edges or vertices as model data (wireframe display, edge highlight, vertex
+  picking).
+- **What**: `modelFromBrep()` carries faces only, one mesh entry per face; edges and vertices would become further
+  entries built from the same topology walk.

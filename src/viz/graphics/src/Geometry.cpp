@@ -10,8 +10,10 @@
 #include <utility>
 #include <vector>
 
+#include <vine/brep/Tessellation.hpp>
 #include <vine/geom/spatial/BvhBuilder.hpp>
 #include <vine/geom/spatial/SolidTessellation.hpp>
+#include <vine/models/BrepShape.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/Primitive.hpp>
@@ -751,6 +753,12 @@ sptr<Geometry> geometryFromShape(const vn::models::Shape& shape)
     // `tessellateSolid`, and the mesh helper triangulates the polygon kinds at this same boundary.
     if (const auto* mesh = obj_cast<vn::models::Mesh>(&shape)) {
         return geometryFromShapeMesh(*mesh);
+    }
+    if (const auto* brep = obj_cast<vn::models::BrepShape>(&shape)) {
+        // A B-rep owns no vertices either: the module's one tessellation (`vn::brep::tessellate()`) renders it with
+        // the default quality, and the mesh it builds is handed over exactly like a mesh shape's would be.
+        const auto mesh = vn::brep::tessellate(*brep);
+        return mesh ? geometryFromShapeMesh(*mesh) : sptr<Geometry>();
     }
     if (const auto* primitive = obj_cast<vn::models::Primitive>(&shape)) {
         // The five analytic solids are a closed set: a primitive outside it draws nothing here, and the visitor is then

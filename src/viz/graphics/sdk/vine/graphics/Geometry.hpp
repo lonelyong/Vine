@@ -1244,7 +1244,7 @@ VN_GRAPHICS_API sptr<Buffer<float>> packAttribute(std::span<const vn::math::Vec2
 VN_GRAPHICS_API sptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uint32_t> indices);
 
 /**
- * @brief Builds a Geometry from a triangle-mesh shape, or from an analytic primitive.
+ * @brief Builds a Geometry from a triangle-mesh shape, an analytic primitive, or a B-rep solid.
  *
  * @details
  * - A MESH shares its positions, normals, texture coordinates AND indices with the geometry - the geometry
@@ -1252,7 +1252,10 @@ VN_GRAPHICS_API sptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uin
  * - An analytic primitive (`vn::models::Primitive`) owns no vertices, so it is triangulated at this boundary
  *   (`tessellateSolid`) and the resulting mesh is shared exactly like a mesh shape's would be; the consumer therefore
  *   keeps the geometry, not the temporary mesh. An unusable primitive yields null.
- * - Shapes that are neither (BRep, point cloud, ...) are not convertible and yield null. This is the bridge that lets
+ * - A B-rep solid (`vn::models::BrepShape`) owns no vertices either: it is tessellated at this boundary through
+ *   `vn::brep::tessellate()` with its default options, and the resulting mesh is shared the same way. A build without
+ *   the OpenCASCADE backend, or a solid holding no shape, yields null.
+ * - Shapes beyond these three (a point cloud, ...) are not convertible and yield null. This is the bridge that lets
  *   Shape live purely in the geometry module while Geometry stays vertex-data only.
  *
  * @note

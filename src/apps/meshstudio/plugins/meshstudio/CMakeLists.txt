@@ -30,10 +30,12 @@ set_target_properties(${MESHSTUDIO_TARGET} PROPERTIES
 # vn::Graphics: the view IS the renderer (ModelRenderView): its own render control and its own SceneView on it,
 #               and the Geometry/Scene/Material a mesh becomes. Not a second render session - see the class note.
 # vn::MeshIO: MeshLoader, for the opener that reads a mesh file (the "parsed from disk" half of the payload story).
+# vn::Brep: the TessellationOptions precision the STEP format's reader hands the kit (`StepFormat.hpp`).
+# vn::BrepIO: BrepLoader::supportedExtensions(), which decides whether the STEP format is offered at all.
 # vn::Logging: VN_LOGW for the "opener refused" paths.
 # No ImageIO/System here, so the RPATH note in VinePluginHelper.cmake has nothing to catch.
 target_link_libraries(${MESHSTUDIO_TARGET} PRIVATE meshstudio::Kit vn::Appfw vn::Geom vn::Models vn::Graphics
-    vn::Logging vn::MeshIO Qt6::Core Qt6::Gui Qt6::Widgets)
+    vn::Logging vn::MeshIO vn::Brep vn::BrepIO Qt6::Core Qt6::Gui Qt6::Widgets)
 
 # The plugin's own UI text: res/translations/meshstudio_<locale>.ts, compiled into :/i18n/meshstudio_<locale>.qm.
 # The loader installs it before load() runs and removes it on unload; the id here is the tr() context and the

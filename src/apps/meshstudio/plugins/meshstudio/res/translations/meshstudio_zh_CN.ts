@@ -279,5 +279,37 @@
         <source>This document&apos;s source cannot be read</source>
         <translation>这份文档的来源无法读取</translation>
     </message>
+    <message>
+        <source>Mesh Studio</source>
+        <translation>Mesh Studio</translation>
+    </message>
+    <message>
+        <source>Mesh Studio settings</source>
+        <translation>Mesh Studio 设置</translation>
+    </message>
+    <message>
+        <source>STEP</source>
+        <translation>STEP</translation>
+    </message>
+    <message>
+        <source>Tessellation precision used before a STEP model is opened</source>
+        <translation>打开 STEP 模型前使用的细分精度</translation>
+    </message>
+    <message>
+        <source>Linear deflection</source>
+        <translation>线性偏差</translation>
+    </message>
+    <message>
+        <source>Maximum distance between a curved face and its triangles, in model units</source>
+        <translation>曲面与其三角形之间的最大距离，单位为模型单位</translation>
+    </message>
+    <message>
+        <source>Angular deflection</source>
+        <translation>角度偏差</translation>
+    </message>
+    <message>
+        <source>Maximum angle between the normals of adjacent triangles, in radians</source>
+        <translation>相邻三角形法线之间的最大夹角，单位为弧度</translation>
+    </message>
 </context>
 </TS>

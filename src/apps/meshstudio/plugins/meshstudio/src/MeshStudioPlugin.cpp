@@ -23,6 +23,7 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/async/DetachedTask.hpp>
+#include <vine/brepio/BrepLoader.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/meshio/MeshFormat.hpp>
@@ -35,6 +36,7 @@
 #include "ModelPayload.hpp"
 #include "ModelRenderView.hpp"
 #include "LaunchedFiles.hpp"
+#include "StepFormat.hpp"
 #include "StructurePanel.hpp"
 
 namespace meshstudio
@@ -77,6 +79,14 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
     }
 
     registerDocumentSurface(*app);
+
+    // The STEP precision settings are read by the STEP format's reader when an open starts, so they exist before
+    // any document can be opened (`meshstudio.md` 2.21).
+    if (auto* registry = context->configRegistry(); registry != nullptr) {
+        if (!registerStepPrecision(*registry)) {
+            VN_LOGW("meshstudio: the STEP precision settings were not registered (already taken)");
+        }
+    }
 
     if (vn::appfw::StartupProgress* progress = vn::appfw::StartupProgress::current(); progress != nullptr) {
         progress->setLabel(vn::appfw::translate("meshstudio", "Preparing Mesh Studio"));
@@ -266,6 +276,17 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
         };
         if (!documents->registerFormat(format)) {
             VN_LOGW("meshstudio: the '{}' format for 'model' was not registered", format.name.as_std_str());
+        }
+    }
+
+    // The B-rep formats: registered only when this build links the OpenCASCADE backend, because a picker must not
+    // offer a file the reader would refuse (brepio's own rule). The reader turns the file into one mesh entry per
+    // face through `readModelFile()`, which releases the BrepShape as soon as the meshes own the geometry
+    // (`meshstudio.md` 2.21).
+    if (!vn::brepio::BrepLoader::supportedExtensions().empty()) {
+        vn::appfw::DocumentFormatRegistration step_format = stepFormatRegistration(app.configManager());
+        if (!documents->registerFormat(step_format)) {
+            VN_LOGW("meshstudio: the 'step' format for 'model' was not registered");
         }
     }
 }

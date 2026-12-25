@@ -17,7 +17,13 @@
 #include <string>
 #include <vector>
 
+#include <vine/Object.hpp>
 #include <vine/Ptr.hpp>
+#include <vine/brep/Backend.hpp>
+#include <vine/brep/Construction.hpp>
+#include <vine/brep/Tessellation.hpp>
+#include <vine/brepio/BrepExporter.hpp>
+#include <vine/brepio/BrepFormat.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
@@ -28,9 +34,11 @@
 #include <meshstudio/kit/MergeOperation.hpp>
 #include <meshstudio/kit/Operations.hpp>
 #include <meshstudio/kit/SimplifyOperation.hpp>
+#include <vine/models/BrepShape.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
+#include <vine/models/Sphere.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
 namespace
@@ -126,6 +134,44 @@ class MeshOperationsTest : public ::testing::Test {
 
     std::filesystem::path root_;
 };
+
+/**
+ * @brief Writes a sphere as a STEP file, or answers an empty path when this build has no B-rep backend.
+ *
+ * @param root   Directory the file is written into.
+ * @param radius Sphere radius, in model units.
+ * @return The written path, or an empty path when there is no backend or the export failed.
+ */
+std::filesystem::path writeSphereStep(const std::filesystem::path& root, const float radius = 2.0f)
+{
+    const std::filesystem::path            path  = root / "sphere.step";
+    const vn::sptr<vn::models::BrepShape> solid = vn::brep::makeBrep(vn::models::Sphere(radius));
+    if (solid == nullptr) {
+        return {};
+    }
+    vn::brepio::BrepExporter exporter;
+    if (exporter.exportAs(*solid, vn::brepio::BrepFormat::Step, path) != vn::io::IoError::Ok) {
+        return {};
+    }
+    return path;
+}
+
+/**
+ * @brief The triangles every mesh entry of @p model draws together.
+ *
+ * @param model Model to count; borrowed.
+ * @return The summed triangle count over its triangle-mesh entries.
+ */
+std::size_t totalTriangles(const vn::models::Model& model)
+{
+    std::size_t triangles = 0;
+    for (const vn::models::Model::Entry& entry : model.meshes()) {
+        if (const auto* mesh = vn::obj_cast<vn::models::TriangleMesh>(entry.mesh.get())) {
+            triangles += mesh->triangleCount();
+        }
+    }
+    return triangles;
+}
 
 TEST_F(MeshOperationsTest, ConvertsObjToAsciiStl)
 {
@@ -1290,6 +1336,90 @@ TEST_F(MeshOperationsTest, CancellingALoadDuringTheBuildAnswersCancelledAndRetur
     auto loaded = loader.load(input, trace.start());
     EXPECT_FALSE(loaded.ok());
     EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
+}
+
+// A STEP file is a B-rep: the loader reads it through brepio and hands back the per-face mesh model; the BrepShape
+// itself is released inside the load, so the model holds meshes alone (meshstudio.md 2.21).
+TEST_F(MeshOperationsTest, ReadsAStepFileIntoOneMeshEntryPerFace)
+{
+    const std::filesystem::path input = writeSphereStep(root_);
+    if (input.empty()) {
+        GTEST_SKIP() << "this build has no B-rep backend";
+    }
+
+    auto loaded = kit::loadModel(input);
+    ASSERT_TRUE(loaded.ok()) << vn::io::ioErrorName(loaded.error());
+    auto model = loaded.take();
+    ASSERT_NE(model.get(), nullptr);
+    ASSERT_EQ(model->nodes().size(), std::size_t{ 1 });
+    ASSERT_FALSE(model->meshes().empty());
+    EXPECT_EQ(model->nodes().front().meshes.size(), model->meshes().size()) << "the root draws every face entry";
+    for (const vn::models::Model::Entry& entry : model->meshes()) {
+        const auto* mesh = vn::obj_cast<vn::models::TriangleMesh>(entry.mesh.get());
+        ASSERT_NE(mesh, nullptr);
+        EXPECT_GT(mesh->triangleCount(), std::size_t{ 0 });
+        EXPECT_EQ(mesh->normals().size(), mesh->positions().size()) << "the default tessellation produces normals";
+        EXPECT_EQ(entry.material, nullptr);
+    }
+    EXPECT_GT(totalTriangles(*model), std::size_t{ 0 });
+}
+
+// The precision is the caller's: deflection and angle both reach the per-face tessellation, so the configured values
+// set before the open trade triangle count against how closely the curved face is followed.
+TEST_F(MeshOperationsTest, ReadsAStepFileWithThePrecisionItIsGiven)
+{
+    const std::filesystem::path input = writeSphereStep(root_);
+    if (input.empty()) {
+        GTEST_SKIP() << "this build has no B-rep backend";
+    }
+
+    const auto triangles_with = [&](const vn::brep::TessellationOptions& options) {
+        auto loaded = kit::loadModel(input, options);
+        EXPECT_TRUE(loaded.ok()) << vn::io::ioErrorName(loaded.error());
+        return loaded ? totalTriangles(*loaded.value()) : std::size_t{ 0 };
+    };
+
+    const std::size_t coarse          = triangles_with(vn::brep::TessellationOptions{ 2.0, 2.0, true });
+    const std::size_t fine_deflection = triangles_with(vn::brep::TessellationOptions{ 0.02, 2.0, true });
+    const std::size_t fine_angle      = triangles_with(vn::brep::TessellationOptions{ 2.0, 0.05, true });
+
+    ASSERT_GT(coarse, std::size_t{ 0 });
+    EXPECT_GT(fine_deflection, coarse) << "deflection controls the chord error";
+    EXPECT_GT(fine_angle, coarse) << "angle controls the normal deviation";
+}
+
+// A stop requested before the read starts is answered as Cancelled, the same contract the mesh loader carries.
+TEST_F(MeshOperationsTest, CancellingAStepLoadAnswersCancelled)
+{
+    const std::filesystem::path input = writeSphereStep(root_);
+    if (input.empty()) {
+        GTEST_SKIP() << "this build has no B-rep backend";
+    }
+
+    ProgressTrace trace;
+    trace.source().request_stop();
+
+    auto loaded = kit::loadModel(input, vn::brep::TessellationOptions{}, trace.start());
+    EXPECT_FALSE(loaded.ok());
+    EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
+}
+
+// The headless conversion goes through the same loader, so a STEP input becomes a mesh file with no extra code.
+TEST_F(MeshOperationsTest, ConvertsAStepInputToStl)
+{
+    const std::filesystem::path input = writeSphereStep(root_);
+    if (input.empty()) {
+        GTEST_SKIP() << "this build has no B-rep backend";
+    }
+
+    kit::ConvertOptions options;
+    options.input  = input;
+    options.output = root_ / "sphere.stl";
+
+    const kit::OperationResult result = kit::convert(options);
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(std::filesystem::exists(options.output));
+    EXPECT_GT(std::filesystem::file_size(options.output), std::size_t{ 84 }) << "a binary STL larger than its header";
 }
 
 } // namespace

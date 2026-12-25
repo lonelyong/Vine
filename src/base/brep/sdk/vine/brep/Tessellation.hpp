@@ -4,6 +4,7 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/models/BrepShape.hpp>
+#include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
 #include "Backend.hpp"
@@ -47,5 +48,33 @@ struct TessellationOptions {
  */
 [[nodiscard]] VN_BREP_API vn::sptr<vn::models::TriangleMesh>
 tessellate(const vn::models::BrepShape& shape, const TessellationOptions& options = {});
+
+/**
+ * @brief Converts a B-rep solid into a model with one mesh entry per face.
+ *
+ * @details
+ * - The model holds one root node (index 0) named after the solid's `name()`, and its `meshes` list names every
+ *   entry in face order: one entry per face that produced triangles.
+ * - Each entry's mesh is a `TriangleMesh` in the solid's own space - nothing is placed, scaled or transformed - with
+ *   zero-based vertex indices and, when `compute_normals` is set, one normal per vertex. `Entry::material` is null
+ *   because a B-rep declares no material.
+ * - Faces are meshed by the same pass as tessellate(): `deflection` and `angle` mean the same thing, vertices are
+ *   not welded across a face seam, and each face's index stream is wound counter-clockwise as the face sees it.
+ * - Edges and vertices of the B-rep are not converted: the model carries face geometry only.
+ * - A face the mesher could not triangulate, or whose triangulation holds no triangle, contributes no entry; the
+ *   entries that remain keep face order.
+ * - Failure is a null model: this build has no backend (ask hasBackend()), the solid holds no shape, or the solid
+ *   produced no triangulated face.
+ *
+ * @note
+ * - The backend body is compiled only when the backend is found (`VN_BREP_HAS_OCCT`); a build without it returns a
+ *   null model and reports false from hasBackend().
+ *
+ * @param shape   The solid to convert.
+ * @param options Deflection, angular tolerance and normal production for each face.
+ * @return The model holding the face entries, or null when nothing was produced.
+ */
+[[nodiscard]] VN_BREP_API vn::sptr<vn::models::Model>
+modelFromBrep(const vn::models::BrepShape& shape, const TessellationOptions& options = {});
 
 VN_BREP_NS_END

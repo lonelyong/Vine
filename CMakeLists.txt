@@ -105,6 +105,12 @@ include(VineTranslate)
 include(VineGlslang)
 vn_provide_glslang()
 
+# vn_link_opencascade(): the ONE OpenCASCADE probe for the B-rep backend (see cmake/VineOpenCASCADE.cmake). Included at
+# the TOP LEVEL on purpose: an IMPORTED target is directory-scoped, so one created inside the module that runs
+# find_package first (brep) would be invisible to brepio and the tests, which would then link plain library names and
+# pick the wrong configuration from a shared library directory.
+include(VineOpenCASCADE)
+
 # vn_compile_options() / vn_directory_compile_options(): the ONE statement of the options every target built from this
 # repository's own sources needs, including the enum-switch warning the SDK's closed-set mappings are enforced by
 # (see cmake/VineCompileOptions.cmake, review 42 F1). Included at the top level because a variable is directory-scoped:

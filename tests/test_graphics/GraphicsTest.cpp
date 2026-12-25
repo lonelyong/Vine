@@ -9,6 +9,8 @@
 #include <vine/Buffer.hpp>
 #include <vine/Color.hpp>
 #include <vine/Colorf.hpp>
+#include <vine/brep/Backend.hpp>
+#include <vine/brep/Construction.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/geom/spatial/Ray.hpp>
 #include <vine/graphics/AxesMarker.hpp>
@@ -50,6 +52,7 @@
 #include <vine/imaging/PixelFormat.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/models/Box.hpp>
+#include <vine/models/BrepShape.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -12428,6 +12431,29 @@ TEST(GeometryTest, ConverterTessellatesAnAnalyticBox)
     ASSERT_EQ(geom->primitiveCount(), 1u);
     EXPECT_TRUE(geom->primitive(0)->isIndexed());
     EXPECT_EQ(geom->primitive(0)->indices.span().size(), 36u);
+}
+
+TEST(GeometryTest, ConverterTessellatesABrepSolid)
+{
+    // A BrepShape owns no vertices either: geometryFromShape() tessellates it at this boundary through
+    // vn::brep::tessellate(), so the renderer sees the same indexed triangle draw a mesh shape would state.
+    const vn::models::BrepShape empty;
+    EXPECT_EQ(geometryFromShape(empty).get(), nullptr) << "a solid with no shape has nothing to tessellate";
+
+    if (!vn::brep::hasBackend()) {
+        GTEST_SKIP() << "a B-rep has no triangles without the OpenCASCADE backend";
+    }
+
+    const auto solid = vn::brep::makeBrep(vn::models::Box(2.0f, 4.0f, 6.0f));
+    ASSERT_NE(solid.get(), nullptr);
+
+    const auto geom = geometryFromShape(*solid);
+    ASSERT_NE(geom.get(), nullptr);
+    EXPECT_GT(geom->positionCount(), 0u);
+    EXPECT_EQ(geom->normalCount(), geom->positionCount());
+    ASSERT_EQ(geom->primitiveCount(), 1u);
+    EXPECT_TRUE(geom->primitive(0)->isIndexed());
+    EXPECT_EQ(geom->primitive(0)->indices.span().size() % 3u, 0u);
 }
 
 TEST(GeometryTest, ConverterSharesTheMeshVertexStorage)

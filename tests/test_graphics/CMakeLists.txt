@@ -52,7 +52,7 @@ set_target_properties(${TEST_NAME} PROPERTIES FOLDER test)
 # dependencies with it - so this target never loads libvnGraphics at all, on any platform. Its name is the helper's
 # (`vnGraphicsObjects` - the owner leads, so two owners cannot collide) and carries no `::`: that namespace is the
 # installed package, and this target is a build-tree fact.
-target_link_libraries(${TEST_NAME} vnGraphicsObjects vn::Geom vn::Models)
+target_link_libraries(${TEST_NAME} vnGraphicsObjects vn::Geom vn::Models vn::Brep)
 # The render-world test drives the library's internal draw-list table (src/, not the SDK): that table is where both
 # producers of a draw list meet, so the test has to see it.
 target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/src/viz/graphics/src)

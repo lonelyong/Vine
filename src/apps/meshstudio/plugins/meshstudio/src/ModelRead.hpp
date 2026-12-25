@@ -11,6 +11,7 @@
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/brep/Tessellation.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/Mesh.hpp>
@@ -121,24 +122,30 @@ struct ModelFileReadResult {
 };
 
 /**
- * @brief Reads a mesh file and applies the viewer's read rules, reporting into @p progress.
+ * @brief Reads a model file and applies the viewer's read rules, reporting into @p progress.
  *
  * @details
  * - One rule, not two: this is `kit::loadModel` (structure kept, scaling disabled) followed by `prepareModelForViewer`,
  *   so a file that becomes a document is accepted and normal-complete whichever door opened it.
+ * - @p brep_tessellation is the precision a B-rep input (STEP, IGES, B-rep) is meshed with - read from the
+ *   configuration before the open, so the user states it first (`meshstudio.md` 2.21). A mesh file ignores it, and
+ *   the BrepShape is released as soon as the face meshes exist (`kit::loadModel`).
  * - The read is one scale in two bands: the loader owns `kLoaderShare` (its own byte-level read and per-mesh build),
  *   validation and normal authoring own the rest. A cancelled run stops at the band boundary the loader reports through
  *   the same range.
- * - A fresh `MeshLoader` per call: its content cache is not thread-safe and a long-lived one would retain every model
+ * - A fresh loader per call: its content cache is not thread-safe and a long-lived one would retain every model
  *   it read, while a document-reader read is a click (`G10`).
  * - It knows files and models; it knows no document, view or command. The normal fill is `kit::smoothNormals()` - this
  *   function decides WHEN, never HOW.
  *
- * @param path     The file to read.
- * @param progress Portion of the caller's scale this read reports into, consumed by the call; empty = unobserved.
+ * @param path              The file to read.
+ * @param brep_tessellation Deflection, angle and normal production for a B-rep input; ignored by a mesh format.
+ * @param progress          Portion of the caller's scale this read reports into, consumed by the call; empty = unobserved.
  * @return The model and its identity, or the sentence that says why there is none.
  */
-inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
+inline ModelFileReadResult readModelFile(const std::filesystem::path& path,
+                                         const vn::brep::TessellationOptions& brep_tessellation,
+                                         vn::progress::ProgressRange progress)
 {
     ModelFileReadResult read;
     if (path.empty()) {
@@ -152,7 +159,7 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::
         return read;
     }
 
-    auto loaded = kit::loadModel(path, scope.next(kLoaderShare));
+    auto loaded = kit::loadModel(path, brep_tessellation, scope.next(kLoaderShare));
     if (!loaded) {
         if (loaded.error() == vn::io::IoError::Cancelled) {
             read.reason = vn::String(u8"the operation was cancelled");
@@ -185,6 +192,18 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::
     read.source       = vn::appfw::fileSource(path);
     read.model        = std::move(model);
     return read;
+}
+
+/**
+ * @brief readModelFile() with the default B-rep tessellation options and nothing observing it.
+ *
+ * @param path     The file to read.
+ * @param progress Portion of the caller's scale this read reports into, consumed by the call; empty = unobserved.
+ * @return The model and its identity, or the sentence that says why there is none.
+ */
+inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
+{
+    return readModelFile(path, vn::brep::TessellationOptions{}, std::move(progress));
 }
 
 /**
