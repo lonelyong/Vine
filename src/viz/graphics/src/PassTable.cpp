@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include <vine/Format.hpp>
 #include <vine/graphics/PassStage.hpp>
 #include <vine/graphics/RenderBackend.hpp>
 #include <vine/graphics/RenderPass.hpp>
@@ -193,9 +194,9 @@ PlanResult PassTable::applyPlan(const Plan& plan, const void* owner, PlanScope s
         // diagnostic is for the log, one per problem per CALL (a host call, not a frame, so the call is the episode) -
         // collected here and emitted after the engine releases the phase gate (see PendingEffects).
         for (const PlanProblem& problem : result.problems) {
-            effects.reports.push_back(detail::engineProblem(u8"engine.compile.plan_refused",
-                                                            vn::graphics::DiagnosticCategory::PassProtocolViolation,
-                                                            String(u8"plan refused [") + planCodeText(problem.code) + String(u8"]: ") + problem.detail));
+            effects.reports.push_back(detail::engineProblem(
+                u8"engine.compile.plan_refused", vn::graphics::DiagnosticCategory::PassProtocolViolation,
+                vn::format(u8"plan refused [{}]: {}", planCodeText(problem.code), problem.detail)));
         }
         result.outcome = PlanResult::Outcome::Invalid;
         return result;
@@ -239,10 +240,10 @@ void PassTable::appendSurvivingTransientConflicts(const Plan& plan, const void* 
             problems.push_back(PlanProblem{
                 PlanProblemCode::TransientConflict,
                 desc.name,
-                String(u8"pass '") + desc.name + String(u8"' declares the transient target '") + desc.target.name() +
-                    String(u8"' with a different shape or extent than pass '") + entry.pass->name() +
-                    String(u8"', which already declares it in this session: one identity names ONE target across every "
-                           u8"scope, so both declarations must state the same shape and extent - or each its own name") });
+                vn::format(u8"pass '{}' declares the transient target '{}' with a different shape or extent than pass '{}'"
+                           u8", which already declares it in this session: one identity names ONE target across every "
+                           u8"scope, so both declarations must state the same shape and extent - or each its own name",
+                           desc.name, desc.target.name(), entry.pass->name()) });
             break; // one problem per contradicting plan pass: the fix is that pass' declaration
         }
     }

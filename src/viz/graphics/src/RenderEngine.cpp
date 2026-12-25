@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <functional>
 #include <utility>
+#include <vine/Format.hpp>
 #include <vine/graphics/RenderEngine.hpp>
 
 #include <vine/graphics/BuiltinShaders.hpp>
@@ -681,13 +682,11 @@ void RenderEngine::buildContentHalf(detail::EngineFrame& frame)
     // the host is told that the pipeline it built cannot mean what it says.
     if (rptr<const RenderPass> unsupported = passNeedingAnUnsupportedTarget(); unsupported != nullptr) {
         if (unsupported_target_reported_.shouldReport()) {
-            diagnostics_.report(detail::engineProblem(u8"engine.target.unsupported_offscreen",
-                                                      vn::graphics::DiagnosticCategory::TargetBuildFailed,
-                                                      String(u8"the backend reports no off-screen render target support, so pass '") +
-                                                          detail::reportedPassName(unsupported) +
-                                                          String(u8"' (and any other pass rendering into a target) is not drawn where "
-                                                                 u8"the pipeline expects it: the backend ignores the target and draws "
-                                                                 u8"into the window")));
+            diagnostics_.report(detail::engineProblem(
+                u8"engine.target.unsupported_offscreen", vn::graphics::DiagnosticCategory::TargetBuildFailed,
+                vn::format(u8"the backend reports no off-screen render target support, so pass '{}' (and any other pass "
+                           u8"rendering into a target) is not drawn where the pipeline expects it: the backend ignores "
+                           u8"the target and draws into the window", detail::reportedPassName(unsupported))));
         }
     }
     else {
@@ -762,8 +761,8 @@ void RenderEngine::reportEngineHalfFailure(detail::EngineFrame& frame, const cha
     RenderDiagnostic diagnostic =
         detail::engineProblem(u8"engine.frame.failed",
                               DiagnosticCategory::SubmissionFailed,
-                              String(u8"the frame's engine half threw, so the frame was not drawn: ") + String::fromUtf8(what),
-                              String(u8"frame ") + String::fromUtf8(std::to_string(frame.number).c_str()));
+                              vn::format(u8"the frame's engine half threw, so the frame was not drawn: {}", what),
+                              vn::format(u8"frame {}", frame.number));
     diagnostic.severity = DiagnosticSeverity::Error;
     // THE REPORT CANNOT COST THE FRAME ITS ANSWER: `Diagnostics::report` counts first and never propagates a sink's
     // exception (see its comment), so the publication below runs even when the host's callback throws. That is the
@@ -877,13 +876,12 @@ std::optional<std::unique_lock<std::mutex>> RenderEngine::beginPassTableChange(c
     // THE GATE IS RELEASED BEFORE THE REPORT: a sink is host code and may ask for a pass-table change itself, and a
     // report made while holding the gate would make that a self-deadlock instead of the refusal it deserves.
     if (pass_table_change_episode_.shouldReport()) {
-        diagnostics_.report(detail::engineProblem(u8"engine.pass.changed_during_frame",
-                                                  DiagnosticCategory::PassProtocolViolation,
-                                                  String(u8"the pass table cannot change while a frame is being built or answered: ") +
-                                                      String::fromUtf8(verb) +
-                                                      String(u8" was refused (a change that must land asks PlanWait::Wait - the engine waits "
-                                                             "for the frame in flight - or the caller waits with RenderEngine::waitForFrame; "
-                                                             "a call from inside the frame itself has to wait until it returns)")));
+        diagnostics_.report(detail::engineProblem(
+            u8"engine.pass.changed_during_frame", DiagnosticCategory::PassProtocolViolation,
+            vn::format(u8"the pass table cannot change while a frame is being built or answered: {} was refused (a change "
+                       u8"that must land asks PlanWait::Wait - the engine waits for the frame in flight - or the caller "
+                       u8"waits with RenderEngine::waitForFrame; a call from inside the frame itself has to wait until it "
+                       u8"returns)", verb)));
     }
     return std::nullopt;
 }

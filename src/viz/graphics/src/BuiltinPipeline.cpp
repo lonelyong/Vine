@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include <vine/Format.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
 #include <vine/geom/spatial/BoxSolid.hpp>
 #include <vine/geom/spatial/SolidTessellation.hpp>
@@ -365,8 +366,9 @@ bool BuiltinPipelineBuilder::validateOffscreenShape(const OffscreenExtent& exten
     // condition one layer down, where it is the device's own answer).
     if (samples > capabilities.limits.max_samples) {
         reportBuildRefusal(u8"engine.recipe.samples_above_limit",
-                           String(u8"this picture was asked for ") + String::number(samples) + u8" samples per pixel, above what this device offers (up to " +
-                               String::number(capabilities.limits.max_samples) + u8"; see Capabilities::limits.max_samples), so it was not built",
+                           vn::format(u8"this picture was asked for {} samples per pixel, above what this device offers (up "
+                                      u8"to {}; see Capabilities::limits.max_samples), so it was not built",
+                                      samples, capabilities.limits.max_samples),
                            DiagnosticLimit{ samples, capabilities.limits.max_samples });
         return false;
     }
@@ -376,9 +378,10 @@ bool BuiltinPipelineBuilder::validateOffscreenShape(const OffscreenExtent& exten
     if (extent.width > ceiling || extent.height > ceiling) {
         const int widest = extent.width > extent.height ? extent.width : extent.height;
         reportBuildRefusal(u8"engine.recipe.extent_above_limit",
-                           String(u8"an off-screen target of this picture would be ") + String::number(extent.width) + u8" x " + String::number(extent.height) +
-                               u8" pixels, above what this device builds (up to " + String::number(ceiling) +
-                               u8" in either direction; see Capabilities::limits.max_target_extent), so it was not built",
+                           vn::format(u8"an off-screen target of this picture would be {} x {} pixels, above what this device "
+                                      u8"builds (up to {} in either direction; see "
+                                      u8"Capabilities::limits.max_target_extent), so it was not built",
+                                      extent.width, extent.height, ceiling),
                            DiagnosticLimit{ static_cast<std::uint64_t>(widest), static_cast<std::uint64_t>(ceiling) });
         return false;
     }
@@ -805,10 +808,11 @@ bool BuiltinPipelineBuilder::buildDeferredPath(PassChain& pipeline, const Builti
     // one a control asks to grey its button (`BuiltinPipeline::canSample`), not a second copy of the rule.
     if (!BuiltinPipeline::canSample(request.path, request.samples)) {
         reportBuildRefusal(u8"engine.recipe.samples_refused_on_deferred_path",
-                           String(u8"this picture was asked for ") + String::number(request.samples) +
-                               u8" samples per pixel, and the deferred path cannot draw them: geometry is rasterised once into the "
-                               u8"G-buffer and the lighting pass is full-screen, so a resolved G-buffer is not per-sample shading. "
-                               u8"Build it forward (ShadingPath::Forward) to multisample it (see BuiltinPipelineDesc::samples)");
+                           vn::format(u8"this picture was asked for {} samples per pixel, and the deferred path cannot draw "
+                                      u8"them: geometry is rasterised once into the G-buffer and the lighting pass is "
+                                      u8"full-screen, so a resolved G-buffer is not per-sample shading. Build it forward "
+                                      u8"(ShadingPath::Forward) to multisample it (see BuiltinPipelineDesc::samples)",
+                                      request.samples));
         return false;
     }
     // The light this pipeline must cast a shadow for, if any: the request lives on the LIGHT
