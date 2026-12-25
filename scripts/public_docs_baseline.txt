@@ -202,8 +202,6 @@ src/base/math/sdk/vine/math/Math.hpp	param|arithmeticDivision/2
 src/base/math/sdk/vine/math/Math.hpp	param|arithmeticMultiply/2
 src/base/math/sdk/vine/math/Math.hpp	param|arithmeticNagate/1
 src/base/math/sdk/vine/math/Math.hpp	param|arithmeticSub/2
-src/base/math/sdk/vine/math/Math.hpp	param|isEqual/3
-src/base/math/sdk/vine/math/Math.hpp	param|isZero/2
 src/base/math/sdk/vine/math/Math.hpp	param|normalizeAngle/1
 src/base/math/sdk/vine/math/Math.hpp	param|normalizeAnglePositive/1
 src/base/math/sdk/vine/math/Math.hpp	param|safeLength/2
@@ -214,8 +212,6 @@ src/base/math/sdk/vine/math/Math.hpp	return|arithmeticDivision
 src/base/math/sdk/vine/math/Math.hpp	return|arithmeticMultiply
 src/base/math/sdk/vine/math/Math.hpp	return|arithmeticNagate
 src/base/math/sdk/vine/math/Math.hpp	return|arithmeticSub
-src/base/math/sdk/vine/math/Math.hpp	return|isEqual
-src/base/math/sdk/vine/math/Math.hpp	return|isZero
 src/base/math/sdk/vine/math/Math.hpp	return|normalizeAngle
 src/base/math/sdk/vine/math/Math.hpp	return|normalizeAnglePositive
 src/base/math/sdk/vine/math/Math.hpp	return|safeLength
@@ -233,8 +229,6 @@ src/base/math/sdk/vine/math/Matrix3x3.hpp	param|Matrix3x3::postMulti/1
 src/base/math/sdk/vine/math/Matrix3x3.hpp	param|Matrix3x3::preMulti/1
 src/base/math/sdk/vine/math/Matrix3x3.hpp	return|Matrix3x3::determinant
 src/base/math/sdk/vine/math/Matrix3x3.hpp	return|Matrix3x3::element
-src/base/math/sdk/vine/math/Matrix3x3.hpp	return|Matrix3x3::invert
-src/base/math/sdk/vine/math/Matrix3x3.hpp	return|Matrix3x3::inverted
 src/base/math/sdk/vine/math/Matrix3x3.hpp	return|Matrix3x3::isAffine
 src/base/math/sdk/vine/math/Matrix3x3.hpp	return|Matrix3x3::isEqual
 src/base/math/sdk/vine/math/Matrix3x3.hpp	return|Matrix3x3::isIdentity

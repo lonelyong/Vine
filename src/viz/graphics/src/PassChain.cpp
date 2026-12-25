@@ -4,6 +4,7 @@
 #include <span>
 #include <vector>
 
+#include <vine/Format.hpp>
 #include <vine/graphics/BuiltinShaders.hpp>
 #include <vine/graphics/PassDesc.hpp>
 #include <vine/graphics/Plan.hpp>
@@ -515,9 +516,9 @@ void PassChain::reportUnknownRole(const String& role)
     if (!role_refused_.shouldReport()) {
         return;
     }
-    const String message = String(u8"this chain states no pass as '") + role +
-                           u8"', so nothing changed: state it with PassChain::addPass / addOverlay (or build with the "
-                           u8"recipe option that declares it)";
+    const String message = vn::format(u8"this chain states no pass as '{}', so nothing changed: state it with "
+                                      u8"PassChain::addPass / addOverlay (or build with the recipe option that declares it)",
+                                      role);
     diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning, vn::graphics::DiagnosticCategory::UnsupportedRequest, message);
 }
 
@@ -534,9 +535,9 @@ bool PassChain::addPass(const PassDesc& desc, const String& role)
     if (!role.empty()) {
         const StatedPass* const named = rowForRole(role);
         if (named != nullptr && named->declaration.name != desc.name) {
-            const String message = String(u8"the role '") + role + u8"' already names the pass '" + named->declaration.name + u8"', so the pass '" + desc.name +
-                                   u8"' was not declared: state one pass per role (a second declaration of the same "
-                                   u8"name replaces it)";
+            const String message = vn::format(u8"the role '{}' already names the pass '{}', so the pass '{}' was not "
+                                              u8"declared: state one pass per role (a second declaration of the same name "
+                                              u8"replaces it)", role, named->declaration.name, desc.name);
             diagnostics_.report(vn::graphics::DiagnosticSeverity::Warning, vn::graphics::DiagnosticCategory::UnsupportedRequest, message);
             return false;
         }

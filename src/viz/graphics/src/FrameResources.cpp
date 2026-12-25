@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include <vine/Format.hpp>
 #include <vine/graphics/RenderDevice.hpp>
 #include <vine/graphics/RenderPass.hpp>
 
@@ -27,10 +28,8 @@ String FrameResources::publish(const String& name, sptr<RenderTarget> target)
         // A null target means there is nothing to hand out. The episode is the NAME: it ends when a publish()
         // hands over a real target (or unpublish() withdraws it), because a host has no frame to re-publish from.
         if (unpublishable_host_names_.insert(name).second) {
-            return String(u8"publish('") + name +
-                   String(u8"') was given no render target, so the name serves nothing and its"
-                          u8" consumers find nothing — pass the target to hand out, or unpublish()"
-                          u8" the name");
+            return vn::format(u8"publish('{}') was given no render target, so the name serves nothing and its consumers "
+                              u8"find nothing — pass the target to hand out, or unpublish() the name", name);
         }
         return {};
     }

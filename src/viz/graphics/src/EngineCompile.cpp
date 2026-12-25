@@ -8,6 +8,7 @@
 #include <typeinfo>
 #include <vector>
 
+#include <vine/Format.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/ImageRef.hpp>
 #include <vine/graphics/PassDesc.hpp>
@@ -54,17 +55,6 @@ double orthographicAspect(const Camera::OrthographicWindow& window) noexcept
     const double height = window.height();
     const double width  = window.width();
     return (height > 0.0 && width > 0.0) ? width / height : 1.0;
-}
-
-/**
- * @brief Converts SDK-built ASCII digits to the string type a message is assembled from.
- *
- * @param text ASCII text (the SDK's messages carry every number as digits).
- * @return The same text as a u8 string.
- */
-std::u8string toU8(const std::string& text)
-{
-    return std::u8string(text.begin(), text.end());
 }
 
 /**
@@ -293,9 +283,9 @@ void PassTable::schedulePasses()
         }
         noteCompileProblem(compileProblem(u8"engine.compile.cycle",
                                    vn::graphics::DiagnosticCategory::PassProtocolViolation,
-                                   String(u8"passes ") + members +
-                                       String(u8" declare a dependency cycle (each reads what another writes), which no execution order "
-                                              u8"can satisfy: those passes are skipped this frame, and the rest of the frame still runs")));
+                                   vn::format(u8"passes {} declare a dependency cycle (each reads what another writes), which no "
+                                              u8"execution order can satisfy: those passes are skipped this frame, and the rest of "
+                                              u8"the frame still runs", members)));
     }
 }
 
@@ -377,9 +367,9 @@ void PassTable::buildFrameValue(CompileContext& context)
                     // the honest answer, instead of quietly reading the live tree.
                     noteCompileProblem(compileProblem(u8"engine.compile.unpublished_scene",
                                                vn::graphics::DiagnosticCategory::ContentSkipped,
-                                               String(u8"pass '") + reportedPassName(pass)
-                                                   + String(u8"' draws a scene that was never published: publish it (Scene::publish), or bind a"
-                                                            u8" publication before the frame (RenderEngine::bindSnapshot)"),
+                                               vn::format(u8"pass '{}' draws a scene that was never published: publish it "
+                                                          u8"(Scene::publish), or bind a publication before the frame "
+                                                          u8"(RenderEngine::bindSnapshot)", reportedPassName(pass)),
                                                reportedPassName(pass)));
                 }
             }
@@ -466,18 +456,13 @@ void PassTable::collectPictureMismatches(CompileContext& context)
             episode.reported = known->reported;
         }
         if (episode.reported.shouldReport()) {
-            // The numbers go in as ASCII digits, like every other message in the SDK (see
-            // the chain build).
-            const std::string size_text = std::to_string(width) + "x" + std::to_string(height);
             noteCompileProblem(compileProblem(u8"engine.compile.picture_shape_mismatch",
                                        vn::graphics::DiagnosticCategory::PassProtocolViolation,
-                                       String(u8"pass '") + reportedPassName(pass) + String(u8"' draws into a ") + String(toU8(size_text)) +
-                                           String(u8" rectangle, but its camera is projected for a picture "
-                                                  u8"of ") +
-                                           String(toU8(aspectText(picture))) +
-                                           String(u8" - the picture is stretched (the content was culled for one shape and lands in "
-                                                  u8"another). Give the camera the shape of the rectangle it draws into "
-                                                  u8"(Camera::setAspect), or draw it into the rectangle the camera is shaped for"),
+                                       vn::format(u8"pass '{}' draws into a {}x{} rectangle, but its camera is projected for a "
+                                                  u8"picture of {} - the picture is stretched (the content was culled for one shape and "
+                                                  u8"lands in another). Give the camera the shape of the rectangle it draws into "
+                                                  u8"(Camera::setAspect), or draw it into the rectangle the camera is shaped for",
+                                                  reportedPassName(pass), width, height, aspectText(picture)),
                                        reportedPassName(pass)));
         }
         picture_mismatches_this_frame_.push_back(std::move(episode));
@@ -610,9 +595,9 @@ void PassTable::resolvePassInputs(rptr<RenderPass> pass, std::vector<ImageSource
         }
         noteCompileProblem(compileProblem(u8"engine.compile.input_not_produced",
                                    vn::graphics::DiagnosticCategory::ContentSkipped,
-                                   String(u8"pass '") + reportedPassName(pass) + String(u8"' declared input '") + input.name() +
-                                       String(u8"' but no pass published it this frame; the pass draws nothing"
-                                              u8" (check the producer's order, its enabled state and its output name)"),
+                                   vn::format(u8"pass '{}' declared input '{}' but no pass published it this frame; the pass "
+                                              u8"draws nothing (check the producer's order, its enabled state and its output "
+                                              u8"name)", reportedPassName(pass), input.name()),
                                    reportedPassName(pass)));
         break;
     }
@@ -634,12 +619,10 @@ void PassTable::publishPassOutput(rptr<RenderPass> pass)
         // produced it this frame", pointing at the consumer for the producer's mistake.
         noteCompileProblem(compileProblem(u8"engine.compile.output_to_window",
                                    vn::graphics::DiagnosticCategory::ContentSkipped,
-                                   String(u8"pass '") + reportedPassName(pass) + String(u8"' publishes the output name '") + name +
-                                       String(u8"' but renders into the window (no render target), so nothing is"
-                                              u8" published and a consumer of '") +
-                                       name +
-                                       String(u8"' finds nothing — give the pass a render target, or drop the"
-                                              u8" output name"),
+                                   vn::format(u8"pass '{}' publishes the output name '{}' but renders into the window (no render "
+                                              u8"target), so nothing is published and a consumer of '{}' finds nothing — give the "
+                                              u8"pass a render target, or drop the output name",
+                                              reportedPassName(pass), name, name),
                                    reportedPassName(pass)));
         return;
     }
@@ -651,8 +634,9 @@ void PassTable::publishPassOutput(rptr<RenderPass> pass)
         const String second = target->name().empty() ? String(u8"(unnamed)") : target->name();
         noteCompileProblem(compileProblem(u8"engine.compile.duplicate_output",
                                    vn::graphics::DiagnosticCategory::ContentSkipped,
-                                   String(u8"pass output '") + name + String(u8"' is published by two passes this frame (targets '") + first +
-                                       String(u8"' and '") + second + String(u8"'); every consumer of '") + name + String(u8"' samples whichever pass ran last")));
+                                   vn::format(u8"pass output '{}' is published by two passes this frame (targets '{}' and "
+                                              u8"'{}'); every consumer of '{}' samples whichever pass ran last",
+                                              name, first, second, name)));
     }
 }
 
@@ -712,9 +696,8 @@ rptr<RenderTarget> PassTable::resolveDeclaredTarget(rptr<RenderPass> pass, rptr<
     if (pass->renderTarget() == target) {
         return nullptr;
     }
-    reportUnproducedInput(pass,
-                          OutputIdentity::targetOf(*target),
-                          String(u8"the input target '") + (target->name().empty() ? String(u8"(unnamed target)") : target->name()) + u8"'");
+    reportUnproducedInput(pass, OutputIdentity::targetOf(*target),
+                          vn::format(u8"the input target '{}'", target->name().empty() ? String(u8"(unnamed target)") : target->name()));
     return nullptr;
 }
 
@@ -736,7 +719,7 @@ rptr<RenderTarget> PassTable::resolveDeclaredImage(rptr<RenderPass> pass, const 
     if (pass->renderTarget() == target) {
         return nullptr;
     }
-    reportUnproducedInput(pass, OutputIdentity::of(image), String(u8"the input image '") + image.label() + u8"'");
+    reportUnproducedInput(pass, OutputIdentity::of(image), vn::format(u8"the input image '{}'", image.label()));
     return nullptr;
 }
 
@@ -750,9 +733,9 @@ void PassTable::reportUnproducedInput(rptr<RenderPass> pass, const OutputIdentit
     }
     noteCompileProblem(compileProblem(u8"engine.pass.input_not_produced",
                                vn::graphics::DiagnosticCategory::ContentSkipped,
-                               String(u8"pass '") + reportedPassName(pass) + String(u8"' declares ") + what +
-                                   String(u8" but nothing produced it this frame, so the pass draws nothing"
-                                          u8" (check the producer's order and its enabled state)")));
+                               vn::format(u8"pass '{}' declares {} but nothing produced it this frame, so the pass draws "
+                                          u8"nothing (check the producer's order and its enabled state)",
+                                          reportedPassName(pass), what)));
 }
 
 OutputIdentity OutputIdentity::of(const ImageRef& image) noexcept
@@ -874,12 +857,12 @@ String drawnIntoName(rptr<const RenderPass> pass)
 String identityName(const OutputIdentity& identity)
 {
     if (identity.attachment == OutputIdentity::kWholeTarget) {
-        return String(u8"the images of target '") + targetName(identity.target) + u8"'";
+        return vn::format(u8"the images of target '{}'", targetName(identity.target));
     }
     if (identity.depth) {
-        return String(u8"the depth of target '") + targetName(identity.target) + u8"'";
+        return vn::format(u8"the depth of target '{}'", targetName(identity.target));
     }
-    return String(u8"an image of target '") + targetName(identity.target) + u8"'";
+    return vn::format(u8"an image of target '{}'", targetName(identity.target));
 }
 
 void PassTable::collectWiringProblems()
@@ -928,9 +911,9 @@ void PassTable::collectOutputClaims()
         if (!pass->declaration().target.isValid()) {
             noteCompileProblem(compileProblem(u8"engine.pass.target_invalid",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
-                                       String(u8"pass '") + reportedPassName(pass) +
-                                           String(u8"' states a Target with no usable payload: an explicit target with no "
-                                                  u8"RenderTarget, or a transient target with no identity"),
+                                       vn::format(u8"pass '{}' states a Target with no usable payload: an explicit target "
+                                                  u8"with no RenderTarget, or a transient target with no identity",
+                                                  reportedPassName(pass)),
                                        reportedPassName(pass)));
         }
 
@@ -949,9 +932,9 @@ void PassTable::collectOutputClaims()
         if (pass->layerMask() == 0 && pass->content() != nullptr) {
             noteCompileProblem(compileProblem(u8"engine.pass.layer_mask_empty",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
-                                       String(u8"pass '") + reportedPassName(pass) +
-                                           String(u8"' has a layer mask of 0, so no layer of its content is selected —"
-                                                  u8" state the layers it draws (PassDesc::layer_mask / Node::setLayers)"),
+                                       vn::format(u8"pass '{}' has a layer mask of 0, so no layer of its content is "
+                                                  u8"selected — state the layers it draws (PassDesc::layer_mask / "
+                                                  u8"Node::setLayers)", reportedPassName(pass)),
                                        reportedPassName(pass)));
         }
 
@@ -964,9 +947,9 @@ void PassTable::collectOutputClaims()
         if (pass->declaration().output.kind() == Output::Kind::WholeTarget && pass->renderTarget() == nullptr) {
             noteCompileProblem(compileProblem(u8"engine.pass.output_target_mismatch",
                                        vn::graphics::DiagnosticCategory::ContentSkipped,
-                                       String(u8"pass '") + reportedPassName(pass) +
-                                           String(u8"' promises the whole of its target as its output but draws into "
-                                                  u8"the window, so the promise is about content this pass never writes"),
+                                       vn::format(u8"pass '{}' promises the whole of its target as its output but draws into "
+                                                  u8"the window, so the promise is about content this pass never writes",
+                                                  reportedPassName(pass)),
                                        reportedPassName(pass)));
         }
         if (rptr<RenderTarget> promised = pass->outputTarget(); promised != nullptr) {
@@ -997,10 +980,9 @@ void PassTable::collectOutputClaims()
                 {
                     noteCompileProblem(compileProblem(u8"engine.pass.output_collision",
                                                vn::graphics::DiagnosticCategory::ContentSkipped,
-                                               String(u8"two passes ('") + reportedPassName(entry->pass) + String(u8"' and '") + reportedPassName(pass) +
-                                                   String(u8"') claim ") + identityName(identity) +
-                                                   String(u8" as their output, so a consumer of it gets whichever pass"
-                                                          u8" runs last"),
+                                               vn::format(u8"two passes ('{}' and '{}') claim {} as their output, so a "
+                                                          u8"consumer of it gets whichever pass runs last",
+                                                          reportedPassName(entry->pass), reportedPassName(pass), identityName(identity)),
                                                String{}));
                 }
             }
@@ -1026,9 +1008,10 @@ void PassTable::collectOutputClaims()
             if (promised_target != nullptr && pass->renderTarget() != promised_target) {
                 noteCompileProblem(compileProblem(u8"engine.pass.output_image_mismatch",
                                            vn::graphics::DiagnosticCategory::ContentSkipped,
-                                           String(u8"pass '") + reportedPassName(pass) + String(u8"' promises the image '") + output->label() +
-                                               String(u8"' of target '") + targetName(promised_target) + String(u8"' as its output but renders into '") +
-                                               drawnIntoName(pass) + String(u8"', so the promise is about content this pass never writes"),
+                                           vn::format(u8"pass '{}' promises the image '{}' of target '{}' as its output but "
+                                                      u8"renders into '{}', so the promise is about content this pass never "
+                                                      u8"writes", reportedPassName(pass), output->label(), targetName(promised_target),
+                                                      drawnIntoName(pass)),
                                            reportedPassName(pass)));
             }
             const OutputIdentity identity = OutputIdentity::of(*output);
@@ -1045,17 +1028,16 @@ void PassTable::collectOutputClaims()
                     // declared twice, two images that turn out to be one attachment, or an image
                     // claimed next to a whole target).
                     const String message =
-                        (entry->image == output) ? String(u8"image '") + output->label() + String(u8"' is declared as the output of two passes ('") + first +
-                                                       String(u8"' and '") + second + String(u8"'); a consumer of it gets whichever pass runs last")
+                        (entry->image == output)
+                            ? vn::format(u8"image '{}' is declared as the output of two passes ('{}' and '{}'); a consumer of "
+                                         u8"it gets whichever pass runs last", output->label(), first, second)
                         : (entry->image != nullptr)
-                            ? String(u8"two passes ('") + first + String(u8"' and '") + second + String(u8"') declared DIFFERENT images ('") +
-                                  entry->image->label() + String(u8"' and '") + output->label() +
-                                  String(u8"') that are the same attachment of one target; a consumer of it"
-                                         u8" gets whichever pass runs last")
-                            : String(u8"two passes ('") + first + String(u8"' and '") + second + String(u8"') claim the image '") + output->label() +
-                                  String(u8"' of target '") + targetName(output->target()) +
-                                  String(u8"', one of them as part of the whole target; a consumer of it gets"
-                                         u8" whichever pass runs last");
+                            ? vn::format(u8"two passes ('{}' and '{}') declared DIFFERENT images ('{}' and '{}') that are the "
+                                         u8"same attachment of one target; a consumer of it gets whichever pass runs last",
+                                         first, second, entry->image->label(), output->label())
+                            : vn::format(u8"two passes ('{}' and '{}') claim the image '{}' of target '{}', one of them as part "
+                                         u8"of the whole target; a consumer of it gets whichever pass runs last", first, second,
+                                         output->label(), targetName(output->target()));
                     noteCompileProblem(detail::engineProblem(u8"engine.pass.output_collision", vn::graphics::DiagnosticCategory::ContentSkipped, message));
                 }
             }
@@ -1097,8 +1079,8 @@ void PassTable::collectUnproducedInputs()
                 unusable_inputs_this_frame_.emplace(pass, identity);
                 {
                     const String consumer = reportedPassName(pass);
-                    const String message  = String(u8"pass '") + consumer + String(u8"' declares the input target '") + targetName(target) +
-                                            String(u8"' but no pass writes it, so nothing fills it");
+                    const String message  = vn::format(u8"pass '{}' declares the input target '{}' but no pass writes it, so "
+                                                       u8"nothing fills it", consumer, targetName(target));
                     noteCompileProblem(detail::engineProblem(u8"engine.pass.input_target_not_produced", vn::graphics::DiagnosticCategory::ContentSkipped, message));
                 }
                 continue;
@@ -1145,11 +1127,12 @@ void PassTable::collectUnproducedInputs()
             {
                 const String consumer = reportedPassName(pass);
                 // Two problems, two fixes: nobody declares it, or the target simply has no depth.
-                const String message  = !has_filler ? String(u8"pass '") + consumer + String(u8"' declares the input image '") + image->label() +
-                                                          String(u8"' but no pass declares it as an output, so nothing fills it")
-                                                    : String(u8"pass '") + consumer + String(u8"' declares the input image '") + image->label() +
-                                                          String(u8"' (the depth of target '") + targetName(identity.target) +
-                                                          String(u8"') but that target has no depth attachment, so nothing fills it");
+                const String message  = !has_filler
+                                            ? vn::format(u8"pass '{}' declares the input image '{}' but no pass declares it as "
+                                                         u8"an output, so nothing fills it", consumer, image->label())
+                                            : vn::format(u8"pass '{}' declares the input image '{}' (the depth of target '{}') "
+                                                         u8"but that target has no depth attachment, so nothing fills it",
+                                                         consumer, image->label(), targetName(identity.target));
                 noteCompileProblem(detail::engineProblem(u8"engine.pass.input_image_not_produced", vn::graphics::DiagnosticCategory::ContentSkipped, message));
             }
         }
@@ -1177,11 +1160,11 @@ void PassTable::collectFullscreenPassProblems()
             {
                 noteCompileProblem(detail::engineProblem(u8"engine.screen.no_program",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
-                                                  String(u8"pass '") + reportedPassName(pass) +
-                                                      String(u8"' is a full-screen pass with no program, so it can never draw: name one"
-                                                             u8" (BuiltinShaders::fullscreenCopyProgram() for a plain copy of the"
-                                                             u8" source's colour attachment, deferredLightProgram() for deferred"
-                                                             u8" lighting, or your own fragment stage)")));
+                                                  vn::format(u8"pass '{}' is a full-screen pass with no program, so it can never "
+                                                             u8"draw: name one (BuiltinShaders::fullscreenCopyProgram() for a "
+                                                             u8"plain copy of the source's colour attachment, "
+                                                             u8"deferredLightProgram() for deferred lighting, or your own "
+                                                             u8"fragment stage)", reportedPassName(pass))));
             }
             continue;
         }
@@ -1192,11 +1175,10 @@ void PassTable::collectFullscreenPassProblems()
             {
                 noteCompileProblem(detail::engineProblem(u8"engine.screen.no_input",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
-                                                  String(u8"pass '") + reportedPassName(pass) +
-                                                      String(u8"' is a full-screen pass that declares no input, so it can never draw"
-                                                             u8" (state one in PassDesc::inputs - ImageInput::byTarget for a whole"
-                                                             u8" published target, byName for a published name, byTexture for an"
-                                                             u8" imported texture)")));
+                                                  vn::format(u8"pass '{}' is a full-screen pass that declares no input, so it can "
+                                                             u8"never draw (state one in PassDesc::inputs - ImageInput::byTarget "
+                                                             u8"for a whole published target, byName for a published name, "
+                                                             u8"byTexture for an imported texture)", reportedPassName(pass))));
             }
             continue;
         }
@@ -1209,10 +1191,10 @@ void PassTable::collectFullscreenPassProblems()
             {
                 noteCompileProblem(detail::engineProblem(u8"engine.screen.no_camera",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
-                                                  String(u8"pass '") + reportedPassName(pass) +
-                                                      String(u8"' has a fullscreen program but no camera, so it can never draw: the"
-                                                             u8" fullscreen path builds its view from the pass camera (and pushes the"
-                                                             u8" scene's lights through it) — state the pass' camera (PassDesc::camera)")));
+                                                  vn::format(u8"pass '{}' has a fullscreen program but no camera, so it can never "
+                                                             u8"draw: the fullscreen path builds its view from the pass camera (and "
+                                                             u8"pushes the scene's lights through it) — state the pass' camera "
+                                                             u8"(PassDesc::camera)", reportedPassName(pass))));
             }
         }
     }
@@ -1233,13 +1215,14 @@ void PassTable::collectUnboundImages()
         noteCompileProblem(detail::engineProblem(
             u8"engine.pass.image_unbound",
             vn::graphics::DiagnosticCategory::ContentSkipped,
-            unbound.as_output ? String(u8"pass '") + reportedPassName(unbound.pass) + String(u8"' declares the output image '") + unbound.image->label() +
-                                    String(u8"' but that image is not bound to a target, so no consumer can resolve"
-                                           u8" it and the promise cannot be checked against what the pass renders"
-                                           u8" into — bind it (ImageRef::bind(target, attachment))")
-                              : String(u8"pass '") + reportedPassName(unbound.pass) + String(u8"' declares the input image '") + unbound.image->label() +
-                                    String(u8"' but that image is not bound to a target, so nothing can fill it —"
-                                           u8" bind it (ImageRef::bind(target, attachment))")));
+            unbound.as_output
+                ? vn::format(u8"pass '{}' declares the output image '{}' but that image is not bound to a target, so no "
+                             u8"consumer can resolve it and the promise cannot be checked against what the pass renders "
+                             u8"into — bind it (ImageRef::bind(target, attachment))",
+                             reportedPassName(unbound.pass), unbound.image->label())
+                : vn::format(u8"pass '{}' declares the input image '{}' but that image is not bound to a target, so nothing "
+                             u8"can fill it — bind it (ImageRef::bind(target, attachment))",
+                             reportedPassName(unbound.pass), unbound.image->label())));
     }
 }
 

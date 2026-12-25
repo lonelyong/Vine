@@ -2,6 +2,9 @@
 
 #include <atomic>
 #include <stdexcept>
+#include <string_view>
+
+#include <magic_enum/magic_enum.hpp>
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -25,12 +28,9 @@ VN_OBJECT_META_IMPL(Texture, vn::Object);
 
 const char* Texture::kindName(Kind kind) noexcept
 {
-    switch (kind) {
-    case Kind::D2: return "D2";
-    case Kind::Cube: return "Cube";
-    }
-
-    return "Unknown"; // Also the answer for an out-of-range cast.
+    // magic_enum's storage keeps each name NUL-terminated, so its data() is the const char* the API promises.
+    const std::string_view name = magic_enum::enum_name(kind);
+    return name.empty() ? "Unknown" : name.data(); // empty: an out-of-range cast
 }
 
 Texture::Texture(Kind kind, int width, int height, imaging::PixelFormat format, int mip_count)

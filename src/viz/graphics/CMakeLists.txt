@@ -21,6 +21,9 @@ foreach(vn_image ${GRAPHICS_TARGET_NAME} ${GRAPHICS_OBJECTS})
     # it was compiled against - not the host it happens to be loaded into.
     target_compile_definitions(${vn_image} PUBLIC VN_GRAPHICS_VERSION="${PROJECT_VERSION}")
     target_link_libraries(${vn_image} PUBLIC vn::Core vn::Global vn::Geom vn::Models vn::Windowing vn::Imaging)
+    # Enum names reports and descriptions spell (magic_enum::enum_name in Plan.cpp / Texture.cpp): header-only and used
+    # by the module's sources only, so PRIVATE on both images.
+    target_link_libraries(${vn_image} PRIVATE tp::magic_enum)
 endforeach()
 
 # Source files (src/*.cpp, incl. the HUD overlays AxisGizmo.cpp / FpsOverlay.cpp and the shared

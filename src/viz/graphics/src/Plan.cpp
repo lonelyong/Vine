@@ -4,7 +4,12 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#include <magic_enum/magic_enum.hpp>
+
+#include <vine/Format.hpp>
 
 #include "PassScheduler.hpp"
 #include "TransientIdentity.hpp"
@@ -25,44 +30,17 @@ String toU8(const std::string& text)
     return String(std::u8string(text.begin(), text.end()));
 }
 
-/** @brief Spells a count for a report (see toU8). */
-String digits(std::size_t value)
-{
-    return toU8(std::to_string(value));
-}
-
 /**
- * @brief Spells one colour format for a report (the vocabulary a declaration uses, not a device format).
+ * @brief Spells an enum value for a report: its declared enumerator name, or `?` when the value is outside the enum.
  *
- * @param format The format to spell.
- * @return Its enumerator name as ASCII, or "?" for a value outside the set.
+ * @param value Enum value to spell.
+ * @return The enumerator name as ASCII, or `?`.
  */
-const char* colourFormatText(const RenderTarget::ColorFormat format) noexcept
+template <typename Enum>
+std::string_view enumText(Enum value) noexcept
 {
-    switch (format) {
-    case RenderTarget::ColorFormat::RGBA8: return "RGBA8";
-    case RenderTarget::ColorFormat::RGBA16F: return "RGBA16F";
-    case RenderTarget::ColorFormat::RGBA32F: return "RGBA32F";
-    case RenderTarget::ColorFormat::R8: return "R8";
-    case RenderTarget::ColorFormat::RG8: return "RG8";
-    case RenderTarget::ColorFormat::R16F: return "R16F";
-    case RenderTarget::ColorFormat::RG16F: return "RG16F";
-    case RenderTarget::ColorFormat::R32F: return "R32F";
-    case RenderTarget::ColorFormat::RG32F: return "RG32F";
-    }
-    return "?";
-}
-
-/** @brief Spells one depth format for a report (see colourFormatText). */
-const char* depthFormatText(const RenderTarget::DepthFormat format) noexcept
-{
-    switch (format) {
-    case RenderTarget::DepthFormat::D16: return "D16";
-    case RenderTarget::DepthFormat::D24: return "D24";
-    case RenderTarget::DepthFormat::D32: return "D32";
-    case RenderTarget::DepthFormat::D32F: return "D32F";
-    }
-    return "?";
+    const std::string_view name = magic_enum::enum_name(value);
+    return name.empty() ? std::string_view("?") : name;
 }
 
 /**
@@ -78,12 +56,12 @@ String shapeText(const TransientShape& shape)
         if (index != 0) {
             text += ", ";
         }
-        text += colourFormatText(shape.colors[index]);
+        text += enumText(shape.colors[index]);
     }
     text += "]";
     if (shape.depth.has_value()) {
         text += " + ";
-        text += depthFormatText(*shape.depth);
+        text += enumText(*shape.depth);
     }
     return toU8(text);
 }
@@ -111,10 +89,9 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
     std::vector<PlanProblem> problems;
 
     if (plan.passes.size() > kMaxPlanPasses) {
-        problems.push_back(
-            PlanProblem{ PlanProblemCode::TooManyPasses,
-                         String(),
-                         String(u8"the plan declares ") + digits(plan.passes.size()) + String(u8" passes; the limit is ") + digits(kMaxPlanPasses) });
+        problems.push_back(PlanProblem{
+            PlanProblemCode::TooManyPasses, String(),
+            vn::format(u8"the plan declares {} passes; the limit is {}", plan.passes.size(), kMaxPlanPasses) });
     }
 
     // WHICH PASS ANSWERS WHICH NAME. Two maps, because two different questions are asked: a pass NAME is the
@@ -135,14 +112,12 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
         // `EmptyPassName` reports one line above). `Output` has neither hole: its Kind says which promise is live.
         if (!pass.target.isValid()) {
             const bool transient = pass.target.isTransient();
-            problems.push_back(PlanProblem{ PlanProblemCode::InvalidTarget,
-                                            name,
-                                            String(u8"pass '") + name +
-                                                (transient
-                                                     ? String(u8"' declares a transient target with no identity, so nothing "
-                                                              u8"can key it: a transient names ONE target by a non-empty name")
-                                                     : String(u8"' declares an explicit target with no RenderTarget, so nothing "
-                                                              u8"can draw into it - state a target or use the window form")) });
+            problems.push_back(PlanProblem{
+                PlanProblemCode::InvalidTarget, name,
+                transient ? vn::format(u8"pass '{}' declares a transient target with no identity, so nothing can key it: a "
+                                      u8"transient names ONE target by a non-empty name", name)
+                          : vn::format(u8"pass '{}' declares an explicit target with no RenderTarget, so nothing can draw into "
+                                      u8"it - state a target or use the window form", name) });
         }
         // A KIND READS ITS OWN FIELDS. The values below are documented as belonging to one execution, so stating
         // one on the other kind is a declaration nothing consumes - refused here instead of being left to look like
@@ -153,50 +128,44 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
         // override). The fields below are the ones the other execution truly never reads.
         if (pass.kind == DrawKind::Fullscreen) {
             if (pass.layer_mask != kAllLayers) {
-                problems.push_back(PlanProblem{ PlanProblemCode::FieldUnusedByKind,
-                                                name,
-                                                String(u8"pass '") + name +
-                                                    String(u8"' is a Fullscreen pass and states a layer mask; it draws "
-                                                           u8"no content, so the mask would select nothing") });
+                problems.push_back(PlanProblem{
+                    PlanProblemCode::FieldUnusedByKind, name,
+                    vn::format(u8"pass '{}' is a Fullscreen pass and states a layer mask; it draws no content, so the mask "
+                               u8"would select nothing", name) });
             }
             // A TOPOLOGY OVERRIDE IS A CONTENT SWITCH: it reinterprets every command a Scene pass draws (see
             // PassRenderState::topology). A Fullscreen pass draws ONE triangle, so the override selects nothing -
             // and it is not harmless: the effective topology enters the pipeline key, so the full-screen pipeline
             // would be compiled for an assembly its three vertices never form.
             if (pass.state.topology.has_value()) {
-                problems.push_back(PlanProblem{ PlanProblemCode::FieldUnusedByKind,
-                                                name,
-                                                String(u8"pass '") + name +
-                                                    String(u8"' is a Fullscreen pass and states a topology override; it "
-                                                           u8"draws one triangle, so the override would select nothing "
-                                                           u8"while recompiling its pipeline") });
+                problems.push_back(PlanProblem{
+                    PlanProblemCode::FieldUnusedByKind, name,
+                    vn::format(u8"pass '{}' is a Fullscreen pass and states a topology override; it draws one triangle, so "
+                               u8"the override would select nothing while recompiling its pipeline", name) });
             }
             // A CULL OVERRIDE IS A CONTENT SWITCH: it drops the faces of the content geometry a Scene pass draws
             // (see PassRenderState::cullMode). A Fullscreen pass draws one generated triangle with no authored face,
             // so the override means nothing there - and it is not harmless: the triangle's winding is the backend's,
             // not the content's, so a cull mode on it can remove the whole picture.
             if (pass.state.cullMode.has_value()) {
-                problems.push_back(PlanProblem{ PlanProblemCode::FieldUnusedByKind,
-                                                name,
-                                                String(u8"pass '") + name +
-                                                    String(u8"' is a Fullscreen pass and states a cull-mode override; it "
-                                                           u8"draws one generated triangle with no authored face, so the "
-                                                           u8"override would select nothing") });
+                problems.push_back(PlanProblem{
+                    PlanProblemCode::FieldUnusedByKind, name,
+                    vn::format(u8"pass '{}' is a Fullscreen pass and states a cull-mode override; it draws one generated "
+                               u8"triangle with no authored face, so the override would select nothing", name) });
             }
         }
         if (name.empty()) {
-            problems.push_back(PlanProblem{ PlanProblemCode::EmptyPassName,
-                                            String(),
-                                            String(u8"pass #") + digits(index) +
-                                                String(u8" has no name; a plan identifies a pass by its name, so an unnamed pass "
-                                                       u8"cannot be diffed against the shape it replaces") });
+            problems.push_back(PlanProblem{
+                PlanProblemCode::EmptyPassName, String(),
+                vn::format(u8"pass #{} has no name; a plan identifies a pass by its name, so an unnamed pass cannot be "
+                           u8"diffed against the shape it replaces", index) });
             continue;
         }
         if (!producer_of.emplace(name, index).second) {
-            problems.push_back(PlanProblem{ PlanProblemCode::DuplicatePassName,
-                                            name,
-                                            String(u8"two passes answer the name '") + name +
-                                                String(u8"'; one plan is one pass per name, so the diff has one node to update") });
+            problems.push_back(PlanProblem{
+                PlanProblemCode::DuplicatePassName, name,
+                vn::format(u8"two passes answer the name '{}'; one plan is one pass per name, so the diff has one node to "
+                           u8"update", name) });
         }
         const String& output = plan.passes[index].output.name();
         if (!output.empty()) {
@@ -217,14 +186,12 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
                     const TransientShape shape       = pass.target.shape().value_or(TransientShape{});
                     const TransientShape first_shape = first.target.shape().value_or(TransientShape{});
                     problems.push_back(PlanProblem{
-                        PlanProblemCode::TransientConflict,
-                        name,
-                        String(u8"pass '") + name + String(u8"' declares the transient target '") + pass.target.name() + String(u8"' with ") +
-                            shapeText(shape) + String(u8" at ") + extentText(pass.target.extent()) + String(u8", but pass '") + first.name +
-                            String(u8"' already declared it with ") + shapeText(first_shape) + String(u8" at ") +
-                            extentText(first.target.extent()) +
-                            String(u8": an identity names ONE target, so both declarations must state the same shape and "
-                                   u8"extent - or each its own name") });
+                        PlanProblemCode::TransientConflict, name,
+                        vn::format(u8"pass '{}' declares the transient target '{}' with {} at {}, but pass '{}' already "
+                                   u8"declared it with {} at {}: an identity names ONE target, so both declarations must state "
+                                   u8"the same shape and extent - or each its own name",
+                                   name, pass.target.name(), shapeText(shape), extentText(pass.target.extent()), first.name,
+                                   shapeText(first_shape), extentText(first.target.extent())) });
                 }
             }
         }
@@ -252,10 +219,10 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
             const auto    producer = published_by.find(name);
             if (producer == published_by.end()) {
                 if (std::find(external_outputs.begin(), external_outputs.end(), name) == external_outputs.end()) {
-                    problems.push_back(PlanProblem{ PlanProblemCode::UnknownInput,
-                                                    plan.passes[consumer].name,
-                                                    String(u8"pass '") + plan.passes[consumer].name + String(u8"' reads '") + name +
-                                                        String(u8"', which no pass of the plan publishes and no host binding serves") });
+                    problems.push_back(PlanProblem{
+                        PlanProblemCode::UnknownInput, plan.passes[consumer].name,
+                        vn::format(u8"pass '{}' reads '{}', which no pass of the plan publishes and no host binding serves",
+                                   plan.passes[consumer].name, name) });
                 }
                 continue;
             }
@@ -277,11 +244,10 @@ std::vector<PlanProblem> validatePlan(const Plan& plan, std::span<const String> 
             }
             members += plan.passes[node].name;
         }
-        problems.push_back(PlanProblem{ PlanProblemCode::DependencyCycle,
-                                        component.empty() ? String() : plan.passes[component.front()].name,
-                                        String(u8"passes ") + members +
-                                            String(u8" declare a dependency cycle (each reads what another publishes), which no "
-                                                   u8"execution order can satisfy") });
+        problems.push_back(PlanProblem{
+            PlanProblemCode::DependencyCycle, component.empty() ? String() : plan.passes[component.front()].name,
+            vn::format(u8"passes {} declare a dependency cycle (each reads what another publishes), which no execution "
+                       u8"order can satisfy", members) });
     }
 
     return problems;
@@ -318,19 +284,17 @@ String Plan::describe() const
         if (!text.empty()) {
             text += String(u8"\n");
         }
-        text += String(u8"pass[") + digits(index) + String(u8"] name='") + pass.name + String(u8"' kind=") +
-                (pass.kind == DrawKind::Fullscreen ? String(u8"Fullscreen") : String(u8"Scene")) + String(u8" order=") +
-                digits(static_cast<std::size_t>(pass.order.value_or(passStageOrder(pass.stage)))) + String(u8" target=") +
-                (pass.target.isExplicit() ? String(u8"explicit")
-                                          : (pass.target.isTransient() ? String(u8"transient") : String(u8"window"))) +
-                String(u8" inputs=[");
+        text += vn::format(u8"pass[{}] name='{}' kind={} order={} target={} inputs=[", index, pass.name, enumText(pass.kind),
+                           static_cast<std::size_t>(pass.order.value_or(passStageOrder(pass.stage))),
+                           pass.target.isExplicit() ? String(u8"explicit")
+                                                    : (pass.target.isTransient() ? String(u8"transient") : String(u8"window")));
         for (std::size_t input = 0; input < pass.inputs.size(); ++input) {
             if (input != 0) {
                 text += String(u8", ");
             }
             text += pass.inputs[input].description();
         }
-        text += String(u8"] output=") + (pass.output.name().empty() ? String(u8"-") : pass.output.name());
+        text += vn::format(u8"] output={}", pass.output.name().empty() ? String(u8"-") : pass.output.name());
     }
     return text;
 }

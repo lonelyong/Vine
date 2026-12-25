@@ -8,6 +8,7 @@
 
 #include <format>
 #include <string>
+#include <string_view>
 
 #include <vine/Format.hpp>
 #include <vine/String.hpp>
@@ -40,4 +41,21 @@ TEST(FormatTest, ValueListOverloadMatchesTheVariadicOne)
 
     // 参数不足同样抛：列表重载不自己解析模板，失败语义与变参版一致。
     EXPECT_THROW(vn::format(String(u8"{} {}"), { String(u8"a") }), std::format_error);
+}
+
+TEST(FormatTest, PatternIsViewedNotCopied)
+{
+    using vn::String;
+
+    // A u8 literal, a UTF-8 view and an ASCII view are taken as a view of the same bytes.
+    EXPECT_EQ(vn::format(u8"{} {}", 1, String(u8"a")), String(u8"1 a"));
+    EXPECT_EQ(vn::format(std::u8string_view(u8"{} {}"), 1, 2), String(u8"1 2"));
+    EXPECT_EQ(vn::format(std::string_view("{} {}"), 1, 2), String(u8"1 2"));
+
+    // The list overloads take the literal and view templates too.
+    EXPECT_EQ(vn::format(u8"{} {}", { String(u8"a"), String(u8"b") }), String(u8"a b"));
+    EXPECT_EQ(vn::format(std::u8string_view(u8"{}"), { String(u8"only") }), String(u8"only"));
+
+    // The literal template fails the same way as one held in a String.
+    EXPECT_THROW(vn::format(u8"{} {}"), std::format_error);
 }
