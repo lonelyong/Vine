@@ -1429,13 +1429,14 @@ and every cache has a witness a test can read.**
 ### 3.1.8 F8 The constant ring
 
 - **Behaviour**: `beginFrame(slices)` resets the cursor to zero and sizes the ring for the frame BEFORE anything records: the
-  frame head has already claimed the passes and their packets, so `FrameDriver::recordFrame` counts them (one slice per
-  content command, one per full-screen packet) and passes that count - a heavy frame is complete on its first frame rather
-  than skipping draws whose slices did not fit. A frame that did not state its slice count (or understated it) takes one
-  `sliceSize()` slice per draw; the four blocks (material / lights / draw / shadow) are written at fixed offsets and every
-  uniform binding is DYNAMIC, the offset travelling with `vkCmdBindDescriptorSets`. A rejected slice advances the cursor
-  and records the frame's whole unmet extent, so `beginFrame` grows once to what the frame asked for instead of one slice
-  per frame.
+  frame head has already claimed the passes and their packets, so `FrameDriver::recordFrame` counts them and passes that
+  count - a slice is one DRAW ITEM (`FrameCounts::draws`, the SDK's `drawItemsOf`: a content packet's commands, one for a
+  full-screen packet), the one definition the count and the recorder share - so a heavy frame is complete on its first frame
+  rather than skipping draws whose slices did not fit. A frame that did not state its slice count (or understated it) takes
+  one `sliceSize()` slice per draw; the four blocks (material / lights / draw / shadow) are written at fixed offsets and
+  every uniform binding is DYNAMIC, the offset travelling with `vkCmdBindDescriptorSets`. A rejected slice advances the
+  cursor and records the frame's whole unmet extent, so `beginFrame` grows once to what the frame asked for instead of one
+  slice per frame.
 - **Constraints**: `C5`, `N4`.
 - **Acceptance**: `VkUniformRingTest.ASteadyFrameCreatesNoRingAndBuildsNoSet`,
   `VkUniformRingTest.TwoDrawablesWithDifferentMaterialsShareTheRing`,
@@ -1769,7 +1770,10 @@ The full signatures and per-parameter contracts are in `include/vine/backend_vk/
 
 - How it fails: destroying the ring inside a frame steps on a buffer a recorded command buffer already names.
 - How to detect it: validation's "destroyed while in use"; or a crash.
-- How to prevent it: the frame states its slice count at `beginFrame` (the head's claimed draws are counted before recording), so a frame that knows its draws never runs short; a shortage that still happens inside a frame (no stated count, or one short) records `demand` and skips that draw (reporting once), and `beginFrame` grows it.
+- How to prevent it: the frame states its slice count at `beginFrame` - one slice per draw item, `drawItemsOf` summed over
+  the head's claimed packets, the same definition `FrameCounts::draws` uses - so a frame that knows its draws never runs
+  short; a shortage that still happens inside a frame (no stated count, or one short) records `demand` and skips that draw
+  (reporting once), and `beginFrame` grows it.
 
 ### 6.7 P7 Whether the pool can map is a property of the memory type
 

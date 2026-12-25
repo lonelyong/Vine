@@ -745,24 +745,16 @@ void SurfaceWindow::handleUpdate()
         return;
     }
 
-    // THE SIZE HANDED TO THE AREA IS A PASS-TABLE CHANGE ONCE THE VIEW OWNS A CHAIN (its HUD boxes and off-screen
-    // targets are re-laid out by PassChain::resize, and the engine refuses a plan while a frame is being recorded), so
-    // the frame in flight is waited out FIRST. This is the same wait the attach takes (init) and the one
-    // renderFrame()'s frame() would take a moment later anyway (`beginFrame` waits for the previous answer), taken
-    // here so the resize lands between frames instead of being deferred by SceneView::applySurfaceGeometry's bounded
-    // wait. The default wait is five seconds and a heavy frame can outlast it (the first frame of a large model is
-    // one), so a timed-out chunk waits again: the frame() below would block for this same frame without a bound.
-    for (std::uint64_t pending = d->engine->frameNumber(); pending != 0U; pending = d->engine->frameNumber()) {
-        if (d->engine->waitForFrame(pending)) {
-            break;
-        }
-    }
-
     // The resize: swapchain at the final size, view aspect, ONE frame at that size - and no frame before the
     // layout step. A present before it would be the OLD picture stretched to the new aspect (a fullscreen program
     // samples its source through vn_uv), and the frame that follows snaps it back; that was tried on Windows and
     // rejected in favour of never showing a distorted picture (the grown part of the client area is simply filled
     // by this frame). See .ai/memory/graphics.md (2026-09-17).
+    //
+    // NO WAIT OF ITS OWN IS NEEDED HERE: the size handed to the area reaches the view's chain, whose resize is a
+    // chain commit and waits for the frame in flight (PlanWait::Wait) - the same wait the frame() below takes, taken
+    // by the party that changes the pass table. A surface whose view owns no chain lays out nothing and waits for
+    // nothing.
     feedSurfaceSize(w, h);
     renderFrame();
 }
@@ -805,10 +797,10 @@ bool SurfaceWindow::init()
 
     // THE DEVICE AND THE SURFACE BELONG TO THE ENGINE'S SIDE OF THE SEAM (design graphics-threading.md 2.12): a
     // frame's engine half records into the swapchain that hangs off these objects, and moving or replacing them
-    // while it does is undefined behaviour, not a wrong picture. So an attach WAITS for the frame in flight first -
-    // the one explicit wait of the engine (waitForFrame), and it is normally already done. Inline (the default) it
-    // is a no-op, because a frame and its attach are the same thread.
-    (void)d->engine->waitForFrame();
+    // while it does is undefined behaviour, not a wrong picture. So an attach WAITS for the frame in flight first,
+    // and with no bound: a frame slower than any timeout is still a frame the attach must not land in
+    // (waitBetweenFrames). Inline (the default) it is a no-op, because a frame and its attach are the same thread.
+    d->engine->waitBetweenFrames();
 
     const vn::windowing::NativeWindowHandle handle = nativeHandle();
     if (!handle.isValid() || width() <= 0 || height() <= 0) {
@@ -988,11 +980,12 @@ void SurfaceWindow::renderFrame()
 
     d->engine->frame(d->engine);
     if (d->state != SurfaceState::Presenting) {
-        // THE FIRST PICTURE OF A SESSION is what lets the control SHOW the area, so this one is waited for: it is the
-        // attach's own frame (that is where a session's first picture comes from), and a host that shows an area
-        // before it has a picture in it would leave the hole `hasPresented()` says it never leaves. Inline the wait is
-        // the frame itself; with a frame thread it is the one moment a host pays to know.
-        (void)d->engine->waitForFrame();
+        // THE FIRST PICTURE OF A SESSION is what lets the control SHOW the area, so this one is waited for, and with
+        // no bound (waitBetweenFrames): it is the attach's own frame (that is where a session's first picture comes
+        // from), and a heavy frame that outlasts any timeout is still the picture the control is waiting to show - a
+        // timed-out wait would leave the area hidden with nothing asking for another frame. Inline the wait is a
+        // no-op, because the frame was answered inside frame().
+        d->engine->waitBetweenFrames();
         observePresentRecord();
         if (d->engine->presentRecord().outcome == vn::graphics::PresentOutcome::Presented) {
             setState(SurfaceState::Presenting);

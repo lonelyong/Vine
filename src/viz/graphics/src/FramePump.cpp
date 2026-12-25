@@ -127,20 +127,13 @@ FramePump::Build FramePump::beginBuild()
 
 FramePump::Build FramePump::beginLifecycle()
 {
-    // A CALL FROM THE INTERVAL'S OWN OWNER CANNOT WAIT FOR ITSELF: an inline hook holds the build, and the engine
-    // thread is the answer in flight - both are answered before the wait begins, so neither can park forever.
-    if (s_building_ == this || onEngineThread()) {
+    // THE INTERVAL IS CLAIMED ONCE THE WAIT HAS ENDED, UNDER THE SAME GATE THE WAIT RETURNED (see waitPhaseGate):
+    // a frame arriving after the wait cannot start between "nothing is recording" and "this verb owns the interval",
+    // because claimInterval takes the same gate. A reentrant call has no gate to take at all.
+    std::optional<std::unique_lock<std::mutex>> gate = waitPhaseGate();
+    if (!gate.has_value()) {
         return Build{ Build::Refusal::Reentrant };
     }
-    std::unique_lock<std::mutex> gate(phase_mutex_);
-    interval_cv_.wait(gate, [this] {
-        return !compiling_.load(std::memory_order_acquire) && !answering_.load(std::memory_order_acquire);
-    });
-    if (s_building_ == this || onEngineThread()) {
-        return Build{ Build::Refusal::Reentrant };
-    }
-    // THE CLAIM IS TAKEN UNDER THE PHASE GATE, exactly as claimInterval() takes it, so a frame arriving after the
-    // wait cannot start between "nothing is recording" and "this verb owns the interval".
     compiling_.store(true, std::memory_order_release);
     return Build{ *this, *current_ };
 }
@@ -263,6 +256,26 @@ bool FramePump::recording() const
 std::unique_lock<std::mutex> FramePump::phaseGate()
 {
     return std::unique_lock<std::mutex>(phase_mutex_);
+}
+
+std::optional<std::unique_lock<std::mutex>> FramePump::waitPhaseGate()
+{
+    // A CALL FROM THE INTERVAL'S OWN OWNER CANNOT WAIT FOR ITSELF: an inline hook holds the build, and the engine
+    // thread is the answer in flight - both are answered before the wait begins, so neither can park forever.
+    if (s_building_ == this || onEngineThread()) {
+        return std::nullopt;
+    }
+    std::unique_lock<std::mutex> gate(phase_mutex_);
+    interval_cv_.wait(gate, [this] {
+        return !compiling_.load(std::memory_order_acquire) && !answering_.load(std::memory_order_acquire);
+    });
+    // THE PREDICATE WAS READ UNDER THE GATE EVERY PHASE FLIP TAKES, so nothing can start recording while this gate
+    // is held - the caller changes the table under it. The holder is asked once more because the runner can be
+    // replaced while this waited (`setThreaded` is an interval entry too).
+    if (s_building_ == this || onEngineThread()) {
+        return std::nullopt;
+    }
+    return std::optional<std::unique_lock<std::mutex>>(std::move(gate));
 }
 
 FramePump::Build::Refusal FramePump::setThreaded(bool threaded)

@@ -72,6 +72,27 @@ enum class PlanRefusal : std::uint8_t
 };
 
 /**
+ * @brief What a pass-table change does when a frame is being built or answered (see RenderEngine::applyPlan).
+ *
+ * @details
+ * - A PASS-TABLE CHANGE LANDS BETWEEN FRAMES (C20), and the caller states what it wants when a frame records:
+ *   - #Refuse answers now with `PlanRefusal::Busy` and one report per episode - for a caller that is not driving
+ *     frames (a content pool beside a paint loop, a benchmark) and keeps its own retry.
+ *   - #Wait WAITS for the frame in flight to be answered and then applies the change, with no timeout - for a
+ *     change that must land, asked by the thread that drives frames (a chain commit, a view resize, a scene swap).
+ *     The wait is the one the next frame takes in `FramePump::beginFrame` (`graphics-threading.md` R8: a UI call
+ *     waits for the previous frame's engine half), and no timeout can drop the change.
+ * - A #Wait FROM INSIDE THE FRAME IT WOULD EDIT IS STILL REFUSED: a hook or a diagnostic sink on the frame's own
+ *   thread cannot wait for itself, so it gets `PlanRefusal::Busy` and the same report #Refuse gives a recording
+ *   engine. The rule holds for the frame's own code exactly as it did.
+ */
+enum class PlanWait : std::uint8_t
+{
+    Refuse, // A frame recording: answer PlanRefusal::Busy now, with one report per episode.
+    Wait,   // A frame recording: wait for it to be answered, then apply (refused only from inside that frame).
+};
+
+/**
  * @brief What a SCOPED apply does with the rows of its scope that the plan does not name.
  *
  * @details

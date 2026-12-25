@@ -107,9 +107,9 @@ class VN_BACKEND_VK_API FrameScratch final {
      *   recorded against the ring is still reading it.
      * - A RING THAT RAN OUT LAST FRAME IS GROWN HERE, between frames, because growing destroys a buffer and doing
      *   that while recording would pull the buffer out from under the command buffer being built.
-     * - @p slices IS THE FRAME'S OWN COUNT when its drawer already knows it (one slice per content command and per
-     *   full-screen pass): the ring is grown to it HERE, before anything records, so the frame never discovers the
-     *   shortage draw by draw and skips the rest of its picture.
+     * - @p slices IS THE FRAME'S OWN COUNT when its drawer already knows it - one slice per DRAW ITEM, the SDK's
+     *   `drawItemsOf` (the same count `FrameCounts::draws` reports): the ring is grown to it HERE, before anything
+     *   records, so the frame never discovers the shortage draw by draw and skips the rest of its picture.
      *
      * @param slices Slices this frame will reserve (0 = only what the previous frame reported as unmet).
      */

@@ -658,13 +658,106 @@ TEST(PlanTest, ABusyEngineRefusesThePlanInsteadOfBlamingItsShape)
 }
 
 /*
- * @brief A chain commit inside a frame answers Busy, not a bare false.
+ * @brief A plan asked to WAIT lands between frames instead of being refused (PlanWait::Wait).
  *
- * A chain's live edit is one plan scoped to the chain (`PassChain::commit`), so it meets the same busy window as
- * `applyPlan`: a frame being recorded refuses it, and the caller has to know that the SAME call works between
- * frames rather than that its shape is wrong. The answer carries the reason and an empty problem list.
+ * The waiting form is for a change that must land, asked from the thread that drives frames: it waits for the frame in
+ * flight to be answered and applies the plan in the same critical section (the gate held across the wait), so no
+ * timeout can drop the change and no frame can start between the wait and the apply.
  */
-TEST(PlanTest, AChainCommitInsideAFrameAnswersBusyInsteadOfBareFalse)
+TEST(PlanTest, APlanAskedToWaitLandsAfterTheFrameInFlight)
+{
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize(engine));
+
+    auto camera = vn::make_shared<Camera>();
+
+    Plan initial;
+    initial.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
+    ASSERT_TRUE(engine->applyPlan(initial, engine).applied());
+
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    backend->arm();
+    ASSERT_TRUE(engine->frame(engine).submitted());
+    backend->waitEntered();
+
+    const std::size_t diagnostics_before = engine->diagnosticCount();
+    Plan              next;
+    next.passes.push_back(namedPass(u8"hud", colourTarget(), 60, camera));
+    PlanResult        applied{ PlanResult::Outcome::Refused };
+    std::atomic<bool> returned{ false };
+    std::thread       applier([&] {
+        applied = engine->applyPlan(next, PlanWait::Wait, engine);
+        returned.store(true);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_FALSE(returned.load()) << "a waiting plan does not return while the frame is in flight";
+    EXPECT_EQ(engine->passCount(), 1u) << "and the session keeps the shape the frame is drawing meanwhile";
+
+    backend->release();
+    applier.join();
+    EXPECT_TRUE(returned.load());
+    EXPECT_TRUE(applied.applied()) << "the waiting plan lands once the frame is answered";
+    EXPECT_EQ(engine->passCount(), 1u) << "the whole-session form replaced main with hud";
+    EXPECT_NE(engine->pass(String(u8"hud")), nullptr);
+    EXPECT_EQ(engine->diagnosticCount(), diagnostics_before) << "a change that waited is nothing to report";
+
+    engine->setFrameThreading(FrameThreading::Inline, engine);
+}
+
+/*
+ * @brief A waiting plan asked from INSIDE the frame it would edit is refused, and does not deadlock.
+ *
+ * The wait ends when the frame it waits for does, and a hook or a diagnostic sink runs inside that very frame: waiting
+ * there would wait for itself, so the waiting form answers the same refusal the refusing form gives a recording
+ * engine (PlanRefusal::Busy, one report per episode).
+ */
+TEST(PlanTest, APlanAskedToWaitFromInsideTheFrameIsStillRefused)
+{
+    auto engine  = vn::make_shared<RenderEngine>();
+    auto backend = vn::make_shared<HeadlessBackend>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize(engine));
+
+    auto camera      = vn::make_shared<Camera>();
+    // NEVER PUBLISHED, so this frame's compile reports it - from inside itself, which is the hook this case needs.
+    auto unpublished = vn::make_shared<Scene>();
+
+    Plan shape;
+    shape.passes.push_back(namedPass(u8"main", colourTarget(), 0, camera));
+    ASSERT_TRUE(engine->applyPlan(shape, engine).applied());
+    ASSERT_TRUE(engine->bindPassContent(engine->pass(u8"main"), unpublished, engine).bound());
+
+    PlanResult from_inside;
+    bool       asked = false;
+    engine->setDiagnosticSink([&](const RenderDiagnostic&) {
+        if (asked) {
+            return; // the refusal's own report arrives through the same sink
+        }
+        asked       = true;
+        from_inside = engine->applyPlan(Plan{}, PlanWait::Wait, engine);
+    });
+
+    const FrameCallOutcome outcome = engine->frame(engine);
+    EXPECT_TRUE(outcome.ran());
+    ASSERT_TRUE(asked) << "the case rests on the compile reporting from inside its own build";
+    EXPECT_TRUE(from_inside.refused()) << "a thread cannot wait for the frame it is itself inside";
+    EXPECT_EQ(from_inside.refusal, PlanRefusal::Busy);
+    EXPECT_EQ(engine->passCount(), 1U) << "the shape the frame was built from is still the shape it has";
+    EXPECT_EQ(engine->diagnosticCount(DiagnosticCategory::PassProtocolViolation), 1U) << "one report for the episode";
+}
+
+/*
+ * @brief A chain commit during a frame WAITS for it and applies, rather than being refused.
+ *
+ * A chain's live edit is one plan scoped to the chain (`PassChain::commit`), and the chain is the UI's picture object:
+ * its commits take the waiting gate (PlanWait::Wait), so a frame being answered - a slow one, the heavy first frame of
+ * a large model - cannot drop a toggle or a restyle. The wait is the one the next frame takes in FramePump::beginFrame.
+ * The one refusal left is a commit asked from the frame's own thread (see
+ * PassChainTest.OffscreenToScreenReanchorAnswersTheChainCommit).
+ */
+TEST(PlanTest, AChainCommitDuringAFrameWaitsForItAndApplies)
 {
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
@@ -681,14 +774,21 @@ TEST(PlanTest, AChainCommitInsideAFrameAnswersBusyInsteadOfBareFalse)
     ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered();
 
-    const ChainOutcome busy = chain->setPassEnabled(String(u8"main_role"), false);
-    EXPECT_TRUE(busy.refused()) << "a commit inside a frame answers the reason, not only no";
-    EXPECT_EQ(busy.refusal, PlanRefusal::Busy);
-    EXPECT_TRUE(busy.problems.empty()) << "busy is not a shape defect";
+    ChainOutcome      committed{ ChainOutcome::Status::Applied };
+    std::atomic<bool> returned{ false };
+    std::thread       toggler([&] {
+        committed = chain->setPassEnabled(String(u8"main_role"), false);
+        returned.store(true);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_FALSE(returned.load()) << "the commit waits for the frame in flight instead of being refused";
 
     backend->release();
-    ASSERT_TRUE(engine->waitForFrame());
-    EXPECT_TRUE(chain->setPassEnabled(String(u8"main_role"), false).applied()) << "the same commit works between frames";
+    toggler.join();
+    EXPECT_TRUE(returned.load());
+    EXPECT_TRUE(committed.applied()) << "the same commit lands between frames";
+    EXPECT_TRUE(committed.problems.empty());
+    EXPECT_FALSE(chain->isPassEnabled(String(u8"main_role")));
     engine->setFrameThreading(FrameThreading::Inline, engine);
 }
 

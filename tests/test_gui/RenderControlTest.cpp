@@ -602,11 +602,10 @@ TEST(RenderControlTest, TheSurfaceSizeAndRatioReachTheViewTogether)
     EXPECT_DOUBLE_EQ(got_pr, host.control()->devicePixelRatio());
 }
 
-// A RESIZE THAT ARRIVES WHILE A FRAME IS IN FLIGHT WAITS THAT FRAME OUT (see SurfaceWindow::handleUpdate): the chain's
-// HUD boxes are a pass-table change and the engine refuses a plan while a frame records. A heavy frame outlasts the
-// 250 ms bound in SceneView::applySurfaceGeometry, so the wait lives in the window's update path - the same wait the
-// next frame() takes in FramePump::beginFrame - and the resize still lands between frames with no protocol-violation
-// report.
+// A RESIZE THAT ARRIVES WHILE A FRAME IS IN FLIGHT WAITS THAT FRAME OUT (see SurfaceWindow::handleUpdate): the size
+// reaches the view's chain, whose resize is a chain commit and waits for the frame in flight (PlanWait::Wait - the
+// same wait the next frame() takes in FramePump::beginFrame), so the resize lands between frames with no
+// protocol-violation report. A heavy frame outlasts any timeout, which is why there is none.
 TEST(RenderControlTest, AResizeWaitsForTheFrameInFlightBeforeItRestatesTheChain)
 {
     HostedControl host;
@@ -626,7 +625,7 @@ TEST(RenderControlTest, AResizeWaitsForTheFrameInFlightBeforeItRestatesTheChain)
     const std::optional<vn::graphics::Viewport> laid_out = overlay->declaration().viewport;
     ASSERT_TRUE(laid_out.has_value());
 
-    // PUT A FRAME IN FLIGHT AND HOLD IT THERE LONGER THAN SceneView::applySurfaceGeometry's 250 ms bound.
+    // PUT A FRAME IN FLIGHT AND HOLD IT THERE: the resize waits for the frame, however long it takes.
     const int frames_before = host.stub()->frames.load();
     host.stub()->armGate();
     control->renderFrame();

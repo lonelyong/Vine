@@ -40,8 +40,9 @@ class Scene;
  *   #Status::NotBound means the chain refused the re-bind, so the view did NOT change - calling setScene again with
  *   the same scene retries it.
  * - THE NEGATIVE CARRIES THE CHAIN'S OWN ANSWER: `chain` is the rebind's `ChainOutcome`, so a caller tells a
- *   #PlanRefusal::Busy (retry between frames) from an invalid chain shape (repair it) instead of parsing a
- *   diagnostic - the two ask for different moves (`G4`).
+ *   #PlanRefusal::Busy (the frame's own code asked - a hook or a diagnostic sink inside it; the rebind otherwise
+ *   waits for the frame in flight) from an invalid chain shape (repair it) instead of parsing a diagnostic - the two
+ *   ask for different moves (`G4`).
  * - THE VIEW NEVER NAMES A SCENE ITS CHAIN DOES NOT DRAW (`G1`): the scene is committed only after the chain took
  *   it, so `scene()` and `PassChain::draws(scene())` cannot disagree after a refused call.
  */
@@ -56,7 +57,7 @@ struct VN_GRAPHICS_API SceneBindOutcome {
     };
 
     Status status{ Status::Bound }; ///< Which answer this is.
-    /// The rebind's answer when #status is #Status::NotBound (Busy = retry, Invalid = repair the chain); Applied otherwise.
+    /// The rebind's answer when #status is #Status::NotBound (Busy = asked from inside the frame, Invalid = repair the chain); Applied otherwise.
     ChainOutcome chain{ ChainOutcome::Status::Applied };
 
     /**
@@ -139,11 +140,14 @@ class VN_GRAPHICS_API SceneView {
      *   FIRST, and the view commits the new scene only when the chain took it - a refused re-bind leaves the view
      *   naming the previous scene (see SceneBindOutcome::chain for why), so a retry with the same scene reaches the
      *   chain instead of being a no-op.
+     * - THE REBIND WAITS FOR THE FRAME IN FLIGHT (PassChain's commits do, PlanWait::Wait): a heavy frame cannot drop
+     *   a scene swap asked from the host. Only a call from the frame's own thread (a hook or a diagnostic sink) is
+     *   refused, because there is no wait that could end.
      *
      * @param scene Content scene, or null to clear to a fresh empty scene (`scene()` still answers non-null, and a
      *              later setScene re-binds the chain from that empty scene).
-     * @return What the call did (see SceneBindOutcome); `NotBound` means nothing changed and the call may be
-     *         retried between frames.
+     * @return What the call did (see SceneBindOutcome); `NotBound` means the chain refused the rebind (see
+     *         SceneBindOutcome::chain) and nothing changed.
      */
     [[nodiscard]] SceneBindOutcome setScene(sptr<Scene> scene);
 

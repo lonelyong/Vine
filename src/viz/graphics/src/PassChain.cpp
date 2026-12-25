@@ -600,7 +600,11 @@ ChainOutcome PassChain::commit(std::span<const PassDesc> replacements)
     // every refused problem (`engine.compile.plan_refused`) and the Busy episode. The chain reports nothing a second
     // time - its answer carries the engine's problems and refusal unchanged (`ChainOutcome`'s contract) - so one
     // refused shape reads as one message, whichever layer the host called.
-    PlanResult result = registry_.apply(plan, scope_, PlanScope::Replace);
+    // A CHAIN'S COMMIT WAITS FOR THE FRAME IN FLIGHT (PlanWait::Wait): its verbs are the UI's picture edits (adopt,
+    // resize, restyle, toggle, rebind), so a frame being answered must not refuse them - the wait is the one the next
+    // frame takes in FramePump::beginFrame (`graphics-threading.md` R8). A commit asked from INSIDE the frame (a hook
+    // or a diagnostic sink) still cannot wait for itself and answers Busy.
+    PlanResult result = registry_.apply(plan, scope_, PlanScope::Replace, PlanWait::Wait);
     if (!result.applied()) {
         if (result.refused()) {
             return ChainOutcome{ ChainOutcome::Status::Refused, {}, result.refusal };

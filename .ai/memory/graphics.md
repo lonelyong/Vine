@@ -5867,3 +5867,27 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `VkFrameScratchTest.AStatedSliceCountGrowsTheRingBeforeRecording`.
 - **Notes**: `kInitialRingBytes`'s "~650 draws" comment was stale (that was the pre-shadow-block slice); it now states
   no count. The ring-full diagnostic was never a per-frame flood (ReportOnce per driver), so the log showed it once.
+
+## 2026-12-25 — waiting is the engine's, not a timeout per caller
+
+- **Change of rule** (supersedes the two bounded waits in the entry above; the ring half stands): a pass-table change
+  states what it does while a frame records (`PlanWait`): `Refuse` (default, `Refused{Busy}` + one report) or
+  `Wait` - waits for the frame in flight inside the same critical section (`FramePump::waitPhaseGate`, the phase gate
+  held across the wait and the change) and applies between frames. A call from the frame's own thread is still
+  refused (it cannot wait for itself). `PassChain`'s commits take `Wait` (the chain is the UI's picture object), so
+  `SceneView::applySurfaceGeometry` / `setScene`, `Viewer`'s recipe and style verbs and host UI edits carry no wait
+  code and no 250 ms timeout; `ChainOutcome::Refused{Busy}` now means "asked from inside the frame".
+- **Lifecycle waits have no bound**: `RenderEngine::waitBetweenFrames()` (the pump's `waitPhaseGate`, dropped at
+  once) is the wait for "nothing recording" - `SurfaceWindow::init` before an attach and `renderFrame`'s first
+  picture use it; the old `(void)waitForFrame()` (5 s default, answer ignored) is gone. `handleUpdate` no longer
+  waits before `feedSurfaceSize`: the chain's own commit waits.
+- **Ring count definition**: `FrameDriver::recordFrame` sums the SDK's `drawItemsOf(packet)` (== `FrameCounts::draws`:
+  one slice per draw item) instead of re-deriving the kind / commands / camera checks.
+- **Checked, left alone**: `DescriptorSetCache`'s `kMaxCachedSets` (1024, evicts stale sets) is a deliberate memory cap
+  (vk-backend §2.16), not a first-frame growth bug; `FrameHead` / `FrameAdmissions` storage grows in place.
+- **Witnesses**: `PlanTest.APlanAskedToWaitLandsAfterTheFrameInFlight`,
+  `PlanTest.APlanAskedToWaitFromInsideTheFrameIsStillRefused`, `PlanTest.AChainCommitDuringAFrameWaitsForItAndApplies`,
+  `SceneViewTest.ASetSceneDuringAFrameWaitsForItAndRebinds`,
+  `RenderEngineTest.AViewResizeWaitsForTheFrameBeforeItRestatesItsChain` (now asserts the box moved),
+  `RenderEngineTest.WaitingBetweenFramesWaitsForTheAnswerInFlight`,
+  `RenderControlTest.AResizeWaitsForTheFrameInFlightBeforeItRestatesItsChain`.

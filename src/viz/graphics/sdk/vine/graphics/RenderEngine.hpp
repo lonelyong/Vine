@@ -645,8 +645,10 @@ class VN_GRAPHICS_API RenderEngine {
     /** @brief Waits until frame @p number has been answered (executed and presented, or refused by the device).
      *
      * @details
-     * - The ONE explicit wait of this class (design 2.12): `frame()` never waits for the device, so a host that needs
-     *   "this frame is on screen" - a screenshot, a benchmark, a resize settled, shutdown - says so here.
+     * - THE BOUNDED EXPLICIT WAIT OF THIS CLASS (design 2.12): `frame()` never waits for the device, so a host that
+     *   needs "this frame is on screen" - a screenshot, a benchmark, shutdown - says so here. A lifecycle change that
+     *   needs the interval quiet (an attach) has its own unbounded wait (waitBetweenFrames), and a pass-table change
+     *   its own (PlanWait::Wait).
      * - Inline it is a no-op that answers true for every frame already built, because those were answered inside
      *   `frame()`.
      * - It does not start a frame, and it does not spin: it waits on the frame thread's own completion signal.
@@ -665,6 +667,24 @@ class VN_GRAPHICS_API RenderEngine {
      * @return true when it has been answered, false on timeout.
      */
     bool waitForFrame(std::chrono::milliseconds timeout = std::chrono::milliseconds(5000));
+
+    /**
+     * @brief Waits until no frame is being built or answered: the state between two frames.
+     *
+     * @details
+     * - THE WAIT FOR A LIFECYCLE CHANGE THAT MUST NOT LAND IN A FRAME - an attach that moves the device's surface, a
+     *   session's first picture. It takes NO timeout and answers no value: a frame that outlasts any bound is still
+     *   a frame the change must not land in (`graphics-threading.md` 2.12), so a bound here would only turn "wait
+     *   for the frame in flight" into "proceed under it".
+     * - IT IS NOT waitForFrame: that one names a frame id and answers whether it was answered within a bound (a
+     *   screenshot, a benchmark, shutdown). This one names no frame - it is the interval `detail::FramePump::recording`
+     *   reads: a build (inline, on any thread) and an answer in flight.
+     * - IT DOES NOT HOLD THE INTERVAL: the caller is the thread that drives the engine, and its next frame - or its
+     *   pass-table change, whose own waiting gate is `PlanWait::Wait` - is its own to ask.
+     * - CALLED FROM INSIDE THIS ENGINE'S OWN FRAME INTERVAL (a hook, or a diagnostic sink on the frame thread) it
+     *   returns at once: the caller is the frame it would wait for.
+     */
+    void waitBetweenFrames();
 
     /** @brief What became of the picture of the last frame this engine ANSWERED (see PresentOutcome).
      *
@@ -870,13 +890,29 @@ class VN_GRAPHICS_API RenderEngine {
      * - THE PASS TABLE IS EDITED BETWEEN FRAMES: a call that lands while this engine is BUILDING a frame (its
      *   content half: hooks, publication, compile) or ANSWERING one (its engine half on the frame thread) is REFUSED
      *   with `PlanResult::refusal == PlanRefusal::Busy` (no partial change). Inline and threaded are the same rule;
-     *   the interval is `detail::FramePump::recording`, not "is the frame thread busy".
+     *   the interval is `detail::FramePump::recording`, not "is the frame thread busy". A caller whose change must
+     *   land asks the waiting form instead (the overload taking PlanWait::Wait): it waits for the frame in flight to
+     *   be answered and then applies, and is refused only from inside that frame.
      *
      * @param plan The plan to apply (see Plan).
      * @param self The caller's own handle to this engine, kept alive for the call.
      * @return What the call did (see PlanResult): applied, invalid (with every problem), or refused with a reason.
      */
     [[nodiscard]] PlanResult applyPlan(const Plan& plan, const sptr<RenderEngine>& self);
+
+    /** @brief Applies @p plan, doing what @p wait states when a frame is being built or answered (see applyPlan).
+     *
+     * @details
+     * - THE WAITING FORM OF THE WHOLE-SESSION APPLY: with #PlanWait::Wait the call waits for the frame in flight to
+     *   be answered and applies the plan between frames (refused only from inside that frame, which cannot wait for
+     *   itself); with #PlanWait::Refuse it is exactly `applyPlan(plan, self)`.
+     *
+     * @param plan The plan to apply (see Plan).
+     * @param wait What the call does when a frame is being built or answered (see PlanWait).
+     * @param self The caller's own handle to this engine, kept alive for the call.
+     * @return What the call did (see PlanResult).
+     */
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, PlanWait wait, const sptr<RenderEngine>& self);
 
     /**
      * @brief Applies @p plan as @p owner's rows: an upsert that leaves every other contributor's rows alone.
@@ -912,6 +948,22 @@ class VN_GRAPHICS_API RenderEngine {
      * @return What the call did (see PlanResult): applied, invalid (with every problem), or refused with a reason.
      */
     [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, const sptr<RenderEngine>& self);
+
+    /** @brief Applies @p plan as @p owner's rows, doing what @p wait states when a frame is being built or answered.
+     *
+     * @details
+     * - THE WAITING FORM OF THE SCOPED APPLY: with #PlanWait::Wait the call waits for the frame in flight to be
+     *   answered and applies the plan between frames (refused only from inside that frame, which cannot wait for
+     *   itself); with #PlanWait::Refuse it is exactly `applyPlan(plan, owner, scope, self)`.
+     *
+     * @param plan  The rows this contributor states (see Plan).
+     * @param owner The contributor the rows belong to (see applyPlan).
+     * @param scope What to do with this owner's rows the plan does not name (see PlanScope).
+     * @param wait  What the call does when a frame is being built or answered (see PlanWait).
+     * @param self  The caller's own handle to this engine, kept alive for the call.
+     * @return What the call did (see PlanResult).
+     */
+    [[nodiscard]] PlanResult applyPlan(const Plan& plan, const void* owner, PlanScope scope, PlanWait wait, const sptr<RenderEngine>& self);
 
     /**
      * @brief Finds the registered pass whose name is @p name.
@@ -1124,7 +1176,8 @@ class VN_GRAPHICS_API RenderEngine {
      * - A SHAPE CHANGE LIKE A PLAN (`G4` / C20): refused with `ContentBindOutcome::Status::Refused` while this engine
      *   is building or answering a frame, reported once per episode as `engine.pass.changed_during_frame`. The
      *   declaration is what a compile walks, so the two doors onto it answer the same rule instead of one of them
-     *   being the unstated exception; the same call is accepted between frames.
+     *   being the unstated exception; the same call is accepted between frames. A caller whose bind must land asks
+     *   the waiting form instead (the overload taking PlanWait::Wait, see PlanWait).
      *
      * @param pass    Pass in the engine's table (an empty handle answers NotRegistered).
      * @param content New content scene; null clears the binding (a base scene pass then draws nothing).
@@ -1133,6 +1186,21 @@ class VN_GRAPHICS_API RenderEngine {
      *         @p content, no such pass is registered, or a frame refused the change.
      */
     [[nodiscard]] ContentBindOutcome bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, const sptr<RenderEngine>& self);
+
+    /** @brief Rebinds which scene @p pass renders, doing what @p wait states when a frame is being built or answered.
+     *
+     * @details
+     * - THE WAITING FORM OF THE CONTENT BIND: with #PlanWait::Wait the call waits for the frame in flight to be
+     *   answered and rebinds between frames (refused only from inside that frame, which cannot wait for itself);
+     *   with #PlanWait::Refuse it is exactly `bindPassContent(pass, content, self)`.
+     *
+     * @param pass    Pass in the engine's table (an empty handle answers NotRegistered).
+     * @param content New content scene; null clears the binding.
+     * @param wait    What the call does when a frame is being built or answered (see PlanWait).
+     * @param self    The caller's own handle to this engine, kept alive for the call.
+     * @return Which of the three answers this call got (see ContentBindOutcome).
+     */
+    [[nodiscard]] ContentBindOutcome bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, PlanWait wait, const sptr<RenderEngine>& self);
 
     /** @brief Gets the content scene a registered pass renders.
      *
@@ -1422,14 +1490,19 @@ class VN_GRAPHICS_API RenderEngine {
      *   that the caller then acts on lets a compile begin between the two, which is exactly the window the old
      *   runner-based predicate left open. The gate is the pump's phase lock, so a frame cannot start building between
      *   the answer and the apply.
+     * - @p wait IS THE CALLER'S ANSWER TO "A FRAME RECORDS" (see PlanWait): #PlanWait::Refuse answers empty at once;
+     *   #PlanWait::Wait takes the gate by waiting for the frame in flight (FramePump::waitPhaseGate), so the wait is
+     *   part of the same critical section and a call from the interval's own thread is still refused (a thread cannot
+     *   wait for itself). Both forms report the same episode.
      * - Private on purpose: it is the engine's own guard, not a question a host asks.
      * - ONE REPORT PER EPISODE: a host that forgot to wait hears it the first time; an accepted change re-arms it, so a
      *   second, separate mistake still speaks.
      *
      * @param verb Name of the refused call, for the sentence.
+     * @param wait What the call does when a frame is being built or answered (see PlanWait).
      * @return The gate to hold while applying (empty: refused, and the episode has been reported if it should speak).
      */
-    [[nodiscard]] std::optional<std::unique_lock<std::mutex>> beginPassTableChange(const char* verb);
+    [[nodiscard]] std::optional<std::unique_lock<std::mutex>> beginPassTableChange(const char* verb, PlanWait wait);
     /// The last ANSWERED frame's whole answer and its per-pass cost live with the pump (see detail::FramePump), beside
     /// the completion number they are published with - one unit owns "what a host reads about the frame that just
     /// finished".

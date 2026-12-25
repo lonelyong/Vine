@@ -782,8 +782,9 @@ void addBlendedPair(vn::graphics::Group* root, const BlendedPlacement& at)
  * @param desc    Declaration of the pass to state.
  * @param content Scene the pass draws (null for a content-agnostic pass).
  * @param order   Execution order.
- * @return true when the engine adopted the row; false when it refused the plan (a frame being recorded, or a
- *         problem the engine reported) - the caller that re-states a row to change it (a layout step) has to know.
+ * @return true when the engine adopted the row; false when it refused the plan (a problem the engine reported, or a
+ *         call from inside the frame's own thread) - the caller that re-states a row to change it (a layout step) has
+ *         to know.
  */
 bool addDemoPass(const vn::sptr<vn::graphics::RenderEngine>& engine,
                  vn::rptr<vn::Object>                       owner,
@@ -793,20 +794,13 @@ bool addDemoPass(const vn::sptr<vn::graphics::RenderEngine>& engine,
 {
     desc.content = std::move(content);
     desc.order   = order;
-    // A PLAN CANNOT BE APPLIED WHILE A FRAME IS BEING RECORDED (see RenderEngine::applyPlan), and the remedy that rule
-    // names is the wait below - taken HERE because every caller states rows at a moment a frame may be in flight:
-    // install() can run after the first attach (measured: a 208/358 ms start), a layout step runs on a resize, and the
-    // content assembly runs on a pool. The wait is bounded because the application thread is one of those callers: a
-    // frame that never answers must not freeze it for the engine's default five seconds.
-    const vn::graphics::Plan plan{ { desc } };
-    (void)engine->waitForFrame(std::chrono::milliseconds(250));
-    vn::graphics::PlanResult result = engine->applyPlan(plan, owner, vn::graphics::PlanScope::Merge, engine);
-    if (result.refusal == vn::graphics::PlanRefusal::Busy) {
-        // A frame started between the wait and the call: the same remedy once more, and the second answer is the one
-        // the caller reads (a still-busy engine keeps refusing, which is what the caller must see).
-        (void)engine->waitForFrame(std::chrono::milliseconds(250));
-        result = engine->applyPlan(plan, owner, vn::graphics::PlanScope::Merge, engine);
-    }
+    // THE PLAN WAITS FOR THE FRAME IN FLIGHT (PlanWait::Wait): the demo states rows on the application thread - after
+    // the first attach (measured: a 208/358 ms start), from a layout step on a resize, from `installContent()` - so a
+    // frame being answered must not refuse them and no timeout can drop them. The wait is the one the next frame
+    // takes in FramePump::beginFrame, taken by the party that changes the pass table.
+    const vn::graphics::Plan       plan{ { desc } };
+    const vn::graphics::PlanResult result =
+        engine->applyPlan(plan, owner, vn::graphics::PlanScope::Merge, vn::graphics::PlanWait::Wait, engine);
     return result.applied();
 }
 
@@ -1453,10 +1447,10 @@ void addDemoPipeline(vn::appfw::gui::RenderControl* render_control, vn::sptr<vn:
     // demo; set options.fps.enabled = false to turn it off.
     options.fps.enabled         = true;
     options.fps.pixel_ratio     = render_control->devicePixelRatio();
-    // THE BUILD APPLIES ITS ROWS (see vn::graphics::BuiltinPipeline::build -> apply), so it obeys the rule a single row obeys: wait for the
-    // frame in flight first. A build that lands mid-frame is refused and answers null - the whole chain, not one row.
-    (void)engine->waitForFrame(std::chrono::milliseconds(250));
-    auto pipeline               = vn::graphics::BuiltinPipeline::build(engine, options);
+    // THE BUILD APPLIES ITS ROWS through the chain, whose commits wait for the frame in flight (PlanWait::Wait), so a
+    // build asked while a frame is being answered lands between frames; a null answer is a real refusal (a shape the
+    // engine reported), not a busy one.
+    auto pipeline = vn::graphics::BuiltinPipeline::build(engine, options);
     if (pipeline == nullptr) {
         return;
     }
@@ -1829,8 +1823,9 @@ void DemoScene::reportFrameBenchmark(const std::vector<double>& millis) const
 
     // THE REPORT DESCRIBES THE FRAME THE BACKEND FINISHED WRITING, so the last driven frame has to be answered before
     // it is read: with a frame thread the numbers would otherwise be read while the engine half writes them (the
-    // report is not published as thread-safe, unlike PresentRecord). waitForFrame names exactly this caller.
-    (void)engine->waitForFrame();
+    // report is not published as thread-safe, unlike PresentRecord). The wait has no bound: the frames measured here
+    // are the ones just driven, and a slow one is still the frame whose report this is.
+    engine->waitBetweenFrames();
 
     const auto report       = engine->frameReport();
     const auto passes       = report.counters ? report.counters->passes : 0;
@@ -1887,20 +1882,12 @@ void DemoScene::installContent(const DemoCubeImages& images)
     // one texture. The pass existed since the build, disabled, so the first second draws no sky at all (the deferred
     // shading's debug grey) instead of an unbound sampler.
     //
-    // A PLAN CANNOT BE APPLIED WHILE A FRAME IS BEING RECORDED (see RenderEngine::applyPlan), and this switch is a
-    // declaration diff: the wait below is the same remedy addDemoPass takes - bounded, and repeated once when a frame
-    // started between the wait and the call.
+    // THIS SWITCH IS A DECLARATION DIFF on the chain, and a chain commit waits for the frame in flight on its own
+    // (PlanWait::Wait), so the map installs between frames with no timeout to miss.
     if (images.sky_complete) {
         if (const auto chain = control_->view()->chain(); chain != nullptr) {
-            auto        sky    = makeDemoCubeMap(kSkyCubeSide, kSkyCubeFaces, images.sky, "the chain's background samples it by direction");
-            const auto engine = control_->engine();
-            if (engine != nullptr) {
-                (void)engine->waitForFrame(std::chrono::milliseconds(250));
-            }
-            if (!vn::graphics::BuiltinPipeline::setBackgroundMap(*chain, sky) && engine != nullptr) {
-                (void)engine->waitForFrame(std::chrono::milliseconds(250));
-                (void)vn::graphics::BuiltinPipeline::setBackgroundMap(*chain, sky);
-            }
+            auto sky = makeDemoCubeMap(kSkyCubeSide, kSkyCubeFaces, images.sky, "the chain's background samples it by direction");
+            (void)vn::graphics::BuiltinPipeline::setBackgroundMap(*chain, sky);
         }
     }
 

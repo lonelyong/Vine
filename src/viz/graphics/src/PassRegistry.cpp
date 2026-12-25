@@ -18,8 +18,13 @@ bool PassRegistry::isValid() const noexcept
 
 PlanResult PassRegistry::apply(const Plan& plan, const void* owner, PlanScope scope)
 {
+    return apply(plan, owner, scope, PlanWait::Refuse);
+}
+
+PlanResult PassRegistry::apply(const Plan& plan, const void* owner, PlanScope scope, const PlanWait wait)
+{
     if (const sptr<RenderEngine> engine = engine_.lock()) {
-        return engine->applyPlan(plan, owner, scope, engine);
+        return engine->applyPlan(plan, owner, scope, wait, engine);
     }
     PlanResult refused;
     refused.outcome = PlanResult::Outcome::Refused;

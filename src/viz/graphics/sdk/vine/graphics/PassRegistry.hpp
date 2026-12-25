@@ -117,6 +117,21 @@ class VN_GRAPHICS_API PassRegistry {
     [[nodiscard]] PlanResult apply(const Plan& plan, const void* owner, PlanScope scope = PlanScope::Merge);
 
     /**
+     * @brief Applies @p plan as @p owner's rows, doing what @p wait states when a frame is being built or answered.
+     *
+     * @details
+     * - THE OVERLOAD A CHAIN COMMITS THROUGH: #PlanWait::Wait is what makes a chain's live edit land between frames
+     *   instead of being refused by a frame in flight (see PlanWait and RenderEngine::applyPlan).
+     *
+     * @param plan  The rows this contributor states.
+     * @param owner The contributor the rows belong to.
+     * @param scope What to do with this owner's rows the plan does not name (see PlanScope).
+     * @param wait  What the call does when a frame is being built or answered (see PlanWait).
+     * @return What the call did (see PlanResult).
+     */
+    [[nodiscard]] PlanResult apply(const Plan& plan, const void* owner, PlanScope scope, PlanWait wait);
+
+    /**
      * @brief Finds the registered pass whose name is @p name.
      *
      * @param name Pass name (a plan's identity).

@@ -44,8 +44,9 @@ class SceneView;
  * - FIVE MUTUALLY EXCLUSIVE ANSWERS (`G4`), because each asks for a different move: #Status::Applied is done;
  *   #Status::NotStated means the call named a row this chain does not own (edit it through
  *   RenderEngine::applyPlan's scoped form instead); #Status::CannotExpress means the picture pass cannot mean the
- *   requested style; #Status::Invalid carries the plan's problems; #Status::Refused is the between-frames rule and
- *   the same call works later (see PlanRefusal).
+ *   requested style; #Status::Invalid carries the plan's problems; #Status::Refused is a precondition that did not
+ *   hold (see PlanRefusal) - the chain's commits WAIT for a frame in flight, so a refusal is the frame's own code
+ *   asking (a hook or a diagnostic sink inside it, which cannot wait for itself) or an engine that is gone.
  * - THE ENGINE'S HALF IS NOT REPEATED: `problems` and `refusal` are the PlanResult fields the commit received, so
  *   a caller reads the reason the engine already answered instead of a second diagnostic parse - and the route's
  *   refusal report is the engine's one message, never translated a second time by the chain.
@@ -135,6 +136,10 @@ struct VN_GRAPHICS_API ChainOutcome {
  * - ONE ROW TABLE: every pass this chain states is one row - its declaration, the role it is asked for by, and the
  *   overlay half (content object, per-frame worker, layout) when it has one. Declarations, roles and overlays used to
  *   be three parallel lists, which is three answers to "what does this chain have" (see the private StatedPass).
+ * - A COMMIT WAITS FOR THE FRAME IN FLIGHT (PlanWait::Wait): the chain is the UI's picture object, so its verbs -
+ *   adoption, resize, restyle, a switch, a rebind - are changes that must land (`graphics-threading.md` R8: a UI
+ *   call waits for the previous frame's engine half). Only a commit asked from the frame's own thread (a hook or a
+ *   diagnostic sink) is refused, because there is no wait that could end.
  * - The two built-in pictures are recipes on top of this type (see BuiltinPipeline); a host that wants another
  *   composition states its own declarations here, or through RenderEngine::applyPlan.
  *
@@ -348,7 +353,7 @@ class VN_GRAPHICS_API PassChain {
      * @param replacement What they draw from now on (null clears the binding).
      * @return What the commit did (see ChainOutcome): `Applied` when the rows now name @p replacement - including
      *         "no row named @p previous", which is nothing to do rather than a failure; `NotStated` when @p previous
-     *         is empty; otherwise the engine's answer (a frame being recorded, or an invalid shape).
+     *         is empty; otherwise the engine's answer (an invalid shape, or a refusal from inside the frame itself).
      */
     [[nodiscard]] ChainOutcome rebindContent(const sptr<Scene>& previous, sptr<Scene> replacement);
 

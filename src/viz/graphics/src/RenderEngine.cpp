@@ -564,6 +564,14 @@ bool RenderEngine::waitForFrame(std::chrono::milliseconds timeout)
     return waitForFrame(frameNumber(), timeout);
 }
 
+void RenderEngine::waitBetweenFrames()
+{
+    // THE WAIT FOR A LIFECYCLE CHANGE THAT NEEDS THE INTERVAL QUIET (see the header): the waiting gate answers the
+    // gate held with nothing recording, and dropping it IS the wait - no change is made under it. A call from the
+    // interval's own holder (a hook or a frame-thread sink) is answered at once instead of waiting for itself.
+    (void)pump_->waitPhaseGate();
+}
+
 std::optional<CameraSnapshot> RenderEngine::presentedCamera() const
 {
     const FrameResult answer = pump_->result();
@@ -839,29 +847,43 @@ const FrameDescription& RenderEngine::frameDescription() const noexcept
     return pump_->currentFrame().description;
 }
 
-std::optional<std::unique_lock<std::mutex>> RenderEngine::beginPassTableChange(const char* verb)
+std::optional<std::unique_lock<std::mutex>> RenderEngine::beginPassTableChange(const char* verb, const PlanWait wait)
 {
     // THE DECISION AND THE CHANGE ARE ONE CRITICAL SECTION (see FramePump::phaseGate): a frame start flips the phase
     // under the same gate, so "nothing is recording, so the pass table may change" cannot be overtaken by "a compile began
     // between the check and the change". The old predicate asked the RUNNER, which is blind to the content half - and
     // inline to the whole frame - so the change landed inside the compile it was meant to be refused by (C20).
-    std::unique_lock<std::mutex> gate = pump_->phaseGate();
-    if (!pump_->recording()) {
+    //
+    // A WAITING CHANGE (PlanWait::Wait) TAKES THE GATE BY WAITING FOR THE FRAME IN FLIGHT (see
+    // FramePump::waitPhaseGate): the wait and the change are still ONE critical section, so no frame can start
+    // between them. A call from the interval's own holder cannot wait for itself and comes back empty - the same
+    // refusal a recording engine gives the refusing form.
+    std::optional<std::unique_lock<std::mutex>> gate;
+    if (wait == PlanWait::Wait) {
+        gate = pump_->waitPhaseGate();
+    }
+    else {
+        gate = pump_->phaseGate();
+        if (pump_->recording()) {
+            gate.reset();
+        }
+    }
+    if (gate.has_value()) {
         // Nothing is building or answering: the change is applied and the episode re-arms, so a later, separate mistake
         // still speaks once.
         pass_table_change_episode_.rearm();
-        return std::optional<std::unique_lock<std::mutex>>(std::move(gate));
+        return gate;
     }
-    // THE GATE IS RELEASED BEFORE THE REPORT: a sink is host code and may ask for a pass-table change itself, and a report
-    // made while holding the gate would make that a self-deadlock instead of the refusal it deserves.
-    gate.unlock();
+    // THE GATE IS RELEASED BEFORE THE REPORT: a sink is host code and may ask for a pass-table change itself, and a
+    // report made while holding the gate would make that a self-deadlock instead of the refusal it deserves.
     if (pass_table_change_episode_.shouldReport()) {
         diagnostics_.report(detail::engineProblem(u8"engine.pass.changed_during_frame",
                                                   DiagnosticCategory::PassProtocolViolation,
                                                   String(u8"the pass table cannot change while a frame is being built or answered: ") +
                                                       String::fromUtf8(verb) +
-                                                      String(u8" was refused (wait for the frame with RenderEngine::waitForFrame, or change "
-                                                             "passes between frames)")));
+                                                      String(u8" was refused (a change that must land asks PlanWait::Wait - the engine waits "
+                                                             "for the frame in flight - or the caller waits with RenderEngine::waitForFrame; "
+                                                             "a call from inside the frame itself has to wait until it returns)")));
     }
     return std::nullopt;
 }
@@ -897,17 +919,31 @@ void RenderEngine::removePassesOwnedBy(const void* owner, const sptr<RenderEngin
 PlanResult RenderEngine::applyPlan(const Plan& plan, const sptr<RenderEngine>& self)
 {
     const auto keep = self;
-    return applyPlan(plan, nullptr, PlanScope::Merge, self);
+    return applyPlan(plan, nullptr, PlanScope::Merge, PlanWait::Refuse, self);
+}
+
+PlanResult RenderEngine::applyPlan(const Plan& plan, const PlanWait wait, const sptr<RenderEngine>& self)
+{
+    const auto keep = self;
+    return applyPlan(plan, nullptr, PlanScope::Merge, wait, self);
 }
 
 PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope, const sptr<RenderEngine>& self)
 {
     const auto keep = self;
+    return applyPlan(plan, owner, scope, PlanWait::Refuse, self);
+}
+
+PlanResult RenderEngine::applyPlan(const Plan& plan, const void* owner, PlanScope scope, const PlanWait wait, const sptr<RenderEngine>& self)
+{
+    const auto keep = self;
     // THE PLAN IS A VALUE, so applying it is one call - but the table it replaces is what a frame may be walking, so
     // the one rule every pass-table change obeys still holds here (see beginPassTableChange). A busy engine is a
     // REFUSAL, not a problem with the plan: the plan was not even examined, and the same call works between frames.
+    // `wait` is the caller's answer to that busy answer: a caller that can retry hears it now, a change that must land
+    // waits for the frame in flight inside the same critical section (see PlanWait).
     detail::PassTable::PendingEffects           effects;
-    std::optional<std::unique_lock<std::mutex>> allowed = beginPassTableChange("applyPlan");
+    std::optional<std::unique_lock<std::mutex>> allowed = beginPassTableChange("applyPlan", wait);
     if (!allowed.has_value()) {
         PlanResult refused;
         refused.outcome = PlanResult::Outcome::Refused;
@@ -964,12 +1000,18 @@ std::size_t RenderEngine::passCount() const
 
 ContentBindOutcome RenderEngine::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, const sptr<RenderEngine>& self)
 {
+    const auto keep = self;
+    return bindPassContent(pass, std::move(content), PlanWait::Refuse, self);
+}
+
+ContentBindOutcome RenderEngine::bindPassContent(const sptr<RenderPass>& pass, sptr<Scene> content, const PlanWait wait, const sptr<RenderEngine>& self)
+{
     const auto keep                                     = self;
     // A CONTENT BIND IS A PASS-TABLE CHANGE (see beginPassTableChange): it rewrites the pass' declaration - "the same one
     // storage a plan writes and the compile reads" - so it takes the same gate and answers the same refusal. It used
     // to be the one door that skipped the gate, which is a race against the compile rather than a value the host can
-    // act on.
-    std::optional<std::unique_lock<std::mutex>> allowed = beginPassTableChange("bindPassContent");
+    // act on. `wait` is the caller's answer to a busy engine (see PlanWait).
+    std::optional<std::unique_lock<std::mutex>> allowed = beginPassTableChange("bindPassContent", wait);
     if (!allowed.has_value()) {
         ContentBindOutcome refused;
         refused.status = ContentBindOutcome::Status::Refused;

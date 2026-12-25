@@ -1,6 +1,5 @@
 #include <vine/graphics/SceneView.hpp>
 
-#include <chrono>
 #include <memory>
 #include <utility>
 
@@ -172,28 +171,16 @@ void SceneView::applySurfaceGeometry()
         return;
     }
 
-    // A SURFACE CHANGE IS A SESSION CHANGE, so the frame in flight is waited out FIRST: resizing the chain restates the
-    // passes whose boxes it re-lays out (see PassChain::resize), and a plan cannot be applied while a frame is being
-    // recorded (see RenderEngine::applyPlan) - the rule's own remedy, taken here because every resize arrives this way
-    // and a host that had to remember it would forget it once. Bounded, because this runs on the application thread:
-    // a frame that never answers must not freeze it for the engine's default five seconds, and the wait is normally
-    // already done (an inline engine, or a threaded one between frames).
-    // A TIMEOUT DEFERS THE CHAIN RESTATEMENT: the pass table cannot change while a frame records, so retrying here
-    // would be refused AND reported as a protocol violation the host did not commit (`engine.pass.changed_during_frame`).
-    // The camera and the manipulator follow the announced size now; the chain follows on the next surface event.
-    // `waitForFrame` answers false before the first frame too (`wait` refuses a number the pump never handed out), so
-    // "no frame yet" is the empty frame number rather than a timeout.
-    bool may_restate_chain = true;
-    if (const sptr<RenderEngine> engine = engine_.lock()) {
-        const std::uint64_t built = engine->frameNumber();
-        may_restate_chain         = built == 0U || engine->waitForFrame(std::chrono::milliseconds(250));
-    }
-
     // The view's own step runs first and in one place: the camera's shape, the manipulator's aspect, then the
     // adopted pipeline's targets and HUD boxes. Everything else is a step registered against the layout (see
     // ResizeParticipant), which runs after this one and in registration order. The SIZE is the effective one
     // (surface's while this view presents one), not the participant's recorded copy.
-    resize_.applySize(surface_w, surface_h, surfacePixelRatio(), [this, may_restate_chain](int width, int height, double ratio) {
+    //
+    // A SURFACE CHANGE IS A SESSION CHANGE, and the chain's restatement of its boxes (PassChain::resize) waits for
+    // the frame in flight on its own - a chain commit is a UI verb, so the engine takes the wait (PlanWait::Wait, the
+    // same wait the next frame takes in FramePump::beginFrame; `graphics-threading.md` R8). No timeout lives here:
+    // the wait ends when the frame it waits for does.
+    resize_.applySize(surface_w, surface_h, surfacePixelRatio(), [this](int width, int height, double ratio) {
         // 1) The camera's shape: the surface IS the picture this view's projection is built for (one camera, one
         //    shape - see Camera), so the shape is pushed where the size is known. The manipulator is told the same
         //    size for its own aspect, and it drags the camera rather than holding a shape of its own.
@@ -206,9 +193,8 @@ void SceneView::applySurfaceGeometry()
 
         // 2) The adopted pipeline: its off-screen targets and HUD boxes are sized for the surface, and its window
         //    pass draws the whole of it (a pass with no viewport of its own - the view states none: one area draws
-        //    one picture, and its rectangle is the area). A restatement deferred by the timed-out wait above is left
-        //    to the next surface event (see the note before the wait).
-        if (pipeline_ != nullptr && may_restate_chain) {
+        //    one picture, and its rectangle is the area).
+        if (pipeline_ != nullptr) {
             pipeline_->resize(width, height, ratio);
         }
     });
@@ -265,16 +251,11 @@ SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
     // PassChain::rebindContent). Re-binding the presenting pass alone is the defect this replaces.
     if (pipeline_ != nullptr && scene_ != nullptr) {
         if (const sptr<RenderEngine> engine = engine_.lock()) {
-            // A BIND IS A SHAPE CHANGE, so a frame being recorded refuses it (see ChainOutcome and C20).
-            // THE RULE'S OWN REMEDY IS TAKEN HERE, at the one place a host arrives by (the same way a resize
-            // waits out the frame it cannot apply a plan into): wait the frame out and bind once more. Bounded,
-            // because this runs on the application thread, and normally already done - an inline engine, or a
-            // threaded one between frames, refuses nothing.
-            ChainOutcome rebound = pipeline_->rebindContent(scene_, scene);
-            if (rebound.refused() && rebound.refusal == PlanRefusal::Busy) {
-                (void)engine->waitForFrame(std::chrono::milliseconds(250));
-                rebound = pipeline_->rebindContent(scene_, scene);
-            }
+            // A BIND IS A SHAPE CHANGE (C20), AND A CHAIN'S COMMIT WAITS FOR THE FRAME IN FLIGHT (PlanWait::Wait, the
+            // wait the next frame takes in FramePump::beginFrame): a scene swap from the host lands between frames
+            // with no timeout to miss, so a heavy frame cannot drop it. A refusal is therefore the frame's own code
+            // asking (a hook or a diagnostic sink inside it), which cannot wait for itself.
+            const ChainOutcome rebound = pipeline_->rebindContent(scene_, scene);
             if (!rebound.applied()) {
                 if (content_bind_.shouldReport()) {
                     // The scene was NOT changed, so say that here instead of letting checkChainContent read a torn
@@ -292,10 +273,11 @@ SceneBindOutcome SceneView::setScene(sptr<Scene> scene)
                         engine->reportEngineProblem(
                             detail::engineProblem(u8"engine.view.content_not_bound",
                                                   vn::graphics::DiagnosticCategory::ContentSkipped,
-                                                  u8"this view's scene was not changed: its chain could not be rebound while a frame"
-                                                  u8" was being recorded, and another one after waiting for it. The view keeps the"
-                                                  u8" previous scene; retry between frames (wait for them with"
-                                                  u8" RenderEngine::waitForFrame)"),
+                                                  u8"this view's scene was not changed: its chain refused the rebind - a frame was"
+                                                  u8" being built or answered on this thread (a hook or a diagnostic sink inside"
+                                                  u8" it), which cannot wait for itself, or the chain's engine is gone (see"
+                                                  u8" SceneBindOutcome::chain). The view keeps the previous scene; call setScene"
+                                                  u8" again after the frame returns"),
                             engine);
                     }
                 }

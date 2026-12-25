@@ -16139,13 +16139,13 @@ TEST(RenderEngineTest, ADeviceSwapWaitsForTheContentHalfOfAFrameBeingBuilt)
     EXPECT_EQ(second->sessions_created, 1);
 }
 
-TEST(RenderEngineTest, AViewResizeThatTimesOutDefersTheChainAndReportsNothing)
+TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
 {
-    // A FRAME SLOWER THAN THE BOUND IS A DEFERRED RESIZE, NOT A REFUSAL TO REPORT (graphics-frame-pipeline.md 3.6):
-    // `SceneView::applySurfaceGeometry` waits 250 ms for the frame in flight; when that times out it leaves the
-    // chain's layout alone, because `PassChain::resize` would be refused AND report `engine.pass.changed_during_frame`
-    // for a resize the host did nothing wrong in. The camera still follows the announced size; the next surface
-    // event between frames lands the chain's boxes.
+    // THE VIEW'S SIZE IS A SESSION CHANGE TOO. Resizing a chain restates the passes it re-lays out (PassChain::resize
+    // -> restate -> commit), and a chain commit waits for the frame in flight (PlanWait::Wait) - the wait the next
+    // frame takes in FramePump::beginFrame, with no timeout to miss. Two facts come out of it - the HUD keeps up with
+    // the window, and the log has no refusal in it, because a resize is not a mistake. (Found by a demo run that
+    // resized while a frame was being recorded: the surface went Pending at shutdown and the layout step was refused.)
     auto backend = vn::make_shared<GatedBackend>();
     auto engine  = vn::make_shared<RenderEngine>();
     engine->setDevice(backend, engine);
@@ -16170,51 +16170,6 @@ TEST(RenderEngineTest, AViewResizeThatTimesOutDefersTheChainAndReportsNothing)
     engine->setFrameThreading(FrameThreading::EngineThread, engine);
     backend->arm();
     ASSERT_TRUE(engine->frame(engine).submitted());
-    backend->waitEntered(); // the frame is in flight for longer than the bound
-
-    const std::size_t diagnostics_before = engine->diagnosticCount();
-    view->resize(640, 480, 1.0);
-    EXPECT_EQ(engine->diagnosticCount(), diagnostics_before) << "a deferred resize is a protocol violation the host did not commit";
-    ASSERT_TRUE(gizmo->declaration().viewport.has_value());
-    EXPECT_EQ(gizmo->declaration().viewport->y, laid_out->y) << "the restatement was deferred, so the box must still be the old one";
-
-    backend->release();
-    ASSERT_TRUE(engine->waitForFrame());
-    view->resize(640, 480, 1.0); // the next surface event between frames lands the deferred layout
-    ASSERT_TRUE(gizmo->declaration().viewport.has_value());
-    EXPECT_NE(gizmo->declaration().viewport->y, laid_out->y) << "the deferred resize never reached the chain";
-    EXPECT_EQ(engine->diagnosticCount(), diagnostics_before);
-
-    engine->setFrameThreading(FrameThreading::Inline, engine);
-    engine->shutdown(engine);
-}
-
-TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
-{
-    // THE VIEW'S SIZE IS A SESSION CHANGE TOO. Resizing a chain restates the passes it re-lays out (PassChain::resize
-    // -> restate -> apply), so the view obeys the rule a host obeys (see the case above): it waits for the frame in
-    // flight instead of being refused. Two facts come out of it - the HUD keeps up with the window, and the log has no
-    // refusal in it, because a resize is not a mistake. (Found by a demo run that resized while a frame was being
-    // recorded: the surface went Pending at shutdown and the layout step was refused.)
-    auto backend = vn::make_shared<GatedBackend>();
-    auto engine  = vn::make_shared<RenderEngine>();
-    engine->setDevice(backend, engine);
-    ASSERT_TRUE(engine->initialize(engine));
-
-    auto view = vn::make_shared<SceneView>();
-    view->setEngine(engine);
-    BuiltinPipelineDesc request;
-    request.camera              = view->camera();
-    request.content             = view->scene();
-    request.gizmo.source_camera = view->camera(); // the overlay whose box the resize re-lays out
-    sptr<PassChain> pipeline = BuiltinPipeline::build(engine, request, view.get());
-    ASSERT_NE(pipeline, nullptr);
-    view->setChain(pipeline);
-    view->resize(320, 240, 1.0); // the first layout: nothing is in flight, so nothing to wait for
-
-    engine->setFrameThreading(FrameThreading::EngineThread, engine);
-    backend->arm();
-    ASSERT_TRUE(engine->frame(engine).submitted());
     backend->waitEntered(); // the engine thread is inside a frame from here on
 
     const std::size_t diagnostics_before = engine->diagnosticCount();
@@ -16229,10 +16184,97 @@ TEST(RenderEngineTest, AViewResizeWaitsForTheFrameBeforeItRestatesItsChain)
 
     EXPECT_EQ(engine->diagnosticCount(), diagnostics_before) << "a resize between frames is nothing to report";
     EXPECT_GE(waited, 40) << "the step waited for the frame it would have changed (the gate held it for 60 ms)";
+    ASSERT_TRUE(gizmo->declaration().viewport.has_value());
+    EXPECT_NE(gizmo->declaration().viewport->y, laid_out->y) << "the resize waited, then the chain was re-laid out";
 
     ASSERT_TRUE(engine->waitForFrame());
     engine->setFrameThreading(FrameThreading::Inline, engine);
     engine->shutdown(engine);
+}
+
+TEST(SceneViewTest, ASetSceneDuringAFrameWaitsForItAndRebinds)
+{
+    // A SCENE SWAP IS A CHAIN COMMIT TOO, so a frame being answered waits instead of refusing it: opening a document
+    // (setScene) while the previous heavy frame is still on the engine thread must not drop the swap or report the
+    // host's protocol violation. The wait has no timeout, so a multi-second frame cannot lose it either.
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize(engine));
+
+    auto view = vn::make_shared<SceneView>();
+    view->setEngine(engine);
+    auto pipeline = buildFor(*view, engine);
+    ASSERT_NE(pipeline, nullptr);
+
+    auto replacement = vn::make_shared<Scene>();
+    replacement->setRoot(vn::make_shared<Group>());
+
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    backend->arm();
+    ASSERT_TRUE(engine->frame(engine).submitted());
+    backend->waitEntered(); // the engine thread is inside a frame from here on
+
+    const std::size_t diagnostics_before = engine->diagnosticCount();
+    SceneBindOutcome  outcome;
+    std::atomic<bool> returned{ false };
+    std::thread       rebinder([&] {
+        outcome = view->setScene(replacement);
+        returned.store(true);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    EXPECT_FALSE(returned.load()) << "the rebind waits for the frame in flight instead of refusing the scene swap";
+
+    backend->release();
+    rebinder.join();
+    EXPECT_TRUE(returned.load());
+    EXPECT_TRUE(outcome.bound()) << "the scene swap landed between frames";
+    EXPECT_EQ(view->scene().get(), replacement.get());
+    EXPECT_TRUE(pipeline->draws(replacement));
+    EXPECT_EQ(engine->diagnosticCount(), diagnostics_before) << "a scene swap that waited is nothing to report";
+
+    engine->setFrameThreading(FrameThreading::Inline, engine);
+    engine->shutdown(engine);
+}
+
+TEST(RenderEngineTest, WaitingBetweenFramesWaitsForTheAnswerInFlight)
+{
+    // THE UNBOUNDED WAIT FOR A LIFECYCLE CHANGE (SurfaceWindow::init's attach, a session's first picture): it answers
+    // once no frame is being built or answered, and it does not answer early for having waited long enough - a slow
+    // frame is still a frame the change must not land in.
+    auto backend = vn::make_shared<GatedBackend>();
+    auto engine  = vn::make_shared<RenderEngine>();
+    engine->setDevice(backend, engine);
+    ASSERT_TRUE(engine->initialize(engine));
+
+    auto scene = vn::make_shared<Scene>();
+    auto root  = setIdentityRoot(*scene);
+    root->addChild(makeTriangleNode(Vec3d(0, 0, -3), nullptr, u8"tri"));
+    auto camera = vn::make_shared<Camera>();
+    setupLookAtCamera(*camera);
+    PassDesc pass_desc;
+    pass_desc.camera  = camera;
+    pass_desc.content = scene;
+    (void)vn::test::applyPassForTest(engine, std::move(pass_desc), 0);
+    (void)scene->publish();
+
+    engine->setFrameThreading(FrameThreading::EngineThread, engine);
+    backend->arm();
+    ASSERT_TRUE(engine->frame(engine).submitted());
+    backend->waitEntered(); // the answer is in flight and cannot finish on its own
+
+    std::atomic<bool> returned{ false };
+    std::thread       waiter([&] {
+        engine->waitBetweenFrames();
+        returned.store(true);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    EXPECT_FALSE(returned.load()) << "the wait has no timeout: a frame in flight is waited out, not outlasted";
+
+    backend->release();
+    waiter.join();
+    EXPECT_TRUE(returned.load());
+    engine->setFrameThreading(FrameThreading::Inline, engine);
 }
 
 TEST(RenderEngineTest, AMaterialEditLandsOnTheNextFrameEvenWhileTheEngineThreadRecords){

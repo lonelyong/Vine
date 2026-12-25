@@ -282,6 +282,26 @@ class FramePump {
     [[nodiscard]] std::unique_lock<std::mutex> phaseGate();
 
     /**
+     * @brief Takes the gate a pass-table change holds, WAITING for the frame interval to close first.
+     *
+     * @details
+     * - THE WAITING FORM OF phaseGate(): a change that must land (a chain commit, a view resize) asks here and gets
+     *   the gate held with nothing recording (see `recording`). The wait and the change are still ONE critical
+     *   section: the next `claimInterval` takes the same gate, so no frame can start between them.
+     * - IT WAITS ON THE CONDITION A LIFECYCLE VERB WAITS ON: no build and no answer outstanding, notified by
+     *   `releaseInterval` and `publishAnswer`. That is the wait a UI call is allowed to take (`graphics-threading.md`
+     *   R8: the previous frame's engine half), with no timeout - a slow frame is still a frame the change must not
+     *   land in.
+     * - A CALL FROM THE INTERVAL'S OWN HOLDER CANNOT WAIT FOR ITSELF: a build on this thread (`s_building_ == this`:
+     *   an inline frame, a prepare, a hook or a sink it calls) or an answer running on the frame thread is answered
+     *   with nothing at once, as `beginLifecycle` refuses a reentrant entry. The caller answers that as the refusal
+     *   it is (`engine.pass.changed_during_frame`).
+     *
+     * @return The gate, held; or nothing when the calling thread itself holds the interval.
+     */
+    [[nodiscard]] std::optional<std::unique_lock<std::mutex>> waitPhaseGate();
+
+    /**
      * @brief Chooses where the engine half runs: an INTERVAL VERB, answered with the same two refusals a frame gets.
      *
      * @details
