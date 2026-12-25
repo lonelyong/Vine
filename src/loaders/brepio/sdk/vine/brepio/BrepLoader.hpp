@@ -27,9 +27,9 @@ VN_BREPIO_NS_BEGIN
  *   empty and every load answers IoError::Unsupported. formatFromPath() still names the format - the format is a
  *   fact, the ability to read it is not.
  * - Loaded solids are cached by content fingerprint, so loading the same file again reuses what was built before.
- * - Both entries take a `vn::progress::ProgressRange`: OCCT's translation reports its own progress into it and
- *   observes its cancellation, while an empty range is unobserved - so a caller with no progress bar runs one code
- *   path (`meshstudio.md` 2.16).
+ * - Both entries take a `vn::progress::ProgressRange`: a STEP parse reports the bytes OCCT's scanner pulls through
+ *   the stream, the translation reports OCCT's own progress, and both observe the range's cancellation - while an
+ *   empty range is unobserved, so a caller with no progress bar runs one code path (`meshstudio.md` 2.16).
  *
  * @warning The cache is not thread-safe: one loader instance must not be used from two threads at the same time.
  */
@@ -62,12 +62,13 @@ class VN_BREPIO_API BrepLoader {
      * @brief Loads a B-rep solid from a file.
      *
      * @details
-     * - Progress is reported through @p portion: OCCT's parse owns a stated share and reports it when the file has
-     *   been read, and the translation reports OCCT's own progress through the rest. A BREP file has no translation
-     *   phase, so its read reports as one step when it returns.
+     * - Progress is reported through @p portion: the parse owns a stated share and a STEP file's share follows the
+     *   bytes OCCT's scanner pulls through the stream, so the parse reports while it runs; an IGES parse reports its
+     *   share as one step when the file read returns. The translation reports OCCT's own progress through the rest,
+     *   and a BREP file reports OCCT's own read progress for its whole share.
      * - Cancellation is observed before the read starts, before the translation and between the translation's work
      *   items (through OCCT's break check); a stopped read answers `Cancelled`, produces no solid and caches
-     *   nothing. The parse has no OCCT progress or break hook, so a stop arriving inside it lands when it returns.
+     *   nothing. A parse has no OCCT break hook, so a stop arriving inside it lands when it returns.
      *
      * @param file_path The model file path; its extension selects the format.
      * @param portion   Where this read reports on the caller's scale, consumed by the call; empty = unobserved.

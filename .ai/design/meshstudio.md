@@ -465,8 +465,9 @@ the headless `convert` chain - run the same operations.**
   the precision `stepTessellationOptions(config)` reads from the configuration (`meshstudio.step.deflection` /
   `meshstudio.step.angle`, registered by `registerStepPrecision()` under the product's `Mesh Studio` tab and `STEP`
   group). `kit::loadModel()` recognizes a B-rep input through `vn::brepio::formatFromPath()`: a fresh
-  `vn::brepio::BrepLoader` reads the solid with the read band's `ProgressRange` (its OCCT translation reports progress
-  and observes the stop), `vn::brep::tessellateToModel()` turns it into one node and one mesh entry per
+  `vn::brepio::BrepLoader` reads the solid with the read band's `ProgressRange` (a STEP parse reports the bytes
+  OCCT's scanner pulls through the stream, its OCCT translation reports progress, and both observe the stop),
+  `vn::brep::tessellateToModel()` turns it into one node and one mesh entry per
   face with the `vn::brep::TessellationOptions` the caller passed (defaults on the no-options overload), and the
   loader's cached `BrepShape` is dropped (`loader.clearCache()`) before the read returns, so the model and the document hold meshes
   alone. The format is registered only when `BrepLoader::supportedExtensions()` is non-empty, so a build without
@@ -729,7 +730,8 @@ the headless `convert` chain - run the same operations.**
   `meshstudio.step.angle` (registered by `registerStepPrecision()` with the brep defaults and a positive range) -
   and returns the ordinary `ModelDocumentPayload`. `kit::loadModel()` routes a B-rep path through `BrepLoader` +
   `tessellateToModel()`, reporting two progress bands (read, face tessellation); the read band's range goes to
-  `BrepLoader`, which reports the OCCT translation and stops it through its break check, and the kit checks
+  `BrepLoader`, which reports the STEP parse's bytes and the OCCT translation and stops the translation through its
+  break check, and the kit checks
   cancellation before the read and between the bands. The solid is released before the read returns. Reading a STEP
   through the shell's `open_document`, the file payload door, `reload_document` or `convert` goes through the same
   loader.
@@ -978,8 +980,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `N16` A STEP read is cancellable before it starts, inside the OCCT translation (its progress indicator's break
   check) and before the face tessellation starts; OCCT's file parse (`ReadFile` / `ReadStream`) and
   `BRepMesh_IncrementalMesh` have no cooperative stop, so a stop arriving inside one of those is answered after it
-  returns. Progress is reported inside the translation; the parse reports as one stated step (`meshio-brepio-design.md`
-  `N7`).
+  returns. Progress: the STEP parse reports the bytes OCCT's scanner pulls through the stream, the translation
+  reports OCCT's own progress, and a BREP read reports OCCT's read progress (`meshio-brepio-design.md` 2.7 / `N7`).
 
 ## 6. Caveats and Traps
 
@@ -1161,8 +1163,8 @@ progress through that range, and the document is created back on the application
 the kit and the commands all speak `ProgressRange`. Every command that hops reports into ONE scale with two stages - the worker stage
 and the install stage that covers the application-thread half - so 100 % is reached with the picture, not with the
 parsed bytes (§2.17, `N12`). STEP files open through the `model` type's readable `step` format (F19, §2.21): the
-read goes through `kit::loadModel()` (`BrepLoader`, which reports the OCCT translation's progress and observes the stop
-through the read band's range, + `tessellateToModel()`, the `BrepShape` released before returning), the precision comes
+read goes through `kit::loadModel()` (`BrepLoader`, which reports the STEP parse's bytes and the OCCT translation's
+progress and observes the stop through the read band's range, + `tessellateToModel()`, the `BrepShape` released before returning), the precision comes
 from `meshstudio.step.deflection` / `meshstudio.step.angle` registered in the Settings window, and `convert` reads a
 STEP input through the same loader.
 

@@ -11,8 +11,8 @@ include(VineOpenCASCADE)
 vn_add_library(BREPIO_TARGET_NAME BrepIO)
 
 # IOBase is PUBLIC because BrepExporter::createSource hands a vn::io::DataSource to the caller. Progress is PUBLIC
-# because BrepLoader's entries take a vn::progress::ProgressRange: the loader reports OCCT's translation progress and
-# observes the range's cancellation (".ai/design/base-progress.md" 2.7).
+# because BrepLoader's entries take a vn::progress::ProgressRange: the loader reports the STEP parse's bytes and the
+# OCCT translation's progress and observes the range's cancellation (".ai/design/base-progress.md" 2.7).
 target_link_libraries(${BREPIO_TARGET_NAME} PUBLIC vn::Runtime vn::Geom vn::Models vn::Crypto vn::IOBase vn::Progress)
 
 # STEP/IGES need the OpenCASCADE backend. The probe is shared with the brep module (cmake/VineOpenCASCADE.cmake)

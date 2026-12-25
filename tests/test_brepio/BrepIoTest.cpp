@@ -332,6 +332,50 @@ std::filesystem::path writeBoxStep(const std::filesystem::path& dir)
     return path;
 }
 
+/**
+ * @brief Writes a box as a STEP file grown past one scanner block by unreferenced points.
+ *
+ * @details
+ * - The parse's progress is reported by the bytes the reader pulls out of the stream, so a document that fits one
+ *   read reports its whole parse share in one step. The added CARTESIAN_POINT records are valid STEP entities no
+ *   root references: they parse and the transferred solid is still the box.
+ *
+ * @param dir Directory the file is written into.
+ * @return The written path; empty when the box STEP could not be written or has no DATA section end.
+ */
+std::filesystem::path writeLargeBoxStep(const std::filesystem::path& dir)
+{
+    const std::filesystem::path box_path = writeBoxStep(dir);
+    if (box_path.empty()) {
+        return {};
+    }
+
+    std::ifstream      source(box_path, std::ios::binary);
+    std::ostringstream accumulated;
+    accumulated << source.rdbuf();
+    std::string text = accumulated.str();
+
+    const std::string file_end    = "END-ISO-10303-21;";
+    const std::size_t file_end_at = text.rfind(file_end);
+    const std::size_t data_end_at =
+      file_end_at == std::string::npos ? std::string::npos : text.rfind("ENDSEC;", file_end_at);
+    if (data_end_at == std::string::npos) {
+        return {};
+    }
+
+    std::string extra;
+    for (int index = 0; index < 4000; ++index) {
+        extra += "#" + std::to_string(10000 + index) + "=CARTESIAN_POINT('',(0.,0.,0.));\n";
+    }
+    text.insert(data_end_at, extra);
+
+    const std::filesystem::path large_path = dir / "large.step";
+    std::ofstream               out(large_path, std::ios::binary);
+    out << text;
+    out.close();
+    return large_path;
+}
+
 } // namespace
 
 TEST(BrepIoTest, ReadingAStepFileReportsProgressBetweenTheEndpoints)
@@ -373,6 +417,96 @@ TEST(BrepIoTest, ReadingAStepStreamReportsProgressBetweenTheEndpoints)
     BrepLoader    loader;
     auto          loaded = loader.load(image, BrepFormat::Step, trace.start());
     ASSERT_TRUE(loaded) << "the box STEP stream reads";
+    EXPECT_TRUE(loaded.value()->isValid());
+    (void)expectInteriorProgress(trace);
+
+    std::filesystem::remove_all(dir);
+}
+
+TEST(BrepIoTest, ReadingALargeStepFileReportsProgressInsideTheParse)
+{
+    // The parse owns kParseShare (0.15) of the read's scale and reports it by the bytes the OCCT scanner pulls from
+    // the stream, so a document several scanner blocks long announces positions below the parse share's end; a parse
+    // reported as one step when it returns could only announce 0.15 and up.
+    constexpr double kParseShare = 0.15;
+
+    const auto dir = std::filesystem::temp_directory_path() / "vn_brepio_progress_parse";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto path = writeLargeBoxStep(dir);
+    ASSERT_FALSE(path.empty());
+
+    ProgressTrace trace;
+    BrepLoader    loader;
+    auto          loaded = loader.load(path, trace.start());
+    ASSERT_TRUE(loaded) << "the grown box STEP reads";
+    EXPECT_TRUE(loaded.value()->isValid());
+
+    bool inside_parse = false;
+    for (const double position : trace.positions()) {
+        if (position > 0.0 && position < kParseShare) {
+            inside_parse = true;
+        }
+    }
+    EXPECT_TRUE(inside_parse) << "the parse reported nothing before its share ended";
+    (void)expectInteriorProgress(trace);
+
+    std::filesystem::remove_all(dir);
+}
+
+TEST(BrepIoTest, ReadingALargeStepStreamReportsProgressInsideTheParse)
+{
+    constexpr double kParseShare = 0.15;
+
+    const auto dir = std::filesystem::temp_directory_path() / "vn_brepio_progress_parse_stream";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto path = writeLargeBoxStep(dir);
+    ASSERT_FALSE(path.empty());
+
+    std::ifstream      file(path, std::ios::binary);
+    std::ostringstream bytes;
+    bytes << file.rdbuf();
+    file.close();
+    ASSERT_FALSE(bytes.str().empty()) << "the grown box STEP has content";
+    std::istringstream image(bytes.str(), std::ios::binary);
+
+    ProgressTrace trace;
+    BrepLoader    loader;
+    auto          loaded = loader.load(image, BrepFormat::Step, trace.start());
+    ASSERT_TRUE(loaded) << "the grown box STEP stream reads";
+    EXPECT_TRUE(loaded.value()->isValid());
+
+    bool inside_parse = false;
+    for (const double position : trace.positions()) {
+        if (position > 0.0 && position < kParseShare) {
+            inside_parse = true;
+        }
+    }
+    EXPECT_TRUE(inside_parse) << "the stream parse reported nothing before its share ended";
+    (void)expectInteriorProgress(trace);
+
+    std::filesystem::remove_all(dir);
+}
+
+TEST(BrepIoTest, ReadingABrepFileReportsProgressThroughItsReader)
+{
+    // A BREP read has no translation phase: OCCT's own read progress (its shape set's geometry scopes) fills the
+    // range, so the bar moves between the endpoints there too.
+    const auto dir = std::filesystem::temp_directory_path() / "vn_brepio_progress_brep";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    auto solid = vn::make_shared<vn::models::BrepShape>();
+    solid->setShape(std::make_shared<const TopoDS_Shape>(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()));
+    const std::filesystem::path path = dir / "box.brep";
+    BrepExporter                exporter;
+    ASSERT_EQ(exporter.exportAs(*solid, BrepFormat::Brep, path), IoError::Ok);
+
+    ProgressTrace trace;
+    BrepLoader    loader;
+    auto          loaded = loader.load(path, trace.start());
+    ASSERT_TRUE(loaded) << "the box BREP reads";
     EXPECT_TRUE(loaded.value()->isValid());
     (void)expectInteriorProgress(trace);
 

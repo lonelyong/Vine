@@ -59,8 +59,9 @@
   outside finite/positive fall back to the brep defaults). `kit::loadModel()` routes a B-rep suffix through
   `BrepLoader` + `tessellateToModel()`: loader local to the call, `clearCache()` right after the conversion, so the
   `BrepShape` is released before the model returns; progress is two bands (read 0.4, tessellation 0.6); the read
-  band's range goes to `BrepLoader`, which reports the OCCT translation and stops it through `UserBreak()` (the
-  parse and `BRepMesh_IncrementalMesh` have no hook) (`meshstudio.md` 2.21 / F19 / C20-C21 / N16).
+  band's range goes to `BrepLoader`, which reports the STEP parse's bytes and the OCCT translation and stops the
+  translation through `UserBreak()` (`BRepMesh_IncrementalMesh` has no hook) (`meshstudio.md` 2.21 / F19 /
+  C20-C21 / N16).
 - **OCCT runtime on Linux**: `vn_link_opencascade` appends `VN_OCCT_LIBRARY_DIR` to the backend targets'
   `INSTALL_RPATH` and adds `-Wl,--disable-new-dtags` (inherited `DT_RPATH`). The switch is load-bearing: the OCCT
   `.so` files carry no RUNPATH, so plain `DT_RUNPATH` leaves `libTKShHealingd.so.8.0` and `libTKG3dd.so.8.0`

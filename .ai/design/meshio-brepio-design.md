@@ -133,22 +133,27 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
   `make_shared` happens on the brepio side, and the deleter is type-erased with the `shared_ptr`, so destruction on the
   geometry side is safe.
 
-### 2.7 A B-rep read reports the OCCT translation and observes the range's stop
+### 2.7 A B-rep read reports its parse and translation and observes the range's stop
 
 - **What**: `BrepLoader::load(path, ProgressRange = {})` and `load(istream&, BrepFormat, ProgressRange = {})` take
-  the same move-only `ProgressRange` as `MeshLoader`. The loader opens its own `ProgressScope` from it, reports the
-  OCCT parse as one stated step (`kParseShare`, 0.15) and the translation (`TransferRoots`) through an adapter over
-  OCCT's `Message_ProgressIndicator` that forwards OCCT's position into the stage and answers OCCT's `UserBreak()`
-  from the range's cancellation. A stopped read answers `IoError::Cancelled`, produces no solid and caches nothing.
+  the same move-only `ProgressRange` as `MeshLoader`. The loader opens its own `ProgressScope` from it; the parse owns
+  a stated share (`kParseShare`, 0.15) that a STEP file fills by the bytes OCCT's scanner pulls through the stream
+  (`CountingStreamBuf` wraps the stream's buffer and reports every block read), an IGES parse reports its share as one
+  step when the file read returns, and the translation (`TransferRoots`) reports OCCT's own position through an
+  adapter over `Message_ProgressIndicator` that answers OCCT's `UserBreak()` from the range's cancellation. A BREP read
+  has no translation phase: `BRepTools::Read` receives the adapter's own range and reports its read through it. A
+  stopped read answers `IoError::Cancelled`, produces no solid and caches nothing.
 - **Why**: `G1`, `G6` - one progress vocabulary: the caller (`meshstudio`'s `loadBrepModel`) carves the read band once
   and the loader decides how its work divides it, as `MeshLoader` reports its read and build shares. `G10` - the
-  reader knows where it is (OCCT reports entity-level progress through its own scope) while the caller states only how
-  much of its scale the call owns.
+  reader knows where it is (OCCT reports entity-level progress through its own scope, and a STEP parse pulls the
+  document through the stream it is handed) while the caller states only how much of its scale the call owns; a parse
+  that reported nothing until it returned left the bar indeterminate through the slowest half of the read.
 - **Boundary**: the range is passed by value and consumed; an empty range is unobserved (detached scope). OCCT 8's
-  `XSControl_Reader::ReadFile` / `ReadStream` take no progress range (only `TransferRoots` does), so the parse is a
-  stated share reported on return and a stop arriving inside it is answered after it returns; `BRepTools::Read` has no
-  translation phase at all. `BrepExporter` takes no progress parameter (neither does `MeshExporter`; the export band
-  closes after the write returns, `meshstudio.md` 2.16).
+  `XSControl_Reader::ReadFile` / `ReadStream` take no progress range (only `TransferRoots` does), so a parse is
+  reported either by the bytes its scanner pulls (STEP, through the stream entry) or as one stated step on return
+  (IGES, whose OCCT 8 work library has no stream read); a stop arriving inside the parse is answered after it returns.
+  `BrepExporter` takes no progress parameter (neither does `MeshExporter`; the export band closes after the write
+  returns, `meshstudio.md` 2.16).
 
 ### 2.8 Comparison with VMR
 
@@ -211,7 +216,7 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 
 - **Behaviour**: `load(path, portion)`, `load(stream, format, portion)`, `exportAs(shape, format, path | stream)`,
   `createSource(shape, format)`; the read entries take a `vn::progress::ProgressRange` (2.7).
-- **Constraints/requirements/acceptance**: `C6`, `R2`, `R4`, `R5`, `T6`, `T12`, `T13`.
+- **Constraints/requirements/acceptance**: `C6`, `R2`, `R4`, `R5`, `T6`, `T12`, `T13`, `T14`.
 - **Caveats**: the format of a stream is mandatory - OCCT's reader picks by format and does not sniff the content the
   way assimp does. The path entry hands the OCCT readers the path's UTF-8 bytes (`OSD_OpenStream` decodes a `const
   char*` path as UTF-8 on Windows, as `MeshLoader` already does for Assimp), never the ANSI `path::string()` (`P6`).
@@ -307,9 +312,11 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 - `R3` Reading, writing and the chooser give one consistent answer for the same format (`T1` pins both sides).
 - `R4` A failure must be classified: `NotFound` / `InvalidData` / `Unsupported` / `IoFailure`, never just an empty
   answer.
-- `R5` A B-rep read reports progress and observes cancellation through the `ProgressRange` it is handed: the OCCT
-  translation reports continuously and stops through its break check, a parse already running is answered when it
-  returns, and a stopped read answers `Cancelled`, produces no solid and caches nothing.
+- `R5` A B-rep read reports progress and observes cancellation through the `ProgressRange` it is handed: a STEP parse
+  reports the bytes OCCT's scanner pulls through the stream, a BREP read reports OCCT's own read progress, and the
+  OCCT translation reports continuously and stops through its break check; an IGES parse reports as one step when it
+  returns, a parse already running is answered when it returns, and a stopped read answers `Cancelled`, produces no
+  solid and caches nothing.
 
 ### 5.3 Invariants
 
@@ -324,9 +331,11 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 - `N5` `Result`'s `*` / `->` are undefined behaviour on failure; test `ok()` first.
 - `N6` `aiProcess_PreTransformVertices` appears only in `loadMerged()`'s post-processing; `load()` with it would destroy
   the node tree.
-- `N7` OCCT reports progress only inside `TransferRoots` (through `Message_ProgressIndicator`): `XSControl_Reader`'s
-  `ReadFile` / `ReadStream` take no progress range, and `BRepTools::Read` has no translation phase. The parse share
-  `kParseShare` (0.15) is a stated estimate, not a measurement, and a stop inside the parse is answered after it returns.
+- `N7` `XSControl_Reader::ReadFile` / `ReadStream` take no progress range: a STEP parse is reported by the bytes the
+  scanner pulls through the stream it is handed (`CountingStreamBuf`), and OCCT's translation and `BRepTools::Read`
+  report through `Message_ProgressIndicator`. IGES has no stream read in OCCT 8's work library, so its parse reports
+  the share as one step when the read returns. The parse share `kParseShare` (0.15) is still a stated split estimate,
+  and a stop inside the parse is answered after it returns.
 
 ## 6. Caveats and Traps
 
@@ -372,6 +381,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | T11 | a non-ASCII directory and file name round-trip through STEP / IGES / BREP, the same as an ASCII path | `BrepIoTest.ReadsAndWritesANonAsciiPath` |
 | T12 | a STEP read reports monotonic progress between the endpoints and reaches 1.0 on both the path and the stream entry | `BrepIoTest.ReadingAStepFileReportsProgressBetweenTheEndpoints`, `BrepIoTest.ReadingAStepStreamReportsProgressBetweenTheEndpoints` |
 | T13 | a stop requested before the read or inside the OCCT translation answers `Cancelled`, returns no solid and caches nothing | `BrepIoTest.CancellingBeforeTheReadAnswersCancelled`, `BrepIoTest.CancellingInsideTheOcctTranslationAnswersCancelledAndCachesNothing` |
+| T14 | a STEP parse reports positions inside its 0.15 share before it ends (bytes pulled through the stream) on both the path and the stream entry; a BREP read reports OCCT's own interior progress | `BrepIoTest.ReadingALargeStepFileReportsProgressInsideTheParse`, `BrepIoTest.ReadingALargeStepStreamReportsProgressInsideTheParse`, `BrepIoTest.ReadingABrepFileReportsProgressThroughItsReader` |
 
 ## 9. Status and Evolution
 
