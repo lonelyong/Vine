@@ -36,16 +36,16 @@ constexpr double kBrepReadShare = 0.4;
  * @return The model, or the failure class: `Unsupported` without a backend, `NotFound` / `IoFailure` / `InvalidData`
  *         from the reader or from a file that produced no triangulated face, `Cancelled` when asked to stop.
  */
-vn::io::Result<vn::sptr<vn::models::Model>> loadBrepModel(const std::filesystem::path& input,
-                                                           const vn::brep::TessellationOptions& options,
-                                                           vn::progress::ProgressRange progress)
+vn::io::Result<vn::brep::TessellatedModel> loadBrepModel(const std::filesystem::path& input,
+                                                         const vn::brep::TessellationOptions& options,
+                                                         vn::progress::ProgressRange progress)
 {
     vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
     if (scope.isCancelled()) {
         return vn::io::IoError::Cancelled;
     }
 
-    vn::sptr<vn::models::Model> model;
+    vn::brep::TessellatedModel result;
     {
         vn::brepio::BrepLoader loader;
         auto                    loaded = loader.load(input, scope.next(kBrepReadShare));
@@ -57,14 +57,16 @@ vn::io::Result<vn::sptr<vn::models::Model>> loadBrepModel(const std::filesystem:
         }
 
         vn::progress::ProgressRange tessellation = scope.next(1.0 - kBrepReadShare);
-        model                                    = vn::brep::tessellateToModel(*loaded.value(), options);
-        loader.clearCache(); // the solid is no longer needed once the face meshes hold its geometry
+        auto                        tessellated = vn::brep::tessellateToModel(*loaded.value(), options);
+        loader.clearCache(); // the solid is no longer needed once the tessellation result owns the geometry
         tessellation.complete();
+        if (tessellated == nullptr) {
+            return vn::io::IoError::InvalidData;
+        }
+        result.model        = std::move(tessellated->model);
+        result.topology_map = std::move(tessellated->topology_map);
     }
-    if (model == nullptr) {
-        return vn::io::IoError::InvalidData;
-    }
-    return model;
+    return result;
 }
 
 } // namespace
@@ -93,14 +95,14 @@ vn::meshio::MeshFormat formatFromName(const vn::String& name)
     return vn::meshio::MeshFormat::Unknown;
 }
 
-vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress)
+vn::io::Result<vn::brep::TessellatedModel> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress)
 {
     return loadModel(input, vn::brep::TessellationOptions{}, std::move(progress));
 }
 
-vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input,
-                                                       const vn::brep::TessellationOptions& brep_tessellation,
-                                                       vn::progress::ProgressRange progress)
+vn::io::Result<vn::brep::TessellatedModel> loadModel(const std::filesystem::path& input,
+                                                      const vn::brep::TessellationOptions& brep_tessellation,
+                                                      vn::progress::ProgressRange progress)
 {
     // The B-rep format table decides: `formatFromPath()` names a B-rep format whether or not this build has the
     // backend, and `loadBrepModel()` answers Unsupported when it does not - the same answer a mesh loader gives for a
@@ -112,7 +114,13 @@ vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::pat
     // The loader has the byte-level progress AND cancellation seam of its own now, so this is one pass-through: the
     // range is the loader's, and it is the first place a read reports anything finer than "done".
     vn::meshio::MeshLoader loader(loadOptions());
-    return loader.load(input, std::move(progress));
+    auto                   loaded = loader.load(input, std::move(progress));
+    if (!loaded) {
+        return loaded.error();
+    }
+    vn::brep::TessellatedModel result;
+    result.model = loaded.take();
+    return result;
 }
 
 vn::io::IoError exportModel(const vn::models::Model& model, const std::filesystem::path& output, vn::meshio::MeshFormat format, bool text)

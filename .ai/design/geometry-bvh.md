@@ -198,7 +198,7 @@ outside `Bvh`, on the **common layer** below `Mesh` and `Geometry`, and the inpu
 who are the three corners of triangle `t`". The three form one concept (`G1`):
 
 - `TriangleSource` (`spatial/TriangleBvh.hpp`) is the C++20 `concept` of that concept: `positions()`, `triangleCount()`,
-  `triangleCorners()`. It is written with Qt-style accessors, like the library's other value types.
+  `triangleAt(triangle)` (an optional three-index array). It is written with Qt-style accessors, like the library's other value types.
 - `registerTriangles(tree, source)` is the **only** numbering and box rule: one primitive per triangle, order equals index, and the box is the `double` bounding box of the triangle's
   corners (the widening is exact, so leaves stay accurate when they are small and far from the origin). It returns `false` when a corner cannot be resolved or a coordinate is not finite -
   "no tree" is a return value, not an exception flying out of the picking stack. A caller may still decline to register (a mesh whose `isValid()` fails, for example),
@@ -342,7 +342,7 @@ No production code calls `update()` / `refit()` today (only the two cases in `Bv
 
 ### 3.9 F9 Triangle set → triangle tree
 
-- **Behaviour**: `TriangleSource` is a `concept` (`positions()` + `triangleCount()` + `triangleCorners()`);
+- **Behaviour**: `TriangleSource` is a `concept` (`positions()` + `triangleCount()` + `triangleAt()`);
   `registerTriangles(tree, source)` registers one primitive per triangle index; `buildTriangleBvh(tree, source, builder)` and
   `restoreTriangleBvh(tree, source, shape)` each combine "register + build" and "register + restore" into one call.
 - **Constraints** (C10): a triangle tree's primitive numbering has one definition only (`registerTriangles()`): primitive id == triangle index, on both sides.

@@ -6,6 +6,7 @@
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/brep/TopologyMap.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
@@ -82,6 +83,9 @@ struct LoadedModelPayload : public vn::Object {
 
     /// The already-read model; null means "this payload holds no model", and the opener refuses it.
     vn::sptr<vn::models::Model> model;
+
+    /// Optional topology-map sidecar paired with @ref model (B-rep sources only).
+    vn::sptr<const vn::brep::TopologyMap> topology_map;
 };
 
 } // namespace meshstudio

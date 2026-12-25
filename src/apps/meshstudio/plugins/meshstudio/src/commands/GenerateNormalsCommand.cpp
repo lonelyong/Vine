@@ -62,9 +62,11 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
         options.smooth = mode->as_std_u8str() != u8"flat";
     }
 
-    // The operation changes the model in place; its answer and the one announcement (counts, dirty flag, view/panel
-    // refresh) come from the one place that owns them.
-    co_return commitModelEdit(*document, kit::generateNormals(*document->model(), options));
+    // The operation rewrites only the normal channel, so the topology map's element spans stay valid across its one
+    // announcement; the other mesh edits keep the conservative invalidation policy.
+    co_return commitModelEdit(kit::generateNormals(*document->model(), options), [document] {
+        document->commitChange(ModelDocument::TopologyUpdate::Preserve);
+    });
 }
 
 } // namespace meshstudio

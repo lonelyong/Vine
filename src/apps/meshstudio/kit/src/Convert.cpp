@@ -63,7 +63,7 @@ OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRan
         return result;
     }
 
-    vn::models::Model& model = *loaded.value();
+    vn::models::Model& model = *loaded.value().model;
 
     std::vector<std::unique_ptr<Operation>> steps;
     if (options.simplify.has_value()) {

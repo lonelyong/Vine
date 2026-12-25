@@ -453,7 +453,7 @@ interface ends; they differ only in what they PUBLISH (an export set and an inst
 ### 4.3 The reference product's own interfaces
 
 The product-specific interfaces (`meshstudio::Kit`, `meshstudio::MeshStudioPlugin`, `installMeshStudioRibbon`,
-`installMeshStudioBackstage`, `meshstudio::ModelDocument`, `StructurePanel`) are stated in `meshstudio.md` §4. This page
+`installMeshStudioBackstage`, `meshstudio::ModelDocument`, `ModelStructurePanel`) are stated in `meshstudio.md` §4. This page
 states only what every product has, so one product's vocabulary never becomes part of the template.
 
 ## 5. Constraints, Requirements and Invariants

@@ -1,0 +1,238 @@
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include <vine/Ptr.hpp>
+#include <vine/String.hpp>
+#include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/gui/CentralDocumentHost.hpp>
+#include <vine/appfw/gui/DocumentViewRegistry.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/brep/Construction.hpp>
+#include <vine/brep/Tessellation.hpp>
+#include <vine/brep/TopologyMap.hpp>
+#include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/Group.hpp>
+#include <vine/graphics/Scene.hpp>
+#include <vine/models/Box.hpp>
+#include <vine/windowing/InputEvent.hpp>
+
+#include "ModelDocumentOpeners.hpp"
+#include "ModelDocument.hpp"
+#include "ModelPayloads.hpp"
+#include "ModelRenderView.hpp"
+
+namespace
+{
+
+using namespace meshstudio;
+
+constexpr const char8_t* kModelType = ModelDocument::kTypeId;
+
+class BrepViewFixture {
+  public:
+    BrepViewFixture()
+      : host_(documents_, views_, *window_.dockPanelManager())
+    {
+        vn::appfw::DocumentTypeRegistration type;
+        type.type_id = ModelDocument::kTypeId;
+        EXPECT_TRUE(documents_.registerType(type));
+        EXPECT_TRUE(documents_.registerOpener<LoadedModelPayload>({
+          .type_id = ModelDocument::kTypeId,
+          .open    = [](const LoadedModelPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+              return openLoadedModelPayload(payload);
+          },
+        }));
+        EXPECT_TRUE(views_.registerView(kModelType, createRenderView));
+    }
+
+    void openBox()
+    {
+        auto solid = vn::brep::makeBrep(vn::models::Box(2.0f, 2.0f, 2.0f));
+        EXPECT_NE(solid.get(), nullptr);
+        vn::brep::TessellationOptions options;
+        options.edges = true;
+        auto tessellated = vn::brep::tessellateToModel(*solid, options);
+        EXPECT_NE(tessellated.get(), nullptr);
+        if (tessellated == nullptr) {
+            return;
+        }
+        LoadedModelPayload payload;
+        payload.display_name = u8"box";
+        payload.model        = tessellated->model;
+        payload.topology_map = tessellated->topology_map;
+        document_            = dynamic_cast<ModelDocument*>(documents_.open(&payload));
+        ASSERT_NE(document_, nullptr);
+        ASSERT_TRUE(documents_.setCurrent(document_));
+        view_ = dynamic_cast<ModelRenderView*>(host_.currentView());
+        ASSERT_NE(view_, nullptr);
+        view_->activate();
+
+        scene_view_ = view_->renderControl()->view();
+        ASSERT_NE(scene_view_, nullptr);
+        const auto camera = scene_view_->camera();
+        ASSERT_NE(camera, nullptr);
+        camera->lookAt(vn::math::Vec3d(0.0, 0.0, 10.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
+        camera->setPerspective(30.0, 0.1, 100.0);
+        camera->setAspect(1.0);
+        scene_view_->resize(400, 400, 1.0);
+    }
+
+    static void click(ModelRenderView& view, double x, double y, vn::windowing::ModifierKey modifiers = vn::windowing::ModifierKey::None)
+    {
+        auto scene_view = view.renderControl()->view();
+        vn::windowing::MouseEvent press;
+        press.button    = vn::windowing::MouseButton::Left;
+        press.modifiers = modifiers;
+        press.x         = x;
+        press.y         = y;
+        press.pressed   = true;
+        scene_view->pushEvent(press);
+        vn::windowing::MouseEvent release = press;
+        release.pressed                   = false;
+        scene_view->pushEvent(release);
+    }
+
+    static void selectAll(ModelRenderView& view)
+    {
+        auto scene_view = view.renderControl()->view();
+        vn::windowing::KeyEvent key;
+        key.code      = vn::windowing::KeyCode::A;
+        key.modifiers = vn::windowing::ModifierKey::Control;
+        key.pressed   = true;
+        scene_view->pushEvent(key);
+    }
+
+    static void collectGeometries(const vn::graphics::Node& node, std::vector<const vn::graphics::Geometry*>& out)
+    {
+        if (const auto* geometry = dynamic_cast<const vn::graphics::Geometry*>(&node)) {
+            out.push_back(geometry);
+            return;
+        }
+        if (const auto* group = dynamic_cast<const vn::graphics::Group*>(&node)) {
+            for (const auto& child : group->children()) {
+                if (child != nullptr) {
+                    collectGeometries(*child, out);
+                }
+            }
+        }
+    }
+
+    static int warmGeometries(const vn::graphics::Scene& scene)
+    {
+        if (scene.root() == nullptr) {
+            return 0;
+        }
+        std::vector<const vn::graphics::Geometry*> geometries;
+        collectGeometries(*scene.root(), geometries);
+        int warm = 0;
+        for (const vn::graphics::Geometry* geometry : geometries) {
+            if (!geometry->material().empty() && geometry->material().resolved().base_color.r > geometry->material().resolved().base_color.b) {
+                ++warm;
+            }
+        }
+        return warm;
+    }
+
+    static std::size_t geometryCount(const vn::graphics::Scene& scene)
+    {
+        if (scene.root() == nullptr) {
+            return 0u;
+        }
+        std::vector<const vn::graphics::Geometry*> geometries;
+        collectGeometries(*scene.root(), geometries);
+        return geometries.size();
+    }
+
+  public:
+    vn::appfw::DocumentManager           documents_;
+    vn::appfw::gui::DocumentViewRegistry views_;
+    vn::appfw::gui::MainWindow           window_;
+    vn::appfw::gui::CentralDocumentHost  host_;
+    ModelDocument*                       document_   = nullptr;
+    ModelRenderView*                     view_       = nullptr;
+    vn::sptr<vn::graphics::SceneView>    scene_view_ = nullptr;
+};
+
+TEST(BrepSelectionTest, AClickPicksAFaceAndCtrlASelectsAllVisibleFacesByMaterialSwitch)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.view_, nullptr);
+    const auto* topology = fixture.document_->topologyMap();
+    ASSERT_NE(topology, nullptr);
+    ASSERT_EQ(topology->faceCount(), 6u);
+
+    fixture.view_->setActivePickKind(PickKind::Face);
+    BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
+    EXPECT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+
+    // One selected face makes the single face-chunk placement Partial: base stays grey, one overlay is warm.
+    const auto scene = fixture.scene_view_->scene();
+    ASSERT_NE(scene, nullptr);
+    EXPECT_EQ(BrepViewFixture::warmGeometries(*scene), 1) << "the partial selection overlay is the warm geometry";
+    EXPECT_EQ(BrepViewFixture::geometryCount(*scene), 2u) << "base leaf plus one overlay";
+
+    BrepViewFixture::selectAll(*fixture.view_);
+    EXPECT_EQ(fixture.view_->elementSelection().faces().count(), topology->faceCount());
+    EXPECT_EQ(BrepViewFixture::geometryCount(*scene), 1u) << "Ctrl+A creates no per-element overlay";
+    EXPECT_EQ(BrepViewFixture::warmGeometries(*scene), 1) << "the all-selected placement switches material";
+}
+
+TEST(BrepSelectionTest, EdgeSelectionUsesTheLineSceneAndCtrlASwitchesItsMaterial)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.view_, nullptr);
+    const auto* topology = fixture.document_->topologyMap();
+    ASSERT_NE(topology, nullptr);
+    ASSERT_EQ(topology->edgeCount(), 12u);
+    ASSERT_NE(fixture.scene_view_->chain(), nullptr);
+
+    fixture.view_->setActivePickKind(PickKind::Edge);
+    // Click the screen projection of the front-left vertical box edge (x = -1, z = 1).
+    BrepViewFixture::click(*fixture.view_, 117.0, 200.0);
+    EXPECT_EQ(fixture.view_->elementSelection().edges().count(), 1u)
+      << "edge picking uses the generic line query on the product edge scene";
+    EXPECT_TRUE(fixture.view_->elementSelection().faces().empty());
+
+    // The edge scene is the recipe's transparent content scene and has its own placement/overlay pair.
+    const auto edge_scene = fixture.view_->renderControl()->viewerOptions().recipe.transparent;
+    ASSERT_NE(edge_scene, nullptr);
+    EXPECT_EQ(BrepViewFixture::geometryCount(*edge_scene), 2u) << "base line leaf plus one partial overlay";
+    EXPECT_EQ(BrepViewFixture::warmGeometries(*edge_scene), 1);
+
+    BrepViewFixture::selectAll(*fixture.view_);
+    EXPECT_EQ(fixture.view_->elementSelection().edges().count(), topology->edgeCount());
+    EXPECT_EQ(BrepViewFixture::geometryCount(*edge_scene), 1u) << "Ctrl+A on edges adds no per-edge overlays";
+    EXPECT_EQ(BrepViewFixture::warmGeometries(*edge_scene), 1);
+}
+
+TEST(BrepSelectionTest, ARevisionPreservingEditKeepsSelectionWhileInvalidationDropsIt)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.view_, nullptr);
+    fixture.view_->setActivePickKind(PickKind::Face);
+    BrepViewFixture::selectAll(*fixture.view_);
+    const std::size_t faces = fixture.view_->elementSelection().faces().count();
+    ASSERT_GT(faces, 0u);
+    const std::uint64_t revision = fixture.document_->revision();
+
+    fixture.document_->commitChange(ModelDocument::TopologyUpdate::Preserve);
+    EXPECT_GT(fixture.document_->revision(), revision);
+    ASSERT_NE(fixture.document_->topologyMap(), nullptr);
+    EXPECT_EQ(fixture.view_->elementSelection().faces().count(), faces) << "normal-only edits keep face selection";
+
+    fixture.document_->commitChange();
+    EXPECT_EQ(fixture.document_->topologyMap(), nullptr);
+    EXPECT_TRUE(fixture.view_->elementSelection().faces().empty()) << "an invalidated topology map drops element selection";
+    EXPECT_TRUE(fixture.view_->elementDisplayMap().empty());
+    EXPECT_EQ(fixture.document_->partCount(), 1u);
+}
+
+} // namespace

@@ -12,6 +12,7 @@
 
 #include <vine/geom/spatial/BvhBuilder.hpp>
 #include <vine/geom/spatial/SolidTessellation.hpp>
+#include <vine/models/LineMesh.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/Primitive.hpp>
@@ -117,6 +118,41 @@ sptr<Geometry> geometryFromMesh(const vn::models::TriangleMesh& mesh)
 }
 
 /**
+ * @brief Converts a line/segment mesh into a geometry, sharing its attribute buffers.
+ *
+ * @param mesh Line mesh to convert; an invalid mesh yields no geometry.
+ * @return New geometry holding the mesh's channels with a line-list primitive, or null when nothing is drawable.
+ */
+sptr<Geometry> geometryFromLineMesh(const vn::models::LineMesh& mesh)
+{
+    if (!mesh.isValid()) {
+        return {};
+    }
+
+    auto       geometry  = vn::make_shared<Geometry>();
+    const auto positions = mesh.positions();
+    geometry->setPositions(mesh.positionsBuffer());
+
+    if (mesh.normals().size() == positions.size()) {
+        geometry->setNormals(mesh.normalsBuffer());
+    }
+    if (mesh.texcoords().size() == positions.size()) {
+        geometry->setTexcoords2(mesh.texcoordsBuffer());
+    }
+    if (!mesh.colors().empty() && mesh.colors().size() == positions.size()) {
+        geometry->setColors(mesh.colorsBuffer());
+    }
+
+    Primitive primitive;
+    primitive.topology = Topology::Lines;
+    if (mesh.hasIndices()) {
+        primitive.indices = Primitive::IndexSpan::whole(mesh.indicesBuffer());
+    }
+    geometry->setPrimitive(0U, std::move(primitive));
+    return geometry;
+}
+
+/**
  * @brief Converts a mesh, triangulating the polygon kinds at this boundary.
  *
  * @param mesh Mesh to convert.
@@ -134,6 +170,9 @@ sptr<Geometry> geometryFromShapeMesh(const vn::models::Mesh& mesh)
     }
     if (const auto* mixed_mesh = obj_cast<vn::models::MixedMesh>(&mesh)) {
         return mixed_mesh->isValid() ? geometryFromMesh(*mixed_mesh->toTriangleMesh()) : sptr<Geometry>();
+    }
+    if (const auto* line_mesh = obj_cast<vn::models::LineMesh>(&mesh)) {
+        return geometryFromLineMesh(*line_mesh);
     }
     return {};
 }

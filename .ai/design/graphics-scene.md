@@ -187,10 +187,10 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | # | Feature | Notes |
 |---|---|---|
 | F24 | Ray | One answer, one implementation: `CameraSnapshot::screenRay` unprojects both ends of the pixel at the projection's own two clip ends, so an orthographic ray starts on the NEAR plane and reaches what the picture shows (and a perspective one starts at the eye). `Camera::screenToWorldRay` is the live camera's convenience for the same call (`CameraSnapshot::of(*this).screenRay`), so the two cannot give a pixel two different origins. A pointer names a PIXEL, so a pick goes through its centre (`index + 0.5`). |
-| F25 | Scene query | `RayIntersection::intersectScene` / `intersectSceneAll`; a hidden scene (`Scene::isVisible`) and a hidden or fully faded subtree are not picked - the same gates collection applies. |
+| F25 | Scene query | `RayIntersection::intersectScene` / `intersectSceneAll` for triangles and `intersectSceneLine` for generic line segments; a hidden scene (`Scene::isVisible`) and a hidden or fully faded subtree are not picked - the same gates collection applies. |
 | F26 | Hit identity | `geometry + primitiveIndex + instanceIndex`; triangle topologies only (list / strip / fan, `isTriangleTopology`). |
 | F27 | Mask | The same layer rule as collection; containers are not culled by the mask. |
-| F28 | What a pick does NOT read | The pass' viewing switches - clip planes, cull mode, a polygon or topology override - and a billboard's per-view rotation: a selection is a statement about the CONTENT, so it sees the data's topology and a billboard's own placement even when the frame draws it as points or turns it to the camera. Lines and points are not surfaces and have no pixel tolerance. |
+| F28 | What a pick does NOT read | The pass' viewing switches - clip planes, cull mode, a polygon or topology override - and a billboard's per-view rotation: a selection is a statement about the CONTENT, so it sees the data's topology and a billboard's own placement even when the frame draws it as points or turns it to the camera. Lines are picked only by the separate `LineIntersectionResult` query with a screen-derived tolerance; points are not picked. |
 
 ## 4. Public Interface
 
@@ -241,8 +241,10 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 |---|---|
 | `Camera::screenToWorldRay()` | Screen → world ray |
 | `RayIntersection::intersect()` | One geometry |
-| `RayIntersection::intersectScene()` / `intersectSceneAll()` | Scene |
-| `RayIntersectionResult` | hit / point / normal / distance / geometry / primitiveIndex / instanceIndex |
+| `RayIntersection::intersectScene()` / `intersectSceneAll()` | Scene triangle query |
+| `RayIntersection::intersectSceneLine()` | Scene line/segment query with `LinePickTolerance` |
+| `RayIntersectionResult` | hit / point / normal / distance / geometry / primitiveIndex / triangleIndex / instanceIndex |
+| `LineIntersectionResult` | hit / point / distance / geometry / primitiveIndex / segmentIndex / instanceIndex |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -273,7 +275,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | N4 | Editing one scene must not invalidate another scene's memo (the content epoch is root-subtree level). |
 | N5 | The layer decision is on drawable nodes; containers are not culled by the mask, otherwise a descendant's redeclaration would be unreachable. |
 | N6 | AutoTransform's auto-rotation is computed in the node's own frame; parent scaling enters the final size. |
-| N7 | Picking hits triangle primitives only; lines/points are not surfaces. |
+| N7 | The triangle query hits triangle primitives only; lines/points are not surfaces there. Line/segment primitives are picked only through the separate generic `LineIntersectionResult` query, which carries its own segment ordinal and tolerance. |
 | N8 | `Camera` carries its own aspect; a pass rectangle inconsistent with the camera shape is reported at compile time. |
 | N9 | The root must still be a root: `setRoot` detaches a node that is already under another Group; once the root is adopted by `Group::addChild`, that scene's collection and bounding box are empty, and the memo from before the adoption is not reused. |
 | N10 | Transparent order is an object-level approximation: the order key takes the quantised camera-space depth of the **world box centre** (without a box it falls back to the matrix origin), and does not handle per-fragment / self-intersection / several layers at one centre; before relying on it confirm the content does not overlap, otherwise use `drawOrder` or split geometry. |
@@ -308,7 +310,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 
 | # | Criterion |
 |---|---|
-| T1 | `SceneTest` / `NodeTest` / `GroupTest` / `StateNodeTest` / `RayIntersectionTest`. |
+| T1 | `SceneTest` / `NodeTest` / `GroupTest` / `StateNodeTest` / `RayIntersectionTest`; line query cases in `PickerTest.ALinePick*`. |
 | T2 | `SceneContentCacheTest`: editing one scene does not lose another scene's memo. |
 | T3 | `ContentLayersTest.VisibilityAndLayersAreTwoQuestions` / `APassThatSelectsNoLayerDrawsNothingAndSaysSoOnce` / `AutoTransformTest` / `PositionAttitudeTransformTest`. |
 | T4 | Moving a subtree into the frustum is not hidden by a stale box; a layer conflict is reported once. |

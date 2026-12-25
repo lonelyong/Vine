@@ -44,13 +44,13 @@ inline vn::sptr<vn::models::TriangleMesh> meshWithoutTriangles(const vn::models:
         if (removed.contains(triangle)) {
             continue;
         }
-        Corners corners;
-        if (!mesh.triangleCorners(triangle, corners)) {
+        const auto corners = mesh.triangleAt(triangle);
+        if (!corners) {
             continue;
         }
-        indices.push_back(corners[0]);
-        indices.push_back(corners[1]);
-        indices.push_back(corners[2]);
+        indices.push_back((*corners)[0]);
+        indices.push_back((*corners)[1]);
+        indices.push_back((*corners)[2]);
         ++kept;
     }
     if (kept == 0u || kept == triangles) {

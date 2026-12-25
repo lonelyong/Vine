@@ -1305,7 +1305,7 @@ if (converted.root != nullptr) {
 - **材质按源对象缓存**：同一份 `geometry::Material` 被两个 entry 引用时，只生成一个 `graphics::Material`（后端的批次
   靠这一点才成立）。Color/Phong 直译；PBR 是**显式近似**（详见头文件注释），要真 PBR 需要渲染侧的 PBR 通路。
 - **法线不会被发明出来**：来源带了就用，没带就是没有 —— STL 这类只有面法线的格式要在转换前自己补（查看器的打开器
-  就是这么做的，见 `MeshFileOpener.hpp` 的 `ensureSmoothNormals`）。
+  就是这么做的，见 `ModelRead.hpp` 的 `ensureSmoothNormals`）。
 - **坏模型是计数，不是修复**：`SceneBuild` 回报 `geometries` / `skipped_meshes` / `skipped_nodes`；越界索引、
   没有网格的 entry、成环的引用都被跳过并计数，剩下部分照样转换。
 - **它不做的三件事**：不建 `Scene`（根节点归调用方）、不做单位换算（加载选项已经折进根变换）、不配灯（灯属于场景）。

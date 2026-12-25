@@ -173,11 +173,12 @@ inline void appendClusteredTriangles(const vn::models::Mesh& mesh, const Cluster
 
     const std::size_t count = mesh.triangleCount();
     for (std::size_t triangle = 0; triangle < count; ++triangle) {
-        Corners corners;
-        if (!mesh.triangleCorners(triangle, corners)) {
+        const auto corners = mesh.triangleAt(triangle);
+        if (!corners) {
             continue;
         }
-        const Corners mapped{ assignment.of_vertex[corners[0]], assignment.of_vertex[corners[1]], assignment.of_vertex[corners[2]] };
+        const Corners mapped{ assignment.of_vertex[(*corners)[0]], assignment.of_vertex[(*corners)[1]],
+                              assignment.of_vertex[(*corners)[2]] };
         if (mapped[0] == mapped[1] || mapped[1] == mapped[2] || mapped[0] == mapped[2]) {
             continue; // Its three corners share a cluster: no area is left to draw.
         }

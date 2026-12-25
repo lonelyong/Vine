@@ -6,6 +6,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/ContentDocument.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/brep/TopologyMap.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
@@ -69,11 +70,13 @@ class ModelDocument : public vn::appfw::ContentDocument {
      * @param name 显示名（面板与将来的标签页用它；真实场景是文件名或包内路径）。
      * @param model 解析好的模型；可以为空（"空模型"，三个数都会是 0）。
      */
-    ModelDocument(vn::String name, vn::sptr<vn::models::Model> model)
+    ModelDocument(vn::String name, vn::sptr<vn::models::Model> model,
+                  vn::sptr<const vn::brep::TopologyMap> topology_map = {})
       : name_(std::move(name))
-      , model_(std::move(model))
+      , slot_{ std::move(model), std::move(topology_map) }
+      , parts_by_node_(slot_.topology_map != nullptr)
     {
-        count(model_.get(), vertices_, triangles_, parts_);
+        count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
     }
 
     /**
@@ -87,8 +90,9 @@ class ModelDocument : public vn::appfw::ContentDocument {
      * @param source 来源；无效的来源（空 scheme）表示“没有东西可以写回”，也就是一份无来源文档。
      * @param model  解析好的模型；可以为空（“空模型”）。
      */
-    ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::sptr<vn::models::Model> model)
-      : ModelDocument(std::move(name), std::move(model))
+    ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::sptr<vn::models::Model> model,
+                  vn::sptr<const vn::brep::TopologyMap> topology_map = {})
+      : ModelDocument(std::move(name), std::move(model), std::move(topology_map))
     {
         setSource(std::move(source));
     }
@@ -115,9 +119,9 @@ class ModelDocument : public vn::appfw::ContentDocument {
             model->setNodes({ std::move(node) });
             model->setMeshes({ std::move(entry) });
             model->setRoot(0U);
-            model_ = std::move(model);
+            slot_.model = std::move(model);
         }
-        count(model_.get(), vertices_, triangles_, parts_);
+        count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
     }
 
   public:
@@ -172,10 +176,11 @@ class ModelDocument : public vn::appfw::ContentDocument {
     }
 
     /**
-     * @brief 部件数（面板的第三个数）：模型里可画的 entry 个数。
+     * @brief 部件数（面板的第三个数）：拓扑无关模型数 entry，带拓扑侧车的模型数画的节点。
      *
      * @details
-     * - 同一网格挂两个节点算一个部件 —— 它是一份数据。
+     * - 拓扑无关模型保持原有口径：同一个网格挂两个节点算一份数据，只数 entry。
+     * - 带 `brep::TopologyMap` 的模型里一个实体节点引用多个 chunk entry，chunk 不是用户级部件，所以只数画 entry 的节点。
      *
      * @return 部件数；没有模型时是 0。
      */
@@ -191,7 +196,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
      */
     vn::rptr<vn::models::Model> model()
     {
-        return model_.get();
+        return slot_.model.get();
     }
 
     /**
@@ -201,7 +206,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
      */
     vn::rptr<const vn::models::Model> model() const
     {
-        return model_.get();
+        return slot_.model.get();
     }
 
     /**
@@ -211,8 +216,54 @@ class ModelDocument : public vn::appfw::ContentDocument {
      */
     vn::sptr<vn::models::Model> sharedModel() const
     {
-        return model_;
+        return slot_.model;
     }
+
+    /**
+     * @brief Returns the optional topology-map sidecar paired with the current model slot.
+     *
+     * @return Borrowed topology map, or null when the model is topology-less or its map was invalidated.
+     */
+    vn::rptr<const vn::brep::TopologyMap> topologyMap() const
+    {
+        return slot_.topology_map.get();
+    }
+
+    /**
+     * @brief Returns the shared topology-map handle of the current paired slot.
+     *
+     * @return Shared map handle, or an empty handle when there is no valid topology map.
+     */
+    vn::sptr<const vn::brep::TopologyMap> sharedTopologyMap() const
+    {
+        return slot_.topology_map;
+    }
+
+    /**
+     * @brief Returns the current slot revision token.
+     *
+     * @details
+     * - The token belongs to the paired document slot, not to `models::Model` or `brep::TopologyMap`. Every adoption,
+     *   replacement or committed edit advances it by one. A consumer that cached element ordinals records this value
+     *   and clears that selection when the slot moves.
+     *
+     * @return Monotonic slot revision (starts at 0 for a freshly constructed document).
+     */
+    std::uint64_t revision() const noexcept
+    {
+        return revision_;
+    }
+
+    /**
+     * @brief How a committed edit treats the topology-map sidecar.
+     */
+    enum class TopologyUpdate : std::uint8_t
+    {
+        /// A range-changing edit that cannot preserve element spans; the map is dropped.
+        Invalidate,
+        /// An edit that leaves entry indices and element ranges intact (for example normal authoring); the map stays.
+        Preserve,
+    };
 
     /**
      * @brief 就地改完模型后调用：重算规模、标脏、发 changed()。
@@ -224,7 +275,27 @@ class ModelDocument : public vn::appfw::ContentDocument {
      */
     void commitChange() override
     {
-        count(model_.get(), vertices_, triangles_, parts_);
+        commitChange(TopologyUpdate::Invalidate);
+    }
+
+    /**
+     * @brief Announces a committed edit with an explicit topology-map update policy.
+     *
+     * @details
+     * - Both policies advance the slot revision once and recount the model. `Invalidate` drops the topology map because
+     *   the generic kit operations report only whether the model changed, not a triangle/entry remap; `Preserve` keeps
+     *   the map when the edit only rewrote channels that element spans do not address (for example normals).
+     * - The caller states the policy after the operation, so generic kit code never needs to know `brep::TopologyMap`.
+     *
+     * @param update Whether the edit preserves the topology map's element spans.
+     */
+    void commitChange(TopologyUpdate update)
+    {
+        ++revision_;
+        if (update == TopologyUpdate::Invalidate) {
+            slot_.topology_map.reset();
+        }
+        count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
         vn::appfw::ContentDocument::commitChange();
     }
 
@@ -233,10 +304,11 @@ class ModelDocument : public vn::appfw::ContentDocument {
      *
      * @param model 新模型；可以为空（“空模型”）。
      */
-    void replaceModel(vn::sptr<vn::models::Model> model)
+    void replaceModel(vn::sptr<vn::models::Model> model,
+                      vn::sptr<const vn::brep::TopologyMap> topology_map = {})
     {
-        model_ = std::move(model);
-        commitChange();
+        installSlot(std::move(model), std::move(topology_map));
+        commitChange(TopologyUpdate::Preserve);
     }
 
     /**
@@ -249,26 +321,48 @@ class ModelDocument : public vn::appfw::ContentDocument {
      *
      * @param model 来源读出来的模型；可以为空（“来源现在读出来是空模型”）。
      */
-    void adoptSourceModel(vn::sptr<vn::models::Model> model)
+    void adoptSourceModel(vn::sptr<vn::models::Model> model,
+                          vn::sptr<const vn::brep::TopologyMap> topology_map = {})
     {
-        model_ = std::move(model);
-        count(model_.get(), vertices_, triangles_, parts_);
+        installSlot(std::move(model), std::move(topology_map));
+        ++revision_;
+        count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
         vn::appfw::ContentDocument::adoptContent();
     }
 
   private:
     /**
-     * @brief 数一遍模型的规模（按 entry 算，不按节点引用算）。
+     * @brief Installs one paired model + optional topology-map slot and refreshes the part-count policy.
+     *
+     * @param model          New model; may be null.
+     * @param topology_map   Optional topology map paired with @p model.
+     */
+    void installSlot(vn::sptr<vn::models::Model> model,
+                     vn::sptr<const vn::brep::TopologyMap> topology_map)
+    {
+        slot_          = ModelSlot{ std::move(model), std::move(topology_map) };
+        parts_by_node_ = slot_.topology_map != nullptr;
+    }
+
+    /**
+     * @brief 数一遍模型的规模（顶点、三角形、部件）。
      *
      * @details
-     * - 同一网格挂两个节点仍是一份数据，所以只数 entry。
+     * - 顶点数和三角形数按 entry 汇总；带拓扑侧车的 chunk 模型里一条 `LineMesh` 边块计 0 个三角形。
+     * - 拓扑无关模型按 entry 数部件（同一网格挂两个节点仍是一份数据）；带拓扑侧车的模型按画至少一个 entry 的节点数
+     *   部件（一个实体节点引用多个 chunk entry，chunk 不是用户级部件）。
      *
-     * @param model     要数的模型；nullptr 时三个输出都置 0。
-     * @param vertices  输出：顶点数。
-     * @param triangles 输出：三角形数。
-     * @param parts     输出：部件数。
+     * @param model         要数的模型；nullptr 时三个输出都置 0。
+     * @param parts_by_node 部件是否按画 entry 的节点计，而不是按 entry 计。
+     * @param vertices      输出：顶点数。
+     * @param triangles     输出：三角形数。
+     * @param parts         输出：部件数。
      */
-    static void count(const vn::models::Model* model, std::size_t& vertices, std::size_t& triangles, std::size_t& parts)
+    static void count(const vn::models::Model* model,
+                      bool parts_by_node,
+                      std::size_t& vertices,
+                      std::size_t& triangles,
+                      std::size_t& parts)
     {
         vertices  = 0;
         triangles = 0;
@@ -280,17 +374,37 @@ class ModelDocument : public vn::appfw::ContentDocument {
             if (entry.mesh == nullptr) {
                 continue;
             }
-            ++parts;
+            if (!parts_by_node) {
+                ++parts; // topology-less models keep the entry-count part definition
+            }
             if (const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get())) {
                 vertices += mesh->vertexCount();
                 triangles += meshTriangleCount(*mesh);
             }
         }
+        if (parts_by_node) {
+            // A chunk entry is not a product part: a part is a model node that draws at least one entry (the solid).
+            for (const vn::models::Model::Node& node : model->nodes()) {
+                if (!node.meshes.empty()) {
+                    ++parts;
+                }
+            }
+        }
     }
 
   private:
-    vn::String                           name_;
-    vn::sptr<vn::models::Model> model_;
+    /// One paired model + optional topology-map slot; the pair is replaced and invalidated together.
+    struct ModelSlot {
+        vn::sptr<vn::models::Model>           model;
+        vn::sptr<const vn::brep::TopologyMap> topology_map;
+    };
+
+    vn::String    name_;
+    ModelSlot     slot_;
+    /// Monotonic paired-slot revision; advanced by every adoption, replacement or committed edit.
+    std::uint64_t revision_{ 0 };
+    /// Part-count policy: true for a topology-backed chunk model (part = drawing node, not chunk entry).
+    bool                                 parts_by_node_{ false };
     std::size_t                          vertices_{ 0 };
     std::size_t                          triangles_{ 0 };
     std::size_t                          parts_{ 0 };

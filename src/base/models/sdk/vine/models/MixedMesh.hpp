@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -127,7 +128,7 @@ class MixedMesh : public Mesh {
     }
 
     /**
-     * @brief Returns the three vertex indices of one triangle of the fans.
+     * @brief Returns the three vertex indices of the triangle at @p triangle.
      *
      * @details
      * - Face `f` contributes triangles `offsets[f] - 2·f` up to `offsets[f + 1] - 2·(f + 1)`; that start index is
@@ -137,16 +138,15 @@ class MixedMesh : public Mesh {
      *   which keeps a triangle's ordinal stable across the conversion.
      *
      * @param triangle Triangle ordinal, below triangleCount().
-     * @param corners  Receives the three vertex indices; untouched when the call fails.
-     * @return true when the triangle exists and all three indices are in range; false when the offsets do not delimit
-     *         faces of at least three corners.
+     * @return The three vertex indices, or std::nullopt when the triangle does not exist, the offsets do not delimit
+     *         faces of at least three corners, or an index is out of range.
      */
-    bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const override
+    std::optional<std::array<std::uint32_t, 3>> triangleAt(std::size_t triangle) const override
     {
         const auto        offsets = faceOffsets();
         const std::size_t faces   = faceCount();
         if (faces == 0u || triangle >= triangleCount()) {
-            return false;
+            return std::nullopt;
         }
         const auto start_of = [&](std::size_t face) {
             return static_cast<std::size_t>(offsets[face]) - 2u * face;
@@ -166,17 +166,16 @@ class MixedMesh : public Mesh {
         const std::uint32_t end   = offsets[low + 1u];
         const std::size_t   fan   = triangle - start_of(low);
         if (fan + 3u > static_cast<std::size_t>(end - begin)) {
-            return false;
+            return std::nullopt;
         }
-        const std::uint32_t a = cornerIndex(begin);
-        const std::uint32_t b = cornerIndex(static_cast<std::uint32_t>(begin + 1u + fan));
-        const std::uint32_t c = cornerIndex(static_cast<std::uint32_t>(begin + 2u + fan));
+        const std::uint32_t a        = cornerIndex(begin);
+        const std::uint32_t b        = cornerIndex(static_cast<std::uint32_t>(begin + 1u + fan));
+        const std::uint32_t c        = cornerIndex(static_cast<std::uint32_t>(begin + 2u + fan));
         const std::size_t   vertices = this->vertexCount();
         if (a >= vertices || b >= vertices || c >= vertices) {
-            return false;
+            return std::nullopt;
         }
-        corners = { a, b, c };
-        return true;
+        return std::array<std::uint32_t, 3>{ a, b, c };
     }
 
     /**

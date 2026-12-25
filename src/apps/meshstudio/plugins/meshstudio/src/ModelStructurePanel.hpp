@@ -46,14 +46,14 @@ namespace meshstudio
  *
  * 与 `ModelInfoPanel` 一样是 header-only 的 `Control`（没有元数据、没有信号槽），GUI 用例可以直接 include 它。
  */
-class StructurePanel : public vn::appfw::gui::Control {
+class ModelStructurePanel : public vn::appfw::gui::Control {
   public:
     /**
      * @brief 建面板。
      *
      * @param parent 传给内部 QWidget 的父窗口；被 dock 接管之后由 dock 重父化。
      */
-    explicit StructurePanel(QWidget* parent = nullptr)
+    explicit ModelStructurePanel(QWidget* parent = nullptr)
       : Control(new QWidget(parent))
     {
         auto* root   = new QVBoxLayout(impl<QWidget>());

@@ -1,5 +1,6 @@
 #include <vine/graphics/Picker.hpp>
 
+#include <cmath>
 #include <optional>
 
 #include <vine/geom/spatial/Ray.hpp>
@@ -42,6 +43,48 @@ RayIntersectionResult Picker::pick(double x, double y, std::uint32_t layer_mask)
         return RayIntersectionResult{};
     }
     return RayIntersection::intersectScene(camera_->screenToWorldRay(screen01), scene_, layer_mask);
+}
+
+
+LineIntersectionResult Picker::pickLine(double x, double y, double tolerance_pixels, std::uint32_t layer_mask) const
+{
+    if (scene_ == nullptr || pixel_extent_.x <= 0 || pixel_extent_.y <= 0 || tolerance_pixels < 0.0) {
+        return LineIntersectionResult{};
+    }
+
+    const vn::math::Vec2d screen01{ (x + 0.5) / static_cast<double>(pixel_extent_.x),
+                                    (y + 0.5) / static_cast<double>(pixel_extent_.y) };
+    CameraSnapshot       live_snapshot;
+    const CameraSnapshot* picture = nullptr;
+    if (presented_.present) {
+        picture = &presented_;
+    }
+    else if (camera_ != nullptr) {
+        live_snapshot = CameraSnapshot::of(*camera_);
+        picture       = &live_snapshot;
+    }
+    if (picture == nullptr) {
+        return LineIntersectionResult{};
+    }
+    const std::optional<vn::geom::spatial::Rayd> ray = picture->screenRay(screen01);
+    if (!ray.has_value()) {
+        return LineIntersectionResult{};
+    }
+
+    const double m11 = std::abs(picture->projection.element(1, 1));
+    if (!(m11 > 1e-12)) {
+        return LineIntersectionResult{};
+    }
+    LinePickTolerance tolerance;
+    if (std::abs(picture->projection.element(3, 2)) <= 1e-12) {
+        // Orthographic: one pixel is a fixed world length (the window height divided by the picture height).
+        tolerance.constant = (2.0 / m11) / static_cast<double>(pixel_extent_.y) * tolerance_pixels;
+    }
+    else {
+        // Perspective: one pixel subtends 2 / (m11 * height) radians, so the world radius grows with ray distance.
+        tolerance.per_distance = (2.0 / (m11 * static_cast<double>(pixel_extent_.y))) * tolerance_pixels;
+    }
+    return RayIntersection::intersectSceneLine(*ray, scene_, tolerance, layer_mask);
 }
 
 VN_GRAPHICS_NS_END

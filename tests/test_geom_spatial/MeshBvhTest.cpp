@@ -92,8 +92,8 @@ Pick pickClosest(const Mesh& mesh, const vn::geom::spatial::Rayd& ray)
         ray,
         [&](const std::uint32_t id, const vn::geom::spatial::Aabbd&, double& max_t) {
             ++result.visits;
-            std::array<std::uint32_t, 3> corners{};
-            if (!mesh.triangleCorners(id, corners)) {
+            const auto corners = mesh.triangleAt(id);
+            if (!corners) {
                 return true;
             }
             const auto positions = mesh.positions();
@@ -103,8 +103,8 @@ Pick pickClosest(const Mesh& mesh, const vn::geom::spatial::Rayd& ray)
                                static_cast<double>(position.z));
             };
             vn::geom::spatial::RayHitd hit;
-            if (!vn::geom::spatial::intersectTriangle(ray, corner(corners[0]), corner(corners[1]), corner(corners[2]),
-                                                      hit)) {
+            if (!vn::geom::spatial::intersectTriangle(ray, corner((*corners)[0]), corner((*corners)[1]),
+                                                      corner((*corners)[2]), hit)) {
                 return true;
             }
             if (hit.t < result.distance) {
@@ -119,7 +119,7 @@ Pick pickClosest(const Mesh& mesh, const vn::geom::spatial::Rayd& ray)
 
 } // namespace
 
-TEST(MeshBvhTest, TriangleCornersFollowTheTriangleOrdinal)
+TEST(MeshBvhTest, TriangleAtFollowsTheTriangleOrdinal)
 {
     auto mesh = vn::make_shared<TriangleMesh>();
     const Vec3f a(0.0f, 0.0f, 0.0f);
@@ -132,24 +132,27 @@ TEST(MeshBvhTest, TriangleCornersFollowTheTriangleOrdinal)
 
     ASSERT_TRUE(mesh->isValid());
     EXPECT_EQ(mesh->triangleCount(), 2u);
-    std::array<std::uint32_t, 3> corners{};
-    ASSERT_TRUE(mesh->triangleCorners(0, corners));
-    EXPECT_EQ(corners, (std::array<std::uint32_t, 3>{ 0u, 1u, 2u }));
-    ASSERT_TRUE(mesh->triangleCorners(1, corners));
-    EXPECT_EQ(corners, (std::array<std::uint32_t, 3>{ 3u, 4u, 5u }));
-    EXPECT_FALSE(mesh->triangleCorners(2, corners)) << "there is no third triangle";
+    const auto first = mesh->triangleAt(0);
+    ASSERT_TRUE(first);
+    EXPECT_EQ(*first, (std::array<std::uint32_t, 3>{ 0u, 1u, 2u }));
+    const auto second = mesh->triangleAt(1);
+    ASSERT_TRUE(second);
+    EXPECT_EQ(*second, (std::array<std::uint32_t, 3>{ 3u, 4u, 5u }));
+    EXPECT_FALSE(mesh->triangleAt(2)) << "there is no third triangle";
 
     // The corners come from the index buffer, not from the ordinal: shuffling it changes which vertices a triangle names.
     mesh->setIndices({ 3u, 4u, 5u, 0u, 1u, 2u });
     ASSERT_TRUE(mesh->isValid());
-    ASSERT_TRUE(mesh->triangleCorners(0, corners));
-    EXPECT_EQ(corners, (std::array<std::uint32_t, 3>{ 3u, 4u, 5u }));
-    ASSERT_TRUE(mesh->triangleCorners(1, corners));
-    EXPECT_EQ(corners, (std::array<std::uint32_t, 3>{ 0u, 1u, 2u }));
+    const auto reordered_first = mesh->triangleAt(0);
+    ASSERT_TRUE(reordered_first);
+    EXPECT_EQ(*reordered_first, (std::array<std::uint32_t, 3>{ 3u, 4u, 5u }));
+    const auto reordered_second = mesh->triangleAt(1);
+    ASSERT_TRUE(reordered_second);
+    EXPECT_EQ(*reordered_second, (std::array<std::uint32_t, 3>{ 0u, 1u, 2u }));
 
-    // An out-of-range corner is reported, not silently wrapped.
+    // An out-of-range corner is reported as no triangle, not silently wrapped.
     mesh->setIndices({ 0u, 1u, 9u });
-    EXPECT_FALSE(mesh->triangleCorners(0, corners));
+    EXPECT_FALSE(mesh->triangleAt(0));
 }
 
 TEST(MeshBvhTest, EveryMeshTypeKeepsTheConvertedTriangleOrder)
@@ -164,10 +167,10 @@ TEST(MeshBvhTest, EveryMeshTypeKeepsTheConvertedTriangleOrder)
     const auto quad_triangles = quad->toTriangleMesh();
     ASSERT_EQ(quad_triangles->triangleCount(), quad->triangleCount());
     for (std::size_t triangle = 0; triangle < quad->triangleCount(); ++triangle) {
-        std::array<std::uint32_t, 3> corners{};
-        ASSERT_TRUE(quad->triangleCorners(triangle, corners)) << triangle;
+        const auto corners = quad->triangleAt(triangle);
+        ASSERT_TRUE(corners) << triangle;
         for (std::size_t corner = 0; corner < 3u; ++corner) {
-            EXPECT_EQ(corners[corner], quad_triangles->indices()[triangle * 3u + corner])
+            EXPECT_EQ((*corners)[corner], quad_triangles->indices()[triangle * 3u + corner])
                 << "a quad triangle must keep its ordinal across toTriangleMesh(), triangle " << triangle;
         }
     }
@@ -187,10 +190,10 @@ TEST(MeshBvhTest, EveryMeshTypeKeepsTheConvertedTriangleOrder)
     const auto mixed_triangles = mixed->toTriangleMesh();
     ASSERT_EQ(mixed_triangles->triangleCount(), mixed->triangleCount());
     for (std::size_t triangle = 0; triangle < mixed->triangleCount(); ++triangle) {
-        std::array<std::uint32_t, 3> corners{};
-        ASSERT_TRUE(mixed->triangleCorners(triangle, corners)) << triangle;
+        const auto corners = mixed->triangleAt(triangle);
+        ASSERT_TRUE(corners) << triangle;
         for (std::size_t corner = 0; corner < 3u; ++corner) {
-            EXPECT_EQ(corners[corner], mixed_triangles->indices()[triangle * 3u + corner])
+            EXPECT_EQ((*corners)[corner], mixed_triangles->indices()[triangle * 3u + corner])
                 << "a fan triangle must keep its ordinal across toTriangleMesh(), triangle " << triangle;
         }
     }
@@ -217,10 +220,10 @@ TEST(MeshBvhTest, BuildCachesOnePrimitivePerTriangle)
     EXPECT_DOUBLE_EQ(pick.distance, 5.0) << "the plane sits at z = 0 and the ray starts at z = 5";
     EXPECT_LT(pick.visits, 8u) << "a single-cell ray must not walk the whole mesh";
 
-    std::array<std::uint32_t, 3> corners{};
-    ASSERT_TRUE(mesh->triangleCorners(pick.triangle, corners));
+    const auto corners = mesh->triangleAt(pick.triangle);
+    ASSERT_TRUE(corners);
     const auto positions = mesh->positions();
-    for (const std::uint32_t index : corners) {
+    for (const std::uint32_t index : *corners) {
         EXPECT_GE(positions[index].x, 1.0f);
         EXPECT_LE(positions[index].x, 2.0f);
         EXPECT_GE(positions[index].y, 2.0f);

@@ -39,7 +39,7 @@ This file defines the current design of graphics geometry: channels, primitives,
     while double has no downstream demand and a template would push the precision choice onto every call site. `Shape` is the runtime polymorphism boundary, and one `Mesh` is the base class of all meshes.
     Satisfies `G1` / `G4` / `G8`, and pays the `G10` cost as caller-side conversion in the double scenario (there is no such consumer today).
 2.8 **Face topology is expressed by the mesh type, and triangle identity has one definition**: `Mesh` holds only vertex attributes and index storage, and promises nothing about whether a face is a triangle, a quad or a
-    polygon (that is the subclass's); but "which triangles make up this mesh" is answered only by `Mesh::triangleCount()` / `Mesh::triangleCorners()`,
+    polygon (that is the subclass's); but "which triangles make up this mesh" is answered only by `Mesh::triangleCount()` / `Mesh::triangleAt()`,
     and each concrete mesh implements it by the same rule as its own `toTriangleMesh()`. A triangle index is therefore stable across conversion: it is both the tree's primitive id
     and the identity a pick result reports. `MixedMesh` describes each face's corner range with `face_offsets`. Satisfies `G1` / `G4` / `G6`, and pays the `G10` cost as
     Quad/Mixed computing it by rule on every query (building no triangle array).
@@ -57,9 +57,9 @@ This file defines the current design of graphics geometry: channels, primitives,
       the geometry's position segment + topology (the index is "the nth triangle of this draw", strip / fan included).
     - What the two frames share is the whole implementation (`Bvh<double>`, `BvhBuilder`, `forEachRay` / `forEachOverlap`, the key discipline); what differs is
       only the owner and the meaning of the index — because they really are two streams.
-    - The index has one source: `graphics`' internal `TriangleStream` (`triangleCount()` / `triangleCorners()`), and linear scanning, building and exact intersection all ask it,
+    - The index has one source: `graphics`' internal `TriangleStream` (`triangleCount()` / `triangleAt()`), and linear scanning, building and exact intersection all ask it,
       so the tree's primitive id and the `triangleIndex` a pick reports cannot get out of step.
-    - Without a tree, picking is a linear scan, so "having a tree" is pure gain: the same results one by one, at a different cost. When to prepare it belongs to the consumer (the threshold is set by the UI).
+    - Without a tree, picking is a linear scan when the draw is small; a large triangle draw prepares its keyed tree lazily on the first pick that reaches it (the generic picker's threshold is 512 triangles), so opening a model never pays a whole-model tree build. The same results one by one, at a different cost.
     - Satisfies `G1` (one concept, one definition), `G5` (a change stays in its own frame), `G13` (the tree only describes a stream and holds no identity).
 
 2.11 **Three geometry facts are a CLOSED boundary, not an oversight** (`G8` `G9`; review 17 `W7`): the vertex input is
@@ -129,7 +129,7 @@ primitive carries, and these sentences say what it deliberately does not.
 |---|---|---|
 | F22 | `core::Buffer<T>` | shared through `sptr` (factory control block), internally holding a `std::vector<T>`; not an `Object`, no vptr. |
 | F23 | Uniform float | `Mesh` attributes are stored in `Buffer<float>`, indices in `Buffer<std::uint32_t>`; no precision template and no `Meshf` / `Meshd` aliases. |
-| F24 | The rendering boundary | `geometryFromShape()` hands only `TriangleMesh` to the converter and shares the attribute buffers as they are; `QuadMesh` / `MixedMesh` are converted to `TriangleMesh` at this boundary first, an analytic `Primitive` is tessellated (`vn::geom::spatial::tessellateSolid()`, see `geometry-tessellation.md` 9.1) and assembled with `meshFromTriangulation()`, a `BrepShape` is not a `geometryFromShape()` kind - `vn::brep::tessellateToModel()` turns it into a `models::Model` whose per-face nodes `sceneFromModel()` converts into one `Geometry` leaf per face (the graphics image links no `vn::Brep`), and an invalid mesh yields empty geometry rather than throwing. |
+| F24 | The rendering boundary | `geometryFromShape()` shares the attribute buffers as they are for `TriangleMesh`; `QuadMesh` / `MixedMesh` are converted to `TriangleMesh` at this boundary first, `LineMesh` becomes a `Topology::Lines` primitive sharing its channels, an analytic `Primitive` is tessellated (`vn::geom::spatial::tessellateSolid()`, see `geometry-tessellation.md` 9.1) and assembled with `meshFromTriangulation()`, a `BrepShape` is not a `geometryFromShape()` kind - `vn::brep::tessellateToModel()` turns it into a paired model/topology-map over bounded face/edge chunk entries and `sceneFromModel()` converts each placed entry into an ordinary `Geometry` leaf (the graphics image links no `vn::Brep`), and an invalid mesh yields empty geometry rather than throwing. |
 | F25 | Manual announcement | Nobody bumps `Shape` / `Geometry` automatically: a writer advances `Shape::revision()` itself after finishing an edit; `Buffer` writes happen inside the `edit()` scope (announced once automatically); only bytes changed from outside the object use `Buffer::setRevision()`; the draw layout is `Geometry::setRevision()`'s job. |
 | F26 | Backend aliasing | The backend reads Vine buffer `Data` in place (no copy); a vertex input's stride is the channel's element size, not the buffer's allocation size. |
 | F27 | The pointer-identity criterion | Rendering evidence is indifferent to "copy vs share"; only a `dataPointer()` identity assertion can tell them apart. |
@@ -143,12 +143,13 @@ primitive carries, and these sentences say what it deliberately does not.
 | F30 | Mixed polygon mesh | `MixedMesh` splits faces by offsets, gives indices and offsets together as a whole, and produces a `TriangleMesh` through an explicit conversion. | Landed |
 | F31 | Point cloud | `PointCloud`: `setPositions()` replaces the point set as a whole, `normals()` / `colors()` are optional, `computeAabb()` caches the box; constraint C8, requirement R7, acceptance T10. | Landed |
 | F32 | Triangle tree cache | `Mesh` caches a `Bvh<double>`: `buildBvh()` adds one primitive per triangle (the id is the triangle index, the rule lives in `vn::geom::spatial::buildTriangleBvh()`), and `bvh()` serves ray queries; any setter that changes triangles or face topology drops the tree; `setBvh()` only accepts a tree that is already built and covers this mesh's triangle count. | Landed |
-| F33 | The draw frame's triangle tree | One `Bvh<double>` per draw, derived on demand and invalidated by the stream key: `prepareBvh()` builds or shares one (a built tree is sealed, default leaf capacity 64), `bvh()` is read-only query (`hasBvh()` is its boolean form), `adoptBvh()` accepts an existing tree, `clearBvh()` drops them all; picking uses the tree when there is one and falls back to a linear scan when there is not. | Landed |
+| F33 | The draw frame's triangle tree | One `Bvh<double>` per draw, derived on demand and invalidated by the stream key: `prepareBvh()` builds or shares one (a built tree is sealed, default leaf capacity 64), `bvh()` is read-only query (`hasBvh()` is its boolean form), `adoptBvh()` accepts an existing tree, `clearBvh()` drops them all; the generic picker prepares a draw's tree lazily on first pick when it reaches the 512-triangle threshold and otherwise walks linearly. | Landed |
 | F34 | Coordinate-frame marker | `makeAxesMarker(style)` builds ONE geometry and ONE primitive holding the style's arrows (a cylinder shaft closed by a cone tip each, from `tessellateSolid()`), told apart by VERTEX COLOUR; a process-wide, bounded prototype cache shares the vertex/index/colour streams between every marker of the same style, so N markers read one upload. | Landed |
+| F35 | Line/segment mesh | `LineMesh` holds paired corners (`segmentCount()` / `segmentAt()`); `setPositions()` + optional pair indices form independent segments, `geometryFromShape()` makes a `Topology::Lines` primitive sharing its buffers, and no triangle tree is created for it. | Landed |
 
 #### 3.6.1 F28 Unified triangle mesh
 
-- **Behaviour**: with indices, one face per three; without, one face per three sequential vertices; `triangleCount()` / `triangleCorners()` are declared by `Mesh` and fix the index (see 2.8), and this type implements it as one face per three.
+- **Behaviour**: with indices, one face per three; without, one face per three sequential vertices; `triangleCount()` / `triangleAt()` are declared by `Mesh` and fix the index (see 2.8), and this type implements it as one face per three.
 - **Constraint** (C5): the index count and the vertex count must both form whole triangles, and every index must fall within the vertex range.
 - **Requirement** (R4): robot IO accepts `TriangleMesh` only; primitives are float too.
 - **Acceptance** (T6): `MeshShapeTest` covers both storage forms and the whole-triangle constraint, and `MeshShapeTest.EveryMeshTypeReportsItsOwnClassAndFamily` pins the type and family each mesh states.
@@ -169,6 +170,13 @@ primitive carries, and these sentences say what it deliberately does not.
 - **Requirement** (R6): graphics, meshio and MeshStudio's statistics reuse the explicit conversion; when the offsets are invalid the conversion must not access their face data.
 - **Acceptance** (T8): `MeshShapeTest.MixedMeshValidatesOffsetsAndConvertsToTriangleMesh` and `MeshShapeTest.MixedMeshWithSeveralFacesConvertsEveryFace`.
 
+#### 3.6.3a F35 Line/segment mesh
+
+- **Behaviour**: `LineMesh` inherits `Mesh` with `ShapeType::LineMesh`; every two corners form one independent segment (indexed pairs or sequential vertex pairs), `segmentCount()` / `segmentAt()` expose the line topology, and `triangleCount()` is zero. `geometryFromShape()` shares its channels with a `Topology::Lines` primitive; a multi-edge chunk uses independent pairs, never a strip.
+- **Constraint** (C15): the corner count must be a non-zero even number and indexed corners must fall within the vertex range.
+- **Requirement** (R11): picking line primitives uses the separate generic `LineIntersectionResult` query with viewport tolerance; triangle queries still ignore lines.
+- **Acceptance** (T14): `MeshShapeTest.LineMeshReportsIndependentSegments`, `PickerTest.ALinePickReturnsTheSegmentOrdinalWithinPixelTolerance` and `PickerTest.ALinePickSupportsLineStripsAndIgnoresTrianglePrimitives`.
+
 **Contract**:
 - A mesh has one fill entry point: the whole group `setPositions()` / `setNormals()` / `setTexcoords()` / `setColors()` / `setIndices()` (plus `setFaceOffsets()` for Mixed), with no incremental append.
 - `Mesh`'s `span` is borrowed; any growth invalidates existing views.
@@ -186,7 +194,7 @@ primitive carries, and these sentences say what it deliberately does not.
   `Geometry::adoptBvh()`). `hasBvh()` reports whether the tree is built.
   A tree is published by shared pointer as soon as it is built (`sharedBvh()`) and is never modified afterwards: a rebuild **publishes a new object**, so old holders keep reading a tree that is still valid,
   and another frame can share the same one at zero cost (see §2.10 and F33).
-- **Constraint** (C9): primitive id == the triangle index of `triangleCount()`; `triangleCount()` / `triangleCorners()` are in the same order as
+- **Constraint** (C9): primitive id == the triangle index of `triangleCount()`; `triangleCount()` / `triangleAt()` are in the same order as
   `toTriangleMesh()`; an invalid mesh builds no tree.
 - **Requirement** (R8): only setters that change triangles or face topology drop the tree (`setPositions()` / `setIndices()` /
   `MixedMesh::setFaceOffsets()`); normals, texture coordinates and colours do not.
@@ -289,13 +297,14 @@ primitive carries, and these sentences say what it deliberately does not.
 | `Mesh::vertexCount()` / `hasIndices()` | Vertex count and index state; does not define face topology |
 | `Mesh::setPositions()` / `setIndices()` / `indices()` | Shared vertex and corner index storage (set as a whole) |
 | `Mesh::positions()` / `normals()` / `texcoords()` / `positionsBuffer()` etc. | float views and storage handles; the array alias is in `Array.hpp` |
-| `Mesh::triangleCount()` / `triangleCorners()` | Triangle identity: the count and the three vertex indices; each concrete mesh implements it (2.8) |
+| `Mesh::triangleCount()` / `triangleAt()` | Triangle identity: the count and the three vertex indices; each concrete mesh implements it (2.8) |
 | `Mesh::bvh()` / `hasBvh()` / `setBvh()` / `buildBvh()` / `clearBvh()` | The triangle tree cache: build, accept, query, drop (F32) |
 | `Mesh::restoreBvh()` | Restores the tree from a stored shape (`BvhTopology`: nodes + order + height), recomputing the boxes from the current vertices; the `.vbtp` cache goes this way |
 | `Mesh::sharedBvh()` | Hands the published immutable tree to another frame to share (no copy) |
 | `TriangleMesh::isValid()` | Completeness of a sequential or indexed triangle mesh |
 | `QuadMesh::quadCount()` / `toTriangleMesh()` | Quad faces and the explicit triangle-mesh conversion |
 | `MixedMesh::faceOffsets()` / `faceOffsetsBuffer()` / `setFaceOffsets()` / `toTriangleMesh()` | Shareable polygon boundaries and the explicit triangle-mesh conversion |
+| `LineMesh::segmentCount()` / `segmentAt()` | Independent line-segment topology over paired corners |
 | `Model::Entry::mesh` | The `Mesh` handle; model import writes a `TriangleMesh`, which is triangulated before drawing at `geometryFromShape()`; one mesh can be referenced by several nodes |
 | `geometryFromShape()` | `Shape` → `Geometry`, sharing buffers |
 | `packAttribute()` / `packIndices()` | Typed input packing |
@@ -305,7 +314,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | Interface | Purpose |
 |---|---|
 | `Box` / `Sphere` / `Cone` / `Cylinder` / `Ellipsoid` | Parametric primitives, all dimensions `float`, described in a local frame; robot IO reads and writes them directly |
-| `Mesh` / `TriangleMesh` / `QuadMesh` / `MixedMesh` | The mesh type hierarchy; graphics and meshio accept this float mesh set only |
+| `Mesh` / `TriangleMesh` / `QuadMesh` / `MixedMesh` / `LineMesh` | The mesh type hierarchy; graphics accepts this float mesh set, while triangle-only exporters skip `LineMesh` entries |
 | `PointCloud` | Point cloud: positions + optional normals/colours, no face topology; shares the `Buffer<float>` channels with meshes |
 | `Primitive` / `BrepShape` / `Shape` | The common base of primitives and B-rep; the `revision` trio lives in `Shape` |
 
@@ -329,6 +338,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | C12 | A tree the engine builds is sealed, with leaf capacity `kPickTreeLeafSize` (64) unless the caller passes its own builder; sealing itself is not optional. |
 | C13 | A marker whose style names no axis, or whose length is not positive, is a geometry with no channels and no primitive. |
 | C14 | The marker prototype cache is exact-keyed, bounded (32 styles), immutable once published, and a style past the bound is built without being kept. |
+| C15 | A `LineMesh` has a non-zero even corner count and every indexed corner falls within its vertex range; its segments are independent pairs. |
 
 ### 5.2 Requirements (R#)
 
@@ -342,8 +352,9 @@ primitive carries, and these sentences say what it deliberately does not.
 | R6 | MeshStudio's statistics and export reuse the explicit conversion; when the offsets are invalid the conversion must not access their face data. |
 | R7 | A point cloud's normal/colour channels are consumed only when their length equals `pointCount()`, and are otherwise dropped rather than re-indexed (the same rule as N11). |
 | R8 | When bulk rays are needed, build the tree once with `Mesh::buildBvh()` and then query, rather than scanning triangles linearly inside the picking loop. |
-| R9 | The draw frame's tree is explicitly `prepareBvh()`ed before interaction starts; several draws over one index segment share one tree; `geometryFromMesh()` adopts the mesh's tree, and a triangulated Quad/Mixed adopts nothing. The first consumer is MeshStudio: it calls it once per draw with ≥512 triangles when building the scene (the threshold is its policy, `kPickTreeTriangleCount`). |
+| R9 | A draw's tree is derived lazily on the first pick that reaches it when the draw has at least 512 triangles; several draws over one index segment share one tree; `geometryFromMesh()` adopts the mesh's tree, a triangulated Quad/Mixed adopts nothing, and no whole-model tree is built at model open. |
 | R10 | A coordinate-frame marker states its own white diffuse material, so its vertex colours are what reaches the frame; shading it like its content is the caller's explicit choice. |
+| R11 | Picking line primitives uses the separate generic `LineIntersectionResult` query with viewport pixel tolerance; triangle queries still ignore line primitives. |
 
 ### 5.3 Invariants (N#)
 
@@ -406,7 +417,7 @@ primitive carries, and these sentences say what it deliberately does not.
 | D6 | Making the point cloud a `Mesh` subclass | `geometryFromShape()` and the exporters would see a mesh with no faces, and neither the name nor the behaviour would match (`G1`, `G4`); a point cloud is an independent `Shape` (F31). |
 | D7 | Building a tree on `TriangleMesh` only | `QuadMesh` / `MixedMesh` are independent consumers (MeshStudio, meshio) and could only query after `toTriangleMesh()` copied one (`G1`, `G10`); triangle identity therefore moved up to `Mesh` (2.8). |
 | D8 | A tree in `float`, the same precision as the vertices | Query rays are `Rayd` in every consumer, and narrowing to float for box tests loses the precision a small leaf box needs far from the origin and misses hits (`G4`, `G10`); widening float vertices into a box is exact, so only the tree is double. |
-| D9 | Materialising each triangle into a numeric type before building | Building has to sweep anyway, and materialising only adds a copy that must be invalidated in step with the mesh; `triangleCorners()` can compute it by rule (`G10`, `G13`). |
+| D9 | Materialising each triangle into a numeric type before building | Building has to sweep anyway, and materialising only adds a copy that must be invalidated in step with the mesh; `triangleAt()` can compute it by rule (`G10`, `G13`). |
 | D10 | Adding a `Role` / `GeometryRole` enum to `Geometry` to declare "this draw is a surface" | That concept is already called `Topology` (`isTriangleTopology()` is the single criterion, `G1`); a declaration disagreeing with the derivation is unobservable, whereas `prepareBvh()`'s return value and `bvh()`'s `nullptr` do not lie (`G11`); and the use changes at run time (a tree is only needed once selection mode is on). |
 | D11 | `Geometry` holding a `Shape` back, borrowing the mesh's tree when picking | It would need four "the numbering is isomorphic" conditions re-checked on every pick, and a hand-built geometry would never have a tree; instead the geometry derives one per stream on demand (F33). |
 | D12 | Copying the mesh's tree into the geometry / making the tree mutable and having the geometry hold a reference to the mesh | The same triangles would get two equally large trees (`G10`); a mutable tree would let a rebuild change an object another holder is reading. Instead they share an immutable object and a rebuild publishes a new one (N16). |
@@ -426,8 +437,9 @@ primitive carries, and these sentences say what it deliberately does not.
 | T9 | The box cache and the revision contract; `MeshShapeTest.TheCachedBoxFollowsTheVertices`, `MeshShapeTest.TheRevisionIsReportedByTheHolderNotByASetter`, `PkgIOTest.EditedMeshIsRefusedWhenThePackageIsFinallyWritten`. |
 | T10 | Point cloud: an empty cloud is unusable, three-scalar packing and buffer identity, independent channels, a position change clears the box cache; `PointCloudTest`. |
 | T11 | Triangle indices in the same order as `toTriangleMesh()`, one primitive per triangle, ray-picking pruning, invalidation rules, no tree for an invalid mesh, accepting a foreign tree; `MeshBvhTest.cpp` (in `tests/test_geom_spatial`). |
-| T12 | The draw frame's tree: a hand-built geometry can build one and use it for picking, hits and `triangleIndex` are the same with and without a tree, the triangle test count drops, the same key shares, mesh source geometry adopts, a triangulated Quad adopts nothing; `tests/test_graphics/GraphicsTest.cpp`'s `GeometryTest.*Tree*` / `RayIntersectionTest.APreparedTree*`. MeshStudio prepares the trees of large draws when it builds the scene: `MeshStudioTest.ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt`. |
+| T12 | The draw frame's tree: a hand-built geometry can build one and use it for picking, hits and `triangleIndex` are the same with and without a tree, the triangle test count drops, the same key shares, mesh source geometry adopts, a triangulated Quad adopts nothing; `tests/test_graphics/GraphicsTest.cpp`'s `GeometryTest.*Tree*` / `RayIntersectionTest.APreparedTree*`. Large draws build their tree on first pick, not at scene build: `MeshStudioTest.ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick`. |
 | T13 | Markers: three arrows are one primitive and one draw, each tip reaches the styled length, each arrow carries its own vertex colour, a mask leaves the other arrows out, an empty style draws nothing, and two markers of one style share their vertex and index buffers while hiding one leaves the other visible; `AxesMarkerTest.*` and `AxisGizmoTest.BuildsOneAxesMarker`. |
+| T14 | `LineMesh` validates paired corners and exposes segment ordinals; `geometryFromShape()` shares its channels with a `Topology::Lines` primitive; line picking returns segment ordinals within tolerance; `MeshShapeTest.LineMeshReportsIndependentSegments`, `PickerTest.ALinePick*`. |
 
 ## 9. Status and Evolution
 
@@ -447,7 +459,7 @@ Indexed and sequential triangles are unified as `TriangleMesh`, and an `IndexedT
 meshes and primitives no longer offer a precision template, aliases such as `Meshf` / `Boxd` are deleted,
 and new code is written against §4's interfaces. Old names appear only in git history.
 
-`Mesh` declares the two virtual functions of triangle identity (`triangleCount()` / `triangleCorners()`, base-class defaults 0 / false) and the triangle tree
+`Mesh` declares the two virtual functions of triangle identity (`triangleCount()` / `triangleAt()`, base-class defaults 0 / `std::nullopt`) and the triangle tree
 cache; `TriangleMesh::triangleCount()` is its override, with an unchanged signature and meaning (only that "defined by this type alone" became a base-class declaration).
 
 ## 10. References

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -7,6 +8,7 @@
 #include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
 #include <vine/models/Primitive.hpp>
+#include <vine/models/LineMesh.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -254,4 +256,24 @@ TEST(MeshShapeTest, EveryMeshTypeReportsItsOwnClassAndFamily)
     EXPECT_EQ(triangles->shapeFamily(), vn::models::ShapeFamily::Mesh);
     EXPECT_EQ(quads->shapeFamily(), vn::models::ShapeFamily::Mesh);
     EXPECT_EQ(mixed->shapeFamily(), vn::models::ShapeFamily::Mesh);
+}
+
+TEST(MeshShapeTest, LineMeshReportsIndependentSegments)
+{
+    auto line = vn::make_shared<vn::models::LineMesh>();
+    line->setPositions({ vn::math::Vec3f(0.0f, 0.0f, 0.0f), vn::math::Vec3f(1.0f, 0.0f, 0.0f), vn::math::Vec3f(0.0f, 1.0f, 0.0f) });
+    line->setIndices({ 0u, 1u, 1u, 2u });
+    ASSERT_TRUE(line->isValid());
+    EXPECT_EQ(line->shapeType(), vn::models::ShapeType::LineMesh);
+    EXPECT_EQ(line->shapeFamily(), vn::models::ShapeFamily::Mesh);
+    EXPECT_EQ(line->triangleCount(), 0u);
+    EXPECT_EQ(line->segmentCount(), 2u);
+    const auto corners = line->segmentAt(1u);
+    ASSERT_TRUE(corners);
+    EXPECT_EQ((*corners)[0], 1u);
+    EXPECT_EQ((*corners)[1], 2u);
+    EXPECT_FALSE(line->segmentAt(2u));
+
+    line->setIndices({ 0u, 1u, 2u });
+    EXPECT_FALSE(line->isValid()) << "a line list holds whole pairs";
 }

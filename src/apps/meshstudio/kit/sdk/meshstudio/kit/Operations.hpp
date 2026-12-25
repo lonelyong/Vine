@@ -183,43 +183,44 @@ MESHSTUDIO_KIT_API std::vector<vn::String> formatNames();
 MESHSTUDIO_KIT_API vn::meshio::MeshFormat formatFromName(const vn::String& name);
 
 /**
- * @brief Reads a model file into an in-memory model, keeping its structure.
+ * @brief Reads a model file into an in-memory model, keeping its structure and optional topology map.
  *
  * @details
  * - The one loader the product uses: a mesh format goes through `MeshLoader::load()` with scaling disabled, so a
  *   read never rewrites a coordinate; a B-rep format (STEP, IGES, B-rep) goes through `vn::brepio::BrepLoader` and
- *   `vn::brep::tessellateToModel()` with the default tessellation options, one node and one mesh entry per face. The opened
- *   document and the headless `convert` command both go through here.
+ *   `vn::brep::tessellateToModel()`, returning the solid node's bounded chunk entries paired with the topology map of
+ *   the same revision. The opened document and the headless `convert` command both go through here.
  * - The B-rep solid lives for the read only: the loader is local to the call and its cached shape is dropped as soon
- *   as the mesh model owns the geometry, so the returned model holds no `BrepShape` (`meshstudio.md` 2.21).
+ *   as the tessellation result owns the geometry, so the returned pair holds no `BrepShape` (`meshstudio.md` 2.21).
  * - The read's progress is the loader's OWN: `MeshLoader` reports byte-level progress and honours cancellation
  *   through the same `ProgressRange`, so this function passes @p progress straight through and adds nothing - the
  *   first real read progress appears here because the loader now has the seam. A B-rep read reports two bands (the
- *   file read, then the face tessellation) and honours cancellation before the read and between the two bands.
+ *   file read, then the geometry tessellation) and honours cancellation before the read and between the two bands.
  *
  * @param input    File to read; its extension selects the format.
  * @param progress Where this read reports on the caller's scale, consumed; empty = unobserved.
- * @return The model, owned by the caller, or the failure class (see `MeshLoader::load` / `BrepLoader::load`;
- *         `Cancelled` when the caller asked to stop).
+ * @return The paired model and optional topology map (`brep::TessellatedModel`; `topology_map` is null for a mesh
+ *         format), or the failure class (see `MeshLoader::load` / `BrepLoader::load`; `Cancelled` when asked to stop).
  */
-MESHSTUDIO_KIT_API vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress = {});
+MESHSTUDIO_KIT_API vn::io::Result<vn::brep::TessellatedModel> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress = {});
 
 /**
  * @brief Reads a model file with the tessellation precision a B-rep input is meshed with.
  *
  * @details
- * - The same one loader as the range-only overload. A B-rep input (STEP, IGES, B-rep) is meshed face by face with
+ * - The same one loader as the range-only overload. A B-rep input (STEP, IGES, B-rep) is tessellated with
  *   @p brep_tessellation, so `deflection` and `angle` trade triangle count against how closely a curved face is
- *   followed; a mesh format ignores the options.
- * - The solid is released as soon as the conversion returned: the returned model holds the meshes alone
- *   (`meshstudio.md` 2.21).
+ *   followed and `faces` / `edges` select the chunk families; a mesh format ignores the options.
+ * - The solid is released as soon as the conversion returned: the returned pair holds the model and topology map
+ *   alone (`meshstudio.md` 2.21).
  *
  * @param input             File to read; its extension selects the format.
- * @param brep_tessellation Deflection, angle and normal production for a B-rep input; ignored by a mesh format.
+ * @param brep_tessellation Deflection, angle, normal production and element selection for a B-rep input; ignored by a
+ *                          mesh format.
  * @param progress          Where this read reports on the caller's scale, consumed; empty = unobserved.
- * @return The model, owned by the caller, or the failure class (see the range-only overload).
+ * @return The paired model and optional topology map, or the failure class (see the range-only overload).
  */
-MESHSTUDIO_KIT_API vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input, const vn::brep::TessellationOptions& brep_tessellation, vn::progress::ProgressRange progress = {});
+MESHSTUDIO_KIT_API vn::io::Result<vn::brep::TessellatedModel> loadModel(const std::filesystem::path& input, const vn::brep::TessellationOptions& brep_tessellation, vn::progress::ProgressRange progress = {});
 
 /**
  * @brief Writes an in-memory model to a file in the chosen format.
@@ -339,7 +340,7 @@ MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, con
  *
  * @details
  * - `entry` is an index into `Model::meshes()` (a mesh plus the material it uses); `triangle` is the ordinal
- *   `Mesh::triangleCorners()` reports for that mesh, which is also the primitive id a ray query reports.
+ *   `Mesh::triangleAt()` reports for that mesh, which is also the primitive id a ray query reports.
  * - The ordinal is a fact of the CURRENT mesh revision: a face edit renumbers the triangles after the removed
  *   ones, so a set of references is only valid until the next content change.
  */

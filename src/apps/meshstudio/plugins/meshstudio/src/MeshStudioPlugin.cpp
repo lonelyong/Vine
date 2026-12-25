@@ -28,16 +28,16 @@
 #include <vine/logging/Log.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 
-#include "MeshFileOpener.hpp"
+#include "LaunchedFiles.hpp"
 #include "MeshStudioBackstage.hpp"
 #include "MeshStudioRibbon.hpp"
 #include "ModelDocument.hpp"
+#include "ModelDocumentOpeners.hpp"
 #include "ModelInfoPanel.hpp"
-#include "ModelPayload.hpp"
+#include "ModelPayloads.hpp"
 #include "ModelRenderView.hpp"
-#include "LaunchedFiles.hpp"
-#include "StepFormat.hpp"
-#include "StructurePanel.hpp"
+#include "ModelStepFormat.hpp"
+#include "ModelStructurePanel.hpp"
 
 namespace meshstudio
 {
@@ -66,8 +66,8 @@ vn::String resourceSvg(const QString& path)
 /// Dock-panel identities are looked up by `DockPanelManager::findPanel()` and are the slot a persisted layout would
 /// key on, so they carry the product id like the ribbon tab and the Backstage provider: two products' panels cannot
 /// land in one slot (apps-product-template.md 2.11).
-constexpr const char8_t* kInfoPanelId      = u8"meshstudio.dock.model_info";
-constexpr const char8_t* kStructurePanelId = u8"meshstudio.dock.model_structure";
+constexpr const char8_t* kModelInfoPanelId      = u8"meshstudio.dock.model_info";
+constexpr const char8_t* kModelStructurePanelId = u8"meshstudio.dock.model_structure";
 
 MeshStudioPlugin::MeshStudioPlugin() = default;
 
@@ -194,6 +194,7 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
         auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
         payload->display_name = model_document->title();
         payload->model        = model_document->sharedModel();
+        payload->topology_map = model_document->sharedTopologyMap();
         return payload;
     };
     documents->registerType(registration);
@@ -296,8 +297,8 @@ void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
     // The product's whole widget contribution, in one place: two docking panels, one ribbon tab and the file pages.
     // The order is not arbitrary - the ribbon and the pages bind command names, and the commands were registered with
     // the document surface above, before this runs (apps-product-template.md 2.11).
-    installInfoPanel(app, window);
-    installStructurePanel(app, window);
+    installModelInfoPanel(app, window);
+    installModelStructurePanel(app, window);
     installRibbon(app, window);
     installBackstage(app, window);
 }
@@ -315,7 +316,7 @@ void MeshStudioPlugin::installBackstage(vn::appfw::Application& app, vn::appfw::
     backstage_pages_ = installMeshStudioBackstage(window, app.commandPolicy());
 }
 
-void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+void MeshStudioPlugin::installModelInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
     auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
@@ -326,7 +327,7 @@ void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app, vn::appfw::
     auto* panel = new ModelInfoPanel();
     // The id is claimed by the registration itself: a duplicate is refused, and the panel cannot be renamed afterwards
     // (DockPanel::setId), so the identity findById() answers is the one registration was given.
-    if (docks->createPanel(kInfoPanelId, vn::appfw::translate("meshstudio", "Model information"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
+    if (docks->createPanel(kModelInfoPanelId, vn::appfw::translate("meshstudio", "Model information"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
         // 没挂上就自己删：dock 面板接管内容所有权（DockPanel::setContent），没接管就不能留一个没人拥有的控件。
         delete panel;
         return;
@@ -338,7 +339,7 @@ void MeshStudioPlugin::installInfoPanel(vn::appfw::Application& app, vn::appfw::
     }
 }
 
-void MeshStudioPlugin::installStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+void MeshStudioPlugin::installModelStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
     auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
@@ -351,13 +352,13 @@ void MeshStudioPlugin::installStructurePanel(vn::appfw::Application& app, vn::ap
         return;
     }
 
-    auto* panel = new StructurePanel();
-    if (docks->createPanel(kStructurePanelId, vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
-        delete panel; // 没接管就不能留一个没人拥有的控件（见 installInfoPanel）。
+    auto* panel = new ModelStructurePanel();
+    if (docks->createPanel(kModelStructurePanelId, vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
+        delete panel; // 没接管就不能留一个没人拥有的控件（见 installModelInfoPanel）。
         return;
     }
 
-    // 面板从窗口找回当前文档的视图：选择与显隐是视图状态，面板只是读写它（见 StructurePanel）。
+    // 面板从窗口找回当前文档的视图：选择与显隐是视图状态，面板只是读写它（见 ModelStructurePanel）。
     panel->follow(*documents, window);
 }
 

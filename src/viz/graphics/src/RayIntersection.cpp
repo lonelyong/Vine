@@ -11,6 +11,7 @@
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/ShaderAbi.hpp>
 #include <vine/math/Transform3.hpp>
+#include <vine/math/Vector2.hpp>
 
 #include "TriangleStream.hpp"
 
@@ -41,6 +42,9 @@ struct GeometryPickStats {
 
 namespace
 {
+
+/// A triangle draw at or above this count prepares its draw BVH lazily on the first triangle pick that reaches it.
+constexpr std::size_t kLazyPickTreeTriangleCount = 512u;
 
 /**
  * @brief Computes the normal of a triangle.
@@ -155,8 +159,15 @@ void forEachTriangleHit(const sptr<Geometry>& geometry, const vn::geom::spatial:
         if (!view.valid()) {
             continue;
         }
-        const TriangleStream&              stream = view.stream();
+        const TriangleStream& stream = view.stream();
         const vn::geom::spatial::Bvh<double>* tree = geometry->bvh(index);
+        if (tree == nullptr && geometry->triangleCount(index) >= kLazyPickTreeTriangleCount) {
+            // LAZY DRAW TREE: opening a model builds no picking tree; the first pick that reaches a large draw pays
+            // its build once, and later picks share the cached tree through Geometry::bvh().
+            if (geometry->prepareBvh(index)) {
+                tree = geometry->bvh(index);
+            }
+        }
         const auto tag = [&](RayIntersectionResult& hit, std::uint32_t instance) {
             hit.primitiveIndex = static_cast<std::uint32_t>(index);
             hit.geometry       = geometry;
@@ -304,13 +315,13 @@ MeshWalk traverseMesh(const TriangleStream&                    stream,
     const bool mirrored = world.determinant() < 0.0;
 
     const auto test = [&](std::size_t triangle) {
-        std::array<std::uint32_t, 3> corners{};
-        if (!stream.triangleCorners(triangle, corners)) {
+        const auto corners = stream.triangleAt(triangle);
+        if (!corners) {
             return; // a corner that names no stored vertex is not a triangle of this draw
         }
-        const Vec3d                a = vertex(corners[0]);
-        const Vec3d                b = vertex(corners[1]);
-        const Vec3d                c = vertex(corners[2]);
+        const Vec3d                a = vertex((*corners)[0]);
+        const Vec3d                b = vertex((*corners)[1]);
+        const Vec3d                c = vertex((*corners)[2]);
         vn::geom::spatial::RayHitd local_hit;
         ++walk.tests;
         if (!vn::geom::spatial::intersectTriangle(local_ray,
@@ -504,6 +515,218 @@ void collectNodeHits(const vn::geom::spatial::Rayd& ray,
     }
 }
 
+
+/**
+ * @brief Computes the closest approach between a ray and one world-space segment.
+ *
+ * @details
+ * - The ray is `origin + t * direction` with a unit direction and `t >= 0`; the segment is `a + s * (b - a)` with
+ *   `s` clamped to [0, 1]. The returned distance is the perpendicular distance from the closest ray point to the
+ *   chosen segment point, and @p ray_distance is the ray parameter of that closest ray point.
+ *
+ * @param ray          World ray.
+ * @param a            Segment start (world space).
+ * @param b            Segment end (world space).
+ * @param ray_distance Receives the closest ray parameter (>= 0).
+ * @param point        Receives the closest point on the segment.
+ * @return Perpendicular distance between the ray and the segment.
+ */
+double closestRaySegment(const vn::geom::spatial::Rayd& ray,
+                         const Vec3d&                   a,
+                         const Vec3d&                   b,
+                         double&                        ray_distance,
+                         Vec3d&                         point)
+{
+    const Vec3d origin(ray.origin.x, ray.origin.y, ray.origin.z);
+    const Vec3d direction(ray.direction.x, ray.direction.y, ray.direction.z);
+    const Vec3d edge = b - a;
+    const double edge_length_sq = edge.dot(edge);
+    if (edge_length_sq <= 1e-24) {
+        const double t = std::max(0.0, (a - origin).dot(direction));
+        ray_distance    = t;
+        point           = a;
+        return (origin + direction * t - a).length();
+    }
+
+    const Vec3d  from_origin   = a - origin;
+    const double edge_dot_dir  = edge.dot(direction);
+    const double edge_dot_ao   = edge.dot(from_origin);
+    const double dir_dot_ao    = direction.dot(from_origin);
+    const double denom         = edge_length_sq - edge_dot_dir * edge_dot_dir;
+    double       s             = 0.0;
+    if (denom > 1e-12) {
+        s = (edge_dot_dir * dir_dot_ao - edge_dot_ao) / denom;
+    }
+    else {
+        s = -edge_dot_ao / edge_length_sq; // parallel: project the ray origin onto the segment
+    }
+    s = std::clamp(s, 0.0, 1.0);
+
+    // Re-project the ray point at the unconstrained parameter onto the segment, then clamp the ray parameter. One
+    // refinement is enough for a convex segment and keeps both endpoints exact.
+    Vec3d  segment_point = a + edge * s;
+    double t             = std::max(0.0, (segment_point - origin).dot(direction));
+    const Vec3d ray_point = origin + direction * t;
+    s                     = std::clamp((ray_point - a).dot(edge) / edge_length_sq, 0.0, 1.0);
+    segment_point         = a + edge * s;
+    t                     = std::max(0.0, (segment_point - origin).dot(direction));
+    ray_distance          = t;
+    point                 = segment_point;
+    return (origin + direction * t - segment_point).length();
+}
+
+/**
+ * @brief Walks every line/segment primitive of @p geometry and reports each hit within @p tolerance.
+ *
+ * @param geometry  Geometry to intersect.
+ * @param ray       World-space ray.
+ * @param world     World matrix of the geometry.
+ * @param tolerance Screen-derived world tolerance.
+ * @param visit     Called for every hit (receives it by value, already tagged).
+ */
+template <typename Visit>
+void forEachLineHit(const sptr<Geometry>&       geometry,
+                    const vn::geom::spatial::Rayd& ray,
+                    const Mat4d&                world,
+                    const LinePickTolerance&    tolerance,
+                    Visit&&                     visit)
+{
+    if (geometry == nullptr) {
+        return;
+    }
+    const AttributeChannel* positions = geometry->buffer(attributeLocation(VertexAttribute::Position));
+    if (positions == nullptr || positions->components < 3u || positions->empty()) {
+        return;
+    }
+
+    const auto read_position = [&](std::size_t vertex) -> Vec3d {
+        if (positions->components == 3u) {
+            const vn::math::Vec3f p = positions->vec3View()[vertex];
+            return Vec3d(p.x, p.y, p.z);
+        }
+        const std::array<float, 3> p = positions->xyz(vertex);
+        return Vec3d(p[0], p[1], p[2]);
+    };
+
+    for (std::size_t primitive_index = 0u; primitive_index < geometry->primitiveCount(); ++primitive_index) {
+        const Primitive* primitive = geometry->primitive(primitive_index);
+        if (primitive == nullptr ||
+            (primitive->topology != Topology::Lines && primitive->topology != Topology::LineStrip)) {
+            continue;
+        }
+        const std::span<const std::uint32_t> indices = primitive->indices.span();
+        const std::size_t                    corners = indices.empty() ? positions->vertexCount() : indices.size();
+        const std::size_t segment_count = primitive->topology == Topology::Lines
+                                            ? corners / 2u
+                                            : (corners >= 2u ? corners - 1u : 0u);
+        if (segment_count == 0u) {
+            continue;
+        }
+        const auto resolve = [&](std::size_t slot, std::uint32_t& out) -> bool {
+            const std::size_t index = indices.empty() ? slot : static_cast<std::size_t>(indices[slot]);
+            if (index >= positions->vertexCount()) {
+                return false;
+            }
+            out = static_cast<std::uint32_t>(index);
+            return true;
+        };
+        const auto walk = [&](const Mat4d& placement, std::uint32_t instance) {
+            for (std::size_t segment = 0u; segment < segment_count; ++segment) {
+                std::uint32_t first  = 0;
+                std::uint32_t second = 0;
+                if (primitive->topology == Topology::Lines) {
+                    if (!resolve(segment * 2u, first) || !resolve(segment * 2u + 1u, second)) {
+                        continue;
+                    }
+                }
+                else if (!resolve(segment, first) || !resolve(segment + 1u, second)) {
+                    continue;
+                }
+                const Vec3d local_a = read_position(first);
+                const Vec3d local_b = read_position(second);
+                const Vec3d a       = toWorld(placement, local_a.x, local_a.y, local_a.z);
+                const Vec3d b       = toWorld(placement, local_b.x, local_b.y, local_b.z);
+                double      ray_distance = 0.0;
+                Vec3d       point;
+                const double distance = closestRaySegment(ray, a, b, ray_distance, point);
+                if (distance > tolerance.radiusAt(ray_distance)) {
+                    continue;
+                }
+                LineIntersectionResult hit;
+                hit.hit            = true;
+                hit.point          = point;
+                hit.distance       = ray_distance;
+                hit.geometry       = geometry;
+                hit.instanceIndex  = instance;
+                hit.primitiveIndex = static_cast<std::uint32_t>(primitive_index);
+                hit.segmentIndex   = segment;
+                visit(hit);
+            }
+        };
+
+        if (!primitive->hasInstances()) {
+            walk(world, std::numeric_limits<std::uint32_t>::max());
+            continue;
+        }
+        const std::size_t instances = primitive->instanceCount();
+        for (std::size_t instance = 0u; instance < instances; ++instance) {
+            const std::optional<Mat4d> matrix = primitive->instanceMatrix(instance);
+            if (matrix.has_value()) {
+                walk(world * *matrix, static_cast<std::uint32_t>(instance));
+            }
+        }
+    }
+}
+
+/**
+ * @brief Recursively keeps the closest line hit of a ray over a node subtree.
+ *
+ * @param ray                The ray.
+ * @param node               Node to traverse.
+ * @param inherited_layers   Layers @p node inherits from its ancestors (kDefaultLayer at the top).
+ * @param layer_mask         Layers this query picks.
+ * @param inherited_opacity  Opacity folded above @p node.
+ * @param tolerance          Screen-derived world tolerance.
+ * @param best               Closest line intersection found so far (in/out).
+ */
+void intersectLineNode(const vn::geom::spatial::Rayd& ray,
+                       const sptr<Node>&              node,
+                       std::uint32_t                  inherited_layers,
+                       std::uint32_t                  layer_mask,
+                       float                          inherited_opacity,
+                       const LinePickTolerance&       tolerance,
+                       LineIntersectionResult&        best)
+{
+    if (node == nullptr || !node->isVisible()) {
+        return;
+    }
+    const float opacity = inherited_opacity * node->opacity();
+    if (opacity <= 0.0F) {
+        return;
+    }
+    if ((node->subtreeLayerUnion(inherited_layers) & layer_mask) == 0) {
+        return;
+    }
+    const std::uint32_t layers = node->layers().value_or(inherited_layers);
+    if (const sptr<Geometry> geometry = vn::dynamic_pointer_cast<Geometry>(node)) {
+        if ((layers & layer_mask) == 0) {
+            return;
+        }
+        const Mat4d world = node->worldMatrix();
+        forEachLineHit(geometry, ray, world, tolerance, [&](LineIntersectionResult hit) {
+            if (hit.distance < best.distance) {
+                best = std::move(hit);
+            }
+        });
+        return;
+    }
+    if (const auto* group = obj_cast<Group>(node.get())) {
+        for (const auto& child : group->children()) {
+            intersectLineNode(ray, child, layers, layer_mask, opacity, tolerance, best);
+        }
+    }
+}
+
 } // namespace
 
 RayIntersectionResult RayIntersection::intersect(const vn::geom::spatial::Rayd& ray, const sptr<Geometry>& geometry, const Mat4d& world)
@@ -585,6 +808,38 @@ std::vector<RayIntersectionResult> RayIntersection::intersectSceneAll(const vn::
     }
     std::sort(results.begin(), results.end(), [](const RayIntersectionResult& lhs, const RayIntersectionResult& rhs) { return lhs.distance < rhs.distance; });
     return results;
+}
+
+LineIntersectionResult RayIntersection::intersectLine(const vn::geom::spatial::Rayd& ray,
+                                                      const sptr<Geometry>&         geometry,
+                                                      const Mat4d&                  world,
+                                                      const LinePickTolerance&      tolerance)
+{
+    LineIntersectionResult result;
+    if (geometry == nullptr) {
+        return result;
+    }
+    forEachLineHit(geometry, ray, world, tolerance, [&](LineIntersectionResult hit) {
+        if (hit.distance < result.distance) {
+            result = std::move(hit);
+        }
+    });
+    return result;
+}
+
+LineIntersectionResult RayIntersection::intersectSceneLine(const vn::geom::spatial::Rayd& ray,
+                                                           rptr<Scene>                   scene,
+                                                           const LinePickTolerance&      tolerance,
+                                                           std::uint32_t                 layer_mask)
+{
+    LineIntersectionResult best;
+    if (scene == nullptr || !scene->isVisible()) {
+        return best;
+    }
+    if (const sptr<Node> root = scene->root(); root != nullptr && root->parent() == nullptr) {
+        intersectLineNode(ray, root, kDefaultLayer, layer_mask, scene->opacity(), tolerance, best);
+    }
+    return best;
 }
 
 VN_GRAPHICS_NS_END

@@ -9,7 +9,7 @@
 #include <vine/models/TriangleMesh.hpp>
 
 #include "ModelDocument.hpp"
-#include "ModelPayload.hpp"
+#include "ModelPayloads.hpp"
 #include "ModelRead.hpp"
 
 namespace meshstudio
@@ -87,7 +87,7 @@ inline std::unique_ptr<vn::appfw::Document> openMeshFilePayload(const MeshFilePa
 
     // The name and the source were computed by the read (it knows the file); the door only turns the result into a
     // document.
-    return std::make_unique<ModelDocument>(read.display_name, read.source, read.model);
+    return std::make_unique<ModelDocument>(read.display_name, read.source, read.model, read.topology_map);
 }
 
 /**
@@ -114,7 +114,7 @@ inline std::unique_ptr<vn::appfw::Document> openLoadedModelPayload(const LoadedM
     if (const auto rejection = prepareModelForViewer(*payload.model)) {
         return detail::rejectModel(vn::String(u8"the loaded model ") + *rejection);
     }
-    return std::make_unique<ModelDocument>(payload.display_name, payload.source, payload.model);
+    return std::make_unique<ModelDocument>(payload.display_name, payload.source, payload.model, payload.topology_map);
 }
 
 /**
@@ -139,7 +139,7 @@ inline std::unique_ptr<vn::appfw::Document> openModelDocumentPayload(const kit::
     if (const auto rejection = prepareModelForViewer(*payload.model)) {
         return detail::rejectModel(vn::String(u8"the loaded model ") + *rejection);
     }
-    return std::make_unique<ModelDocument>(payload.display_name, payload.model);
+    return std::make_unique<ModelDocument>(payload.display_name, payload.model, payload.topology_map);
 }
 
 } // namespace meshstudio

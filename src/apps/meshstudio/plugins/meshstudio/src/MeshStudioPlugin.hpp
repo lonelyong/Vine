@@ -31,7 +31,7 @@ namespace meshstudio
  *     分成两个类型（操作逻辑不同），那只是登记方式不同，框架不需要为这两种应用分叉；
  *   - 把自己的面板挂到右侧 dock 上，并让它跟着当前文档走（面板自己听 `currentChanged`，见 ModelInfoPanel）：
  *     一个是模型信息面板（类型 / 标题 / 三个数），一个是结构面板（节点树、显隐、当前选择、尺寸读数 ——
- *     选择与显隐是视图状态，面板只是它的读者，见 StructurePanel）；
+ *     选择与显隐是视图状态，面板只是它的读者，见 ModelStructurePanel）；
  *   - 往外壳的 Ribbon 里加一个 Edit tab（简化 / 法线 / 对准选中），并把打开 / 导出放进外壳 Backstage 的
  *     Open / Export 页：条目和按钮都只绑定**命令名**，能不能点由命令注册表回答，于是"没有模型文档时灰掉"
  *     不需要这一层知道文档是什么（见 MeshStudioRibbon / MeshStudioBackstage）。
@@ -93,7 +93,7 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
      * @param app    宿主应用。
      * @param window 接收 dock 面板的主窗口。
      */
-    void installInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+    void installModelInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
      * @brief 建结构面板（当前文档的节点树 + 显隐 + 选择读数）并挂到右侧 dock。
@@ -101,7 +101,7 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
      * @param app    宿主应用。
      * @param window 接收 dock 面板的主窗口。
      */
-    void installStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+    void installModelStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
      * @brief 往 Ribbon 加本产品的 Edit tab；宿主没建 Ribbon 时什么也不做。

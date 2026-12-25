@@ -32,7 +32,7 @@
 
 #include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
-#include "StructurePanel.hpp"
+#include "ModelStructurePanel.hpp"
 #include "commands/DeleteTrianglesCommand.hpp"
 #include "commands/FrameSelectionCommand.hpp"
 #include "commands/MergeCommand.hpp"
@@ -137,7 +137,7 @@ TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndReadsTheSelection)
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    meshstudio::StructurePanel panel;
+    meshstudio::ModelStructurePanel panel;
     panel.follow(documents, window);
     EXPECT_EQ(panel.rowCount(), 0) << "没有当前文档：一行也没有";
 

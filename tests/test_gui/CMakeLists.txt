@@ -31,7 +31,7 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # (it lives in the plugin's src/, like the private appfw
                                              # header below) so its unit test can include it directly.
                                              ${CMAKE_SOURCE_DIR}/src/apps/vntest/plugins/demo_plugin/src
-                                             # ModelInfoPanel.hpp / TestModelData.hpp / MeshFileOpener.hpp of the
+                                             # ModelInfoPanel.hpp / TestModelData.hpp / ModelDocumentOpeners.hpp of the
                                              # meshstudio plugin: the info panel is a header-only Control (no
                                              # metadata, no signals) and the file opener is a header-only function
                                              # precisely so this test can drive them without loading the plugin -
@@ -67,7 +67,7 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
 # nothing here dlopens meshstudio (the sandbox cases load app_shell / test_plugin): if one ever
 # does, the payload metadata has to move out of this target again.
 target_sources(${TEST_NAME}
-    PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/ModelPayload.cpp
+    PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/ModelPayloads.cpp
             # Every RobotStudio plugin source: the cases drive the SAME code the plugin's load() registers (payload
             # metadata, document types, commands, panels and the view), and nothing here dlopens the robotstudio
             # module, so each metadata exists exactly once in this target. One glob rather than a list, because a new
@@ -158,7 +158,7 @@ target_link_libraries(${TEST_NAME}
     # as the plugin links it (its include root is what makes meshstudio/kit/*.hpp resolvable).
     meshstudio::Kit
     # The STEP format cases build their fixture through the same construction and exporter the product reads with,
-    # and drive the same STEP precision header the plugin registers (`StepFormat.hpp`).
+    # and drive the same STEP precision header the plugin registers (`ModelStepFormat.hpp`).
     vn::Brep
     vn::BrepIO
     # The RobotStudio cases drive the product's real view over the product's real file rules: the device case opens

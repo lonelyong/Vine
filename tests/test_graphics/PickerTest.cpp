@@ -264,3 +264,77 @@ TEST(PickerTest, AnUnsizedPicturePicksNothing)
     const vn::graphics::Picker unsized(camera.get(), &scene, Vec2i(0, 0));
     EXPECT_FALSE(unsized.pick(0.0, 0.0).hit);
 }
+
+/**
+ * @brief Builds an indexed line-list geometry from explicit positions and index pairs.
+ *
+ * @param positions Interleaved xyz scalars.
+ * @param indices   Segment index pairs.
+ * @param name      Geometry name.
+ * @return Line geometry with one `Topology::Lines` primitive.
+ */
+sptr<vn::graphics::Geometry> makeLines(std::vector<float> positions, std::vector<std::uint32_t> indices, const vn::String& name)
+{
+    auto geometry = vn::make_shared<vn::graphics::Geometry>();
+    geometry->setPositions(vn::make_shared<vn::Buffer<float>>(std::move(positions)));
+    auto arena = vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices));
+    vn::graphics::Primitive primitive;
+    primitive.topology = vn::graphics::Topology::Lines;
+    primitive.indices  = vn::graphics::Primitive::IndexSpan::whole(std::move(arena));
+    geometry->setPrimitive(0u, std::move(primitive));
+    geometry->setName(name);
+    return geometry;
+}
+
+// A line pick reports the segment ordinal through its own result channel and applies the screen-space tolerance.
+TEST(PickerTest, ALinePickReturnsTheSegmentOrdinalWithinPixelTolerance)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_shared<vn::graphics::Group>();
+    scene.setRoot(root);
+    auto lines = makeLines({ 0.0f, 0.0f, 0.0f, 0.4f, 0.0f, 0.0f, 0.6f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f }, { 0u, 1u, 2u, 3u }, u8"segments");
+    root->addChild(lines);
+
+    auto camera = makeCamera(Vec3d(0.75, 0.0, 0.0), 5.0);
+
+    const vn::graphics::Picker picker(camera.get(), &scene, Vec2i(800, 800));
+    const vn::graphics::LineIntersectionResult exact = picker.pickLine(centreX(800), centreY(800), 0.0);
+    ASSERT_TRUE(exact.hit);
+    EXPECT_EQ(exact.geometry, lines);
+    EXPECT_EQ(exact.primitiveIndex, 0u);
+    EXPECT_EQ(exact.segmentIndex, 1u) << "the second pair is the segment under the centre";
+    EXPECT_NEAR(exact.point.x, 0.75, 1e-6);
+
+    // Two pixels off the line misses with zero tolerance and hits with the product's pixel radius.
+    const double off_y = centreY(800) - 2.0;
+    EXPECT_FALSE(picker.pickLine(centreX(800), off_y, 0.0).hit);
+    const vn::graphics::LineIntersectionResult tolerant = picker.pickLine(centreX(800), off_y, 4.0);
+    ASSERT_TRUE(tolerant.hit);
+    EXPECT_EQ(tolerant.segmentIndex, 1u);
+
+    // Hidden geometry is not picked, exactly as the triangle query.
+    root->setVisible(false);
+    EXPECT_FALSE(picker.pickLine(centreX(800), centreY(800), 4.0).hit);
+}
+
+TEST(PickerTest, ALinePickSupportsLineStripsAndIgnoresTrianglePrimitives)
+{
+    vn::graphics::Scene scene;
+    auto                root = vn::make_shared<vn::graphics::Group>();
+    scene.setRoot(root);
+
+    auto strip = vn::make_shared<vn::graphics::Geometry>();
+    strip->setPositions(vn::make_shared<vn::Buffer<float>>(std::vector<float>{ 0.0f, 0.0f, 0.0f, 0.4f, 0.0f, 0.0f, 0.8f, 0.0f, 0.0f }));
+    vn::graphics::Primitive strip_primitive;
+    strip_primitive.topology = vn::graphics::Topology::LineStrip;
+    strip->setPrimitive(0u, std::move(strip_primitive));
+    root->addChild(strip);
+    root->addChild(makeQuad(0.0, 1.0, 0.0, 1.0, u8"triangle_quad"));
+
+    auto camera = makeCamera(Vec3d(0.6, 0.0, 0.0), 5.0);
+    const vn::graphics::Picker picker(camera.get(), &scene, Vec2i(800, 800));
+    const vn::graphics::LineIntersectionResult hit = picker.pickLine(centreX(800), centreY(800), 2.0);
+    ASSERT_TRUE(hit.hit);
+    EXPECT_EQ(hit.geometry, strip);
+    EXPECT_EQ(hit.segmentIndex, 1u);
+}

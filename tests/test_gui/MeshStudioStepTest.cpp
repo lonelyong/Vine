@@ -22,18 +22,20 @@
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/brep/Construction.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brep/TopologyMap.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/Sphere.hpp>
+#include <vine/models/LineMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/progress/ProgressRange.hpp>
 
 #include <meshstudio/kit/ModelDocumentPayload.hpp>
 
 #include "ModelDocument.hpp"
-#include "StepFormat.hpp"
+#include "ModelStepFormat.hpp"
 
 namespace
 {
@@ -185,7 +187,7 @@ TEST_F(MeshStudioStepTest, TheStepFormatRegistersForTheModelTypeAndResolvesByIts
     EXPECT_EQ(reader->type_id, vn::String(meshstudio::ModelDocument::kTypeId));
 }
 
-TEST_F(MeshStudioStepTest, AReadStepModelCarriesOnlyFaceMeshes)
+TEST_F(MeshStudioStepTest, AReadStepModelCarriesChunksAndATopologyMap)
 {
     const std::filesystem::path input = writeSphereStep(root_);
     if (input.empty()) {
@@ -197,17 +199,37 @@ TEST_F(MeshStudioStepTest, AReadStepModelCarriesOnlyFaceMeshes)
     const auto* model_payload           = vn::obj_cast<meshstudio::kit::ModelDocumentPayload>(payload.get());
     ASSERT_NE(model_payload, nullptr);
     ASSERT_NE(model_payload->model.get(), nullptr);
-    const vn::models::Model& model = *model_payload->model;
+    ASSERT_NE(model_payload->topology_map, nullptr);
+    const vn::models::Model& model    = *model_payload->model;
+    const vn::brep::TopologyMap& map  = *model_payload->topology_map;
     ASSERT_FALSE(model.meshes().empty());
-    ASSERT_EQ(model.nodes().size(), model.meshes().size() + 1u) << "the root plus one node per face";
-    const vn::models::Model::Node& root = model.nodes()[model.root()];
-    EXPECT_TRUE(root.meshes.empty()) << "the root draws nothing; every face is its own node";
-    ASSERT_EQ(root.children.size(), model.meshes().size());
-    for (const std::uint32_t node_index : root.children) {
-        ASSERT_LT(node_index, model.nodes().size());
-        EXPECT_EQ(model.nodes()[node_index].meshes.size(), 1u) << "one face mesh per node";
-    }
+    ASSERT_EQ(model.nodes().size(), 1u) << "one solid node over bounded chunk entries";
+    const vn::models::Model::Node& solid = model.nodes()[model.root()];
+    EXPECT_TRUE(solid.children.empty());
+    EXPECT_EQ(solid.meshes.size(), model.meshes().size());
     EXPECT_GT(totalTriangles(model), std::size_t{ 0 });
+    EXPECT_GT(map.faceCount(), std::size_t{ 0 });
+    EXPECT_GT(map.edgeCount(), std::size_t{ 0 });
+
+    bool saw_face_spans = false;
+    for (std::uint32_t face = 0u; face < map.faceCount(); ++face) {
+        saw_face_spans = saw_face_spans || map.face(face).span.has_value();
+    }
+    EXPECT_TRUE(saw_face_spans);
+
+    // The product requests edges too: line chunks are present and are not counted as triangles or parts.
+    std::size_t line_entries = 0u;
+    for (const vn::models::Model::Entry& entry : model.meshes()) {
+        if (vn::obj_cast<vn::models::LineMesh>(entry.mesh.get()) != nullptr) {
+            ++line_entries;
+        }
+    }
+    EXPECT_GT(line_entries, 0u);
+    if (model_payload->model != nullptr) {
+        meshstudio::ModelDocument document(u8"sphere", model_payload->model, model_payload->topology_map);
+        EXPECT_EQ(document.partCount(), 1u) << "chunk entries are not user-level parts";
+        EXPECT_GT(document.triangleCount(), std::size_t{ 0 });
+    }
 }
 
 } // namespace

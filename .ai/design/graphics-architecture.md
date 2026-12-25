@@ -138,7 +138,7 @@ is a destructor and a refusal would be a silent drop. It satisfies `G4` / `G6`; 
 |---|---|---|
 | A **pass kind** | `DrawKind.hpp`'s `DrawKind` | `grep -rn 'DrawKind::' src` - the plan's validation and describe, the frame value's expansion, the one node's kind branch (`RenderPass.cpp`), and the backend's frame compiler and recorder; one node type serves every kind (no class per kind) |
 | A **pass stage** | `PassStage.hpp` (and `passStageOrder`'s switch) | the preset recipes that place passes (`BuiltinPipeline.cpp`), and the pass whose stage it is |
-| A **topology** | `Topology.hpp` (and `isTriangleTopology`) | `TriangleStream.hpp`'s `triangleCountOf` / `triangleCorners`, each backend's mapping (vk `StateMapping.hpp`), and "one pipeline per enum value" |
+| A **topology** | `Topology.hpp` (and `isTriangleTopology`) | `TriangleStream.hpp`'s `triangleCountOf` / `triangleAt`, each backend's mapping (vk `StateMapping.hpp`), and "one pipeline per enum value" |
 | A **built-in view mode** | `ShadingMode.hpp` | the switch in `PassChain::setShadingMode`, and the program it selects in `BuiltinShaders.cpp` (a new GLSL text is registered there) |
 | A **pixel format** | `RenderTarget.hpp`'s `ColorFormat` / `DepthFormat` | `grep -rn 'ColorFormat::\|DepthFormat::' src` - each backend's format table (vk `TargetObjects.cpp` and its support mask), `Readback.cpp`'s two width tables, vk `ContentImages.cpp`'s `formatOf` |
 | A **pass declaration field** | `PassDesc.hpp` | `Plan.cpp` (diff, validation, `describe`), `FrameDescription.hpp`'s `PassDraw`, `OwnedFrame`'s borrow rule, each backend's recorder |

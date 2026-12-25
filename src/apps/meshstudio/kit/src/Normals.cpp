@@ -51,12 +51,12 @@ inline vn::sptr<vn::models::TriangleMesh> flatNormalMesh(const vn::models::Mesh&
     }
 
     for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
-        Corners corners;
-        if (!mesh.triangleCorners(triangle, corners)) {
+        const auto corners = mesh.triangleAt(triangle);
+        if (!corners) {
             continue;
         }
-        const vn::math::Vec3f normal = unitNormal(areaVector(mesh, corners));
-        for (const std::uint32_t corner : corners) {
+        const vn::math::Vec3f normal = unitNormal(areaVector(mesh, *corners));
+        for (const std::uint32_t corner : *corners) {
             new_positions.push_back(positions[corner]);
             new_normals.push_back(normal);
             if (carry_texcoords) {
@@ -90,12 +90,12 @@ void smoothNormals(vn::models::Mesh& mesh)
 
     const std::size_t triangles = mesh.triangleCount();
     for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
-        detail::Corners corners;
-        if (!mesh.triangleCorners(triangle, corners)) {
+        const auto corners = mesh.triangleAt(triangle);
+        if (!corners) {
             continue;
         }
-        const vn::math::Vec3d area = detail::areaVector(mesh, corners);
-        for (const std::uint32_t corner : corners) {
+        const vn::math::Vec3d area = detail::areaVector(mesh, *corners);
+        for (const std::uint32_t corner : *corners) {
             accumulated[corner] += area;
         }
     }

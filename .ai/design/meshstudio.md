@@ -256,13 +256,14 @@ the headless `convert` chain - run the same operations.**
   document stays clean and no undo entry is spent on them.
 - **Boundary**: the framework keeps no selection type. A command obtains the view as an ability
   (`gui::targetView(target)` then `dynamic_cast<ModelRenderView*>`) and refuses with `NotApplicable` when the
-  target is not one. Element-level selection is designed in `meshstudio-editing.md` 2.2: it stays view
-  state and names an `(entry index, triangle ordinal)`, not a `Model`-side vocabulary; this state names
-  whole parts.
+  target is not one. Triangle selection is designed in `meshstudio-editing.md` 2.2 (`(entry index, triangle
+  ordinal)`), and B-rep face/edge selection plus per-placement highlight in `brep-display.md` 2.6-2.8
+  (`(kind, ordinal)` over the paired `brep::TopologyMap` with one active pick kind); all of it stays view state,
+  while this state names whole parts.
 
 ### 2.13 The structure panel reads the model's own node tree
 
-- **What**: `StructurePanel` is a dock `Control` (panel id `meshstudio.dock.model_structure`, registered with the
+- **What**: `ModelStructurePanel` is a dock `Control` (panel id `meshstudio.dock.model_structure`, registered with the
   window's `DockPanelManager`) that lists the CURRENT document's node tree in pre-order — the
   node's name, the triangles that node itself draws, and a visibility checkbox — plus two readouts: the model's
   box size in the source's units (`kit::modelBounds`) and the selected part. Clicking a row selects the node,
@@ -337,8 +338,9 @@ the headless `convert` chain - run the same operations.**
 - **Boundary**: the seam is NOT a second `ProgressHost` - no registry, no stack, no signal - and neither a
   `ProgressIndicator&` nor a `ProgressScope&` appears in a public signature: an indicator OWNS a scale, and a scope
   would push an operation's internal phase split back onto its caller. The kit may depend on the base progress module
-  directly (`base-progress.md` 2.7 names a loader and a kernel as consumers); `MESHSTUDIO_KIT_ABI_VERSION` 3 marks
-  the change from the previous `OperationContext` (revision 2). `export` stays non-`LongRunning` until meshio's
+  directly (`base-progress.md` 2.7 names a loader and a kernel as consumers); `MESHSTUDIO_KIT_ABI_VERSION` 3 marked
+  the change from the previous `OperationContext` (revision 2); revision 4 makes `loadModel()` return `brep::TessellatedModel`
+  (the model plus its optional `brep::TopologyMap` sidecar). `export` stays non-`LongRunning` until meshio's
   exporter grows a seam of its own.
 
 ### 2.17 Opening a model: read on a worker, create the document on the application thread
@@ -452,8 +454,8 @@ the headless `convert` chain - run the same operations.**
   (reading again and opening again through this payload). The kit stays appfw-free: the payload is a plain `Object`
   value and the open/format registration is appfw on the application thread - no appfw header in the kit and no
   document class in the SDK; `open()` does not change `current()`, so the caller decides whether to select.
-  `ModelDocumentPayload` carries one piece of content (a `Model`) for one document type - it is not a registry: no
-  extension, no format id, no reader or writer.
+  `ModelDocumentPayload` carries one paired content value (a `models::Model` plus its optional `brep::TopologyMap`) for one
+  document type - it is not a registry: no extension, no format id, no reader or writer.
 - **Price**: `G10` - one `Object` type, one opener registration and one `content` callback; nothing per format.
   `G14` - the type carries its own metadata (`VN_OBJECT_META_DECL` in the SDK header, `VN_OBJECT_META_IMPL` in one
   kit translation unit) so the opener and every caller see the one `Type` it was registered under; adding a class
@@ -467,10 +469,11 @@ the headless `convert` chain - run the same operations.**
   group). `kit::loadModel()` recognizes a B-rep input through `vn::brepio::formatFromPath()`: a fresh
   `vn::brepio::BrepLoader` reads the solid with the read band's `ProgressRange` (a STEP parse reports the bytes
   OCCT's scanner pulls through the stream, its OCCT translation reports progress, and both observe the stop),
-  `vn::brep::tessellateToModel()` turns it into one node and one mesh entry per
-  face with the `vn::brep::TessellationOptions` the caller passed (defaults on the no-options overload), and the
-  loader's cached `BrepShape` is dropped (`loader.clearCache()`) before the read returns, so the model and the document hold meshes
-  alone. The format is registered only when `BrepLoader::supportedExtensions()` is non-empty, so a build without
+  `vn::brep::tessellateToModel()` turns it into one solid node over bounded face/edge chunk entries paired with a
+  `brep::TopologyMap` using the `vn::brep::TessellationOptions` the caller passed (defaults on the no-options
+  overload; the product's STEP precision helper also requests edges), and the loader's cached `BrepShape` is dropped
+  (`loader.clearCache()`) before the read returns, so the model and the document hold meshes and the topology map
+  alone. `readModelFile()` transports `{model, topology_map}` into `ModelDocument`'s one paired slot and slot revision. The format is registered only when `BrepLoader::supportedExtensions()` is non-empty, so a build without
   OpenCASCADE offers no STEP file in a picker. `convert` and the file payload door read STEP through the same
   `kit::loadModel()`.
 - **Why**: `G1`, `G4`, `G5`, `G10`, `G14` - "a model file becomes a model" is still one rule (`readModelFile()`), and
@@ -481,9 +484,9 @@ the headless `convert` chain - run the same operations.**
   reader after the face meshes exist, so keeping it in the model would pay its memory for the whole session (`G10`).
 - **Boundary**: the kit exposes the precision through `loadModel(input, brep_tessellation, progress)` (using
   `vn::brep::TessellationOptions`, the brep module's own vocabulary, with `vn::Brep` PUBLIC and `vn::BrepIO` PRIVATE
-  on the kit). The plugin owns the configuration keys and the format registration (`StepFormat.hpp`); the kit knows no
+  on the kit). The plugin owns the configuration keys and the format registration (`ModelStepFormat.hpp`); the kit knows no
   config key and no document. The solid's lifetime is the call: `loadModel()` creates its loader locally, clears its
-  cache right after `tessellateToModel()`, and returns the mesh model alone. The read band's range goes to the loader,
+  cache right after `tessellateToModel()`, and returns the paired model and optional topology map. The read band's range goes to the loader,
   which decides how its parse and OCCT translation divide it (`meshio-brepio-design.md` 2.7).
 
 ## 3. Features
@@ -510,7 +513,7 @@ the headless `convert` chain - run the same operations.**
 | F16 | Opening progress | `open_document` reads through the type's format on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from the format's `ModelDocumentPayload` | landed |
 | F17 | Files launched with the process | the GUI opens each positional file by running `open_document` once (type `model`), in order, from `Application::bootFinished()`; the command supplies progress, cancel, history and the failure sentence | landed |
 | F18 | Plugin model payload | `meshstudio::kit::ModelDocumentPayload` + the `model` type's opener and `content` callback: a plugin hands over a `Model` and gets the ordinary `model` document, or takes the `Model` of one to write its own format | landed (2026-12-22) |
-| F19 | Open a STEP model | the `model` type's readable `step` format (backend-gated) reads a STEP file through `kit::loadModel()` into one mesh entry per face, using the precision configured before the open; the BrepShape is released inside the load | landed (2026-12-25) |
+| F19 | Open a STEP model | the `model` type's readable `step` format (backend-gated) reads a STEP file through `kit::loadModel()` into one solid node over bounded face/edge chunk entries paired with a `brep::TopologyMap`, using the precision configured before the open; the BrepShape is released inside the load | landed (2026-12-25) |
 
 ### 3.2 F1 Console front end
 
@@ -751,7 +754,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `MESHSTUDIO_KIT_ABI_VERSION` | 3 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not; revision 3 is the `vn::progress::ProgressRange` seam replacing the `OperationContext` of revision 2 |
+| `MESHSTUDIO_KIT_ABI_VERSION` | 4 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not; revision 3 was the `vn::progress::ProgressRange` seam, revision 4 returns `brep::TessellatedModel` (model + optional `brep::TopologyMap`) from `loadModel()` |
 | --- | --- | --- |
 | `vn::progress::ProgressRange` | a move-only portion of the caller's scale, consumed by the call; `isCancelled()` forwards the indicator's stop state | the run-scoped seam; an empty range = unobserved (detached scope, every report a no-op); comes from the base `vn::Progress` module (`base-progress.md`) |
 | `OperationResult` | `ok`, `implemented`, `changed`, `message` | `ok` ran; `changed` the model differs; `implemented` this build has the algorithm |
@@ -798,14 +801,16 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `ModelDocument` | mutable model, `changed` signal, `commitChange`, `replaceModel`, dirty state | the content owner; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
+| `ModelDocument` | mutable model, optional paired `brep::TopologyMap`, slot `revision()`, `commitChange` / `commitChange(TopologyUpdate)`, `replaceModel`, dirty state | the paired content owner; `commitChange()` invalidates the topology map by default, `commitChange(Preserve)` keeps it for channel-only edits; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
 | `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
-| `LoadedModelPayload` + `openLoadedModelPayload` | an already-read `Model`, its display name and its source; the opener re-applies the viewer's acceptance rule and creates the `ModelDocument` without touching a file | the earlier worker-half payload; the open flow's format `read` returns `ModelDocumentPayload` instead |
-| `ModelDocumentPayload` + `openModelDocumentPayload` | a plugin's `Model` and its display name; the opener refuses a null model, applies `prepareModelForViewer()` and builds the `ModelDocument` with no source | the public creation entry (`2.20`), opened by `DocumentManager::open(&payload)`; the same payload is what the `model` type's `content` callback returns | <!-- drift-ok -->
-| `StepFormat.hpp` | `registerStepPrecision(ConfigRegistry&)`, `stepTessellationOptions(const ConfigManager*)`, `stepFormatRegistration(const ConfigManager*)` | plugin-private header: the `step` format (readable only) and its two precision settings; header-only so `test_gui` drives the same functions the plugin registers |
+| `LoadedModelPayload` + `openLoadedModelPayload` | an already-read `model + topology map` pair (`brep::TessellatedModel` fields), its display name and its source; the opener re-applies the viewer's acceptance rule and creates the `ModelDocument` without touching a file | the earlier worker-half payload; the open flow's format `read` returns `ModelDocumentPayload` instead |
+| `ModelDocumentPayload` + `openModelDocumentPayload` | a plugin's paired `Model` + optional `TopologyMap` and its display name; the opener refuses a null model, applies `prepareModelForViewer()` and builds the `ModelDocument` with no source | the public creation entry (`2.20`), opened by `DocumentManager::open(&payload)`; the same payload is what the `model` type's `content` callback returns | <!-- drift-ok -->
+| `ModelStepFormat.hpp` | `registerStepPrecision(ConfigRegistry&)`, `stepTessellationOptions(const ConfigManager*)`, `stepFormatRegistration(const ConfigManager*)` | plugin-private header: the `step` format (readable only) and its two precision settings; header-only so `test_gui` drives the same functions the plugin registers |
 | `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state; survives a rebuild, cleared when the part is gone |
 | `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a `(entry, triangle)` set, or empty | view state; cleared on every content change |
 | `ModelRenderView::triangleSelectionChanged` | `Signal<ModelRenderView&>` | the triangle selection changed |
+| `ModelRenderView::activePickKind` / `setActivePickKind` / `elementSelection` / `elementDisplayMap` | one active `PickKind`, headless face/edge bitsets, derived display map | B-rep element selection state; `Ctrl+A` fills the active face/edge kind's visible elements |
+| `ModelRenderView::selectElement` / `clearElementSelection` / `selectAllVisibleElements` / `elementSelectionChanged` | toggle/clear/select-all element addresses and signal changes | `Ctrl+A`/chord path; highlight is per-placement `None`/`All`/`Partial` (`brep-display.md` 2.7) |
 | `ModelRenderView::setNodeVisible` / `isNodeVisible` | hide or show a node's subtree | view state; never dirties the document |
 | `ModelRenderView::frameNode` | index -> bool | aims the camera at that node's world box |
 | `ModelRenderView::selectionChanged` | `Signal<ModelRenderView&>` | the panel follows the selection through it |
@@ -825,7 +830,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- |
 | `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.render`; `Document` and `Mesh` bind command names | called from the plugin's `load()`, only with a main window; the tab is editing only - the camera preference is the shell's |
 | `installMeshStudioBackstage` / `removeMeshStudioBackstage` | adds the Export page (role Export) with one command-bound entry; withdraws it by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the page before releasing them; the Open page is the shell's `FilePages` |
-| `StructurePanel` | the current document's node tree, per-part visibility, size and selection readouts | a `Control`; resolves the current view through the window, owns no state |
+| `ModelStructurePanel` | the current document's node tree, per-part visibility, size and selection readouts | a `Control`; resolves the current view through the window, owns no state |
 | `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
 
 ## 5. Constraints, Requirements and Invariants
@@ -1128,7 +1133,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T31 | the launch subscription is made only in a windowed host, so a console run's `open_document ...` command line is not read as files | `MeshStudioPlugin::load()` (`subscribeLaunchedFiles()` is called only inside its `Widgets` branch); the console front end is covered by `test_cli` |
 | T32 | a conversion the caller stops writes no output, answers not-ok with the cancellation message, and reads that fact from the run's range rather than from a step's message | `MeshOperationsTest.CancellingAConversionWritesNothingAndAnswersNotOk` |
 | T33 | a plugin-built `Model` opens as the ordinary `model` document through `kit::ModelDocumentPayload` and the `model` type's opener; a null model and a model with no triangle mesh are refused with nullptr; the document records no source; the type's `content` callback returns a payload carrying the document's current model | planned - `MeshStudioTest.APluginModelPayloadOpensAModelDocument` |
-| T34 | a STEP file reads into a model with one mesh entry per triangulated face and normals, the solid is released inside the load, `convert` reads a STEP input, and the format registers for `model` only by its suffixes when the backend is present | `MeshOperationsTest.ReadsAStepFileIntoOneMeshEntryPerFace`, `MeshOperationsTest.ConvertsAStepInputToStl`, `MeshOperationsTest.CancellingAStepLoadAnswersCancelled`; `MeshStudioStepTest.AReadStepModelCarriesOnlyFaceMeshes`, `MeshStudioStepTest.TheStepFormatRegistersForTheModelTypeAndResolvesByItsSuffixes` |
+| T34 | a STEP file reads into one solid node over bounded face/edge chunk entries with a paired `brep::TopologyMap` and normals, the solid is released inside the load, `convert` reads a STEP input, and the format registers for `model` only by its suffixes when the backend is present | `MeshOperationsTest.ReadsAStepFileIntoOneSolidNodeWithATopologyMap`, `MeshOperationsTest.ConvertsAStepInputToStl`, `MeshOperationsTest.CancellingAStepLoadAnswersCancelled`; `MeshStudioStepTest.AReadStepModelCarriesChunksAndATopologyMap`, `MeshStudioStepTest.TheStepFormatRegistersForTheModelTypeAndResolvesByItsSuffixes` |
 | T35 | the precision configured before the open reaches the tessellation, and the settings register with the brep defaults | `MeshOperationsTest.ReadsAStepFileWithThePrecisionItIsGiven`, `MeshStudioStepTest.TheReaderUsesThePrecisionSetBeforeTheOpen`, `MeshStudioStepTest.ThePrecisionSettingsAreRegisteredWithBrepDefaults` |
 | T36 | a stop requested inside the OCCT translation of a STEP read answers `Cancelled` from the load band | `MeshOperationsTest.CancellingAStepLoadDuringTheTranslationAnswersCancelled` |
 
@@ -1193,8 +1198,12 @@ STEP input through the same loader.
   re-reads it through the same `read` the open flow uses, and the memory opener records no source.
 - The plugin model payload (`2.20`, F18) and the mesh formats registered through the document-format registry
   (appfw-document-model.md 2.12) are in the tree (2026-12-22): the `content` callback returns a `ModelDocumentPayload`
-  for the document's current `Model`, so a foreign format reads and writes a `model` document without an appfw-aware
-  accessor, and `open_document` is the open flow (`open_mesh` is retired).
+  for the document's current paired content value, so a foreign format reads and writes a `model` document without an
+  appfw-aware accessor, and `open_document` is the open flow (`open_mesh` is retired).
+- Large B-rep display/selection is in the tree (2026-12-25): one solid node over bounded face/edge chunk entries
+  paired with `brep::TopologyMap`, product display/edge-scene partition, headless display map/selection/highlight
+  planner, `Ctrl+A`, lazy chunk-BVH picking and generic line picking (`brep-display.md`); the interactive pick-kind
+  switch and fixed-fixture benchmark remain in `../backlog/meshstudio.md` `M20`.
 
 ### 9.3 Compatibility / migration
 
@@ -1224,7 +1233,7 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
 ## 10. References
 
 - Product source: `src/apps/meshstudio/` (`kit/`, `gui/`, `cli/`, `plugins/meshstudio/`).
-- STEP format and precision settings: `src/apps/meshstudio/plugins/meshstudio/src/StepFormat.hpp`, `ModelRead.hpp`;
+- STEP format and precision settings: `src/apps/meshstudio/plugins/meshstudio/src/ModelStepFormat.hpp`, `ModelRead.hpp`;
   the B-rep load is `src/apps/meshstudio/kit/src/ModelIO.cpp`; the OCCT runtime RPATH is `cmake/VineOpenCASCADE.cmake`.
 - Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.
 - Backstage contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`.
@@ -1232,7 +1241,7 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   `.../Operations.hpp`, `.../SimplifyOperation.hpp`, `.../GenerateNormalsOperation.hpp`,
   `.../DeleteTrianglesOperation.hpp`, `.../MergeOperation.hpp`, `src/apps/meshstudio/kit/src/`,
   `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
-- Workbench: `src/apps/meshstudio/plugins/meshstudio/src/StructurePanel.hpp`, `ModelRenderView.hpp`,
+- Workbench: `src/apps/meshstudio/plugins/meshstudio/src/ModelStructurePanel.hpp`, `ModelRenderView.hpp`,
   `commands/FrameSelectionCommand.cpp`; the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`)
   and the framing rule is `OrbitCameraManipulator::fitToBox` (`graphics-navigation.md` F8).
 - Mesh I/O: `src/loaders/meshio/sdk/vine/meshio/`; design in `meshio-brepio-design.md`.

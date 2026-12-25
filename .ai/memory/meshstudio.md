@@ -3,18 +3,20 @@
 > Current design and decisions: `../design/meshstudio.md`, `../design/base-progress.md`,
 > `../decisions/ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md`.
 
-- The kit's binary contract is `MESHSTUDIO_KIT_ABI_VERSION` **3**: revision 2 was the `OperationContext`
-  progress/cancellation seam, revision 3 replaced that context with `vn::progress::ProgressRange` (passed by value,
-  consumed by the call; the callee opens its own `ProgressScope`). Adding `kit::resolveFormat()` is additive, so the
-  revision is unchanged.
+- The kit's binary contract is `MESHSTUDIO_KIT_ABI_VERSION` **4**: revision 2 was the `OperationContext`
+  progress/cancellation seam, revision 3 replaced that context with `vn::progress::ProgressRange`, and revision 4
+  makes `loadModel()` return `brep::TessellatedModel` (the model plus an optional `brep::TopologyMap` sidecar). Generic kit
+  operations remain topology-free; only the read result and payloads transport the map.
 - The product reads UNCACHED: `kit::loadOptions()` sets `MeshLoader::Options::content_cache = false`. A hit answers
   the same mutable model the document edits in place, so a shared loader would hand a reload the edited model; and
   with the cache off the content fingerprint is skipped, so an open reads the file once instead of twice
   (`meshstudio.md` 2.18 / `N13`).
 - The plugin's open chain: `ModelRead.hpp` owns "a file becomes a viewer model" (`readModelFile()` plus the one
   acceptance rule `prepareModelForViewer()`: at least one triangle entry, smooth normals where missing, and the
-  `kLoaderShare` 0.9/0.1 split); `MeshFileOpener.hpp` owns the three document doors and re-applies that rule at each,
-  so a payload producer cannot bypass it. Commands include `ModelRead.hpp`, not the opener header.
+  `kLoaderShare` 0.9/0.1 split; `ModelFileReadResult` also carries the optional `brep::TopologyMap`); `ModelDocumentOpeners.hpp`
+  owns the three document doors and passes `{model, topology_map}` into `ModelDocument`'s paired slot. Commands include
+  `ModelRead.hpp`, not the opener header. STEP opens request edges too (`stepTessellationOptions`), so B-rep models
+  display face and line chunks.
 - `meshio::MeshLoader` reports REAL byte-level read progress and honours cancellation through the same
   `ProgressRange`: an assimp `IOSystem` proxy counts read bytes against the main file's size and checks the stop
   before each 256 KiB slice (assimp's own `ProgressHandler` only fires for importers that call it - OBJ does, STL
@@ -53,7 +55,7 @@
   maps its own `context->isCancelled()` to `Cancelled` (exit 130) before the failure mapping
   (`meshstudio.md` C16 / T32).
 - **STEP opens through the `model` type's readable `step` format (`stp`, `step`)**, registered only while
-  `vn::brepio::BrepLoader::supportedExtensions()` is non-empty. `StepFormat.hpp` (header-only so `test_gui` drives it)
+  `vn::brepio::BrepLoader::supportedExtensions()` is non-empty. `ModelStepFormat.hpp` (header-only so `test_gui` drives it)
   owns the registration, the precision keys `meshstudio.step.deflection` / `meshstudio.step.angle` (product tab
   `Mesh Studio` → group `STEP`, defaults from `vn::brep::TessellationOptions`), and `stepTessellationOptions()` (values
   outside finite/positive fall back to the brep defaults). `kit::loadModel()` routes a B-rep suffix through

@@ -30,7 +30,7 @@ selection plus its filters and layer flattening is the reference behaviour, not 
 The types the edit has to work with are the opposite of MeshLab's editing kernel:
 
 - `models::Mesh` is a GPU-facing channel set - positions, optional normals/texcoords/colours, optional
-  corner indices - and states no face topology beyond `triangleCount()` / `triangleCorners()`. It has no
+  corner indices - and states no face topology beyond `triangleCount()` / `triangleAt()`. It has no
   adjacency, no half-edge, no per-element flags and no explicit element ids.
 - `MeshLoader` deliberately does not weld vertices (`aiProcess_JoinIdenticalVertices` is left out, with the
   measured OOM reason recorded beside the flag list), so a source may be a per-corner soup.
@@ -79,7 +79,7 @@ adopt published vertex channels.**
 - **What**: the vocabulary an operation takes is the model's, not the scene's or the file's:
   a **node** (name, transform, children, entry references - the structure), an **entry** (a mesh plus the
   material it uses - the surface), and a **triangle ordinal** within that entry (the element). The ordinal
-  is the one `Mesh::triangleCorners()` reports, which is also the primitive id a ray query reports; it
+  is the one `Mesh::triangleAt()` reports, which is also the primitive id a ray query reports; it
   addresses a triangle for every face layout, because a quad or mixed mesh uses the same triangulation
   rule at the renderer, the exporter and the operation boundary.
 - **Why**: `G1`, `G4`, `G12` - all three already exist in `Model` and `Mesh`; inventing a parallel element
@@ -104,7 +104,9 @@ adopt published vertex channels.**
 - **Boundary**: the framework gains no selection type (graphics backlog `T2` stays gated). The one identity the
   view needs is the leaf-to-entry row `SceneBuild` now reports: one `(node index, entry index)` row per geometry
   leaf, written where the leaf is created. Reconstructing it from child order at the call site would be a second
-  answer to a question the conversion already knows (`G1`).
+  answer to a question the conversion already knows (`G1`). B-rep face/edge element selection extends this view
+  state with `(kind, ordinal)` addresses over a paired `brep::TopologyMap` while keeping `TriangleRef` unchanged;
+  see `brep-display.md` 2.6-2.7.
 
 ### 2.3 The highlight is an overlay that shares buffers, on its own layer and depth offset
 
@@ -237,7 +239,7 @@ the names below are the surface this design fixed and the implementation landed.
 | `Model` | node tree plus entry list; setters replace the arrays | `Model.hpp` |
 | `Model::Entry` | a mesh and its material | a material may be null |
 | `Mesh` | channels plus optional indices; getters borrow, setters replace | `Mesh.hpp` |
-| `Mesh::triangleCorners` / `triangleCount` | the element ordinal and its corners for every face layout | the element id this design uses |
+| `Mesh::triangleAt` / `triangleCount` | the element ordinal and its corners for every face layout | the element id this design uses |
 | `RayIntersectionResult` | hit geometry, `triangleIndex`, `primitiveIndex` | the pick input |
 | `SceneBuild` | built scene tree plus `nodes` (model node to scene node) | grows `leaf_entries` |
 | `ModelDocument` | `model()`, `commitChange()`, `changed` | the one content broadcaster |
@@ -277,7 +279,7 @@ vn::Signal<ModelRenderView&> triangleSelectionChanged;
 
 ### 5.1 Constraints
 
-- `C1` An element is `(entry index, triangle ordinal)`; the ordinal is the one `Mesh::triangleCorners()`
+- `C1` An element is `(entry index, triangle ordinal)`; the ordinal is the one `Mesh::triangleAt()`
   reports, and a pick reports the same number because the conversion hands the whole index buffer to the
   geometry's primitive 0.
 - `C2` An edit rewrites the model's arrays (and the affected entries) and never writes through a published

@@ -1,16 +1,22 @@
 #include <vine/brep/Tessellation.hpp>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <atomic>
 #include <cstdint>
 #include <exception>
 #include <future>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
 #if defined(VN_BREP_HAS_OCCT)
+#    include <BRepAdaptor_Curve.hxx>
 #    include <BRepMesh_IncrementalMesh.hxx>
 #    include <BRep_Tool.hxx>
+#    include <GCPnts_QuasiUniformDeflection.hxx>
 #    include <GeomLib.hxx>
 #    include <Geom_Surface.hxx>
 #    include <IMeshTools_Parameters.hxx>
@@ -25,6 +31,7 @@
 #    include <TopLoc_Location.hxx>
 #    include <TopTools_ShapeMapHasher.hxx>
 #    include <TopoDS.hxx>
+#    include <TopoDS_Edge.hxx>
 #    include <TopoDS_Face.hxx>
 #    include <TopoDS_Shape.hxx>
 #    include <gp_Dir.hxx>
@@ -34,12 +41,28 @@
 #endif
 
 #include <vine/ThreadPool.hpp>
+#include <vine/geom/spatial/Aabb.hpp>
+#include <vine/models/LineMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
 #include "FaceTessellation.hpp"
 
 VN_BREP_NS_BEGIN
+
+namespace
+{
+
+/// Triangles one face chunk may hold before a new chunk starts; a display-model policy value tuned by measurement.
+constexpr std::uint32_t kFaceChunkTriangleBudget = 65536u;
+
+/// Line segments one edge chunk may hold before a new chunk starts; the edge counterpart of the face budget.
+constexpr std::uint32_t kEdgeChunkSegmentBudget = 65536u;
+
+/// Elements one extraction task handles; keeps task count bounded while still spreading large chunks across workers.
+constexpr std::size_t kExtractionElementsPerTask = 128u;
+
+} // namespace
 
 #if defined(VN_BREP_HAS_OCCT)
 
@@ -188,41 +211,105 @@ void appendFaceNormals(const TopoDS_Face&                     face,
 }
 
 /**
- * @brief Extracts every face's block, one task per face on the process-wide pool.
+ * @brief Runs OCCT's incremental mesher over the solid with the options' tolerances.
+ *
+ * @param solid   Solid to mesh; borrowed.
+ * @param options Deflection and angular tolerance.
+ */
+void runMesher(const TopoDS_Shape& solid, const TessellationOptions& options)
+{
+    IMeshTools_Parameters parameters;
+    parameters.Deflection           = options.deflection;
+    parameters.Angle                = options.angle;
+    parameters.InParallel           = true;
+    parameters.Relative             = false; // the option is an absolute length, not a fraction of the face
+    parameters.InternalVerticesMode = false;
+    parameters.CleanModel           = true;
+
+    BRepMesh_IncrementalMesh mesher(solid, parameters);
+    mesher.Perform();
+}
+
+/**
+ * @brief Maps the solid's faces in its own face order.
+ *
+ * @param solid Solid whose faces are mapped; borrowed.
+ * @return Faces in face order.
+ */
+[[nodiscard]] std::vector<TopoDS_Face> mapFaces(const TopoDS_Shape& solid)
+{
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
+    TopExp::MapShapes(solid, TopAbs_FACE, faces);
+
+    std::vector<TopoDS_Face> face_list;
+    face_list.reserve(static_cast<std::size_t>(faces.Extent()));
+    for (int face_index = 1; face_index <= faces.Extent(); ++face_index) {
+        face_list.push_back(TopoDS::Face(faces.FindKey(face_index)));
+    }
+    return face_list;
+}
+
+/**
+ * @brief Maps the solid's edges in its own edge order.
  *
  * @details
- * - OCCT meshes the faces in parallel (`IMeshTools_Parameters::InParallel`), but the extraction that follows is ours.
- *   After `Perform()` the triangulations are attached to the read-only shape, so each face is an independent task.
- * - The first task that throws marks the run failed: tasks that have not started return without doing any work,
- *   while the ones already running finish. That exception is rethrown once every enqueued task has joined.
- * - Results land in per-face slots and are compacted in face order, so the blocks and their order match a serial walk.
+ * - Every edge keeps a table position even when it is degenerate or has no polygon; the topology map therefore has
+ *   stable edge ordinals independent of tessellation choices.
  *
- * @param faces           Faces of the meshed shape, in face order.
- * @param compute_normals Whether one normal per vertex is produced.
- * @return One block per face that produced triangles, in the order of @p faces.
+ * @param solid Solid whose edges are mapped; borrowed.
+ * @return Edges in edge order.
  */
-std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoDS_Face>& faces, bool compute_normals)
+[[nodiscard]] std::vector<TopoDS_Edge> mapEdges(const TopoDS_Shape& solid)
 {
-    std::vector<std::optional<detail::FaceTriangulation>> slots(faces.size());
-    std::atomic<bool>                                     failed{ false };
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
+    TopExp::MapShapes(solid, TopAbs_EDGE, edges);
 
+    std::vector<TopoDS_Edge> edge_list;
+    edge_list.reserve(static_cast<std::size_t>(edges.Extent()));
+    for (int edge_index = 1; edge_index <= edges.Extent(); ++edge_index) {
+        edge_list.push_back(TopoDS::Edge(edges.FindKey(edge_index)));
+    }
+    return edge_list;
+}
+
+/**
+ * @brief Runs task indices [0, @p task_count) across the process-wide pool, failing fast and draining every task.
+ *
+ * @details
+ * - The first task that throws marks the run failed: tasks that have not started return without doing any work,
+ *   while the ones already running finish. The first exception is rethrown once every enqueued task has joined.
+ * - Every queued callable borrows caller locals (result slots, chunk buffers), so the helper never leaves the frame
+ *   while a queued task can still write into them.
+ *
+ * @tparam Task Callable accepting one task index; concurrent calls write disjoint results.
+ * @param task_count Number of tasks to enqueue.
+ * @param task       Work executed for one task index.
+ */
+template <typename Task>
+void runExtractionTasks(std::size_t task_count, Task&& task)
+{
+    if (task_count == 0u) {
+        return;
+    }
+
+    std::atomic<bool>              failed{ false };
     vn::ThreadPool&                pool = vn::ThreadPool::defaultPool();
     std::vector<std::future<void>> tasks;
-    tasks.reserve(faces.size());
+    tasks.reserve(task_count);
 
     std::exception_ptr failure;
     try {
-        for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
-            tasks.push_back(pool.enqueue([&faces, &slots, &failed, compute_normals, face_index]() {
+        for (std::size_t task_index = 0u; task_index < task_count; ++task_index) {
+            tasks.push_back(pool.enqueue([&task, &failed, task_index]() {
                 if (failed.load(std::memory_order_acquire)) {
-                    return; // an earlier face failed: do not start another one
+                    return;
                 }
                 try {
-                    slots[face_index] = extractFace(faces[face_index], compute_normals);
+                    task(task_index);
                 }
                 catch (...) {
                     failed.store(true, std::memory_order_release);
-                    throw; // the packaged task keeps the original exception for the join below
+                    throw;
                 }
             }));
         }
@@ -233,11 +320,9 @@ std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoD
         failure = std::current_exception();
     }
 
-    // Join EVERY enqueued task before leaving this frame: the callables hold references to the locals above, so the
-    // first `get()` that throws must not skip the others still writing into them.
-    for (std::future<void>& task : tasks) {
+    for (std::future<void>& running : tasks) {
         try {
-            task.get();
+            running.get();
         }
         catch (...) {
             if (failure == nullptr) {
@@ -248,6 +333,31 @@ std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoD
     if (failure != nullptr) {
         std::rethrow_exception(failure);
     }
+}
+
+/**
+ * @brief Extracts every face's block, grouped into bounded ranges of faces on the process-wide pool.
+ *
+ * @details
+ * - OCCT meshes the faces in parallel (`IMeshTools_Parameters::InParallel`), but the extraction that follows is ours.
+ *   After `Perform()` the triangulations are attached to the read-only shape, so face ranges are independent tasks.
+ * - Results land in per-face slots and are compacted in face order, so the blocks and their order match a serial walk.
+ *
+ * @param faces           Faces of the meshed shape, in face order.
+ * @param compute_normals Whether one normal per vertex is produced.
+ * @return One block per face that produced triangles, in the order of @p faces.
+ */
+std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoDS_Face>& faces, bool compute_normals)
+{
+    std::vector<std::optional<detail::FaceTriangulation>> slots(faces.size());
+    const std::size_t task_count = (faces.size() + kExtractionElementsPerTask - 1u) / kExtractionElementsPerTask;
+    runExtractionTasks(task_count, [&](const std::size_t task_index) {
+        const std::size_t begin = task_index * kExtractionElementsPerTask;
+        const std::size_t end   = std::min(begin + kExtractionElementsPerTask, faces.size());
+        for (std::size_t face_index = begin; face_index < end; ++face_index) {
+            slots[face_index] = extractFace(faces[face_index], compute_normals);
+        }
+    });
 
     std::vector<detail::FaceTriangulation> blocks;
     blocks.reserve(faces.size());
@@ -257,6 +367,178 @@ std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoD
         }
     }
     return blocks;
+}
+
+/**
+ * @brief One edge's discretized polyline in the solid's own space.
+ */
+struct EdgePolyline {
+    std::vector<vn::math::Vec3f> points;
+};
+
+/**
+ * @brief Discretizes one edge into points with the options' linear deflection.
+ *
+ * @details
+ * - A degenerate edge has no drawable geometry and yields an empty polyline. The curve adaptor applies the edge's
+ *   location, so points are already in the solid's coordinate space.
+ *
+ * @param edge      Edge to discretize.
+ * @param deflection Maximum distance between the curve and its polyline.
+ * @return The polyline points; fewer than two points means no segment.
+ */
+[[nodiscard]] EdgePolyline extractEdgePolyline(const TopoDS_Edge& edge, double deflection)
+{
+    EdgePolyline polyline;
+    if (BRep_Tool::Degenerated(edge)) {
+        return polyline;
+    }
+
+    try {
+        BRepAdaptor_Curve                      curve(edge);
+        GCPnts_QuasiUniformDeflection distribution(curve, deflection);
+        if (!distribution.IsDone() || distribution.NbPoints() < 2) {
+            return polyline;
+        }
+        polyline.points.reserve(static_cast<std::size_t>(distribution.NbPoints()));
+        for (int point_index = 1; point_index <= distribution.NbPoints(); ++point_index) {
+            const gp_Pnt point = distribution.Value(point_index);
+            polyline.points.emplace_back(static_cast<float>(point.X()), static_cast<float>(point.Y()), static_cast<float>(point.Z()));
+        }
+    }
+    catch (const Standard_Failure&) {
+        polyline.points.clear();
+    }
+    return polyline;
+}
+
+/**
+ * @brief Discretizes every edge concurrently in bounded ranges.
+ *
+ * @param edges   Edges of the shape, in edge order.
+ * @param options Deflection and normal options.
+ * @return One polyline per edge, in edge order.
+ */
+std::vector<EdgePolyline> extractEdgePolylines(const std::vector<TopoDS_Edge>& edges, const TessellationOptions& options)
+{
+    std::vector<EdgePolyline> polylines(edges.size());
+    const std::size_t task_count = (edges.size() + kExtractionElementsPerTask - 1u) / kExtractionElementsPerTask;
+    runExtractionTasks(task_count, [&](const std::size_t task_index) {
+        const std::size_t begin = task_index * kExtractionElementsPerTask;
+        const std::size_t end   = std::min(begin + kExtractionElementsPerTask, edges.size());
+        for (std::size_t edge_index = begin; edge_index < end; ++edge_index) {
+            polylines[edge_index] = extractEdgePolyline(edges[edge_index], options.deflection);
+        }
+    });
+    return polylines;
+}
+
+/**
+ * @brief Computes a unit normal per vertex for a line chunk.
+ *
+ * @details
+ * - A line has no face normal. Each vertex takes a unit vector perpendicular to its first incident segment's direction
+ *   (the direction crossed with a stable up axis), falling back to +Z when the segment is absent or parallel to the
+ *   axis. The built-in forward vertex stage reads location 1 unconditionally, so a line chunk still carries a
+ *   well-formed normal channel when normals were requested.
+ *
+ * @param positions Chunk positions.
+ * @param indices   Chunk vertex index pairs.
+ * @return One unit normal per position.
+ */
+[[nodiscard]] vn::models::Vec3fArray lineNormals(std::span<const vn::math::Vec3f> positions, std::span<const std::uint32_t> indices)
+{
+    vn::models::Vec3fArray normals(positions.size(), vn::math::Vec3f(0.0f, 0.0f, 1.0f));
+    std::vector<bool>      assigned(positions.size(), false);
+    for (std::size_t pair = 0u; pair + 1u < indices.size(); pair += 2u) {
+        const std::uint32_t a = indices[pair];
+        const std::uint32_t b = indices[pair + 1u];
+        if (a >= positions.size() || b >= positions.size()) {
+            continue;
+        }
+        const vn::math::Vec3f tangent = positions[b] - positions[a];
+        if (tangent.x == 0.0f && tangent.y == 0.0f && tangent.z == 0.0f) {
+            continue;
+        }
+        const vn::math::Vec3f up = std::abs(tangent.z) < 0.9f ? vn::math::Vec3f(0.0f, 0.0f, 1.0f) : vn::math::Vec3f(1.0f, 0.0f, 0.0f);
+        const vn::math::Vec3f normal = tangent.cross(up).normalized();
+        for (const std::uint32_t vertex : { a, b }) {
+            if (!assigned[vertex]) {
+                normals[vertex] = normal;
+                assigned[vertex]  = true;
+            }
+        }
+    }
+    return normals;
+}
+
+/**
+ * @brief A face chunk under construction: bounded contiguous buffers plus each face's output slot.
+ */
+struct FaceChunkBuild {
+    std::vector<std::uint32_t> face_indices;  ///< Faces in this chunk in face order.
+    vn::models::Vec3fArray     positions;     ///< Chunk-so-far positions, pre-sized to the exact count.
+    vn::models::UInt32Array    indices;       ///< Chunk-so-far triangle indices.
+    vn::models::Vec3fArray     normals;       ///< Chunk-so-far normals; empty when normals were not requested.
+    std::vector<std::optional<ElementSpan>> spans; ///< One output slot per face in this chunk.
+};
+
+/**
+ * @brief Where one tessellated face lands in its chunk's buffers.
+ */
+struct FacePlacement {
+    std::uint32_t chunk_index{ 0xFFFFFFFFu };
+    std::uint32_t position_base{ 0 };
+    std::uint32_t index_base{ 0 };
+    std::uint32_t normal_base{ 0 };
+    std::uint32_t first_triangle{ 0 };
+};
+
+/**
+ * @brief Runs one chunked-extraction task over positions [@p begin, @p end) of @p chunk.
+ *
+ * @param faces          Solid faces in face order.
+ * @param chunk          Chunk being filled; its vectors are pre-sized.
+ * @param placements     Per-face landing coordinates.
+ * @param compute_normals Whether normals are produced.
+ * @param begin          First face-slot position in the chunk.
+ * @param end            One past the last face-slot position.
+ */
+void fillFaceChunkRange(const std::vector<TopoDS_Face>& faces,
+                        FaceChunkBuild&                 chunk,
+                        const std::vector<FacePlacement>& placements,
+                        bool                            compute_normals,
+                        std::size_t                     begin,
+                        std::size_t                     end)
+{
+    for (std::size_t slot = begin; slot < end; ++slot) {
+        const std::uint32_t face_index = chunk.face_indices[slot];
+        const FacePlacement& placement = placements[face_index];
+        const std::optional<detail::FaceTriangulation> block = extractFace(faces[face_index], compute_normals);
+        if (!block.has_value() || block->positions.empty() || block->indices.empty()) {
+            continue;
+        }
+
+        std::copy(block->positions.begin(), block->positions.end(), chunk.positions.begin() + placement.position_base);
+        for (std::size_t corner = 0u; corner < block->indices.size(); ++corner) {
+            chunk.indices[placement.index_base + corner] =
+              placement.position_base + block->indices[corner];
+        }
+        if (compute_normals && block->normals.size() == block->positions.size()) {
+            std::copy(block->normals.begin(), block->normals.end(), chunk.normals.begin() + placement.normal_base);
+        }
+
+        vn::geom::spatial::Aabbf bounds = vn::geom::spatial::Aabbf::empty();
+        for (const vn::math::Vec3f& point : block->positions) {
+            bounds.expandBy(point);
+        }
+        ElementSpan span;
+        span.entry          = placement.chunk_index;
+        span.first_ordinal  = placement.first_triangle;
+        span.count          = static_cast<std::uint32_t>(block->indices.size() / 3u);
+        span.bounds         = bounds;
+        chunk.spans[slot]   = span;
+    }
 }
 
 } // namespace
@@ -275,26 +557,8 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
     }
 
     try {
-        IMeshTools_Parameters parameters;
-        parameters.Deflection           = options.deflection;
-        parameters.Angle                = options.angle;
-        parameters.InParallel           = true;
-        parameters.Relative             = false; // the option is an absolute length, not a fraction of the face
-        parameters.InternalVerticesMode = false;
-        parameters.CleanModel           = true;
-
-        BRepMesh_IncrementalMesh mesher(*solid, parameters);
-        mesher.Perform();
-
-        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
-        TopExp::MapShapes(*solid, TopAbs_FACE, faces);
-
-        std::vector<TopoDS_Face> face_list;
-        face_list.reserve(static_cast<std::size_t>(faces.Extent()));
-        for (int face_index = 1; face_index <= faces.Extent(); ++face_index) {
-            face_list.push_back(TopoDS::Face(faces.FindKey(face_index)));
-        }
-        return extractFaceBlocks(face_list, options.compute_normals);
+        runMesher(*solid, options);
+        return extractFaceBlocks(mapFaces(*solid), options.compute_normals);
     }
     catch (const Standard_Failure&) {
         return {}; // a backend failure is "no mesh", the same answer as no backend
@@ -313,55 +577,270 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
 
 } // namespace detail
 
-vn::sptr<vn::models::Model>
+vn::sptr<TessellatedModel>
 tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options)
 {
     try {
-        // Edges: `models` has no curve geometry yet, so `options.edges` contributes nothing today
-        // (`.ai/backlog/brep.md`); only the face pass can produce geometry.
-        std::vector<detail::FaceTriangulation> faces =
-            options.faces ? detail::tessellateFaces(shape, options) : std::vector<detail::FaceTriangulation>{};
-        if (faces.empty()) {
+#if defined(VN_BREP_HAS_OCCT)
+        const TopoDS_Shape* const solid = shape.shape();
+        if (solid == nullptr || solid->IsNull() || (!options.faces && !options.edges)) {
             return {};
         }
 
-        std::vector<vn::models::Model::Node> nodes;
-        nodes.reserve(faces.size() + 1u);
-        nodes.emplace_back(); // node 0 is the solid itself: named after it and drawing nothing directly
-        nodes.front().name = shape.name();
-        nodes.front().children.reserve(faces.size());
+        std::vector<TopoDS_Face> faces = mapFaces(*solid);
+        std::vector<TopoDS_Edge> edges = mapEdges(*solid);
 
+        std::vector<ElementRecord> face_records(faces.size());
+        std::vector<ElementRecord> edge_records(edges.size());
         std::vector<vn::models::Model::Entry> entries;
-        entries.reserve(faces.size());
 
-        for (detail::FaceTriangulation& face : faces) {
-            auto mesh = vn::make_shared<vn::models::TriangleMesh>();
-            mesh->setPositions(std::move(face.positions));
-            mesh->setIndices(std::move(face.indices));
-            if (options.compute_normals) {
-                mesh->setNormals(std::move(face.normals));
+        // Face path: query counts, plan bounded chunks, then fill chunk buffers with range tasks.
+        if (options.faces && !faces.empty()) {
+            runMesher(*solid, options);
+
+            struct FaceCounts {
+                std::uint32_t nodes{ 0 };
+                std::uint32_t triangles{ 0 };
+            };
+            std::vector<FaceCounts> counts(faces.size());
+            for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
+                TopLoc_Location location;
+                const Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(faces[face_index], location);
+                if (!triangulation.IsNull() && triangulation->NbTriangles() > 0) {
+                    counts[face_index].nodes     = static_cast<std::uint32_t>(triangulation->NbNodes());
+                    counts[face_index].triangles = static_cast<std::uint32_t>(triangulation->NbTriangles());
+                }
             }
 
-            const auto entry_index = static_cast<std::uint32_t>(entries.size());
-            vn::models::Model::Entry entry;
-            entry.mesh = std::move(mesh);
-            entries.push_back(std::move(entry));
+            std::vector<FaceChunkBuild> chunks;
+            std::vector<FacePlacement>  placements(faces.size());
+            std::uint32_t               chunk_triangles = 0u;
+            std::uint32_t               chunk_positions = 0u;
+            std::uint32_t               chunk_first_triangle = 0u;
+            bool                        chunk_open = false;
 
-            // One node per face: a face is addressed by its own node, not by an entry the solid's root carries.
-            vn::models::Model::Node face_node;
-            face_node.meshes.push_back(entry_index);
-            nodes.front().children.push_back(static_cast<std::uint32_t>(nodes.size()));
-            nodes.push_back(std::move(face_node));
+            const auto openChunk = [&]() {
+                chunks.emplace_back();
+                chunk_triangles      = 0u;
+                chunk_positions      = 0u;
+                chunk_first_triangle = 0u;
+                chunk_open           = true;
+            };
+            const auto closeChunk = [&]() {
+                if (!chunk_open) {
+                    return;
+                }
+                FaceChunkBuild& chunk = chunks.back();
+                chunk.positions.resize(chunk_positions);
+                chunk.indices.resize(static_cast<std::size_t>(chunk_triangles) * 3u);
+                if (options.compute_normals) {
+                    chunk.normals.resize(chunk_positions);
+                }
+                chunk.spans.resize(chunk.face_indices.size());
+                chunk_open = false;
+            };
+
+            for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
+                if (counts[face_index].triangles == 0u) {
+                    continue;
+                }
+                if (!chunk_open) {
+                    openChunk();
+                }
+                else if (chunk_triangles + counts[face_index].triangles > kFaceChunkTriangleBudget) {
+                    closeChunk();
+                    openChunk();
+                }
+
+                const std::uint32_t chunk_index = static_cast<std::uint32_t>(chunks.size() - 1u);
+                FacePlacement       placement;
+                placement.chunk_index    = chunk_index;
+                placement.position_base  = chunk_positions;
+                placement.index_base     = chunk_triangles * 3u;
+                placement.normal_base    = chunk_positions;
+                placement.first_triangle = chunk_first_triangle;
+                placements[face_index]   = placement;
+
+                FaceChunkBuild& chunk = chunks.back();
+                chunk.face_indices.push_back(static_cast<std::uint32_t>(face_index));
+                chunk_triangles += counts[face_index].triangles;
+                chunk_positions += counts[face_index].nodes;
+                chunk_first_triangle += counts[face_index].triangles;
+            }
+            closeChunk();
+
+            if (!chunks.empty()) {
+                struct FaceChunkTask {
+                    std::size_t chunk_index{ 0 };
+                    std::size_t begin{ 0 };
+                    std::size_t end{ 0 };
+                };
+                std::vector<FaceChunkTask> chunk_tasks;
+                for (std::size_t chunk_index = 0u; chunk_index < chunks.size(); ++chunk_index) {
+                    const std::size_t slots_count = chunks[chunk_index].face_indices.size();
+                    for (std::size_t begin = 0u; begin < slots_count; begin += kExtractionElementsPerTask) {
+                        chunk_tasks.push_back(FaceChunkTask{
+                          chunk_index,
+                          begin,
+                          std::min(begin + kExtractionElementsPerTask, slots_count),
+                        });
+                    }
+                }
+                runExtractionTasks(chunk_tasks.size(), [&](const std::size_t task_index) {
+                    const FaceChunkTask& task = chunk_tasks[task_index];
+                    fillFaceChunkRange(faces, chunks[task.chunk_index], placements, options.compute_normals,
+                                       task.begin, task.end);
+                });
+
+                for (std::size_t chunk_index = 0u; chunk_index < chunks.size(); ++chunk_index) {
+                    FaceChunkBuild& chunk = chunks[chunk_index];
+                    if (chunk.indices.empty()) {
+                        continue;
+                    }
+                    auto mesh = vn::make_shared<vn::models::TriangleMesh>();
+                    mesh->setPositions(std::move(chunk.positions));
+                    mesh->setIndices(std::move(chunk.indices));
+                    if (options.compute_normals) {
+                        mesh->setNormals(std::move(chunk.normals));
+                    }
+                    vn::models::Model::Entry entry;
+                    entry.mesh = std::move(mesh);
+                    entries.push_back(std::move(entry));
+
+                    const std::uint32_t entry_index = static_cast<std::uint32_t>(entries.size() - 1u);
+                    for (std::size_t slot = 0u; slot < chunk.face_indices.size(); ++slot) {
+                        const std::uint32_t face_index = chunk.face_indices[slot];
+                        if (chunk.spans[slot].has_value()) {
+                            ElementSpan span = *chunk.spans[slot];
+                            span.entry       = entry_index;
+                            face_records[face_index].span = span;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Edge path: discretize edges concurrently, then pack bounded line-pair chunks.
+        if (options.edges && !edges.empty()) {
+            const std::vector<EdgePolyline> polylines = extractEdgePolylines(edges, options);
+            const auto face_chunk_count = static_cast<std::uint32_t>(entries.size());
+
+            struct EdgeChunk {
+                vn::models::Vec3fArray  positions;
+                vn::models::UInt32Array indices;
+                std::vector<std::pair<std::uint32_t, ElementSpan>> spans; // edge ordinal + span
+            };
+            std::vector<EdgeChunk> chunks;
+            std::uint32_t          chunk_segments = 0u;
+            std::uint32_t          chunk_positions = 0u;
+            bool                   chunk_open = false;
+
+            const auto openEdgeChunk = [&]() {
+                chunks.emplace_back();
+                chunk_segments  = 0u;
+                chunk_positions = 0u;
+                chunk_open      = true;
+            };
+            const auto closeEdgeChunk = [&]() {
+                if (!chunk_open) {
+                    return;
+                }
+                const std::size_t chunk_index = chunks.size() - 1u;
+                for (std::pair<std::uint32_t, ElementSpan>& pending : chunks.back().spans) {
+                    pending.second.entry = face_chunk_count + static_cast<std::uint32_t>(chunk_index);
+                }
+                chunk_open = false;
+            };
+
+            for (std::size_t edge_index = 0u; edge_index < edges.size(); ++edge_index) {
+                const EdgePolyline& polyline = polylines[edge_index];
+                if (polyline.points.size() < 2u) {
+                    continue;
+                }
+                const std::uint32_t segments = static_cast<std::uint32_t>(polyline.points.size() - 1u);
+                if (!chunk_open) {
+                    openEdgeChunk();
+                }
+                else if (chunk_segments + segments > kEdgeChunkSegmentBudget) {
+                    closeEdgeChunk();
+                    openEdgeChunk();
+                }
+
+                EdgeChunk& chunk = chunks.back();
+                const std::uint32_t first_segment = chunk_segments;
+                const std::uint32_t base_position = chunk_positions;
+                chunk.positions.insert(chunk.positions.end(), polyline.points.begin(), polyline.points.end());
+                chunk.indices.reserve(chunk.indices.size() + static_cast<std::size_t>(segments) * 2u);
+                for (std::uint32_t segment = 0u; segment < segments; ++segment) {
+                    chunk.indices.push_back(base_position + segment);
+                    chunk.indices.push_back(base_position + segment + 1u);
+                }
+                vn::geom::spatial::Aabbf bounds = vn::geom::spatial::Aabbf::empty();
+                for (const vn::math::Vec3f& point : polyline.points) {
+                    bounds.expandBy(point);
+                }
+                ElementSpan span;
+                span.entry         = 0; // patched with the final entry index when the chunk closes
+                span.first_ordinal = first_segment;
+                span.count         = segments;
+                span.bounds        = bounds;
+                chunk.spans.emplace_back(static_cast<std::uint32_t>(edge_index), span);
+                chunk_segments += segments;
+                chunk_positions += static_cast<std::uint32_t>(polyline.points.size());
+            }
+            closeEdgeChunk();
+
+            for (std::size_t chunk_index = 0u; chunk_index < chunks.size(); ++chunk_index) {
+                EdgeChunk& chunk = chunks[chunk_index];
+                if (chunk.indices.empty()) {
+                    continue;
+                }
+                auto mesh = vn::make_shared<vn::models::LineMesh>();
+                mesh->setPositions(std::move(chunk.positions));
+                mesh->setIndices(std::move(chunk.indices));
+                if (options.compute_normals) {
+                    mesh->setNormals(lineNormals(mesh->positions(), mesh->indices()));
+                }
+                const std::uint32_t entry_index = face_chunk_count + static_cast<std::uint32_t>(chunk_index);
+                vn::models::Model::Entry entry;
+                entry.mesh = std::move(mesh);
+                entries.push_back(std::move(entry));
+
+                for (const auto& [edge_ordinal, span] : chunk.spans) {
+                    edge_records[edge_ordinal].span = span;
+                }
+            }
+        }
+
+        if (entries.empty()) {
+            return {};
+        }
+
+        std::vector<vn::models::Model::Node> nodes(1u);
+        nodes.front().name = shape.name();
+        nodes.front().meshes.reserve(entries.size());
+        for (std::uint32_t entry_index = 0u; entry_index < entries.size(); ++entry_index) {
+            nodes.front().meshes.push_back(entry_index);
         }
 
         auto model = vn::make_shared<vn::models::Model>();
         model->setRoot(0u);
         model->setNodes(std::move(nodes));
         model->setMeshes(std::move(entries));
-        return model;
+
+        auto result         = vn::make_shared<TessellatedModel>();
+        result->model       = std::move(model);
+        result->topology_map = vn::make_shared<vn::brep::TopologyMap>(
+          std::move(face_records), std::move(edge_records));
+        return result;
+#else
+        (void)shape;
+        (void)options;
+        return {};
+#endif
     }
     catch (const std::exception&) {
-        return {}; // allocation failure is "no model", the same answer as no backend
+        return {}; // allocation failure or backend failure is "no tessellation", the same answer as no backend
     }
 }
 
@@ -369,7 +848,6 @@ vn::sptr<vn::models::TriangleMesh>
 tessellateToMesh(const vn::models::BrepShape& shape, const TessellationOptions& options)
 {
     try {
-        // Edges: `models` has no curve geometry yet, so `options.edges` contributes nothing today.
         if (!options.faces) {
             return {};
         }
@@ -390,9 +868,9 @@ tessellateToMesh(const vn::models::BrepShape& shape, const TessellationOptions& 
         // The one merged mesh keeps the per-face blocks back to back: each block's positions land at a fixed
         // base and its zero-based indices are shifted by that base, which is what makes the merged mesh identical
         // to one triangulated in this space in the first place.
-        vn::models::Vec3fArray   positions;
-        vn::models::UInt32Array  indices;
-        vn::models::Vec3fArray   normals;
+        vn::models::Vec3fArray  positions;
+        vn::models::UInt32Array indices;
+        vn::models::Vec3fArray  normals;
         positions.reserve(position_count);
         indices.reserve(index_count);
         normals.reserve(normal_count);

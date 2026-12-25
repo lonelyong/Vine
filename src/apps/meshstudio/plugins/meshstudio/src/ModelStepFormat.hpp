@@ -100,11 +100,13 @@ inline bool registerStepPrecision(vn::appfw::ConfigRegistry& registry)
  *   leave the next open working. The editor's declared range keeps ordinary edits inside the domain.
  *
  * @param config Configuration holding the two keys; null answers the brep defaults.
- * @return The per-face tessellation precision and normal production (normals on - the viewer reads location 1).
+ * @return The tessellation precision, normal production (normals on - the viewer reads location 1) and edge output
+ *         (Mesh Studio displays and selects B-rep faces and edges).
  */
 inline vn::brep::TessellationOptions stepTessellationOptions(const vn::appfw::ConfigManager* config)
 {
     vn::brep::TessellationOptions options;
+    options.edges = true; // the product shows the solid's edges beside its faces
     if (config == nullptr) {
         return options;
     }
@@ -157,6 +159,7 @@ inline vn::appfw::DocumentFormatRegistration stepFormatRegistration(const vn::ap
         auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
         payload->display_name = std::move(read.display_name);
         payload->model        = std::move(read.model);
+        payload->topology_map = std::move(read.topology_map);
         return payload;
     };
     return format;

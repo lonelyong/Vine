@@ -27,7 +27,8 @@ ShapeFamily Shape::shapeFamily() const
     case ShapeType::Ellipsoid: return ShapeFamily::Primitive;
     case ShapeType::TriangleMesh:
     case ShapeType::QuadMesh:
-    case ShapeType::MixedMesh: return ShapeFamily::Mesh;
+    case ShapeType::MixedMesh:
+    case ShapeType::LineMesh: return ShapeFamily::Mesh;
     case ShapeType::BrepShape: return ShapeFamily::Brep;
     case ShapeType::PointCloud: return ShapeFamily::PointCloud;
     }

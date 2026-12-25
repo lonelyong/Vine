@@ -6,7 +6,7 @@
 > document needs, the one reading rule reload shares with the shell's open flow, what a successful and a failed reload do to
 > the document, and where the action lives in the GUI. It excludes undo and the close question (`M5`), a prompt before a
 > destructive action, file watching, and importing another document (`M12`).
-> **Sources**: `Document.hpp`, `DocumentManager.hpp`, `ModelDocument.hpp`, `ModelRead.hpp`, `MeshFileOpener.hpp`,
+> **Sources**: `Document.hpp`, `DocumentManager.hpp`, `ModelDocument.hpp`, `ModelRead.hpp`, `ModelDocumentOpeners.hpp`,
 > `ReloadDocumentCommand.cpp`, `appfw/CommandProgress.hpp`, `MeshStudioRibbon.cpp`,
 > `MeshStudioBackstage.cpp`, `ModelRenderView.hpp`, `Command.hpp`,
 > `ADR-2026-12-04-meshstudio-reload-reads-the-source.md`.
@@ -246,7 +246,7 @@ The surface this design adds:
 ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::sptr<vn::models::Model> model);
 void adoptSourceModel(vn::sptr<vn::models::Model> model);  // content = the source's; clean; one changed()
 
-// meshstudio  (the product plugin, MeshFileOpener.hpp)
+// meshstudio  (the product plugin, ModelDocumentOpeners.hpp)
 struct ModelFileReadResult {
     vn::sptr<vn::models::Model> model;   // null when the read was refused
     vn::String                           reason;  // why it was refused; empty when model is set
@@ -448,7 +448,7 @@ and the document cannot be closed under the read (the same rule the shell's open
 - `src/fw/appfw/sdk/vine/appfw/DocumentManager.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/ModelDocument.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/ModelRead.hpp`
-- `src/apps/meshstudio/plugins/meshstudio/src/MeshFileOpener.hpp`
+- `src/apps/meshstudio/plugins/meshstudio/src/ModelDocumentOpeners.hpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/commands/ReloadDocumentCommand.cpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`
 - `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioBackstage.cpp`

@@ -179,10 +179,14 @@ stateDiagram-v2
 ### 2.5 **Picking is one query, aimed at the picture the user saw** (`G1` `G6` `G13`)
 
 - What: `Picker` is a VALUE built from four facts - a camera, a scene, the pixel extent the pointer's coordinates
-  are expressed in, and the presented camera snapshot - with one verb: `pick(x, y, layer_mask)`, returning the
-  existing `RayIntersectionResult`. It converts the pixel with the extent, sampling the pixel's centre (`x + 0.5` -
-  the rule `graphics-navigation.md` §2.6 states), and it uses `CameraSnapshot::screenRay` when a snapshot is
-  present, `Camera::screenToWorldRay` otherwise - both are the one implementation `graphics-scene.md` §3.5 states.
+  are expressed in, and the presented camera snapshot - with two generic queries: `pick(x, y, layer_mask)` returns the
+  existing `RayIntersectionResult`, and `pickLine(x, y, tolerance_pixels, layer_mask)` returns a
+  `LineIntersectionResult` carrying `(geometry, primitiveIndex, segmentIndex)` from the generic line/segment query.
+  It converts the pixel with the extent, sampling the pixel's centre (`x + 0.5` - the rule
+  `graphics-navigation.md` §2.6 states), and uses `CameraSnapshot::screenRay` when a snapshot is present,
+  `Camera::screenToWorldRay` otherwise - both are the one implementation `graphics-scene.md` §3.5 states. The line
+  query converts the pixel tolerance to a world radius at the closest ray point (angular for perspective, constant
+  for orthographic) and leaves visibility/layers/instances to `RayIntersection::intersectSceneLine`.
 - Why: the product writes the same three steps today, and the camera half is the subtle one - a pick aimed with
   the live camera is one frame off whenever the engine half runs elsewhere (`graphics-threading.md` N17;
   `CameraManipulator::setPresentedCamera` exists for the same reason). Building the picker per call from the
@@ -201,8 +205,8 @@ stateDiagram-v2
   dropped their overrides).
 - The pick ORDER is the tool's, not the framework's: a tool that draws handles picks them first with its own mask
   and falls back to the content mask. A handle is geometry because `RayIntersection` hits triangles only
-  (`graphics-scene.md` §3.5); a screen-constant reach is sized by the tool from the camera distance, and a
-  picker-side screen radius stays trigger-gated (`P9`).
+  (`graphics-scene.md` §3.5); a tool that needs a line/edge pick uses the generic `pickLine` query with its own pixel
+  tolerance instead of a screen-space test beside the picker (`P9` stays for region picks).
 
 ### 2.6 **The text channel and the view channel share a shape, not an interface** (`G1` `G2` `G4`)
 
@@ -280,7 +284,7 @@ stateDiagram-v2
 |---|---|---|---|
 | F1 | Press arbitration and capture | one owner per press; a captured tool receives every move and the release | landed |
 | F2 | Tool activation and cancellation | activate / deactivate, plus exactly one terminal per gesture | landed |
-| F3 | One pointer-to-element query | `Picker` in the events' own unit, presented camera, explicit layer mask | landed |
+| F3 | One pointer-to-element query | `Picker` in the events' own unit, presented camera, explicit layer mask; triangle `pick` and generic line `pickLine` with its own segment-ordinal result | landed |
 | F4 | A click tool beside navigation | within the slop the tool commits; beyond it the drag is navigation's | landed |
 | F5 | A transient pick request | same shape as `UserIO`, answered by a view, not by `UserIO` | protocol only |
 | F6 | Pointer feedback without a gesture | an uncaptured move reaches the active tool as hover, then the manipulator | landed |
@@ -315,11 +319,14 @@ stateDiagram-v2
 ### 3.1.3 F3 One pointer-to-element query
 
 - **Behaviour**: `Picker` converts the pixel (in the extent's own unit) with its extent, chooses the presented snapshot when
-  one is present, and returns the scene hit plus the triangle index the ray query already reports.
+  one is present, and returns the scene hit plus the triangle index the ray query already reports. `pickLine` does
+  the same for line/segment primitives and returns `LineIntersectionResult` with `segmentIndex` and screen-space
+  tolerance; it never reuses `triangleIndex`.
 - **Constraints** (C6): the events' own unit; presented snapshot preferred; the caller's mask is used verbatim.
 - **Requirements** (R5, R6): a pick hits what the picture shows at that pixel; the framework adds no mask bits.
-- **Acceptance** (T8, T9, T10): the triangle under the pixel is hit; the overlay's layer is excluded; a
-  presented picture and the live camera disagree and the presented one wins.
+- **Acceptance** (T8, T9, T10, T19): the triangle under the pixel is hit; the overlay's layer is excluded; a
+  presented picture and the live camera disagree and the presented one wins; a line pick returns its segment
+  ordinal within pixel tolerance and supports line strips.
 - **Caveats** (P1, P4, N4): the extent must use the event's own unit; a pick is not a selection.
 
 ### 3.1.4 F4 A click tool beside navigation
@@ -365,7 +372,7 @@ The contract of each type lives in its header; this table is the index a reader 
 |---|---|---|
 | `Tool` | activation, one gesture, one terminal; a `Claim` per press (`None` / `OnPress` / `OnRelease`); no result type | the owner injects the result channel and the redraw; hover arrives on `onMove` with no button |
 | `ToolContext` | live facts: camera, scene, pixel extent, presented picture; `picker()` is the one derived, non-virtual query built from them | answered by `SceneView`'s private adapter; no stored copy |
-| `Picker` | value; `pick(x, y, layer_mask)` in the events' own unit to `RayIntersectionResult` | built per call; the presented snapshot wins when present |
+| `Picker` | value; `pick(x, y, layer_mask)` to `RayIntersectionResult`, `pickLine(x, y, tolerance_pixels, layer_mask)` to `LineIntersectionResult` | built per call; the presented snapshot wins when present; line tolerance converts from picture pixels |
 
 ### 4.2 Existing types this page changes or relies on
 
@@ -388,7 +395,7 @@ the types above.
 | C3 | Under `Claim::OnRelease`, the gesture becomes navigation's at the first move beyond the slop; the tool is cancelled first. |
 | C4 | A gesture has exactly one terminal call; `onCancel` never mutates the document. |
 | C5 | Activation and deactivation are reported once per activation; deactivation without a gesture is not a cancel. |
-| C6 | `Picker` takes the pixel in the unit the events are stated in - the extent the manipulator is given - and uses the presented snapshot when one is present. |
+| C6 | `Picker` takes the pixel in the unit the events are stated in - the extent the manipulator is given - and uses the presented snapshot when one is present; a line pick tolerance is stated in those same picture pixels. |
 | C7 | The protocol carries no selection, no document and no undo. |
 | C8 | A view request has one outstanding answer; cancellation is a value (`nullopt`), never an exception. |
 | C9 | The router interprets no modifier; an unconsumed Escape cancels the gesture. |
@@ -481,6 +488,7 @@ the types above.
 | T16 | A surface that loses focus cancels its running gesture | `InputRouterTest.FocusLossCancelsTheGesture` |
 | T17 | A held button is never hover, even when no handler owns the press | `InputRouterTest.AButtonDownIsNeverHover` |
 | T18 | Switching documents ends the hidden view's gesture (`FocusLost`) and keeps its activation; each document has its own tool | `MeshStudioTest.SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding` |
+| T19 | A line pick returns the segment ordinal through its own result channel, applies pixel tolerance and supports line strips while ignoring triangle primitives | `PickerTest.ALinePickReturnsTheSegmentOrdinalWithinPixelTolerance`, `PickerTest.ALinePickSupportsLineStripsAndIgnoresTrianglePrimitives` |
 
 ## 9. Status and Evolution
 

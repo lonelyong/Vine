@@ -139,7 +139,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
       vn::appfw::installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
     // `adoptSourceModel()` announces the new content, and the views subscribed to it rebuild their scene and draw a
     // frame synchronously inside this block, so the bar is still moving while the picture is made.
-    document->adoptSourceModel(std::move(model_payload->model));
+    document->adoptSourceModel(std::move(model_payload->model), std::move(model_payload->topology_map));
     co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
 }
 

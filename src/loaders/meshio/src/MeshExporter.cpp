@@ -303,7 +303,12 @@ class ModelSceneWriter final : private SceneWriterBase {
     MaterialIndexMap writeMaterials();
 
     /**
-     * @brief Writes one mesh per entry, each pointed at the material its entry names.
+     * @brief Writes one mesh per triangle-bearing entry, each pointed at the material its entry names.
+     *
+     * @details
+     * - A `LineMesh` entry is display/selection geometry, not a triangle surface: it is omitted from the exported
+     *   triangle scene and every node's mesh index list is remapped through @ref mesh_map_. This keeps a chunked B-rep
+     *   model exportable without turning its edge chunks into invalid triangle meshes.
      *
      * @param material_indices The indices writeMaterials() assigned.
      */
@@ -369,6 +374,8 @@ class ModelSceneWriter final : private SceneWriterBase {
     static aiMatrix4x4 toAiMatrix(const vn::math::Mat4d& transform);
 
     const Model& model_; // The model being written; the node indices refer to it.
+    /// Source entry index -> exported aiMesh index, or -1 when the entry is a line mesh omitted from the scene.
+    std::vector<int> mesh_map_;
     /// The scene being built; aiScene releases the root node, meshes, faces and materials it holds.
     std::unique_ptr<aiScene> scene_{ std::make_unique<aiScene>() };
 };
@@ -378,6 +385,19 @@ ModelSceneWriter::ModelSceneWriter(const MeshExporter::Options& options, const M
   , model_(model)
 {
     validate();
+
+    // A line mesh is a display/selection stream, not a triangle surface: the triangle exporter omits its entry and
+    // remaps node mesh lists so a B-rep model with edge chunks still writes its face chunks.
+    mesh_map_.resize(model_.meshes().size(), -1);
+    {
+        int next_index = 0;
+        for (std::size_t entry_index = 0u; entry_index < model_.meshes().size(); ++entry_index) {
+            const Model::Entry& entry = model_.meshes()[entry_index];
+            if (entry.mesh != nullptr && entry.mesh->shapeType() != vn::models::ShapeType::LineMesh) {
+                mesh_map_[entry_index] = next_index++;
+            }
+        }
+    }
 
     // A mesh names its material by index, so the material array is numbered first and the meshes then look theirs up.
     const MaterialIndexMap material_indices = writeMaterials();
@@ -478,11 +498,18 @@ aiNode* ModelSceneWriter::buildNode(std::uint32_t index) const
     }
     node->mTransformation = toAiMatrix(source.transform);
 
-    node->mNumMeshes = static_cast<unsigned int>(source.meshes.size());
+    std::vector<unsigned int> exported_meshes;
+    exported_meshes.reserve(source.meshes.size());
+    for (const std::uint32_t mesh_index : source.meshes) {
+        if (mesh_index < mesh_map_.size() && mesh_map_[mesh_index] >= 0) {
+            exported_meshes.push_back(static_cast<unsigned int>(mesh_map_[mesh_index]));
+        }
+    }
+    node->mNumMeshes = static_cast<unsigned int>(exported_meshes.size());
     if (node->mNumMeshes > 0) {
         node->mMeshes = new unsigned int[node->mNumMeshes];
         for (unsigned int i = 0; i < node->mNumMeshes; ++i) {
-            node->mMeshes[i] = source.meshes[i];
+            node->mMeshes[i] = exported_meshes[i];
         }
     }
 
@@ -555,19 +582,25 @@ ModelSceneWriter::MaterialIndexMap ModelSceneWriter::writeMaterials()
 void ModelSceneWriter::writeMeshes(const MaterialIndexMap& material_indices)
 {
     const std::vector<Model::Entry>& entries = model_.meshes();
-    if (entries.empty()) {
-        return; // a scene without meshes keeps the null array, which every writer accepts
+    const std::size_t                mesh_count = static_cast<std::size_t>(
+      std::count_if(mesh_map_.begin(), mesh_map_.end(), [](const int index) { return index >= 0; }));
+    if (mesh_count == 0u) {
+        return; // a scene without triangle meshes keeps the null array, which every writer accepts
     }
 
     aiScene& ai_scene   = *scene_;
-    ai_scene.mMeshes    = new aiMesh*[entries.size()]();
-    ai_scene.mNumMeshes = static_cast<unsigned int>(entries.size());
+    ai_scene.mMeshes    = new aiMesh*[mesh_count]();
+    ai_scene.mNumMeshes = static_cast<unsigned int>(mesh_count);
     for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (mesh_map_[i] < 0) {
+            continue;
+        }
         const Model::Entry& entry = entries[i];
-        ai_scene.mMeshes[i]       = new aiMesh{};
-        fillMesh(*ai_scene.mMeshes[i], *entry.mesh);
+        aiMesh* const       mesh  = new aiMesh{};
+        ai_scene.mMeshes[mesh_map_[i]] = mesh;
+        fillMesh(*mesh, *entry.mesh);
         if (entry.material) {
-            ai_scene.mMeshes[i]->mMaterialIndex = material_indices.at(entry.material.get());
+            mesh->mMaterialIndex = material_indices.at(entry.material.get());
         }
     }
 }

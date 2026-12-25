@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -37,15 +38,13 @@ struct CornerList {
 
     std::size_t triangleCount() const { return corners.size() / 3u; }
 
-    bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& out) const
+    std::optional<std::array<std::uint32_t, 3>> triangleAt(std::size_t triangle) const
     {
         if (triangle >= triangleCount()) {
-            return false;
+            return std::nullopt;
         }
-        for (std::size_t corner = 0; corner < 3u; ++corner) {
-            out[corner] = corners[triangle * 3u + corner];
-        }
-        return true;
+        return std::array<std::uint32_t, 3>{ corners[triangle * 3u], corners[triangle * 3u + 1u],
+                                             corners[triangle * 3u + 2u] };
     }
 };
 

@@ -14,6 +14,7 @@
 #include <vine/Object.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/models/LineMesh.hpp>
 #include <vine/models/MixedMesh.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -255,6 +256,40 @@ TEST(MeshIoTest, QuadAndMixedMeshesExportAsTriangleMeshes)
     auto mixed_result = loader.loadMerged(path);
     ASSERT_TRUE(mixed_result);
     EXPECT_EQ(vn::obj_cast<TriangleMesh>(*mixed_result.value()).triangleCount(), 3u);
+
+    std::filesystem::remove(path);
+}
+
+TEST(MeshIoTest, LineMeshEntriesAreSkippedByTheTriangleModelExporter)
+{
+    auto triangle = makeCube();
+    auto line     = vn::make_shared<vn::models::LineMesh>();
+    line->setPositions({ Vec3f(0, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 0, 0), Vec3f(1, 1, 0) });
+    line->setIndices({ 0u, 1u, 2u, 3u });
+
+    vn::models::Model model;
+    vn::models::Model::Node node;
+    node.name   = u8"mixed";
+    node.meshes = { 0u, 1u };
+    vn::models::Model::Entry face_entry;
+    face_entry.mesh = triangle;
+    vn::models::Model::Entry edge_entry;
+    edge_entry.mesh = line;
+    model.setRoot(0u);
+    model.setNodes({ node });
+    model.setMeshes({ face_entry, edge_entry });
+
+    const auto path = std::filesystem::temp_directory_path() / "vn_meshio_line_skip.obj";
+    MeshExporter exporter;
+    ASSERT_EQ(exporter.exportAs(model, MeshFormat::Obj, path), vn::io::IoError::Ok)
+      << "an edge chunk must not make the triangle exporter reject the model";
+
+    MeshLoader loader(noScaling());
+    auto loaded = loader.load(path);
+    ASSERT_TRUE(loaded);
+    ASSERT_EQ(loaded.value()->meshes().size(), 1u) << "only the triangle entry reaches a triangle format";
+    const auto& exported = vn::obj_cast<TriangleMesh>(*loaded.value()->meshes().front().mesh);
+    EXPECT_EQ(exported.triangleCount(), 12u);
 
     std::filesystem::remove(path);
 }

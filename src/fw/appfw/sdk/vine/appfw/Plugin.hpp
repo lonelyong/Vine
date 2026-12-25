@@ -353,6 +353,8 @@
  * else the file suffix, with no suffix fallback for a recorded format that no longer resolves). The two struct layouts
  * changed, so every plugin is rebuilt.
  *
+ * 52u: `PipelineRecipe` gains an optional forward-only `transparent` scene so a host can drive the built-in
+ * transparent content path from `ViewerOptions`; the struct layout changed, so every plugin is rebuilt.
  * 51u: the manager announces the origin a save-as established and keeps a document closed during an event dispatch
  * alive for the rest of that dispatch. `DocumentManager` gains the `saved_as` event (`Event<DocumentManager,
  * DocumentEventArgs>`), fired after a successful `saveAs()` recorded the new source and format and called
@@ -371,7 +373,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 51u
+#define VN_APPFW_PLUGIN_ABI_VERSION 52u
 
 VN_APPFW_NS_BEGIN
 

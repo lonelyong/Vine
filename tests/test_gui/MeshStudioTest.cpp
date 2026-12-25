@@ -4,7 +4,7 @@
 // DocumentManager —— 和插件 load() 里做的是同一件事（followDocumentManager），所以面板的"跟当前文档走"
 // 这一段是被真跑到的，而不是靠人去点。
 //
-// 文件载荷那条路（`MeshFileOpener.hpp`）也是 header-only 的：插件登记的打开器就是那个函数，所以下面那条
+// 文件载荷那条路（`ModelDocumentOpeners.hpp`）也是 header-only 的：插件登记的打开器就是那个函数，所以下面那条
 // "文件载荷真的走到渲染几何"的用例验的是**插件自己那段代码**，不是它的复述。
 
 #include <gtest/gtest.h>
@@ -42,6 +42,7 @@
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/RenderArea.hpp>
+#include <vine/graphics/RayIntersection.hpp>
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
@@ -55,10 +56,10 @@
 #include <vine/windowing/InputEvent.hpp>
 #include <vine/windowing/MouseButton.hpp>
 
-#include "MeshFileOpener.hpp"
+#include "ModelDocumentOpeners.hpp"
 #include "ModelDocument.hpp"
 #include "ModelInfoPanel.hpp"
-#include "ModelPayload.hpp"
+#include "ModelPayloads.hpp"
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
 #include "commands/ConvertCommand.hpp"
@@ -158,7 +159,7 @@ void registerAppModelFormat()
 }
 
 /**
- * @brief 内存载荷的打开器：和插件登记的是**同一个函数**（header-only，见 MeshFileOpener.hpp），
+ * @brief 内存载荷的打开器：和插件登记的是**同一个函数**（header-only，见 ModelDocumentOpeners.hpp），
  * 于是"补法线"这条规则在用例里被真跑到，而不是被一份"简化版"复述掉。
  */
 bool registerModelOpener(vn::appfw::DocumentManager& documents)
@@ -170,7 +171,7 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
 }
 
 /**
- * @brief 文件那条路的打开器：和插件登记的是**同一个函数**（header-only，见 MeshFileOpener.hpp）。
+ * @brief 文件那条路的打开器：和插件登记的是**同一个函数**（header-only，见 ModelDocumentOpeners.hpp）。
  */
 bool registerMeshFileOpener(vn::appfw::DocumentManager& documents)
 {
@@ -980,10 +981,10 @@ TEST(MeshStudioTest, ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor)
     EXPECT_EQ(meshstudio::openLoadedModelPayload(empty), nullptr);
 }
 
-TEST(MeshStudioTest, ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt)
+TEST(MeshStudioTest, ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick)
 {
-    // 拾取用的树是几何自己的缓存（graphics-geometry.md F33）：查看器在建场景时按阈值**一次**备好，第一次点击因此
-    // 不用付一次 SAH 建树；阈值以下的 draw 不建 —— 那是查看器的策略，线性扫比建树快。
+    // The draw's triangle tree is a lazy cache: opening a model builds no tree, the first pick that reaches a large
+    // draw prepares it, and later picks share it. Small draws stay on the linear walk.
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
     vn::appfw::gui::MainWindow           window;
@@ -996,18 +997,24 @@ TEST(MeshStudioTest, ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt)
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    // 32 x 32 格 = 2048 个三角形：远高于查看器的 512 阈值。
+    // 32 x 32 格 = 2048 个三角形：远高于延迟建树的 512 阈值。
     ASSERT_NE(openModel(documents, u8"网格", meshstudio::makeGridMesh(32)), nullptr);
     auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
-    view->activate(); // 场景是懒建的（同文件载荷那条用例）
+    view->activate();
     const auto scene = view->renderControl()->view()->scene();
     ASSERT_NE(scene, nullptr);
     const auto* large = firstGeometry(*scene->root());
     ASSERT_NE(large, nullptr);
     ASSERT_EQ(large->primitiveCount(), 1u);
     EXPECT_GE(large->triangleCount(0), 512u);
-    EXPECT_NE(large->bvh(0), nullptr) << "大网格在建场景时就备好了拾取树";
+    EXPECT_EQ(large->bvh(0), nullptr) << "opening a model must not build a pick tree";
+
+    // A scene ray through the grid reaches the lazy tree on demand.
+    const vn::geom::spatial::Rayd ray(vn::math::Point3d(0.0, 10.0, 0.0), vn::math::Vec3d(0.0, -1.0, 0.0));
+    const auto hit = vn::graphics::RayIntersection::intersectScene(ray, scene.get());
+    ASSERT_TRUE(hit.hit);
+    EXPECT_NE(large->bvh(0), nullptr) << "the first large pick prepares the draw tree";
 
     // 一个三角形的小网格：不建树，拾取走线性扫。
     ASSERT_NE(openModel(documents, u8"单片", makePartMesh(u8"one", 0.0f)), nullptr);
@@ -1019,7 +1026,7 @@ TEST(MeshStudioTest, ALargeMeshGetsItsPickTreePreparedWhenTheSceneIsBuilt)
     const auto* small = firstGeometry(*small_scene->root());
     ASSERT_NE(small, nullptr);
     EXPECT_EQ(small->triangleCount(0), 1u);
-    EXPECT_EQ(small->bvh(0), nullptr) << "阈值以下的 draw 不建树：线性扫比建树快";
+    EXPECT_EQ(small->bvh(0), nullptr) << "threshold-below draws keep the linear walk";
 }
 
 TEST(MeshStudioTest, AMultiPartModelReachesTheSceneAsPartsAndSelectionPicksOne)

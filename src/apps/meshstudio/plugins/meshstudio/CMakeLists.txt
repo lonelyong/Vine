@@ -30,7 +30,7 @@ set_target_properties(${MESHSTUDIO_TARGET} PROPERTIES
 # vn::Graphics: the view IS the renderer (ModelRenderView): its own render control and its own SceneView on it,
 #               and the Geometry/Scene/Material a mesh becomes. Not a second render session - see the class note.
 # vn::MeshIO: MeshLoader, for the opener that reads a mesh file (the "parsed from disk" half of the payload story).
-# vn::Brep: the TessellationOptions precision the STEP format's reader hands the kit (`StepFormat.hpp`).
+# vn::Brep: the TessellationOptions precision the STEP format's reader hands the kit (`ModelStepFormat.hpp`).
 # vn::BrepIO: BrepLoader::supportedExtensions(), which decides whether the STEP format is offered at all.
 # vn::Logging: VN_LOGW for the "opener refused" paths.
 # No ImageIO/System here, so the RPATH note in VinePluginHelper.cmake has nothing to catch.

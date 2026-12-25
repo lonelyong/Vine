@@ -7,6 +7,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 
@@ -35,10 +36,10 @@ VN_GEOM_SPATIAL_NS_BEGIN
  * @tparam Source Candidate type, examined as a `const` object.
  */
 template <typename Source>
-concept TriangleSource = requires(const Source& source, std::size_t triangle, std::array<std::uint32_t, 3>& corners) {
+concept TriangleSource = requires(const Source& source, std::size_t triangle) {
     { source.positions() } -> std::convertible_to<std::span<const vn::math::Vec3f>>;
     { source.triangleCount() } -> std::convertible_to<std::size_t>;
-    { source.triangleCorners(triangle, corners) } -> std::convertible_to<bool>;
+    { source.triangleAt(triangle) } -> std::convertible_to<std::optional<std::array<std::uint32_t, 3>>>;
 };
 
 /**
@@ -75,17 +76,18 @@ template <TriangleSource Source>
     }
 
     tree.reserve(triangle_count);
-    std::array<std::uint32_t, 3>             corners{};
     std::array<vn::math::Vector3<double>, 3> points{};
     for (std::size_t triangle = 0; triangle < triangle_count; ++triangle) {
-        if (!source.triangleCorners(triangle, corners)) {
+        const auto corners = source.triangleAt(triangle);
+        if (!corners) {
             return false; // a corner that names no stored vertex: a tree here would describe something else
         }
         for (std::size_t corner = 0; corner < 3u; ++corner) {
-            if (corners[corner] >= positions.size()) {
+            const std::uint32_t index = (*corners)[corner];
+            if (index >= positions.size()) {
                 return false;
             }
-            const vn::math::Vec3f& position = positions[corners[corner]];
+            const vn::math::Vec3f& position = positions[index];
             if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
                 return false;
             }

@@ -113,6 +113,8 @@ inline std::optional<vn::String> prepareModelForViewer(vn::models::Model& model)
 struct ModelFileReadResult {
     /// The read model, or null when the read was refused or cancelled.
     vn::sptr<vn::models::Model> model;
+    /// Optional topology-map sidecar paired with @ref model (B-rep sources only).
+    vn::sptr<const vn::brep::TopologyMap> topology_map;
     /// The document's display name; the file name on success.
     vn::String display_name;
     /// The document's source (`file` scheme plus the path); empty when the read did not succeed.
@@ -169,7 +171,8 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path,
                       vn::String::fromUtf8(vn::io::ioErrorName(loaded.error())) + vn::String(u8")");
         return read;
     }
-    auto model = loaded.take();
+    auto loaded_model = loaded.take();
+    auto model        = std::move(loaded_model.model);
 
     // The viewer's own work (validation and normal authoring) is the remaining band; the plain range reports it when it
     // goes out of scope, so a refusal below still accounts for the phase it entered.
@@ -191,6 +194,7 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path,
     read.display_name = vn::String::fromLocal8Bit(path.filename().string().c_str());
     read.source       = vn::appfw::fileSource(path);
     read.model        = std::move(model);
+    read.topology_map = std::move(loaded_model.topology_map);
     return read;
 }
 

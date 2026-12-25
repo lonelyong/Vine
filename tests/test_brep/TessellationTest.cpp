@@ -8,9 +8,11 @@
 #include <vine/String.hpp>
 #include <vine/brep/Construction.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brep/TopologyMap.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/models/Cylinder.hpp>
+#include <vine/models/LineMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
@@ -24,10 +26,16 @@ namespace
 /// How far a normal's length may sit from 1.
 constexpr float kUnitNormalTolerance = 1.0e-4f;
 
-/// One face's mesh as a triangle mesh, which is what tessellateToModel() puts in every face node's entry.
+/// One entry's mesh as a triangle mesh.
 const vn::models::TriangleMesh& triangleMeshOf(const vn::models::Model::Entry& entry)
 {
     return vn::obj_cast<vn::models::TriangleMesh>(*entry.mesh);
+}
+
+/// One entry's mesh as a line mesh.
+const vn::models::LineMesh& lineMeshOf(const vn::models::Model::Entry& entry)
+{
+    return vn::obj_cast<vn::models::LineMesh>(*entry.mesh);
 }
 
 } // namespace
@@ -91,7 +99,7 @@ TEST(Tessellation, aSolidWithoutAShapeProducesNoModel)
     EXPECT_FALSE(tessellateToModel(shape));
 }
 
-TEST(Tessellation, aBoxBecomesOneNodeAndOneMeshEntryPerFace)
+TEST(Tessellation, aBoxBecomesOneSolidNodeWithFaceChunksAndATopologyMap)
 {
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid needs the backend to exist";
@@ -102,52 +110,66 @@ TEST(Tessellation, aBoxBecomesOneNodeAndOneMeshEntryPerFace)
     const auto solid = vn::brep::makeBrep(box);
     ASSERT_NE(solid.get(), nullptr);
 
-    const auto model = tessellateToModel(*solid);
-    ASSERT_TRUE(model);
+    const auto result = tessellateToModel(*solid);
+    ASSERT_TRUE(result);
+    ASSERT_NE(result->model, nullptr);
+    ASSERT_NE(result->topology_map, nullptr);
 
-    // One root node names the solid and draws nothing itself; each of the six faces is a node of its own that
-    // draws one mesh entry.
-    ASSERT_EQ(model->root(), 0u);
-    ASSERT_EQ(model->nodes().size(), 7u);
-    const vn::models::Model::Node& root = model->nodes()[0];
-    EXPECT_EQ(root.name.as_std_str(), std::string("part"));
-    EXPECT_TRUE(root.transform.isIdentity());
-    EXPECT_TRUE(root.meshes.empty());
-    ASSERT_EQ(root.children.size(), 6u);
-    ASSERT_EQ(model->meshes().size(), 6u);
+    const vn::models::Model&             model = *result->model;
+    const vn::brep::TopologyMap&         map   = *result->topology_map;
+
+    // One solid node names the solid and refers to the bounded chunk entries; no face gets its own node.
+    ASSERT_EQ(model.root(), 0u);
+    ASSERT_EQ(model.nodes().size(), 1u);
+    const vn::models::Model::Node& solid_node = model.nodes()[0];
+    EXPECT_EQ(solid_node.name.as_std_str(), std::string("part"));
+    EXPECT_TRUE(solid_node.transform.isIdentity());
+    EXPECT_TRUE(solid_node.children.empty());
+    ASSERT_FALSE(solid_node.meshes.empty());
+    EXPECT_LT(solid_node.meshes.size(), 6u) << "a box's six faces share bounded chunk entries";
 
     std::size_t total_triangles = 0u;
-    for (std::size_t face_index = 0u; face_index < root.children.size(); ++face_index) {
-        const std::uint32_t node_index = root.children[face_index];
-        ASSERT_LT(node_index, model->nodes().size());
-        const vn::models::Model::Node& face_node = model->nodes()[node_index];
-        EXPECT_TRUE(face_node.children.empty());
-        ASSERT_EQ(face_node.meshes.size(), 1u);
-        EXPECT_EQ(face_node.meshes[0], face_index);
-
-        const vn::models::Model::Entry& entry = model->meshes()[face_node.meshes[0]];
+    for (const vn::models::Model::Entry& entry : model.meshes()) {
         EXPECT_EQ(entry.material, nullptr);
         ASSERT_TRUE(entry.mesh);
-
-        const vn::models::TriangleMesh& face = triangleMeshOf(entry);
-        EXPECT_EQ(face.triangleCount(), 2u);
-        EXPECT_EQ(face.vertexCount(), 4u);
-        ASSERT_EQ(face.normals().size(), face.vertexCount());
-        for (const auto& normal : face.normals()) {
+        const vn::models::TriangleMesh& mesh = triangleMeshOf(entry);
+        EXPECT_GT(mesh.triangleCount(), 0u);
+        ASSERT_EQ(mesh.normals().size(), mesh.vertexCount());
+        for (const auto& normal : mesh.normals()) {
             EXPECT_NEAR(std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z), 1.0f, kUnitNormalTolerance);
         }
-        for (const std::uint32_t index : face.indices()) {
-            EXPECT_LT(index, face.vertexCount());
+        for (const std::uint32_t index : mesh.indices()) {
+            EXPECT_LT(index, mesh.vertexCount());
         }
-        total_triangles += face.triangleCount();
+        total_triangles += mesh.triangleCount();
     }
-
-    // A box is six flat faces of two triangles each: the per-face entries sum to twelve triangles, and the
-    // default options produce the unit normals of every face.
     EXPECT_EQ(total_triangles, 12u);
+
+    // The topology map covers every face and every edge of the solid even when edges were not requested.
+    EXPECT_EQ(map.faceCount(), 6u);
+    EXPECT_EQ(map.edgeCount(), 12u);
+
+    std::vector<bool> entry_triangle_seen(model.meshes().size(), false);
+    for (std::uint32_t face = 0u; face < map.faceCount(); ++face) {
+        const vn::brep::ElementRecord& record = map.face(face);
+        ASSERT_TRUE(record.span.has_value()) << "every box face is tessellated";
+        const vn::brep::ElementSpan& span = *record.span;
+        ASSERT_LT(span.entry, model.meshes().size());
+        EXPECT_EQ(span.count, 2u);
+        const vn::models::TriangleMesh& mesh = triangleMeshOf(model.meshes()[span.entry]);
+        ASSERT_LE(static_cast<std::size_t>(span.first_ordinal) + span.count, mesh.triangleCount());
+        EXPECT_TRUE(span.bounds.isValid());
+        entry_triangle_seen[span.entry] = true;
+    }
+    for (const bool seen : entry_triangle_seen) {
+        EXPECT_TRUE(seen);
+    }
+    for (std::uint32_t edge = 0u; edge < map.edgeCount(); ++edge) {
+        EXPECT_FALSE(map.edge(edge).span.has_value()) << "edges were not requested, so the record carries no span";
+    }
 }
 
-TEST(Tessellation, theOptionsReachEveryFace)
+TEST(Tessellation, theOptionsReachEveryFaceChunk)
 {
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid needs the backend to exist";
@@ -157,18 +179,21 @@ TEST(Tessellation, theOptionsReachEveryFace)
     ASSERT_TRUE(solid);
 
     const vn::brep::TessellationOptions options{ 0.1, 0.5, false };
-    const auto                          model = tessellateToModel(*solid, options);
-    ASSERT_TRUE(model);
-    ASSERT_EQ(model->meshes().size(), 6u);
+    const auto                          result = tessellateToModel(*solid, options);
+    ASSERT_TRUE(result);
+    ASSERT_NE(result->model, nullptr);
+    ASSERT_NE(result->topology_map, nullptr);
+    ASSERT_FALSE(result->model->meshes().empty());
 
-    for (const vn::models::Model::Entry& entry : model->meshes()) {
+    for (const vn::models::Model::Entry& entry : result->model->meshes()) {
         ASSERT_TRUE(entry.mesh);
         const vn::models::TriangleMesh& face = triangleMeshOf(entry);
         EXPECT_TRUE(face.normals().empty());
     }
+    EXPECT_EQ(result->topology_map->faceCount(), 6u);
 }
 
-TEST(Tessellation, withoutFacesNothingIsProduced)
+TEST(Tessellation, withoutFacesAndEdgesNothingIsProduced)
 {
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid needs the backend to exist";
@@ -179,12 +204,13 @@ TEST(Tessellation, withoutFacesNothingIsProduced)
 
     vn::brep::TessellationOptions options;
     options.faces = false;
+    options.edges = false;
 
-    EXPECT_FALSE(tessellateToModel(*solid, options)) << "faces are the only geometry the tessellation converts today";
+    EXPECT_FALSE(tessellateToModel(*solid, options)) << "both element families were declined";
     EXPECT_FALSE(tessellateToMesh(*solid, options));
 }
 
-TEST(Tessellation, anEdgeRequestProducesNoEntryYet)
+TEST(Tessellation, anEdgeRequestProducesLineChunksAndEdgeSpans)
 {
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid needs the backend to exist";
@@ -196,42 +222,114 @@ TEST(Tessellation, anEdgeRequestProducesNoEntryYet)
     vn::brep::TessellationOptions options;
     options.edges = true;
 
-    // The option is the mechanism for edges; models has no curve geometry yet, so a box with edges requested is
-    // still the six face nodes alone.
-    const auto model = tessellateToModel(*solid, options);
-    ASSERT_TRUE(model);
-    EXPECT_EQ(model->nodes().size(), 7u);
-    EXPECT_EQ(model->meshes().size(), 6u);
+    const auto result = tessellateToModel(*solid, options);
+    ASSERT_TRUE(result);
+    ASSERT_NE(result->model, nullptr);
+    ASSERT_NE(result->topology_map, nullptr);
+    const vn::models::Model&     model = *result->model;
+    const vn::brep::TopologyMap& map   = *result->topology_map;
+
+    EXPECT_EQ(map.faceCount(), 6u);
+    EXPECT_EQ(map.edgeCount(), 12u);
+    EXPECT_EQ(model.nodes().size(), 1u);
+    ASSERT_EQ(model.nodes()[0].meshes.size(), model.meshes().size());
+
+    std::size_t box_segments = 0u;
+    std::vector<bool> entry_spanned(model.meshes().size(), false);
+    for (std::uint32_t edge = 0u; edge < map.edgeCount(); ++edge) {
+        const vn::brep::ElementRecord& record = map.edge(edge);
+        ASSERT_TRUE(record.span.has_value()) << "the box edge produced a polyline segment";
+        const vn::brep::ElementSpan& span = *record.span;
+        ASSERT_LT(span.entry, model.meshes().size());
+        const vn::models::LineMesh& line = lineMeshOf(model.meshes()[span.entry]);
+        EXPECT_EQ(line.shapeType(), vn::models::ShapeType::LineMesh);
+        ASSERT_LE(static_cast<std::size_t>(span.first_ordinal) + span.count, line.segmentCount());
+        EXPECT_TRUE(span.bounds.isValid());
+        entry_spanned[span.entry] = true;
+        box_segments += span.count;
+    }
+    EXPECT_EQ(box_segments, 12u) << "a box has twelve straight edges, one segment each";
+
+    for (std::size_t entry_index = 0u; entry_index < model.meshes().size(); ++entry_index) {
+        const vn::models::Model::Entry& entry = model.meshes()[entry_index];
+        if (entry.mesh->shapeType() == vn::models::ShapeType::LineMesh) {
+            EXPECT_TRUE(entry_spanned[entry_index]);
+            const vn::models::LineMesh& line = lineMeshOf(entry);
+            EXPECT_TRUE(line.isValid());
+            EXPECT_EQ(line.indices().size() % 2u, 0u);
+            ASSERT_EQ(line.normals().size(), line.positions().size());
+        }
+        else {
+            EXPECT_EQ(entry.mesh->shapeType(), vn::models::ShapeType::TriangleMesh);
+        }
+    }
 
     const auto mesh = tessellateToMesh(*solid, options);
     ASSERT_TRUE(mesh);
-    EXPECT_EQ(mesh->triangleCount(), 12u);
+    EXPECT_EQ(mesh->triangleCount(), 12u) << "the triangle-only entry point still serializes faces";
 }
 
-TEST(Tessellation, aCurvedFaceKeepsItsBlockAndOrderAcrossRuns)
+TEST(Tessellation, anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords)
 {
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid needs the backend to exist";
     }
 
-    // A cylinder has one curved side and two caps: the faces differ in triangle count, and the extraction runs one
-    // task per face. A block that landed in another face's slot - or an order that followed task completion instead
-    // of face order - would show as a different mesh between the reference run and a repeated run.
+    const auto solid = vn::brep::makeBrep(vn::models::Box(2.0f, 4.0f, 6.0f));
+    ASSERT_TRUE(solid);
+
+    vn::brep::TessellationOptions options;
+    options.faces = false;
+    options.edges = true;
+
+    const auto result = tessellateToModel(*solid, options);
+    ASSERT_TRUE(result);
+    ASSERT_NE(result->model, nullptr);
+    ASSERT_NE(result->topology_map, nullptr);
+    EXPECT_EQ(result->topology_map->faceCount(), 6u);
+    EXPECT_EQ(result->topology_map->edgeCount(), 12u);
+    for (std::uint32_t face = 0u; face < result->topology_map->faceCount(); ++face) {
+        EXPECT_FALSE(result->topology_map->face(face).span.has_value());
+    }
+    ASSERT_FALSE(result->model->meshes().empty());
+    for (const vn::models::Model::Entry& entry : result->model->meshes()) {
+        ASSERT_TRUE(entry.mesh);
+        EXPECT_EQ(entry.mesh->shapeType(), vn::models::ShapeType::LineMesh);
+    }
+    EXPECT_FALSE(tessellateToMesh(*solid, options)) << "a line-only result has no triangles to serialize";
+}
+
+TEST(Tessellation, aCurvedFaceKeepsItsChunkAndTopologySpansAcrossRuns)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    // A cylinder has one curved side and two caps: the faces differ in triangle count, and extraction runs over
+    // bounded face ranges. A block that landed in another face's slot or an order out of face order would show as a
+    // different mesh or different span between runs.
     const auto solid = vn::brep::makeBrep(vn::models::Cylinder(2.0f, 5.0f));
     ASSERT_TRUE(solid);
 
     const auto reference = tessellateToModel(*solid);
     ASSERT_TRUE(reference);
-    ASSERT_EQ(reference->meshes().size(), 3u);
+    ASSERT_NE(reference->model, nullptr);
+    ASSERT_NE(reference->topology_map, nullptr);
+    ASSERT_FALSE(reference->model->meshes().empty());
+    EXPECT_EQ(reference->topology_map->faceCount(), 3u);
 
     for (int run = 0; run < 8; ++run) {
         const auto model = tessellateToModel(*solid);
         ASSERT_TRUE(model);
-        ASSERT_EQ(model->meshes().size(), reference->meshes().size());
+        ASSERT_NE(model->model, nullptr);
+        ASSERT_NE(model->topology_map, nullptr);
+        ASSERT_EQ(model->model->meshes().size(), reference->model->meshes().size());
+        EXPECT_EQ(model->topology_map->faceCount(), reference->topology_map->faceCount());
+        EXPECT_EQ(model->topology_map->edgeCount(), reference->topology_map->edgeCount());
 
-        for (std::size_t index = 0u; index < model->meshes().size(); ++index) {
-            const vn::models::TriangleMesh& face     = triangleMeshOf(model->meshes()[index]);
-            const vn::models::TriangleMesh& expected = triangleMeshOf(reference->meshes()[index]);
+        for (std::size_t index = 0u; index < model->model->meshes().size(); ++index) {
+            const vn::models::TriangleMesh& face     = triangleMeshOf(model->model->meshes()[index]);
+            const vn::models::TriangleMesh& expected = triangleMeshOf(reference->model->meshes()[index]);
             ASSERT_EQ(face.vertexCount(), expected.vertexCount());
             ASSERT_EQ(face.triangleCount(), expected.triangleCount());
 
@@ -249,6 +347,16 @@ TEST(Tessellation, aCurvedFaceKeepsItsBlockAndOrderAcrossRuns)
             ASSERT_EQ(indices.size(), expected_indices.size());
             for (std::size_t corner = 0u; corner < indices.size(); ++corner) {
                 EXPECT_EQ(indices[corner], expected_indices[corner]);
+            }
+        }
+        for (std::uint32_t face = 0u; face < reference->topology_map->faceCount(); ++face) {
+            const auto& got      = model->topology_map->face(face);
+            const auto& expected = reference->topology_map->face(face);
+            ASSERT_EQ(got.span.has_value(), expected.span.has_value());
+            if (got.span.has_value()) {
+                EXPECT_EQ(got.span->entry, expected.span->entry);
+                EXPECT_EQ(got.span->first_ordinal, expected.span->first_ordinal);
+                EXPECT_EQ(got.span->count, expected.span->count);
             }
         }
     }

@@ -1,4 +1,4 @@
-#include "ModelPayload.hpp"
+#include "ModelPayloads.hpp"
 
 namespace meshstudio
 {

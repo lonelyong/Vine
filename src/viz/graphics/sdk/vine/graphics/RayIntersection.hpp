@@ -60,6 +60,60 @@ struct VN_GRAPHICS_API RayIntersectionResult {
 };
 
 /**
+ * @brief Screen-space-picked world tolerance for a generic line/segment query.
+ *
+ * @details
+ * - The world radius within which a segment is still "under" the pointer is `constant + per_distance * t`, where `t`
+ *   is the distance along the ray to the closest ray point. A perspective picture has `per_distance > 0` (one pixel
+ *   subtends a fixed angle, so the world tolerance grows with depth); an orthographic picture has `constant > 0`
+ *   (one pixel has a fixed world size). `Picker::pickLine()` builds this value from the picture and its pixel extent,
+ *   so the geometry query never reads a camera or a viewport itself.
+ */
+struct LinePickTolerance {
+    /// World radius per unit ray distance; non-zero for a perspective picture.
+    double per_distance{ 0.0 };
+    /// Constant world radius; non-zero for an orthographic picture.
+    double constant{ 0.0 };
+
+    /**
+     * @brief Returns the world radius allowed at ray distance @p distance.
+     *
+     * @param distance Distance along the ray, in world units.
+     * @return Allowed world radius at that distance.
+     */
+    double radiusAt(double distance) const noexcept
+    {
+        return constant + per_distance * (distance > 0.0 ? distance : 0.0);
+    }
+};
+
+/**
+ * @brief Result of a generic line/segment ray query.
+ *
+ * @details
+ * - A line query has its own answer: it carries the geometry, primitive and segment ordinal together with the nearest
+ *   point on the segment and the ray distance used to choose it. It is never folded into
+ *   `RayIntersectionResult::triangleIndex`, because a segment is not a triangle and a caller that needs a triangle hit
+ *   must not receive one from a line primitive.
+ */
+struct VN_GRAPHICS_API LineIntersectionResult {
+    /// Whether a segment was hit within the tolerance.
+    bool hit = false;
+    /// Nearest point on the hit segment, in world space.
+    Vec3d point;
+    /// Distance from the ray origin to the closest ray point (the depth used to choose the nearest hit).
+    double distance = std::numeric_limits<double>::max();
+    /// The geometry whose line primitive was hit.
+    sptr<Geometry> geometry;
+    /// Which instance of the hit primitive was intersected; max() for a primitive without a stream.
+    std::uint32_t instanceIndex = std::numeric_limits<std::uint32_t>::max();
+    /// Which primitive of @ref geometry was hit.
+    std::uint32_t primitiveIndex = 0;
+    /// Segment ordinal inside the hit primitive (pair ordinal for `Topology::Lines`, segment ordinal for `LineStrip`).
+    std::size_t segmentIndex = std::numeric_limits<std::size_t>::max();
+};
+
+/**
  * @brief Ray-geometry intersection computation.
  *
  * @details
@@ -147,6 +201,45 @@ class VN_GRAPHICS_API RayIntersection {
      */
     static std::vector<RayIntersectionResult>
     intersectSceneAll(const vn::geom::spatial::Rayd& ray, rptr<Scene> scene, Mode mode = Mode::AllHits, std::uint32_t layer_mask = kAllLayers);
+
+    /**
+     * @brief Tests a ray against one geometry's line primitives within a world-space tolerance.
+     *
+     * @details
+     * - Only `Topology::Lines` and `Topology::LineStrip` primitives are walked. A line-list primitive pairs consecutive
+     *   corners (segment `2i`, `2i+1`); a line-strip primitive forms one segment per consecutive pair. The primitive's
+     *   index slice and instances are honoured exactly as the triangle query honours them.
+     * - The nearest hit is the one whose closest ray point is nearest the ray origin; segments outside
+     *   `tolerance.radiusAt(t)` are not hits.
+     *
+     * @param ray       The ray to test.
+     * @param geometry  Geometry to query (the result shares ownership of it).
+     * @param world     World transform of the geometry; singular transforms report a miss.
+     * @param tolerance Screen-derived world tolerance at the nearest ray point.
+     * @return The nearest line hit, or a result whose `hit` is false.
+     */
+    static LineIntersectionResult intersectLine(const vn::geom::spatial::Rayd& ray,
+                                                const sptr<Geometry>&         geometry,
+                                                const Mat4d&                  world,
+                                                const LinePickTolerance&      tolerance);
+
+    /**
+     * @brief Tests a ray against the line primitives of every visible geometry in a scene.
+     *
+     * @details
+     * - Visibility, opacity, layers, transforms and instances obey the same rules as `intersectScene`; only line
+     *   primitives participate, so a triangle geometry is not a line hit and vice versa.
+     *
+     * @param ray        The ray to test.
+     * @param scene      Scene to query.
+     * @param tolerance  Screen-derived world tolerance.
+     * @param layer_mask Layers this query picks.
+     * @return The nearest line hit in the scene, or a miss.
+     */
+    static LineIntersectionResult intersectSceneLine(const vn::geom::spatial::Rayd& ray,
+                                                     rptr<Scene>                   scene,
+                                                     const LinePickTolerance&      tolerance,
+                                                     std::uint32_t                 layer_mask = kAllLayers);
 };
 
 VN_GRAPHICS_NS_END

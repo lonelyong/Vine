@@ -128,16 +128,16 @@ inline void appendMergePlacement(MergeBake& bake, const vn::models::Model::Entry
 
     const std::size_t triangles = mesh.triangleCount();
     for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
-        Corners corners;
-        if (!mesh.triangleCorners(triangle, corners)) {
+        auto corners = mesh.triangleAt(triangle);
+        if (!corners) {
             continue;
         }
         if (determinant < 0.0) {
-            std::swap(corners[1], corners[2]);
+            std::swap((*corners)[1], (*corners)[2]);
         }
-        group.corners.push_back(base + corners[0]);
-        group.corners.push_back(base + corners[1]);
-        group.corners.push_back(base + corners[2]);
+        group.corners.push_back(base + (*corners)[0]);
+        group.corners.push_back(base + (*corners)[1]);
+        group.corners.push_back(base + (*corners)[2]);
     }
 }
 

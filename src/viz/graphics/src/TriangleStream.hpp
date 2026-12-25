@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -135,37 +136,46 @@ class TriangleStream
     }
 
     /**
-     * @brief Returns one triangle as three vertex indices, in winding order.
+     * @brief Returns the triangle at @p triangle as three vertex indices, in winding order.
      *
      * @param triangle Triangle ordinal, below triangleCount().
-     * @param corners  Receives the three vertex indices; untouched when the call fails.
-     * @return true when the triangle exists and every corner names a stored position.
+     * @return The three vertex indices, or std::nullopt when the triangle does not exist or a corner names no stored
+     *         position.
      */
-    bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const noexcept
+    std::optional<std::array<std::uint32_t, 3>> triangleAt(std::size_t triangle) const noexcept
     {
         if (triangle >= triangleCount()) {
-            return false;
+            return std::nullopt;
         }
+        std::array<std::uint32_t, 3> corners{};
+        bool                         resolved = false;
         switch (topology_) {
         case Topology::Triangles: {
             const std::size_t first = triangle * 3u;
-            return resolve(first, corners[0]) && resolve(first + 1u, corners[1]) && resolve(first + 2u, corners[2]);
+            resolved = resolve(first, corners[0]) && resolve(first + 1u, corners[1]) && resolve(first + 2u, corners[2]);
+            break;
         }
         case Topology::TriangleStrip:
             // Triangle i is (i, i+1, i+2), wound the other way on odd i: the corners are reported in the wound order.
-            return (triangle % 2u) == 0u
-                       ? resolve(triangle, corners[0]) && resolve(triangle + 1u, corners[1]) &&
-                             resolve(triangle + 2u, corners[2])
-                       : resolve(triangle, corners[0]) && resolve(triangle + 2u, corners[1]) &&
-                             resolve(triangle + 1u, corners[2]);
+            resolved = (triangle % 2u) == 0u
+                           ? resolve(triangle, corners[0]) && resolve(triangle + 1u, corners[1]) &&
+                                 resolve(triangle + 2u, corners[2])
+                           : resolve(triangle, corners[0]) && resolve(triangle + 2u, corners[1]) &&
+                                 resolve(triangle + 1u, corners[2]);
+            break;
         case Topology::TriangleFan:
             // Triangle i is (0, i+1, i+2): the first corner is the fan centre.
-            return resolve(0u, corners[0]) && resolve(triangle + 1u, corners[1]) && resolve(triangle + 2u, corners[2]);
+            resolved = resolve(0u, corners[0]) && resolve(triangle + 1u, corners[1]) &&
+                       resolve(triangle + 2u, corners[2]);
+            break;
         case Topology::Points:
         case Topology::Lines:
-        case Topology::LineStrip: return false;
+        case Topology::LineStrip: break;
         }
-        return false;
+        if (!resolved) {
+            return std::nullopt;
+        }
+        return corners;
     }
 
   private:

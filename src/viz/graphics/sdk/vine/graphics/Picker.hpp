@@ -71,6 +71,25 @@ class VN_GRAPHICS_API Picker {
      */
     RayIntersectionResult pick(double x, double y, std::uint32_t layer_mask = kAllLayers) const;
 
+    /**
+     * @brief Tests which line or segment under pixel (@p x, @p y) lies within a screen-space tolerance.
+     *
+     * @details
+     * - Builds the same ray as `pick()` (the presented picture wins over the live camera) and converts
+     *   @p tolerance_pixels to the world tolerance at the closest ray point: an angular tolerance for a perspective
+     *   picture and a constant world size for an orthographic one. The line query itself is generic
+     *   (`RayIntersection::intersectSceneLine`); this method owns only the camera-to-world conversion.
+     * - Visibility, layers, opacity, transforms and instances obey the same rules as `pick()`; only line primitives
+     *   participate. The answer is a `LineIntersectionResult` carrying its own segment ordinal, never a triangle hit.
+     *
+     * @param x                Pixel index on the picture's x axis.
+     * @param y                Pixel index on the picture's y axis.
+     * @param tolerance_pixels Pick radius in picture pixels; negative answers a miss.
+     * @param layer_mask       Layers this query picks.
+     * @return The nearest line hit within tolerance, or a result whose `hit` is false.
+     */
+    LineIntersectionResult pickLine(double x, double y, double tolerance_pixels, std::uint32_t layer_mask = kAllLayers) const;
+
   private:
     /// The camera a pick aims with when no presented picture is given; borrowed.
     rptr<Camera> camera_ = nullptr;

@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vine/math/Vector3.hpp>
 
 #include <vine/models/Array.hpp>
@@ -41,33 +42,31 @@ class TriangleMesh : public Mesh {
     }
 
     /**
-     * @brief Returns the three vertex indices of one triangle.
+     * @brief Returns the three vertex indices of the triangle at @p triangle.
      *
      * @param triangle Triangle ordinal, below triangleCount().
-     * @param corners  Receives the three vertex indices; untouched when the call fails.
-     * @return true when the triangle exists and all three indices are in range.
+     * @return The three vertex indices, or std::nullopt when the triangle does not exist or an index is out of range.
      */
-    bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const override
+    std::optional<std::array<std::uint32_t, 3>> triangleAt(std::size_t triangle) const override
     {
         if (triangle >= triangleCount()) {
-            return false;
+            return std::nullopt;
         }
         const std::size_t first = triangle * 3u;
-        std::uint32_t     a = static_cast<std::uint32_t>(first);
-        std::uint32_t     b = static_cast<std::uint32_t>(first + 1u);
-        std::uint32_t     c = static_cast<std::uint32_t>(first + 2u);
+        std::uint32_t     a     = static_cast<std::uint32_t>(first);
+        std::uint32_t     b     = static_cast<std::uint32_t>(first + 1u);
+        std::uint32_t     c     = static_cast<std::uint32_t>(first + 2u);
         if (this->hasIndices()) {
             const auto indices = this->indices();
-            a = indices[first];
-            b = indices[first + 1u];
-            c = indices[first + 2u];
+            a                  = indices[first];
+            b                  = indices[first + 1u];
+            c                  = indices[first + 2u];
         }
         const std::size_t vertices = this->vertexCount();
         if (a >= vertices || b >= vertices || c >= vertices) {
-            return false;
+            return std::nullopt;
         }
-        corners = { a, b, c };
-        return true;
+        return std::array<std::uint32_t, 3>{ a, b, c };
     }
 
     bool isValid() const override

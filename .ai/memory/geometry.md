@@ -384,13 +384,13 @@
   Design and rationale: `design/geometry-bvh.md`, `decisions/ADR-2026-11-07-bvh-as-structure-plus-builder.md`.
 
 - **The triangle tree has exactly one numbering rule**: `spatial/TriangleBvh.hpp`'s `TriangleSource` (`positions()` + `triangleCount()` +
-  `triangleCorners()`) plus `registerTriangles()` / `buildTriangleBvh()` / `restoreTriangleBvh()`. `Mesh` and the draw frame's
+  `triangleAt()`) plus `registerTriangles()` / `buildTriangleBvh()` / `restoreTriangleBvh()`. `Mesh` and the draw frame's
   `TriangleStream` each carry a `static_assert` pinning that they satisfy the concept — do not hand-write “walk triangles → compute box → add” on either side again.
   The rule does not throw: a bad corner or a non-finite coordinate returns `false` (the already-registered prefix may stand; the caller discards that tree).
   The shape has two forms: `BvhTopology` (owning) and `BvhTopologyView` (borrowed, from `view()` or an implicit conversion), and `RestoreTopology` holds only
   the latter. See `design/geometry-bvh.md` 2.14 / 2.15 and F9.
 
-- **A mesh carries its own triangle identity and tree**: `Mesh::triangleCount()` / `Mesh::triangleCorners(i, corners[3])` are virtual and every concrete mesh
+- **A mesh carries its own triangle identity and tree**: `Mesh::triangleCount()` / `Mesh::triangleAt(i)` (returns `std::optional<std::array<uint32_t,3>>`) are virtual and every concrete mesh
   implements them by the same rule as its own `toTriangleMesh()` (three indices per triangle / a quad along the 1→3 diagonal / a polygon as a triangle fan), so triangle numbering is stable across conversions
   — it is both the tree's primitive id and the picking identity. `Mesh` caches a `Bvh<double>` (`buildBvh(builder)` / `bvh()` / `hasBvh()` /
   `setBvh()` / `clearBvh()` / `sharedBvh()`): one primitive per triangle; `setPositions` / `setIndices` /

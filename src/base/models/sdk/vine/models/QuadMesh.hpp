@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -53,7 +54,7 @@ class QuadMesh : public Mesh {
     }
 
     /**
-     * @brief Returns the three vertex indices of one triangle of the fan.
+     * @brief Returns the three vertex indices of the triangle at @p triangle.
      *
      * @details
      * - Each quad splits along the diagonal from its first to its third corner, so triangle `2·f` is
@@ -61,29 +62,28 @@ class QuadMesh : public Mesh {
      *   triangle's ordinal stable across the conversion.
      *
      * @param triangle Triangle ordinal, below triangleCount().
-     * @param corners  Receives the three vertex indices; untouched when the call fails.
-     * @return true when the triangle exists and all three indices are in range.
+     * @return The three vertex indices, or std::nullopt when the triangle does not exist or an index is out of range.
      */
-    bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const override
+    std::optional<std::array<std::uint32_t, 3>> triangleAt(std::size_t triangle) const override
     {
         if (triangle >= triangleCount()) {
-            return false;
+            return std::nullopt;
         }
-        const std::size_t first = (triangle / 2u) * 4u;
-        const auto        indices = this->indices();
-        const auto        corner = [&](std::size_t corner_index) {
+        const std::size_t   first   = (triangle / 2u) * 4u;
+        const auto          indices = this->indices();
+        const auto          corner  = [&](std::size_t corner_index) {
             return this->hasIndices() ? indices[corner_index] : static_cast<std::uint32_t>(corner_index);
         };
-        const std::uint32_t a = corner(first);
-        const std::uint32_t b = corner(first + 1u);
-        const std::uint32_t c = corner(first + 2u);
-        const std::uint32_t d = corner(first + 3u);
+        const std::uint32_t a        = corner(first);
+        const std::uint32_t b        = corner(first + 1u);
+        const std::uint32_t c        = corner(first + 2u);
+        const std::uint32_t d        = corner(first + 3u);
         const std::size_t   vertices = this->vertexCount();
         if (a >= vertices || b >= vertices || c >= vertices || d >= vertices) {
-            return false;
+            return std::nullopt;
         }
-        corners = (triangle % 2u) == 0u ? std::array<std::uint32_t, 3>{ a, b, c } : std::array<std::uint32_t, 3>{ a, c, d };
-        return true;
+        return (triangle % 2u) == 0u ? std::array<std::uint32_t, 3>{ a, b, c }
+                                    : std::array<std::uint32_t, 3>{ a, c, d };
     }
 
     /**

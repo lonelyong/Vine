@@ -8,6 +8,11 @@
 
 #include <vine/appfw/appfw_global.hpp>
 
+namespace vn::graphics
+{
+class Scene;
+}
+
 VN_APPFWGUI_NS_BEGIN
 
 /**
@@ -45,6 +50,9 @@ struct VN_APPFW_API PipelineRecipe {
 
     /// Which layers of the content the area draws (see Node::setLayers / BuiltinPipelineDesc::layer_mask).
     std::uint32_t layer_mask{ vn::graphics::kAllLayers };
+
+    /// Optional forward-only content scene drawn by the recipe's transparent pass (see BuiltinPipelineDesc::transparent).
+    vn::sptr<vn::graphics::Scene> transparent;
 
     /**
      * @brief Answers whether the two recipes state the same chain.

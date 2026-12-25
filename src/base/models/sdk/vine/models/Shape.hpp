@@ -62,6 +62,8 @@ enum class ShapeType
     QuadMesh,
     /// Mixed polygon mesh; face offsets delimit faces of three or more corners.
     MixedMesh,
+    /// Line/segment mesh; vertex pairs form independent line segments.
+    LineMesh,
     /// Boundary-representation solid (BrepShape).
     BrepShape,
     /// Unconnected points (PointCloud).

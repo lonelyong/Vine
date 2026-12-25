@@ -127,6 +127,7 @@ struct Viewer::Impl {
         desc.offscreen_width  = recipe.offscreen_width;
         desc.offscreen_height = recipe.offscreen_height;
         desc.layer_mask       = recipe.layer_mask;
+        desc.transparent      = recipe.transparent;
         return desc;
     }
 

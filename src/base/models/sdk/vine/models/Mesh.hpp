@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -365,23 +366,54 @@ class Mesh : public Shape {
     }
 
     /**
-     * @brief Returns the three vertex indices of one triangle.
+     * @brief Returns the three vertex indices of the triangle at @p triangle.
      *
      * @details
-     * - The indices address positions(), so a triangle's corners are `positions()[corners[0..2]]`; the tree build and a
-     *   ray test both read a triangle this way, without materialising a triangle array.
+     * - The indices address positions(), so a triangle's corners are `positions()[(*corners)[0..2]]`; the tree build
+     *   and a ray test both read a triangle this way, without materialising a triangle array.
      * - Indexed meshes go through the index buffer, others count vertices directly; either way the ordinal ordering
      *   matches triangleCount().
      *
      * @param triangle Triangle ordinal, below triangleCount().
-     * @param corners  Receives the three vertex indices; untouched when the call fails.
-     * @return true when the triangle exists and its corners are in range.
+     * @return The three vertex indices, or std::nullopt when the triangle does not exist or a corner is out of range.
      */
-    virtual bool triangleCorners(std::size_t triangle, std::array<std::uint32_t, 3>& corners) const
+    virtual std::optional<std::array<std::uint32_t, 3>> triangleAt(std::size_t triangle) const
     {
         (void)triangle;
-        (void)corners;
-        return false;
+        return std::nullopt;
+    }
+
+    /**
+     * @brief Returns how many independent line segments this mesh's topology makes.
+     *
+     * @details
+     * - A line segment is the unit a line draw assembles and a line pick reports: two consecutive corners form one
+     *   segment. A base mesh states no line topology, so it answers zero; `LineMesh` overrides it.
+     * - The ordinal counted here is the same one `segmentAt()` and an indexed line primitive's segment ordinal use,
+     *   so a hit maps back to one mesh segment without a second numbering rule.
+     *
+     * @return Segment count; zero for a mesh that states no line topology.
+     */
+    virtual std::size_t segmentCount() const
+    {
+        return 0u;
+    }
+
+    /**
+     * @brief Returns the two vertex indices of the line segment at @p segment.
+     *
+     * @details
+     * - The indices address `positions()`, like `triangleAt()`: callers read `positions()[(*corners)[0..1]]` and never
+     *   need the mesh's indexing rule. An indexed line mesh reads its index buffer; a sequential one counts vertices
+     *   directly. The ordinal ordering matches `segmentCount()`.
+     *
+     * @param segment Segment ordinal, below `segmentCount()`.
+     * @return The two vertex indices, or std::nullopt when the segment does not exist or a corner is out of range.
+     */
+    virtual std::optional<std::array<std::uint32_t, 2>> segmentAt(std::size_t segment) const
+    {
+        (void)segment;
+        return std::nullopt;
     }
 
     /**

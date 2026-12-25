@@ -22,6 +22,7 @@
 #include <vine/brep/Backend.hpp>
 #include <vine/brep/Construction.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brep/TopologyMap.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/math/Transform3.hpp>
@@ -36,6 +37,7 @@
 #include <meshstudio/kit/SimplifyOperation.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/models/ColorMaterial.hpp>
+#include <vine/models/LineMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/Sphere.hpp>
@@ -686,15 +688,16 @@ TEST(MeshOperationsEditTest, DeletingTrianglesKeepsTheSurvivorsAndSharesTheVerti
     EXPECT_EQ(mesh->triangleCount(), 2u);
     EXPECT_EQ(mesh->vertexCount(), 15u) << "a delete keeps the vertices and replaces only the index stream";
 
-    std::array<std::uint32_t, 3> corners{};
-    ASSERT_TRUE(mesh->triangleCorners(0u, corners));
-    EXPECT_EQ(corners[0], 3u);
-    EXPECT_EQ(corners[1], 4u);
-    EXPECT_EQ(corners[2], 5u);
-    ASSERT_TRUE(mesh->triangleCorners(1u, corners));
-    EXPECT_EQ(corners[0], 9u);
-    EXPECT_EQ(corners[1], 10u);
-    EXPECT_EQ(corners[2], 11u);
+    const auto first = mesh->triangleAt(0u);
+    ASSERT_TRUE(first);
+    EXPECT_EQ((*first)[0], 3u);
+    EXPECT_EQ((*first)[1], 4u);
+    EXPECT_EQ((*first)[2], 5u);
+    const auto second = mesh->triangleAt(1u);
+    ASSERT_TRUE(second);
+    EXPECT_EQ((*second)[0], 9u);
+    EXPECT_EQ((*second)[1], 10u);
+    EXPECT_EQ((*second)[2], 11u);
 }
 
 TEST(MeshOperationsEditTest, DeletingEveryTriangleOfAnEntryPrunesItAndRemapsTheReferences)
@@ -748,11 +751,11 @@ TEST(MeshOperationsEditTest, DeletingFromAQuadMeshNormalizesItToTriangles)
     ASSERT_NE(mesh, nullptr);
     EXPECT_NE(dynamic_cast<const vn::models::TriangleMesh*>(mesh), nullptr) << "a face edit normalizes the layout";
     ASSERT_EQ(mesh->triangleCount(), 1u);
-    std::array<std::uint32_t, 3> corners{};
-    ASSERT_TRUE(mesh->triangleCorners(0u, corners));
-    EXPECT_EQ(corners[0], 0u) << "the quad's second triangle survives (0, 2, 3)";
-    EXPECT_EQ(corners[1], 2u);
-    EXPECT_EQ(corners[2], 3u);
+    const auto corners = mesh->triangleAt(0u);
+    ASSERT_TRUE(corners);
+    EXPECT_EQ((*corners)[0], 0u) << "the quad's second triangle survives (0, 2, 3)";
+    EXPECT_EQ((*corners)[1], 2u);
+    EXPECT_EQ((*corners)[2], 3u);
 }
 
 TEST(MeshOperationsEditTest, MergingTheWholeModelBakesTheTransformsAndGroupsByMaterial)
@@ -1277,14 +1280,15 @@ TEST_F(MeshOperationsTest, ReadingTheSameFileTwiceAnswersTwoModelsTheEditsCannot
 
     auto first = kit::loadModel(input);
     ASSERT_TRUE(first.ok());
-    auto model = first.take();
+    auto first_loaded = first.take();
+    auto model        = first_loaded.model;
     ASSERT_NE(model.get(), nullptr);
     model->setMeshes({}); // the edit a document command performs: it rewrites the document's own arrays
 
     auto second = kit::loadModel(input);
     ASSERT_TRUE(second.ok());
-    EXPECT_NE(second.value().get(), model.get()) << "a second read owns a model of its own";
-    ASSERT_FALSE(second.value()->meshes().empty()) << "the first model's edit cannot reach the second";
+    EXPECT_NE(second.value().model.get(), model.get()) << "a second read owns a model of its own";
+    ASSERT_FALSE(second.value().model->meshes().empty()) << "the first model's edit cannot reach the second";
 }
 
 // A stop requested before the load is answered as Cancelled, not as a broken file and not as a model.
@@ -1338,9 +1342,9 @@ TEST_F(MeshOperationsTest, CancellingALoadDuringTheBuildAnswersCancelledAndRetur
     EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
 }
 
-// A STEP file is a B-rep: the loader reads it through brepio and hands back the per-face mesh model; the BrepShape
-// itself is released inside the load, so the model holds meshes alone (meshstudio.md 2.21).
-TEST_F(MeshOperationsTest, ReadsAStepFileIntoOneMeshEntryPerFace)
+// A STEP file is a B-rep: the loader reads it through brepio and hands back one solid node over bounded chunk
+// entries paired with the topology-map sidecar; the BrepShape itself is released inside the load.
+TEST_F(MeshOperationsTest, ReadsAStepFileIntoOneSolidNodeWithATopologyMap)
 {
     const std::filesystem::path input = writeSphereStep(root_);
     if (input.empty()) {
@@ -1349,25 +1353,68 @@ TEST_F(MeshOperationsTest, ReadsAStepFileIntoOneMeshEntryPerFace)
 
     auto loaded = kit::loadModel(input);
     ASSERT_TRUE(loaded.ok()) << vn::io::ioErrorName(loaded.error());
-    auto model = loaded.take();
-    ASSERT_NE(model.get(), nullptr);
-    ASSERT_FALSE(model->meshes().empty());
-    ASSERT_EQ(model->nodes().size(), model->meshes().size() + 1u) << "the root plus one node per face";
-    const vn::models::Model::Node& root = model->nodes()[model->root()];
-    EXPECT_TRUE(root.meshes.empty()) << "the root draws nothing; every face is its own node";
-    ASSERT_EQ(root.children.size(), model->meshes().size());
-    for (const std::uint32_t node_index : root.children) {
-        ASSERT_LT(node_index, model->nodes().size());
-        EXPECT_EQ(model->nodes()[node_index].meshes.size(), 1u) << "one face mesh per node";
-    }
-    for (const vn::models::Model::Entry& entry : model->meshes()) {
+    auto result = loaded.take();
+    ASSERT_NE(result.model.get(), nullptr);
+    ASSERT_NE(result.topology_map, nullptr);
+    const vn::models::Model& model = *result.model;
+    const vn::brep::TopologyMap& topology = *result.topology_map;
+
+    ASSERT_FALSE(model.meshes().empty());
+    ASSERT_EQ(model.nodes().size(), 1u) << "one solid node refers to the bounded chunk entries";
+    const vn::models::Model::Node& solid_node = model.nodes()[model.root()];
+    EXPECT_TRUE(solid_node.children.empty());
+    EXPECT_EQ(solid_node.meshes.size(), model.meshes().size());
+    for (const vn::models::Model::Entry& entry : model.meshes()) {
         const auto* mesh = vn::obj_cast<vn::models::TriangleMesh>(entry.mesh.get());
         ASSERT_NE(mesh, nullptr);
         EXPECT_GT(mesh->triangleCount(), std::size_t{ 0 });
         EXPECT_EQ(mesh->normals().size(), mesh->positions().size()) << "the default tessellation produces normals";
         EXPECT_EQ(entry.material, nullptr);
     }
-    EXPECT_GT(totalTriangles(*model), std::size_t{ 0 });
+    EXPECT_GT(topology.faceCount(), std::size_t{ 0 });
+    EXPECT_GT(topology.edgeCount(), std::size_t{ 0 });
+    for (std::uint32_t face = 0u; face < topology.faceCount(); ++face) {
+        EXPECT_TRUE(topology.face(face).span.has_value());
+    }
+    for (std::uint32_t edge = 0u; edge < topology.edgeCount(); ++edge) {
+        EXPECT_FALSE(topology.edge(edge).span.has_value()) << "the default options do not tessellate edges";
+    }
+    EXPECT_GT(totalTriangles(model), std::size_t{ 0 });
+}
+
+// Requesting edges turns each edge into line-pair segments in bounded line chunks and attaches edge spans while
+// keeping the face chunks and triangle counts unchanged.
+TEST_F(MeshOperationsTest, ReadsAStepFileWithEdgesIntoLineChunks)
+{
+    const std::filesystem::path input = writeSphereStep(root_);
+    if (input.empty()) {
+        GTEST_SKIP() << "this build has no B-rep backend";
+    }
+
+    vn::brep::TessellationOptions options;
+    options.edges = true;
+    auto loaded = kit::loadModel(input, options);
+    ASSERT_TRUE(loaded.ok()) << vn::io::ioErrorName(loaded.error());
+    auto result = loaded.take();
+    ASSERT_NE(result.model.get(), nullptr);
+    ASSERT_NE(result.topology_map, nullptr);
+
+    std::size_t line_entries = 0u;
+    for (const vn::models::Model::Entry& entry : result.model->meshes()) {
+        if (const auto* line = vn::obj_cast<vn::models::LineMesh>(entry.mesh.get())) {
+            ++line_entries;
+            EXPECT_TRUE(line->isValid());
+            EXPECT_TRUE(vn::obj_cast<vn::models::TriangleMesh>(entry.mesh.get()) == nullptr);
+        }
+    }
+    EXPECT_GT(line_entries, 0u);
+    std::size_t spanned_edges = 0u;
+    for (std::uint32_t edge = 0u; edge < result.topology_map->edgeCount(); ++edge) {
+        if (result.topology_map->edge(edge).span.has_value()) {
+            ++spanned_edges;
+        }
+    }
+    EXPECT_GT(spanned_edges, 0u);
 }
 
 // The precision is the caller's: deflection and angle both reach the per-face tessellation, so the configured values
@@ -1382,7 +1429,7 @@ TEST_F(MeshOperationsTest, ReadsAStepFileWithThePrecisionItIsGiven)
     const auto triangles_with = [&](const vn::brep::TessellationOptions& options) {
         auto loaded = kit::loadModel(input, options);
         EXPECT_TRUE(loaded.ok()) << vn::io::ioErrorName(loaded.error());
-        return loaded ? totalTriangles(*loaded.value()) : std::size_t{ 0 };
+        return loaded ? totalTriangles(*loaded.value().model) : std::size_t{ 0 };
     };
 
     const std::size_t coarse          = triangles_with(vn::brep::TessellationOptions{ 2.0, 2.0, true });
