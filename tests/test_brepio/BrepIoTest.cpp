@@ -178,4 +178,147 @@ TEST(BrepIoTest, ExportsABoxAndReadsItBack)
 
     std::filesystem::remove_all(dir);
 }
+
+TEST(BrepIoTest, ReadsAndWritesANonAsciiPath)
+{
+    // The readers receive the path as UTF-8 bytes (what OCCT's OSD_OpenStream decodes on Windows), so a file whose
+    // directory or name is outside the platform's ANSI code page opens exactly like an ASCII one.
+    auto solid = vn::make_shared<vn::models::BrepShape>();
+    solid->setShape(std::make_shared<const TopoDS_Shape>(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()));
+
+    const auto dir = std::filesystem::temp_directory_path() /
+                     std::filesystem::path(std::u8string(u8"vn_brepio_unicode_模型"));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    BrepExporter exporter;
+    BrepLoader   loader;
+
+    const struct Case {
+        BrepFormat     format;
+        const char8_t* name;
+    } cases[] = {
+        { BrepFormat::Step, u8"盒-模型.step" },
+        { BrepFormat::Iges, u8"盒-模型.igs"  },
+        { BrepFormat::Brep, u8"盒-模型.brep" },
+    };
+
+    for (const Case& item : cases) {
+        const auto path = dir / std::filesystem::path(std::u8string(item.name));
+        ASSERT_EQ(exporter.exportAs(*solid, item.format, path), IoError::Ok) << formatName(item.format);
+        ASSERT_TRUE(std::filesystem::exists(path)) << formatName(item.format);
+
+        auto loaded = loader.load(path);
+        ASSERT_TRUE(loaded) << formatName(item.format);
+        EXPECT_TRUE(loaded.value()->isValid()) << formatName(item.format);
+    }
+
+    std::filesystem::remove_all(dir);
+}
+
+#include <chrono>
+#include <cstdio>
+#include <BRepPrimAPI_MakeSphere.hxx>
+#include <STEPControl_Reader.hxx>
+#include <Message_ProgressIndicator.hxx>
+
+class TempOctProgress : public Message_ProgressIndicator
+{
+public:
+    void Show(const Message_ProgressScope& theScope, const bool isForce) override
+    {
+        (void)theScope;
+        (void)isForce;
+        ++calls;
+        last = GetPosition();
+        if (last > 0.0 && last < 1.0) {
+            ++intermediate;
+        }
+    }
+
+    bool UserBreak() override
+    {
+        return false;
+    }
+
+    int    calls{ 0 };
+    int    intermediate{ 0 };
+    double last{ 0.0 };
+};
+
+class TempAbortProgress : public Message_ProgressIndicator
+{
+public:
+    void Show(const Message_ProgressScope&, const bool) override
+    {
+        ++calls;
+        if (calls >= 100) {
+            abort_ = true;
+        }
+    }
+
+    bool UserBreak() override
+    {
+        return abort_;
+    }
+
+    int  calls{ 0 };
+    bool abort_{ false };
+};
+
+TEST(BrepIoTest, TempAbortTransfer)
+{
+    const auto path = std::filesystem::path(std::u8string(u8"F:/models/总装-打磨版.STEP"));
+    if (!std::filesystem::exists(path)) {
+        GTEST_SKIP();
+    }
+    const auto u8 = path.u8string();
+    const std::string utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+    STEPControl_Reader reader;
+    const auto st = reader.ReadFile(utf8.c_str());
+    const auto t1 = std::chrono::steady_clock::now();
+    TempAbortProgress progress;
+    const auto roots_done = reader.TransferRoots(progress.Start());
+    const auto t2 = std::chrono::steady_clock::now();
+    const auto shape = reader.OneShape();
+    std::printf("abort: status=%d roots=%d ms=%lld calls=%d shapeNull=%d\n",
+                static_cast<int>(st), roots_done,
+                static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count()),
+                progress.calls, shape.IsNull() ? 1 : 0);
+    std::fflush(stdout);
+}
+
+TEST(BrepIoTest, TempBoxProgress)
+{
+    auto box = vn::make_shared<vn::models::BrepShape>();
+    box->setShape(std::make_shared<const TopoDS_Shape>(BRepPrimAPI_MakeBox(10.0, 20.0, 30.0).Shape()));
+    const auto path = std::filesystem::temp_directory_path() / "vn_brepio_temp_box.step";
+    BrepExporter exporter;
+    ASSERT_EQ(exporter.exportAs(*box, BrepFormat::Step, path), IoError::Ok);
+    const auto u8 = path.u8string();
+    const std::string utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+
+    STEPControl_Reader reader;
+    ASSERT_EQ(reader.ReadFile(utf8.c_str()), IFSelect_RetDone);
+    TempOctProgress progress;
+    reader.TransferRoots(progress.Start());
+    std::printf("box: calls=%d intermediate=%d last=%.4f\n", progress.calls, progress.intermediate, progress.last);
+    std::fflush(stdout);
+    std::filesystem::remove(path);
+
+    auto sphere = vn::make_shared<vn::models::BrepShape>();
+    sphere->setShape(std::make_shared<const TopoDS_Shape>(BRepPrimAPI_MakeSphere(2.0).Shape()));
+    const auto sphere_path = std::filesystem::temp_directory_path() / "vn_brepio_temp_sphere.step";
+    ASSERT_EQ(exporter.exportAs(*sphere, BrepFormat::Step, sphere_path), IoError::Ok);
+    const auto s8 = sphere_path.u8string();
+    const std::string sutf8(reinterpret_cast<const char*>(s8.data()), s8.size());
+    STEPControl_Reader sreader;
+    ASSERT_EQ(sreader.ReadFile(sutf8.c_str()), IFSelect_RetDone);
+    TempOctProgress sprogress;
+    sreader.TransferRoots(sprogress.Start());
+    std::printf("sphere: calls=%d intermediate=%d last=%.4f\n", sprogress.calls, sprogress.intermediate, sprogress.last);
+    std::fflush(stdout);
+    std::filesystem::remove(sphere_path);
+}
 #endif

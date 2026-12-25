@@ -19,6 +19,24 @@ if(OpenCASCADE_FOUND)
     set(VN_OCCT_INCLUDE_DIR "${OpenCASCADE_INCLUDE_DIR}" CACHE INTERNAL "OpenCASCADE include directory")
     set(VN_OCCT_LIBRARY_DIR "${OpenCASCADE_LIBRARY_DIR}" CACHE INTERNAL "OpenCASCADE library directory")
     set(VN_OCCT_BINARY_DIR "${OpenCASCADE_BINARY_DIR}" CACHE INTERNAL "OpenCASCADE runtime directory")
+
+    # The runtime set on Windows is not only TK*.dll: the OCCT modules import third-party DLLs that sit beside them
+    # in the runtime directory. TKService (reached through TKXCAF, behind TKDESTEP / TKDEIGES) imports freetype.dll,
+    # which imports libpng16 / z / bz2 / brotli; deploying the TK modules alone leaves LoadLibrary with error 126 as
+    # soon as a loaded module reaches TKService, and the plugin that links the backend then fails to load.
+    if(WIN32 AND VN_OCCT_BINARY_DIR)
+        file(GLOB VN_OCCT_RUNTIME_DLLS "${VN_OCCT_BINARY_DIR}/TK*.dll")
+        if(OpenCASCADE_WITH_FREETYPE)
+            # FreeType's own runtime closure in the OCCT package (the vcpkg freetype port).
+            foreach(_vn_occt_dep IN ITEMS freetype.dll libpng16.dll z.dll bz2.dll brotlidec.dll brotlicommon.dll)
+                if(EXISTS "${VN_OCCT_BINARY_DIR}/${_vn_occt_dep}")
+                    list(APPEND VN_OCCT_RUNTIME_DLLS "${VN_OCCT_BINARY_DIR}/${_vn_occt_dep}")
+                endif()
+            endforeach()
+        endif()
+        set(VN_OCCT_RUNTIME_DLLS "${VN_OCCT_RUNTIME_DLLS}" CACHE INTERNAL "OpenCASCADE runtime DLLs to deploy")
+    endif()
+
     message(STATUS "OpenCASCADE found - B-rep backends enabled")
 else()
     set(VN_HAS_OCCT FALSE CACHE INTERNAL "OpenCASCADE was found")
@@ -68,21 +86,19 @@ function(vn_link_opencascade target module_macro)
     # Runtime: the modules are shared libraries, so anything that links the backend has to find them when it runs.
     # Windows: the modules are DLLs and vcpkg's applocal step only runs when the project is configured with its
     # toolchain, which a build that merely points OpenCASCADE_DIR at an installed tree is not, so the OCCT runtime is
-    # copied next to the target instead. All targets share one output directory and the copy is `copy_if_different`,
-    # so calling this from several modules is cheap.
+    # copied next to the target instead. VN_OCCT_RUNTIME_DLLS is the TK modules plus the third-party runtime DLLs
+    # the probe above appends (FreeType's closure). All targets share one output directory and the copy is
+    # `copy_if_different`, so calling this from several modules is cheap.
     # Unix: the libraries stay in the OCCT installation and the backend targets name that directory in their RPATH
     # (old dtags, inherited by the modules' own dependencies), so a program that links vn::Brep / vn::BrepIO (or a
     # plugin that links them) starts from the build or install tree without LD_LIBRARY_PATH. The project's
     # `CMAKE_BUILD_WITH_INSTALL_RPATH` is ON, so INSTALL_RPATH covers both trees; the existing `$ORIGIN` entries stay
     # in front so the Vine libraries themselves are still found first.
     if(WIN32)
-        if(VN_OCCT_BINARY_DIR)
-            file(GLOB VN_OCCT_RUNTIME_DLLS "${VN_OCCT_BINARY_DIR}/TK*.dll")
-            if(VN_OCCT_RUNTIME_DLLS)
-                add_custom_command(TARGET ${target} POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${VN_OCCT_RUNTIME_DLLS} $<TARGET_FILE_DIR:${target}>
-                    COMMENT "Copying OpenCASCADE runtime next to ${target}")
-            endif()
+        if(VN_OCCT_RUNTIME_DLLS)
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${VN_OCCT_RUNTIME_DLLS} $<TARGET_FILE_DIR:${target}>
+                COMMENT "Copying OpenCASCADE runtime next to ${target}")
         endif()
     elseif(UNIX AND VN_OCCT_LIBRARY_DIR)
         get_target_property(_vn_occt_rpath ${target} INSTALL_RPATH)

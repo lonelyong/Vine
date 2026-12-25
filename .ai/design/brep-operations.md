@@ -99,10 +99,13 @@ PRIVATE is the point: a consumer of `vn::Brep` does not inherit OpenCASCADE (`G1
 The `BRepPrimAPI_*` classes used by construction live in `TKPrim`, which joins the helper's base module list;
 `BOOLEANS` (`TKBO` / `TKBool`) stays reserved for code that actually does booleans.
 
-Runtime deployment is part of the same helper: on Windows the OCCT DLLs are copied next to the backend targets (a
-build that points `OpenCASCADE_DIR` at an installed tree does not get vcpkg's applocal step), and on Unix the backend
-targets keep the OCCT library directory in an inherited `DT_RPATH` (`-Wl,--disable-new-dtags`): the OCCT modules
-carry no RUNPATH of their own, so a `DT_RUNPATH` there would resolve only the direct dependencies and leave
+Runtime deployment is part of the same helper: on Windows the OCCT runtime closure is copied next to the backend
+targets (a build that points `OpenCASCADE_DIR` at an installed tree does not get vcpkg's applocal step). The closure
+(`VN_OCCT_RUNTIME_DLLS`) is the `TK*.dll` modules plus, when OCCT was built with FreeType
+(`OpenCASCADE_WITH_FREETYPE`), FreeType's runtime chain beside them (`freetype.dll` and its `libpng16` / `z` / `bz2`
+/ `brotli` dependencies): `TKService` imports `freetype.dll` and the modules alone fail to load without it. On Unix
+the backend targets keep the OCCT library directory in an inherited `DT_RPATH` (`-Wl,--disable-new-dtags`): the OCCT
+modules carry no RUNPATH of their own, so a `DT_RUNPATH` there would resolve only the direct dependencies and leave
 `TKShHealing` and the rest of the transitive modules unresolved. `CMAKE_BUILD_WITH_INSTALL_RPATH` is on project-wide,
 so build and install trees share the one property; the `$ORIGIN` entries stay in front so the Vine libraries are
 still found first.

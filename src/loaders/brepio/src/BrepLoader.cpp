@@ -66,9 +66,26 @@ bool drain(std::istream& in, std::string& out)
 }
 
 /**
+ * @brief The path bytes the OpenCASCADE readers expect: UTF-8.
+ *
+ * @details
+ * - The readers decode a `const char*` path as UTF-8 on Windows (`OSD_OpenStream` builds the UTF-16 path from it), so
+ *   the platform's ANSI narrow encoding (`std::filesystem::path::string()`) turns a name outside that code page into
+ *   a path the reader cannot find. `MeshLoader` hands Assimp `u8string()` for the same reason.
+ *
+ * @param file_path The path to spell; borrowed.
+ * @return The UTF-8 bytes, NUL-terminated for the readers' `const char*` parameter.
+ */
+std::string readerPath(const std::filesystem::path& file_path)
+{
+    const std::u8string utf8 = file_path.u8string();
+    return std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size());
+}
+
+/**
  * @brief Reads a solid from a file with the reader the format names.
  *
- * @param file_path The file to read.
+ * @param file_path The file to read, as UTF-8 bytes.
  * @param format The format to parse as.
  * @return The shape; null when the reader could not produce one.
  */
@@ -233,7 +250,7 @@ vn::io::Result<vn::sptr<vn::models::BrepShape>> BrepLoader::load(const std::file
 
 #if defined(VN_BREPIO_HAS_OCCT)
     // The readers take a path; the fingerprint pass above already paid for reading the bytes.
-    const auto loaded = wrap(readFile(file_path.string(), format));
+    const auto loaded = wrap(readFile(readerPath(file_path), format));
     if (!loaded) {
         return loaded;
     }

@@ -196,7 +196,8 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
   `createSource(shape, format)`.
 - **Constraints/requirements/acceptance**: `C6`, `R2`, `R4`, `T6`.
 - **Caveats**: the format of a stream is mandatory - OCCT's reader picks by format and does not sniff the content the
-  way assimp does.
+  way assimp does. The path entry hands the OCCT readers the path's UTF-8 bytes (`OSD_OpenStream` decodes a `const
+  char*` path as UTF-8 on Windows, as `MeshLoader` already does for Assimp), never the ANSI `path::string()` (`P6`).
 
 ### 3.1.5 F5 `BrepShape` ownership
 
@@ -312,6 +313,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | P3 | assuming `createSource(mesh, Gltf)` writes record by record, when in fact the first pull holds the whole file in memory | `T5` pins only STL's exact length and record-by-record behaviour | state it per format in the `createSource()` comment |
 | P4 | adding a singleton back to save one local object | review rejects it on `G4` | 2.3 is a design decision |
 | P5 | flattening once yourself and then handing a transformed scene to assimp ⇒ STL/PLY are transformed twice | export a model with a translation and read it back: the bounding box is offset by double | the scene stores local transforms only, and flattening is done by the writer alone (`stl`/`ply` already force it) |
+| P6 | handing an OCCT reader `path.string()` (the ANSI code page) instead of UTF-8 bytes: on Windows the reader decodes `const char*` as UTF-8, so a path outside the ANSI code page cannot be opened and the load fails `InvalidData` in milliseconds | `BrepIoTest.ReadsAndWritesANonAsciiPath`; a model with a Chinese name fails like a missing file | spell the path with `u8string()` (`readerPath()`), the same way `MeshLoader` hands Assimp `u8string()` |
 
 ## 7. Rejected Options
 
@@ -341,6 +343,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | T7 | `Model` → STL: a node with translation/scaling is exported and read back, and the bounding box equals the world-space result (the transform is applied exactly once), with materials and hierarchy dropped | `MeshIoTest.ModelToStlAppliesTransformsOnce` |
 | T8 | `BrepShape` with no shape set has `isValid()` false; `setShape({})` clears it | `BrepIoTest.AnEmptyShapeIsNotValid` |
 | T9 | OCCT round trip: box → STEP / IGES / BREP → read back `isValid`; a stream entry of the same bytes hits the same cache | `BrepIoTest.ExportsABoxAndReadsItBack` |
+| T11 | a non-ASCII directory and file name round-trip through STEP / IGES / BREP, the same as an ASCII path | `BrepIoTest.ReadsAndWritesANonAsciiPath` |
 | T10 | the list IS the table: no `Unknown`, no duplicate, one entry per extension, and each row's own extension leads back to it (`C1`) | `MeshIoTest.TheFormatListIsTheTable` |
 
 ## 9. Status and Evolution

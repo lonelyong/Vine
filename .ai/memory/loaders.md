@@ -98,9 +98,15 @@ therefore never see them and are never forced to build them.
 - An iobase trap (a real defect, fixed): libzip does not support seeking in **compressed** entries, and one
   refused seek poisons the reader — `zip_file_is_seekable()` branches, and an unseekable entry is reopened
   with `zip_fopen_index` (see `../design/iobase-vfs-design.md`).
-- **OCCT runtime deployment belongs to `vn_link_opencascade` (2026-12-25)**: Windows copies `TK*.dll` next to the
-  backend targets when `VN_OCCT_BINARY_DIR` exists (a build pointing `OpenCASCADE_DIR` at an installed tree gets no
-  vcpkg applocal step); Unix appends `VN_OCCT_LIBRARY_DIR` to the backend targets' `INSTALL_RPATH` with
+- **OCCT runtime deployment belongs to `vn_link_opencascade` (2026-12-25)**: Windows copies the OCCT runtime
+  closure next to the backend targets when `VN_OCCT_BINARY_DIR` exists, built into `VN_OCCT_RUNTIME_DLLS`: the
+  `TK*.dll` modules plus, when `OpenCASCADE_WITH_FREETYPE`, FreeType's runtime closure beside them (`freetype.dll`,
+  `libpng16.dll`, `z.dll`, `bz2.dll`, `brotlidec.dll`, `brotlicommon.dll`) when present. `TK*.dll` alone is not
+  enough: `TKService.dll` (reached through `TKXCAF`, behind `TKDESTEP` / `TKDEIGES`) imports `freetype.dll`, so
+  `LoadLibrary` fails with error 126, and because discovery read the metadata blob without mapping the module the
+  first symptom is the *plugin* refusing to load (the meshstudio product plugin, once its kit linked `vn::BrepIO`).
+  A build pointing `OpenCASCADE_DIR` at an installed tree gets no vcpkg applocal step. Unix appends
+  `VN_OCCT_LIBRARY_DIR` to the backend targets' `INSTALL_RPATH` with
   `-Wl,--disable-new-dtags`. The old-dtags switch is load-bearing: the OCCT `.so` files carry no RUNPATH of their
   own, so plain `DT_RUNPATH` resolves only their direct dependencies and `ldd build/bin/meshstudio` still reports
   `libTKShHealingd.so.8.0` / `libTKG3dd.so.8.0` missing; `DT_RPATH` is inherited down the loader chain and finds
@@ -118,6 +124,9 @@ therefore never see them and are never forced to build them.
   the current baseline → still a rebuild, and the rebuild also needs vcpkg to download CMake 4.4.3 itself (SSL
   does not work on this machine); and manifest mode **deletes every undeclared package** in
   `VCPKG_INSTALLED_DIR` (measured: it listed hundreds of "will be removed" for boost/opencv/pcl).
+- **OCCT readers take UTF-8 path bytes on Windows** (`OSD_OpenStream` decodes `const char*` as UTF-8), so `BrepLoader`
+  hands them `path.u8string()` bytes (`readerPath()`), never `path.string()` (the ANSI code page): the latter makes a
+  Chinese-named STEP fail as `InvalidData` in ~0.5 s (fixed 2026-12-25; `BrepIoTest.ReadsAndWritesANonAsciiPath`).
 - **To do**: `.3ds`/`.x`/`.x3d` are not in the table; PLY has no native per-record write (both go through
   assimp's whole-image write).
 
