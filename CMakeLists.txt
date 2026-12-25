@@ -105,6 +105,13 @@ include(VineTranslate)
 include(VineGlslang)
 vn_provide_glslang()
 
+# vn_provide_zlib(): the ONE zlib provisioning decision, and the owner of the ZLIB::ZLIB target (see
+# cmake/VineZlib.cmake). Called at the TOP LEVEL, before the OpenCASCADE probe: the probe's FreeType dependency calls
+# find_dependency(ZLIB), and a lookup that ran first with the vcpkg toolchain active would resolve ZLIB to vcpkg's zlib
+# for the whole build while the modules bake in the fetched zlibstatic (duplicate symbols at link time).
+include(VineZlib)
+vn_provide_zlib()
+
 # vn_link_opencascade(): the ONE OpenCASCADE probe for the B-rep backend (see cmake/VineOpenCASCADE.cmake). Included at
 # the TOP LEVEL on purpose: an IMPORTED target is directory-scoped, so one created inside the module that runs
 # find_package first (brep) would be invisible to brepio and the tests, which would then link plain library names and

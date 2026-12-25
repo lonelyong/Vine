@@ -110,13 +110,20 @@ therefore never see them and are never forced to build them.
   refused seek poisons the reader — `zip_file_is_seekable()` branches, and an unseekable entry is reopened
   with `zip_fopen_index` (see `../design/iobase-vfs-design.md`).
 - **OCCT runtime deployment belongs to `vn_link_opencascade` (2026-12-25)**: Windows copies the OCCT runtime
-  closure next to the backend targets when `VN_OCCT_BINARY_DIR` exists, built into `VN_OCCT_RUNTIME_DLLS`: the
-  `TK*.dll` modules plus, when `OpenCASCADE_WITH_FREETYPE`, FreeType's runtime closure beside them (`freetype.dll`,
-  `libpng16.dll`, `z.dll`, `bz2.dll`, `brotlidec.dll`, `brotlicommon.dll`) when present. `TK*.dll` alone is not
-  enough: `TKService.dll` (reached through `TKXCAF`, behind `TKDESTEP` / `TKDEIGES`) imports `freetype.dll`, so
-  `LoadLibrary` fails with error 126, and because discovery read the metadata blob without mapping the module the
-  first symptom is the *plugin* refusing to load (the meshstudio product plugin, once its kit linked `vn::BrepIO`).
-  A build pointing `OpenCASCADE_DIR` at an installed tree gets no vcpkg applocal step. Unix appends
+  closure next to the backend targets through `cmake/VineDeployOCCT.cmake` (POST_BUILD), choosing the directory by
+  `$<CONFIG>`: `VN_OCCT_RUNTIME_DIR_DEBUG` (`<prefix>/debug/bin` when present) for Debug, `VN_OCCT_RUNTIME_DIR_RELEASE`
+  (`OpenCASCADE_BINARY_DIR`) otherwise. The closure is `TK*.dll` plus, when `OpenCASCADE_WITH_FREETYPE`, FreeType's
+  runtime closure beside them, probed in both spellings (`freetype`/`freetyped`, `libpng16`/`libpng16d`, `z`/`zd`,
+  `bz2`/`bz2d`, `brotlidec`, `brotlicommon`). `TK*.dll` alone is not enough: `TKService.dll` (reached through
+  `TKXCAF`, behind `TKDESTEP` / `TKDEIGES`) imports the FreeType DLL, so `LoadLibrary` fails with error 126, and
+  because discovery read the metadata blob without mapping the module the first symptom is the *plugin* refusing to
+  load (the meshstudio product plugin, once its kit linked `vn::BrepIO`). The per-configuration choice is
+  load-bearing: copying the Release DLLs into a Debug output directory loads a Release OCCT into a Debug-CRT
+  process, and memory an OCCT DLL allocates for a member whose destructor is inline in an OCCT header
+  (`Poly_Connect` -> `NCollection_PackedMap::Clear`) is freed through the wrong CRT heap - the debug CRT stops with
+  `STATUS_BREAKPOINT` in `free_dbg` on the first `operator delete` (crashed MeshStudio Debug in
+  `appendFaceNormals` / `Tessellation.cpp:149`). A build pointing `OpenCASCADE_DIR` at an installed tree gets no
+  vcpkg applocal step. Unix appends
   `VN_OCCT_LIBRARY_DIR` to the backend targets' `INSTALL_RPATH` with
   `-Wl,--disable-new-dtags`. The old-dtags switch is load-bearing: the OCCT `.so` files carry no RUNPATH of their
   own, so plain `DT_RUNPATH` resolves only their direct dependencies and `ldd build/bin/meshstudio` still reports
@@ -125,10 +132,12 @@ therefore never see them and are never forced to build them.
   the `.so` files into `build/lib` / `build/bin`.
 - **Manifest mode and the global install cannot be combined**: the manifest was renamed `_vcpkg.json` (CMake /
   vcpkg only recognise `vcpkg.json`, so renaming it turns manifest mode off), and the dependency declarations
-  stay inside for CI; this machine's `CMAKE_TOOLCHAIN_FILE=F:/vcpkg/scripts/buildsystems/vcpkg.cmake` is written
-  in `.vscode/settings.json`'s `cmake.configureSettings` → classic mode, using the global install under
-  `VCPKG_INSTALLED_DIR` (default `F:/vcpkg/installed`), and applocal copies the DLLs to the output directory,
-  so no manual copy is needed.
+  stay inside for CI; the machine uses `CMAKE_TOOLCHAIN_FILE=R:/vcpkg/scripts/buildsystems/vcpkg.cmake`, written
+  directly in `.vscode/settings.json`'s `cmake.configureSettings` → classic mode, using the global install under
+  `VCPKG_INSTALLED_DIR` (default `R:/vcpkg/installed`). With FetchContent still ON (`VN_USE_FETCHCONTENT` defaults
+  to ON), the toolchain only supplies the find_package-based dependencies (OpenCASCADE, glslang, Vulkan); the
+  zlib it installs would otherwise collide with the fetched zlib, which is why `vn_provide_zlib()` publishes a
+  GLOBAL `ZLIB::ZLIB` at the top level before the OpenCASCADE probe (see `cmake/VineZlib.cmake`).
   Why it cannot be called `vcpkg.json` again: it would re-resolve against `builtin-baseline` (opencascade
   resolves to 8.0.1#0) while the global install is 8.0.0#0; `overrides` can pin 8.0.0 back, but the dependency
   chain (`freetype` `libpng` `zlib` `brotli` `bzip2` `opengl*` `egl-registry` `vcpkg-cmake*`) is all newer in

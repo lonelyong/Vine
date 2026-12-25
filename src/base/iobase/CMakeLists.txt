@@ -4,36 +4,11 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 include(FetchContent)
 if(VN_USE_FETCHCONTENT)
-    # madler/zlib always defines both a shared and a static target; the patch
-    # removes the shared one so only zlibstatic is built and listed.
-    FetchContent_Declare(zlib
-        GIT_REPOSITORY https://github.com/madler/zlib.git
-        GIT_TAG        v1.3.1
-        PATCH_COMMAND  "${CMAKE_COMMAND}"
-                        -DZLIB_CMAKE_FILE=${CMAKE_BINARY_DIR}/_deps/zlib-src/CMakeLists.txt
-                        -P ${CMAKE_SOURCE_DIR}/cmake/patches/ZlibStaticOnly.cmake
-    )
-    set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE) # No example executables.
-    set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)     # zlib is baked into IOBase; do not install it.
-    FetchContent_MakeAvailable(zlib)
-
-    # libzip's find_package(ZLIB) must resolve to the zlib built above. FindZLIB
-    # skips its search when ZLIB_LIBRARY is preset and keeps an existing ZLIB::ZLIB
-    # target, so point both at zlibstatic.
-    # zlib.h lives in the source dir but its generated zconf.h lives in the build
-    # dir; consumers such as assimp do INCLUDE_DIRECTORIES(${ZLIB_INCLUDE_DIR}),
-    # so both directories must be on the include path or `#include "zconf.h"`
-    # fails to compile.
-    set(ZLIB_INCLUDE_DIR "${zlib_BINARY_DIR};${zlib_SOURCE_DIR}" CACHE PATH "" FORCE)
-    set(ZLIB_LIBRARY zlibstatic CACHE FILEPATH "" FORCE)
-    # Mark ZLIB as found to prevent find_package(ZLIB) from searching for system zlib
-    set(ZLIB_FOUND TRUE CACHE BOOL "" FORCE)
-    if(NOT TARGET ZLIB::ZLIB)
-        add_library(ZLIB::ZLIB ALIAS zlibstatic)
-    endif()
-
-    # libzip-ng: static zip library only (no tools, tests, fuzzers, examples,
-    # documentation or install rules).
+    # zlib comes from vn_provide_zlib() (cmake/VineZlib.cmake), called at the top level before the OpenCASCADE probe:
+    # it publishes zlibstatic, the ZLIB_* cache variables and a GLOBAL ZLIB::ZLIB target, so libzip's
+    # find_package(ZLIB) below resolves to the fetched zlib instead of whatever the toolchain installs. This module
+    # only links zlibstatic (see the bottom of this file). libzip-ng: static zip library only (no tools, tests,
+    # fuzzers, examples, documentation or install rules).
     FetchContent_Declare(libzip
         GIT_REPOSITORY https://github.com/nih-at/libzip.git
         GIT_TAG        v1.11.4
@@ -53,8 +28,7 @@ if(VN_USE_FETCHCONTENT)
     set(ENABLE_COMMONCRYPTO OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(libzip)
 
-    # Group every third-party target under the third_party solution folder.
-    vn_group_targets_folder(${zlib_SOURCE_DIR} third_party)
+    # Group the third-party target under the third_party solution folder (zlib is grouped by VineZlib.cmake).
     vn_group_targets_folder(${libzip_SOURCE_DIR} third_party)
 else()
     # Consume zlib and libzip from vcpkg or a local install.
