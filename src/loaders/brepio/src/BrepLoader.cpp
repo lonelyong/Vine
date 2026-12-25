@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <exception>
 #include <span>
 #include <string>
 #include <utility>
@@ -20,6 +21,7 @@
 #    include <IFSelect_ReturnStatus.hxx>
 #    include <IGESControl_Reader.hxx>
 #    include <Message_ProgressIndicator.hxx>
+#    include <Message_ProgressRange.hxx>
 #    include <STEPControl_Reader.hxx>
 #    include <TopoDS_Shape.hxx>
 #    include <XSControl_Reader.hxx>
@@ -27,40 +29,41 @@
 
 VN_BREPIO_NS_BEGIN
 
+#if defined(VN_BREPIO_HAS_OCCT)
+
 namespace
 {
 
 /**
- * @brief Whether this build links the OpenCASCADE backend.
+ * @brief Share of a read's scale the parse owns; the translation takes the rest.
  *
- * One switch decides the whole module's capability: without a backend there is nothing to parse or write, so
- * supportedExtensions() stays empty and every load answers IoError::Unsupported. formatFromPath() keeps naming the
- * formats, because the format is a fact and the ability to read it is not.
+ * @details
+ * - A STEP parse fills this share by the bytes its scanner pulls through `CountingStreamBuf`, so it reports while it
+ *   runs; an IGES parse reports the share as one step when the read returns. On a 112 MB assembly the parse took
+ *   7.7 s against 48.3 s of translation, which is why the parse owns the smaller part.
  */
-#if defined(VN_BREPIO_HAS_OCCT)
-constexpr bool kBackendAvailable = true;
-#else
-constexpr bool kBackendAvailable = false;
-#endif
+constexpr double kParseShare = 0.15;
 
-} // namespace
+/// Bytes a stream drain moves per read before it checks the caller's cancellation again.
+constexpr std::size_t kDrainChunk = 64U * 1024U;
 
-#if defined(VN_BREPIO_HAS_OCCT)
+/// Document name the STEP reader reports in its diagnostics for a stream, which carries no file name.
+constexpr const char* kStepStreamName = "model.step";
 
-namespace
-{
+/// Document name handed to the IGES reader for a stream; OCCT 8's IGES library has no stream read and refuses it.
+constexpr const char* kIgesStreamName = "model.igs";
 
 /**
- * @brief Reads a whole stream into a string, so the bytes can be fingerprinted and parsed.
+ * @brief Reads @p in to its end into @p out, stopping between chunks when @p scope is cancelled.
  *
- * @param in    The stream to read; a failing stream ends the read.
+ * @param in    Stream to read; a failing stream ends the read.
  * @param out   Receives the bytes read so far, appended to what is already there.
- * @param scope The stage whose cancellation ends the drain between 64 KiB chunks.
+ * @param scope The stage whose cancellation ends the drain.
  * @return true when the stream reached its end or the caller asked to stop, false when it broke.
  */
-bool drain(std::istream& in, std::string& out, const vn::progress::ProgressScope& scope)
+bool drainStream(std::istream& in, std::string& out, const vn::progress::ProgressScope& scope)
 {
-    std::array<char, 64U * 1024U> chunk{};
+    std::array<char, kDrainChunk> chunk{};
     while (!scope.isCancelled()) {
         in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
         const std::streamsize got = in.gcount();
@@ -68,59 +71,45 @@ bool drain(std::istream& in, std::string& out, const vn::progress::ProgressScope
             out.append(chunk.data(), static_cast<std::size_t>(got));
         }
         if (got < static_cast<std::streamsize>(chunk.size())) {
-            break;
+            break; // the end, or a source that broke - gcount() stops the loop either way
         }
     }
     return !in.bad();
 }
 
 /**
- * @brief The path bytes the OpenCASCADE readers expect: UTF-8.
+ * @brief Returns @p file_path as the UTF-8 bytes the OpenCASCADE readers expect.
  *
  * @details
- * - The readers decode a `const char*` path as UTF-8 on Windows (`OSD_OpenStream` builds the UTF-16 path from it), so
- *   the platform's ANSI narrow encoding (`std::filesystem::path::string()`) turns a name outside that code page into
- *   a path the reader cannot find. `MeshLoader` hands Assimp `u8string()` for the same reason.
+ * - The readers decode a `const char*` path as UTF-8 on Windows (`OSD_OpenStream` builds the UTF-16 path from it),
+ *   so the platform's ANSI narrow encoding (`std::filesystem::path::string()`) turns a name outside that code page
+ *   into a path the reader cannot find. `MeshLoader` hands Assimp `u8string()` for the same reason.
  *
- * @param file_path The path to spell; borrowed.
- * @return The UTF-8 bytes, NUL-terminated for the readers' `const char*` parameter.
+ * @param file_path Path to encode; borrowed.
+ * @return The bytes; `c_str()` is NUL-terminated for the readers' `const char*` parameter.
  */
-std::string readerPath(const std::filesystem::path& file_path)
+std::string utf8Path(const std::filesystem::path& file_path)
 {
     const std::u8string utf8 = file_path.u8string();
     return std::string(reinterpret_cast<const char*>(utf8.data()), utf8.size());
 }
 
 /**
- * @brief Share of a B-rep load's scale the OCCT parse owns before the translation takes the rest.
+ * @brief Streambuf wrapper that reports the bytes a reader pulls into a progress stage.
  *
  * @details
- * - The parse's share is filled by the bytes the reader pulls from the stream it is handed (`CountingStreamBuf`): a
- *   STEP file's parse follows the scanner's block reads, so the share advances with the file while the parse runs.
- *   IGES has no stream read in OCCT 8's work library, so its parse reports the share as one step when it returns.
- * - On a 112 MB assembly the parse took 7.7 s against 48.3 s of translation, which is why the parse owns the smaller
- *   part.
- */
-constexpr double kParseShare = 0.15;
-
-/**
- * @brief Wraps another stream buffer so every byte pulled through it advances @p stage.
- *
- * @details
- * - OCCT's STEP reader parses through the `std::istream` it is handed: its scanner pulls the document block by
- *   block while it parses, so counting the bytes handed out reports the parse while it runs instead of in one step
- *   after it returns. A block read reports its length at once; a byte pulled one at a time reports 1.
+ * - OCCT's STEP reader parses through the `std::istream` it is handed: its scanner pulls the document block by block,
+ *   so counting the bytes passed out reports the parse while it runs instead of in one step after it returns.
  * - Nothing is buffered here: the wrapper holds no get area, so `sgetc()` peeks the inner buffer's current byte and
- *   `sbumpc()` consumes it through `uflow()`. `seekoff()` / `seekpos()` forward to the inner buffer and report
- *   nothing, because a seek consumes no content.
+ *   `sbumpc()` consumes it through `uflow()`. Seeks forward to the inner buffer; a seek consumes no content.
  */
 class CountingStreamBuf final : public std::streambuf {
   public:
     /**
-     * @brief Creates the wrapper that reports the pulled bytes into @p stage.
+     * @brief Creates the wrapper that reports the bytes pulled from @p inner into @p stage.
      *
      * @param inner The buffer the reader pulls from; borrowed, and must outlive the wrapper.
-     * @param stage The parse's stage the pulled bytes report into; borrowed, and must outlive the wrapper.
+     * @param stage The parse stage the pulled bytes report into; borrowed, and must outlive the wrapper.
      */
     CountingStreamBuf(std::streambuf* inner, vn::progress::ProgressScope& stage) noexcept
       : inner_(inner)
@@ -153,7 +142,7 @@ class CountingStreamBuf final : public std::streambuf {
     }
 
     /**
-     * @brief Moves @p count bytes out of the inner buffer and reports the count the inner buffer moved.
+     * @brief Moves up to @p count bytes out of the inner buffer and reports the count the inner buffer moved.
      *
      * @param out   Destination buffer; receives the bytes moved.
      * @param count Bytes asked for.
@@ -199,22 +188,22 @@ class CountingStreamBuf final : public std::streambuf {
 };
 
 /**
- * @brief Bridges OpenCASCADE's progress indicator to a Vine progress stage.
+ * @brief Bridges OpenCASCADE's progress indicator to a Vine progress scope.
  *
  * @details
- * - OCCT reports its position on [0, 1] through Show(); the stage adopts the delta since the last report as its next
- *   step, so a stage whose local length is 1.0 follows OCCT's scale directly.
- * - UserBreak() is what OCCT's progress scopes poll between work items; forwarding the stage's cancellation makes
+ * - `Show()` receives OCCT's position on [0, 1]; the stage adopts the delta since the last report as its next step,
+ *   so a stage with local length 1.0 follows OCCT's scale directly.
+ * - `UserBreak()` is what OCCT's progress scopes poll between work items; forwarding the stage's cancellation makes
  *   `TransferRoots` / `BRepTools::Read` stop on the caller's request instead of running to the end.
- * - Show() runs under the OCCT indicator's own mutex, so the stage sees one call at a time; UserBreak() may be
- *   polled concurrently and reads only the indicator's stop state.
+ * - `Show()` runs under OCCT's own indicator lock, so the stage sees one call at a time; `UserBreak()` may be polled
+ *   concurrently and only reads the cancellation state.
  */
 class OcctProgress final : public Message_ProgressIndicator {
   public:
     /**
      * @brief Creates the indicator that reports into @p stage.
      *
-     * @param stage The stage the translation's progress is reported into; borrowed, and must outlive the indicator.
+     * @param stage The scope the read's progress is reported into; borrowed, and must outlive the indicator.
      */
     explicit OcctProgress(vn::progress::ProgressScope& stage) noexcept
       : stage_(stage)
@@ -225,7 +214,7 @@ class OcctProgress final : public Message_ProgressIndicator {
      * @brief Reports OCCT's current position as the next step of the stage.
      *
      * @param theScope The OCCT scope that advanced; ignored, the indicator's own position is the reported value.
-     * @param isForce  Whether OCCT forces an update; ignored, every new position is worth reporting.
+     * @param isForce  Whether OCCT forces an update; ignored, every new position is reported.
      */
     void Show(const Message_ProgressScope& theScope, const bool isForce) override
     {
@@ -251,124 +240,121 @@ class OcctProgress final : public Message_ProgressIndicator {
     }
 
   private:
-    vn::progress::ProgressScope& stage_;           ///< Borrowed stage the translation reports into.
-    double                       reported_{ 0.0 }; ///< Last OCCT position already reported to the stage.
+    vn::progress::ProgressScope& stage_;           ///< Borrowed scope the read's progress is reported into.
+    double                       reported_{ 0.0 }; ///< Last OCCT position already reported to the scope.
 };
 
 /**
- * @brief Translates every root of @p reader over the rest of @p scope and answers the shape.
+ * @brief Parses a document with @p reader and translates its roots, splitting @p scope into parse and translation.
  *
  * @details
- * - The translation owns `1 - kParseShare` of @p scope and follows OCCT's own progress through `OcctProgress`,
- *   whose break check forwards the stage's cancellation.
- * - A null result means the translation produced no shape or the caller asked to stop; the caller tells the two
- *   apart by asking @p scope whether it was cancelled.
+ * - The parse owns `kParseShare` of @p scope and is handed a stage whose local length is @p parse_length, so a reader
+ *   that knows how many bytes it pulls can report them as it goes (`CountingStreamBuf`); a reader that reports
+ *   nothing inside the call leaves the whole share to be reported when it returns.
+ * - The translation owns the rest and follows OCCT's position through `OcctProgress`. A stop seen inside the
+ *   translation returns an empty shape: a partial translation is not a solid to hand out.
  *
- * @param reader The reader whose loaded model is translated.
- * @param scope  The load's stage the parse and the translation report into.
- * @return The translated shape; null when the translation produced none or the caller asked to stop.
+ * @param reader       The reader whose parsed document is translated.
+ * @param scope        The load's reporting band.
+ * @param parse_length Local length of the parse stage: bytes pulled, or 1.0 when the parse reports one step.
+ * @param parse        Parses the document into @p reader and reports into the stage it is handed; returns true on
+ *                     success.
+ * @return The translated shape; empty when the parse or the translation produced none or the caller asked to stop.
  */
-TopoDS_Shape transferRoots(XSControl_Reader& reader, vn::progress::ProgressScope& scope)
+template <typename Parse>
+TopoDS_Shape parseAndTranslate(XSControl_Reader& reader, vn::progress::ProgressScope& scope, double parse_length, Parse&& parse)
 {
-    vn::progress::ProgressScope transfer_stage(scope.next(1.0 - kParseShare), {}, 1.0);
-    OcctProgress                progress(transfer_stage);
+    if (scope.isCancelled()) {
+        return {};
+    }
+
+    vn::progress::ProgressScope parse_stage(scope.next(kParseShare), {}, parse_length);
+    const bool                  parsed = parse(parse_stage);
+    parse_stage.complete(); // whatever the parse did not report while running reports when it returns
+    if (!parsed || scope.isCancelled()) {
+        return {};
+    }
+
+    vn::progress::ProgressScope translate_stage(scope.next(1.0 - kParseShare), {}, 1.0);
+    OcctProgress                progress(translate_stage);
     reader.TransferRoots(progress.Start());
-    if (transfer_stage.isCancelled()) {
+    if (translate_stage.isCancelled()) {
         return {}; // OCCT stopped on the break check; a partial shape is not an answer to hand out
     }
     return reader.OneShape();
 }
 
 /**
- * @brief Parses @p in with @p reader over a byte-counted parse stage, then translates the roots.
+ * @brief Reads a STEP document from @p in and translates it.
  *
  * @details
- * - The parse owns `kParseShare` of @p scope and reports the bytes @p reader pulls out of @p in through
- *   `CountingStreamBuf`, so the share advances with the document while it is parsed. A @p byte_length of 0 means the
- *   length is unknown: the parse then reports its share as one step when it returns.
- * - The translation takes the rest of @p scope through transferRoots().
- * - A null shape means the read or the translation produced none, or the caller stopped it; the caller tells the two
- *   apart by asking @p scope whether it was cancelled.
+ * - A known @p byte_length makes the bytes the scanner pulls through `CountingStreamBuf` the parse stage's scale, so
+ *   the parse share reports while the document is scanned; 0 means unknown, and the share reports as one step.
  *
- * @param reader      The reader that parses the document.
- * @param name        The document name the reader reports in its diagnostics.
- * @param in          The stream to parse; borrowed, and its buffer is wrapped for the parse's duration.
- * @param byte_length The document's length in bytes; 0 when unknown.
- * @param scope       The load's stage the parse and the translation report into.
- * @return The translated shape; null when the read failed, the shape is empty or the caller asked to stop.
+ * @param in          Stream holding the document.
+ * @param name        Document name the reader reports in its diagnostics.
+ * @param byte_length Document length in bytes; 0 when unknown.
+ * @param scope       The load's reporting band.
+ * @return The translated shape; empty when the parse or the translation failed or the caller asked to stop.
  */
-TopoDS_Shape parseStreamAndTransfer(XSControl_Reader& reader, const char* name, std::istream& in,
-                                    std::uint64_t byte_length, vn::progress::ProgressScope& scope)
+TopoDS_Shape readStep(std::istream& in, const char* name, std::uint64_t byte_length, vn::progress::ProgressScope& scope)
+{
+    STEPControl_Reader reader;
+    const double       parse_length = byte_length > 0U ? static_cast<double>(byte_length) : 1.0;
+    return parseAndTranslate(reader, scope, parse_length, [&](vn::progress::ProgressScope& parse_stage) {
+        if (byte_length == 0U) {
+            return reader.ReadStream(name, in) == IFSelect_RetDone; // no length to scale the parse share by
+        }
+        CountingStreamBuf counted(in.rdbuf(), parse_stage);
+        std::istream      stream(&counted);
+        return reader.ReadStream(name, stream) == IFSelect_RetDone;
+    });
+}
+
+/**
+ * @brief Reads a BREP document through OCCT's own progress-aware reader.
+ *
+ * @details
+ * - A BREP read has no separate translation phase: `BRepTools::Read` receives @p scope's range directly and reports
+ *   its read through the progress indicator. A failed read leaves the shape null.
+ *
+ * @tparam Read Callable starting the read: `(TopoDS_Shape&, BRep_Builder&, const Message_ProgressRange&)`.
+ *
+ * @param scope The load's reporting band.
+ * @param read  Starts the read into the shape, builder and progress range it is handed.
+ * @return The shape; empty when the read failed or the caller asked to stop.
+ */
+template <typename Read>
+TopoDS_Shape readBrep(vn::progress::ProgressScope& scope, Read&& read)
 {
     if (scope.isCancelled()) {
         return {};
     }
-
-    IFSelect_ReturnStatus status = IFSelect_RetFail;
-    {
-        vn::progress::ProgressScope parse_stage(scope.next(kParseShare), {},
-                                                byte_length > 0U ? static_cast<double>(byte_length) : 1.0);
-        if (byte_length > 0U) {
-            CountingStreamBuf counted(in.rdbuf(), parse_stage);
-            std::istream      stream(&counted);
-            status = reader.ReadStream(name, stream);
-        }
-        else {
-            status = reader.ReadStream(name, in);
-        }
-    }
-    if (status != IFSelect_RetDone || scope.isCancelled()) {
-        return {};
-    }
-    return transferRoots(reader, scope);
+    TopoDS_Shape shape;
+    BRep_Builder builder;
+    OcctProgress progress(scope);
+    read(shape, builder, progress.Start());
+    return shape;
 }
 
 /**
- * @brief Parses a document by path with @p reader and translates its roots.
+ * @brief Reads a solid from @p file_path with the reader @p format names.
  *
  * @details
- * - The reader opens the file itself and reports no progress inside the parse, so the parse owns `kParseShare` of
- *   @p scope as one step reported when it returns - the path OCCT 8's IGES work library allows.
- * - The translation takes the rest of @p scope through transferRoots().
- * - A null shape means the read or the translation produced none, or the caller stopped it; the caller tells the two
- *   apart by asking @p scope whether it was cancelled.
+ * - The path reaches OCCT as UTF-8 bytes (`utf8Path()`), never the ANSI `path::string()`, so a name outside the ANSI
+ *   code page still opens.
+ * - A STEP file is opened here and parsed through `readStep()` by the bytes scanned; an IGES file is read by the
+ *   reader's own `ReadFile`, which reports no progress inside the parse; a BREP file reads through `BRepTools::Read`
+ *   with OCCT's own progress range.
  *
- * @param reader The reader that parses the document.
- * @param read   Reads the document into @p reader and returns the OCCT read status.
- * @param scope  The load's stage the parse and the translation report into.
- * @return The translated shape; null when the read failed, the shape is empty or the caller asked to stop.
+ * @param file_path File to read.
+ * @param format    Format to parse as; not BrepFormat::Unknown.
+ * @param scope     The load's reporting band.
+ * @return The shape; empty when the reader produced none or the caller asked to stop.
  */
-template <typename ReadFunction>
-TopoDS_Shape parseAndTransfer(XSControl_Reader& reader, ReadFunction&& read, vn::progress::ProgressScope& scope)
+TopoDS_Shape readShapeFromFile(const std::filesystem::path& file_path, BrepFormat format, vn::progress::ProgressScope& scope)
 {
-    if (scope.isCancelled() || read() != IFSelect_RetDone) {
-        return {};
-    }
-    (void)scope.next(kParseShare); // one step for the parse: the reader reports no progress inside it
-    if (scope.isCancelled()) {
-        return {};
-    }
-    return transferRoots(reader, scope);
-}
-
-/**
- * @brief Reads a solid from a file with the reader the format names.
- *
- * @details
- * - A STEP file is opened here and parsed through `ReadStream` with `CountingStreamBuf` over its buffer, so the
- *   parse reports its share as bytes are pulled; IGES reads through the reader's own `ReadFile`; a BREP file reads
- *   through `BRepTools::Read` with OCCT's own progress range.
- * - The path is handed to OCCT as UTF-8 bytes (`readerPath()`), never the ANSI `path::string()`, so a path outside
- *   the ANSI code page still opens; the STEP stream is opened from the `std::filesystem::path` itself.
- *
- * @param file_path The file to read.
- * @param format    The format to parse as.
- * @param scope     The load's stage the parse and the translation report into.
- * @return The shape; null when the reader could not produce one or the caller asked to stop.
- */
-TopoDS_Shape readFile(const std::filesystem::path& file_path, BrepFormat format, vn::progress::ProgressScope& scope)
-{
-    const std::string path = readerPath(file_path);
+    const std::string utf8_path = utf8Path(file_path);
     switch (format) {
     case BrepFormat::Step: {
         std::ifstream file(file_path, std::ios::binary);
@@ -377,82 +363,102 @@ TopoDS_Shape readFile(const std::filesystem::path& file_path, BrepFormat format,
         }
         std::error_code size_ec;
         const auto      size = std::filesystem::file_size(file_path, size_ec);
-        STEPControl_Reader reader;
-        return parseStreamAndTransfer(reader, path.c_str(), file,
-                                      size_ec ? 0U : static_cast<std::uint64_t>(size), scope);
+        return readStep(file, utf8_path.c_str(), size_ec ? 0U : static_cast<std::uint64_t>(size), scope);
     }
     case BrepFormat::Iges: {
         IGESControl_Reader reader;
-        return parseAndTransfer(reader, [&] { return reader.ReadFile(path.c_str()); }, scope);
+        return parseAndTranslate(reader, scope, 1.0, [&](vn::progress::ProgressScope&) {
+            return reader.ReadFile(utf8_path.c_str()) == IFSelect_RetDone;
+        });
     }
-    case BrepFormat::Brep: {
-        if (scope.isCancelled()) {
-            return {};
-        }
-        TopoDS_Shape shape;
-        BRep_Builder builder;
-        OcctProgress progress(scope);
-        BRepTools::Read(shape, path.c_str(), builder, progress.Start()); // a failure leaves the shape null
-        return shape;
-    }
+    case BrepFormat::Brep:
+        return readBrep(scope, [&](TopoDS_Shape& shape, BRep_Builder& builder, const Message_ProgressRange& progress) {
+            BRepTools::Read(shape, utf8_path.c_str(), builder, progress);
+        });
     case BrepFormat::Unknown: break;
     }
     return {};
 }
 
 /**
- * @brief Reads a solid from a stream with the reader the format names.
+ * @brief Reads a solid from @p in with the reader @p format names.
  *
  * @details
- * - A STEP stream is parsed through `ReadStream` with `CountingStreamBuf` over its buffer and @p byte_length as the
- *   parse's scale, so the parse reports its share as bytes are pulled; IGES and BREP read through the reader's own
- *   stream entry (BREP with OCCT's progress range).
+ * - A STEP stream is parsed by `readStep()` with @p byte_length as the parse scale; a BREP stream reads through
+ *   `BRepTools::Read` with OCCT's own progress range. OCCT 8's IGES library has no stream read, so an IGES stream
+ *   yields no shape (the load answers InvalidData) - IGES is read from a path. Streams carry no file name, so the
+ *   readers see a synthetic document name.
  *
- * @param in          The stream holding the file.
- * @param byte_length The stream's content length in bytes; 0 when unknown.
- * @param format      The format to parse as.
- * @param scope       The load's stage the parse and the translation report into.
- * @return The shape; null when the reader could not produce one or the caller asked to stop.
+ * @param in          Stream to parse.
+ * @param byte_length Stream length in bytes; 0 when unknown.
+ * @param format      Format to parse as; not BrepFormat::Unknown.
+ * @param scope       The load's reporting band.
+ * @return The shape; empty when the reader produced none or the caller asked to stop.
  */
-TopoDS_Shape readStream(std::istream& in, std::uint64_t byte_length, BrepFormat format, vn::progress::ProgressScope& scope)
+TopoDS_Shape readShapeFromStream(std::istream& in, std::uint64_t byte_length, BrepFormat format, vn::progress::ProgressScope& scope)
 {
     switch (format) {
-    case BrepFormat::Step: {
-        STEPControl_Reader reader;
-        return parseStreamAndTransfer(reader, "model.step", in, byte_length, scope);
-    }
+    case BrepFormat::Step:
+        return readStep(in, kStepStreamName, byte_length, scope);
     case BrepFormat::Iges: {
         IGESControl_Reader reader;
-        return parseAndTransfer(reader, [&] { return reader.ReadStream("model.igs", in); }, scope);
+        // OCCT 8's IGES library has no stream read: ReadStream fails, so an IGES stream yields no shape.
+        return parseAndTranslate(reader, scope, 1.0, [&](vn::progress::ProgressScope&) {
+            return reader.ReadStream(kIgesStreamName, in) == IFSelect_RetDone;
+        });
     }
-    case BrepFormat::Brep: {
-        if (scope.isCancelled()) {
-            return {};
-        }
-        TopoDS_Shape shape;
-        BRep_Builder builder;
-        OcctProgress progress(scope);
-        BRepTools::Read(shape, in, builder, progress.Start()); // a failed read leaves the shape null
-        return shape;
-    }
+    case BrepFormat::Brep:
+        return readBrep(scope, [&](TopoDS_Shape& shape, BRep_Builder& builder, const Message_ProgressRange& progress) {
+            BRepTools::Read(shape, in, builder, progress);
+        });
     case BrepFormat::Unknown: break;
     }
     return {};
 }
 
 /**
- * @brief Wraps a shape the reader produced into the geometry handle the API hands out.
+ * @brief Answers the cached solid for @p fingerprint, or runs @p read_shape and stores the wrapped result.
  *
- * @param shape The shape; ownership moves into the returned solid.
- * @return The solid, or InvalidData when the reader produced nothing.
+ * @details
+ * - A cache hit answers the very object an earlier read answered; @p read_shape is not called and the consumed
+ *   portion reports its end at once.
+ * - A read the caller stopped answers `Cancelled` and stores nothing: a partial shape cached under the content's
+ *   fingerprint would be handed out by every later load of the same bytes. A read that produced no shape answers
+ *   `InvalidData`.
+ *
+ * @tparam Cache     The loader's content cache type.
+ * @tparam ReadShape Callable taking the read's `ProgressScope&` and answering the `TopoDS_Shape` it read.
+ *
+ * @param cache       The loader's content cache.
+ * @param fingerprint Content key the solid is looked up and stored under.
+ * @param scope       The load's reporting band; also carries the caller's cancellation.
+ * @param read_shape  The read that builds a solid on a cache miss.
+ * @return The solid, or the failure class.
  */
-vn::io::Result<vn::sptr<vn::models::BrepShape>> wrap(TopoDS_Shape shape)
+template <typename Cache, typename ReadShape>
+vn::io::Result<vn::sptr<vn::models::BrepShape>> readThroughCache(Cache& cache,
+                                                                 const vn::crypto::ByteSequenceFingerprint& fingerprint,
+                                                                 vn::progress::ProgressScope& scope,
+                                                                 ReadShape&& read_shape)
 {
+    if (auto cached = cache.get(fingerprint); cached.ok()) {
+        return *cached.value; // a cache hit reads nothing, so the consumed portion reports its end at once
+    }
+    if (scope.isCancelled()) {
+        return vn::io::IoError::Cancelled;
+    }
+
+    TopoDS_Shape shape = read_shape(scope);
+    if (scope.isCancelled()) {
+        return vn::io::IoError::Cancelled; // a stopped read produced no whole shape, and caches nothing
+    }
     if (shape.IsNull()) {
         return vn::io::IoError::InvalidData;
     }
+
     auto brep = vn::make_shared<vn::models::BrepShape>();
     brep->setShape(std::make_shared<const TopoDS_Shape>(std::move(shape)));
+    (void)cache.set(fingerprint, brep, std::nullopt);
     return brep;
 }
 
@@ -468,14 +474,14 @@ const std::set<String>& BrepLoader::supportedExtensions()
 {
     static const std::set<String> extensions = [] {
         std::set<String> parsed;
-        if (!kBackendAvailable) {
-            return parsed; // no reader: offering a file this loader would refuse is worse than offering none
-        }
+#if defined(VN_BREPIO_HAS_OCCT)
         for (const BrepFormat format : detail::allFormats()) {
             for (const char* const extension : detail::extensionsOf(format)) {
                 parsed.insert(String::fromUtf8(std::string(extension)));
             }
         }
+#endif
+        // Without a reader, offering a file this loader would refuse is worse than offering none.
         return parsed;
     }();
     return extensions;
@@ -489,23 +495,26 @@ void BrepLoader::clearCache()
 vn::io::Result<vn::sptr<vn::models::BrepShape>> BrepLoader::load(const std::filesystem::path& file_path,
                                                                   vn::progress::ProgressRange portion)
 {
+#if !defined(VN_BREPIO_HAS_OCCT)
+    // No reader is linked into this build: the answer does not depend on the path - existing or not, it is Unsupported -
+    // and is stated before the file is touched or its bytes fingerprinted.
+    static_cast<void>(file_path);
+    static_cast<void>(portion);
+    return vn::io::IoError::Unsupported;
+#else
     const BrepFormat format = formatFromPath(file_path);
     if (format == BrepFormat::Unknown) {
         return vn::io::IoError::Unsupported; // names no format this module handles
     }
 
-#if !defined(VN_BREPIO_HAS_OCCT)
-    // No reader is linked into this build, so the answer does not depend on the path: it is the same for a file that
-    // exists and one that does not, and it is stated before the file is touched (or its bytes fingerprinted).
-    return vn::io::IoError::Unsupported;
-#endif
-
     std::error_code ec;
     if (file_path.empty() || !std::filesystem::is_regular_file(file_path, ec) || ec) {
         return vn::io::IoError::NotFound;
     }
-    if (portion.isCancelled()) {
-        return vn::io::IoError::Cancelled; // stopped before the file is touched
+
+    vn::progress::ProgressScope scope(std::move(portion), {}, 1.0);
+    if (scope.isCancelled()) {
+        return vn::io::IoError::Cancelled; // stopped before the file is fingerprinted
     }
 
     vn::crypto::ByteSequenceFingerprint fingerprint;
@@ -516,44 +525,32 @@ vn::io::Result<vn::sptr<vn::models::BrepShape>> BrepLoader::load(const std::file
         return vn::io::IoError::IoFailure; // a file this process may not read is not a solid either
     }
 
-    if (auto cached = cache_.get(fingerprint); cached.ok()) {
-        return *cached.value; // a cache hit reads nothing, so the consumed portion reports its end at once
-    }
-
-#if defined(VN_BREPIO_HAS_OCCT)
-    vn::progress::ProgressScope scope(std::move(portion), {}, 1.0);
-    if (scope.isCancelled()) {
-        return vn::io::IoError::Cancelled;
-    }
-
-    TopoDS_Shape shape = readFile(file_path, format, scope);
-    if (scope.isCancelled()) {
-        return vn::io::IoError::Cancelled; // a stopped read produced no whole shape and caches nothing
-    }
-    auto loaded = wrap(std::move(shape));
-    if (!loaded) {
-        return loaded;
-    }
-    (void)cache_.set(fingerprint, *loaded, std::nullopt);
-    return loaded;
+    return readThroughCache(cache_, fingerprint, scope, [&](vn::progress::ProgressScope& read_scope) {
+        return readShapeFromFile(file_path, format, read_scope);
+    });
 #endif
 }
 
 vn::io::Result<vn::sptr<vn::models::BrepShape>> BrepLoader::load(std::istream& in, BrepFormat format,
                                                                   vn::progress::ProgressRange portion)
 {
+#if !defined(VN_BREPIO_HAS_OCCT)
+    static_cast<void>(in);
+    static_cast<void>(format);
+    static_cast<void>(portion);
+    return vn::io::IoError::Unsupported; // no reader is linked into this build
+#else
     if (format == BrepFormat::Unknown) {
         return vn::io::IoError::Unsupported; // a stream has no extension, so the caller must state the format
     }
 
-#if defined(VN_BREPIO_HAS_OCCT)
-    if (portion.isCancelled()) {
+    vn::progress::ProgressScope scope(std::move(portion), {}, 1.0);
+    if (scope.isCancelled()) {
         return vn::io::IoError::Cancelled; // stopped before the stream is touched
     }
-    vn::progress::ProgressScope scope(std::move(portion), {}, 1.0);
 
     std::string bytes;
-    if (!drain(in, bytes, scope)) {
+    if (!drainStream(in, bytes, scope)) {
         return vn::io::IoError::IoFailure; // a stream that broke is not content to parse
     }
     if (scope.isCancelled()) {
@@ -564,26 +561,12 @@ vn::io::Result<vn::sptr<vn::models::BrepShape>> BrepLoader::load(std::istream& i
     }
 
     // The same content loaded through either entry hashes to the same fingerprint, so it is parsed once.
-    const vn::crypto::ByteSequenceFingerprint fingerprint(std::span<const std::byte>(reinterpret_cast<const std::byte*>(bytes.data()), bytes.size()));
-    if (auto cached = cache_.get(fingerprint); cached.ok()) {
-        return *cached.value; // a cache hit reads nothing, so the consumed portion reports its end at once
-    }
-
-    std::istringstream image(bytes, std::ios::binary);
-    TopoDS_Shape       shape = readStream(image, static_cast<std::uint64_t>(bytes.size()), format, scope);
-    if (scope.isCancelled()) {
-        return vn::io::IoError::Cancelled; // a stopped read produced no whole shape and caches nothing
-    }
-    auto loaded = wrap(std::move(shape));
-    if (!loaded) {
-        return loaded;
-    }
-    (void)cache_.set(fingerprint, *loaded, std::nullopt);
-    return loaded;
-#else
-    static_cast<void>(in);
-    static_cast<void>(portion);
-    return vn::io::IoError::Unsupported; // no reader is linked into this build
+    const vn::crypto::ByteSequenceFingerprint fingerprint(std::as_bytes(std::span<const char>(bytes.data(), bytes.size())));
+    return readThroughCache(cache_, fingerprint, scope, [&](vn::progress::ProgressScope& read_scope) {
+        const std::uint64_t byte_length = static_cast<std::uint64_t>(bytes.size());
+        std::istringstream  image(std::move(bytes), std::ios::binary);
+        return readShapeFromStream(image, byte_length, format, read_scope);
+    });
 #endif
 }
 
