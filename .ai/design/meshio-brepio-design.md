@@ -133,7 +133,24 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
   `make_shared` happens on the brepio side, and the deleter is type-erased with the `shared_ptr`, so destruction on the
   geometry side is safe.
 
-### 2.7 Comparison with VMR
+### 2.7 A B-rep read reports the OCCT translation and observes the range's stop
+
+- **What**: `BrepLoader::load(path, ProgressRange = {})` and `load(istream&, BrepFormat, ProgressRange = {})` take
+  the same move-only `ProgressRange` as `MeshLoader`. The loader opens its own `ProgressScope` from it, reports the
+  OCCT parse as one stated step (`kParseShare`, 0.15) and the translation (`TransferRoots`) through an adapter over
+  OCCT's `Message_ProgressIndicator` that forwards OCCT's position into the stage and answers OCCT's `UserBreak()`
+  from the range's cancellation. A stopped read answers `IoError::Cancelled`, produces no solid and caches nothing.
+- **Why**: `G1`, `G6` - one progress vocabulary: the caller (`meshstudio`'s `loadBrepModel`) carves the read band once
+  and the loader decides how its work divides it, as `MeshLoader` reports its read and build shares. `G10` - the
+  reader knows where it is (OCCT reports entity-level progress through its own scope) while the caller states only how
+  much of its scale the call owns.
+- **Boundary**: the range is passed by value and consumed; an empty range is unobserved (detached scope). OCCT 8's
+  `XSControl_Reader::ReadFile` / `ReadStream` take no progress range (only `TransferRoots` does), so the parse is a
+  stated share reported on return and a stop arriving inside it is answered after it returns; `BRepTools::Read` has no
+  translation phase at all. `BrepExporter` takes no progress parameter (neither does `MeshExporter`; the export band
+  closes after the write returns, `meshstudio.md` 2.16).
+
+### 2.8 Comparison with VMR
 
 | VMR | This design |
 |---|---|
@@ -151,7 +168,7 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 | F1 | Format vocabulary and capability table | enum + three free functions + `supportedExtensions()` | in place |
 | F2 | `MeshLoader` | path/stream → `Model` or a merged `Mesh`, cached by content | in place |
 | F3 | `MeshExporter` | `Mesh`/`Model` → path / stream / data source; flat formats flattened by the writer | in place |
-| F4 | `BrepLoader` / `BrepExporter` | STEP / IGES / BREP, path and stream | in place (OCCT optional) |
+| F4 | `BrepLoader` / `BrepExporter` | STEP / IGES / BREP, path and stream, progress and stop | in place (OCCT optional) |
 | F5 | `BrepShape` ownership | a `shared_ptr` takes over the OCC shape | in place |
 | F6 | File chooser interface | `supportedExtensions()` is the only filter source | already used by `meshstudio` |
 
@@ -192,12 +209,13 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 
 ### 3.1.4 F4 `BrepLoader` / `BrepExporter`
 
-- **Behaviour**: `load(path)`, `load(stream, format)`, `exportAs(shape, format, path | stream)`,
-  `createSource(shape, format)`.
-- **Constraints/requirements/acceptance**: `C6`, `R2`, `R4`, `T6`.
+- **Behaviour**: `load(path, portion)`, `load(stream, format, portion)`, `exportAs(shape, format, path | stream)`,
+  `createSource(shape, format)`; the read entries take a `vn::progress::ProgressRange` (2.7).
+- **Constraints/requirements/acceptance**: `C6`, `R2`, `R4`, `R5`, `T6`, `T12`, `T13`.
 - **Caveats**: the format of a stream is mandatory - OCCT's reader picks by format and does not sniff the content the
   way assimp does. The path entry hands the OCCT readers the path's UTF-8 bytes (`OSD_OpenStream` decodes a `const
   char*` path as UTF-8 on Windows, as `MeshLoader` already does for Assimp), never the ANSI `path::string()` (`P6`).
+  The progress split and the parse stop residual are `N7`; a break leaves no shape to use (`P7`).
 
 ### 3.1.5 F5 `BrepShape` ownership
 
@@ -248,8 +266,8 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | Interface | Contract | Notes |
 |---|---|---|
 | `static supportedExtensions()` | `.stp` `.step` `.igs` `.iges` `.brep` | the same shape as meshio (`G6`) |
-| `Result<sptr<BrepShape>> BrepLoader::load(path)` | picks the reader by extension | content-fingerprint cache, `clearCache()` |
-| `Result<...> BrepLoader::load(istream&, BrepFormat)` | the stream's format is **mandatory** | OCCT does not sniff |
+| `Result<sptr<BrepShape>> BrepLoader::load(path, ProgressRange portion = {})` | picks the reader by extension | content-fingerprint cache, `clearCache()`; reports parse + translation progress and observes the range's cancellation (2.7) |
+| `Result<...> BrepLoader::load(istream&, BrepFormat, ProgressRange portion = {})` | the stream's format is **mandatory** | OCCT does not sniff; drains with cancellation (64 KiB chunks), then the same progress split |
 | `IoError BrepExporter::exportAs(shape, BrepFormat, path \| ostream&)` | both targets are one implementation | no options |
 | `shared_ptr<DataSource> BrepExporter::createSource(shape, BrepFormat)` | the same lazy contract as meshio; without the backend `error()` is `Unsupported` | a framework capability (`G7`) |
 
@@ -289,6 +307,9 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 - `R3` Reading, writing and the chooser give one consistent answer for the same format (`T1` pins both sides).
 - `R4` A failure must be classified: `NotFound` / `InvalidData` / `Unsupported` / `IoFailure`, never just an empty
   answer.
+- `R5` A B-rep read reports progress and observes cancellation through the `ProgressRange` it is handed: the OCCT
+  translation reports continuously and stops through its break check, a parse already running is answered when it
+  returns, and a stopped read answers `Cancelled`, produces no solid and caches nothing.
 
 ### 5.3 Invariants
 
@@ -303,6 +324,9 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 - `N5` `Result`'s `*` / `->` are undefined behaviour on failure; test `ok()` first.
 - `N6` `aiProcess_PreTransformVertices` appears only in `loadMerged()`'s post-processing; `load()` with it would destroy
   the node tree.
+- `N7` OCCT reports progress only inside `TransferRoots` (through `Message_ProgressIndicator`): `XSControl_Reader`'s
+  `ReadFile` / `ReadStream` take no progress range, and `BRepTools::Read` has no translation phase. The parse share
+  `kParseShare` (0.15) is a stated estimate, not a measurement, and a stop inside the parse is answered after it returns.
 
 ## 6. Caveats and Traps
 
@@ -314,6 +338,7 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | P4 | adding a singleton back to save one local object | review rejects it on `G4` | 2.3 is a design decision |
 | P5 | flattening once yourself and then handing a transformed scene to assimp ⇒ STL/PLY are transformed twice | export a model with a translation and read it back: the bounding box is offset by double | the scene stores local transforms only, and flattening is done by the writer alone (`stl`/`ply` already force it) |
 | P6 | handing an OCCT reader `path.string()` (the ANSI code page) instead of UTF-8 bytes: on Windows the reader decodes `const char*` as UTF-8, so a path outside the ANSI code page cannot be opened and the load fails `InvalidData` in milliseconds | `BrepIoTest.ReadsAndWritesANonAsciiPath`; a model with a Chinese name fails like a missing file | spell the path with `u8string()` (`readerPath()`), the same way `MeshLoader` hands Assimp `u8string()` |
+| P7 | using the shape a cancelled OCCT transfer produced (or caching it): `UserBreak` makes `TransferRoots` return early and `OneShape()` is null or partial | `BrepIoTest.CancellingInsideTheOcctTranslationAnswersCancelledAndCachesNothing`; the load answers `Cancelled` and the file reads whole afterwards | check `stage.isCancelled()` after `TransferRoots` and before `wrap()` / the cache, and return `Cancelled` |
 
 ## 7. Rejected Options
 
@@ -343,8 +368,10 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | T7 | `Model` → STL: a node with translation/scaling is exported and read back, and the bounding box equals the world-space result (the transform is applied exactly once), with materials and hierarchy dropped | `MeshIoTest.ModelToStlAppliesTransformsOnce` |
 | T8 | `BrepShape` with no shape set has `isValid()` false; `setShape({})` clears it | `BrepIoTest.AnEmptyShapeIsNotValid` |
 | T9 | OCCT round trip: box → STEP / IGES / BREP → read back `isValid`; a stream entry of the same bytes hits the same cache | `BrepIoTest.ExportsABoxAndReadsItBack` |
-| T11 | a non-ASCII directory and file name round-trip through STEP / IGES / BREP, the same as an ASCII path | `BrepIoTest.ReadsAndWritesANonAsciiPath` |
 | T10 | the list IS the table: no `Unknown`, no duplicate, one entry per extension, and each row's own extension leads back to it (`C1`) | `MeshIoTest.TheFormatListIsTheTable` |
+| T11 | a non-ASCII directory and file name round-trip through STEP / IGES / BREP, the same as an ASCII path | `BrepIoTest.ReadsAndWritesANonAsciiPath` |
+| T12 | a STEP read reports monotonic progress between the endpoints and reaches 1.0 on both the path and the stream entry | `BrepIoTest.ReadingAStepFileReportsProgressBetweenTheEndpoints`, `BrepIoTest.ReadingAStepStreamReportsProgressBetweenTheEndpoints` |
+| T13 | a stop requested before the read or inside the OCCT translation answers `Cancelled`, returns no solid and caches nothing | `BrepIoTest.CancellingBeforeTheReadAnswersCancelled`, `BrepIoTest.CancellingInsideTheOcctTranslationAnswersCancelledAndCachesNothing` |
 
 ## 9. Status and Evolution
 

@@ -11,6 +11,7 @@
 #include <vine/crypto/ByteSequenceFingerprint.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/io/IoError.hpp>
+#include <vine/progress/ProgressRange.hpp>
 #include <vine/runtime/InMemoryCache.hpp>
 
 #include "BrepFormat.hpp"
@@ -26,6 +27,9 @@ VN_BREPIO_NS_BEGIN
  *   empty and every load answers IoError::Unsupported. formatFromPath() still names the format - the format is a
  *   fact, the ability to read it is not.
  * - Loaded solids are cached by content fingerprint, so loading the same file again reuses what was built before.
+ * - Both entries take a `vn::progress::ProgressRange`: OCCT's translation reports its own progress into it and
+ *   observes its cancellation, while an empty range is unobserved - so a caller with no progress bar runs one code
+ *   path (`meshstudio.md` 2.16).
  *
  * @warning The cache is not thread-safe: one loader instance must not be used from two threads at the same time.
  */
@@ -57,12 +61,22 @@ class VN_BREPIO_API BrepLoader {
     /**
      * @brief Loads a B-rep solid from a file.
      *
+     * @details
+     * - Progress is reported through @p portion: OCCT's parse owns a stated share and reports it when the file has
+     *   been read, and the translation reports OCCT's own progress through the rest. A BREP file has no translation
+     *   phase, so its read reports as one step when it returns.
+     * - Cancellation is observed before the read starts, before the translation and between the translation's work
+     *   items (through OCCT's break check); a stopped read answers `Cancelled`, produces no solid and caches
+     *   nothing. The parse has no OCCT progress or break hook, so a stop arriving inside it lands when it returns.
+     *
      * @param file_path The model file path; its extension selects the format.
+     * @param portion   Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
      * @return The solid, or the failure class: Unsupported when the extension names no format or this build has no
      *         backend, NotFound when the file is not there, IoFailure when it cannot be read, InvalidData when it cannot
-     *         be parsed.
+     *         be parsed, Cancelled when the caller asked to stop.
      */
-    [[nodiscard]] vn::io::Result<vn::sptr<vn::models::BrepShape>> load(const std::filesystem::path& file_path);
+    [[nodiscard]] vn::io::Result<vn::sptr<vn::models::BrepShape>> load(const std::filesystem::path& file_path,
+                                                                        vn::progress::ProgressRange portion = {});
 
     /**
      * @brief Loads a B-rep solid from a stream.
@@ -70,11 +84,17 @@ class VN_BREPIO_API BrepLoader {
      * A stream carries no file name, so the format is stated rather than inferred. Unlike the mesh loader there is no
      * guessing: the readers are selected by the format, they do not sniff the content.
      *
-     * @param in     The stream to read; it is read to its end.
-     * @param format The format to parse as; BrepFormat::Unknown is refused with IoError::Unsupported.
-     * @return The solid, or the failure class (see the path entry).
+     * @details
+     * - The stream is drained first, with @p portion's cancellation checked between 64 KiB chunks; the bytes then
+     *   take the same parse and translation split as the path entry.
+     *
+     * @param in      The stream to read; it is read to its end, or until @p portion is cancelled.
+     * @param format  The format to parse as; BrepFormat::Unknown is refused with IoError::Unsupported.
+     * @param portion Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
+     * @return The solid, or the failure class (see the path entry); `Cancelled` when the caller asked to stop.
      */
-    [[nodiscard]] vn::io::Result<vn::sptr<vn::models::BrepShape>> load(std::istream& in, BrepFormat format);
+    [[nodiscard]] vn::io::Result<vn::sptr<vn::models::BrepShape>> load(std::istream& in, BrepFormat format,
+                                                                        vn::progress::ProgressRange portion = {});
 
   private:
     /// Solids already built, keyed by the content fingerprint of the file they came from.

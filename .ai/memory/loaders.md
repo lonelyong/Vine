@@ -41,6 +41,13 @@ therefore never see them and are never forced to build them.
   OCCT 8's stream read is `ReadStream(fileName, stream)` (no single-argument form); the path entry goes through
   `ReadFile`; `BRepTools`' Read/Write return `void`; `BRepBuilderAPI_*::Shape()` is **non-const**, so a constructor
   cannot be declared const.
+- **OCCT reports progress only inside `TransferRoots`** (`Message_ProgressIndicator` / `Message_ProgressRange`):
+  `XSControl_Reader::ReadFile` / `ReadStream` take no progress range and `BRepTools::Read` has no translation phase.
+  `BrepLoader` reports the parse as one stated share (`kParseShare` 0.15) and bridges `TransferRoots` through its own
+  indicator: `Show()` forwards `GetPosition()` deltas into a `ProgressScope`, `UserBreak()` answers the range's
+  cancellation, and a break leaves `OneShape()` null/partial (check `isCancelled()` after `TransferRoots`, before
+  wrapping or caching). Measured on a 112 MB STEP: parse 7.7 s, translation 48.3 s with ~177k `Show` calls; a stop at
+  50 % returned in 24 s.
 - **Two `vn_link_opencascade` traps (fixed 2026-11-04)**: vcpkg's `OpenCASCADEConfig.cmake` only sets variables
   (`OpenCASCADE_INCLUDE_DIR` / `OpenCASCADE_LIBRARY_DIR` / `OpenCASCADE_BINARY_DIR`), and the directory-scoped
   effect and imported targets belong only to **the directory that ran find_package**, while

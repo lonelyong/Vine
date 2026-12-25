@@ -465,7 +465,8 @@ the headless `convert` chain - run the same operations.**
   the precision `stepTessellationOptions(config)` reads from the configuration (`meshstudio.step.deflection` /
   `meshstudio.step.angle`, registered by `registerStepPrecision()` under the product's `Mesh Studio` tab and `STEP`
   group). `kit::loadModel()` recognizes a B-rep input through `vn::brepio::formatFromPath()`: a fresh
-  `vn::brepio::BrepLoader` reads the solid, `vn::brep::tessellateToModel()` turns it into one node and one mesh entry per
+  `vn::brepio::BrepLoader` reads the solid with the read band's `ProgressRange` (its OCCT translation reports progress
+  and observes the stop), `vn::brep::tessellateToModel()` turns it into one node and one mesh entry per
   face with the `vn::brep::TessellationOptions` the caller passed (defaults on the no-options overload), and the
   loader's cached `BrepShape` is dropped (`loader.clearCache()`) before the read returns, so the model and the document hold meshes
   alone. The format is registered only when `BrepLoader::supportedExtensions()` is non-empty, so a build without
@@ -481,7 +482,8 @@ the headless `convert` chain - run the same operations.**
   `vn::brep::TessellationOptions`, the brep module's own vocabulary, with `vn::Brep` PUBLIC and `vn::BrepIO` PRIVATE
   on the kit). The plugin owns the configuration keys and the format registration (`StepFormat.hpp`); the kit knows no
   config key and no document. The solid's lifetime is the call: `loadModel()` creates its loader locally, clears its
-  cache right after `tessellateToModel()`, and returns the mesh model alone.
+  cache right after `tessellateToModel()`, and returns the mesh model alone. The read band's range goes to the loader,
+  which decides how its parse and OCCT translation divide it (`meshio-brepio-design.md` 2.7).
 
 ## 3. Features
 
@@ -726,12 +728,14 @@ the headless `convert` chain - run the same operations.**
   `stepTessellationOptions(config)` - the two configuration keys `meshstudio.step.deflection` and
   `meshstudio.step.angle` (registered by `registerStepPrecision()` with the brep defaults and a positive range) -
   and returns the ordinary `ModelDocumentPayload`. `kit::loadModel()` routes a B-rep path through `BrepLoader` +
-  `tessellateToModel()`, reporting two progress bands (read, face tessellation) and checking cancellation before the
-  read and between the bands; the solid is released before the read returns. Reading a STEP through the shell's
-  `open_document`, the file payload door, `reload_document` or `convert` goes through the same loader.
+  `tessellateToModel()`, reporting two progress bands (read, face tessellation); the read band's range goes to
+  `BrepLoader`, which reports the OCCT translation and stops it through its break check, and the kit checks
+  cancellation before the read and between the bands. The solid is released before the read returns. Reading a STEP
+  through the shell's `open_document`, the file payload door, `reload_document` or `convert` goes through the same
+  loader.
 - **Constraints**: `C20`, `C21`.
 - **Requirements**: `R22`, `R23`.
-- **Acceptance**: `T34`, `T35`.
+- **Acceptance**: `T34`, `T35`, `T36`.
 - **Caveats**: `P10`, `N16`.
 
 ## 4. Public Interface
@@ -753,7 +757,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `NormalsOptions` | `smooth` | smooth keeps the vertex set; flat rebuilds as a soup |
 | `ConvertOptions` | input, output, format (`Unknown` = from extension), `text`, optional `simplify` and `normals` | the batch entry; steps run simplify then normals |
 | `loadModel` | path (+ a `ProgressRange`) -> `Result<sptr<Model>>`, scaling disabled; a mesh format goes through `MeshLoader` (byte progress + cancellation forwarded), a B-rep format through `BrepLoader` + `tessellateToModel()` with the default options and the solid released before return | one loader; a stopped read answers `IoError::Cancelled` |
-| `loadModel(input, brep_tessellation, progress)` | path + `vn::brep::TessellationOptions` (+ a `ProgressRange`) -> `Result<sptr<Model>>`; B-rep inputs are meshed face by face with that precision, mesh formats ignore it; two bands (read, tessellation) | the precision overload; the solid is released inside the call (`C21`) |
+| `loadModel(input, brep_tessellation, progress)` | path + `vn::brep::TessellationOptions` (+ a `ProgressRange`) -> `Result<sptr<Model>>`; B-rep inputs are meshed face by face with that precision, mesh formats ignore it; two bands (read, tessellation), the read band's range handed to `BrepLoader` | the precision overload; the solid is released inside the call (`C21`) |
 | `exportModel` | `Model` + path + format + text -> `IoError` | the serialization |
 | `ModelBounds` | `minimum`, `maximum`, `empty`, `size()` | the world-space extent of what the model draws |
 | `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms; read-only, cyclic references cut |
@@ -971,9 +975,11 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `N15` A model document created from `kit::ModelDocumentPayload` records no source: the payload states none, so
   `reload_document` refuses it and Save requires a Save As into a registered format; a document opened through
   `openFormat()` records the source and the format.
-- `N16` A STEP read is cancellable between two phases only: OCCT's reader and `BRepMesh_IncrementalMesh` have no
-  cooperative stop, so a Cancel stops the read before it begins or before the face tessellation starts; a stop
-  arriving inside one of those calls is answered after it returns.
+- `N16` A STEP read is cancellable before it starts, inside the OCCT translation (its progress indicator's break
+  check) and before the face tessellation starts; OCCT's file parse (`ReadFile` / `ReadStream`) and
+  `BRepMesh_IncrementalMesh` have no cooperative stop, so a stop arriving inside one of those is answered after it
+  returns. Progress is reported inside the translation; the parse reports as one stated step (`meshio-brepio-design.md`
+  `N7`).
 
 ## 6. Caveats and Traps
 
@@ -1122,6 +1128,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T33 | a plugin-built `Model` opens as the ordinary `model` document through `kit::ModelDocumentPayload` and the `model` type's opener; a null model and a model with no triangle mesh are refused with nullptr; the document records no source; the type's `content` callback returns a payload carrying the document's current model | planned - `MeshStudioTest.APluginModelPayloadOpensAModelDocument` |
 | T34 | a STEP file reads into a model with one mesh entry per triangulated face and normals, the solid is released inside the load, `convert` reads a STEP input, and the format registers for `model` only by its suffixes when the backend is present | `MeshOperationsTest.ReadsAStepFileIntoOneMeshEntryPerFace`, `MeshOperationsTest.ConvertsAStepInputToStl`, `MeshOperationsTest.CancellingAStepLoadAnswersCancelled`; `MeshStudioStepTest.AReadStepModelCarriesOnlyFaceMeshes`, `MeshStudioStepTest.TheStepFormatRegistersForTheModelTypeAndResolvesByItsSuffixes` |
 | T35 | the precision configured before the open reaches the tessellation, and the settings register with the brep defaults | `MeshOperationsTest.ReadsAStepFileWithThePrecisionItIsGiven`, `MeshStudioStepTest.TheReaderUsesThePrecisionSetBeforeTheOpen`, `MeshStudioStepTest.ThePrecisionSettingsAreRegisteredWithBrepDefaults` |
+| T36 | a stop requested inside the OCCT translation of a STEP read answers `Cancelled` from the load band | `MeshOperationsTest.CancellingAStepLoadDuringTheTranslationAnswersCancelled` |
 
 ## 9. Status and Evolution
 
@@ -1154,9 +1161,10 @@ progress through that range, and the document is created back on the application
 the kit and the commands all speak `ProgressRange`. Every command that hops reports into ONE scale with two stages - the worker stage
 and the install stage that covers the application-thread half - so 100 % is reached with the picture, not with the
 parsed bytes (§2.17, `N12`). STEP files open through the `model` type's readable `step` format (F19, §2.21): the
-read goes through `kit::loadModel()` (`BrepLoader` + `tessellateToModel()`, the `BrepShape` released before returning),
-the precision comes from `meshstudio.step.deflection` / `meshstudio.step.angle` registered in the Settings window,
-and `convert` reads a STEP input through the same loader.
+read goes through `kit::loadModel()` (`BrepLoader`, which reports the OCCT translation's progress and observes the stop
+through the read band's range, + `tessellateToModel()`, the `BrepShape` released before returning), the precision comes
+from `meshstudio.step.deflection` / `meshstudio.step.angle` registered in the Settings window, and `convert` reads a
+STEP input through the same loader.
 
 ### 9.2 Known gaps
 

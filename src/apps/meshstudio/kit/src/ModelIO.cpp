@@ -25,9 +25,10 @@ constexpr double kBrepReadShare = 0.4;
  * - A fresh `BrepLoader` per read: its content cache dies with the call, and `clearCache()` drops the solid right
  *   after `tessellateToModel()` copied the face geometry into the mesh model - no `BrepShape` outlives the read
  *   (`meshstudio.md` 2.21).
- * - Progress is two bands of @p progress: the read owns `kBrepReadShare`, the face tessellation owns the rest. The
- *   reader has no cancellation seam of its own, so a stop is observed before the read starts and between the read
- *   and the tessellation.
+ * - Progress is two bands of @p progress: the read owns `kBrepReadShare` and reports inside it through the range it
+ *   is handed (OCCT's translation reports its own progress and observes the stop), the face tessellation owns the
+ *   rest. The tessellation has no cancellation seam, so a stop is observed before the read, inside the translation
+ *   and between the bands.
  *
  * @param input    File to read; `BrepLoader` selects the reader by its extension.
  * @param options  Deflection, angle and normal production for the per-face tessellation.
@@ -47,10 +48,9 @@ vn::io::Result<vn::sptr<vn::models::Model>> loadBrepModel(const std::filesystem:
     vn::sptr<vn::models::Model> model;
     {
         vn::brepio::BrepLoader loader;
-        auto                    loaded = loader.load(input);
-        (void)scope.next(kBrepReadShare); // the read band reports once the file read returned
+        auto                    loaded = loader.load(input, scope.next(kBrepReadShare));
         if (!loaded) {
-            return loaded.error();
+            return loaded.error(); // `Cancelled` when the caller stopped the read
         }
         if (scope.isCancelled()) {
             return vn::io::IoError::Cancelled;

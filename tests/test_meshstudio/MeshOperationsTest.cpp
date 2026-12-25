@@ -1410,6 +1410,31 @@ TEST_F(MeshOperationsTest, CancellingAStepLoadAnswersCancelled)
     EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
 }
 
+// A stop requested WHILE the STEP translation runs ends the read through OCCT's break check: the stop below lands
+// inside the loader's 0.4 band (the parse owns 0.15 of it), so the range the kit hands BrepLoader carries it.
+TEST_F(MeshOperationsTest, CancellingAStepLoadDuringTheTranslationAnswersCancelled)
+{
+    const std::filesystem::path input = writeSphereStep(root_);
+    if (input.empty()) {
+        GTEST_SKIP() << "this build has no B-rep backend";
+    }
+
+    ProgressTrace trace;
+    trace.stopAt(0.2);
+
+    auto loaded = kit::loadModel(input, vn::brep::TessellationOptions{}, trace.start());
+    EXPECT_FALSE(loaded.ok());
+    EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
+
+    bool stopped_inside_the_load_band = false;
+    for (const double position : trace.positions()) {
+        if (position >= 0.2 && position < 0.4) {
+            stopped_inside_the_load_band = true;
+        }
+    }
+    EXPECT_TRUE(stopped_inside_the_load_band) << "the stop landed inside the read band, not at or after tessellation";
+}
+
 // The headless conversion goes through the same loader, so a STEP input becomes a mesh file with no extra code.
 TEST_F(MeshOperationsTest, ConvertsAStepInputToStl)
 {

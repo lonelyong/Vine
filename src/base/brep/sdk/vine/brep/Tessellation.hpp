@@ -17,7 +17,7 @@ VN_BREP_NS_BEGIN
  */
 struct TessellationOptions {
     /// Maximum distance between a face and the triangles that stand in for it, in the solid's units.
-    double deflection{ 0.1 };
+    double deflection{ 1.0 };
 
     /// Maximum angle between the normals of two adjacent triangles inside one curved face, in radians.
     double angle{ 0.5 };
