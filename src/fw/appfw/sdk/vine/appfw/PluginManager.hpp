@@ -511,17 +511,24 @@ class VN_APPFW_API PluginManager {
      * apart, and a declared cycle is called out as such. The return value reports that
      * something was left out.
      *
-     * The load is atomic as seen from the manager: when a plugin cannot be instantiated,
-     * or throws out of preLoad()/load()/postLoad(), the instances created by this call
-     * are unloaded again (best effort, newest first) and none of them is kept. It stays
-     * atomic there because a plugin that failed at run time may already have left state
-     * behind, while an unsatisfiable dependency is a static property of the set that can
-     * be isolated to the plugin and its dependents. A nested call from a plugin
-     * lifecycle callback is refused and logged.
+     * The load runs as two batches: the required batch is every plugin that ships with the application
+     * (PluginScope::BuiltIn) together with the dependencies they declare, and the optional batch is the installed
+     * (registered) plugins. Each batch is atomic as seen from the manager: when a plugin cannot be instantiated, or
+     * throws out of preLoad()/load()/postLoad(), the instances that batch created are unloaded again (best effort,
+     * newest first) and none of them is kept. It stays atomic there because a plugin that failed at run time may
+     * already have left state behind, while an unsatisfiable dependency is a static property of the set that can be
+     * isolated to the plugin and its dependents. A failed optional batch is logged and the required batch stays
+     * loaded; a failed required batch is recorded in requiredLoadFailure() and the optional batch is not attempted. A
+     * nested call from a plugin lifecycle callback is refused and logged.
      *
-     * @return false if plugins were left out because their dependencies cannot be
-     *         satisfied (including a dependency cycle), or if a plugin failed to
-     *         instantiate or threw out of its lifecycle.
+     * A plugin left out because a dependency was withdrawn by policy (disabled, skipped or denied) is not a failure.
+     * A required plugin left out because a dependency is missing, unusable or cross-domain is one, and is recorded in
+     * requiredLoadFailure(). A required failure already known from the scan (an unusable library in the application's
+     * own roots) or the plan stops the pass before any plugin is instantiated.
+     *
+     * @return false if plugins were left out because their dependencies cannot be satisfied (including a dependency
+     *         cycle), or if a plugin failed to instantiate or threw out of its lifecycle. Read requiredLoadFailure()
+     *         to tell a failure of the required batch from an installed plugin that was left out.
      */
     [[nodiscard]] bool loadAll();
 
@@ -547,8 +554,10 @@ class VN_APPFW_API PluginManager {
      * again. While it waits, the event loop runs freely, which keeps the interface alive and delivers reports made on
      * the pool thread.
      *
-     * Nothing about the result changes: the plugins are still loaded in dependency order, the batch is still atomic,
-     * and a nested call from a lifecycle callback is still refused.
+     * Nothing about the result changes: the plugins are still loaded in dependency order, the required and optional
+     * batches keep the contract loadAll() states (a required-batch failure lands in requiredLoadFailure(), an optional
+     * one is logged and leaves the required batch running), and a nested call from a lifecycle callback is still
+     * refused.
      *
      * The manager does not turn the event loop between its own steps (see the implementation: pumping the queue during
      * a boot would let the render surface's attach backoff run before the host has laid its window out).
@@ -556,6 +565,25 @@ class VN_APPFW_API PluginManager {
      * @return A task that completes with the same answer as loadAll().
      */
     [[nodiscard]] vn::async::Task<bool> loadAllAsync();
+
+    /**
+     * @brief Returns why the most recent load pass could not load a plugin the application requires.
+     *
+     * @details
+     * - "Required" is the batch rule: a plugin ships with the application (PluginScope::BuiltIn), or a required plugin
+     *   declares it as a dependency. Non-empty when the required batch of loadAll()/loadAllAsync() failed: a required
+     *   plugin could not be instantiated or threw out of a lifecycle hook, or was left out because a dependency is
+     *   missing, unusable or cross-domain, or a library in the application's own roots could not be used (a dependency
+     *   withdrawn by policy - disabled, skipped, denied - is deliberate and is not a failure). The text names the
+     *   plugin and the reason.
+     * - Cleared at the start of every load pass and not touched by load(), rescan() or pluginEntries(). A failure
+     *   known from the scan or the plan stops the pass before any plugin is instantiated. The boot (Application)
+     *   refuses to start when it is non-empty; a tool that calls loadAll() directly reads it to tell a vital failure
+     *   from an installed plugin that was left out.
+     *
+     * @return The failure text, or an empty string when no required plugin failed.
+     */
+    const String& requiredLoadFailure() const;
 
     /**
      * @brief Unloads every loaded plugin in reverse dependency order.

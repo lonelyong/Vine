@@ -95,8 +95,13 @@ from `started()`, after the sink is closed. A GUI host leaves the default empty 
 
 ### 2.3 Lifetime and exit
 
-- An exception: any beat throwing → log it → `failStartup()` (closes the reporting door + `exit(1)`), without `startupEnd()`.
-- A plugin `loadAll()` returning false only means "one plugin did not load": log a warning and start normally.
+- An exception: any beat throwing → log it → `failStartup()` (closes the reporting door + `exit(1)`), without `startupEnd()`. Before
+  `exit()` it gives the host one presentation chance through `startupFailed(reason)` (default: nothing, the failure is already logged;
+  `GuiApplication`: a modal error box owned by the startup frame or the hidden main window).
+- A required plugin (a plugin that ships with the application, `PluginScope::BuiltIn`, or a dependency it declares) that did not load
+  is a boot failure: `loadPluginsAtBoot()` throws `PluginManager::requiredLoadFailure()`, so it takes the same `failStartup()` path
+  (no main window). An installed (third-party) plugin that failed to load only means "one plugin did not load": log a warning and
+  start normally.
 - A host that finishes its serving beat calls `exit(code)` itself; the sink is already closed, so `shutdown()` sees a completed boot, not an abandoned one.
 - Cancellation: `StartupProgress::stopToken()` / `requestCancel()`; `cancelStartup()` unloads the loaded plugins + closes the reporting door + `exit(0)`, and is not a failure.
 - A cancellation that arrives as an exception is the same cancellation: `vn::async::CancellationToken` *is* `std::stop_token`, so
@@ -163,9 +168,14 @@ the rest of the process.
 - **Behaviour**: `loadAllAsync()` is the startup door (a coroutine; the manager does not turn the loop); `loadAll()` is the synchronous door
   (`runToCompletion(task, pump)`, where the pump only dispatches `deliverPostedCalls()`). The boot's own half is `Application::loadPluginsAtBoot()`,
   which `startup()` awaits - so the virtual reads as one call, and a host that overrides it writes `co_await Application::startup()` for exactly that step.
+  A required plugin failure becomes an exception out of `loadPluginsAtBoot()` (`failStartup()` + `startupFailed()`); an installed
+  plugin's failure only logs the warning.
 - **Constraints** (C3): the synchronous door must not use `Task::result()` — it blocks without dispatching, so a hook coming back to the main thread deadlocks.
-- **Requirements** (R3): every exit of a plugin hook writes `co_return;`; the ABI revision the boot runs under is in §9.3.
-- **Acceptance** (T3): `TheSynchronousDoorLoadsAPluginThatComesBackToTheApplicationThread`.
+- **Requirements** (R3): every exit of a plugin hook writes `co_return;`; a required plugin (built-in or a dependency it declares) that did not load
+  fails the boot, an installed one's failure leaves the boot running; the ABI revision the boot runs under is in §9.3.
+- **Acceptance** (T3): `TheSynchronousDoorLoadsAPluginThatComesBackToTheApplicationThread`,
+  `ABuiltInPluginFailureFailsTheBoot`, `ARequiredPluginLeftOutByThePlanFailsTheBootBeforeAnythingLoads`, `AFailedRequiredLoadIsClearedByTheNextPass`,
+  `AnInstalledPluginFailureKeepsTheBootRunning`.
 - **Caveat** (N3): the manager does not pump the queue or post a 0 ms timer itself, or it would run other people's timers.
 
 ### 3.1.4 F4 Cancellation

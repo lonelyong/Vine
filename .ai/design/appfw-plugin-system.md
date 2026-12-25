@@ -146,10 +146,10 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 
 ### 3.1.2 F2 Loading
 
-- **Behaviour**: `loadAll()` resolves dependencies; `load(name)` loads explicitly, does not hold a dependency back and logs a warning. A bare name is answered by discovery - the locations are walked into a local list (so the cached listing is untouched) and the name's winner is loaded, so an explicit load runs the copy `loadAll()` would run; a path argument is taken as given. An unknown name is logged and answers `nullptr`.
+- **Behaviour**: `loadAll()` resolves dependencies; `load(name)` loads explicitly, does not hold a dependency back and logs a warning. A bare name is answered by discovery - the locations are walked into a local list (so the cached listing is untouched) and the name's winner is loaded, so an explicit load runs the copy `loadAll()` would run; a path argument is taken as given. An unknown name is logged and answers `nullptr`. The planned set runs as two batches: the required batch is every `PluginScope::BuiltIn` plugin together with its dependency closure, the optional batch the installed (registered) plugins. A required-batch failure (instantiate/lifecycle failure, a missing/unusable/cross-domain dependency of a built-in plugin, or an `Unavailable` library in the application's roots) is recorded in `requiredLoadFailure()`; a failure already known from the scan or the plan stops the pass before any plugin is instantiated and the optional batch is not attempted. An optional-batch failure is logged and rolled back while the required batch stays loaded. Both batches report into one progress stage of the planned set (the bar does not reset between them). Calling it fatal is the boot's job (`Application::loadPluginsAtBoot()` throws; `failStartup()` runs), not the manager's.
 - **Constraints** (C2): the hooks are `Task<void>` and every exit says `co_return;`; `load()` creates widgets, views and native windows and must run on the application thread.
-- **Requirements** (R2): a disabled or skipped plugin is never instantiated; a load failure is classified as `disabled dependency` / `skipped by the host` / `missing dependency`
-- **Acceptance** (T2): `PluginLifecycleTest.DisabledDependencyBlocksDependents` and friends.
+- **Requirements** (R2): a disabled or skipped plugin is never instantiated; a load failure is classified as `disabled dependency` / `skipped by the host` / `missing dependency`; a dependency withdrawn by policy (disabled, skipped, denied) is not a required failure, a missing/unusable/cross-domain one is; `requiredLoadFailure()` is cleared at the start of every load pass
+- **Acceptance** (T2): `PluginLifecycleTest.DisabledDependencyBlocksDependents` and friends; `HeadlessBootTest.ABuiltInPluginFailureFailsTheBoot`, `ARequiredPluginLeftOutByThePlanFailsTheBootBeforeAnythingLoads`, `AFailedRequiredLoadIsClearedByTheNextPass`, `AnInstalledPluginFailureKeepsTheBootRunning`
 - **Caveat** (N2): `loadAll()` refuses a cycle; an explicit `load()` can build one, and unloading then falls back to the caller's order.
 
 ### 3.1.3 F3 Disable / skip
@@ -241,7 +241,8 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 | Interface | Contract | Note |
 | --- | --- | --- |
 | `rescan()` / `pluginEntries()` | scan / list | instantiates nothing; the list also reports a loaded plugin no location provides; each row carries one `PluginState` |
-| `load(name)` / `loadAll()` / `loadAllAsync()` | loading | dependency resolution / classification; returns a borrowed `rptr<Plugin>` |
+| `load(name)` / `loadAll()` / `loadAllAsync()` | loading | dependency resolution / classification; `load()` returns a borrowed `rptr<Plugin>`; `loadAll*` runs the required (BuiltIn + closure) and optional (installed) batches and answers whether everything loaded |
+| `requiredLoadFailure()` | why the last load pass could not load a required plugin | empty when none failed; cleared per pass, fails fast when known from the scan or plan; the boot refuses to start on it (`Application::loadPluginsAtBoot()` throws to `failStartup()`) |
 | `unloadAll()` | unload in reverse dependency order | idempotent |
 | `setPluginEnabled()` / `isPluginEnabled(name, library)` | user preference for every product | takes effect on the next start; the library argument lets a location-keyed policy apply, and the location is decided by that file (2.1), so the answer is the one `load()` takes for it |
 | `setPluginEnabledForProduct()` / `productDisabledConfigKey(product_id)` | the same preference narrowed to this process's product | writes `plugins.disabled.<product_id>`; refused without a product id, for a BuiltIn plugin, and for an enable the every-product key overrides |

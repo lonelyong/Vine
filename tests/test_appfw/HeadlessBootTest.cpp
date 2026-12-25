@@ -106,6 +106,45 @@ std::filesystem::path bootPluginDirectory()
 }
 
 /**
+ * @brief 把"构造就抛"的夹具插件摆进一个空目录，返回它：作为自带插件目录时，它是应用自己交付却起不来的插件。
+ *
+ * @return The directory holding nothing but the throwing fixture.
+ */
+std::filesystem::path failingBuiltInPluginDirectory()
+{
+    const std::filesystem::path fixture = VN_THROWING_PLUGIN;
+    const std::filesystem::path dir     = freshPluginDirectory("vn_test_appfw_builtin_failure");
+
+    std::error_code ec;
+    std::filesystem::copy_file(fixture,
+                               dir / ("i18n_throwing" + fixture.extension().string()),
+                               std::filesystem::copy_options::overwrite_existing,
+                               ec);
+    EXPECT_FALSE(ec) << "夹具插件没拷进 '" << dir.string() << "': " << ec.message();
+    return dir;
+}
+
+/**
+ * @brief 自带目录：一个完好的夹具 + 一个声明了缺失依赖的夹具。
+ *
+ * 用来钉住"必选插件在依赖计划阶段就注定加载不了"：计划阶段即报错，同目录里完好的夹具也不实例化。
+ *
+ * @return The directory holding the good fixture and the orphan fixture.
+ */
+std::filesystem::path orphanBuiltInPluginDirectory()
+{
+    const std::filesystem::path dir = freshPluginDirectory("vn_test_appfw_orphan");
+
+    std::error_code ec;
+    for (const std::filesystem::path fixture :
+         { std::filesystem::path(VN_HEADLESS_BOOT_PLUGIN), std::filesystem::path(VN_ORPHAN_PLUGIN) }) {
+        std::filesystem::copy_file(fixture, dir / fixture.filename(), std::filesystem::copy_options::overwrite_existing, ec);
+    }
+    EXPECT_FALSE(ec) << "夹具插件没拷进 '" << dir.string() << "': " << ec.message();
+    return dir;
+}
+
+/**
  * @brief 把两份夹具插件（**同一个 uuid**、两个名字）摆进一个空目录，返回那个目录。
  *
  * @return The directory holding the two fixtures that claim one identity.
@@ -183,6 +222,55 @@ class WorkingHostApplication : public vn::appfw::Application {
 
     /// 宿主的启动工作：在池里的一条工作线程上跑（这里就是测试要观察的那一段）。
     std::function<void()> work;
+};
+
+/**
+ * @brief 记录第三拍与失败呈现（`startupFailed()`）的无头宿主。
+ *
+ * `startupFailed()` 是宿主可覆写的呈现钩子：默认什么也不做（失败已经记进日志）；`GuiApplication` 用它弹错误框。
+ * 这里记下它收到的原因，钉住"失败原因确实交到了宿主手里"。
+ */
+class ObservingHostApplication : public vn::appfw::Application {
+  public:
+    using Application::Application;
+
+    /// 第三拍（startupEnd()）是否跑过。
+    bool startup_end_ran{ false };
+
+    /// 失败呈现钩子是否被调用，以及它收到的原因。
+    bool        startup_failed_called{ false };
+    vn::String  failure_reason;
+
+    /// 让 `started()` 结束主循环（成功启动的用例用它让 run() 返回）。
+    bool exit_when_serving{ false };
+
+    /// 在服务拍（shutdown 卸载插件之前）读到的自带插件装载状态。
+    bool builtin_plugin_loaded{ false };
+
+    /// 启动失败呈现时（shutdown 卸载插件之前）读到的自带插件装载状态：计划阶段就失败时它必须仍为 false。
+    bool builtin_plugin_loaded_at_failure{ false };
+
+    vn::async::Task<void> startupEnd() override
+    {
+        startup_end_ran = true;
+        co_await Application::startupEnd();
+    }
+
+    vn::async::Task<void> started() override
+    {
+        builtin_plugin_loaded = pluginManager()->isLoaded(u8"headless_boot_plugin");
+        if (exit_when_serving) {
+            exit(0);
+        }
+        co_return;
+    }
+
+    void startupFailed(const vn::String& reason) override
+    {
+        startup_failed_called            = true;
+        failure_reason                   = reason;
+        builtin_plugin_loaded_at_failure = pluginManager()->isLoaded(u8"headless_boot_plugin");
+    }
 };
 
 TEST(HeadlessBootTest, TheBootReportsItsProgressAndLoadsThePluginsWithoutAWindow)
@@ -309,7 +397,7 @@ TEST(HeadlessBootTest, TheBootReportsItsProgressAndLoadsThePluginsWithoutAWindow
 /**
  * @brief 宿主的启动工作拗异常：启动期异常是**致命的** —— 收起上报口，以非零码停掉主循环，run() 带着它返回。
  *
- * （插件的 `loadAll()` 返回 false 那种"某个插件没装上"不在此列：应用照样启动，只记一条告警。）
+ * （已安装的第三方插件装载失败不在此列：应用照样启动，只记一条告警；自带插件失败见 ABuiltInPluginFailureFailsTheBoot。）
  */
 TEST(HeadlessBootTest, AFailingStartupWorkEndsTheProcess)
 {
@@ -334,6 +422,162 @@ TEST(HeadlessBootTest, AFailingStartupWorkEndsTheProcess)
     EXPECT_EQ(code, 1) << "启动期的异常是致命的：进程以非零码退出";
     EXPECT_EQ(vn::appfw::StartupProgress::current(), nullptr) << "上报口照样要收掉（不该继续往一个死掉的启动里报）";
     EXPECT_FALSE(app->isBusy());
+}
+
+/**
+ * @brief 自带插件（`PluginScope::BuiltIn`）装载失败是启动失败：不打开主窗口、不跑 `startupEnd()`，进程以 1 退出，
+ *        并在退出前通过 `startupFailed(reason)` 把原因交给宿主呈现（GUI 弹框；CLI 已经在 stderr 记下原因）。
+ */
+TEST(HeadlessBootTest, ABuiltInPluginFailureFailsTheBoot)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = true;
+
+    vn::appfw::PluginManager::setBuiltInPluginDirectory(failingBuiltInPluginDirectory());
+
+    auto app = std::make_unique<ObservingHostApplication>(config, 1, argv);
+    ASSERT_NE(app, nullptr);
+
+    const int code = app->run();
+
+    EXPECT_EQ(code, 1) << "自带插件失败是启动失败：非零退出码";
+    EXPECT_FALSE(app->startup_end_ran) << "失败的启动不走第三拍：主窗口不上屏";
+    EXPECT_TRUE(app->startup_failed_called) << "宿主要在退出前拿到失败原因（呈现钩子）";
+    EXPECT_NE(app->failure_reason.find(u8"i18n_throwing"), vn::String::npos) << "原因要点名失败的自带插件";
+    EXPECT_NE(app->failure_reason.find(u8"the throwing fixture never finishes construction"), vn::String::npos)
+        << "原因要带插件抛出的具体原因";
+    EXPECT_FALSE(app->pluginManager()->requiredLoadFailure().empty()) << "管理器记下必选插件的失败";
+    EXPECT_EQ(app->pluginManager()->plugin(u8"i18n_throwing"), nullptr);
+    EXPECT_EQ(vn::appfw::StartupProgress::current(), nullptr) << "上报口照样要收掉";
+}
+
+/**
+ * @brief 第三方（注册安装的 User 作用域）插件失败不拖垮启动：自带插件照样加载，应用正常启动，只记一条告警。
+ */
+TEST(HeadlessBootTest, AnInstalledPluginFailureKeepsTheBootRunning)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw_user_failure";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = true;
+
+    vn::appfw::PluginManager::setBuiltInPluginDirectory(bootPluginDirectory());
+
+    auto app = std::make_unique<ObservingHostApplication>(config, 1, argv);
+    ASSERT_NE(app, nullptr);
+    app->exit_when_serving = true; // 成功启动后由宿主结束主循环（和 CLI 的 started() 同一拍）
+
+    // 第三方失败插件：库放在自带目录之外，注册成一个"当前用户安装"（User 作用域，不是 app 自带）。
+    const std::filesystem::path fixture = VN_THROWING_PLUGIN;
+    const std::filesystem::path dir     = freshPluginDirectory("vn_test_appfw_user_failure");
+    const std::filesystem::path library = dir / ("i18n_throwing" + fixture.extension().string());
+    std::error_code             ec;
+    std::filesystem::copy_file(fixture, library, std::filesystem::copy_options::overwrite_existing, ec);
+    ASSERT_FALSE(ec) << "夹具插件没拷进 '" << dir.string() << "': " << ec.message();
+
+    const std::filesystem::path registry = app->pluginRegistrationDirectory() / "user_failure.plugin";
+    std::filesystem::create_directories(registry.parent_path(), ec);
+    ASSERT_FALSE(ec) << "注册目录建不出来: " << ec.message();
+    {
+        std::ofstream stream(registry, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(stream.good()) << "写不了注册文件 '" << registry.string() << "'";
+        stream << "path = " << library.string() << "\n";
+    }
+    struct RemoveRegistration {
+        std::filesystem::path path;
+
+        ~RemoveRegistration()
+        {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+    } remove_registration{ registry };
+
+    const int code = app->run();
+
+    EXPECT_EQ(code, 0) << "第三方插件失败不拖垮启动";
+    EXPECT_TRUE(app->startup_end_ran) << "启动照常走到第三拍";
+    EXPECT_FALSE(app->startup_failed_called) << "不是启动失败：不向宿主要呈现";
+    EXPECT_TRUE(app->pluginManager()->requiredLoadFailure().empty()) << "必选插件没有失败";
+    EXPECT_TRUE(app->builtin_plugin_loaded) << "自带插件照常加载（在服务拍、卸载之前读到）";
+    EXPECT_EQ(app->pluginManager()->plugin(u8"i18n_throwing"), nullptr) << "失败的第三方插件不在已加载列表里（run() 收尾已卸载全部插件）";
+}
+
+/**
+ * @brief 自带插件在依赖计划阶段就注定加载不了：启动失败，且整个必选批次不实例化（fail fast）。
+ *
+ * 目录里有一个完好的自带插件和一个声明了缺失依赖的自带插件：失败原因点名缺失依赖，那个完好的插件在失败呈现时
+ * 也还没被加载（计划阶段就停了，不会先把一半自带插件装好再报错）。
+ */
+TEST(HeadlessBootTest, ARequiredPluginLeftOutByThePlanFailsTheBootBeforeAnythingLoads)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw_orphan";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = true;
+
+    vn::appfw::PluginManager::setBuiltInPluginDirectory(orphanBuiltInPluginDirectory());
+
+    auto app = std::make_unique<ObservingHostApplication>(config, 1, argv);
+    ASSERT_NE(app, nullptr);
+
+    const int code = app->run();
+
+    EXPECT_EQ(code, 1) << "必选插件在计划阶段失败也是启动失败";
+    EXPECT_FALSE(app->startup_end_ran);
+    EXPECT_TRUE(app->startup_failed_called);
+    EXPECT_NE(app->failure_reason.find(u8"headless_boot_orphan"), vn::String::npos) << "原因要点名缺失依赖的必选插件";
+    EXPECT_NE(app->failure_reason.find(u8"absent_dependency_plugin"), vn::String::npos) << "原因要点名缺失的依赖";
+    EXPECT_FALSE(app->builtin_plugin_loaded_at_failure) << "计划阶段就失败：同目录里完好的必选插件也不实例化";
+    EXPECT_FALSE(app->pluginManager()->requiredLoadFailure().empty());
+    EXPECT_EQ(app->pluginManager()->plugin(u8"headless_boot_orphan"), nullptr);
+}
+
+/**
+ * @brief 一趟失败的装载不会把 `requiredLoadFailure()` 留给下一趟：每趟装载开始时清零。
+ */
+TEST(HeadlessBootTest, AFailedRequiredLoadIsClearedByTheNextPass)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw_required_cleared";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false; // 同步门由用例自己调，不经过启动阶段
+
+    auto app = std::make_unique<ObservingHostApplication>(config, 1, argv);
+    ASSERT_NE(app, nullptr);
+
+    vn::appfw::PluginManager::setBuiltInPluginDirectory(orphanBuiltInPluginDirectory());
+    EXPECT_FALSE(app->pluginManager()->loadAll());
+    EXPECT_FALSE(app->pluginManager()->requiredLoadFailure().empty());
+    EXPECT_FALSE(app->pluginManager()->isLoaded(u8"headless_boot_plugin")) << "计划阶段就失败：同目录里完好的必选插件也不实例化";
+
+    vn::appfw::PluginManager::setBuiltInPluginDirectory(bootPluginDirectory());
+    EXPECT_TRUE(app->pluginManager()->loadAll());
+    EXPECT_TRUE(app->pluginManager()->requiredLoadFailure().empty()) << "上一趟的失败不留给下一趟";
+    EXPECT_TRUE(app->pluginManager()->isLoaded(u8"headless_boot_plugin"));
+    EXPECT_TRUE(app->pluginManager()->unloadAll());
 }
 
 /**

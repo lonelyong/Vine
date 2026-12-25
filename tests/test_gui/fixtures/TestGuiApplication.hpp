@@ -17,4 +17,5 @@ class TestGuiApplication : public vn::appfw::gui::GuiApplication {
     using GuiApplication::GuiApplication;
 
     using GuiApplication::startupEnd;
+    using GuiApplication::startupFailed; // 失败呈现钩子：用例直接调它来量"启动失败弹错误框"
 };

@@ -112,7 +112,9 @@ foreground `ProgressHost` of its own, so startup progress is naturally shared by
 - **Constraints** (C5): cancellation is not a failure; `cancelStartup()` unloads the loaded plugins + closes the reporting door + `exit(0)`, and the main window never appears.
 - **Requirements** (R5): a plugin takes the same token from `PluginLoadContext::stopToken()`; one outside startup gets a token that never stops.
 - **Acceptance** (T5): `test_appfw`'s cancellation cases, and `BootSplashTest.TheFrameRefusesToCloseWhileTheBootRuns` for the frame's half.
-- **Caveat** (N5): a cancellation goes through neither `startupEnd()` nor `failStartup()`.
+- **Caveat** (N5): a cancellation goes through neither `startupEnd()` nor `failStartup()`. A failed boot takes `failStartup()`, which leaves the
+  frame up while the host presents the reason (`GuiApplication::startupFailed()` shows an error box owned by the frame, or the hidden main window
+  when none is up) before the process exits with the startup-failure code.
 
 ### 3.1.6 F6 The reporting door's lifetime
 

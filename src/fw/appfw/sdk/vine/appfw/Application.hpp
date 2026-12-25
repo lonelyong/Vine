@@ -720,8 +720,9 @@ class VN_APPFW_API Application : public Object {
      * per-plugin label).
      *
      * A failure here - an exception out of a leaf's own part, or out of the host's startup work - is fatal: the boot is
-     * over and the application exits with a non-zero code. A plugin that merely fails to load is not: the application
-     * starts without it.
+     * over and the application exits with a non-zero code. A required plugin failing to load is one too: a plugin that
+     * ships with the application (PluginScope::BuiltIn) or a dependency it declares - the product's own shell cannot
+     * do its work without it. An installed plugin that fails to load is not: the application starts without it.
      *
      * @return A task that completes once the boot's own work is done.
      */
@@ -770,6 +771,23 @@ class VN_APPFW_API Application : public Object {
      */
     virtual vn::async::Task<void> started();
 
+    /**
+     * @brief Reports why the boot is failing, before the process exits with the startup-failure code.
+     *
+     * @details
+     * - Called once on the application thread from `failStartup()`, after the startup progress sink is closed and
+     *   before the loop is stopped. The default does nothing: the failure is already logged, which is all a headless
+     *   host can do.
+     * - A GUI host overrides it to put the reason in front of the user (GuiApplication shows an error box); for a
+     *   failed boot `startupEnd()` is not called, so the main window is never shown.
+     *
+     * @note Declared after every other virtual function on purpose: it is appended at the end of the vtable without
+     *       moving the slots of the earlier ones.
+     *
+     * @param reason Human-readable description of the failure (the exception's what()); empty when none was logged.
+     */
+    virtual void startupFailed(const String& reason);
+
   private:
     /**
      * @brief Walks the boot's beats, announces the boot-over notification, then runs the serving beat.
@@ -813,7 +831,10 @@ class VN_APPFW_API Application : public Object {
      * A step of its own so the virtual stays readable: startup() is the beat a host overrides, and a host's own work
      * starts by awaiting it - which is this load. The load reports through PluginManager ("Loading plugins", then one
      * label per plugin) and releases what a cancelled or interrupted pass created; it returns early on an abandoned
-     * boot instead of blaming the plugins for a shutdown.
+     * boot instead of blaming the plugins for a shutdown. An installed plugin that failed to load only leaves a warning
+     * and the boot goes on; when a required plugin (a built-in plugin or a dependency it declares) did not load
+     * (PluginManager::requiredLoadFailure()), this throws with that reason so the boot fails (failStartup(),
+     * startupFailed()).
      *
      * @return A task that completes once the plugins are loaded, or at once when the configuration disables the load.
      */
@@ -831,11 +852,14 @@ class VN_APPFW_API Application : public Object {
     void reportUnmatchedCommandPolicy();
 
     /**
-     * @brief The boot failed: tears the progress sink down (so nobody keeps reporting into a dead boot) and stops the main loop with a non-zero code - run()
-     *   returns at once, the process exits with that code, and shutdown() still runs to the end. **startupEnd() is deliberately skipped**: the boot did not
-     *   happen, and putting a half-built main window on screen would be worse.
+     * @brief The boot failed: tears the progress sink down (so nobody keeps reporting into a dead boot), reports @p reason through
+     *   startupFailed() and stops the main loop with a non-zero code - run() returns at once, the process exits with that code, and
+     *   shutdown() still runs to the end. **startupEnd() is deliberately skipped**: the boot did not happen, and putting a half-built
+     *   main window on screen would be worse.
+     *
+     * @param reason Human-readable failure description; empty when none was raised.
      */
-    void failStartup();
+    void failStartup(const String& reason);
     /**
      * @brief Whether this boot was asked to stop (a host calling StartupProgress::requestCancel(), or a cancel affordance it draws itself - the startup frame
      *   has none: it refuses to be closed).

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 
@@ -369,9 +370,19 @@ vn::async::Task<void> Application::loadPluginsAtBoot()
     if (bootAbandoned()) {
         co_return;
     }
-    if (!loaded && !startupCancelled()) {
-        // A cancellation is not a failure - the manager returns false when it stops early too - and one plugin that
-        // failed to load does not take the application down either.
+    if (startupCancelled()) {
+        co_return; // a cancellation is not a failure: the boot's driver takes cancelStartup()
+    }
+    // A required plugin (one that ships with the application, or a dependency it declares) that did not load is a
+    // boot failure: the product's own work lives in the plugins, and a window without them could not do anything.
+    // Thrown so the boot's driver takes the failure path every phase uses (failStartup() / startupFailed(), without
+    // startupEnd() - the main window never goes up).
+    if (const String& failure = d->plugin_manager->requiredLoadFailure(); !failure.empty()) {
+        throw std::runtime_error(failure.as_std_str());
+    }
+    if (!loaded) {
+        // An installed (third-party) plugin that failed to load does not take the application down: the application's
+        // own plugins are loaded and it starts without that one.
         VN_LOGW("Some plugins failed to load; the application starts without them");
     }
 }
@@ -426,7 +437,7 @@ void Application::cancelStartup()
     Application::exit(0);
 }
 
-void Application::failStartup()
+void Application::failStartup(const String& reason)
 {
     VN_LOGE("startup failed: the application exits with code {}", kStartupFailureExitCode);
 
@@ -434,9 +445,18 @@ void Application::failStartup()
     // next" with it).
     endStartupProgress();
 
+    // The host may put the reason in front of the user (GuiApplication shows an error box); the default does nothing
+    // because the failure is already on the log.
+    startupFailed(reason);
+
     // Stop the loop with a non-zero code: run() returns at once, the process exits with it, and shutdown() still runs
     // to the end (commands, plugins and the configuration are torn down cleanly).
     Application::exit(kStartupFailureExitCode);
+}
+
+void Application::startupFailed(const String& reason)
+{
+    static_cast<void>(reason); // logged by the driver; a headless host has nothing else to present
 }
 
 void Application::endStartupProgress()
@@ -512,6 +532,7 @@ vn::async::DetachedTask Application::startupSequence()
     };
 
     Ending ending = Ending::Succeeded;
+    String failure_reason; // what the failing phase raised; handed to failStartup() and its startupFailed() hook
 
     // After every phase: the boot may be over without that phase having failed - the sink was asked to stop (this
     // takes the exit for it) or the loop stopped while the phase waited (shutdown() already closed the door).
@@ -565,12 +586,14 @@ vn::async::DetachedTask Application::startupSequence()
         }
         else {
             VN_LOGE("the startup phase failed: {}", error.what());
-            ending = Ending::Failed;
+            failure_reason = String::fromUtf8(error.what());
+            ending         = Ending::Failed;
         }
     }
     catch (const std::exception& error) {
         VN_LOGE("the startup phase failed: {}", error.what());
-        ending = Ending::Failed;
+        failure_reason = String::fromUtf8(error.what());
+        ending         = Ending::Failed;
     }
     catch (...) {
         VN_LOGE("the startup phase failed with an unknown exception");
@@ -593,7 +616,7 @@ vn::async::DetachedTask Application::startupSequence()
         cancelStartup();
     }
     else {
-        failStartup();
+        failStartup(failure_reason);
     }
 }
 

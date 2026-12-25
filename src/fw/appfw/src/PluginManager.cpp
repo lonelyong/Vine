@@ -1244,6 +1244,29 @@ QueriedLibrary queryLibrary(const std::filesystem::path& library)
 }
 
 /**
+ * @brief Explains why a library that was expected to be a Vine plugin cannot be used.
+ *
+ * @details
+ * - The host's own refusal wins (an ABI mismatch, an unreadable release floor, a reserved translation context): it
+ *   already names the versions and the fix.
+ * - A library the host does not refuse either failed to map or mapped without answering vinePluginQuery(). The
+ *   loader keeps the platform's reason for a failed load (a missing dependency names itself), which is what a
+ *   reader needs; @p fallback only covers a module that loaded but answered nothing.
+ *
+ * @param queried  Query result for the library.
+ * @param fallback Text placed when neither the host nor the loader has a reason; should name the library.
+ * @return The text to record and log.
+ */
+String unusableLibraryDetail(const QueriedLibrary& queried, const String& fallback)
+{
+    if (!queried.rejection.empty()) {
+        return queried.rejection;
+    }
+    const String& loader_error = vn::runtime::DynamicLibraryLoader::instance().lastError();
+    return loader_error.empty() ? fallback : loader_error;
+}
+
+/**
  * @brief Returns the plugin libraries provided by one location.
  *
  * The location may be a library file or a directory, in which case it is scanned
@@ -1439,6 +1462,9 @@ struct PluginManager::Impl {
     /// Set while loadAll() runs, so a nested call from a plugin lifecycle callback
     /// is refused instead of interleaving with the batch being created.
     bool loading{ false };
+
+    /// Why the most recent load pass could not load a required plugin; cleared at its start.
+    String required_failure;
 };
 
 PluginManager::PluginManager()
@@ -1687,11 +1713,52 @@ namespace
 {
 
 /**
- * @brief What one load pass may load, and whether the plan covers everything it found.
+ * @brief The one sentence a required plugin's load failure is reported with: which plugin, and why.
+ *
+ * @param name    Plugin name (the library stem when no metadata was readable); empty for a failure of the batch as
+ *                a whole, which names no single plugin.
+ * @param detail  What went wrong.
+ * @param builtin true when the plugin ships with the application (PluginScope::BuiltIn).
+ * @return "Built-in plugin '<name>' could not be loaded: <detail>", or the same with "Plugin"; an empty name answers
+ *         "The application's plugins could not be loaded: <detail>".
+ */
+String pluginFailureText(const String& name, const String& detail, bool builtin)
+{
+    std::string text;
+    if (name.empty()) {
+        text = "The application's plugins could not be loaded: ";
+    }
+    else {
+        text = builtin ? "Built-in plugin '" : "Plugin '";
+        text += toUtf8(name);
+        text += "' could not be loaded: ";
+    }
+    text += toUtf8(detail);
+    return String::fromUtf8(text);
+}
+
+/**
+ * @brief A plugin the application requires that could not be loaded.
+ *
+ * @details
+ * - "Required" is the batch rule: a plugin ships with the application (`PluginScope::BuiltIn`), or a required plugin
+ *   declares it as a dependency. The required batch is one unit of failure: when any of it cannot be loaded the
+ *   application's boot fails, unlike an installed plugin, whose failure is a warning.
+ */
+struct RequiredFailure {
+    String plugin;          // Plugin name, or the library stem when its metadata could not be read.
+    String detail;          // Why it could not be loaded.
+    bool   builtin{ true }; // true when the plugin ships with the application; false for an installed dependency.
+};
+
+/**
+ * @brief What one load pass may load, whether the plan covers everything it found, and whether a required plugin is
+ *        left out.
  */
 struct LoadPlan {
-    std::vector<Candidate*> planned;                // In dependency order; points into the pass's candidate list.
-    bool                    complete{ true };      // false: something was left out (its reason is already logged).
+    std::vector<Candidate*>        planned;          // In dependency order; points into the pass's candidate list.
+    bool                           complete{ true }; // false: something was left out (its reason is already logged).
+    std::optional<RequiredFailure> required_failure; // Set when a built-in plugin is left out for an unsatisfied dependency.
 };
 
 /**
@@ -1707,7 +1774,8 @@ struct LoadPlan {
  *
  * @param policy          Policy snapshot of this pass: registrations and the per-user preference, read once.
  * @param discovered      Discovery list; it is cleared and refilled here.
- * @param unavailable     Unusable libraries; cleared and refilled here.
+ * @param unavailable     Unusable libraries; cleared and refilled here; the load pass reads a built-in entry as a
+ *                        required failure.
  * @param loaded          Plugins already loaded; they are no candidates again.
  * @return The candidates, in precedence order.
  */
@@ -1791,9 +1859,10 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
                 if (!queried.isUsable()) {
                     // N8: a library in a plugin location that cannot be used is reported with its diagnostic, not
                     // omitted. It claims no plugin name (see rememberUnavailable).
-                    const String detail = !queried.rejection.empty()
-                                              ? queried.rejection
-                                              : String::fromUtf8("Library '" + toUtf8(path) + "' is not a usable Vine plugin (no vinePluginQuery entry point, or it could not be loaded).");
+                    const String detail = unusableLibraryDetail(
+                        queried,
+                        String::fromUtf8("Library '" + toUtf8(path) +
+                                         "' is not a usable Vine plugin (no vinePluginQuery entry point, or it could not be loaded)."));
                     rememberUnavailable(unavailable, path, location.scope, location.domain, location.product_id, detail);
                     if (!queried.rejection.empty()) {
                         // The one case worth a warning per scan: the library is a plugin, but this host cannot read it.
@@ -1871,6 +1940,27 @@ std::vector<Candidate> collectCandidates(const PolicySnapshot&             polic
         }
     }
     return candidates;
+}
+
+/**
+ * @brief The first library in the application's own roots that cannot be used, or nullptr.
+ *
+ * @details
+ * - The scan already records every unusable library in the manager's unavailable list with its scope and diagnostic;
+ *   a built-in one is a failure of the application (a file it shipped cannot run), while an installed one is a stray
+ *   file the boot can do without.
+ *
+ * @param unavailable Libraries the scan could not use, in scan order.
+ * @return The first built-in entry, or nullptr when every unusable library is installed.
+ */
+const PluginEntry* firstUnavailableBuiltIn(const std::vector<PluginEntry>& unavailable)
+{
+    for (const auto& entry : unavailable) {
+        if (entry.scope == PluginScope::BuiltIn) {
+            return &entry;
+        }
+    }
+    return nullptr;
 }
 
 /**
@@ -2001,6 +2091,7 @@ LoadPlan resolveLoadPlan(const PolicySnapshot&        policy,
     // chain, because the dependency that blocks a plugin is reported on its own line as well.
     struct LoadProblem {
         String              plugin;
+        PluginScope         scope{ PluginScope::User };
         std::vector<String> missing;
         std::vector<String> disabled;
         std::vector<String> skipped;
@@ -2013,7 +2104,7 @@ LoadPlan resolveLoadPlan(const PolicySnapshot&        policy,
         if (findSatisfied(c->info().name) != nullptr) {
             continue; // planned
         }
-        LoadProblem problem{ c->info().name };
+        LoadProblem problem{ c->info().name, c->scope };
         for (const auto& dep : c->info().dependencies) {
             if (const Satisfied* provider = findSatisfied(dep); provider != nullptr) {
                 if (c->domain == PluginDomain::Shared && provider->domain != PluginDomain::Shared) {
@@ -2082,36 +2173,176 @@ LoadPlan resolveLoadPlan(const PolicySnapshot&        policy,
         VN_LOGE("{}", report);
     }
 
-    return LoadPlan{ std::move(planned), problems.empty() };
+    // A built-in plugin left out because a dependency is missing, unusable or cross-domain is a failure of the
+    // application; a dependency withdrawn by policy (disabled, skipped, denied) is the user's or host's choice.
+    // A plugin whose own dependency is missing or cross-domain names the root cause, so it is preferred over one that
+    // only names a blocked intermediate plugin.
+    LoadPlan plan;
+    plan.planned  = std::move(planned);
+    plan.complete = problems.empty();
+    std::optional<RequiredFailure> blocked_failure;
+    for (const auto& problem : problems) {
+        if (problem.scope != PluginScope::BuiltIn) {
+            continue;
+        }
+        if (!problem.missing.empty()) {
+            plan.required_failure = RequiredFailure{ problem.plugin,
+                                                     String::fromUtf8("declared dependency '" + toUtf8(problem.missing.front()) + "' was not found"),
+                                                     true };
+            break;
+        }
+        if (!problem.cross_domain.empty()) {
+            plan.required_failure =
+                RequiredFailure{ problem.plugin,
+                                 String::fromUtf8("declared dependency '" + toUtf8(problem.cross_domain.front()) +
+                                                  "' is provided only by this product's domain; a shared plugin may depend only on shared plugins"),
+                                 true };
+            break;
+        }
+        if (!problem.blocked.empty() && !blocked_failure.has_value()) {
+            blocked_failure = RequiredFailure{ problem.plugin,
+                                               String::fromUtf8("declared dependency '" + toUtf8(problem.blocked.front()) + "' is not loadable"),
+                                               true };
+        }
+    }
+    if (!plan.required_failure.has_value()) {
+        plan.required_failure = std::move(blocked_failure);
+    }
+
+    return plan;
 }
 
 /**
- * @brief Creates the instances of the planned plugins and registers each one's commands.
+ * @brief How one batch (required or optional) of a load ended.
+ */
+enum class PhaseResult : std::uint8_t
+{
+    Completed, // Every plugin of the batch was instantiated and its lifecycle ran.
+    Failed,    // A plugin could not be instantiated or threw; the batch is rolled back and the caller records it.
+    Cancelled, // The boot was asked to stop; the batch is rolled back and this is not a failure.
+};
+
+/**
+ * @brief The answer of one step: completed, cancelled, or failed at a plugin with the reason.
+ */
+struct PhaseOutcome
+{
+    PhaseResult result{ PhaseResult::Completed };
+    String      plugin;    // Failed: the plugin that failed; empty when the failure was not in a plugin.
+    String      detail;    // Failed: what went wrong.
+    bool        builtin{}; // Failed: the failing plugin ships with the application.
+
+    /**
+     * @brief The step completed.
+     */
+    static PhaseOutcome completed()
+    {
+        return {};
+    }
+
+    /**
+     * @brief The boot was asked to stop before the step finished.
+     */
+    static PhaseOutcome cancelled()
+    {
+        return PhaseOutcome{ .result = PhaseResult::Cancelled };
+    }
+
+    /**
+     * @brief A plugin step failed.
+     *
+     * @param candidate The planned plugin the step belongs to.
+     * @param detail    What went wrong.
+     */
+    static PhaseOutcome failed(const Candidate& candidate, const String& detail)
+    {
+        return PhaseOutcome{ .result  = PhaseResult::Failed,
+                             .plugin  = candidate.info().name,
+                             .detail  = detail,
+                             .builtin = candidate.scope == PluginScope::BuiltIn };
+    }
+};
+
+/**
+ * @brief Startup progress for the whole planned set, across both batches.
+ *
+ * @details
+ * - The two batches are one unit of work to the user: opening a stage per batch would take the bar back to zero when
+ *   the optional batch begins, so the stage is opened once for the planned set and the loaded count runs on.
+ */
+struct LoadProgress
+{
+    StartupProgress* sink{};   // Startup sink; may be null (no splash, headless host).
+    std::size_t      total{};  // Planned plugins across both batches.
+    std::size_t      loaded{}; // Plugins whose load() has returned so far.
+
+    /**
+     * @brief Opens the counted stage for the whole planned set.
+     */
+    void open()
+    {
+        if (sink != nullptr) {
+            sink->stage(translate("appfw", "Loading plugins"), static_cast<double>(total));
+        }
+    }
+
+    /**
+     * @brief Returns whether the boot was asked to stop.
+     *
+     * @return true when a stop request arrived.
+     */
+    bool cancelled() const
+    {
+        return sink != nullptr && sink->stopToken().stop_requested();
+    }
+
+    /**
+     * @brief Sets the status text of the stage.
+     *
+     * @param text New status text.
+     */
+    void setLabel(const String& text)
+    {
+        if (sink != nullptr) {
+            sink->setLabel(text);
+        }
+    }
+
+    /**
+     * @brief Records that one plugin's load() returned.
+     */
+    void advance()
+    {
+        ++loaded;
+        if (sink != nullptr) {
+            sink->setDone(static_cast<double>(loaded));
+        }
+    }
+};
+
+/**
+ * @brief Creates the instances of one batch of planned plugins and registers each one's commands.
  *
  * Step 4 of a load (see loadAllAsync()). Nothing is registered in the manager here: the caller owns
  * @p created and decides what happens to the batch - a load that does not finish unloads it, because
  * a plugin library can be created only once per process and a retry would reuse the same,
  * half-initialized instance.
  *
- * @param plan         What to create, in dependency order.
- * @param startup      Progress sink; may be null.
- * @param created      Filled with the instances created here, in order (also when this returns false, so
- *                     the caller can release them and tag them - Plugin::setInfo() is private to the
- *                     manager, so handing the metadata over is the caller's step).
+ * @param planned      What to create, in dependency order.
+ * @param progress     Startup progress of the whole load pass; may have a null sink.
+ * @param created      Filled with the instances created here, in order (also on Failed, so the caller can release
+ *                     them and tag them - Plugin::setInfo() is private to the manager, so handing the metadata over is
+ *                     the caller's step).
  * @param language_tag UI language the plugins' catalogs are installed in; empty installs none.
- * @return true when every planned plugin was instantiated; false when one could not be, or when a
- *         stop request arrived.
+ * @return Completed when every planned plugin was instantiated; Failed with the plugin and reason when one could not
+ *         be, or Cancelled when a stop request arrived.
  */
-bool instantiatePlugins(const LoadPlan& plan, StartupProgress* startup, std::vector<LoadedPlugin>& created, const String& language_tag)
+PhaseOutcome instantiatePlugins(const std::vector<Candidate*>& planned,
+                                LoadProgress&                  progress,
+                                std::vector<LoadedPlugin>&     created,
+                                const String&                  language_tag)
 {
-    if (startup != nullptr) {
-        // One unit per plugin, reported while the heaviest pass (the load() phase below) runs; the
-        // phases around it only update the label, so the bar does not reach its end before the
-        // plugins are really up.
-        startup->stage(translate("appfw", "Loading plugins"), static_cast<double>(plan.planned.size()));
-    }
-
-    for (Candidate* candidate : plan.planned) {
+    for (Candidate* candidate : planned) {
         // A candidate discovered from its blob has not been mapped yet: the blob answered what the plugin is without
         // loading it, and only now is the module asked to run. Mapping it here also re-reads the metadata through the
         // entry points, so the library stays the authority - a blob that disagrees is reported, and the library wins
@@ -2119,12 +2350,13 @@ bool instantiatePlugins(const LoadPlan& plan, StartupProgress* startup, std::vec
         if (candidate->lib == nullptr) {
             const QueriedLibrary queried = queryLibrary(candidate->path);
             if (!queried.isUsable()) {
+                const String detail = unusableLibraryDetail(
+                    queried, String::fromUtf8("its metadata was read from the module, but the library is not usable now"));
                 VN_LOGE("Plugin '{}' could not be loaded from '{}': {}",
                         toUtf8(candidate->info().name),
                         toUtf8(candidate->path),
-                        !queried.rejection.empty() ? toUtf8(queried.rejection)
-                                                   : std::string("its metadata was read from the module, but the library is not usable now"));
-                return false;
+                        toUtf8(detail));
+                return PhaseOutcome::failed(*candidate, detail);
             }
             if (queried.info->name != candidate->info().name || queried.info->uuid != candidate->info().uuid ||
                 queried.info->version != candidate->info().version) {
@@ -2141,60 +2373,118 @@ bool instantiatePlugins(const LoadPlan& plan, StartupProgress* startup, std::vec
 
         // Cancellation: a boot that was asked to stop installs no further plugin (the caller decides what happens to
         // the ones already created: an application-level cancellation unloads them).
-        if (startup != nullptr && startup->stopToken().stop_requested()) {
+        if (progress.cancelled()) {
             VN_LOGI("the plugin load was cancelled; '{}' and the plugins after it are not loaded", toUtf8(name));
-            return false;
+            return PhaseOutcome::cancelled();
         }
 
-        if (startup != nullptr) {
-            startup->setLabel(formatQt(translate("appfw", "Creating plugin %1"), name));
-        }
-        using CreateFn    = Plugin*();
-        const auto create = candidate->lib->resolveSymbol<CreateFn*>(u8"vinePluginCreate");
-        if (!create) {
-            VN_LOGE("Plugin '{}' has no create entry point", toUtf8(name));
-            return false;
-        }
-        // Installed before create(): the plugin's own strings are translated from its very first line (see load()). The
-        // entry owns the catalog, so a plugin that fails to be created leaves nothing installed.
-        TranslationCatalog catalog = TranslationCatalog::forModule(name, language_tag, candidate->path);
+        progress.setLabel(formatQt(translate("appfw", "Creating plugin %1"), name));
 
-        Plugin* const plugin = create();
-        if (!plugin) {
-            VN_LOGE("Plugin '{}' failed to create its instance", toUtf8(name));
-            return false;
-        }
-
-        LoadedPlugin loaded{ name,
-                             plugin,
-                             candidate->path,
-                             candidate->scope,
-                             candidate->domain,
-                             candidate->product_id,
-                             candidate->framework_version,
-                             std::move(catalog) };
-
-        // Register the plugin's commands (VN_DECLARE_COMMAND) inside its own module. The owner scope
-        // tags these module commands with the plugin name.
-        using RegisterFn              = void(CommandManager*);
-        const auto      register_cmds = candidate->lib->resolveSymbol<RegisterFn*>(u8"vinePluginRegisterCommands");
-        Application*    app           = Application::current();
-        CommandManager* cm            = app ? app->commandManager() : nullptr;
-        {
-            RegistrationOwnerScope owner_scope(cm, name);
-            if (register_cmds) {
-                register_cmds(cm);
+        try {
+            using CreateFn    = Plugin*();
+            const auto create = candidate->lib->resolveSymbol<CreateFn*>(u8"vinePluginCreate");
+            if (!create) {
+                VN_LOGE("Plugin '{}' has no create entry point", toUtf8(name));
+                return PhaseOutcome::failed(*candidate, String::fromUtf8("has no create entry point"));
             }
-        }
+            // Installed before create(): the plugin's own strings are translated from its very first line (see load()).
+            // The entry owns the catalog, so a plugin that fails to be created leaves nothing installed.
+            TranslationCatalog catalog = TranslationCatalog::forModule(name, language_tag, candidate->path);
 
-        VN_LOGI("Plugin '{}' loaded", toUtf8(name));
-        created.push_back(std::move(loaded));
+            Plugin* const plugin = create();
+            if (!plugin) {
+                VN_LOGE("Plugin '{}' failed to create its instance", toUtf8(name));
+                return PhaseOutcome::failed(*candidate, String::fromUtf8("failed to create its instance"));
+            }
+
+            LoadedPlugin loaded{ name,
+                                 plugin,
+                                 candidate->path,
+                                 candidate->scope,
+                                 candidate->domain,
+                                 candidate->product_id,
+                                 candidate->framework_version,
+                                 std::move(catalog) };
+
+            // Register the plugin's commands (VN_DECLARE_COMMAND) inside its own module. The owner scope
+            // tags these module commands with the plugin name.
+            using RegisterFn              = void(CommandManager*);
+            const auto      register_cmds = candidate->lib->resolveSymbol<RegisterFn*>(u8"vinePluginRegisterCommands");
+            Application*    app           = Application::current();
+            CommandManager* cm            = app ? app->commandManager() : nullptr;
+            {
+                RegistrationOwnerScope owner_scope(cm, name);
+                if (register_cmds) {
+                    register_cmds(cm);
+                }
+            }
+
+            VN_LOGI("Plugin '{}' loaded", toUtf8(name));
+            created.push_back(std::move(loaded));
+        }
+        catch (const Exception& error) {
+            if (error.code() == Exception::CANCELLED) {
+                return PhaseOutcome::cancelled();
+            }
+            VN_LOGE("Plugin '{}' failed while being created: {}", toUtf8(name), error.what());
+            return PhaseOutcome::failed(*candidate, String::fromUtf8(error.what()));
+        }
+        catch (const std::exception& error) {
+            VN_LOGE("Plugin '{}' failed while being created: {}", toUtf8(name), error.what());
+            return PhaseOutcome::failed(*candidate, String::fromUtf8(error.what()));
+        }
+        catch (...) {
+            VN_LOGE("Plugin '{}' threw an unknown exception while being created", toUtf8(name));
+            return PhaseOutcome::failed(*candidate, String::fromUtf8("unknown exception"));
+        }
     }
-    return true;
+    return PhaseOutcome::completed();
 }
 
 /**
- * @brief Runs the three lifecycle phases of a batch of plugins.
+ * @brief Awaits one lifecycle hook inside the boot's token and classifies what it did.
+ *
+ * @param context   The hook's load context (its stop token is the boot's).
+ * @param candidate The planned plugin the hook belongs to.
+ * @param phase     Hook name for the log line.
+ * @param call      Invokes the hook (returns its task); passed by value so the coroutine frame owns it.
+ * @return Completed when the hook returned; Failed with the plugin and reason when it threw; Cancelled when it threw
+ *         the boot's cancellation.
+ */
+template <typename HookCall>
+vn::async::Task<PhaseOutcome> runHook(PluginLoadContext& context,
+                                      const Candidate*   candidate,
+                                      const char*        phase,
+                                      HookCall           call)
+{
+    PhaseOutcome outcome;
+    try {
+        // Each hook runs inside this boot's token (see the three phases below): `co_await currentStopToken()` reads the
+        // same token as `context.stopToken()`.
+        co_await async::withEnvironmentToken(context.stopToken(), call());
+    }
+    catch (const Exception& error) {
+        if (error.code() == Exception::CANCELLED) {
+            outcome = PhaseOutcome::cancelled();
+        }
+        else {
+            VN_LOGE("Plugin '{}' failed in {}: {}", toUtf8(candidate->info().name), phase, error.what());
+            outcome = PhaseOutcome::failed(*candidate, String::fromUtf8(error.what()));
+        }
+    }
+    catch (const std::exception& error) {
+        VN_LOGE("Plugin '{}' failed in {}: {}", toUtf8(candidate->info().name), phase, error.what());
+        outcome = PhaseOutcome::failed(*candidate, String::fromUtf8(error.what()));
+    }
+    catch (...) {
+        VN_LOGE("Plugin '{}' threw an unknown exception in {}", toUtf8(candidate->info().name), phase);
+        outcome = PhaseOutcome::failed(*candidate, String::fromUtf8("unknown exception"));
+    }
+    co_return outcome;
+}
+
+/**
+ * @brief Runs the three lifecycle phases of one batch of plugins.
  *
  * Step 5 of a load (see loadAllAsync()): preLoad() for every plugin (each one registers its own
  * commands), then load() for every plugin, then postLoad() for every plugin for cross-plugin wiring.
@@ -2211,48 +2501,98 @@ bool instantiatePlugins(const LoadPlan& plan, StartupProgress* startup, std::vec
  *       a command does so through PluginLoadContext::registerCommand(), which tags that one call (and therefore still
  *       attributes a registration made after a `co_await`).
  *
- * @param created Instances to run the lifecycle on, in dependency order; the caller owns (and
- *                releases) them.
- * @param startup Progress sink; may be null.
- * @return true when every phase ran; false when a stop request arrived.
- * @throws Whatever a hook throws; the caller releases the batch and fails the pass.
+ * @param created  Instances to run the lifecycle on, in dependency order; the caller owns (and releases) them.
+ *                 @p planned[i] is the planned plugin @p created[i] was built from.
+ * @param planned  The batch's planned plugins, parallel to @p created.
+ * @param progress Startup progress of the whole load pass; may have a null sink.
+ * @return Completed when every phase ran; Failed with the plugin and reason when a hook threw; Cancelled when a stop
+ *         request arrived or a hook threw the boot's cancellation.
  */
-vn::async::Task<bool> runLifecycle(const std::vector<LoadedPlugin>& created, StartupProgress* startup)
+vn::async::Task<PhaseOutcome> runLifecycle(const std::vector<LoadedPlugin>& created,
+                                           const std::vector<Candidate*>&   planned,
+                                           LoadProgress&                    progress)
 {
     // Every turn is a `co_await` for two reasons: the hooks are coroutines (a plugin splits its own work and hops to
     // the pool inside them), and the loop gets to turn once the callback returns.
-    for (const auto& lp : created) {
-        PluginLoadContext context(Application::current(), lp.name);
-        // Each hook runs inside this boot's token (see the three phases below): `co_await currentStopToken()` reads the
-        // same token as `context.stopToken()`.
-        co_await async::withEnvironmentToken(context.stopToken(), lp.plugin->preLoad(&context));
+    for (std::size_t i = 0; i < created.size(); ++i) {
+        const LoadedPlugin& lp      = created[i];
+        PluginLoadContext   context(Application::current(), lp.name);
+        const PhaseOutcome  outcome = co_await runHook(context, planned[i], "preLoad", [&] { return lp.plugin->preLoad(&context); });
+        if (outcome.result != PhaseResult::Completed) {
+            co_return outcome;
+        }
     }
 
-    std::size_t loaded_units = 0; // plugins whose load() has returned: one unit of the progress each
-    for (const auto& lp : created) {
-        PluginLoadContext context(Application::current(), lp.name);
-        if (startup != nullptr) {
-            startup->setLabel(formatQt(translate("appfw", "Loading plugin %1 (%2/%3)"), lp.name, loaded_units + 1, created.size()));
-        }
-        if (startup != nullptr && startup->stopToken().stop_requested()) {
+    for (std::size_t i = 0; i < created.size(); ++i) {
+        const LoadedPlugin& lp = created[i];
+        PluginLoadContext   context(Application::current(), lp.name);
+        progress.setLabel(formatQt(translate("appfw", "Loading plugin %1 (%2/%3)"), lp.name, progress.loaded + 1, progress.total));
+        if (progress.cancelled()) {
             VN_LOGI("the plugin load was cancelled; '{}' and the plugins after it are not loaded", toUtf8(lp.name));
-            co_return false;
+            co_return PhaseOutcome::cancelled();
         }
-        co_await async::withEnvironmentToken(context.stopToken(), lp.plugin->load(&context));
-        if (startup != nullptr) {
-            ++loaded_units;
-            startup->setDone(static_cast<double>(loaded_units));
+        const PhaseOutcome outcome = co_await runHook(context, planned[i], "load", [&] { return lp.plugin->load(&context); });
+        if (outcome.result != PhaseResult::Completed) {
+            co_return outcome;
         }
+        progress.advance();
     }
 
-    for (const auto& lp : created) {
-        PluginLoadContext context(Application::current(), lp.name);
-        if (startup != nullptr) {
-            startup->setLabel(formatQt(translate("appfw", "Finishing plugin %1"), lp.name));
+    for (std::size_t i = 0; i < created.size(); ++i) {
+        const LoadedPlugin& lp = created[i];
+        PluginLoadContext   context(Application::current(), lp.name);
+        progress.setLabel(formatQt(translate("appfw", "Finishing plugin %1"), lp.name));
+        const PhaseOutcome outcome = co_await runHook(context, planned[i], "postLoad", [&] { return lp.plugin->postLoad(&context); });
+        if (outcome.result != PhaseResult::Completed) {
+            co_return outcome;
         }
-        co_await async::withEnvironmentToken(context.stopToken(), lp.plugin->postLoad(&context));
     }
-    co_return true;
+    co_return PhaseOutcome::completed();
+}
+
+/**
+ * @brief Splits the planned set into the required batch (built-in plugins and their dependency closure) and the
+ *        optional batch (installed plugins).
+ *
+ * @details
+ * - A planned plugin is required when it ships with the application (`PluginScope::BuiltIn`) or when a required
+ *   plugin declares it as a dependency. @p planned is in dependency order, so the two batches are the filtered
+ *   sequences of that order: a required plugin's dependencies are always earlier in @p required, and an optional
+ *   plugin's dependencies are either in @p required or earlier in @p optional.
+ * - A required batch that fails is the application's own; an optional batch that fails is logged and the required
+ *   batch keeps running.
+ *
+ * @param planned  The planned plugins, in dependency order.
+ * @param required Filled with the required batch (in plan order).
+ * @param optional Filled with the optional batch (in plan order).
+ */
+void splitRequiredBatch(const std::vector<Candidate*>& planned,
+                        std::vector<Candidate*>&       required,
+                        std::vector<Candidate*>&       optional)
+{
+    // Walk backwards so a required dependent marks its dependencies (always earlier in the plan) before they are seen.
+    std::vector<bool> is_required(planned.size(), false);
+    for (std::size_t i = planned.size(); i-- > 0;) {
+        if (planned[i]->scope == PluginScope::BuiltIn) {
+            is_required[i] = true;
+        }
+        if (!is_required[i]) {
+            continue;
+        }
+        for (const String& dep : planned[i]->info().dependencies) {
+            for (std::size_t j = 0; j < i; ++j) {
+                if (planned[j]->info().name == dep) {
+                    is_required[j] = true;
+                    break;
+                }
+            }
+        }
+    }
+    required.clear();
+    optional.clear();
+    for (std::size_t i = 0; i < planned.size(); ++i) {
+        (is_required[i] ? required : optional).push_back(planned[i]);
+    }
 }
 
 } // namespace
@@ -2320,6 +2660,9 @@ vn::async::Task<bool> PluginManager::loadAllAsync()
     }
     ScopedFlag loading_scope(d->loading);
 
+    // One pass owns one answer: the previous pass's failure does not survive into this one.
+    d->required_failure.clear();
+
     // Startup progress is optional: without a startup frame (or a host that reports a headless boot)
     // there is no sink and every report below is a no-op.
     StartupProgress* const startup = StartupProgress::current();
@@ -2330,65 +2673,153 @@ vn::async::Task<bool> PluginManager::loadAllAsync()
     // One policy snapshot for the whole pass: the same answer for the scan and for the dependency report.
     const PolicySnapshot policy = readPolicy(pluginRegistrations(), d->disabled_fallback, d->product_disabled_fallback);
     std::vector<Candidate> candidates = collectCandidates(policy, d->discovered, d->unavailable, d->plugins);
-    const LoadPlan         plan       = resolveLoadPlan(policy, candidates, d->plugins, d->discovered);
+    const LoadPlan plan = resolveLoadPlan(policy, candidates, d->plugins, d->discovered);
+
+    // The required batch's failure is the application's own and fatal to the boot. A failure known after the scan or
+    // the plan stops the pass before any plugin is created: the required batch is not installed halfway and the
+    // optional batch is not attempted. The first failure wins - an unusable built-in library is the root cause of the
+    // dependency problems it shows up as in the plan.
+    std::optional<RequiredFailure> required_failure;
+    if (const PluginEntry* entry = firstUnavailableBuiltIn(d->unavailable); entry != nullptr) {
+        required_failure = RequiredFailure{ entry->info.name, entry->detail, true };
+    }
+    else if (plan.required_failure.has_value()) {
+        required_failure = plan.required_failure;
+    }
+    if (required_failure.has_value()) {
+        d->required_failure = pluginFailureText(required_failure->plugin, required_failure->detail, required_failure->builtin);
+        co_return false;
+    }
 
     // The language every catalog of this batch is installed in: one fact, read from the application that resolved it
     // instead of being kept a second time here.
     const Application* const application  = Application::current();
     const String             language_tag = application != nullptr ? application->dptr()->language_tag : String();
 
-    // Created here, registered only at the end: until the whole batch has run its lifecycle it belongs
-    // to this call, so a pass that does not finish can release it (a plugin library can be created only
-    // once per process, and a retry would reuse the same, half-initialized instance).
-    std::vector<LoadedPlugin> created;
-    created.reserve(plan.planned.size());
+    // Two batches: the required batch is what ships with the application (the plugins the product is made of)
+    // together with their dependency closure; installed (third-party) plugins are the optional batch, whose failure
+    // is logged and leaves the required batch running.
+    std::vector<Candidate*> required;
+    std::vector<Candidate*> optional;
+    splitRequiredBatch(plan.planned, required, optional);
 
+    // Progress covers the planned set as one stage: one per batch would take the bar back to zero when the optional
+    // batch begins.
+    LoadProgress progress{ startup, plan.planned.size() };
+    progress.open();
+
+    // Created here, registered only at the end: until a batch has run its whole lifecycle it belongs to this call, so
+    // a pass that does not finish can release it (a plugin library can be created only once per process, and a retry
+    // would reuse the same, half-initialized instance).
+    std::vector<LoadedPlugin> created;
+
+    // How far the pass got: an unexpected exception's answer depends on which batch was in flight.
+    enum class Step
+    {
+        Required,
+        Optional,
+        Done
+    };
+    Step step   = Step::Required;
     bool loaded = false;
+
+    // An exception that escaped the steps (a hook failure is classified by the steps themselves): release the batch
+    // and keep the pass's rule - a required batch that did not complete fails the pass; an optional one is logged.
+    const auto note_unexpected_failure = [this, &step, &loaded, &created](const String& detail) {
+        if (step == Step::Required) {
+            d->required_failure = pluginFailureText(String(), detail, true);
+        }
+        else {
+            VN_LOGW("The installed plugins could not be loaded (the application starts without them): {}", toUtf8(detail));
+        }
+        loaded = false;
+        unloadLoadedPlugins(created);
+    };
+
     try {
-        bool batch_ready = instantiatePlugins(plan, startup, created, language_tag);
-        if (batch_ready) {
+        // The required batch: its failure is the application's own (requiredLoadFailure()), so the optional batch is
+        // not attempted and the call answers false.
+        created.reserve(required.size());
+        PhaseOutcome outcome = instantiatePlugins(required, progress, created, language_tag);
+        if (outcome.result == PhaseResult::Completed) {
             // The query entry (from VN_DECLARE_PLUGIN) is the single metadata source, and handing it to
             // the instance is the manager's own step (Plugin::setInfo() is private; the file-local
             // creation step above cannot reach it).
             for (std::size_t i = 0; i < created.size(); ++i) {
-                created[i].plugin->setInfo(plan.planned[i]->info());
+                created[i].plugin->setInfo(required[i]->info());
             }
-            batch_ready = co_await runLifecycle(created, startup);
+            outcome = co_await runLifecycle(created, required, progress);
         }
-
-        if (batch_ready) {
-            for (auto& lp : created) {
-                d->plugins.push_back(std::move(lp));
+        if (outcome.result != PhaseResult::Completed) {
+            if (outcome.result == PhaseResult::Failed) {
+                d->required_failure = pluginFailureText(outcome.plugin, outcome.detail, outcome.builtin);
             }
-            loaded = plan.complete;
-        }
-        else {
-            // A plugin could not be created, or the load was cancelled: neither keeps the batch (the
-            // instances are library-level singletons, so a retry would reuse the same half-initialized
-            // objects), and the caller reports a cancelled boot as such.
+            else {
+                VN_LOGI("The plugin load was cancelled, releasing the instances created by this call");
+            }
+            // A plugin could not be created, or the load was cancelled: neither keeps the batch (the instances are
+            // library-level singletons, so a retry would reuse the same half-initialized objects), and the caller
+            // reports a cancelled boot as such.
             unloadLoadedPlugins(created);
+            co_return false;
         }
+        for (auto& lp : created) {
+            d->plugins.push_back(std::move(lp));
+        }
+        step   = Step::Optional;
+        loaded = plan.complete;
+
+        // The optional batch: its failure is an installed plugin's, logged and left out while the required batch
+        // (already registered above) keeps running.
+        if (!optional.empty()) {
+            created.clear();
+            created.reserve(optional.size());
+            outcome = instantiatePlugins(optional, progress, created, language_tag);
+            if (outcome.result == PhaseResult::Completed) {
+                for (std::size_t i = 0; i < created.size(); ++i) {
+                    created[i].plugin->setInfo(optional[i]->info());
+                }
+                outcome = co_await runLifecycle(created, optional, progress);
+            }
+            if (outcome.result == PhaseResult::Completed) {
+                for (auto& lp : created) {
+                    d->plugins.push_back(std::move(lp));
+                }
+            }
+            else {
+                if (outcome.result == PhaseResult::Failed) {
+                    VN_LOGW("Plugin '{}' could not be loaded (the application starts without it)", toUtf8(outcome.plugin));
+                }
+                else {
+                    VN_LOGI("The plugin load was cancelled, releasing the instances created by this call");
+                }
+                unloadLoadedPlugins(created);
+                loaded = false;
+            }
+        }
+        step = Step::Done;
     }
     catch (const Exception& e) {
-        // The hooks run inside the boot's token (async::withEnvironmentToken()), so a plugin that awaits something
-        // token-aware throws TaskCancelledException - the async library's spelling of "the user asked to stop". That
-        // is a cancelled load, not a failed one: the batch is released the same way, but the log does not blame the
-        // plugins for a shutdown.
+        // A plugin that awaits something token-aware throws TaskCancelledException - the async library's spelling of
+        // "the user asked to stop". That is a cancelled load, not a failed one: the batch is released the same way,
+        // but the log does not blame the plugins for a shutdown.
         if (e.code() == Exception::CANCELLED) {
             VN_LOGI("The plugin load was cancelled, releasing the instances created by this call");
+            loaded = false;
+            unloadLoadedPlugins(created);
         }
         else {
             VN_LOGE("Plugin loading failed, releasing the instances created by this call: {}", e.what());
+            note_unexpected_failure(String::fromUtf8(e.what()));
         }
-        unloadLoadedPlugins(created);
     }
     catch (const std::exception& e) {
         VN_LOGE("Plugin loading failed, releasing the instances created by this call: {}", e.what());
-        unloadLoadedPlugins(created);
+        note_unexpected_failure(String::fromUtf8(e.what()));
     }
     catch (...) {
         VN_LOGE("Plugin loading failed with an unknown exception, releasing the instances created by this call");
-        unloadLoadedPlugins(created);
+        note_unexpected_failure(String::fromUtf8("unknown exception"));
     }
 
     co_return loaded;
@@ -2497,6 +2928,11 @@ bool PluginManager::isLoaded(const String& name) const
 std::size_t PluginManager::loadedCount() const
 {
     return d->plugins.size();
+}
+
+const String& PluginManager::requiredLoadFailure() const
+{
+    return d->required_failure;
 }
 
 std::filesystem::path PluginManager::libraryPath(const String& name) const

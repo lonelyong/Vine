@@ -105,4 +105,11 @@ target_link_libraries(vn_plugin_fixture_future_framework_dynamic PRIVATE vn::App
 target_compile_definitions(${TEST_NAME} PRIVATE VN_FUTURE_FRAMEWORK_DYNAMIC_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_future_framework_dynamic>")
 add_dependencies(${TEST_NAME} vn_plugin_fixture_future_framework_dynamic)
 
+# 第九夹具：声明一个不存在的依赖，用来钉住"必选插件在计划阶段就注定加载不了"的失败路径（fail fast）。
+add_library(vn_plugin_fixture_orphan MODULE fixtures/OrphanPlugin.cpp)
+set_target_properties(vn_plugin_fixture_orphan PROPERTIES PREFIX "" FOLDER test)
+target_link_libraries(vn_plugin_fixture_orphan PRIVATE vn::Appfw)
+target_compile_definitions(${TEST_NAME} PRIVATE VN_ORPHAN_PLUGIN="$<TARGET_FILE:vn_plugin_fixture_orphan>")
+add_dependencies(${TEST_NAME} vn_plugin_fixture_orphan)
+
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})

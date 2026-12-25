@@ -780,6 +780,10 @@
         <translation>启动</translation>
     </message>
     <message>
+        <source>Startup failed</source>
+        <translation>启动失败</translation>
+    </message>
+    <message>
         <source>State</source>
         <translation>状态</translation>
     </message>
@@ -818,6 +822,10 @@
     <message>
         <source>The command could not answer.</source>
         <translation>该命令无法给出可用性答复。</translation>
+    </message>
+    <message>
+        <source>The application could not start.</source>
+        <translation>应用程序无法启动。</translation>
     </message>
     <message>
         <source>The current document has no page to show</source>

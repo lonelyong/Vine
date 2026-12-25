@@ -223,6 +223,19 @@ class VN_APPFW_API GuiApplication : public Application {
      */
     vn::async::Task<void> startupStart() override;
 
+    /**
+     * @brief Reports a failed boot to the user: shows the reason in a modal error box before the process exits.
+     *
+     * @details
+     * - A failed boot never reaches `startupEnd()`, so the main window is still hidden: the box's owner is the
+     *   startup frame when one is up, otherwise the (still hidden) main window.
+     * - Runs on the application thread while the loop turns, so the box runs modally; the process exits as soon as
+     *   it is dismissed.
+     *
+     * @param reason Failure text; an empty reason shows the generic startup-failure sentence.
+     */
+    void startupFailed(const String& reason) override;
+
   private:
     /**
      * @brief Creates what the application is made of: the startup frame when \a splash enables it, then the main window with the framework's progress bar in

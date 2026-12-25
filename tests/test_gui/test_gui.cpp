@@ -145,6 +145,7 @@
 #include <QFileDialog>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMetaObject>
 #include <QPlainTextEdit>
 #include <QProgressBar>
@@ -15528,4 +15529,47 @@ TEST_F(GuiTest, AWindowCloseGateCanCancelTheCloseSilently)
     window.setCloseGate({});
     EXPECT_TRUE(host.close());
     bindConsole(app, nullptr);
+}
+
+/**
+ * @brief 启动失败时 GUI 宿主把原因放进模态错误框（`GuiApplication::startupFailed()`），用户确认后才由退出路径收场。
+ *
+ * 真实启动失败里 `failStartup()` 先收上报口再调它、随后 `exit(1)`；本进程不跑循环，所以直接调钩子量"弹框"这半，
+ * 并像文件对话框用例那样替用户点掉对话框。
+ */
+TEST(GuiApplicationStartupFailureTest, AStartupFailureShowsItsReasonInAnErrorBox)
+{
+    auto* app = GuiEnv::app.get();
+    ASSERT_NE(app, nullptr);
+
+    bool    saw_box = false;
+    QString shown;
+    QTimer  closer;
+    closer.setInterval(10);
+    QObject::connect(&closer, &QTimer::timeout, [&] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            saw_box = true;
+            shown   = box->text();
+            closer.stop();
+            box->accept();
+        }
+    });
+    QTimer guard;
+    guard.setSingleShot(true);
+    guard.setInterval(3000);
+    QObject::connect(&guard, &QTimer::timeout, [] {
+        if (auto* modal = QApplication::activeModalWidget()) {
+            modal->close(); // 不让一个回归把进程永久挡在模态框里
+        }
+    });
+    closer.start();
+    guard.start();
+
+    app->startupFailed(u8"Built-in plugin 'meshstudio' could not be loaded: boom");
+
+    closer.stop();
+    guard.stop();
+    ASSERT_TRUE(saw_box) << "启动失败必须弹出模态错误框";
+    EXPECT_TRUE(shown.contains(QStringLiteral("meshstudio"))) << "错误框正文要写清哪个插件失败: " << shown.toStdString();
+    EXPECT_TRUE(shown.contains(QStringLiteral("boom"))) << "错误框正文要带原因: " << shown.toStdString();
 }

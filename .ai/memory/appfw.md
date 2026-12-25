@@ -18,9 +18,20 @@
   first point where an ordinary top-level command is admitted, because `StartupProgress` owns a foreground
   `ProgressHost` and the serialization gate refuses commands while it is current. A command-driven host (the CLI)
   serves there; the GUI leaves the default empty.
-- A startup exception is fatal: `failStartup()` = log + close the progress reporter + `exit(1)`, and **does
-  not** run `startupEnd()`. A plugin `loadAll()` returning false only means "one plugin did not load"; it
-  logs a warning and the application starts as usual.
+- A startup exception is fatal: `failStartup(reason)` = log + close the progress reporter + `startupFailed(reason)`
+  + `exit(1)`, and **does not** run `startupEnd()` (the main window never goes up). `startupFailed()` is the host's
+  presentation hook: default no-op, `GuiApplication` shows `MessageBox::critical` owned by the startup frame (or the
+  hidden main window). A required plugin (a plugin that ships with the application, `PluginScope::BuiltIn`, or a dependency it
+  declares) failing to load is fatal: `loadPluginsAtBoot()` throws `PluginManager::requiredLoadFailure()`; an installed
+  (third-party) plugin failure only logs a warning (`Some plugins failed to load; the application starts without them`).
+- `PluginManager::loadAllAsync()` runs the plan as two batches: the required batch is BuiltIn plugins plus their
+  dependency closure, the optional batch the rest. A required failure (instantiate/lifecycle failure, a built-in
+  plugin left out by a missing/unusable/cross-domain dependency, an `Unavailable` library in the app's own roots)
+  lands in `requiredLoadFailure()`; a dependency withdrawn by policy (disabled/skipped/denied) is not a failure. A
+  failure known from the scan or the plan stops the pass before any plugin is instantiated; a runtime failure rolls
+  back the required batch and skips the optional one. `requiredLoadFailure()` is cleared at the start of every load
+  pass (a previous pass's failure never survives), and an optional batch failure is logged and rolled back alone while
+  the required batch stays loaded. Progress is one stage over the whole planned set across both batches.
 - The framework does not own threads for the host: the host overrides `startup()`, first
   `co_await Application::startup()` (plugins load first), then `co_await vn::async::run(...)` to put the
   heavy work on the pool; an exception thrown from that step is equally fatal.
@@ -103,6 +114,11 @@
   reason in `detail`. `VN_DECLARE_PLUGIN` static_asserts the literal; `VN_DECLARE_PLUGIN_DYNAMIC` is checked at load. The
   metadata blob format is **2u** (payload gained the field), and the blob stays an index: the library wins.
   A host whose own `VN_APPFW_VERSION` is not a version warns once and admits the plugin.
+- **An unusable plugin library names its reason**: `unusableLibraryDetail(queried, fallback)` prefers the host's
+  refusal (`rejection`), else the platform text `DynamicLibraryLoader::lastError()` of the failed map (a missing
+  dependency names itself), else the caller's fallback. The blob path (discovery read the metadata without mapping
+  the module) used to answer only "its metadata was read from the module, but the library is not usable now",
+  which hid a `LoadLibrary` error 126 (missing dependency) behind a wording that read like a timing problem.
 - The blob stays in the module only through its **emission spelling**, because nothing in the module references it: ELF
   marks it `__attribute__((used))`, Windows exports the definition (`__declspec(dllexport)` on `extern constexpr`).
   `__declspec(allocate(".vninfo"))` only *selects* a section for a definition the compiler already emits - MSVC emits no

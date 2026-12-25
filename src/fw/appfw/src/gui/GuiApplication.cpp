@@ -24,6 +24,7 @@
 #include <vine/appfw/gui/CommandInputFormRegistry.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/MessageBox.hpp>
 #include <vine/appfw/gui/ProgressPresenter.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/StatusBar.hpp>
@@ -521,6 +522,19 @@ vn::async::Task<void> GuiApplication::startupEnd()
         native->raise();
     }
     window->activate();
+}
+
+void GuiApplication::startupFailed(const String& reason)
+{
+    auto* const d = static_cast<GuiApplicationData*>(dptr());
+
+    // The failed boot never reached startupEnd(), so the main window is still hidden: an up startup frame is what
+    // the user sees, and the main window the owner when no frame was configured.
+    Window* const owner = d->boot_splash != nullptr ? static_cast<Window*>(d->boot_splash.get())
+                                                    : static_cast<Window*>(d->main_window.get());
+    const String title = vn::appfw::translate("appfw", "Startup failed");
+    const String text  = reason.empty() ? vn::appfw::translate("appfw", "The application could not start.") : reason;
+    MessageBox::critical(owner, title, text);
 }
 
 rptr<BootSplash> GuiApplication::bootSplash() const
