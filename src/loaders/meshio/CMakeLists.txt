@@ -26,6 +26,10 @@ if(VN_USE_FETCHCONTENT)
     # Do not build assimp's bundled zlib (contrib/zlib defines zlibstatic, which
     # clashes with the zlib fetched by vn::IOBase). Use that zlibstatic instead.
     set(ASSIMP_BUILD_ZLIB OFF CACHE BOOL "" FORCE)
+    # assimp otherwise probes pkg-config for an external minizip, which with a
+    # vcpkg toolchain active resolves to vcpkg's minizip + vcpkg's zlib next to
+    # the zlibstatic baked into MeshIO (duplicate symbols). Keep its own unzip.
+    set(ASSIMP_BUILD_MINIZIP ON CACHE BOOL "" FORCE)
     # assimp is baked into the MeshIO DLL and never installed; skip its
     # install(EXPORT) rules, which would fail because the zlibstatic it links
     # is not part of assimp's export set.
