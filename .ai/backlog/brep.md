@@ -23,7 +23,9 @@
 
 - **Trigger**: a fixed-machine benchmark run on a 200,000-face + 200,000-edge fixture, or the reported 7,000-face /
   200,000-triangle model needs measured thresholds.
-- **What**: record draw items per frame, open time, memory, cold/warm pick latency and hide/rebuild cost for the
-  chunked model/topology-map path; tune the internal face-triangle and edge-segment chunk budgets from that
-  measurement. Structural scale work (chunk entries, topology map, lazy BVH, line picking, element selection/highlight)
-  has landed per `../design/brep-display.md` 8/9.1-9.2.
+- **What**: record draw items per frame, open time, memory, cold/warm pick latency (triangle and line picking) and
+  hide/rebuild cost for the chunked model/topology-map path; tune the internal face-triangle and edge-segment chunk
+  budgets from that measurement, and decide from the line-pick numbers whether a generic lazy line tree is needed.
+  Structural scale work (chunk entries, topology map, lazy triangle BVH, line picking, element selection/highlight,
+  pick-kind switching UI/chords and a headless 200,000-face/edge selection/highlight case) has landed per
+  `../design/brep-display.md` 8/9.1-9.2.

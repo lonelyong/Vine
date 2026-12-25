@@ -130,8 +130,8 @@ inline vn::brep::TessellationOptions stepTessellationOptions(const vn::appfw::Co
  *   suffixes to this reader, so the shell's open flow, the Open page filters, the Recent page and `reload_document`
  *   reach it without a product command (`meshstudio.md` 2.21).
  * - The reader runs `readModelFile()` with `stepTessellationOptions(config)`: the configured precision is read when
- *   the open starts, so the values set in the Settings window before the open apply. The payload carries the mesh
- *   model alone - the BrepShape the loader built is released inside `kit::loadModel()`.
+ *   the open starts, so the values set in the Settings window before the open apply. The payload carries the paired
+ *   chunked model and topology map - the BrepShape the loader built is released inside `kit::loadModel()`.
  * - Readable only: a mesh model cannot be written back to a B-rep, so no `write` callback is registered.
  *
  * @param config Configuration holding the precision keys; null uses the brep defaults. Borrowed; it must outlive

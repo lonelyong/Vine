@@ -207,3 +207,60 @@ TEST(ModelElementsTest, APlacementIsVisibleOnlyThroughItsSceneRootAndVisibleAnce
     scene.setVisible(false);
     EXPECT_FALSE(placementVisible(leaf.get(), scene));
 }
+
+TEST(ModelElementsTest, TwoHundredThousandFacesAndEdgesSelectAndPlanByPlacement)
+{
+    // The target B-rep scale as a headless structural check: 200,000 faces and 200,000 edges share two chunk
+    // placements, so select-all, pruning and the highlight plan stay placement-bounded rather than element-bounded.
+    constexpr std::uint32_t kFaces = 200'000u;
+    constexpr std::uint32_t kEdges = 200'000u;
+    std::vector<vn::brep::ElementRecord> faces(kFaces);
+    std::vector<vn::brep::ElementRecord> edges(kEdges);
+    for (std::uint32_t ordinal = 0u; ordinal < kFaces; ++ordinal) {
+        faces[ordinal].span = vn::brep::ElementSpan{ 0u, ordinal, 1u, vn::geom::spatial::Aabbf(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f) };
+    }
+    for (std::uint32_t ordinal = 0u; ordinal < kEdges; ++ordinal) {
+        edges[ordinal].span = vn::brep::ElementSpan{ 1u, ordinal, 1u, vn::geom::spatial::Aabbf(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f) };
+    }
+    auto topology = makeTopology(std::move(faces), std::move(edges));
+    auto face_geometry = dummyGeometry();
+    auto edge_geometry = dummyGeometry();
+
+    ElementDisplayMap map;
+    map.build(topology, { ElementPlacement{ face_geometry, 0u, 0u, ElementKind::Face },
+                          ElementPlacement{ edge_geometry, 0u, 1u, ElementKind::Edge } });
+    ASSERT_EQ(map.placements().size(), 2u);
+    EXPECT_EQ(map.resolve(0u, 0u, kFaces - 1u), (ElementAddress{ ElementKind::Face, kFaces - 1u }));
+    EXPECT_FALSE(map.resolve(0u, 0u, kFaces).has_value());
+    EXPECT_EQ(map.resolve(1u, 0u, kEdges - 1u), (ElementAddress{ ElementKind::Edge, kEdges - 1u }));
+
+    ElementSelection selection;
+    selection.resize(topology->faceCount(), topology->edgeCount());
+    const auto visible = [](std::uint32_t) { return true; };
+
+    selection.selectAllVisible(ElementKind::Face, map, visible);
+    EXPECT_EQ(selection.faces().count(), kFaces);
+    EXPECT_TRUE(selection.edges().empty());
+    selection.selectAllVisible(ElementKind::Edge, map, visible);
+    EXPECT_EQ(selection.faces().count(), kFaces);
+    EXPECT_EQ(selection.edges().count(), kEdges);
+
+    const std::vector<PlacementHighlight> all = planPlacementHighlights(selection, map, visible);
+    ASSERT_EQ(all.size(), 2u);
+    EXPECT_EQ(all[0].state, HighlightState::All);
+    EXPECT_EQ(all[1].state, HighlightState::All);
+    EXPECT_TRUE(all[0].spans.empty());
+    EXPECT_TRUE(all[1].spans.empty());
+
+    // One unselected face makes that placement partial with one selected span; the edge placement stays All.
+    selection.setSelected(ElementAddress{ ElementKind::Face, 12345u }, false);
+    const std::vector<PlacementHighlight> partial = planPlacementHighlights(selection, map, visible);
+    ASSERT_EQ(partial.size(), 2u);
+    EXPECT_EQ(partial[0].state, HighlightState::Partial);
+    ASSERT_EQ(partial[0].spans.size(), 2u) << "the hole splits the selected run into two contiguous spans";
+    EXPECT_EQ(partial[0].spans[0].first_ordinal, 0u);
+    EXPECT_EQ(partial[0].spans[0].count, 12345u);
+    EXPECT_EQ(partial[0].spans[1].first_ordinal, 12346u);
+    EXPECT_EQ(partial[0].spans[1].count, kFaces - 12346u);
+    EXPECT_EQ(partial[1].state, HighlightState::All);
+}

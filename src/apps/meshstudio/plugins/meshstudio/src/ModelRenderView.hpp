@@ -82,18 +82,18 @@ class ModelPickTool final : public vn::graphics::Tool {
     /// A click callback receiving the live tool context and the click's modifiers.
     using Click = std::function<void(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event)>;
 
-    /// A chord callback; the view calls this for Ctrl+A select-all of visible elements.
-    using SelectAll = std::function<void()>;
+    /// A key callback receiving a key event while this view is active; returns whether it consumed the key.
+    using Key = std::function<bool(const vn::windowing::KeyEvent& event)>;
 
     /**
      * @brief Constructs the click tool.
      *
-     * @param on_click     Click callback; the view turns the live pick hit into selection.
-     * @param on_select_all Ctrl+A callback; may be empty.
+     * @param on_click Click callback; the view turns the live pick hit into selection.
+     * @param on_key   Key callback; the view owns its product chords (Ctrl+A, pick-kind digits). May be empty.
      */
-    explicit ModelPickTool(Click on_click, SelectAll on_select_all = {})
+    explicit ModelPickTool(Click on_click, Key on_key = {})
       : on_click_(std::move(on_click))
-      , on_select_all_(std::move(on_select_all))
+      , on_key_(std::move(on_key))
     {}
 
   public:
@@ -128,14 +128,7 @@ class ModelPickTool final : public vn::graphics::Tool {
 
     bool onKey(const vn::windowing::KeyEvent& event) override
     {
-        if (event.pressed && !event.repeat && event.code == vn::windowing::KeyCode::A &&
-            vn::testFlag(event.modifiers, vn::windowing::ModifierKey::Control)) {
-            if (on_select_all_) {
-                on_select_all_();
-            }
-            return true;
-        }
-        return false;
+        return on_key_ && on_key_(event);
     }
 
     void onCancel(CancelReason reason) override
@@ -145,7 +138,7 @@ class ModelPickTool final : public vn::graphics::Tool {
 
   private:
     Click                     on_click_;
-    SelectAll                 on_select_all_;
+    Key                       on_key_;
     /// 视图回答的实时查询；只在激活期间有效（`N7`）。
     vn::graphics::ToolContext* context_ = nullptr;
 };
@@ -197,7 +190,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
       , model_(&document)
       , pick_tool_(std::make_unique<ModelPickTool>(
           [this](const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event) { handlePick(context, event); },
-          [this] { selectAllVisibleElements(); }))
+          [this](const vn::windowing::KeyEvent& event) { return handleKey(event); }))
     { // 本视图自己的渲染控件，铺满本视图的控件 —— 它和视图一起生、一起死（控件树是它的拥有者：
         // RenderControl 自己会在它的控件随父销毁时自毁）。
         control_     = new vn::appfw::gui::RenderControl();
@@ -315,15 +308,16 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @brief States the active pick kind.
      *
      * @details
-     * - One pick kind is active at a time, so every click and command has one answer. Face and edge bitsets may both
-     *   retain selections while the kind switches; a pick modifies only the active kind's set.
+     * - One pick kind is active at a time, so every click and command has one answer. `Part`/`Triangle` are the
+     *   point-selection domain (a node or a triangle set), and `Face`/`Edge` are the element-selection domain (the
+     *   face/edge bitsets); selecting in either domain clears the other domain's selection.
+     * - Switching between `Face` and `Edge` keeps both element bitsets, so a mixed element selection remains displayed
+     *   and highlighted. Switching to `Part` or `Triangle` clears the element bitsets, and switching to `Face` or
+     *   `Edge` clears the node/triangle selections, so the picture and the panel always describe the active domain.
      *
      * @param kind New active pick kind.
      */
-    void setActivePickKind(PickKind kind)
-    {
-        element_selection_.setActiveKind(kind);
-    }
+    void setActivePickKind(PickKind kind);
 
     /**
      * @brief Returns the headless element selection state (face/edge bitsets and active kind).
@@ -349,8 +343,10 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @brief Selects or toggles one B-rep element in the active kind's set.
      *
      * @details
-     * - Only the addressed kind's bitset changes; node/triangle selection is untouched. The highlight plan is rebuilt
-     *   and `elementSelectionChanged` fires when the selection changed.
+     * - The address must exist in the paired topology map and have at least one visible placement in the current
+     *   scene; an untessellated, out-of-range or hidden element is ignored.
+     * - Selecting an element clears the node/triangle selection (the two selection domains are exclusive), changes
+     *   only the addressed kind's bitset, rebuilds the highlight plan and fires `elementSelectionChanged`.
      *
      * @param address Element address to select/toggle.
      * @param additive true to toggle the bit, false to replace the kind's selection with this element.
@@ -371,6 +367,9 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *   view-owned material binding, with zero overlay draws and zero index copies.
      */
     void selectAllVisibleElements();
+
+    /// Fires when the active pick kind changes (through API, panel or a key chord).
+    vn::Signal<ModelRenderView&> activePickKindChanged;
 
     /// Fires when the face/edge element selection or the scene's element mapping changes.
     vn::Signal<ModelRenderView&> elementSelectionChanged;
@@ -397,6 +396,8 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @details
      * - @p additive false REPLACES the set; true toggles the named triangle in it.
      * - Selecting triangles clears the node selection: the two are one "what is selected" answer.
+     * - Direct selection keeps the active pick kind (Part mode's Ctrl+click triangle chord relies on selecting a
+     *   triangle while Part stays active); selecting a node, by contrast, makes Part the active kind.
      *
      * @param entry     Entry index into the model's `meshes()`.
      * @param triangle  Triangle ordinal inside that entry's mesh.
@@ -417,6 +418,8 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      *
      * @details
      * - 越界或该节点没有场景节点（模型里被跳过）时清空选择：选择只指向真的画出来的东西。
+     * - Selecting a node is a point-domain act: it clears a face/edge selection and makes Part the active pick kind,
+     *   matching the structure panel's row click.
      * - 选择真的变化时才触发 `selectionChanged`，面板据此只刷一行。
      *
      * @param index 模型节点索引（`Model::nodes()` 的下标）。
@@ -530,12 +533,47 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void handlePick(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event);
 
     /**
+     * @brief Handles the product's key chords while the view is active.
+     *
+     * @details
+     * - Ctrl+A selects every visible element of the active face/edge kind.
+     * - Bare `1`/`2`/`3`/`4` (top row or numpad) switch the active pick kind to Part, Face, Edge and Triangle
+     *   respectively. Modified digits are left to the host.
+     *
+     * @param event Key event from the input router.
+     * @return true when the view consumed the key.
+     */
+    bool handleKey(const vn::windowing::KeyEvent& event);
+
+    /**
      * @brief Toggles or replaces one element address in its kind's set and refreshes highlights.
      *
      * @param address Element address.
      * @param additive true to toggle, false to replace the kind's selection.
      */
     void toggleElement(ElementAddress address, bool additive);
+
+    /**
+     * @brief Clears the node and triangle selection (the point-selection domain) and fires their signals.
+     *
+     * @return true when anything was cleared.
+     */
+    bool clearPointSelectionState();
+
+    /**
+     * @brief Clears the face and edge bitsets and fires `elementSelectionChanged`.
+     *
+     * @return true when anything was cleared.
+     */
+    bool clearElementSelectionState();
+
+    /**
+     * @brief Answers whether @p address has at least one visible placement in the current display map.
+     *
+     * @param address Element address to test.
+     * @return true when the element is tessellated, has a placement and is not hidden.
+     */
+    [[nodiscard]] bool elementHasVisiblePlacement(ElementAddress address) const;
 
     /**
      * @brief Answers whether a display-map placement is effectively visible in its scene.
@@ -738,6 +776,8 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     std::vector<std::pair<vn::sptr<vn::graphics::Geometry>, vn::graphics::MaterialBinding>> highlighted_;
     /// Leaves currently recorded in highlighted_ (so several highlight passes cannot record one base twice).
     std::unordered_set<const vn::graphics::Geometry*> highlighted_leaves_;
+    /// Per-leaf highlight bindings, reused across picks; cleared with the scene whose leaves they name.
+    std::unordered_map<const vn::graphics::Geometry*, vn::graphics::MaterialBinding> element_highlight_bindings_;
     /// 高亮材质（第一次选中时才造）：橙色、低高光，与中灰的模型放在一起一眼能认出"选中的是它"。
     vn::sptr<vn::graphics::Material> highlight_;
     /// Edge base material applied to line leaves that declare none (wire colour is view-owned).
@@ -815,7 +855,6 @@ inline void ModelRenderView::applyHighlight(std::uint32_t index)
     if (!has_face_node && !has_edge_node) {
         return;
     }
-    highlight_ = ensureHighlightMaterial();
 
     std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
     if (has_face_node) {
@@ -824,8 +863,10 @@ inline void ModelRenderView::applyHighlight(std::uint32_t index)
     if (has_edge_node) {
         collectOwnLeaves(*edge_nodes_[index], leaves);
     }
+    // One highlight rule for node and element selection: a per-leaf instance preserves the base material's culling
+    // and alpha instead of replacing them with a bare highlight asset.
     for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
-        setLeafHighlighted(leaf, highlight_);
+        setLeafHighlighted(leaf, elementHighlightBinding(*leaf));
     }
 }
 
@@ -842,18 +883,64 @@ inline vn::sptr<vn::graphics::Material> ModelRenderView::ensureHighlightMaterial
 
 inline vn::graphics::MaterialBinding ModelRenderView::elementHighlightBinding(const vn::graphics::Geometry& leaf)
 {
+    if (const auto cached = element_highlight_bindings_.find(&leaf); cached != element_highlight_bindings_.end()) {
+        return cached->second;
+    }
     const vn::graphics::MaterialBinding original = leaf.material();
+    vn::graphics::MaterialBinding       binding;
     if (const auto asset = original.asset(); asset != nullptr) {
         auto instance = vn::make_shared<vn::graphics::MaterialInstance>(asset);
         instance->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
         instance->setRoughness(0.333f);
-        return vn::graphics::MaterialBinding(std::move(instance));
+        binding = vn::graphics::MaterialBinding(std::move(instance));
     }
-    return ensureHighlightMaterial();
+    else {
+        binding = vn::graphics::MaterialBinding(ensureHighlightMaterial());
+    }
+    element_highlight_bindings_.emplace(&leaf, binding);
+    return binding;
+}
+
+inline void ModelRenderView::setActivePickKind(PickKind kind)
+{
+    if (element_selection_.activeKind() == kind) {
+        return;
+    }
+    element_selection_.setActiveKind(kind);
+    bool changed = false;
+    if (kind == PickKind::Face || kind == PickKind::Edge) {
+        changed = clearPointSelectionState();
+    }
+    else {
+        changed = clearElementSelectionState();
+        if (kind == PickKind::Triangle && selected_node_ != kNoNode) {
+            selected_node_ = kNoNode;
+            selectionChanged.trigger(*this);
+            changed = true;
+        }
+        else if (kind == PickKind::Part && !selected_triangles_.empty()) {
+            selected_triangles_.clear();
+            selected_triangle_keys_.clear();
+            triangleSelectionChanged.trigger(*this);
+            changed = true;
+        }
+    }
+    if (changed) {
+        refreshHighlights();
+        if (control_ != nullptr) {
+            control_->renderFrame();
+        }
+    }
+    activePickKindChanged.trigger(*this);
 }
 
 inline void ModelRenderView::selectNode(std::uint32_t index)
 {
+    const bool had_elements = clearElementSelectionState();
+    const bool kind_changed = element_selection_.activeKind() != PickKind::Part;
+    if (kind_changed) {
+        element_selection_.setActiveKind(PickKind::Part);
+    }
     const bool had_triangles = !selected_triangles_.empty();
     if (had_triangles) {
         selected_triangles_.clear();
@@ -863,11 +950,14 @@ inline void ModelRenderView::selectNode(std::uint32_t index)
     const bool node_exists = (index < nodes_.size() && nodes_[index] != nullptr) ||
                              (index < edge_nodes_.size() && edge_nodes_[index] != nullptr);
     if (selected_node_ == index && node_exists) {
-        if (had_triangles) {
+        if (had_triangles || had_elements) {
             refreshHighlights();
             if (control_ != nullptr) {
                 control_->renderFrame();
             }
+        }
+        if (kind_changed) {
+            activePickKindChanged.trigger(*this);
         }
         return;
     }
@@ -877,9 +967,39 @@ inline void ModelRenderView::selectNode(std::uint32_t index)
     if (previous != selected_node_) {
         selectionChanged.trigger(*this);
     }
-    if (had_triangles && control_ != nullptr) {
+    if (kind_changed) {
+        activePickKindChanged.trigger(*this);
+    }
+    if ((had_triangles || had_elements) && control_ != nullptr) {
         control_->renderFrame();
     }
+}
+
+inline bool ModelRenderView::clearPointSelectionState()
+{
+    bool changed = false;
+    if (selected_node_ != kNoNode) {
+        selected_node_ = kNoNode;
+        selectionChanged.trigger(*this);
+        changed = true;
+    }
+    if (!selected_triangles_.empty()) {
+        selected_triangles_.clear();
+        selected_triangle_keys_.clear();
+        triangleSelectionChanged.trigger(*this);
+        changed = true;
+    }
+    return changed;
+}
+
+inline bool ModelRenderView::clearElementSelectionState()
+{
+    if (element_selection_.empty()) {
+        return false;
+    }
+    element_selection_.clear();
+    elementSelectionChanged.trigger(*this);
+    return true;
 }
 
 inline void ModelRenderView::clearSelection()
@@ -943,6 +1063,10 @@ inline bool ModelRenderView::frameNode(std::uint32_t index)
 
 inline void ModelRenderView::toggleElement(ElementAddress address, bool additive)
 {
+    if (!elementHasVisiblePlacement(address)) {
+        return;
+    }
+    (void)clearPointSelectionState();
     if (additive) {
         element_selection_.toggleSelected(address);
     }
@@ -964,12 +1088,26 @@ inline void ModelRenderView::selectElement(ElementAddress address, bool additive
 
 inline void ModelRenderView::clearElementSelection()
 {
+    if (element_selection_.empty()) {
+        return;
+    }
     element_selection_.clear();
     refreshHighlights();
     elementSelectionChanged.trigger(*this);
     if (control_ != nullptr) {
         control_->renderFrame();
     }
+}
+
+inline bool ModelRenderView::elementHasVisiblePlacement(ElementAddress address) const
+{
+    if (display_map_.topology() == nullptr) {
+        return false;
+    }
+    const std::span<const std::uint32_t> placement_ids = display_map_.placementsOf(address);
+    return std::any_of(placement_ids.begin(), placement_ids.end(), [this](const std::uint32_t placement) {
+        return placementIsVisible(placement);
+    });
 }
 
 inline bool ModelRenderView::placementIsVisible(std::uint32_t placement_index) const
@@ -991,6 +1129,7 @@ inline void ModelRenderView::selectAllVisibleElements()
     if ((kind != PickKind::Face && kind != PickKind::Edge) || display_map_.topology() == nullptr) {
         return;
     }
+    (void)clearPointSelectionState();
     const ElementKind element_kind = kind == PickKind::Face ? ElementKind::Face : ElementKind::Edge;
     element_selection_.selectAllVisible(element_kind, display_map_, [this](const std::uint32_t placement) {
         return placementIsVisible(placement);
@@ -1030,7 +1169,7 @@ inline bool ModelRenderView::addOverlay(const vn::sptr<vn::graphics::Geometry>& 
     }
     const auto* const positions = leaf->buffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Position));
     const auto* const normals   = leaf->buffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Normal));
-    if (positions == nullptr || normals == nullptr || positions->values == nullptr || normals->values == nullptr) {
+    if (positions == nullptr || positions->empty()) {
         return false;
     }
     auto* const parent = overlayParent(leaf.get(), node);
@@ -1038,11 +1177,15 @@ inline bool ModelRenderView::addOverlay(const vn::sptr<vn::graphics::Geometry>& 
         return false;
     }
 
+    // The overlay copies only the channels the leaf actually draws with: a geometry without normals (for example a
+    // face or edge chunk tessellated without normals) must still get its partial-selection overlay.
     auto overlay = vn::make_shared<vn::graphics::Geometry>();
     overlay->addBuffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Position),
                        vn::graphics::AttributeChannel::fromSlice(positions->scalarSlice(), positions->components));
-    overlay->addBuffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Normal),
-                       vn::graphics::AttributeChannel::fromSlice(normals->scalarSlice(), normals->components));
+    if (normals != nullptr && !normals->empty()) {
+        overlay->addBuffer(vn::graphics::attributeLocation(vn::graphics::VertexAttribute::Normal),
+                           vn::graphics::AttributeChannel::fromSlice(normals->scalarSlice(), normals->components));
+    }
     auto index_buffer = vn::make_shared<vn::Buffer<std::uint32_t>>(std::move(indices));
     vn::graphics::Primitive primitive;
     primitive.topology = topology;
@@ -1147,6 +1290,39 @@ inline void ModelRenderView::refreshHighlights()
     }
 }
 
+inline bool ModelRenderView::handleKey(const vn::windowing::KeyEvent& event)
+{
+    if (!event.pressed || event.repeat) {
+        return false;
+    }
+    if (event.code == vn::windowing::KeyCode::A && vn::testFlag(event.modifiers, vn::windowing::ModifierKey::Control)) {
+        selectAllVisibleElements();
+        return true;
+    }
+    if (event.modifiers != vn::windowing::ModifierKey::None) {
+        return false;
+    }
+    switch (event.code) {
+    case vn::windowing::KeyCode::D1:
+    case vn::windowing::KeyCode::Numpad1:
+        setActivePickKind(PickKind::Part);
+        return true;
+    case vn::windowing::KeyCode::D2:
+    case vn::windowing::KeyCode::Numpad2:
+        setActivePickKind(PickKind::Face);
+        return true;
+    case vn::windowing::KeyCode::D3:
+    case vn::windowing::KeyCode::Numpad3:
+        setActivePickKind(PickKind::Edge);
+        return true;
+    case vn::windowing::KeyCode::D4:
+    case vn::windowing::KeyCode::Numpad4:
+        setActivePickKind(PickKind::Triangle);
+        return true;
+    default: return false;
+    }
+}
+
 inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event)
 {
     if (view_ == nullptr || control_ == nullptr) {
@@ -1177,9 +1353,14 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
             toggleElement(*address, additive);
         }
         else {
-            element_selection_.clear(kind == PickKind::Face ? ElementKind::Face : ElementKind::Edge);
+            (void)clearPointSelectionState();
+            const ElementKind element_kind = kind == PickKind::Face ? ElementKind::Face : ElementKind::Edge;
+            const bool        had_element  = kind == PickKind::Face ? !element_selection_.faces().empty() : !element_selection_.edges().empty();
+            element_selection_.clear(element_kind);
             refreshHighlights();
-            elementSelectionChanged.trigger(*this);
+            if (had_element) {
+                elementSelectionChanged.trigger(*this);
+            }
             control_->renderFrame();
         }
         return;
@@ -1196,10 +1377,14 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
     const ElementPlacement* const placement = display_map_.placementOf(hit.geometry.get());
     const bool triangle_chord = additive || kind == PickKind::Triangle;
     if (triangle_chord && placement != nullptr && hit.triangleIndex != std::numeric_limits<std::size_t>::max()) {
-        // A triangle selection and a part selection are exclusive.
-        clearSelection();
-        toggleTriangle(placement->entry, static_cast<std::uint32_t>(hit.triangleIndex));
-        control_->renderFrame();
+        // In Triangle mode a plain click replaces the triangle selection with the clicked one; Ctrl toggles it. In
+        // Part mode Ctrl+click keeps its original toggle meaning.
+        if (kind == PickKind::Triangle && !additive) {
+            selectTriangle(placement->entry, static_cast<std::uint32_t>(hit.triangleIndex), false);
+        }
+        else {
+            toggleTriangle(placement->entry, static_cast<std::uint32_t>(hit.triangleIndex));
+        }
         return;
     }
 
@@ -1229,6 +1414,7 @@ inline void ModelRenderView::clearTriangleSelection()
 
 inline void ModelRenderView::selectTriangle(std::uint32_t entry, std::uint32_t triangle, bool additive)
 {
+    (void)clearElementSelectionState();
     if (selected_node_ != kNoNode) {
         selected_node_ = kNoNode;
         selectionChanged.trigger(*this);
@@ -1342,13 +1528,34 @@ inline void ModelRenderView::addLighting(vn::graphics::Scene& scene)
 
 inline void ModelRenderView::buildScene()
 {
+    const vn::sptr<const vn::brep::TopologyMap> topology = model_ != nullptr ? model_->sharedTopologyMap() : vn::sptr<const vn::brep::TopologyMap>{};
+    const bool topology_changed = topology != selection_topology_;
+    if (topology_changed) {
+        selection_topology_ = topology;
+        element_selection_.resize(topology != nullptr ? topology->faceCount() : 0u,
+                                  topology != nullptr ? topology->edgeCount() : 0u);
+    }
+
     const vn::models::Model* source = model_ != nullptr ? model_->model() : nullptr;
     if (source == nullptr) {
+        display_map_ = ElementDisplayMap{};
+        if (topology_changed) {
+            elementSelectionChanged.trigger(*this);
+        }
         return; // 空文档：让 activate() 什么都不呈现，而不是建个空场景。
     }
 
     ModelDisplay display = buildModelDisplay(*source);
     if (display.faces.root == nullptr && display.edges.root == nullptr) {
+        display_map_.build(topology, std::move(display.placements));
+        bool changed = topology_changed;
+        if (!element_selection_.empty()) {
+            element_selection_.clear();
+            changed = true;
+        }
+        if (changed) {
+            elementSelectionChanged.trigger(*this);
+        }
         return;
     }
 
@@ -1356,10 +1563,16 @@ inline void ModelRenderView::buildScene()
     // `SceneView`（在那儿 setEngine，后端也只绑它），挂到别的 `SceneView` 上的东西屏幕上什么都不会有
     // —— 这正是"打开模型却看不到"的成因（demo_plugin 也是这么写的：`render_control->view()->scene()`）。
     if (control_ == nullptr) {
+        if (topology_changed) {
+            elementSelectionChanged.trigger(*this);
+        }
         return;
     }
     view_ = control_->view();
     if (view_ == nullptr) {
+        if (topology_changed) {
+            elementSelectionChanged.trigger(*this);
+        }
         return;
     }
 
@@ -1402,13 +1615,6 @@ inline void ModelRenderView::buildScene()
         }
     }
 
-    const vn::sptr<const vn::brep::TopologyMap> topology = model_ != nullptr ? model_->sharedTopologyMap() : vn::sptr<const vn::brep::TopologyMap>{};
-    const bool topology_changed = topology != selection_topology_;
-    if (topology_changed) {
-        selection_topology_ = topology;
-        element_selection_.resize(topology != nullptr ? topology->faceCount() : 0u,
-                                  topology != nullptr ? topology->edgeCount() : 0u);
-    }
     display_map_.build(topology, std::move(display.placements));
 
     // The opaque face scene is the view's main scene. When both face and edge leaves exist, the edge scene is the
@@ -1473,6 +1679,7 @@ inline void ModelRenderView::onModelChanged()
     }
     removeHighlight();
     removeOverlays();
+    element_highlight_bindings_.clear();
     const bool had_triangles = !selected_triangles_.empty();
     selected_triangles_.clear();
     selected_triangle_keys_.clear();

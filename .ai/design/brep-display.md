@@ -228,25 +228,36 @@ face is not a node, a B-rep element needs its own address and its own displaying
 - **What**: the product view keeps a selection over element addresses `(kind, ordinal)`: one bitset for face
   ordinals, one for edge ordinals, and the existing node/triangle selection for parts and `TriangleRef`. A face or
   edge ordinal is dense within its table in the paired topology map, so a 200,000-face model costs about 25 KiB per
-  bitset. The view has **one active pick kind** at a time - part/node, face, edge or triangle; picking toggles only
-  the active kind's set, and a command reads only the element kind it declares. Face and edge bitsets may both
-  retain selections while the user switches kinds (mixed state is displayed and highlighted), but a pick or
-  `Ctrl+A` never guesses which kind to modify, and no command interprets a mixed set implicitly. The existing
-  node-versus-triangle exclusivity rule of `meshstudio-editing.md` 2.2 stays. `Ctrl+A` fills the active element
-  kind's bitset for every visible element; it does not hide or clear elements outside that set (elements outside it
-  simply remain unselected). An element with no visible placement left is removed from selection; an element with
-  another visible placement remains selected there. The element span resolves to the model entry and element range;
-  selection is view state, so the document, model and topology map are untouched by a click.
+  bitset. The view has **one active pick kind** at a time - part/node, face, edge or triangle. `Part`/`Triangle`
+  form the point-selection domain and `Face`/`Edge` the element-selection domain; a pick or select-all clears the
+  other domain, while switching between `Face` and `Edge` keeps both element bitsets (mixed state stays displayed and
+  highlighted). Switching `Part` to `Triangle` drops the node selection and the reverse drops the triangle set;
+  switching between the point and element domains clears the domain being left. A command still reads only the
+  element kind or point selection it declares, and no command interprets a mixed set implicitly. The existing
+  node-versus-triangle exclusivity rule of `meshstudio-editing.md` 2.2 stays; `Ctrl+click` in Part mode keeps its
+  triangle chord, while Triangle mode replaces on a plain click and toggles on `Ctrl+click`. Face/edge clicks replace
+  the kind's selection on a plain click and toggle on `Ctrl+click`. The structure panel carries the pick-kind combo
+  (synced to `activePickKind()`) and the view consumes bare `1`/`2`/`3`/`4` (top row or numpad) to switch to Part,
+  Face, Edge and Triangle; selecting a node (including a structure-panel row) clears element selection and makes Part
+  the active kind; the panel's selection readout reports the active domain's name or selected/total count.
+  `Ctrl+A` fills the active element kind's bitset for every visible element; it does not hide or clear elements
+  outside that set (elements outside it simply remain unselected). An element with no visible placement left is
+  removed from selection; an element with another visible placement remains selected there. The element span
+  resolves to the model entry and element range; selection is view state, so the document, model and topology map
+  are untouched by a click.
 - **Why**: `G1`, `G8`, `G13`, `G10` - `graphics-interaction.md` 2.7 and `meshstudio-editing.md` 2.2 already keep
   selection and result types out of the framework; an explicit active kind gives every command and chord one
-  answer, while a bitset makes full selection cheap (`Ctrl+A` is not a 200,000-entry container insert).
-  Addressing by `(slot revision, kind, ordinal)` keeps selection valid across scene rebuilds in exactly the way
-  the model index kept node selection valid.
+  answer, while a bitset makes full selection cheap (`Ctrl+A` is not a 200,000-entry container insert). Pairing
+  element selection with the topology-map instance rather than the slot revision keeps it alive across scene
+  rebuilds and channel-only (`Preserve`) edits, while replacing, invalidating or rejecting the map clears it in
+  exactly the way a new revision used to.
 - **Boundary**: selection stores element addresses, never a scene-node pointer, placement pointer or `Geometry`
   pointer; the triangle address remains `TriangleRef` per `meshstudio-editing.md` 2.1. An element is visible when
   at least one placement of its chunk is visible under the scene's existing node/scene visibility; hidden
-  placements are not drawn or picked and hidden elements do not enter `Ctrl+A` (`C7`). Multiple models/documents
-  keep independent topology-map identities and selections; no global selection registry enters the framework.
+  placements are not drawn or picked and hidden elements do not enter `Ctrl+A` (`C7`). A direct `selectElement()`
+  address must be tessellated and currently visible (`placementsOf()` non-empty and a visible placement) or it is
+  ignored. Multiple models/documents keep independent topology-map identities and selections; no global selection
+  registry enters the framework.
 
 ### 2.7 Highlight is a three-state per-placement decision
 
@@ -255,14 +266,17 @@ face is not a node, a B-rep element needs its own address and its own displaying
   element of the placement selected) or `Partial` (some selected). `None` keeps the base material; `All` switches
   that leaf's material binding to the highlight material with no new geometry and no extra draw; `Partial` keeps
   the base material and adds one overlay `Geometry` under that leaf's parent that shares the leaf's vertex
-  channels and holds only the selected indices (a contiguous selected range may be a zero-copy
-  `Primitive::IndexSpan` slice). An edge placement uses the same three states with its line material and an edge
-  overlay. Materials and overlays are view-owned; selection never edits the model, topology map or shared mesh
-  bytes. `Ctrl+A` therefore makes every visible face (or edge) placement of the active kind `All`: it recolours the
-  whole model by material switches, with zero overlay draws and no index copy. Selecting one face makes one
-  placement `Partial`: one small overlay draw. Full-select minus one face leaves all other placements `All` and
-  one placement `Partial`. A face or edge element selected through one placement highlights every visible
-  placement of its chunk (the element is data identity, the placement is draw state).
+  channels (positions, and normals when the leaf draws with them) and holds only the selected indices (adjacent
+  selected ranges are coalesced into contiguous spans, so one hole in a near-full placement is two spans, not one
+  per element). An edge placement uses the same three states with its line material and an edge overlay. Materials
+  and overlays are view-owned; selection never edits the model, topology map or shared mesh bytes. The view caches
+  one highlight binding per leaf, built as a `MaterialInstance` over the leaf's base material so its culling and
+  alpha policy are preserved; node highlight uses the same binding path. `Ctrl+A` therefore makes every visible face
+  (or edge) placement of the active kind `All`: it recolours the whole model by material switches, with zero
+  overlay draws and no index copy. Selecting one face makes one placement `Partial`: one small overlay draw.
+  Full-select minus one face leaves all other placements `All` and one placement `Partial`. A face or edge element
+  selected through one placement highlights every visible placement of its chunk (the element is data identity,
+  the placement is draw state).
 - **Why**: `G10`, `G11`, `G6` - the cost of a highlight must follow placement count, not element count. The overlay
   pattern already exists in `meshstudio-editing.md` 2.3 and shares the mesh's buffers; the material switch is the
   same engine material-binding path the viewer uses today. Keying the state by the placement keeps two placements
@@ -271,10 +285,10 @@ face is not a node, a B-rep element needs its own address and its own displaying
 - **Boundary**: an overlay is view-owned scene content on its own layer with polygon offset (faces) or a depth
   policy (edges), excluded from pick masks; an all-selected placement changes a view-owned material binding, never
   a material shared with another view/placement (`N6`). Switching the material must keep the base draw's culling
-  and alpha policy (state them on the highlight material or wrap the leaf in a `StateNode`), so a highlight does
-  not make a single-sided face appear or disappear. The base geometry is not duplicated or re-uploaded. Visibility
-  is the scene's node/scene gate; a hidden leaf is simply not collected/drawn/picked, and no view-owned index
-  filter is created for it (`C7`).
+  and alpha policy (the cached `MaterialInstance` inherits them), so a highlight does not make a single-sided face
+  appear or disappear. The base geometry is not duplicated or re-uploaded. Visibility is the scene's node/scene
+  gate; a hidden leaf is simply not collected/drawn/picked, and no view-owned index filter is created for it
+  (`C7`).
 
 ### 2.8 Picking is lazy and shares the scene picker
 
@@ -287,7 +301,9 @@ face is not a node, a B-rep element needs its own address and its own displaying
   built. Edge picking uses the generic line/segment query (`Picker::pickLine` / `RayIntersection::intersectSceneLine`,
   over `graphics::Topology::Lines`/`LineStrip` with viewport pixel tolerance); it reports
   `(geometry, primitiveIndex, segmentIndex)` through `LineIntersectionResult`, and the product maps it to the edge
-  record. Element-span `bounds` are entry-local
+  record. Edge picking currently walks the visible line chunks linearly - there is no lazy line BVH yet - which is
+  included in the fixed-fixture benchmark below and is a measured candidate for a generic line acceleration if its
+  pick latency needs it. Element-span `bounds` are entry-local
   derived boxes usable for box selection or a later measured candidate prefilter; if such a prefilter is added it
   only narrows candidates and every exact test remains on the shared picker/geometry code, with the same
   placement, visibility and winding rules. Most important at this scale: no load-time BVH over all triangles of
@@ -307,19 +323,23 @@ face is not a node, a B-rep element needs its own address and its own displaying
 
 - **What**: `ModelDocument` owns one paired slot: the model, an optional `brep::TopologyMap`, and the slot's
   monotonically increasing revision token. The token belongs to the slot, not to `models::Model` (which has no
-  revision) or to `brep::TopologyMap`; every replacement or edit commit advances it. A topology map is accepted
-  into the slot only for the revision it was built or re-derived for; an edit that keeps its element records valid
-  (for example `generateNormals`, which changes only channels) re-stamps the same map for the new revision, and an
-  edit whose records can no longer be trusted removes the map or the affected stale records. A generic mesh
-  operation (`deleteTriangles`, `simplify`, `mergeNodes`) never sees `brep::TopologyMap`; the document, or a
-  brep-aware product adapter that it calls, owns the update-or-invalidate decision after the operation reports its
-  change. The kit currently reports only "changed", not a triangle/entry remap, so the conservative default is to
-  invalidate the topology map after any range-changing operation; a per-entry update waits for a future generic
-  edit-remap contract (9.2) and is never guessed from pre/post counts. Loading and reloading transport
-  `{model, topology map}` through the read result and payloads (`ModelDocumentPayload`, `LoadedModelPayload`) and
-  replace the slot atomically; the existing load path releases `BrepShape` after tessellation, so it must return
-  the topology map alongside the model before that release. A stale map is answered as "no element mapping
-  available", never resolved against another revision. Topology-less models keep the existing behaviour (`R7`).
+  revision) or to `brep::TopologyMap`; every replacement or edit commit advances it. A topology map accepted into
+  the slot must fit the paired model structurally (`brep::TopologyMap::matchesModel()`: every span names an entry
+  whose mesh has that many triangles/segments and no span has zero count); a payload carrying a mismatched map has
+  the map discarded before installation and logs the refusal, rather than letting a record resolve to the wrong
+  element. The map instance is the identity element selection is paired with: a scene rebuild and a `Preserve` edit
+  keep the same map and selection, while a replacement, invalidation or discarded mismatch clears it. An edit that
+  keeps its element records valid (for example `generateNormals`, which changes only channels) keeps the same map,
+  and an edit whose records can no longer be trusted removes the map. A generic mesh operation (`deleteTriangles`,
+  `simplify`, `mergeNodes`) never sees `brep::TopologyMap`; the document, or a brep-aware product adapter that it
+  calls, owns the update-or-invalidate decision after the operation reports its change. The kit currently reports
+  only "changed", not a triangle/entry remap, so the conservative default is to invalidate the topology map after
+  any range-changing operation; a per-entry update waits for a future generic edit-remap contract (9.2) and is
+  never guessed from pre/post counts. Loading and reloading transport `{model, topology map}` through the read
+  result and payloads (`ModelDocumentPayload`, `LoadedModelPayload`) and replace the slot atomically; the existing
+  load path releases `BrepShape` after tessellation, so it returns the topology map alongside the model before that
+  release. A stale map is answered as "no element mapping available", never resolved against another revision.
+  Topology-less models keep the existing behaviour (`R7`).
 - **Why**: `G10`, `G11`, `G4` - the sidecar is a second value describing the same revision; if `Model` and
   `TopologyMap` could drift silently, a click could highlight or delete the wrong face. Naming the document slot
   and its revision as the one owner makes the check implementable without teaching `models` about B-rep or letting
@@ -484,13 +504,18 @@ face is not a node, a B-rep element needs its own address and its own displaying
 ### 3.7 F6 Element selection and select-all
 
 - **Behaviour**: the product view keeps face and edge bitsets plus the existing node/triangle selection, with one
-  active pick kind at a time. Clicking in face or edge mode toggles the active kind's bit; plain part clicks keep
-  node selection; face and edge bitsets may both retain selections while kinds switch, and commands read only the
-  kind they declare. `Ctrl+A` fills the active kind's bitset with every visible element and leaves other elements
-  unselected (it hides nothing). Selected element addresses survive scene rebuilds by model/topology-map revision
-  and clear when the revision changes (`N1`); a face/edge selection over an invalidated topology map is dropped
-  and the view falls back to generic model selection (`N4`). The bitsets are enumerated into view highlight state;
-  they are never stored in the model, topology map or a `Geometry`.
+  active pick kind at a time (Part, Face, Edge or Triangle). The structure panel's pick-kind combo and keys `1`-`4`
+  switch the active kind; the panel's selection readout reports the active domain (part name, triangle count or
+  face/edge selected/total). Selecting in the element domain clears the node/triangle selection and selecting in
+  the point domain clears the element bitsets; switching between Face and Edge retains both element bitsets, so a
+  mixed element selection stays displayed and highlighted, while switching between the point and element domains
+  clears the domain being left. Face/edge clicks replace on a plain click and toggle with `Ctrl`; Triangle mode
+  replaces on a plain click and toggles with `Ctrl`; `Ctrl+click` in Part mode keeps its editing triangle chord.
+  `Ctrl+A` fills the active kind's bitset with every visible element and leaves other elements unselected (it hides
+  nothing). Selected element addresses survive scene rebuilds and `Preserve` edits while the same topology-map
+  instance stays paired; they clear when the map is replaced, invalidated or discarded as structurally mismatched
+  (`N1`, `N4`). The bitsets are enumerated into view highlight state; they are never stored in the model, topology
+  map or a `Geometry`.
 - **Constraints** (C3, C6, C7): selection is view state addressed by elements; hidden placements are excluded; no
   scene-node or geometry pointer is stored; no command interprets a mixed face/edge set implicitly.
 - **Requirements** (R2): partial face/edge selection and `Ctrl+A` visible works for a 200,000-face/200,000-edge
@@ -498,28 +523,31 @@ face is not a node, a B-rep element needs its own address and its own displaying
 - **Acceptance** (T5): `Ctrl+A` selects all visible elements of the active kind; hiding the last visible placement
   of an element removes it from selection and from `Ctrl+A` (hiding one of two shared placements leaves it visible
   through the other); partial face and edge selections can coexist in the state while one active kind is picked;
-  selection survives a scene rebuild with unchanged revision and clears on a new revision.
+  picking an element clears a selected part and picking a part clears element selection; pick-kind chords and the
+  panel combo change the active kind and the panel readout follows; selection survives a scene rebuild/Preserve
+  edit while the map stays valid and clears when the map changes.
 - **Caveats** (N1): face/edge ordinals are not durable identifiers across edits.
 
 ### 3.8 F7 Three-state highlight and recolour
 
 - **Behaviour**: selection maps to per-placement `None`/`All`/`Partial` states, where a placement is one geometry
   leaf of a chunk entry. `None` uses the base material; `All` switches that leaf's view-owned material binding to
-  the highlight material (zero new geometry, zero extra draw); `Partial` adds one overlay sharing the leaf's vertex
-  channels with selected indices, on the highlight layer and with the product's offset/depth policy. Face and edge
-  placements use their own highlight materials, and a material switch preserves the base draw's culling/alpha
-  policy. `Ctrl+A` makes every visible placement of the active kind `All`, so full selection recolours the model by
-  material state with no overlay pass; selecting one face or edge adds one small overlay; full selection minus one
-  element leaves all other placements `All` and one placement `Partial`. A selected element highlights every
-  visible placement of its chunk.
+  the cached highlight instance (zero new geometry, zero extra draw); `Partial` adds one overlay sharing the leaf's
+  vertex channels (positions, and normals when present) with selected indices, on the highlight layer and with the
+  product's offset/depth policy. Adjacent selected element ranges are coalesced into contiguous spans for the
+  overlay index copy. Face and edge placements use their own highlight materials, and the instance inherits the
+  base draw's culling/alpha policy; the same binding path highlights a selected part. `Ctrl+A` makes every visible
+  placement of the active kind `All`, so full selection recolours the model by material state with no overlay pass;
+  selecting one face or edge adds one small overlay; full selection minus one element leaves all other placements
+  `All` and one placement `Partial`. A selected element highlights every visible placement of its chunk.
 - **Constraints** (C6): highlight mutates only view-owned material bindings and overlay nodes, never model,
   topology map or shared mesh buffers.
 - **Requirements** (R3): an all-selected placement adds no draw and no index copy; partial selection adds at most
   one overlay per affected placement; `Ctrl+A` does not create per-element overlays.
 - **Acceptance** (T6): `Ctrl+A` over 200,000 faces and edges leaves the scene draw count unchanged and recolours
   every visible placement of the active kind; selecting one face changes only its placement(s); unselecting one
-  from a full selection leaves exactly one partial placement per placement; selection highlight does not steal
-  its own pick.
+  from a full selection leaves exactly one partial placement per placement; a near-full placement coalesces its
+  selected ranges; selection highlight does not steal its own pick.
 - **Caveats** (N2, N6): view-owned material bindings must be per view/placement and preserve culling/alpha; shared
   geometry/mesh bytes stay immutable.
 
@@ -542,8 +570,8 @@ face is not a node, a B-rep element needs its own address and its own displaying
   (or updates records once a remap contract exists); reloading a changed source replaces model+topology map
   together; a revision mismatch refuses face/edge selection; `generate_normals` keeps face/edge selection working;
   the generic kit does not include `brep::TopologyMap`.
-- **Caveats** (N1, N4): element ordinals renumber after edits; product commands must read the new slot revision
-  after a rebuild.
+- **Caveats** (N1, N4): element ordinals renumber after edits; product commands must resolve the current paired
+  model/topology map after a rebuild.
 
 ## 4. Public Interface
 
@@ -560,7 +588,7 @@ face is not a node, a B-rep element needs its own address and its own displaying
 | `graphics::RayIntersectionResult` | hit geometry, primitive, triangle ordinal, instance | unchanged triangular result; `Picker::pickLine` returns its own `LineIntersectionResult` carrying `segmentIndex` |
 | `meshstudio::kit::TriangleRef` | `(entry, triangle)` model address | unchanged; face/edge element addresses are separate topology-map/product addresses |
 | `ModelDocument` / payloads | paired model+optional topology-map slot, revision, payload transport | paired slot stores `{model, topology_map}` with one revision; `commitChange()` invalidates by default, `commitChange(Preserve)` keeps channel-only edits; payloads transport the pair |
-| `ModelRenderView` / `ModelStructurePanel` | product view state and model tree presentation | element selection over the headless `ModelDisplay`/`ModelElements` module (`PickKind`, bitsets, `Ctrl+A`, per-placement highlight); node tree remains the structure panel's view |
+| `ModelRenderView` / `ModelStructurePanel` | product view state and model tree presentation | element selection over the headless `ModelDisplay`/`ModelElements` module (`PickKind`, bitsets, `Ctrl+A`, per-placement highlight); pick-kind combo (`activePickKindChanged`) and keys `1`-`4` switch modes, selection readout shows the active domain; node tree remains the structure panel's view |
 
 Implemented additions: `brep::TopologyMap` (ordered face/edge element records with optional `brep::ElementSpan`s),
 `brep::TessellatedModel` (the materialised tessellation result pairing a `models::Model` with that topology map;
@@ -576,7 +604,7 @@ only.
 
 - **C1**: `models::Model`, its nodes, entries and `models::Mesh` carry no face/edge vocabulary; B-rep topology-map
   data stays in the `brep` sidecar.
-- **C2**: A `brep::TopologyMap` is paired with one model revision owned by the document slot; an element record
+- **C2**: A `brep::TopologyMap` is paired with one `models::Model` owned by the document slot; an element record
   carries its ordinal identity and, only when tessellated, an `ElementSpan { entry, first_ordinal, count, bounds }`;
   it stores no vertex bytes and no duplicate index range.
 - **C3**: An element address is `(kind, ordinal)` in the paired topology map; a triangle address remains
@@ -592,9 +620,9 @@ only.
 - **C7**: Visibility is the scene's node/scene visibility gate; an element is visible when at least one placement of
   its chunk is visible, and a hidden placement is neither drawn nor picked nor selected; no view-owned filtered
   index stream exists in this design.
-- **C8**: Model and topology map occupy one document-owned paired slot with one revision token; generic operations
-  stay topology-free, and an operation that cannot preserve records invalidates them instead of leaving stale
-  ranges.
+- **C8**: Model and topology map occupy one document-owned paired slot with one revision token; a map that does not
+  fit the paired model structurally is discarded at installation, generic operations stay topology-free, and an
+  operation that cannot preserve records invalidates them instead of leaving stale ranges.
 - **C9**: Non-BREP models have no topology-map sidecar and keep their existing model/load/export/scene/selection
   behaviour; product count and line-mesh migrations for topology-bearing models are explicit in 9.3.
 - **R1**: A 200,000-face/200,000-edge model has geometry leaves and draws bounded by chunk placement policy, not by
@@ -606,8 +634,8 @@ only.
 - **R4**: Picking does not prebuild a triangle BVH for the whole model at open; the generic scene picker uses lazy
   per-chunk draw BVHs, shared placement/visibility rules, and a pixel tolerant generic line query for edges.
 - **R5**: Every tessellated element record resolves to the entry and element range its `ElementSpan` describes; an
-  untessellated record is not addressable; a topology-map revision mismatch refuses element resolution and clears
-  element selection.
+  untessellated record is not addressable; a structurally mismatched map is discarded at the document door, and a
+  replaced or invalidated map clears element selection instead of resolving stale ordinals.
 - **R6**: Per-face tessellation output (triangle count, winding, seam duplication and normal policy) matches the
   existing direct mesh path; the per-face blocks are preserved before chunking.
 - **R7**: Existing mesh loaders, exporters, `SceneBuild`, `ModelDocument` and MeshStudio operations keep working for
@@ -626,7 +654,8 @@ only.
 - **N5**: Without `options.edges`, edge element records exist without an `ElementSpan`; the same rule applies to a
   face the mesher could not triangulate or an edge that discretized to no segment.
 - **N6**: View-owned material bindings must be per view/placement, and a highlight material must preserve the base
-  draw's culling and alpha policy; a shared material edited by one view must not recolour another view's copy.
+  draw's culling and alpha policy; a shared material edited by one view must not recolour another view's copy. The
+  view caches one highlight `MaterialInstance` per leaf across selections and drops the cache with the scene.
 
 ## 6. Caveats and Traps
 
@@ -634,8 +663,9 @@ only.
 
 - **How it fails**: an edit renumbers or rewrites an entry's triangles, while a face/edge record still holds the
   old `ElementSpan`; a click or highlight then resolves to another face, or a delete removes the wrong triangles.
-- **How to detect it**: document slot revision mismatch between model and topology map, or an `ElementSpan`
-  outside its entry's triangle/segment count; a test comparing hit ordinals before/after an edit.
+- **How to detect it**: a topology map failing `matchesModel()` at installation, an `ElementSpan` outside its
+  entry's triangle/segment count, or a selection kept after the paired map was replaced/invalidated; a test comparing
+  hit ordinals before/after an edit.
 - **How to prevent it**: keep model, topology map and revision in one document slot (`2.9`), update affected
   records through the product adapter or invalidate the map, and refuse stale records (`R5`, `C8`).
 
@@ -756,11 +786,11 @@ triangle BVH build. Thresholds are recorded with that benchmark, not invented in
 | # | Criterion | Case / command |
 | --- | --- | --- |
 | T1 | Generic `Model` stays topology-free; existing topology-less loaders/exporters/`SceneBuild` tests unchanged; product part count does not count chunks | `tests/test_meshio`, `tests/test_graphics/SceneBuildTest.cpp`, `tests/test_gui/MeshStudioStepTest.cpp` (`AReadStepModelCarriesChunksAndATopologyMap`) |
-| T2 | Topology map covers all face/edge ordinals and pairs with one document revision; tessellated records resolve to expected `ElementSpan`s; untessellated records have no span; mismatched revision is refused | `tests/test_brep/TessellationTest.cpp`, `tests/test_gui/BrepSelectionTest.cpp` |
+| T2 | Topology map covers all face/edge ordinals and pairs with one document slot; tessellated records resolve to expected `ElementSpan`s; untessellated records have no span; a map that does not fit the paired model is discarded at the document door | `tests/test_brep/TessellationTest.cpp` (`TopologyMapTest.MatchesSpanRangesAgainstThePairedModel`), `tests/test_gui/BrepSelectionTest.cpp` (`AStructuralMismatchDiscardsTheTopologyMapAtTheDocumentDoor`) |
 | T3 | B-rep tessellation emits one solid node and bounded chunk entries; no per-face node/mesh; per-face triangle counts match direct mesh; edge chunks use `Lines` pairs | `tests/test_brep/TessellationTest.cpp` |
-| T4 | Large fixture has geometry leaves bounded by chunk placements and draw count bounded; a hit resolves to the owning face; shared entry placements map to one element and two placement highlight states | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_gui/ModelElementsTest.cpp`; 200k draw-count benchmark remains open |
-| T5 | Partial face/edge selection with one active kind and mixed retained bitsets; `Ctrl+A` selects active kind's visible elements; hiding an element's last visible placement removes it from selection; selection survives unchanged revision and clears on revision change | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_gui/ModelElementsTest.cpp` |
-| T6 | `Ctrl+A` over faces and edges adds no overlay and recolours all visible placements by material switch; one-face selection adds one partial overlay; culling/alpha are inherited from the base material | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_gui/ModelElementsTest.cpp` |
+| T4 | Large fixture has geometry leaves bounded by chunk placements and draw count bounded; a hit resolves to the owning face; shared entry placements map to one element and two placement highlight states; 200,000 faces + 200,000 edges select and plan by placement | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_gui/ModelElementsTest.cpp` (`TwoHundredThousandFacesAndEdgesSelectAndPlanByPlacement`); 200k draw-count benchmark remains open |
+| T5 | Partial face/edge selection with one active kind and mixed retained bitsets; pick-kind chords and the structure-panel combo switch modes and update the selection readout; selecting an element and a selected part are mutually exclusive; `Ctrl+A` selects active kind's visible elements; hiding an element's last visible placement removes it from selection; selection survives a `Preserve` edit/scene rebuild while the topology map is valid and clears when the map is replaced or invalidated | `tests/test_gui/BrepSelectionTest.cpp` (`PickKindChordsSwitchTheActiveDomainAndKeepFaceAndEdgeSetsTogether`, `TheStructurePanelShowsAndSwitchesThePickKindAndReadout`, `SelectingAnElementAndASelectedPartAreMutuallyExclusive`, `ARevisionPreservingEditKeepsSelectionWhileInvalidationDropsIt`), `tests/test_gui/ModelElementsTest.cpp` |
+| T6 | `Ctrl+A` over faces and edges adds no overlay and recolours all visible placements by material switch; one-face selection adds one partial overlay; near-full partial selection coalesces contiguous spans; culling/alpha are inherited from the base material | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_gui/ModelElementsTest.cpp` (`SelectionAndHighlightPlanKeepSharedPlacementsIndependent`, `TwoHundredThousandFacesAndEdgesSelectAndPlanByPlacement`) |
 | T7 | Face/edge picking finds known elements; hidden placements and untessellated records are not picked; no whole-model triangle BVH at open; edge tolerance picks an edge via generic line query | `tests/test_graphics/PickerTest.cpp`, `tests/test_gui/MeshStudioTest.cpp` (`ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick`) |
 | T8 | Generic kit stays topology-free; document/adapter invalidates the topology map for range-changing edits (or updates records once a remap contract exists); reload replaces model+topology map atomically; `generate_normals` keeps records | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_meshstudio/MeshOperationsTest.cpp` |
 | T9 | Edge element records exist without an `ElementSpan` when `edges` is false; `edges` produces `LineMesh` chunks with `Lines` pairs and edge spans; line entries are omitted from triangle export | `tests/test_brep/TessellationTest.cpp`, `tests/test_graphics/MeshShapeTest.cpp`, `tests/test_meshio/MeshIoTest.cpp` |
@@ -772,16 +802,21 @@ triangle BVH build. Thresholds are recorded with that benchmark, not invented in
 Implemented. `brep::tessellateToModel()` returns a paired `TessellatedModel` (one solid node over bounded face/edge chunk
 entries plus a `brep::TopologyMap`), using `models::LineMesh` for independent edge segments. Loading and reloading
 carry the optional topology map through the kit result, payloads and `ModelDocument`'s paired slot with a monotonic
-slot revision; `generate_normals` preserves the map and range-changing generic edits invalidate it. MeshStudio's
-headless `ModelDisplay`/`ModelElements` module partitions face and edge placements, builds the bidirectional display
-map and per-placement highlight plan, and `ModelRenderView` exposes face/edge selection, one active pick kind,
-`Ctrl+A` select-all and edge-scene picking over the generic line query. The 200,000-face + 200,000-edge benchmark
-remains to be measured and recorded; the structural scale path is in place.
+slot revision; installation refuses a map that does not fit the paired model (`TopologyMap::matchesModel()`),
+`generate_normals` preserves the map and range-changing generic edits invalidate it. MeshStudio's headless
+`ModelDisplay`/`ModelElements` module partitions face and edge placements, builds the bidirectional display map and
+per-placement highlight plan (coalescing contiguous partial spans), and `ModelRenderView` exposes face/edge
+selection, one active pick kind switchable by keys `1`-`4` or the structure panel's pick-kind combo, `Ctrl+A`
+select-all, exclusive point/element selection domains, per-leaf cached highlight bindings and edge-scene picking
+over the generic line query. A headless 200,000-face + 200,000-edge structural case exercises selection and
+highlight planning; the fixed-fixture rendering/open/pick benchmark remains to be measured and recorded.
 
 ### 9.2 Known gaps and backlog
 
 - The fixed-fixture performance benchmark (draw item count, open time, memory, cold/warm pick latency, hide/rebuild
-  cost at 200,000 faces + 200,000 edges) is not yet recorded; thresholds are set with that measurement.
+  cost at 200,000 faces + 200,000 edges) is not yet recorded; thresholds are set with that measurement. It also
+  measures edge picking, whose generic line query currently walks visible line chunks linearly (no lazy line tree
+  yet) and is the trigger for adding one if needed.
 - Generic line/sub-element picking is implemented in `Picker`/`RayIntersection` (`pickLine` returns
   `LineIntersectionResult`); a generic `GeometryPartition`/batch builder stays deferred to `T121` until a second
   consumer exists.
@@ -812,9 +847,9 @@ even after the map is invalidated, so chunk entries never become user-level part
 carry the optional topology map through the product boundary into the document slot.
 
 Because `models::Model`, `brep` and the product binaries are built from this tree, no persistent ABI promise is made
-for the internal model representation; the changed installed headers (`brep::TopologyMap`, `brep::TessellatedModel`,
-`models::LineMesh`, `models::Mesh::triangleAt`/`segmentAt`, and the picker line query) are part of the same rebuild
-set as the framework's existing public API change rule.
+for the internal model representation; the changed installed headers (`brep::TopologyMap` including
+`matchesModel()`, `brep::TessellatedModel`, `models::LineMesh`, `models::Mesh::triangleAt`/`segmentAt`, and the picker
+line query) are part of the same rebuild set as the framework's existing public API change rule.
 
 ## 10. References
 

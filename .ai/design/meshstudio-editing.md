@@ -97,6 +97,10 @@ adopt published vertex channels.**
   click's `ModifierKey` from the input event (the router interprets no modifier,
   `graphics-interaction.md` 2.8), so it reads the chord itself. Selecting triangles clears the node selection
   and vice versa: one selection kind is active at a time, so a command has one answer to "what does this act on".
+  The view also has an explicit `PickKind` (Part, Face, Edge, Triangle; `brep-display.md` 2.6): in Triangle mode a
+  plain click replaces the triangle selection and Ctrl+click toggles it, while Part mode keeps the Ctrl+click chord;
+  selecting a B-rep element clears the node/triangle selection, selecting a part clears element selection (and makes
+  Part active), and selecting a triangle clears element selection.
 - **Why**: `G13`, `G11` - clicking is "how the model is looked at", not "what the model is"; keeping it in
   the view leaves the document clean and costs no undo entry. `G4` - an entry index plus an ordinal is the
   model's own address, so a command can act on it without a scene pointer; and the chord has to be one the
@@ -199,7 +203,8 @@ adopt published vertex channels.**
 ### 3.2 F1 Triangle selection and highlight
 
 - **Behaviour**: a plain click selects the part under the cursor (as today). Ctrl+click picks the triangle
-  under the cursor and toggles it in the view's triangle set; a click on nothing clears both selections.
+  under the cursor and toggles it in the view's triangle set; in explicit Triangle mode a plain click replaces the
+  triangle set with the clicked triangle and Ctrl+click toggles it. A click on nothing clears both selections.
   The view keeps the set across frames (not across content changes), rebuilds the highlight overlay when it
   changes, and emits `triangleSelectionChanged`.
 - **Constraints**: `C1`, `C3`, `C6`.
@@ -295,8 +300,9 @@ vn::Signal<ModelRenderView&> triangleSelectionChanged;
 
 ### 5.2 Requirements
 
-- `R1` Ctrl+click toggles the triangle under the cursor; a plain click selects its part and clears the
-  triangle selection; a click on nothing clears both.
+- `R1` Ctrl+click toggles the triangle under the cursor; a plain click in Part mode selects its part and clears the
+  triangle selection (a plain click in Triangle mode replaces the triangle selection with the hit); a click on
+  nothing clears both.
 - `R2` The selected triangles are highlighted even when the base surface is behind other geometry at the
   same depth (polygon offset) and can be re-picked without the overlay stealing the hit.
 - `R3` `delete_triangles` removes exactly the selected triangles, renumbers the survivors in source order,

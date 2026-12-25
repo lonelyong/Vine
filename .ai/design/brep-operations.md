@@ -298,7 +298,7 @@ flowchart LR
 |---|---|---|
 | `src/base/brep/sdk/vine/brep/Backend.hpp` | `hasBackend()`: the module-level build capability | in place |
 | `src/base/brep/sdk/vine/brep/Tessellation.hpp` | `TessellationOptions{ deflection, angle, compute_normals, faces, edges }`, `TessellatedModel{ model, topology_map }`, `tessellateToModel()` (paired model + map over bounded chunk entries), `tessellateToMesh()` (one merged `TriangleMesh`) | in place |
-| `src/base/brep/sdk/vine/brep/TopologyMap.hpp` | `ElementSpan`, `ElementRecord`, `TopologyMap`: ordered face/edge element records with entry-local geometry spans and bounds | in place |
+| `src/base/brep/sdk/vine/brep/TopologyMap.hpp` | `ElementSpan`, `ElementRecord`, `TopologyMap`: ordered face/edge element records with entry-local geometry spans and bounds; `matchesModel()` checks every span against the paired model's triangle/segment counts | in place |
 | `src/base/brep/sdk/vine/brep/Construction.hpp` | `makeBrep(const geom::spatial::Primitive&)` | in place |
 
 The complete contract is in the header comments; this page records ownership and the reasoning only.

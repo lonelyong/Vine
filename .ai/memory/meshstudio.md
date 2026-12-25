@@ -12,11 +12,16 @@
   with the cache off the content fingerprint is skipped, so an open reads the file once instead of twice
   (`meshstudio.md` 2.18 / `N13`).
 - The plugin's open chain: `ModelRead.hpp` owns "a file becomes a viewer model" (`readModelFile()` plus the one
-  acceptance rule `prepareModelForViewer()`: at least one triangle entry, smooth normals where missing, and the
-  `kLoaderShare` 0.9/0.1 split; `ModelFileReadResult` also carries the optional `brep::TopologyMap`); `ModelDocumentOpeners.hpp`
-  owns the three document doors and passes `{model, topology_map}` into `ModelDocument`'s paired slot. Commands include
+  acceptance rule `prepareModelForViewer()`: at least one entry drawing triangles through `Mesh::triangleCount()`
+  (so `QuadMesh`/`MixedMesh` pass), smooth normals where missing, and the `kLoaderShare` 0.9/0.1 split;
+  `ModelFileReadResult` also carries the optional `brep::TopologyMap`); `ModelDocumentOpeners.hpp` owns the three
+  document doors and passes `{model, topology_map}` into `ModelDocument`'s paired slot. Commands include
   `ModelRead.hpp`, not the opener header. STEP opens request edges too (`stepTessellationOptions`), so B-rep models
   display face and line chunks.
+- `ModelDocument::installSlot()` rejects a structurally mismatched topology map via
+  `brep::TopologyMap::matchesModel()` (span entry/count must fit the paired mesh's triangle/segment count) and
+  discards it with a warning instead of resolving stale records. The part-count policy stays node-based once a
+  topology map was supplied, even if the map is invalidated or discarded.
 - `meshio::MeshLoader` reports REAL byte-level read progress and honours cancellation through the same
   `ProgressRange`: an assimp `IOSystem` proxy counts read bytes against the main file's size and checks the stop
   before each 256 KiB slice (assimp's own `ProgressHandler` only fires for importers that call it - OBJ does, STL
@@ -54,6 +59,14 @@
   over the caller's range (never from a step's message, per ADR-2026-12-05 `D14`) and answers not-ok, and the command
   maps its own `context->isCancelled()` to `Cancelled` (exit 130) before the failure mapping
   (`meshstudio.md` C16 / T32).
+- **B-rep selection is view state with two selection domains**: `Part`/`Triangle` (node or `TriangleRef` set)
+  and `Face`/`Edge` (topology-map bitsets); selecting in one domain clears the other, while switching between
+  `Face` and `Edge` keeps both bitsets. The structure panel carries a pick-kind combo and a selection readout
+  (`selected / total` for elements); keys `1`-`4` (top row or numpad) switch Part/Face/Edge/Triangle through
+  `ModelRenderView::handleKey()` and `activePickKindChanged`. Selection is paired with the `TopologyMap` instance,
+  so a `Preserve` edit/scene rebuild keeps it and a map replacement, invalidation or discarded mismatch clears it.
+  Partial highlight spans coalesce adjacent selected ranges; highlight bindings are cached per leaf in the view and
+  built as `MaterialInstance`s over the base material, preserving culling/alpha for both element and node highlight.
 - **STEP opens through the `model` type's readable `step` format (`stp`, `step`)**, registered only while
   `vn::brepio::BrepLoader::supportedExtensions()` is non-empty. `ModelStepFormat.hpp` (header-only so `test_gui` drives it)
   owns the registration, the precision keys `meshstudio.step.deflection` / `meshstudio.step.angle` (product tab

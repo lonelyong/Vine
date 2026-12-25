@@ -299,6 +299,38 @@ TEST(Tessellation, anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecord
     EXPECT_FALSE(tessellateToMesh(*solid, options)) << "a line-only result has no triangles to serialize";
 }
 
+TEST(TopologyMapTest, MatchesSpanRangesAgainstThePairedModel)
+{
+    auto triangle = vn::make_shared<vn::models::TriangleMesh>();
+    triangle->setPositions({ { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } });
+    triangle->setIndices({ 0u, 1u, 2u });
+    auto line = vn::make_shared<vn::models::LineMesh>();
+    line->setPositions({ { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f } });
+    line->setIndices({ 0u, 1u });
+
+    vn::models::Model model;
+    vn::models::Model::Entry face_entry;
+    face_entry.mesh = triangle;
+    vn::models::Model::Entry edge_entry;
+    edge_entry.mesh = line;
+    model.setMeshes({ face_entry, edge_entry });
+
+    const auto spanned = [](std::uint32_t entry, std::uint32_t first, std::uint32_t count) {
+        vn::brep::ElementRecord record;
+        record.span = vn::brep::ElementSpan{ entry, first, count, vn::geom::spatial::Aabbf(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f) };
+        return record;
+    };
+    std::vector<vn::brep::ElementRecord> good_faces = { spanned(0u, 0u, 1u), vn::brep::ElementRecord{} };
+    std::vector<vn::brep::ElementRecord> good_edges = { spanned(1u, 0u, 1u), vn::brep::ElementRecord{} };
+    EXPECT_TRUE(vn::brep::TopologyMap(good_faces, good_edges).matchesModel(model));
+
+    EXPECT_FALSE(vn::brep::TopologyMap({ spanned(0u, 0u, 2u) }, {}).matchesModel(model)) << "span past the triangle count";
+    EXPECT_FALSE(vn::brep::TopologyMap({ spanned(0u, 0u, 0u) }, {}).matchesModel(model)) << "a span needs a non-zero count";
+    EXPECT_FALSE(vn::brep::TopologyMap({ spanned(2u, 0u, 1u) }, {}).matchesModel(model)) << "entry index outside the model";
+    EXPECT_FALSE(vn::brep::TopologyMap({}, { spanned(1u, 0u, 2u) }).matchesModel(model)) << "span past the segment count";
+    EXPECT_FALSE(vn::brep::TopologyMap({ spanned(1u, 0u, 1u) }, {}).matchesModel(model)) << "a face span cannot address line geometry";
+}
+
 TEST(Tessellation, aCurvedFaceKeepsItsChunkAndTopologySpansAcrossRuns)
 {
     if (!hasBackend()) {

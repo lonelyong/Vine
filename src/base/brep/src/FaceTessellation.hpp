@@ -36,8 +36,9 @@ struct FaceTriangulation {
  *   triangle, contributes no block.
  * - An empty result means "no backend, no shape, or a backend failure": the backend branch catches its failures the
  *   same way the public operations do.
- * - The faces are extracted one task per face on `vn::ThreadPool::defaultPool()` after OCCT finishes meshing; a
- *   failure in one face stops the remaining faces from starting, and the call returns an empty vector.
+ * - The faces are extracted in bounded face-range tasks on `vn::ThreadPool::defaultPool()` after OCCT finishes
+ *   meshing; a failure in one task marks the run failed, stops tasks that have not started and returns an empty
+ *   vector once every running task has drained.
  *
  * @param shape   The solid to triangulate.
  * @param options Deflection, angular tolerance and whether normals are produced.

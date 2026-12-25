@@ -34,7 +34,7 @@ enum class ElementKind : std::uint8_t
  *
  * @details
  * - The address is data identity, independent of scene nodes, placements and geometry pointers. An element address is
- *   valid only against the topology map of the slot revision it came from; a newer revision clears element selection.
+ *   valid only against the topology map it came from; replacing or invalidating that map clears element selection.
  */
 struct ElementAddress {
     ElementKind kind{ ElementKind::Face }; ///< Face or edge table.
@@ -278,7 +278,8 @@ enum class PickKind : std::uint8_t
  * @details
  * - Face and edge bitsets may both retain selections while the active kind switches; a pick or select-all reads the
  *   active kind only. The existing node and triangle selections live in the view beside this value.
- * - Element selection is revision-local view state; the view resizes/clears it when the document slot revision moves.
+ * - Element selection is paired with the topology map instance; the view resizes/clears it when that map is
+ *   replaced or invalidated.
  */
 class ElementSelection {
   public:
@@ -294,6 +295,12 @@ class ElementSelection {
 
     /// Clears both element bit sets (active kind is kept).
     void clear();
+
+    /// @return True when neither the face nor the edge bit set holds a selected ordinal.
+    [[nodiscard]] bool empty() const noexcept
+    {
+        return faces_.empty() && edges_.empty();
+    }
 
     /**
      * @brief Clears one element kind's bit set.
@@ -767,7 +774,15 @@ planPlacementHighlights(const ElementSelection& selection,
                 continue;
             }
             ++selected;
-            highlight.spans.push_back(HighlightSpan{ range.first_ordinal, range.count });
+            // Coalesce adjacent selected element ranges so a partial placement with one hole is two spans instead of
+            // one span per face/edge; the overlay then copies each selected corner once with no gap in the vector.
+            if (!highlight.spans.empty() &&
+                highlight.spans.back().first_ordinal + highlight.spans.back().count == range.first_ordinal) {
+                highlight.spans.back().count += range.count;
+            }
+            else {
+                highlight.spans.push_back(HighlightSpan{ range.first_ordinal, range.count });
+            }
         }
         if (selected == 0u) {
             continue;

@@ -281,9 +281,9 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     }
 
     // The B-rep formats: registered only when this build links the OpenCASCADE backend, because a picker must not
-    // offer a file the reader would refuse (brepio's own rule). The reader turns the file into one mesh entry per
-    // face through `readModelFile()`, which releases the BrepShape as soon as the meshes own the geometry
-    // (`meshstudio.md` 2.21).
+    // offer a file the reader would refuse (brepio's own rule). The reader turns the file into one solid node over
+    // bounded face/edge chunk entries plus a paired topology map through `readModelFile()`, which releases the
+    // BrepShape as soon as the meshes own the geometry (`meshstudio.md` 2.21).
     if (!vn::brepio::BrepLoader::supportedExtensions().empty()) {
         vn::appfw::DocumentFormatRegistration step_format = stepFormatRegistration(app.configManager());
         if (!documents->registerFormat(step_format)) {

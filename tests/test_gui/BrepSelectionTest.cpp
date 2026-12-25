@@ -5,6 +5,8 @@
 #include <memory>
 #include <vector>
 
+#include <QString>
+
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
@@ -25,6 +27,7 @@
 #include "ModelDocument.hpp"
 #include "ModelPayloads.hpp"
 #include "ModelRenderView.hpp"
+#include "ModelStructurePanel.hpp"
 
 namespace
 {
@@ -103,6 +106,17 @@ class BrepViewFixture {
         vn::windowing::KeyEvent key;
         key.code      = vn::windowing::KeyCode::A;
         key.modifiers = vn::windowing::ModifierKey::Control;
+        key.pressed   = true;
+        scene_view->pushEvent(key);
+    }
+
+    static void pressKey(ModelRenderView& view, vn::windowing::KeyCode code,
+                         vn::windowing::ModifierKey modifiers = vn::windowing::ModifierKey::None)
+    {
+        auto                     scene_view = view.renderControl()->view();
+        vn::windowing::KeyEvent key;
+        key.code      = code;
+        key.modifiers = modifiers;
         key.pressed   = true;
         scene_view->pushEvent(key);
     }
@@ -233,6 +247,112 @@ TEST(BrepSelectionTest, ARevisionPreservingEditKeepsSelectionWhileInvalidationDr
     EXPECT_TRUE(fixture.view_->elementSelection().faces().empty()) << "an invalidated topology map drops element selection";
     EXPECT_TRUE(fixture.view_->elementDisplayMap().empty());
     EXPECT_EQ(fixture.document_->partCount(), 1u);
+}
+
+TEST(BrepSelectionTest, PickKindChordsSwitchTheActiveDomainAndKeepFaceAndEdgeSetsTogether)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.view_, nullptr);
+
+    // Default Part mode: a plain click selects the solid node.
+    BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_TRUE(fixture.view_->selectedNode().has_value());
+
+    // `2` switches to Face mode and drops the point selection; clicking the face selects one face.
+    BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D2);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    EXPECT_FALSE(fixture.view_->selectedNode().has_value());
+    BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+
+    // `3` switches to Edge mode; the face bitset is retained while the edge set fills independently.
+    BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D3);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Edge);
+    EXPECT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+    BrepViewFixture::click(*fixture.view_, 117.0, 200.0);
+    ASSERT_EQ(fixture.view_->elementSelection().edges().count(), 1u);
+    EXPECT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+
+    // Point and element domains are exclusive: `4` drops the element selection, and `1` drops the triangle set.
+    BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D4);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Triangle);
+    EXPECT_TRUE(fixture.view_->elementSelection().empty());
+    fixture.view_->selectTriangle(0u, 0u, false);
+    fixture.view_->selectTriangle(0u, 1u, true);
+    fixture.view_->selectTriangle(0u, 2u, true);
+    ASSERT_EQ(fixture.view_->selectedTriangles().size(), 3u);
+    BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->selectedTriangles().size(), 1u) << "a plain click in Triangle mode replaces the set";
+    BrepViewFixture::click(*fixture.view_, 200.0, 200.0, vn::windowing::ModifierKey::Control);
+    EXPECT_TRUE(fixture.view_->selectedTriangles().empty()) << "Ctrl+click toggles the hit triangle";
+    BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D1);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
+    EXPECT_TRUE(fixture.view_->selectedTriangles().empty());
+    EXPECT_FALSE(fixture.view_->selectedNode().has_value());
+}
+
+TEST(BrepSelectionTest, TheStructurePanelShowsAndSwitchesThePickKindAndReadout)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.view_, nullptr);
+
+    ModelStructurePanel panel;
+    panel.follow(fixture.documents_, fixture.window_);
+    EXPECT_EQ(panel.pickKindText(), QStringLiteral("Part"));
+
+    panel.setPickKind(PickKind::Face);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    EXPECT_EQ(panel.pickKindText(), QStringLiteral("Face"));
+
+    BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 6 faces selected"))) << panel.selectedText().toStdString();
+
+    BrepViewFixture::selectAll(*fixture.view_);
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("6 / 6 faces selected"))) << panel.selectedText().toStdString();
+
+    panel.setPickKind(PickKind::Part);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
+    EXPECT_TRUE(fixture.view_->elementSelection().empty());
+    EXPECT_EQ(panel.selectedText(), QStringLiteral("— (nothing selected)"));
+}
+
+TEST(BrepSelectionTest, SelectingAnElementAndASelectedPartAreMutuallyExclusive)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.view_, nullptr);
+
+    fixture.view_->selectNode(0u);
+    ASSERT_TRUE(fixture.view_->selectedNode().has_value());
+
+    fixture.view_->setActivePickKind(PickKind::Face);
+    fixture.view_->selectElement(ElementAddress{ ElementKind::Face, 0u }, false);
+    EXPECT_FALSE(fixture.view_->selectedNode().has_value());
+    EXPECT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
+
+    fixture.view_->selectNode(0u);
+    EXPECT_TRUE(fixture.view_->selectedNode().has_value());
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part) << "selecting a node makes Part the active kind";
+    EXPECT_TRUE(fixture.view_->elementSelection().empty());
+}
+
+TEST(BrepSelectionTest, AStructuralMismatchDiscardsTheTopologyMapAtTheDocumentDoor)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.document_, nullptr);
+
+    std::vector<vn::brep::ElementRecord> faces(1u);
+    faces[0].span = vn::brep::ElementSpan{ 99u, 0u, 1u, vn::geom::spatial::Aabbf(0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f) };
+    auto bad_map = vn::make_shared<vn::brep::TopologyMap>(std::move(faces), std::vector<vn::brep::ElementRecord>{});
+
+    ModelDocument document(u8"bad pair", fixture.document_->sharedModel(), bad_map);
+    EXPECT_EQ(document.topologyMap(), nullptr) << "a map whose spans do not fit the paired model is not installed";
+    EXPECT_EQ(document.partCount(), 1u) << "the chunked model keeps its node-based part definition";
+    EXPECT_EQ(document.triangleCount(), fixture.document_->triangleCount());
 }
 
 } // namespace

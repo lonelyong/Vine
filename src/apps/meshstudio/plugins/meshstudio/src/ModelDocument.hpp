@@ -11,6 +11,7 @@
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
+#include <vine/logging/Log.hpp>
 #include <vine/Ptr.hpp>
 
 namespace meshstudio
@@ -73,9 +74,8 @@ class ModelDocument : public vn::appfw::ContentDocument {
     ModelDocument(vn::String name, vn::sptr<vn::models::Model> model,
                   vn::sptr<const vn::brep::TopologyMap> topology_map = {})
       : name_(std::move(name))
-      , slot_{ std::move(model), std::move(topology_map) }
-      , parts_by_node_(slot_.topology_map != nullptr)
     {
+        installSlot(std::move(model), std::move(topology_map));
         count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
     }
 
@@ -244,8 +244,10 @@ class ModelDocument : public vn::appfw::ContentDocument {
      *
      * @details
      * - The token belongs to the paired document slot, not to `models::Model` or `brep::TopologyMap`. Every adoption,
-     *   replacement or committed edit advances it by one. A consumer that cached element ordinals records this value
-     *   and clears that selection when the slot moves.
+     *   replacement or committed edit advances it by one.
+     * - Element selection is paired with the topology-map instance rather than this token: a `Preserve` edit advances
+     *   the token while keeping the same map and selection valid, whereas a replacement, invalidation or a map
+     *   discarded by `matchesModel()` changes the map and drops the selection.
      *
      * @return Monotonic slot revision (starts at 0 for a freshly constructed document).
      */
@@ -334,14 +336,27 @@ class ModelDocument : public vn::appfw::ContentDocument {
     /**
      * @brief Installs one paired model + optional topology-map slot and refreshes the part-count policy.
      *
+     * @details
+     * - The topology map is accepted only when every span in it fits the paired @p model
+     *   (`brep::TopologyMap::matchesModel()`): a payload can carry a map from another model or another revision, and
+     *   resolving such records would silently select or highlight the wrong elements. A mismatched map is discarded
+     *   rather than installed (`G4`, `brep-display.md` 2.9).
+     * - The part-count policy is chosen by the fact that a topology map was supplied, not by whether it survived this
+     *   check: a chunked B-rep model still counts nodes as parts after its map is invalidated or discarded.
+     *
      * @param model          New model; may be null.
      * @param topology_map   Optional topology map paired with @p model.
      */
     void installSlot(vn::sptr<vn::models::Model> model,
                      vn::sptr<const vn::brep::TopologyMap> topology_map)
     {
+        const bool supplied_topology = topology_map != nullptr;
+        if (supplied_topology && (model == nullptr || !topology_map->matchesModel(*model))) {
+            VN_LOGW("meshstudio: discarded a topology map that does not fit the paired model");
+            topology_map.reset();
+        }
         slot_          = ModelSlot{ std::move(model), std::move(topology_map) };
-        parts_by_node_ = slot_.topology_map != nullptr;
+        parts_by_node_ = supplied_topology;
     }
 
     /**

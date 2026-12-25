@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <vine/geom/spatial/Aabb.hpp>
+#include <vine/models/Model.hpp>
 
 VN_BREP_NS_BEGIN
 
@@ -117,6 +118,22 @@ class VN_BREP_API TopologyMap {
      * @return Borrowed edge record whose span may be empty.
      */
     const ElementRecord& edge(std::uint32_t ordinal) const noexcept;
+
+    /**
+     * @brief Reports whether every `ElementSpan` in this map fits the entries of @p model.
+     *
+     * @details
+     * - Untessellated records (no span) are accepted. A span must have a non-zero count, name an entry of @p model,
+     *   and lie inside that entry's mesh: `first_ordinal + count` must not exceed the entry's triangle count for a
+     *   face or its segment count for an edge.
+     * - This is a structural fit check, not an identity check: a map from another solid with the same entry counts
+     *   still fits. Pairing a map with the one model revision it was built for stays the owner's job (`ModelDocument`'s
+     *   paired slot).
+     *
+     * @param model Model to test against; borrowed.
+     * @return true when every tessellated record resolves inside the entry it names; false otherwise.
+     */
+    [[nodiscard]] VN_BREP_API bool matchesModel(const vn::models::Model& model) const;
 
   private:
     std::vector<ElementRecord> faces_;

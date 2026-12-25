@@ -63,9 +63,12 @@ inline void ensureSmoothNormals(vn::models::Mesh& mesh)
  * @brief Applies the viewer's acceptance rule to a model: it must draw triangles, and it must carry normals.
  *
  * @details
- * - Two facts make a model viewable, and they live here once: at least one entry is a triangle mesh (a point cloud or
- *   a b-rep has nothing the viewer draws), and every mesh that carries no normal channel gets one
- *   (`ensureSmoothNormals`).
+ * - Two facts make a model viewable, and they live here once: at least one entry draws triangles (a point cloud, a
+ *   `LineMesh` edge chunk alone or a b-rep with no tessellated face has nothing the viewer draws), and every mesh
+ *   that carries no normal channel gets one (`ensureSmoothNormals`).
+ * - The triangle test asks the mesh's own `triangleCount()`, the same answer the document totals and the row counts
+ *   use (`meshTriangleCount()`), so a `QuadMesh` or `MixedMesh` is accepted through the same rule as a
+ *   `TriangleMesh` instead of a shape-type list drifting beside the geometry rule (`G1`).
  * - Every door into a `ModelDocument` calls it - the file read, the file payload, the in-memory mesh payload and the
  *   already-read payload - so a payload producer cannot hand the document a model the viewer cannot draw, whatever it
  *   read the model from (`G1`, `G4`).
@@ -77,20 +80,20 @@ inline void ensureSmoothNormals(vn::models::Mesh& mesh)
  */
 inline std::optional<vn::String> prepareModelForViewer(vn::models::Model& model)
 {
-    std::size_t triangle_entries = 0;
+    bool draws_triangles = false;
     for (const vn::models::Model::Entry& entry : model.meshes()) {
-        if (entry.mesh != nullptr && entry.mesh->shapeType() == vn::models::ShapeType::TriangleMesh) {
-            ++triangle_entries;
+        if (entry.mesh != nullptr && entry.mesh->triangleCount() > 0u) {
+            draws_triangles = true;
+            break;
         }
     }
-    if (triangle_entries == 0) {
+    if (!draws_triangles) {
         return vn::String(u8"holds no triangle mesh");
     }
 
     for (const vn::models::Model::Entry& entry : model.meshes()) {
-        vn::models::Mesh* const mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
-        if (mesh != nullptr) {
-            ensureSmoothNormals(*mesh);
+        if (entry.mesh != nullptr) {
+            ensureSmoothNormals(*entry.mesh);
         }
     }
     return std::nullopt;

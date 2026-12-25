@@ -259,15 +259,19 @@ the headless `convert` chain - run the same operations.**
   target is not one. Triangle selection is designed in `meshstudio-editing.md` 2.2 (`(entry index, triangle
   ordinal)`), and B-rep face/edge selection plus per-placement highlight in `brep-display.md` 2.6-2.8
   (`(kind, ordinal)` over the paired `brep::TopologyMap` with one active pick kind); all of it stays view state,
-  while this state names whole parts.
+  while this state names whole parts. `Part`/`Triangle` are the point-selection domain and `Face`/`Edge` the
+  element-selection domain; selecting in one clears the other, and the pick kind is switchable by the structure
+  panel's combo, keys `1`-`4`, or `setActivePickKind()`.
 
 ### 2.13 The structure panel reads the model's own node tree
 
 - **What**: `ModelStructurePanel` is a dock `Control` (panel id `meshstudio.dock.model_structure`, registered with the
   window's `DockPanelManager`) that lists the CURRENT document's node tree in pre-order — the
-  node's name, the triangles that node itself draws, and a visibility checkbox — plus two readouts: the model's
-  box size in the source's units (`kit::modelBounds`) and the selected part. Clicking a row selects the node,
-  toggling a checkbox hides or shows it, and the panel re-reads on `changed` and on `selectionChanged`.
+  node's name, the triangles that node itself draws, and a visibility checkbox — plus readouts for the model's box
+  size in the source's units (`kit::modelBounds`), the active pick kind (`Part`/`Face`/`Edge`/`Triangle` combo) and
+  the active domain's selection (part name or triangle/face/edge selected/total count). Clicking a row selects the
+  node, toggling a checkbox hides or shows it, choosing a pick kind switches the view's active kind, and the panel
+  re-reads on `changed` and on the view's selection/element/triangle/pick-kind signals.
 - **Why**: `G1` — the open set already has its UI (the tab strip) and the parts already have their owner (the
   model's node tree), so a second list of documents or a scene-derived parts list would be a copy. `G11`, `G12` —
   the panel is where "what is this file made of" is answered, and it is the first reader of `model->nodes()` and
@@ -504,7 +508,7 @@ the headless `convert` chain - run the same operations.**
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
 | F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
 | F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Document` (reload) and `Mesh` (simplify / normals / delete / merge / frame) groups and its `Export` Backstage page; the shell's `FilePages` builds `Open` from the model type's readable formats with a file suffix | in place |
-| F10 | Structure panel | the current document's node tree with per-part visibility, the model's size and the selected part | in place |
+| F10 | Structure panel | the current document's node tree with per-part visibility, the model's size, the pick-kind combo and the active-domain selection readout | in place |
 | F11 | Frame the selection | `frame_selection` aims the camera at the selected part's world box | in place |
 | F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
 | F13 | Merge parts | `merge --scope selection\|model` flattens the selected part or the whole model into one node with one entry per material | in place |
@@ -610,13 +614,15 @@ the headless `convert` chain - run the same operations.**
 
 - **Behaviour**: the panel lists the current document's nodes in pre-order (the root first, then its children), one
   row each: the node's name (`(unnamed part)` when the source named none), the triangles that node itself draws,
-  and a checkbox stating that node's own visibility. Two readouts sit under the tree: the model's box size in the
-  source's units (three numbers, or `— (empty)`) and the selected part's name (`— (nothing selected)` when
-  nothing is). `follow()` binds it to the document manager's current document; a content change rebuilds the rows
-  and a selection change updates which row is selected.
+  and a checkbox stating that node's own visibility. Three readouts sit under the tree: the model's box size in the
+  source's units (three numbers, or `— (empty)`), the pick-kind combo (`Part`, `Face`, `Edge`, `Triangle`;
+  mirrored with keys `1`-`4`), and the active domain's selection readout (`— (nothing selected)` when empty, the
+  selected part's name in Part mode, or `selected / total` counts for triangles, faces or edges).
+  `follow()` binds it to the document manager's current document; a content change rebuilds the rows, and node,
+  element, triangle and pick-kind changes update the matching row/readout.
 - **Constraints**: `C12`, `C13`.
 - **Requirements**: `R14`, `R15`.
-- **Acceptance**: `T17`, `T18`.
+- **Acceptance**: `T17`, `T18`, `BrepSelectionTest.TheStructurePanelShowsAndSwitchesThePickKindAndReadout`.
 
 ### 3.11 F11 Frame the selection
 
@@ -801,7 +807,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `ModelDocument` | mutable model, optional paired `brep::TopologyMap`, slot `revision()`, `commitChange` / `commitChange(TopologyUpdate)`, `replaceModel`, dirty state | the paired content owner; `commitChange()` invalidates the topology map by default, `commitChange(Preserve)` keeps it for channel-only edits; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
+| `ModelDocument` | mutable model, optional paired `brep::TopologyMap`, slot `revision()`, `commitChange` / `commitChange(TopologyUpdate)`, `replaceModel`, dirty state | the paired content owner; a map that fails `brep::TopologyMap::matchesModel()` is discarded on installation, `commitChange()` invalidates the topology map by default, `commitChange(Preserve)` keeps it for channel-only edits, and element selection is paired with the map instance; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
 | `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
 | `LoadedModelPayload` + `openLoadedModelPayload` | an already-read `model + topology map` pair (`brep::TessellatedModel` fields), its display name and its source; the opener re-applies the viewer's acceptance rule and creates the `ModelDocument` without touching a file | the earlier worker-half payload; the open flow's format `read` returns `ModelDocumentPayload` instead |
 | `ModelDocumentPayload` + `openModelDocumentPayload` | a plugin's paired `Model` + optional `TopologyMap` and its display name; the opener refuses a null model, applies `prepareModelForViewer()` and builds the `ModelDocument` with no source | the public creation entry (`2.20`), opened by `DocumentManager::open(&payload)`; the same payload is what the `model` type's `content` callback returns | <!-- drift-ok -->
@@ -809,8 +815,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state; survives a rebuild, cleared when the part is gone |
 | `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a `(entry, triangle)` set, or empty | view state; cleared on every content change |
 | `ModelRenderView::triangleSelectionChanged` | `Signal<ModelRenderView&>` | the triangle selection changed |
-| `ModelRenderView::activePickKind` / `setActivePickKind` / `elementSelection` / `elementDisplayMap` | one active `PickKind`, headless face/edge bitsets, derived display map | B-rep element selection state; `Ctrl+A` fills the active face/edge kind's visible elements |
-| `ModelRenderView::selectElement` / `clearElementSelection` / `selectAllVisibleElements` / `elementSelectionChanged` | toggle/clear/select-all element addresses and signal changes | `Ctrl+A`/chord path; highlight is per-placement `None`/`All`/`Partial` (`brep-display.md` 2.7) |
+| `ModelRenderView::activePickKind` / `setActivePickKind` / `elementSelection` / `elementDisplayMap` / `activePickKindChanged` | one active `PickKind`, headless face/edge bitsets, derived display map, change signal | B-rep element selection state; keys `1`-`4` (Part/Face/Edge/Triangle) and the panel combo switch kinds; switching between `Face`/`Edge` retains both bitsets, switching domains clears the inactive domain's selection |
+| `ModelRenderView::selectElement` / `clearElementSelection` / `selectAllVisibleElements` / `elementSelectionChanged` | toggle/clear/select-all element addresses and signal changes | `Ctrl+A`/chord path; element selection clears node/triangle selection and only accepts a tessellated element with a visible placement; highlight is per-placement `None`/`All`/`Partial` with coalesced partial spans (`brep-display.md` 2.7) |
 | `ModelRenderView::setNodeVisible` / `isNodeVisible` | hide or show a node's subtree | view state; never dirties the document |
 | `ModelRenderView::frameNode` | index -> bool | aims the camera at that node's world box |
 | `ModelRenderView::selectionChanged` | `Signal<ModelRenderView&>` | the panel follows the selection through it |
@@ -830,7 +836,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- |
 | `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.render`; `Document` and `Mesh` bind command names | called from the plugin's `load()`, only with a main window; the tab is editing only - the camera preference is the shell's |
 | `installMeshStudioBackstage` / `removeMeshStudioBackstage` | adds the Export page (role Export) with one command-bound entry; withdraws it by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the page before releasing them; the Open page is the shell's `FilePages` |
-| `ModelStructurePanel` | the current document's node tree, per-part visibility, size and selection readouts | a `Control`; resolves the current view through the window, owns no state |
+| `ModelStructurePanel` | the current document's node tree, per-part visibility, size, pick-kind combo and active-domain selection readout | a `Control`; resolves the current view through the window, owns no state |
 | `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
 
 ## 5. Constraints, Requirements and Invariants
@@ -914,7 +920,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R13` The GUI shows a Mesh tab whose processing buttons are greyed out (with the refusal reason) while no model
   document is current.
 - `R14` The structure panel lists the current document's nodes in pre-order with each node's own triangle count,
-  and shows the model's box size in the source's units.
+  shows the model's box size in the source's units, mirrors/switches the active pick kind, and reports the active
+  domain's selection.
 - `R15` Clicking a row selects that node in the view (highlighting every leaf it draws); toggling a row's checkbox
   hides or shows the node's subtree.
 - `R16` `frame_selection` puts the camera in front of the selected part's world box, and keeps it still on refusal.
@@ -933,8 +940,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   `DocumentManager::open(&payload)` (and `setCurrent()` when it wants it selected): the document records no source,
   MeshStudio's view and commands accept it, and a model the viewer refuses answers nullptr; a format registered for
   `model` reads a `ModelDocumentPayload` and writes the one the type's `content` callback returns.
-- `R22` `open_document` (or `reload_document`) on a `.step` / `.stp` file opens a `model` document whose entries are
-  one triangle mesh per triangulated face, with normals; the `BrepShape` is not retained anywhere in the document.
+- `R22` `open_document` (or `reload_document`) on a `.step` / `.stp` file opens a `model` document holding one solid
+  node over bounded face/edge chunk entries paired with a `brep::TopologyMap`, with normals; the `BrepShape` is not
+  retained anywhere in the document.
 - `R23` Changing `meshstudio.step.deflection` / `meshstudio.step.angle` in the configuration before an open changes
   the triangle count the STEP reader produces; a value outside the domain falls back to the brep default; without a
   backend the format is not registered and `kit::loadModel()` answers `Unsupported`.
@@ -1154,9 +1162,9 @@ functions remain the algorithms.
 The algorithms those commands call are the library `meshstudio::Kit` (§2.11); `ModelDocument` is the plugin's own
 header, because a document type exists only inside this host. The plugin registers and the suites link the same
 compiled image. The GUI reads the model's
-structure: a Structure panel lists the current document's nodes with per-part visibility and the selected part,
-shows the model's size, and selection is view state addressed by model index (§2.12, §2.13); `frame_selection`
-aims the camera at the selected part. The Edit tab also selects and deletes triangles (Ctrl+click) and merges
+structure: a Structure panel lists the current document's nodes with per-part visibility, the pick kind and the
+selection readout, shows the model's size, and selection is view state addressed by model index (§2.12, §2.13);
+`frame_selection` aims the camera at the selected part. The Edit tab also selects and deletes triangles (Ctrl+click) and merges
 parts; both operations rewrite the model's own arrays and are specified in `meshstudio-editing.md`. The ribbon reaches every declared parameter through the framework's
 generated form (§2.14), so a GUI run and a CLI run send the same values. Progress and cancellation are the
 `vn::progress::ProgressRange` seam (§2.16, F15), landed with `simplify` as the reference implementation: the command
@@ -1202,8 +1210,9 @@ STEP input through the same loader.
   appfw-aware accessor, and `open_document` is the open flow (`open_mesh` is retired).
 - Large B-rep display/selection is in the tree (2026-12-25): one solid node over bounded face/edge chunk entries
   paired with `brep::TopologyMap`, product display/edge-scene partition, headless display map/selection/highlight
-  planner, `Ctrl+A`, lazy chunk-BVH picking and generic line picking (`brep-display.md`); the interactive pick-kind
-  switch and fixed-fixture benchmark remain in `../backlog/meshstudio.md` `M20`.
+  planner, `Ctrl+A`, lazy chunk-BVH picking and generic line picking, pick-kind switching through the structure
+  panel's combo and keys `1`-`4`, exclusive point/element selection domains and structural map validation
+  (`brep-display.md`); the fixed-fixture benchmark and chunk tuning remain in `../backlog/brep.md` item 3.
 
 ### 9.3 Compatibility / migration
 

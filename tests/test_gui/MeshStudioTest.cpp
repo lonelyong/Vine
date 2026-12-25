@@ -981,6 +981,32 @@ TEST(MeshStudioTest, ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor)
     EXPECT_EQ(meshstudio::openLoadedModelPayload(empty), nullptr);
 }
 
+TEST(MeshStudioTest, ALoadedQuadModelPassesTheSameViewerDoorAsATriangleMesh)
+{
+    auto quad = vn::make_shared<vn::models::QuadMesh>();
+    quad->setPositions({ { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } });
+
+    auto                    model = vn::make_shared<vn::models::Model>();
+    vn::models::Model::Node node;
+    node.meshes = { 0U };
+    vn::models::Model::Entry entry;
+    entry.mesh = quad;
+    model->setNodes({ std::move(node) });
+    model->setMeshes({ std::move(entry) });
+    model->setRoot(0U);
+
+    meshstudio::LoadedModelPayload payload;
+    payload.display_name = u8"quad";
+    payload.model        = model;
+
+    auto document = meshstudio::openLoadedModelPayload(payload);
+    ASSERT_NE(document, nullptr) << "a quad draws triangles, so the viewer acceptance rule accepts it";
+    auto* model_document = dynamic_cast<meshstudio::ModelDocument*>(document.get());
+    ASSERT_NE(model_document, nullptr);
+    EXPECT_EQ(model_document->triangleCount(), 2u);
+    ASSERT_EQ(quad->normals().size(), quad->positions().size()) << "the door authors the missing normal channel";
+}
+
 TEST(MeshStudioTest, ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick)
 {
     // The draw's triangle tree is a lazy cache: opening a model builds no tree, the first pick that reaches a large

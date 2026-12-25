@@ -311,5 +311,49 @@
         <source>Maximum angle between the normals of adjacent triangles, in radians</source>
         <translation>相邻三角形法线之间的最大夹角，单位为弧度</translation>
     </message>
+    <message>
+        <source>Pick</source>
+        <translation>取点</translation>
+    </message>
+    <message>
+        <source>Face</source>
+        <translation>面</translation>
+    </message>
+    <message>
+        <source>Edge</source>
+        <translation>边</translation>
+    </message>
+    <message>
+        <source>Triangle</source>
+        <translation>三角形</translation>
+    </message>
+    <message>
+        <source>What a click selects (keys 1-4)</source>
+        <translation>点击选中的对象（按键 1-4）</translation>
+    </message>
+    <message>
+        <source>face selected</source>
+        <translation>个面已选</translation>
+    </message>
+    <message>
+        <source>faces selected</source>
+        <translation>个面已选</translation>
+    </message>
+    <message>
+        <source>edge selected</source>
+        <translation>个边已选</translation>
+    </message>
+    <message>
+        <source>edges selected</source>
+        <translation>个边已选</translation>
+    </message>
+    <message>
+        <source>triangle selected</source>
+        <translation>个三角形已选</translation>
+    </message>
+    <message>
+        <source>triangles selected</source>
+        <translation>个三角形已选</translation>
+    </message>
 </context>
 </TS>
