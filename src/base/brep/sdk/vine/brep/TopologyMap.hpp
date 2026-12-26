@@ -133,7 +133,7 @@ class VN_BREP_API TopologyMap {
      * @param model Model to test against; borrowed.
      * @return true when every tessellated record resolves inside the entry it names; false otherwise.
      */
-    [[nodiscard]] VN_BREP_API bool matchesModel(const vn::models::Model& model) const;
+    [[nodiscard]] bool matchesModel(const vn::models::Model& model) const;
 
   private:
     std::vector<ElementRecord> faces_;
