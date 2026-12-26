@@ -189,7 +189,7 @@ TEST(BrepStudioKitTest, ReadBrepFileReturnsSourceAndProjectedHierarchy)
 
     EXPECT_EQ(result.assembly->parts().size(), 1u);
     ASSERT_EQ(result.assembly->parts()[0]->bodies().size(), 1u);
-    EXPECT_EQ(result.assembly->parts()[0]->bodies()[0]->topology().faceCount(), 6u);
+    EXPECT_EQ(result.assembly->parts()[0]->bodies()[0]->topology().elementCount(vn::brep::ElementKind::Face), 6u);
 
     const TessellatedAssembly& display = *result.display;
     ASSERT_NE(display.model.get(), nullptr);
@@ -250,8 +250,8 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedPr
     ASSERT_NE(old_display.get(), nullptr);
     ASSERT_EQ(cache.size(), 2u);
 
-    const vn::brep::ElementId removed = first->topology().face(0u);
-    const vn::brep::ElementId kept    = first->topology().face(1u);
+    const vn::brep::ElementId removed = first->topology().element(vn::brep::ElementKind::Face, 0u);
+    const vn::brep::ElementId kept    = first->topology().element(vn::brep::ElementKind::Face, 1u);
     const AssemblyEditResult result =
       deleteFacesInAssembly(*assembly, PartId(1u), BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u), options, &cache);
     ASSERT_TRUE(result.ok) << result.reason.as_std_str();
@@ -271,9 +271,9 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedPr
     EXPECT_EQ(result.assembly->parts()[0]->bodies()[0]->id(), BodyId(1u));
     EXPECT_EQ(result.assembly->parts()[0]->bodies()[1].get(), second.get()) << "the untouched body is shared";
     EXPECT_EQ(result.assembly->definitions()[0].get(), assembly->definitions()[0].get()) << "definitions stay shared";
-    EXPECT_EQ(first->topology().faceCount(), 6u) << "the input body revision must not change";
-    EXPECT_EQ(result.assembly->parts()[0]->bodies()[0]->topology().faceCount(), 5u);
-    EXPECT_EQ(result.assembly->parts()[0]->bodies()[1]->topology().faceCount(), 6u);
+    EXPECT_EQ(first->topology().elementCount(vn::brep::ElementKind::Face), 6u) << "the input body revision must not change";
+    EXPECT_EQ(result.assembly->parts()[0]->bodies()[0]->topology().elementCount(vn::brep::ElementKind::Face), 5u);
+    EXPECT_EQ(result.assembly->parts()[0]->bodies()[1]->topology().elementCount(vn::brep::ElementKind::Face), 6u);
     EXPECT_EQ(result.elements.mapped(removed), std::nullopt);
     EXPECT_TRUE(result.elements.wasDeleted(removed));
     EXPECT_EQ(result.elements.mapped(kept), kept);
@@ -326,7 +326,7 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatin
     options.edges = true;
     TessellationCache cache;
 
-    const vn::brep::ElementId face = first->topology().face(0u);
+    const vn::brep::ElementId face = first->topology().element(vn::brep::ElementKind::Face, 0u);
     const AssemblyEditResult bad_part =
       deleteFacesInAssembly(*assembly, PartId(9u), BodyId(1u), std::span<const vn::brep::ElementId>(&face, 1u), options, &cache);
     EXPECT_FALSE(bad_part.ok);
@@ -348,12 +348,12 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatin
     EXPECT_EQ(stale.assembly, nullptr);
 
     std::vector<vn::brep::ElementId> all_faces;
-    for (const vn::brep::ElementId id : first->topology().faces()) {
+    for (const vn::brep::ElementId id : first->topology().elements(vn::brep::ElementKind::Face)) {
         all_faces.push_back(id);
     }
     const AssemblyEditResult all =
       deleteFacesInAssembly(*assembly, PartId(1u), BodyId(1u), all_faces, options, &cache);
     EXPECT_FALSE(all.ok);
-    EXPECT_EQ(first->topology().faceCount(), 6u);
+    EXPECT_EQ(first->topology().elementCount(vn::brep::ElementKind::Face), 6u);
     EXPECT_EQ(cache.size(), 0u);
 }

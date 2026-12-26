@@ -40,7 +40,7 @@ struct BrepHighlightContext {
     std::span<const vn::sptr<vn::graphics::Node>> face_nodes;
     std::span<const vn::sptr<vn::graphics::Node>> edge_nodes;
     const std::unordered_set<const vn::graphics::Node*>* model_nodes{ nullptr };
-    std::optional<std::uint32_t>           selected_node_index;
+    std::span<const std::uint32_t>         selected_node_indices;
     bool                                   edge_scene_active{ false };
     std::function<bool(std::uint32_t)>     placement_visible;
 };
@@ -49,7 +49,7 @@ struct BrepHighlightContext {
  * @brief Applies node/element selection highlights to the scene and owns all highlight resources.
  *
  * @details
- * - A fully selected placement or a selected model node switches the leaf's material binding to a cached
+ * - A fully selected placement or a selected occurrence node switches the leaf's material binding to a cached
  *   `MaterialInstance` over its base material. A partially selected placement gets one overlay geometry sharing the
  *   leaf's position/normal channels with the selected triangle or segment indices. Overlays carry the dedicated
  *   overlay layer so the pick mask excludes them.
@@ -140,8 +140,8 @@ inline void BrepHighlight::apply(const BrepHighlightContext& context)
         }
         appendElementOverlays(context, plan);
     }
-    if (context.selected_node_index.has_value()) {
-        applyNodeHighlight(context, *context.selected_node_index);
+    for (const std::uint32_t node : context.selected_node_indices) {
+        applyNodeHighlight(context, node);
     }
 }
 

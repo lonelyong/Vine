@@ -1,10 +1,10 @@
 # B-rep source model: editable bodies, assembly structure and tessellation projection
 
-> **Status**: draft (the stable-id definition/occurrence source graph, atomic `AssemblyEdit` transaction with shared
-> source validation, source/edit/assembly projection, per-body tessellation cache and XCAF assembly reader are
-> implemented in `brep` and `brepio`; BrepStudio's document/edit commands consume them (`brepstudio.md`);
-> `replaceFaces` and an assembly writer remain future work; the existing MeshStudio read-only path remains
-> `brep-operations.md` + `brep-display.md`)
+> **Status**: draft (the stable-id definition/occurrence source graph, multi-kind `Topology` element tables,
+> atomic `AssemblyEdit` transaction with shared source validation, source/edit/assembly projection, per-body
+> tessellation cache and XCAF assembly reader are implemented in `brep` and `brepio`; BrepStudio's document/edit
+> commands consume them (`brepstudio.md`); `replaceFaces` and an assembly writer remain future work; the existing
+> MeshStudio read-only path remains `brep-operations.md` + `brep-display.md`)
 > **Last verified**: 2026-12-26
 > **Scope**: the editable B-rep source model a future editing product (`brepstudio.md`) owns: assembly/part/body
 > ownership, immutable body revisions, stable element identity, product structure read from STEP, edits that produce
@@ -59,8 +59,9 @@ display projection without weakening either boundary.
   names where the file has them and sharing both part and subassembly definitions across placements.
 - Keep source geometry as immutable B-rep body revisions: an edit returns a new body and never mutates a live
   `TopoDS_Shape` or invalidates an earlier document revision in place.
-- Give every face and edge a stable source identity beside its revision-local ordinal, and return an explicit element
-  map from every topological edit.
+- Give every topology element (vertex, edge, face and shell) a stable source identity beside its revision-local
+  ordinal, keep the element-domain vocabulary in `brep`, and return an explicit element map from every topological
+  edit.
 - Project a B-rep assembly into a generic `models::Model` plus an assembly topology sidecar: the projection expands
   occurrences into model nodes with unique occurrence paths while shared part definitions share tessellated entries,
   per-body `brep::TopologyMap`s describe element spans, and no face or edge becomes a model node.
@@ -86,11 +87,11 @@ display projection without weakening either boundary.
 ### 1.4 One-paragraph conclusion
 
 **The editable B-rep source is a `brep`-owned immutable snapshot graph of stable-id shared assembly/part definitions
-and named occurrences, each part holding immutable bodies with one ordered face/edge topology table and stable element
-identities; an occurrence path names each expanded placement, and tessellation is a derived projection of that graph
-into a generic `models::Model` plus per-body node/body topology sidecars; editing produces a new body revision keeping
-its stable ids and an element map, while merging or flattening is only an explicit derivative and never the source
-structure.**
+and named occurrences, each part holding immutable bodies whose `Topology` has one ordered table per `ElementKind`
+(vertices, edges, faces, shells) and stable element identities; an occurrence path names each expanded placement, and
+tessellation is a derived projection of that graph into a generic `models::Model` plus per-body node/body topology
+sidecars over the face/edge display subset; editing produces a new body revision keeping its stable ids and an element
+map, while merging or flattening is only an explicit derivative and never the source structure.**
 
 ```mermaid
 flowchart LR
@@ -118,20 +119,22 @@ flowchart LR
   | occurrence | `brep` source | one `brep::Occurrence` placing a part or shared assembly definition with a local transform; `OccurrenceId` is unique in its owning definition |
   | occurrence path | `brep` source | `brep::OccurrencePath`: occurrence ids from the root to one expanded placement; empty for the root |
   | part definition | `brep` source | a shared, named `brep::Part` holding bodies; occurrences reference it by `PartId`, they do not copy it |
-  | body | `brep` source | one immutable `brep::Body` revision carrying a stable `BodyId`: a `models::BrepShape` handle plus one ordered `brep::Topology` |
-  | element | `brep` | a B-rep face or edge; vertices are not elements in this round |
-  | element id | `brep` source | `ElementId`: stable identity of a face or edge inside a body across revisions |
-  | ordinal | `brep` display | position in a body's face/edge table in one revision; revision-local and never a source identity |
-  | topology index | `brep` source | `brep::Topology`: the ordered face/edge table and `ElementId`s of one body revision |
-  | topology map | `brep` display | `brep::TopologyMap`: the derived display sidecar mapping one body's ordinal to `ElementSpan` |
+  | body | `brep` source | one immutable `brep::Body` revision carrying a stable `BodyId`: a `models::BrepShape` handle plus one ordered `brep::Topology` element index |
+  | element | `brep` | a B-rep topology element: vertex, edge, face or shell |
+  | element kind | `brep` source | `ElementKind`: the domain/table an element belongs to (`Vertex`, `Edge`, `Face`, `Shell`); one vocabulary shared by source tables and product addresses |
+  | element id | `brep` source | `ElementId`: stable identity of a vertex, edge, face or shell inside a body across revisions; unique across all element tables |
+  | ordinal | `brep` source/display | position in one `ElementKind` table in one revision; revision-local and never a source identity |
+  | topology index | `brep` source | `brep::Topology`: ordered tables per `ElementKind`, mapping each table ordinal to a stable `ElementId`; coedges/loops/wires are incidence relations, not independently indexed elements yet |
+  | topology map | `brep` display | `brep::TopologyMap`: the derived face/edge display sidecar mapping a source ordinal to `ElementSpan`; not the whole source topology |
   | tessellated assembly | `brep` | `brep::TessellatedAssembly`: a derived generic `models::Model` paired with `brep::AssemblyTopology` |
 
 - **Why**: `G1`, `G13` - the previous pages used "part", "node", "element" and "topology" at different layers. Naming
-  the source, part definition, body, element id and ordinal separately is what lets the display remain topology-free
-  while the editor still knows which `TopoDS_Face` it is changing. A single word per fact prevents a second identity
-  from sneaking into a mesh table.
+  the source, part definition, body, element kind, element id and ordinal separately is what lets the display remain
+  topology-free while the editor still knows which `TopoDS_Face` it is changing. A single word per fact prevents a
+  second identity from sneaking into a mesh table, and keeping one `ElementKind` type in `brep` prevents a product
+  from inventing a parallel kind enum.
 - **Boundary**: the table describes concepts, not a class layout; `Assembly`, `AssemblyDefinition`, `Occurrence`,
-  `OccurrencePath`, `Part`, `Body` and `Topology` are `brep` types (4.2), not additions to `models`.
+  `OccurrencePath`, `Part`, `Body`, `ElementKind` and `Topology` are `brep` types (4.2), not additions to `models`.
 
 ### 2.2 `models::Model` stays generic; the source lives beside it (G2, G5, G13)
 
@@ -188,22 +191,27 @@ flowchart LR
 
 - **What**: a `brep::Body` is one immutable revision carrying a stable `BodyId` (kept by an edit revision). It owns a
   `models::BrepShape` handle (the backend shape is still opaque outside `brep`) and one `brep::Topology`, whose
-  ordered face and edge tables own the element order and one `ElementId` per face/edge. `ElementId` is a monotonically
-  allocated source identity; the table position is the revision-local ordinal used by a `TopologyMap` and display
-  selection. An edit takes a body revision and `ElementId`s and returns a new body revision with the same `BodyId`
-  plus an `ElementMap`.
+  ordered tables are selected by `ElementKind`: vertices, edges, faces and shells. Each table owns ordinals and one
+  `ElementId` per element; ids are allocated from one sequence and are unique across all tables of a body. `ElementId`
+  is a stable source identity; a table position is the revision-local ordinal used by `TopologyMap` (face/edge
+  subset) and display selection. `ElementKind` is a `brep` source vocabulary type; BrepStudio aliases that type for
+  display addresses instead of defining a parallel enum (`SelectionDomain`/`SelectionMode` stay product-only because
+  a selected occurrence is a placement, not a source element). An edit takes a body revision and `ElementId`s and returns a new body revision with the same `BodyId`
+  plus an `ElementMap` covering all kinds.
 - **Why**: `G13` - the source body owns topology and identity; the display map only owns the projection. `G14` -
-  `ElementId` belongs to the source because it describes an element across revisions, while an ordinal belongs to one
-  revision because it describes a position in that revision's table. `G10`, `G11` - a deletion can move every later
-  ordinal; keeping the old ordinal would select the wrong face after a commit. A stable id plus an explicit map makes
+  `ElementKind`, `ElementId` and the ordered table belong to the source because they describe topology across
+  revisions, while an ordinal belongs to one revision because it describes a position in one kind table. `G10`,
+  `G11` - a deletion can move every later ordinal and reshape a shell; keeping the old ordinal or reusing an
+  unproven shell id would address the wrong element after a commit. A stable id plus an explicit all-kind map makes
   the view's selection remap checkable and makes a stale id refusable.
 - **Boundary**: the raw OCCT `TopoDS_Shape`/`TopoDS_Face` binding is private to `brep`; the public header
   forward-declares only what the module already does, and no `TopoDS_Face` pointer or `TShape` pointer becomes an
-  application identity. `ElementId`s are unique across both face and edge tables of one body. An `ElementId` only
-  names an element within one body definition; a product address adds the occurrence path and stable part/body ids,
-  because the same body under two placements holds the same element ids at two places. `Topology` is built by one
-  traversal helper that tessellation also consumes, so display ordinals and source ids cannot be produced in two
-  different orders.
+  application identity. `ElementId`s are unique across all four tables of one body. An `ElementId` only names an
+  element within one body definition; a product address adds the occurrence path and stable part/body ids, because
+  the same body under two placements holds the same element ids at two places. One traversal helper orders vertices,
+  edges, faces and shells for both source tables and tessellation, so face/edge display ordinals and source ids cannot
+  be produced in two different orders. Coedges, loops and wires are incidence structure, not independently indexed
+  elements yet (a later relation layer adds them without reusing ordinals as identity).
 
 ### 2.5 Tessellation is an assembly-preserving derived projection (G1, G10, G14)
 
@@ -244,7 +252,7 @@ flowchart LR
 
 - **What**: a B-rep edit operation lives in `brep`, takes an immutable body (or part definition) plus the requested
   `ElementId`s, and returns a result carrying `ok`, `changed`, a refusal reason, the new immutable body on success,
-  and a `ElementMap` covering faces and edges:
+  and a `ElementMap` covering all element kinds:
 
   ```text
   ElementMap
@@ -259,8 +267,8 @@ flowchart LR
   ```text
   AssemblyEdit(base)
     replaceBody(PartId, BodyId, revision)   // patch one existing body in its part definition
-    putPart(part) / removePart(PartId)      // whole part definition by stable id
-    putDefinition(definition) / removeDefinition(AssemblyId)
+    setPart(part) / removePart(PartId)      // whole part definition by stable id
+    setDefinition(definition) / removeDefinition(AssemblyId)
     setRoot(AssemblyId)
     commit() -> CommitResult { ok, changed, reason, assembly }
   ```
@@ -273,8 +281,9 @@ flowchart LR
   accepted projection cannot disagree about ids, bodies, occurrence targets or cycles.
 
   The first operation is `brep::deleteFaces(body, face_ids)`: it rebuilds the backend shape without those faces (for
-  example through OCCT's reshape/modifier path), recomputes `Topology`, assigns fresh ids to elements whose
-  identity cannot be proven, and returns the new body carrying the same `BodyId`. An element id that is unknown, stale,
+  example through OCCT's reshape/modifier path), recomputes all `Topology` element tables, assigns fresh ids to
+  elements whose identity cannot be proven, and returns the new body carrying the same `BodyId`. An element id that is
+  unknown, stale,
   or not a face refuses the operation without changing anything; a backend/validation failure refuses it; an edit that
   would leave no faces/geometry refuses rather than silently deleting a whole solid. Removing faces from a closed solid
   may leave an open shell - that is a legal B-rep body result, not a silent solid repair.
@@ -368,8 +377,11 @@ flowchart LR
   (`BrepLoader` exposes `Assembly` in its public header); `brep` does not depend on `brepio`. A future generic
   consumer of `Assembly` can use it without linking a product; a product view can build its own display layer
   over `TessellatedAssembly`. Inside `vn::brep` public names drop the redundant `Brep` prefix (`Assembly`,
-  `AssemblyDefinition`, `Occurrence`, `OccurrencePath`, `Part`, `Body`, `Topology`, `ElementMap`, `EditResult`),
-  matching existing `TopologyMap`/`TessellationOptions`/`ElementId`; `BrepShape` keeps its prefix because it lives in
+  `AssemblyDefinition`, `Occurrence`, `OccurrencePath`, `Part`, `Body`, `Topology`, `ElementKind`, `ElementMap`,
+  `EditResult`), matching existing `TopologyMap`/`TessellationOptions`/`ElementId`; the BrepStudio plugin aliases
+  `vn::brep::ElementKind` for display addresses and keeps only its product-specific `SelectionDomain`/`SelectionMode`;
+  `BrepShape` keeps its
+  prefix because it lives in
   `vn::models` beside generic `Shape`. `Edit.hpp` and `deleteFaces()` are core immutable-body algorithm and data
   values, not product business: the assembly edit plus projection (`deleteFacesInAssembly`/`AssemblyEditResult`),
   document history/undo/dirty, selection remap and commands stay in `brepstudio::Kit` and the BrepStudio plugin; the
@@ -399,7 +411,7 @@ flowchart LR
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
 | F1 | Editable B-rep source graph | `brep::Assembly` immutable definition/occurrence DAG with stable ids, shared assembly/part definitions and body handles | in place |
-| F2 | Stable element identity and edit map | `brep::Topology` orders faces/edges and assigns `ElementId`; edits return `ElementMap` | in place |
+| F2 | Stable element identity and edit map | `brep::Topology` orders vertices/edges/faces/shells by `ElementKind` and assigns body-unique `ElementId`; edits return all-kind `ElementMap` | in place |
 | F3 | Assembly-preserving tessellation projection | `brep::tessellateToAssembly()` expands occurrence paths into `models::Model` plus `AssemblyTopology` with per-body maps and shared entries | in place |
 | F4 | Delete B-rep faces | `brep::deleteFaces()` produces a new `Body` revision or a refusal, with an element map | partial (deleteFaces in place; replaceFaces planned) |
 | F5 | XCAF STEP/BREP assembly reader | `brepio` reads product definitions/occurrences, names, transforms, shared subassemblies and bodies into `Assembly` | in place |
@@ -426,17 +438,20 @@ flowchart LR
 
 ### 3.3 F2 Stable element identity and edit map
 
-- **Behaviour**: `Topology` owns ordered face and edge tables and one `ElementId` per element; tessellation
-  consumes the same order to build `TopologyMap`. An edit returns `ElementMap` with kept/deleted/created ids for
-  both faces and edges. Stale or unknown ids are refused; an element whose preservation is not proven gets a fresh id.
-- **Constraints** (C4, C5): one source of element order per body; ordinals are revision-local and never identity.
-- **Requirements** (R3, R4, R5): every edit reports a complete map; source map order matches display map order;
-  stale identity/backend refusal changes nothing.
+- **Behaviour**: `Topology` owns four ordered tables selected by `ElementKind` (vertices, edges, faces, shells) and
+  one body-unique `ElementId` per element. Face/edge order is consumed by tessellation to build `TopologyMap`; vertex
+  and shell tables are source identity only in this round and have no display records. An edit returns `ElementMap`
+  with kept/deleted/created ids across all kinds; an element whose preservation is not proven (for example a reshaped
+  shell) gets a fresh id while surviving vertices/edges/faces keep theirs. Stale or unknown ids are refused.
+- **Constraints** (C4, C5): one source of element order per kind per body; ordinals are revision-local and never
+  identity; one `ElementKind` vocabulary.
+- **Requirements** (R3, R4, R5): every edit reports a complete all-kind map; source face/edge order matches display
+  map order; stale identity/backend refusal changes nothing.
 - **Acceptance** (T2): `BrepSourceTest.MakeBrepBodyIndexesShapeAndAssignsUniqueIds`,
   `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`,
   `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated`.
-- **Caveats** (N1, N2, N8): ordinals renumber; shared shape handles include location/orientation; model and map
-  revision must move together.
+- **Caveats** (N1, N2, N8, N13, N14): ordinals renumber; shared shape handles include location/orientation; model and
+  map revision must move together; `TopologyMap` is the face/edge display subset, not the whole source index.
 
 ### 3.4 F3 Assembly-preserving tessellation projection
 
@@ -459,10 +474,11 @@ flowchart LR
 ### 3.5 F4 Delete B-rep faces
 
 - **Behaviour**: `brep::deleteFaces(const Body&, span<const ElementId>, ...)` validates all requested face ids,
-  removes them with the backend topological edit, validates the new shape, builds a new `Body` revision and
-  returns `EditResult` with the new body and `ElementMap`; a refusal returns no changed body. Removing faces
-  may yield an open shell; an edit leaving no faces/geometry is refused. `replaceFaces`/`modifyFaces` is planned as
-  the same contract.
+  removes them with the backend topological edit, validates the new shape against all four source tables, builds a
+  new `Body` revision and returns `EditResult` with the new body and an all-kind `ElementMap`; a refusal returns no
+  changed body. Removing faces may yield an open shell and a reshaped shell receiving a fresh id when identity is
+  unproven; an edit leaving no faces/geometry is refused. `replaceFaces`/`modifyFaces` is planned as the same
+  contract.
 - **Constraints** (C3, C5, C8): immutability, stable edits with explicit map, OCCT stays behind `brep`.
 - **Requirements** (R2, R3, R4, R8): valid non-empty result or refusal; no in-place mutation; no whole-solid deletion
   hidden as a face edit; unchanged bodies shared in the new assembly.
@@ -508,8 +524,8 @@ flowchart LR
 ### 3.8 F7 Atomic assembly edit transaction
 
 - **Behaviour**: `brep::AssemblyEdit` stages ordered operations against a base `Assembly` snapshot: one or more
-  `replaceBody(PartId, BodyId, revision)` patches, whole-part `putPart`/`removePart`, whole-definition
-  `putDefinition`/`removeDefinition`, and `setRoot`. `commit()` applies operations in order to a draft graph, groups
+  `replaceBody(PartId, BodyId, revision)` patches, whole-part `setPart`/`removePart`, whole-definition
+  `setDefinition`/`removeDefinition`, and `setRoot`. `commit()` applies operations in order to a draft graph, groups
   body revisions per part into one new `Part` definition, validates shape/element/presence/target/cycle invariants
   through the shared source validator, and returns one new snapshot or a refusal. Every unchanged part, definition and
   body remains the same shared object; the base snapshot is never mutated. A no-op transaction returns `ok`,
@@ -522,7 +538,7 @@ flowchart LR
   `BrepSourceTest.AssemblyEditStagesPartAndDefinitionStructureChanges`,
   `BrepSourceTest.AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation`.
 - **Caveats** (N12): operations apply in staging order; a later operation for an identity replaces the earlier staged
-  state for that identity, and a whole-part put discards pending body patches for that part. The transaction is a
+  state for that identity, and a whole-part set discards pending body patches for that part. The transaction is a
   source-graph change set, not a document history or projection owner.
 
 ## 4. Public Interface
@@ -533,7 +549,7 @@ flowchart LR
 | --- | --- | --- |
 | `models::Model` | generic node/entry/mesh/material tree | stays topology-free (`brep-display.md` 2.2) |
 | `models::BrepShape` | name/revision + owned opaque `TopoDS_Shape` handle | existing handle, no topology API |
-| `brep::TopologyMap` | ordered face/edge records with optional `ElementSpan` for one body revision | display sidecar (`brep-display.md` 2.3) |
+| `brep::TopologyMap` | ordered face/edge records with optional `ElementSpan` for one body revision | display sidecar over the face/edge subset (`brep-display.md` 2.3) |
 | `brep::TessellatedModel` | `{models::Model, TopologyMap}` for one body | existing single-body projection (`brep-operations.md` 2.12) |
 | `brep::tessellateToModel` / `tessellateToMesh` | one-body tessellation entry points | unchanged; share the face/edge order rule |
 | `brepio::BrepLoader` | single-shape file load with optional OCCT backend | existing compatibility path (`meshio-brepio-design.md` 2.5) |
@@ -550,10 +566,10 @@ signatures and documentation become the contract when they land.
 | `OccurrencePath` / ID types | source placement path plus stable `PartId`/`BodyId`/`AssemblyId`/`OccurrenceId` identities | implemented; dense indices are storage only |
 | `Part` | named definition holding `Body`s; referenced by `PartId` | implemented in `brep` SDK |
 | `Body` | immutable body revision carrying stable `BodyId`: `BrepShape` + `Topology` | implemented; no in-place mutation |
-| `Topology` / `ElementId` | ordered face/edge table and stable source identities | implemented; order shared with tessellation |
-| `ElementMap` | kept/deleted/created faces and edges for one revision transition | implemented; explicit, never ordinal-guessed |
+| `Topology` / `ElementKind` / `ElementId` | ordered tables per element kind (vertex, edge, face, shell), shared kind vocabulary and body-unique stable ids | implemented; face/edge order shared with tessellation |
+| `ElementMap` | kept/deleted/created ids across all element kinds for one revision transition | implemented; explicit, never ordinal-guessed |
 | `EditResult` | ok/changed/reason + new body + element map | implemented in `brep` SDK |
-| `deleteFaces` | immutable body edit over selected face ids | implemented; open shells legal, stale/all-face requests refused |
+| `deleteFaces` | immutable body edit over selected face ids | implemented; open shells legal, stale/all-face requests refused, all-kind element map |
 | `AssemblyEdit` / `CommitResult` | staged atomic assembly transaction: body replacements, whole part/definition changes, root change, validated commit | implemented in `brep` SDK; operations in staging order, unchanged objects shared, refusal carries no snapshot |
 | `replaceFaces` | same edit contract for face replacement/modification | planned; not in tree yet <!-- drift-ok --> |
 | `TessellatedAssembly` / `AssemblyTopology` | generic expanded `models::Model` + per-body topology maps and per-node occurrence/part records | implemented; derived projection |
@@ -566,16 +582,16 @@ signatures and documentation become the contract when they land.
 ### 5.1 Constraints (C#)
 
 - `C1` `models::Model`, `Model::Node`, `Model::Entry` and `models::Mesh` remain topology-free: no B-rep source,
-  assembly, face/edge or topology-map fields enter them.
+  assembly, element-kind or topology-map fields enter them.
 - `C2` Assembly hierarchy is a definition/occurrence graph in `Assembly` (shared `AssemblyDefinition`s and `Part`s
   referenced by stable ids) projected into generic model nodes; it is never inferred from `TopoDS_Compound` nesting,
   copied per instance in the source, or encoded in ranges in one topology table.
 - `C3` A `Body` is an immutable revision; no edit mutates a live `Body`, `TopoDS_Shape` or earlier
   document revision in place.
-- `C4` One body has one `Topology` order and one `ElementId` per element; tessellation derives its ordinals from
-  that same order.
-- `C5` An ordinal is revision-local position; an `ElementId` is stable source identity, unique across both face and
-  edge tables of one body, and is never derived from or compared with an ordinal after an edit.
+- `C4` One body has one `Topology` with one ordered table per `ElementKind` and one `ElementId` per element;
+  tessellation derives its face/edge ordinals from those same tables.
+- `C5` An ordinal is a revision-local position inside one kind table; an `ElementId` is stable source identity,
+  unique across all element tables of one body, and is never derived from or compared with an ordinal after an edit.
 - `C6` A shared `Part` or `AssemblyDefinition` is one object referenced by stable id; editing a definition changes
   every occurrence path that reaches it; changing one occurrence requires an explicit unique copy.
 - `C7` No whole-assembly flatten or cross-part merge is a source operation; flattening is a derived export and a
@@ -593,8 +609,9 @@ signatures and documentation become the contract when they land.
 - `R2` A face deletion returns a new body whose shape is non-null and contains at least one face, or a refusal;
   removing all geometry is refused; an open shell is a legal result (backend `BRepCheck_Analyzer` validity is not
   required for an open shell) and is reported as such.
-- `R3` Every topological edit returns a complete `ElementMap` for faces and edges; preserved elements keep their
-  ids, removed elements are deleted, new elements get fresh ids, and unproven identity is never guessed by position.
+- `R3` Every topological edit returns a complete `ElementMap` across vertices, edges, faces and shells; preserved
+  elements keep their ids, removed elements are deleted, new elements get fresh ids, and unproven identity is never
+  guessed by position.
 - `R4` An unknown/stale `ElementId`, a stale body revision or a missing backend refuses with a reason and leaves the
   input/document unchanged.
 - `R5` Tessellation is a pure projection: the source is not mutated, shared definitions share entry buffers, and the
@@ -617,7 +634,8 @@ signatures and documentation become the contract when they land.
 
 ### 5.3 Invariants (N#)
 
-- `N1` Face/edge ordinals renumber after a deletion or any topology edit; a stale ordinal is not an element identity.
+- `N1` Ordinals inside a kind table renumber after a deletion or any topology edit; a stale ordinal is not an element
+  identity.
 - `N2` `TopoDS_Shape` identity includes shape handle, location and orientation; two occurrence paths may share a
   definition at different locations, so a raw backend pointer alone is never a product identity.
 - `N3` Deleting a face from a closed solid may yield an open shell; the editor must not silently restore/close it or
@@ -638,8 +656,14 @@ signatures and documentation become the contract when they land.
 - `N11` A shared subassembly definition is never copied per occurrence in the source; the source graph stays a DAG
   while the display projection expands occurrence paths.
 - `N12` `AssemblyEdit` operations apply in staging order; a later operation for the same identity replaces earlier
-  staged state (a whole-part put discards pending body patches for that part), and `commit()` does not consume
+  staged state (a whole-part set discards pending body patches for that part), and `commit()` does not consume
   staged operations.
+- `N13` `TopologyMap` is the derived face/edge display projection of source `Topology`, not the whole source index:
+  vertices and shells are indexed in source but have no display records yet; a future vertex/shell display adds a
+  display path rather than new source ids.
+- `N14` `vn::brep::ElementKind` is the one element-domain vocabulary; products alias or reference that type instead of
+  defining a parallel source-element enum. `SelectionDomain`/`SelectionMode` stay product-only because a selected
+  occurrence is a placement, not a source element.
 
 ## 6. Caveats and Traps
 
@@ -705,6 +729,17 @@ signatures and documentation become the contract when they land.
 - **How to prevent it**: define delete-face as a topological deletion returning an open shell when that is the true
   result; repair/patch/boolean are separate future operations (`N3`, 2.6).
 
+### 6.8 P8 `TopologyMap` is mistaken for the whole source topology
+
+- **How it fails**: a new consumer treats `TopologyMap` as the complete B-rep topology, so vertex/shell queries have
+  nowhere to go and a second vertex table is added beside source `Topology` with fresh ids; coordinate/index data or
+  the display map begins to stand in for source identity.
+- **How to detect it**: code looks for vertices/shells on `TopologyMap`, creates a second `ElementKind` enum in a
+  product, or derives an `ElementId` from a display ordinal/range.
+- **How to prevent it**: query source `Topology` with `ElementKind` and keep `TopologyMap` as the face/edge display
+  projection; add display paths for vertex/shell geometry when their consumer exists without minting new source
+  element ids (`N13`, `N14`, 2.4).
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -718,15 +753,16 @@ signatures and documentation become the contract when they land.
 | D7 | Put stable element ids and edit history on `models::Model` or `graphics::Geometry` | Modelling identity belongs to the B-rep source, not the display model or backend geometry (`G2`, `G13`) | `../decisions/ADR-2026-12-25-brep-topology-is-a-model-sidecar.md` |
 | D8 | Keep a dense node-tree with index identities and expand shared subassemblies per occurrence in the source | Dense indices shift on structural edits and cannot distinguish placements of a shared definition; source expansion loses bounded DAG scale and copies repeats (`G1`, `G4`, `G14`) | `../decisions/ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md` |
 | D9 | Let each edit operation copy/replace `Assembly` vectors itself or mutate a shared draft snapshot | Duplicates replacement and validation rules per operation, risks partial/invalid snapshots and lets projection and edit disagree about valid graphs; one staged transaction owns the commit (`G1`, `G4`, `G11`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
+| D10 | Keep `Topology` face/edge-only and define separate vertex/shell ids or per-product `ElementKind` enums | A physical element gets a second identity/vocabulary in every consumer; adding vertices/shells or another element domain means editing every class and enum (`G1`, `G6`, `G9`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
 
 ## 8. Tests and Acceptance
 
 | # | Criterion | Test case / command |
 | --- | --- | --- |
 | T1 | A multi-part STEP reads into a stable-id definition/occurrence graph with shared subassembly/part definitions, occurrence names/transforms and body counts | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `BrepSourceTest.AssemblyResolvesStableDefinitionIdsAndSortsById` |
-| T2 | `Topology`/`ElementMap` preserve surviving ids and report deleted/created elements without ordinal guessing | `BrepSourceTest.MakeBrepBodyIndexesShapeAndAssignsUniqueIds`, `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated` |
+| T2 | `Topology` indexes vertices/edges/faces/shells by `ElementKind` with body-unique ids; `ElementMap` preserves surviving ids and reports deleted/created elements across all kinds without ordinal guessing | `BrepSourceTest.MakeBrepBodyIndexesShapeAndAssignsUniqueIds`, `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated` |
 | T3 | Assembly tessellation expands shared subassembly occurrences into unique paths, shares part entries across occurrences, pairs node/body records and creates no per-face nodes | `BrepSourceTest.TessellateAssemblySharesPartEntriesAndPairsMaps`, `BrepSourceTest.TessellateAssemblyExpandsSharedSubassemblyDefinitionsWithUniquePaths`, `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
-| T4 | Deleting a face on a box yields a five-face open body with an element map; stale ids/refusals leave input unchanged | `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.DeleteRefusesStaleUnknownAndAllFacesWithoutMutation` |
+| T4 | Deleting a face on a box yields a five-face open body with an all-kind element map (surviving vertices/edges/faces keep ids, reshaped shell gets a fresh id); stale ids/refusals leave input unchanged | `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.DeleteRefusesStaleUnknownAndAllFacesWithoutMutation` |
 | T5 | XCAF reader maps free shapes, assembly/part definitions, occurrences, names and transforms without expanding shared subassemblies; absent backend returns a failure value; file cache returns one immutable snapshot per content | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `AssemblyLoadTest.FileEntryReadsAndCachesImmutableAssembly`, `AssemblyLoadTest.LoadAssemblyRefusesMissingOrUnknownSources` |
 | T6 | Editing one body reuses unchanged bodies' derived projection; model/revision sidecar pair remains valid | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection` |
 | T7 | Merely displaying or tessellating an assembly leaves source bodies and ids unchanged | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (input body revision/ids unchanged) and existing `BrepSourceTest` projection cases |
@@ -738,16 +774,17 @@ signatures and documentation become the contract when they land.
 ### 9.1 Current Status
 
 Implemented: stable-id `brep::Assembly`/`AssemblyDefinition`/`Occurrence`/`OccurrencePath`/`Part`/`Body`/`Topology`
-and `ElementId`, `ElementMap`, `EditResult`, `deleteFaces`, `AssemblyEdit` atomic source transactions with the shared
-source validator (`SourceValidation`), `AssemblyTopology`/`TessellatedAssembly` with expanded occurrence-path node
+with `ElementKind` tables for vertices, edges, faces and shells and body-unique `ElementId`s, all-kind `ElementMap`,
+`EditResult`, `deleteFaces`, `AssemblyEdit` atomic source transactions with the shared source validator
+(`SourceValidation`), `AssemblyTopology`/`TessellatedAssembly` with expanded occurrence-path node
 records, `tessellateToAssembly` with the optional `TessellationCache`, and `BrepLoader::loadAssembly` over XCAF for
 STEP/IGES preserving shared subassembly/part definitions plus synthetic shape wrapping for BREP
 (`tests/test_brep`, `tests/test_brepio`). BrepStudio now consumes the source/cache through its `BrepDocument` and
 kit edit operations (`brepstudio.md` 9.1), and its tests cover cache reuse, edit refusals and shared-definition
 projection. The design's remaining gaps are `replaceFaces` (F4 second half), bounded cache eviction/progress (`BS5`),
 per-instance unique copy (`BS3`) and an assembly writer (`BS1`). MeshStudio continues to use the single-shape read
-path; no existing public contract changed, apart from `BrepLoader` gaining the additive `loadAssembly` entries and
-`brepio` now depending on `brep` for the source value it returns.
+path; the source/topology types are new pre-release APIs, while the existing single-shape `BrepLoader`/tessellation
+contracts remain unchanged (`brep-source.md` 9.3).
 
 ### 9.2 Known Gaps and Backlog
 
@@ -757,7 +794,9 @@ path; no existing public contract changed, apart from `BrepLoader` gaining the a
 - Trigger-gated follow-ups: STEP assembly writer/save (`BS1`), shared product viewer extraction (`BS2`), per-instance
   unique copy (`BS3`), boolean/body merge (`BS4`), projection cache eviction/progress (`BS5`), XCAF colors/materials
   (`BS6`) - see `../backlog/brepstudio.md`.
-- Booleans, sewing and vertex elements remain in `../backlog/brep.md` item 1 and item 2 until their consumers ask.
+- Booleans/sewing and vertex display records remain in `../backlog/brep.md` item 1 and item 2 until their consumers
+  ask; source `Topology` already indexes vertices and shells, while coedge/loop/wire incidence and display records
+  remain future layers.
 - No assembly writer means this design does not claim an edited assembly graph can be rounded back to STEP; saving
   stays a separate capability with its own contract and must preserve the definition/occurrence graph and stable ids
   where the format allows.
@@ -766,10 +805,14 @@ path; no existing public contract changed, apart from `BrepLoader` gaining the a
 
 Additions are additive: `BrepShape`, `TopologyMap`, `TessellatedModel`, `BrepLoader::load()` and
 `tessellateToModel()`/`tessellateToMesh()` keep their current contracts and tests. `BrepLoader::loadAssembly()`,
-`AssemblyEdit` and the source/edit/projection types are new APIs; `brepio` now links `vn::Brep` publicly because its public header
-returns the immutable `brep::Assembly` value, while OCCT remains private. MeshStudio continues to consume the
-single-shape read path; adopting `TessellatedAssembly` for multi-part files is a later migration, not a prerequisite.
-No existing `models`/`graphics` public API changes; the new source types live in `brep` and the product document in
+`AssemblyEdit` and the source/edit/projection types are new pre-release APIs; `brepio` now links `vn::Brep` publicly
+because its public header returns the immutable `brep::Assembly` value, while OCCT remains private. Because these
+source types are pre-release, `Topology` exposes `ElementKind`-keyed tables (`elementCount`/`elements`/`element`/
+`ordinalOf`) rather than retained face/edge-only accessors, `ElementMap` covers all kinds, and `AssemblyEdit` names
+its whole-definition operations `setPart`/`setDefinition`. The BrepStudio plugin aliases `vn::brep::ElementKind`
+instead of carrying a duplicate enum. MeshStudio continues to consume the single-shape read path; adopting
+`TessellatedAssembly` for multi-part files is a later migration, not a prerequisite. No existing
+`models`/`graphics` public API changes; the new source types live in `brep` and the product document in
 `brepstudio`. The 2026-12-25 topology-sidecar decision remains in force; this page extends it to the editable source
 and assembly layer rather than replacing it.
 

@@ -95,10 +95,11 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
     }
     try {
         const Topology& topology = body.topology();
-        std::vector<bool>   remove_face(topology.faceCount(), false);
-        std::size_t         selected_count = 0u;
+        const std::size_t face_count = topology.elementCount(ElementKind::Face);
+        std::vector<bool> remove_face(face_count, false);
+        std::size_t       selected_count = 0u;
         for (const ElementId id : face_ids) {
-            const std::optional<std::uint32_t> ordinal = topology.faceOrdinal(id);
+            const std::optional<std::uint32_t> ordinal = topology.ordinalOf(ElementKind::Face, id);
             if (!ordinal.has_value()) {
                 result.reason = vn::String::fromUtf8("the selected element is not a face of this body revision");
                 return result;
@@ -108,15 +109,20 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
                 ++selected_count;
             }
         }
-        if (selected_count == topology.faceCount()) {
+        if (selected_count == face_count) {
             result.reason = vn::String::fromUtf8("deleting every face would leave no geometry");
             return result;
         }
 
-        const TopoDS_Shape& source_shape = *shape_handle->shape();
-        const std::vector<TopoDS_Face> source_faces = detail::mapFaces(source_shape);
-        const std::vector<TopoDS_Edge> source_edges = detail::mapEdges(source_shape);
-        if (source_faces.size() != topology.faceCount() || source_edges.size() != topology.edgeCount()) {
+        const TopoDS_Shape&              source_shape    = *shape_handle->shape();
+        const std::vector<TopoDS_Vertex> source_vertices = detail::mapVertices(source_shape);
+        const std::vector<TopoDS_Edge>   source_edges    = detail::mapEdges(source_shape);
+        const std::vector<TopoDS_Face>   source_faces    = detail::mapFaces(source_shape);
+        const std::vector<TopoDS_Shell>  source_shells   = detail::mapShells(source_shape);
+        if (topology.elementCount(ElementKind::Vertex) != source_vertices.size() ||
+            topology.elementCount(ElementKind::Edge) != source_edges.size() ||
+            topology.elementCount(ElementKind::Face) != source_faces.size() ||
+            topology.elementCount(ElementKind::Shell) != source_shells.size()) {
             result.reason = vn::String::fromUtf8("the body topology does not match its shape");
             return result;
         }
@@ -133,61 +139,61 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
             return result;
         }
 
-        const std::vector<TopoDS_Face> edited_faces = detail::mapFaces(edited_shape);
-        const std::vector<TopoDS_Edge> edited_edges = detail::mapEdges(edited_shape);
+        const std::vector<TopoDS_Vertex> edited_vertices = detail::mapVertices(edited_shape);
+        const std::vector<TopoDS_Edge>   edited_edges    = detail::mapEdges(edited_shape);
+        const std::vector<TopoDS_Face>   edited_faces    = detail::mapFaces(edited_shape);
+        const std::vector<TopoDS_Shell>  edited_shells   = detail::mapShells(edited_shape);
         if (edited_faces.empty()) {
             result.reason = vn::String::fromUtf8("the face deletion would leave no geometry");
             return result;
         }
 
-        NCollection_DataMap<TopoDS_Shape, ElementId, TopTools_ShapeMapHasher> old_face_ids;
-        NCollection_DataMap<TopoDS_Shape, ElementId, TopTools_ShapeMapHasher> old_edge_ids;
-        ElementId::Value                                                     next_id = 1u;
-        for (std::size_t face_index = 0u; face_index < source_faces.size(); ++face_index) {
-            const ElementId id = topology.face(static_cast<std::uint32_t>(face_index));
-            old_face_ids.Bind(source_faces[face_index], id);
-            next_id = std::max(next_id, id.value() + 1u);
-        }
-        for (std::size_t edge_index = 0u; edge_index < source_edges.size(); ++edge_index) {
-            const ElementId id = topology.edge(static_cast<std::uint32_t>(edge_index));
-            old_edge_ids.Bind(source_edges[edge_index], id);
-            next_id = std::max(next_id, id.value() + 1u);
-        }
+        using ShapeIdMap = NCollection_DataMap<TopoDS_Shape, ElementId, TopTools_ShapeMapHasher>;
+        ShapeIdMap        old_vertices;
+        ShapeIdMap        old_edges;
+        ShapeIdMap        old_faces;
+        ShapeIdMap        old_shells;
+        ElementId::Value  next_id = 1u;
+        const auto        record_source_ids = [&](const auto& shapes, ElementKind kind, ShapeIdMap& ids) {
+            const std::span<const ElementId> table = topology.elements(kind);
+            for (std::size_t index = 0u; index < shapes.size(); ++index) {
+                const ElementId id = table[index];
+                ids.Bind(shapes[index], id);
+                next_id = std::max(next_id, id.value() + 1u);
+            }
+        };
+        record_source_ids(source_vertices, ElementKind::Vertex, old_vertices);
+        record_source_ids(source_edges, ElementKind::Edge, old_edges);
+        record_source_ids(source_faces, ElementKind::Face, old_faces);
+        record_source_ids(source_shells, ElementKind::Shell, old_shells);
 
-        std::vector<ElementId>                               new_face_ids;
-        std::vector<ElementId>                               new_edge_ids;
-        std::vector<std::pair<ElementId, ElementId>>         kept;
-        std::vector<ElementId>                               created;
-        std::unordered_set<ElementId::Value>                 surviving;
-        new_face_ids.reserve(edited_faces.size());
-        new_edge_ids.reserve(edited_edges.size());
-
-        for (const TopoDS_Face& face : edited_faces) {
-            ElementId id;
-            if (old_face_ids.IsBound(face)) {
-                id = old_face_ids.Find(face);
-                kept.emplace_back(id, id);
-                surviving.insert(id.value());
+        std::vector<std::pair<ElementId, ElementId>> kept;
+        std::vector<ElementId>                       created;
+        std::unordered_set<ElementId::Value>         surviving;
+        std::vector<ElementId>                       new_vertices;
+        std::vector<ElementId>                       new_edges;
+        std::vector<ElementId>                       new_faces;
+        std::vector<ElementId>                       new_shells;
+        const auto remap = [&](const auto& shapes, ShapeIdMap& old_ids, std::vector<ElementId>& new_ids) {
+            new_ids.reserve(shapes.size());
+            for (const auto& shape : shapes) {
+                ElementId id;
+                if (old_ids.IsBound(shape)) {
+                    id = old_ids.Find(shape);
+                    kept.emplace_back(id, id);
+                    surviving.insert(id.value());
+                }
+                else {
+                    id = ElementId(next_id++);
+                    created.push_back(id);
+                }
+                new_ids.push_back(id);
             }
-            else {
-                id = ElementId(next_id++);
-                created.push_back(id);
-            }
-            new_face_ids.push_back(id);
-        }
-        for (const TopoDS_Edge& edge : edited_edges) {
-            ElementId id;
-            if (old_edge_ids.IsBound(edge)) {
-                id = old_edge_ids.Find(edge);
-                kept.emplace_back(id, id);
-                surviving.insert(id.value());
-            }
-            else {
-                id = ElementId(next_id++);
-                created.push_back(id);
-            }
-            new_edge_ids.push_back(id);
-        }
+        };
+        remap(edited_vertices, old_vertices, new_vertices);
+        remap(edited_edges, old_edges, new_edges);
+        remap(edited_faces, old_faces, new_faces);
+        remap(edited_shells, old_shells, new_shells);
 
         for (const ElementId removed_id : face_ids) {
             if (surviving.contains(removed_id.value())) {
@@ -196,16 +202,17 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
             }
         }
 
-        std::vector<ElementId> deleted;
-        deleted.reserve(topology.faceCount() + topology.edgeCount() - surviving.size());
-        for (const ElementId id : topology.faces()) {
-            if (!surviving.contains(id.value())) {
-                deleted.push_back(id);
-            }
+        std::size_t total_old_elements = 0u;
+        for (const ElementKind kind : kElementKinds) {
+            total_old_elements += topology.elementCount(kind);
         }
-        for (const ElementId id : topology.edges()) {
-            if (!surviving.contains(id.value())) {
-                deleted.push_back(id);
+        std::vector<ElementId> deleted;
+        deleted.reserve(total_old_elements - surviving.size());
+        for (const ElementKind kind : kElementKinds) {
+            for (const ElementId id : topology.elements(kind)) {
+                if (!surviving.contains(id.value())) {
+                    deleted.push_back(id);
+                }
             }
         }
 
@@ -216,7 +223,7 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
 
         result.body = vn::make_shared<Body>(
           body.id(), body.name(), vn::sptr<const vn::models::BrepShape>(edited_shape_handle),
-          Topology(std::move(new_face_ids), std::move(new_edge_ids)));
+          Topology(std::move(new_vertices), std::move(new_edges), std::move(new_faces), std::move(new_shells)));
         result.elements = ElementMap(std::move(kept), std::move(deleted), std::move(created));
         result.ok       = true;
         result.changed  = true;
@@ -236,9 +243,9 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
 struct AssemblyEdit::Impl {
     enum class Kind {
         ReplaceBody,
-        PutPart,
+        SetPart,
         RemovePart,
-        PutDefinition,
+        SetDefinition,
         RemoveDefinition,
         SetRoot,
     };
@@ -279,10 +286,10 @@ void AssemblyEdit::replaceBody(PartId part, BodyId body, vn::sptr<const Body> re
     impl_->operations.push_back(std::move(operation));
 }
 
-void AssemblyEdit::putPart(vn::sptr<const Part> part)
+void AssemblyEdit::setPart(vn::sptr<const Part> part)
 {
     Impl::Operation operation;
-    operation.kind            = Impl::Kind::PutPart;
+    operation.kind            = Impl::Kind::SetPart;
     operation.part_definition = std::move(part);
     impl_->operations.push_back(std::move(operation));
 }
@@ -295,10 +302,10 @@ void AssemblyEdit::removePart(PartId part)
     impl_->operations.push_back(std::move(operation));
 }
 
-void AssemblyEdit::putDefinition(vn::sptr<const AssemblyDefinition> definition)
+void AssemblyEdit::setDefinition(vn::sptr<const AssemblyDefinition> definition)
 {
     Impl::Operation operation;
-    operation.kind       = Impl::Kind::PutDefinition;
+    operation.kind       = Impl::Kind::SetDefinition;
     operation.definition = std::move(definition);
     impl_->operations.push_back(std::move(operation));
 }
@@ -376,7 +383,7 @@ AssemblyEdit::CommitResult AssemblyEdit::commit() const
             found->second.replacements[operation.body] = operation.body_revision;
             break;
         }
-        case Impl::Kind::PutPart: {
+        case Impl::Kind::SetPart: {
             if (operation.part_definition == nullptr) {
                 result.reason = vn::String::fromUtf8("the part definition is null");
                 return result;
@@ -400,7 +407,7 @@ AssemblyEdit::CommitResult AssemblyEdit::commit() const
             found->second.replacements.clear();
             break;
         }
-        case Impl::Kind::PutDefinition: {
+        case Impl::Kind::SetDefinition: {
             if (operation.definition == nullptr) {
                 result.reason = vn::String::fromUtf8("the assembly definition is null");
                 return result;

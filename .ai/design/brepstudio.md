@@ -48,7 +48,7 @@ library, one content plugin, document type/format registration, commands declare
 - Open STEP assemblies through `brepio`'s product-aware reader, preserving names, transforms and shared part
   definitions; open IGES/BREP through the same source shape with a synthetic product structure.
 - Present an assembly/part/body tree and one 3D view; element picking selects faces and edges, with a selection
-  readout and active pick kind; selection is view state, not document state.
+  readout and active selection domain; selection is view state, not document state.
 - Implement `delete_face` as the first B-rep edit and `modify_face`/`replace_face` against the same edit/result/map
   contract; every edit produces a new source revision, re-tessellates only affected bodies and announces one change.
 - Remap selection through `ElementMap`; drop deleted ids and keep surviving ids selected; undo restores the
@@ -164,29 +164,55 @@ flowchart LR
   `brep`. Long tessellation may use the product's progress/cancellation seam if it blocks, but never changes the
   atomic install rule: only the completed result is installed, and cancellation leaves the old revision intact.
 
-### 2.4 Selection is view state addressed by source element identity (G4, G11, G14)
+### 2.4 Selection is a domain-addressed view state over stable source identity (G1, G4, G11, G14)
 
-- **What**: the view keeps the active pick kind (`Part`/`Face`/`Edge`) and selected element addresses
-  `BrepElementAddress {occurrence path, PartId, BodyId, ElementKind, ElementId}`; a click resolves the generic scene
-  pick through `BrepDisplayMap` (built from the current source + `AssemblyTopology` + scene placements) to a
-  source-occurrence-qualified element id. The selection remains view state: it is never stored on `BrepDocument`, the
-  source snapshot or `models::Model`. Node selection and visibility are keyed by `OccurrencePath`, not by a derived
-  display node index, so a shared part or shared subassembly definition placed under two paths remains independently
-  selectable/hideable and survives a projection rebuild when the path still exists. After a linear edit the view
-  applies `BrepDocument::lastElementTransition()`'s `ElementMap`: kept ids follow old->new, deleted ids disappear,
-  created ids start unselected; addresses of untouched bodies keep their ids and occurrence paths. Undo/redo/reload
-  clear the linear transition, so the view reconciles by source `PartId`/`BodyId`/`ElementId` and occurrence visibility,
-  dropping anything absent. `clearSelection()` clears every domain and keeps the active pick kind; hiding an occurrence
-  prunes addresses whose placements are all hidden.
-- **Why**: `G4`, `G14` - selection is a property of the view session, not document content, and an `ElementId` is
-  the source identity that survives a body revision. `G11` - stable ids plus explicit remap let a user delete a face
-  and keep a selection on the remaining faces without silent drift. The address includes the occurrence path and
-  stable part/body ids because one shared definition can be placed many times, including through a shared
-  subassembly definition.
-- **Boundary**: no selection type enters graphics or models, and no command interprets an arbitrary mixed selection;
-  each command states the active element kind it consumes (same discipline as `brep-display.md` 2.6). `Ctrl+A`
-  selects all visible faces/edges of the active kind in the active scope; partial highlight reuses the product
-  material-switch/overlay approach described in `brep-display.md` 2.7, 2.11, never per-element overlay storms.
+- **What**: the view owns one `BrepSelection` with a small, explicit vocabulary:
+  - **Selection domain** (`SelectionDomain`): `Occurrence`, `Vertex`, `Edge`, `Face`, `Shell`. `Occurrence` is the
+    product placement domain (the UI combo labels it `Part`); the element domains mirror source `ElementKind`. The
+    current display table addresses `Face` and `Edge`; vertex/shell domains already exist in the state machine for
+    source-parity and future display paths.
+  - **Selection mode** (`SelectionMode`): `Replace`, `Add`, `Remove`, `Toggle`. Every mutation takes one explicit mode
+    and returns `SelectionChange { active_domain, occurrences, elements }` describing what actually changed. View
+    clicks map modifiers to modes: plain click = `Replace`, `Shift` = `Add`, `Ctrl` = `Toggle`, `Ctrl+Shift` =
+    `Remove`. A plain click on empty space clears the active domain only; modified empty clicks are no-ops. Structure
+    panel clicks share the mode mapping and `Shift` extends an occurrence range from the last plain-click anchor
+    (`Ctrl+Shift` removes the range).
+  - **Selection sets**: the occurrence set is a sorted `OccurrencePath` vector (multiple occurrences can be selected);
+    each element domain has its own occurrence-qualified address set
+    `BrepElementAddress {occurrence path, PartId, BodyId, ElementKind, ElementId}`. Element storage groups by owner
+    context (`occurrence`, `part`, `body`) and keeps sorted `ElementId`s per kind: counts are O(1), enumeration is
+    deterministic (owner order, then ascending id), repeated owner context is stored once, and no selection operation
+    uses an ordinal or display node index as identity. `BrepDisplayMap` indexes displayed address ranges sorted by
+    address so `placementsOf()`/`anyPlacement()` are logarithmic in displayed ranges and allocation-free for
+    visibility checks.
+  - **Domain exclusivity**: occurrence and element domains are mutually exclusive. Selecting an occurrence clears all
+    element sets and makes `Occurrence` active; selecting an element clears occurrence selection and makes its kind's
+    domain active. Switching between two element domains (`Face` <-> `Edge`) keeps both element sets; switching
+    to/from `Occurrence` clears the other domain. `clearAll()`/Escape clears every set and keeps the active domain.
+  - **Picking and visibility**: a click resolves through `BrepDisplayMap` (`resolve(geometry, primitive, ordinal)`)
+    to a source address, or an occurrence hit resolves through `AssemblyNodeRecord::path`. Only visible projected
+    occurrences/elements are selectable; hidden or untessellated hits behave as empty space. Hiding an occurrence
+    (including an ancestor) prunes selected occurrences and elements whose placements are all hidden; `Ctrl+A` selects
+    every visible item of the active domain (visible part-instance occurrences or visible face/edge elements).
+  - **Edit/reload reconciliation**: after a linear edit the view applies
+    `BrepDocument::lastElementTransition()`'s `ElementMap` to every selected owner of the edited
+    `PartId`/`BodyId` (so both occurrence paths of a shared definition follow old->new ids), drops deleted ids and
+    keeps untouched bodies' ids; alive checks use the new display map index. Undo/redo/reload reconcile by source
+    identity alone. Selection never enters the document, source snapshot or `models::Model`.
+- **Why**: `G1`, `G4`, `G14` - selection is view state with stable source identity across revisions, and domain/mode
+  are first-class facts instead of booleans (`additive`) or a misleading `PickKind::Part` name. `G11` - explicit
+  modes, deterministic sets, multi-occurrence sets and source-id reconciliation let a user inspect or edit a shared
+  definition without silent drift while two placements remain independently selectable/hideable. `G10` - grouping by
+  owner context, O(1) counts, sorted enumeration and an address-indexed display map keep large selections affordable
+  and avoid per-element source-ordinal scans.
+- **Boundary**: no selection type enters graphics or models. `ElementKind` is the shared source vocabulary;
+  `SelectionDomain` adds the product occurrence domain (and `SelectionMode` is product view semantics), never a
+  second source element enum. Commands consume only the element kind they declare (`delete_face` reads selected faces
+  regardless of the active filter; `frame_selection` frames the union box of all selected occurrences and all
+  occurrences containing selected elements); no command interprets an arbitrary mixed selection. Highlight applies the
+  product material-switch/overlay policy to every selected occurrence/element placement, never per-element overlay
+  storms. View selection changes emit one `selectionChanged` signal after the state mutation. 3D box/window selection
+  and hover preselection remain future view capabilities; the headless selection vocabulary is their seam.
 
 ### 2.5 Reuse the generic display, not MeshStudio's private plugin (G2, G5, G8, G12)
 
@@ -217,13 +243,13 @@ flowchart LR
   | --- | --- | --- |
   | `delete_face` | edit | implemented: delete selected faces of one stable `PartId`/`BodyId` definition; needs a face selection and a view |
   | `undo_edit` / `redo_edit` | document | implemented: restore the previous/next source+projection snapshot |
-  | `frame_selection` | view | implemented: frame the selected part or the instance containing selected elements |
+  | `frame_selection` | view | implemented: frame the union of selected occurrences and occurrences containing selected elements |
   | `reload_document` | document | implemented: reread the recorded source on a worker, replacing source and display only on success |
   | `modify_face` / `replace_face` | edit | planned after `delete_face` on the same edit contract |
 
   Open/save/close are the shell's document flow and registered formats, not product-owned duplicate commands. The
   B-Rep ribbon tab binds these names and the structure panel shows the expanded assembly/occurrence/body rows with
-  occurrence-path visibility, the active pick kind and selection readout; it selects rows through the view and never
+  occurrence-path visibility, the active selection domain and selection readout; it selects rows/ranges through the view and never
   mutates the document directly. The body rows are non-checkable leaves under each part occurrence (visibility belongs
   to the occurrence path) and a body-row click selects its owning occurrence. The modify/replace command remains
   pending. Dialogs/forms are derived from command parameter declarations, not from a per-command widget.
@@ -308,8 +334,8 @@ flowchart LR
 | --- | --- | --- | --- |
 | F1 | Product skeleton and tests seams | product root, kit, plugin, GUI boot, package/ABI, build registration | in place |
 | F2 | `brep` document | `BrepDocument` owns source snapshot + paired projection + revision + undo/dirty | in place (source/projection/counts/undo/redo/baseline dirty/reload adoption; close question with `BS1`) |
-| F3 | Assembly open and structure panel | XCAF STEP/single-format open, definition/occurrence graph, expanded assembly/part/body tree, occurrence-path visibility/selection | in place (formats, shared-subassembly graph, hierarchy tree with body leaves, occurrence visibility, pick kind/readout) |
-| F4 | 3D view and element selection | generic scene view over `TessellatedAssembly`, face/edge pick, active pick kind, readout, highlight | in place (split face/edge scenes, click/Ctrl+click/Ctrl+A, occurrence-path source-address selection, highlight, hidden-occurrence pruning) |
+| F3 | Assembly open and structure panel | XCAF STEP/single-format open, definition/occurrence graph, expanded assembly/part/body tree, occurrence-path visibility/selection | in place (formats, shared-subassembly graph, hierarchy tree with body leaves, occurrence visibility, selection domain/range/readout) |
+| F4 | 3D view and selection | generic scene view over `TessellatedAssembly`, occurrence/face/edge selection domains, explicit modes, readout, highlight | in place (split face/edge scenes, Replace/Add/Remove/Toggle, multi-occurrence + range + Ctrl+A/Escape, occurrence-path source-address selection, address-indexed display map, highlight, hidden/ancestor pruning) |
 | F5 | Delete face edit and undo | `delete_face` command, `brep::deleteFaces` edit by stable ids, atomic install, element-map selection remap, undo | in place (`delete_face`, `undo_edit`, `redo_edit`, cache reuse, selection retarget by occurrence path/ids, shared-definition propagation) |
 | F6 | Modify/replace face edit | `modify_face`/`replace_face` on the same edit/map/revision contract | not started |
 | F7 | Reload and truthful save/export | reload source on success; save only formats that store the edited structure (`BS1` for STEP) | partial (reload command implemented; write formats/save not started) |
@@ -356,8 +382,8 @@ flowchart LR
 - **Requirements** (R1, R7): open preserves the definition/occurrence graph, transforms and shared subassembly/part
   definitions; stale views refresh on current document and view selection changes; empty names still selectable.
 - **Acceptance** (T3): `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy` covers the shared-part
-  STEP hierarchy and paired projection; `BrepStudioTest.StructurePanelShowsTreePickKindReadoutAndHidesElements`
-  covers tree rows including body leaves, kinds, visibility, pick kind and readout;
+  STEP hierarchy and paired projection; `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`
+  covers tree rows including body leaves, kinds, visibility, selection domain and readout;
   `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` covers expanded occurrence
   paths through a shared subassembly definition.
 - **Caveats** (N3): names are not unique ids; a compound is not an assembly.
@@ -365,10 +391,14 @@ flowchart LR
 ### 3.5 F4 3D view and element selection
 
 - **Behaviour**: one view draws `TessellatedAssembly`'s generic model with face chunks and edge overlay; face/edge
-  picking uses generic picker + product display map; active pick kind switches via UI/keys; click replaces and
-  Ctrl+click toggles; Ctrl+A selects all visible elements of active kind; selection readout shows selected/total;
-  highlight uses material switch for all-selected and overlay for partial selection; hidden nodes/placements gate
-  visibility and pickability.
+  picking uses generic picker + product display map; active selection domain switches via UI/keys 1/2/3 (Occurrence/
+  Face/Edge; UI labels Occurrence as Part); clicks use explicit Replace/Add/Remove/Toggle modes mapped from modifiers
+  (plain/Shift/Ctrl/Ctrl+Shift), empty clicks clear only on Replace, Ctrl+A selects every visible item of the active
+  domain and Escape clears all selection while keeping the domain; multiple occurrences can be selected and
+  structure-panel Shift ranges extend/remove occurrence selection; selection readout shows single name or
+  selected/total counts; highlight uses material switch for all-selected placements/selected occurrences and overlay
+  for partial element selection; hidden occurrences/ancestors and placements gate visibility, selection pruning and
+  pickability; frame_selection frames the union of selected occurrence boxes.
 - **Constraints** (C3, C7): selection view state only; no selection type in graphics/models; no per-element draw
   storm; product-private view code until `BS2`.
 - **Requirements** (R3, R6): element resolution includes occurrence path + stable part/body ids; same definition
@@ -377,10 +407,15 @@ flowchart LR
 - **Acceptance** (T4): `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`,
   `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`,
   `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`,
-  `BrepStudioTest.StructurePanelShowsTreePickKindReadoutAndHidesElements`,
+  `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`,
+  `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`,
+  `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`,
+  `BrepSelectionModelTest.OccurrenceSelectionAppliesModesAndClearsElementDomain`,
+  `BrepSelectionModelTest.ElementSelectionModesRetainOtherKindsAndDomainRules`,
+  `BrepSelectionModelTest.ElementStorageIsDeterministicAndRetargetsOnlyEditedBody`,
   `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`,
   `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` (occurrence-path addresses,
-  Ctrl+A, readout, highlight, hidden-occurrence pruning and hidden-placement picking refusal).
+  explicit selection modes, multi-occurrence range/Ctrl+A, readout, highlight, hidden pruning and picking refusal).
 - **Caveats** (N4): selection survives rebuild only through element map; do not store raw ordinals across edits.
 
 ### 3.6 F5 Delete face edit and undo
@@ -446,11 +481,12 @@ Full signatures live in the owning headers when implemented; this table records 
 | `brepstudio::Kit` | headless product library: `readBrepFile()`, `deleteFacesInAssembly()` by stable ids | implemented; no Appfw/Graphics; ABI 2u |
 | `brepstudio::kit::AssemblyEditResult` | ok/changed/reason + new source snapshot + paired display + `ElementMap` + `PartId`/`BodyId` | implemented in `Editing.hpp`; refusal carries null handles |
 | `BrepDocument` | plugin-private document: source + paired projection + revision + undo/redo/baseline dirty + `DocumentSource` + `lastElementTransition()` | implemented; type id `brep` |
-| `BrepSelection` / `BrepElementAddress` | view state: active kind, occurrence path and `PartId`/`BodyId`/`ElementId` addresses | implemented; no selection type in graphics/models |
+| `SelectionDomain` / `SelectionMode` | domain (`Occurrence`/element kind) and action mode (`Replace`/`Add`/`Remove`/`Toggle`) | implemented in `BrepElements.hpp`; product view vocabulary |
+| `BrepSelection` / `BrepElementAddress` | view state: active domain, sorted occurrence set, per-kind owner-grouped `PartId`/`BodyId`/`ElementId` element sets | implemented; deterministic enumeration, O(1) counts; no selection type in graphics/models |
 | `delete_face` | command: delete selected faces through `brep::deleteFaces` by stable ids, one atomic document install | implemented; requires one `PartId`/`BodyId` face selection/view |
 | `undo_edit` / `redo_edit` | document commands: restore previous/next paired snapshot | implemented; `NotApplicable` when no history |
 | `modify_face` / `replace_face` | command: modify/replace selected faces on the same edit contract | planned; after F5 <!-- drift-ok --> |
-| `frame_selection` | command: frame selected node or element's instance context | implemented; view-only |
+| `frame_selection` | command: frame the union of selected occurrences and occurrences containing selected elements | implemented; view-only |
 | `reload_document` | command: reread recorded source on worker; replace source+projection only on success | implemented; product document command |
 
 ## 5. Constraints, Requirements and Invariants
@@ -462,6 +498,8 @@ Full signatures live in the owning headers when implemented; this table records 
 - `C2` A source `Body` is immutable; an edit replaces a body and installs one new `Assembly` snapshot; stable
   definition ids and occurrence paths identify source facts across snapshots/edits, never dense vector positions.
 - `C3` Selection and camera/visibility state are view state, never stored on the document, source or model.
+  Selection has explicit domains and modes; occurrence and element sets are mutually exclusive, while two element
+  domains retain their own sets across a domain switch.
 - `C4` An edit carries an explicit `ElementMap` and stable `PartId`/`BodyId`; selection remaps through it for the
   linear edit transition, and undo/redo/reload reconcile by source occurrence path + `PartId`/`BodyId` + `ElementId`
   and visibility; ordinals and display node indices are never selection identity.
@@ -599,8 +637,8 @@ Full signatures live in the owning headers when implemented; this table records 
 | --- | --- | --- |
 | T1 | Product skeleton builds one executable, one kit and one plugin; kit links no Appfw/Graphics; headless suite runs | `brepstudio_product_layout` CTest, `tests/test_brepstudio` |
 | T2 | `BrepDocument` installs source+projection atomically; undo/redo and failed edits/reloads leave coherent state | `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged` |
-| T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreePickKindReadoutAndHidesElements`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
-| T4 | Picking/selection resolves occurrence path + stable part/body/element ids; active kind/Ctrl+A/readout/highlight work without per-element draws and shared subassembly placements select/hide independently | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreePickKindReadoutAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
+| T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
+| T4 | Picking/selection resolves occurrence path + stable part/body/element ids; explicit domain/mode rules, multi-occurrence selection/range/Ctrl+A/readout/highlight work without per-element draws and shared subassembly placements select/hide independently | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepSelectionModelTest.*` |
 | T5 | Delete face on a box yields five faces with map; stale id/refusal unchanged; undo restores six; selection remaps by occurrence path + stable ids | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T6 | Modify/replace face uses the same revision/map/install path and preserves unaffected ids | planned - not started (kit edit suite) |
 | T7 | Reload failed/success semantics and truthful save/export format surface | `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`; save format waits for `BS1` |
@@ -616,9 +654,11 @@ The product and its first editing round are landed: `src/apps/brepstudio/` build
 `brep::AssemblyEdit` and a caller-owned `brep::TessellationCache` so unchanged bodies reuse their projected meshes.
 `BrepDocument` owns paired source+projection snapshots, undo/redo, baseline dirty state, reload adoption and the last edit's element transition;
 its `deleteFaces()` validates the pair and installs one revision per edit. The plugin registers the `brep` type and
-read-only `step`/`iges`/`brep` formats, the split face/edge assembly view with face/edge picking, active pick kind,
-occurrence-path `PartId`/`BodyId`/`ElementId` selection, Ctrl+A, material/overlay highlight and hidden-occurrence
-pruning, the structure panel (expanded assembly/part/body tree, occurrence-path visibility, pick kind, readout),
+read-only `step`/`iges`/`brep` formats, the split face/edge assembly view with face/edge picking, domain/mode-driven
+occurrence and element selection (`Occurrence`/`Vertex`/`Edge`/`Face`/`Shell`, Replace/Add/Remove/Toggle),
+multi-occurrence selection and range/select-all, occurrence-path `PartId`/`BodyId`/`ElementId` reconciliation,
+one `selectionChanged` signal, material/overlay highlight and hidden-occurrence/ancestor pruning, the structure panel
+(expanded assembly/part/body tree, occurrence-path visibility, selection domain, range selection, readout),
 information panel and B-Rep ribbon. The source keeps shared subassembly definitions as a definition/occurrence DAG and
 the XCAF reader preserves them without expansion; projection expands occurrence paths for display. Commands `delete_face`, `undo_edit`,
 `redo_edit`, `reload_document` and `frame_selection` are registered (module queue) and covered by GUI tests; kit
@@ -638,7 +678,10 @@ STEP support. Modify/replace-face, save/close question and cache eviction remain
 ### 9.3 Compatibility and Migration
 
 MeshStudio keeps its `ModelDocument`, view and generic model contracts; BrepStudio adds its own document type and
-view without a dependency between the two product plugins. The `brep` source/tessellation/cache additions are
+view without a dependency between the two product plugins. BrepStudio's selection vocabulary is pre-release: the old
+`PickKind`/single `selectedNode`/`additive` boolean APIs are replaced by `SelectionDomain`, `SelectionMode`, multiple
+occurrence paths (`selectedOccurrences()`), `BrepSelection::selection()` and one `selectionChanged` signal; element
+storage remains addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`. The `brep` source/tessellation/cache additions are
 additive (`brep-source.md` 9.3); the kit commits source edits through `brep::AssemblyEdit`, and
 `BREPSTUDIO_KIT_ABI_VERSION` is 2u because `AssemblyEditResult` and
 `deleteFacesInAssembly()` moved from dense part/body indices to stable `PartId`/`BodyId` ids. MeshStudio

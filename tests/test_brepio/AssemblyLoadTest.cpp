@@ -167,8 +167,8 @@ TEST(AssemblyLoadTest, SingleShapeStepRoundTripsIntoOneBody)
     ASSERT_EQ(assembly->parts()[0]->bodies().size(), 1u);
     ASSERT_NE(assembly->parts()[0]->bodies()[0].get(), nullptr);
     EXPECT_EQ(assembly->parts()[0]->bodies()[0]->id(), BodyId(1u));
-    EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().faceCount(), 6u);
-    EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().edgeCount(), 12u);
+    EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().elementCount(vn::brep::ElementKind::Face), 6u);
+    EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().elementCount(vn::brep::ElementKind::Edge), 12u);
 }
 
 TEST(AssemblyLoadTest, StepAssemblyPreservesSharedDefinitionsInstancesAndNames)
@@ -191,8 +191,8 @@ TEST(AssemblyLoadTest, StepAssemblyPreservesSharedDefinitionsInstancesAndNames)
     ASSERT_EQ(assembly->parts().size(), 1u);
     ASSERT_NE(assembly->parts()[0].get(), nullptr);
     ASSERT_EQ(assembly->parts()[0]->bodies().size(), 1u);
-    EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().faceCount(), 6u);
-    EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().edgeCount(), 12u);
+    EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().elementCount(vn::brep::ElementKind::Face), 6u);
+    EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().elementCount(vn::brep::ElementKind::Edge), 12u);
 
     const vn::rptr<const AssemblyDefinition> root = assembly->definition(assembly->root());
     ASSERT_NE(root, nullptr);
@@ -284,7 +284,7 @@ TEST(AssemblyLoadTest, FileEntryReadsAndCachesImmutableAssembly)
     ASSERT_TRUE(second);
     EXPECT_EQ(first->get(), second->get()) << "the content cache returns the same immutable snapshot";
     ASSERT_EQ((*first)->parts().size(), 1u);
-    EXPECT_EQ((*first)->parts()[0]->bodies()[0]->topology().faceCount(), 6u);
+    EXPECT_EQ((*first)->parts()[0]->bodies()[0]->topology().elementCount(vn::brep::ElementKind::Face), 6u);
 
     loader.clearCache();
     const auto after_clear = loader.loadAssembly(path);

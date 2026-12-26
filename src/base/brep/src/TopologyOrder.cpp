@@ -13,30 +13,52 @@ namespace vn::brep::detail
 
 #if defined(VN_BREP_HAS_OCCT)
 
+namespace
+{
+
+/// Maps one shape's subshapes of @p ShapeKind in OCCT's traversal order via @p as_shape.
+template <TopAbs_ShapeEnum ShapeKind, typename Shape, typename AsShape>
+std::vector<Shape> mapOrderedShapes(const TopoDS_Shape& shape, AsShape as_shape)
+{
+    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> shapes;
+    TopExp::MapShapes(shape, ShapeKind, shapes);
+
+    std::vector<Shape> result;
+    result.reserve(static_cast<std::size_t>(shapes.Extent()));
+    for (int index = 1; index <= shapes.Extent(); ++index) {
+        result.push_back(as_shape(shapes.FindKey(index)));
+    }
+    return result;
+}
+
+} // namespace
+
+std::vector<TopoDS_Vertex> mapVertices(const TopoDS_Shape& shape)
+{
+    return mapOrderedShapes<TopAbs_VERTEX, TopoDS_Vertex>(shape, [](const TopoDS_Shape& value) {
+        return TopoDS::Vertex(value);
+    });
+}
+
 std::vector<TopoDS_Face> mapFaces(const TopoDS_Shape& shape)
 {
-    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
-    TopExp::MapShapes(shape, TopAbs_FACE, faces);
-
-    std::vector<TopoDS_Face> face_list;
-    face_list.reserve(static_cast<std::size_t>(faces.Extent()));
-    for (int face_index = 1; face_index <= faces.Extent(); ++face_index) {
-        face_list.push_back(TopoDS::Face(faces.FindKey(face_index)));
-    }
-    return face_list;
+    return mapOrderedShapes<TopAbs_FACE, TopoDS_Face>(shape, [](const TopoDS_Shape& value) {
+        return TopoDS::Face(value);
+    });
 }
 
 std::vector<TopoDS_Edge> mapEdges(const TopoDS_Shape& shape)
 {
-    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
-    TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+    return mapOrderedShapes<TopAbs_EDGE, TopoDS_Edge>(shape, [](const TopoDS_Shape& value) {
+        return TopoDS::Edge(value);
+    });
+}
 
-    std::vector<TopoDS_Edge> edge_list;
-    edge_list.reserve(static_cast<std::size_t>(edges.Extent()));
-    for (int edge_index = 1; edge_index <= edges.Extent(); ++edge_index) {
-        edge_list.push_back(TopoDS::Edge(edges.FindKey(edge_index)));
-    }
-    return edge_list;
+std::vector<TopoDS_Shell> mapShells(const TopoDS_Shape& shape)
+{
+    return mapOrderedShapes<TopAbs_SHELL, TopoDS_Shell>(shape, [](const TopoDS_Shape& value) {
+        return TopoDS::Shell(value);
+    });
 }
 
 #endif // defined(VN_BREP_HAS_OCCT)

@@ -1,6 +1,6 @@
 # ADR-2026-12-26: B-rep source and assembly structure stay outside the generic model
 
-- Status: accepted (source/edit/assembly projection, stable-id definition/occurrence DAG, atomic `AssemblyEdit` transaction with shared source validation, XCAF loader and per-body tessellation cache implemented; BrepStudio product/edit/undo/selection/reload round landed; modify/replace, save writer and close question not started)
+- Status: accepted (source/edit/assembly projection, stable-id definition/occurrence DAG, multi-kind `Topology` element tables with shared `ElementKind`, atomic `AssemblyEdit` transaction with shared source validation, XCAF loader and per-body tessellation cache implemented; BrepStudio product/edit/undo/selection/reload round landed; modify/replace, save writer and close question not started)
 - Date: 2026-12-26
 - Related: `../design/brep-source.md`, `../design/brepstudio.md`, `../design/brep-display.md` 2.2, 2.3, 2.9,
   `../design/brep-operations.md` 2.12, `../backlog/brepstudio.md`,

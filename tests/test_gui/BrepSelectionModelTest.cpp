@@ -1,0 +1,220 @@
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include <vine/brep/Edit.hpp>
+#include <vine/brep/Source.hpp>
+
+#include "BrepElements.hpp"
+
+namespace
+{
+
+using namespace brepstudio;
+
+using vn::brep::BodyId;
+using vn::brep::ElementId;
+using vn::brep::ElementKind;
+using vn::brep::ElementMap;
+using vn::brep::OccurrenceId;
+using vn::brep::OccurrencePath;
+using vn::brep::PartId;
+
+OccurrencePath path(const std::uint64_t occurrence)
+{
+    return OccurrencePath({ OccurrenceId(occurrence) });
+}
+
+BrepElementAddress address(const std::uint64_t occurrence, const ElementKind kind, const std::uint64_t element)
+{
+    return BrepElementAddress{ BrepElementOwner{ path(occurrence), PartId(1u), BodyId(1u) }, kind,
+                               ElementId(element) };
+}
+
+} // namespace
+
+TEST(BrepSelectionModelTest, OccurrenceSelectionAppliesModesAndClearsElementDomain)
+{
+    BrepSelection selection;
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Occurrence);
+    EXPECT_TRUE(selection.empty());
+
+    SelectionChange change = selection.selectOccurrence(path(2u), SelectionMode::Replace);
+    EXPECT_TRUE(change.occurrences);
+    EXPECT_FALSE(change.active_domain);
+    EXPECT_EQ(selection.occurrenceCount(), 1u);
+    EXPECT_EQ(selection.selectedOccurrences().front(), path(2u));
+
+    change = selection.selectOccurrence(path(1u), SelectionMode::Add);
+    EXPECT_TRUE(change.occurrences);
+    ASSERT_EQ(selection.occurrenceCount(), 2u);
+    EXPECT_EQ(selection.selectedOccurrences()[0], path(1u)) << "occurrence selection is stored in path order";
+    EXPECT_EQ(selection.selectedOccurrences()[1], path(2u));
+
+    change = selection.selectOccurrence(path(1u), SelectionMode::Add);
+    EXPECT_FALSE(change.any()) << "adding an already selected occurrence is a no-op";
+
+    change = selection.selectOccurrence(path(1u), SelectionMode::Toggle);
+    EXPECT_TRUE(change.occurrences);
+    ASSERT_EQ(selection.occurrenceCount(), 1u);
+    EXPECT_EQ(selection.selectedOccurrences().front(), path(2u));
+    EXPECT_TRUE(selection.containsOccurrence(path(2u)));
+    EXPECT_FALSE(selection.containsOccurrence(path(1u)));
+
+    change = selection.selectOccurrence(path(2u), SelectionMode::Remove);
+    EXPECT_TRUE(change.occurrences);
+    EXPECT_TRUE(selection.empty());
+
+    change = selection.selectElement(address(1u, ElementKind::Face, 4u), SelectionMode::Replace);
+    EXPECT_TRUE(change.active_domain);
+    EXPECT_TRUE(change.elements);
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Face);
+    EXPECT_EQ(selection.count(ElementKind::Face), 1u);
+
+    change = selection.selectOccurrence(path(1u), SelectionMode::Add);
+    EXPECT_TRUE(change.occurrences);
+    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(change.active_domain);
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Occurrence);
+    EXPECT_EQ(selection.count(ElementKind::Face), 0u);
+    EXPECT_TRUE(selection.elementsEmpty());
+
+    selection.selectElement(address(1u, ElementKind::Face, 4u), SelectionMode::Replace);
+    change = selection.setActiveDomain(SelectionDomain::Occurrence);
+    EXPECT_TRUE(change.active_domain);
+    EXPECT_TRUE(change.elements);
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Occurrence);
+    EXPECT_TRUE(selection.elementsEmpty());
+}
+
+TEST(BrepSelectionModelTest, ElementSelectionModesRetainOtherKindsAndDomainRules)
+{
+    BrepSelection selection;
+    selection.setActiveDomain(SelectionDomain::Face);
+
+    const BrepElementAddress face_a = address(1u, ElementKind::Face, 1u);
+    const BrepElementAddress face_b = address(1u, ElementKind::Face, 2u);
+    const BrepElementAddress edge_c = address(1u, ElementKind::Edge, 3u);
+
+    SelectionChange change = selection.selectElement(face_a, SelectionMode::Replace);
+    EXPECT_TRUE(change.elements);
+    EXPECT_EQ(selection.count(ElementKind::Face), 1u);
+    EXPECT_TRUE(selection.contains(face_a));
+
+    change = selection.selectElement(face_a, SelectionMode::Replace);
+    EXPECT_FALSE(change.any()) << "replacing a single-address set with the same address is a no-op";
+
+    change = selection.selectElement(face_a, SelectionMode::Remove);
+    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(selection.elementsEmpty());
+
+    selection.selectElement(face_a, SelectionMode::Replace);
+    change = selection.selectElement(face_b, SelectionMode::Add);
+    EXPECT_TRUE(change.elements);
+    EXPECT_EQ(selection.count(ElementKind::Face), 2u);
+    EXPECT_TRUE(selection.contains(face_a));
+    EXPECT_TRUE(selection.contains(face_b));
+
+    change = selection.selectElement(face_b, SelectionMode::Remove);
+    EXPECT_TRUE(change.elements);
+    EXPECT_EQ(selection.count(ElementKind::Face), 1u);
+    EXPECT_FALSE(selection.contains(face_b));
+
+    change = selection.selectElement(face_b, SelectionMode::Toggle);
+    EXPECT_TRUE(change.elements);
+    EXPECT_EQ(selection.count(ElementKind::Face), 2u);
+
+    change = selection.selectElement(edge_c, SelectionMode::Add);
+    EXPECT_TRUE(change.active_domain);
+    EXPECT_TRUE(change.elements);
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Edge);
+    EXPECT_EQ(selection.count(ElementKind::Edge), 1u);
+    EXPECT_EQ(selection.count(ElementKind::Face), 2u) << "switching element domains retains both sets";
+
+    change = selection.setActiveDomain(SelectionDomain::Face);
+    EXPECT_TRUE(change.active_domain);
+    EXPECT_FALSE(change.elements);
+    EXPECT_EQ(selection.count(ElementKind::Edge), 1u);
+    EXPECT_EQ(selection.count(ElementKind::Face), 2u);
+
+    change = selection.clearActiveDomainSelection();
+    EXPECT_TRUE(change.elements);
+    EXPECT_EQ(selection.count(ElementKind::Face), 0u);
+    EXPECT_EQ(selection.count(ElementKind::Edge), 1u)
+      << "clearing the active domain leaves the retained other-kind set";
+
+    change = selection.clearElementSelection(ElementKind::Edge);
+    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(selection.elementsEmpty());
+    EXPECT_TRUE(selection.empty());
+
+    selection.selectElement(face_a, SelectionMode::Replace);
+    selection.setActiveDomain(SelectionDomain::Edge);
+    selection.selectElement(edge_c, SelectionMode::Add);
+    change = selection.clearAll();
+    EXPECT_TRUE(change.elements);
+    EXPECT_FALSE(change.active_domain);
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Edge);
+    EXPECT_EQ(selection.count(ElementKind::Face), 0u);
+    EXPECT_EQ(selection.count(ElementKind::Edge), 0u);
+}
+
+TEST(BrepSelectionModelTest, ElementStorageIsDeterministicAndRetargetsOnlyEditedBody)
+{
+    BrepSelection selection;
+    selection.setActiveDomain(SelectionDomain::Face);
+
+    selection.selectElement(address(2u, ElementKind::Face, 5u), SelectionMode::Replace);
+    selection.selectElement(address(1u, ElementKind::Face, 5u), SelectionMode::Add);
+    selection.selectElement(address(1u, ElementKind::Face, 1u), SelectionMode::Add);
+    selection.selectElement(address(1u, ElementKind::Face, 7u), SelectionMode::Add);
+    selection.selectElement(BrepElementAddress{ BrepElementOwner{ path(2u), PartId(2u), BodyId(1u) }, ElementKind::Face, ElementId(5u) },
+                            SelectionMode::Add);
+    ASSERT_EQ(selection.count(ElementKind::Face), 5u);
+
+    const std::vector<BrepElementAddress> before = selection.selectedElements(ElementKind::Face);
+    ASSERT_EQ(before.size(), 5u);
+    EXPECT_EQ(before[0].owner.occurrence, path(1u));
+    EXPECT_EQ(before[0].element, ElementId(1u));
+    EXPECT_EQ(before[1].element, ElementId(5u));
+    EXPECT_EQ(before[2].element, ElementId(7u));
+    EXPECT_EQ(before[3].owner.occurrence, path(2u));
+    EXPECT_EQ(before[3].element, ElementId(5u));
+    EXPECT_EQ(before[4].owner.part, PartId(2u));
+    EXPECT_EQ(before[4].element, ElementId(5u));
+
+    const ElementMap map(
+      std::vector<std::pair<ElementId, ElementId>>{ { ElementId(1u), ElementId(1u) },
+                                                    { ElementId(5u), ElementId(6u) } },
+      std::vector<ElementId>{ ElementId(7u) }, std::vector<ElementId>{ ElementId(8u) });
+    const SelectionChange change = selection.retarget(
+      &map, PartId(1u), BodyId(1u), [](const BrepElementAddress&) { return true; });
+    EXPECT_TRUE(change.elements);
+    EXPECT_EQ(selection.count(ElementKind::Face), 4u);
+
+    const std::vector<BrepElementAddress> after = selection.selectedElements(ElementKind::Face);
+    ASSERT_EQ(after.size(), 4u);
+    EXPECT_EQ(after[0].owner.occurrence, path(1u));
+    EXPECT_EQ(after[0].element, ElementId(1u));
+    EXPECT_EQ(after[1].owner.occurrence, path(1u));
+    EXPECT_EQ(after[1].element, ElementId(6u));
+    EXPECT_EQ(after[2].owner.occurrence, path(2u));
+    EXPECT_EQ(after[2].owner.part, PartId(1u));
+    EXPECT_EQ(after[2].element, ElementId(6u))
+      << "the shared definition's id transition applies to every selected occurrence path";
+    EXPECT_EQ(after[3].owner.part, PartId(2u));
+    EXPECT_EQ(after[3].element, ElementId(5u)) << "another part definition is not remapped";
+
+    const SelectionChange pruned = selection.retarget(
+      nullptr, PartId(1u), BodyId(1u),
+      [](const BrepElementAddress& candidate) { return candidate.owner.part == PartId(2u); });
+    EXPECT_TRUE(pruned.elements);
+    ASSERT_EQ(selection.count(ElementKind::Face), 1u);
+    const BrepElementAddress remaining = selection.selectedElements(ElementKind::Face).front();
+    EXPECT_EQ(remaining.owner.part, PartId(2u));
+    EXPECT_EQ(remaining.element, ElementId(5u));
+}

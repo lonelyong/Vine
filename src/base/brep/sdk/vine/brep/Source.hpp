@@ -2,6 +2,7 @@
 
 #include "brep_global.hpp"
 
+#include <array>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -18,11 +19,33 @@
 VN_BREP_NS_BEGIN
 
 /**
- * @brief Stable identity of one face or edge inside a B-rep body.
+ * @brief Topological domain of one source element inside a body.
  *
  * @details
- * - An id is unique across both element tables of one body and survives body edits when the backend preserves the
- *   element. It is never a table position: ordinals are revision-local positions in `Topology`.
+ * - The value selects which ordered table of `brep::Topology` holds the element: vertices, edges, faces or shells.
+ *   Coedges, loops and wires are incidence structure rather than independently indexed elements in this round.
+ * - The underlying type is fixed because an `ElementKind` travels in public selection and edit values.
+ */
+enum class ElementKind : std::uint8_t
+{
+    Vertex = 0,
+    Edge   = 1,
+    Face   = 2,
+    Shell  = 3,
+};
+
+/// All source element kinds in table order (vertices, edges, faces, shells).
+inline constexpr std::array<ElementKind, 4> kElementKinds{
+    ElementKind::Vertex, ElementKind::Edge, ElementKind::Face, ElementKind::Shell
+};
+
+/**
+ * @brief Stable identity of one topology element inside a B-rep body.
+ *
+ * @details
+ * - An id names a vertex, edge, face or shell; `ElementKind` says which table owns it. Ids are unique across all
+ *   element tables of one body and survive body edits when the backend preserves the element. It is never a table
+ *   position: ordinals are revision-local positions in `Topology`.
  * - Zero is the invalid/unset value; ids allocated by the module start at one.
  */
 class ElementId {
@@ -333,99 +356,76 @@ struct OccurrencePathHash {
 };
 
 /**
- * @brief The ordered face/edge identity table of one B-rep body revision.
+ * @brief The ordered element tables of one B-rep body revision.
  *
  * @details
- * - The table positions are the revision-local ordinals; the values are stable `ElementId`s. One traversal helper
- *   builds the table and tessellation's `TopologyMap` from the same order, so a face ordinal and its display record
- *   always name the same element.
- * - Ids are unique across both tables of a body. The class is an immutable value after construction.
+ * - One table exists per `ElementKind` (vertices, edges, faces and shells). Table positions are revision-local
+ *   ordinals; values are stable `ElementId`s. One traversal helper builds the source tables and tessellation's
+ *   face/edge `TopologyMap` from the same shape order, so a face or edge ordinal and its display record always name
+ *   the same source element.
+ * - Ids are unique across all element tables of a body. The class is an immutable value after construction.
  */
 class VN_BREP_API Topology {
   public:
     /**
-     * @brief Constructs an empty topology table.
+     * @brief Constructs an empty set of element tables.
      */
     Topology();
 
     /**
-     * @brief Constructs a topology table from ordered face and edge ids.
+     * @brief Constructs the element tables from ordered ids.
      *
-     * @param faces Face ids in face order.
-     * @param edges Edge ids in edge order.
+     * @param vertices Vertex ids in vertex order.
+     * @param edges    Edge ids in edge order.
+     * @param faces    Face ids in face order.
+     * @param shells   Shell ids in shell order.
      */
-    Topology(std::vector<ElementId> faces, std::vector<ElementId> edges);
+    Topology(std::vector<ElementId> vertices, std::vector<ElementId> edges,
+             std::vector<ElementId> faces, std::vector<ElementId> shells);
 
     /**
-     * @brief Returns the number of face elements.
+     * @brief Returns the number of elements of one kind.
      *
-     * @return Face count, including faces without geometry.
+     * @param kind Element kind whose table is queried.
+     * @return Element count in that table, including elements without display geometry.
      */
-    std::size_t faceCount() const noexcept;
+    std::size_t elementCount(ElementKind kind) const noexcept;
 
     /**
-     * @brief Returns the number of edge elements.
+     * @brief Returns the ordered ids of one element kind.
      *
-     * @return Edge count, including edges without geometry.
+     * @param kind Element kind whose table is returned.
+     * @return Element ids; position is the ordinal inside @p kind.
      */
-    std::size_t edgeCount() const noexcept;
+    std::span<const ElementId> elements(ElementKind kind) const noexcept;
 
     /**
-     * @brief Returns the ordered face ids.
+     * @brief Returns one element id.
      *
-     * @return Face ids; position is the face ordinal.
+     * @param kind    Element kind whose table is addressed.
+     * @param ordinal Ordinal inside @p kind; must be below elementCount(kind).
+     * @return Borrowed element id.
      */
-    std::span<const ElementId> faces() const noexcept;
+    const ElementId& element(ElementKind kind, std::uint32_t ordinal) const noexcept;
 
     /**
-     * @brief Returns the ordered edge ids.
+     * @brief Finds an element id's ordinal inside its kind table.
      *
-     * @return Edge ids; position is the edge ordinal.
+     * @param kind Element kind whose table is searched.
+     * @param id   Element id to look up.
+     * @return The ordinal, or no value when @p id is not in the @p kind table of this revision.
      */
-    std::span<const ElementId> edges() const noexcept;
-
-    /**
-     * @brief Returns one face id.
-     *
-     * @param ordinal Face ordinal; must be below faceCount().
-     * @return Borrowed face id.
-     */
-    const ElementId& face(std::uint32_t ordinal) const noexcept;
-
-    /**
-     * @brief Returns one edge id.
-     *
-     * @param ordinal Edge ordinal; must be below edgeCount().
-     * @return Borrowed edge id.
-     */
-    const ElementId& edge(std::uint32_t ordinal) const noexcept;
-
-    /**
-     * @brief Finds a face id's ordinal.
-     *
-     * @param id Face id to look up.
-     * @return The face ordinal, or no value when the id is not a face of this revision.
-     */
-    std::optional<std::uint32_t> faceOrdinal(ElementId id) const noexcept;
-
-    /**
-     * @brief Finds an edge id's ordinal.
-     *
-     * @param id Edge id to look up.
-     * @return The edge ordinal, or no value when the id is not an edge of this revision.
-     */
-    std::optional<std::uint32_t> edgeOrdinal(ElementId id) const noexcept;
+    std::optional<std::uint32_t> ordinalOf(ElementKind kind, ElementId id) const noexcept;
 
   private:
-    std::vector<ElementId> faces_;
-    std::vector<ElementId> edges_;
+    std::array<std::vector<ElementId>, kElementKinds.size()> tables_;
 };
 
 /**
  * @brief One immutable B-rep body revision.
  *
  * @details
- * - A body owns a stable `BodyId`, a `models::BrepShape` handle and the ordered topology table of the same revision.
+ * - A body owns a stable `BodyId`, a `models::BrepShape` handle and the ordered element tables of the same revision.
  *   Editing a body creates a new `Body` with the same `BodyId`; no method mutates a live body.
  * - The OpenCASCADE shape stays opaque through `models::BrepShape`; backend types do not enter this public header.
  */
@@ -437,7 +437,7 @@ class VN_BREP_API Body {
      * @param id       Stable body definition id inside its part.
      * @param name     Display name; may be empty.
      * @param shape    Backend shape handle; may be null for an empty body.
-     * @param topology Ordered face/edge identity table of the shape's revision.
+     * @param topology Ordered element tables of the shape's revision.
      */
     Body(BodyId id, vn::String name, vn::sptr<const vn::models::BrepShape> shape, Topology topology);
 
@@ -463,9 +463,9 @@ class VN_BREP_API Body {
     vn::rptr<const vn::models::BrepShape> shape() const noexcept;
 
     /**
-     * @brief Returns the topology table.
+     * @brief Returns the topology tables.
      *
-     * @return Borrowed face/edge identity table.
+     * @return Borrowed ordered element tables.
      */
     const Topology& topology() const noexcept;
 
@@ -691,9 +691,10 @@ class VN_BREP_API Assembly {
  * @brief Builds a body with fresh stable element ids for @p shape.
  *
  * @details
- * - Faces receive ids 1..face_count and edges receive the following ids, in the same order tessellation uses. A
- *   shape with no faces or edges produces no body. The result is a new body revision carrying @p id; a later edit
- *   keeps that body id and allocates element ids above the maximum id of its input body.
+ * - Vertices, edges, faces and shells receive ids from one sequence in `ElementKind` table order (vertices first,
+ *   then edges, faces and shells), using the same face/edge order tessellation consumes. A shape with no faces or
+ *   edges produces no body. The result is a new body revision carrying @p id; a later edit keeps that body id and
+ *   allocates element ids above the maximum id of its input body.
  *
  * @param id    Stable body definition id to attach to the new revision.
  * @param shape Shape handle to index; borrowed by value as an owning handle for the new body.

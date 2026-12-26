@@ -51,6 +51,8 @@ struct ElementRecord {
  * @brief The B-rep topology sidecar for one solid: ordered face and edge element-record tables.
  *
  * @details
+ * - The map is the derived display projection of the source `Topology`'s face and edge tables; source `Topology`
+ *   also indexes vertices and shells, which have no display records here.
  * - The tables cover every face and every edge of the B-rep solid in the solid's own order, whether or not a face was
  *   triangulated or edges were requested into the paired model. A table position is the element ordinal; ordinals
  *   therefore do not renumber when tessellation options change.

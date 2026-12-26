@@ -12,8 +12,8 @@ namespace brepstudio
  *
  * @details
  * - The selection is view state addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`; the command
- *   declares `needs_view`, collects the active face selection and requires every selected address to name one
- *   part/body definition.
+ *   declares `needs_view`, collects the selected face set (regardless of the active pick domain) and requires every
+ *   selected address to name one part/body definition.
  * - `BrepDocument::deleteFaces()` calls the kit edit operation, installs the new source + paired projection under one
  *   revision, records undo history and announces one change. Shared part definitions are edited as definitions, so
  *   every occurrence path reaching that definition updates; the view reconciles selection after the change.

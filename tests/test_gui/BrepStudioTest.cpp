@@ -284,15 +284,17 @@ class BrepStudioFixture {
     static std::optional<BrepElementAddress> firstAddress(const BrepRenderView& view, ElementKind kind,
                                                           std::uint32_t node)
     {
-        const BrepDisplayMap& map = view.elementDisplayMap();
+        const BrepDisplayMap& map = view.displayMap();
         const auto placements     = map.placements();
         for (std::uint32_t index = 0u; index < placements.size(); ++index) {
             if (placements[index].kind != kind || placements[index].node != node) {
                 continue;
             }
-            for (const BrepDisplayRange& range : map.placementRanges(index)) {
-                if (range.address.kind == kind) {
-                    return range.address;
+            const std::span<const BrepDisplayRange> ranges = map.placementRanges(index);
+            for (std::uint32_t range = 0u; range < ranges.size(); ++range) {
+                if (const std::optional<BrepElementAddress> address = map.addressAt(index, range);
+                    address.has_value()) {
+                    return address;
                 }
             }
         }
@@ -302,15 +304,16 @@ class BrepStudioFixture {
     static std::optional<BrepElementAddress> addressOf(const BrepRenderView& view, ElementKind kind,
                                                        std::uint32_t node, vn::brep::ElementId element)
     {
-        const BrepDisplayMap& map = view.elementDisplayMap();
+        const BrepDisplayMap& map = view.displayMap();
         const auto placements     = map.placements();
         for (std::uint32_t index = 0u; index < placements.size(); ++index) {
             if (placements[index].kind != kind || placements[index].node != node) {
                 continue;
             }
-            for (const BrepDisplayRange& range : map.placementRanges(index)) {
-                if (range.address.kind == kind && range.address.element == element) {
-                    return range.address;
+            const std::span<const BrepDisplayRange> ranges = map.placementRanges(index);
+            for (std::uint32_t range = 0u; range < ranges.size(); ++range) {
+                if (ranges[range].element == element) {
+                    return map.addressAt(index, range);
                 }
             }
         }
@@ -336,17 +339,17 @@ TEST(BrepStudioTest, AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight
     ASSERT_NE(document, nullptr);
     ASSERT_NE(fixture.view_, nullptr);
     ASSERT_EQ(document->faceCount(), 6u);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
 
     BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
     const auto scene = fixture.scene_view_->scene();
     ASSERT_NE(scene, nullptr);
     EXPECT_EQ(BrepStudioFixture::warmGeometries(*scene), 1) << "the partial selection overlay is the warm geometry";
     EXPECT_EQ(BrepStudioFixture::geometryCount(*scene), 2u) << "base leaf plus one overlay";
 
     BrepStudioFixture::selectAll(*fixture.view_);
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), document->faceCount());
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), document->faceCount());
     EXPECT_EQ(BrepStudioFixture::geometryCount(*scene), 1u) << "Ctrl+A creates no per-element overlay";
     EXPECT_EQ(BrepStudioFixture::warmGeometries(*scene), 1) << "the all-selected placement switches material";
 }
@@ -360,13 +363,13 @@ TEST(BrepStudioTest, HiddenPlacementsAreNotPickableAndBecomePickableWhenShown)
 
     fixture.view_->setNodeVisible(BrepStudioFixture::nodePath(1u), false);
     BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 0u)
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 0u)
       << "a hidden placement must not be pickable through the scene picker";
-    EXPECT_FALSE(fixture.view_->selectedNode().has_value());
+    EXPECT_TRUE(fixture.view_->selectedOccurrences().empty());
 
     fixture.view_->setNodeVisible(BrepStudioFixture::nodePath(1u), true);
     BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
 }
 
 TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains)
@@ -376,11 +379,11 @@ TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDoma
     ASSERT_NE(document, nullptr);
     ASSERT_NE(fixture.view_, nullptr);
 
-    fixture.view_->setActivePickKind(PickKind::Edge);
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Edge);
     BrepStudioFixture::click(*fixture.view_, 117.0, 200.0);
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Edge), 1u)
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Edge), 1u)
       << "edge picking uses the generic line query on the edge scene";
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 0u);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 0u);
 
     const auto edge_scene = fixture.view_->renderControl()->viewerOptions().recipe.transparent;
     ASSERT_NE(edge_scene, nullptr);
@@ -388,19 +391,132 @@ TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDoma
     EXPECT_EQ(BrepStudioFixture::warmGeometries(*edge_scene), 1);
 
     BrepStudioFixture::selectAll(*fixture.view_);
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Edge), document->edgeCount());
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Edge), document->edgeCount());
     EXPECT_EQ(BrepStudioFixture::geometryCount(*edge_scene), 1u);
 
     BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D2);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
     BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D1);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
-    EXPECT_TRUE(fixture.view_->elementSelection().elementsEmpty());
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Occurrence);
+    EXPECT_TRUE(fixture.view_->selection().elementsEmpty());
 
     BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D3);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Edge);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Edge);
     fixture.view_->clearSelection();
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Edge) << "clearSelection keeps the active pick kind";
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Edge) << "clearSelection keeps the active selection domain";
+}
+
+TEST(BrepStudioTest, SelectionModesAndModifiersApplyReplaceAddToggleRemove)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    ASSERT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
+
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
+
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0, vn::windowing::ModifierKey::Control);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 0u) << "Ctrl+click toggles the hit face off";
+
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0, vn::windowing::ModifierKey::Shift);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u) << "Shift+click adds the hit face";
+
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0, vn::windowing::ModifierKey::Shift);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u)
+      << "Shift+click adding an already selected face is idempotent";
+
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0,
+                             vn::windowing::ModifierKey::Control | vn::windowing::ModifierKey::Shift);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 0u)
+      << "Ctrl+Shift+click removes the hit face";
+
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
+    BrepStudioFixture::click(*fixture.view_, 5.0, 5.0);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 0u)
+      << "a plain click on empty space clears the active element domain";
+
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
+    ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
+    BrepStudioFixture::click(*fixture.view_, 5.0, 5.0, vn::windowing::ModifierKey::Control);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u)
+      << "a modified click on empty space is a no-op";
+
+    BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::Escape);
+    EXPECT_TRUE(fixture.view_->selection().empty());
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face)
+      << "Escape clears selection and keeps the active selection domain";
+}
+
+TEST(BrepStudioTest, MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    EXPECT_EQ(document->partCount(), 2u);
+
+    BrepStructurePanel panel;
+    panel.follow(fixture.documents_, fixture.window_);
+    ASSERT_EQ(panel.rowCount(), 5);
+
+    const vn::brep::OccurrencePath first  = BrepStudioFixture::nodePath(1u);
+    const vn::brep::OccurrencePath second = BrepStudioFixture::nodePath(2u);
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Occurrence);
+    fixture.view_->selectOccurrence(second, SelectionMode::Replace);
+    fixture.view_->selectOccurrence(first, SelectionMode::Add);
+    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 2u);
+    EXPECT_EQ(fixture.view_->selectedOccurrences()[0], first);
+    EXPECT_EQ(fixture.view_->selectedOccurrences()[1], second);
+    EXPECT_TRUE(panel.rowSelected(1));
+    EXPECT_FALSE(panel.rowSelected(2)) << "body rows are not independent occurrence selections";
+    EXPECT_TRUE(panel.rowSelected(3));
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("2 / 2 parts selected")))
+      << panel.selectedText().toStdString();
+    EXPECT_TRUE(fixture.view_->frameOccurrences(fixture.view_->selectedOccurrences()));
+
+    fixture.view_->setNodeVisible(first, false);
+    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+    EXPECT_EQ(fixture.view_->selectedOccurrences().front(), second)
+      << "hiding an occurrence prunes its occurrence selection";
+    EXPECT_FALSE(panel.rowSelected(1));
+    EXPECT_TRUE(panel.rowSelected(3));
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("second"))) << panel.selectedText().toStdString();
+
+    fixture.view_->setNodeVisible(first, true);
+    panel.clickRow(1);
+    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+    EXPECT_EQ(fixture.view_->selectedOccurrences().front(), first)
+      << "a plain tree click replaces the occurrence selection";
+    EXPECT_TRUE(panel.rowSelected(1));
+    EXPECT_FALSE(panel.rowSelected(3));
+
+    panel.clickRow(3, Qt::ShiftModifier);
+    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 2u)
+      << "Shift+click in the structure tree adds the occurrence range";
+    EXPECT_TRUE(panel.rowSelected(1));
+    EXPECT_TRUE(panel.rowSelected(3));
+    panel.clickRow(3, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_TRUE(fixture.view_->selectedOccurrences().empty())
+      << "Ctrl+Shift+click in the structure tree removes the occurrence range";
+    EXPECT_FALSE(panel.rowSelected(1));
+    EXPECT_FALSE(panel.rowSelected(3));
+
+    BrepStudioFixture::selectAll(*fixture.view_);
+    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 2u)
+      << "Ctrl+A in Occurrence domain selects every visible part instance";
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("2 / 2 parts selected")))
+      << panel.selectedText().toStdString();
+    EXPECT_EQ(BrepStudioFixture::warmGeometries(*fixture.scene_view_->scene()), 2)
+      << "every selected occurrence highlights its projected leaves";
+
+    panel.toggleRow(0, false);
+    EXPECT_TRUE(fixture.view_->selectedOccurrences().empty())
+      << "hiding an ancestor occurrence prunes selected descendants";
+    EXPECT_FALSE(panel.rowSelected(1));
+    EXPECT_FALSE(panel.rowSelected(3));
 }
 
 TEST(BrepStudioTest, SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths)
@@ -417,29 +533,29 @@ TEST(BrepStudioTest, SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibil
     ASSERT_NE(part, nullptr);
     const vn::rptr<const vn::brep::Body> body = part->body(vn::brep::BodyId(1u));
     ASSERT_NE(body, nullptr);
-    const vn::brep::ElementId face_id = body->topology().face(0u);
+    const vn::brep::ElementId face_id = body->topology().element(vn::brep::ElementKind::Face, 0u);
     const auto left = BrepStudioFixture::addressOf(*fixture.view_, ElementKind::Face, 2u, face_id);
     const auto right = BrepStudioFixture::addressOf(*fixture.view_, ElementKind::Face, 4u, face_id);
     ASSERT_TRUE(left.has_value());
     ASSERT_TRUE(right.has_value());
-    EXPECT_EQ(left->occurrence,
+    EXPECT_EQ(left->owner.occurrence,
               vn::brep::OccurrencePath({ vn::brep::OccurrenceId(1u), vn::brep::OccurrenceId(4u) }));
-    EXPECT_EQ(right->occurrence,
+    EXPECT_EQ(right->owner.occurrence,
               vn::brep::OccurrencePath({ vn::brep::OccurrenceId(2u), vn::brep::OccurrenceId(4u) }));
-    EXPECT_EQ(left->part, right->part);
-    EXPECT_EQ(left->body, right->body);
+    EXPECT_EQ(left->owner.part, right->owner.part);
+    EXPECT_EQ(left->owner.body, right->owner.body);
 
-    fixture.view_->setActivePickKind(PickKind::Face);
-    fixture.view_->selectElement(*left, false);
-    fixture.view_->selectElement(*right, true);
-    ASSERT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 2u);
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Face);
+    fixture.view_->selectElement(*left, SelectionMode::Replace);
+    fixture.view_->selectElement(*right, SelectionMode::Add);
+    ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 2u);
 
     fixture.view_->setNodeVisible(vn::brep::OccurrencePath({ vn::brep::OccurrenceId(1u) }), false);
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u)
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u)
       << "hiding the left subassembly occurrence drops only its nested placement selection";
-    const auto remaining = fixture.view_->elementSelection().selectedElements(ElementKind::Face);
+    const auto remaining = fixture.view_->selection().selectedElements(ElementKind::Face);
     ASSERT_EQ(remaining.size(), 1u);
-    EXPECT_EQ(remaining.front().occurrence, right->occurrence);
+    EXPECT_EQ(remaining.front().owner.occurrence, right->owner.occurrence);
 }
 
 TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
@@ -453,8 +569,8 @@ TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
     EXPECT_FALSE(document->canRedo());
 
     const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
-    const vn::brep::ElementId removed = body->topology().face(0u);
-    const vn::brep::ElementId kept    = body->topology().face(1u);
+    const vn::brep::ElementId removed = body->topology().element(vn::brep::ElementKind::Face, 0u);
+    const vn::brep::ElementId kept    = body->topology().element(vn::brep::ElementKind::Face, 1u);
     const kit::AssemblyEditResult edited = document->deleteFaces(
       vn::brep::PartId(1u), vn::brep::BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u));
     ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
@@ -480,7 +596,7 @@ TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
 
     std::vector<vn::brep::ElementId> all_faces;
     const auto new_body = document->assembly()->parts()[0]->bodies()[0];
-    for (const vn::brep::ElementId id : new_body->topology().faces()) {
+    for (const vn::brep::ElementId id : new_body->topology().elements(vn::brep::ElementKind::Face)) {
         all_faces.push_back(id);
     }
     const kit::AssemblyEditResult all =
@@ -526,21 +642,21 @@ TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelect
     EXPECT_EQ(document->faceCount(), 6u);
 
     const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
-    const vn::brep::ElementId removed = body->topology().face(0u);
-    const vn::brep::ElementId kept    = body->topology().face(1u);
+    const vn::brep::ElementId removed = body->topology().element(vn::brep::ElementKind::Face, 0u);
+    const vn::brep::ElementId kept    = body->topology().element(vn::brep::ElementKind::Face, 1u);
 
     const auto kept_node1 = BrepStudioFixture::addressOf(*fixture.view_, ElementKind::Face, 1u, kept);
     const auto removed_node2 = BrepStudioFixture::addressOf(*fixture.view_, ElementKind::Face, 2u, removed);
     ASSERT_TRUE(kept_node1.has_value());
     ASSERT_TRUE(removed_node2.has_value());
-    EXPECT_EQ(kept_node1->part, removed_node2->part);
-    EXPECT_EQ(kept_node1->body, removed_node2->body);
-    EXPECT_NE(kept_node1->occurrence, removed_node2->occurrence);
+    EXPECT_EQ(kept_node1->owner.part, removed_node2->owner.part);
+    EXPECT_EQ(kept_node1->owner.body, removed_node2->owner.body);
+    EXPECT_NE(kept_node1->owner.occurrence, removed_node2->owner.occurrence);
 
-    fixture.view_->setActivePickKind(PickKind::Face);
-    fixture.view_->selectElement(*kept_node1, false);
-    fixture.view_->selectElement(*removed_node2, true);
-    ASSERT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 2u);
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Face);
+    fixture.view_->selectElement(*kept_node1, SelectionMode::Replace);
+    fixture.view_->selectElement(*removed_node2, SelectionMode::Add);
+    ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 2u);
 
     const kit::AssemblyEditResult edited = document->deleteFaces(
       vn::brep::PartId(1u), vn::brep::BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u));
@@ -554,16 +670,16 @@ TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelect
       << "both instances still share the edited definition's chunk entries";
 
     // The deleted face address dropped; the kept face address survived through the element map.
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
-    const auto remaining = fixture.view_->elementSelection().selectedElements(ElementKind::Face);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
+    const auto remaining = fixture.view_->selection().selectedElements(ElementKind::Face);
     ASSERT_EQ(remaining.size(), 1u);
-    EXPECT_EQ(remaining.front().occurrence, BrepStudioFixture::nodePath(1u));
+    EXPECT_EQ(remaining.front().owner.occurrence, BrepStudioFixture::nodePath(1u));
     EXPECT_EQ(remaining.front().element, kept);
 
     EXPECT_TRUE(document->undo());
     EXPECT_EQ(document->faceCount(), 6u);
     EXPECT_FALSE(document->isDirty());
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u)
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u)
       << "undo reconciles selection by source id instead of stale ordinals";
     EXPECT_TRUE(document->redo());
     EXPECT_EQ(document->faceCount(), 5u);
@@ -596,14 +712,14 @@ TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
 
     const auto face = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
     ASSERT_TRUE(face.has_value());
-    fixture.view_->selectElement(*face, false);
-    ASSERT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
+    fixture.view_->selectElement(*face, SelectionMode::Replace);
+    ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
 
     const auto deleted = commands.executeCommandAndWait(vn::String(u8"delete_face"), target);
     EXPECT_EQ(deleted.status(), vn::appfw::CommandStatus::Success) << deleted.message().as_std_str();
     EXPECT_EQ(document->faceCount(), 5u);
     EXPECT_TRUE(document->isDirty());
-    EXPECT_TRUE(fixture.view_->elementSelection().elementsEmpty());
+    EXPECT_TRUE(fixture.view_->selection().elementsEmpty());
 
     const auto undone = commands.executeCommandAndWait(vn::String(u8"undo_edit"), target);
     EXPECT_EQ(undone.status(), vn::appfw::CommandStatus::Success);
@@ -615,12 +731,12 @@ TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
     EXPECT_EQ(document->faceCount(), 5u);
     EXPECT_TRUE(document->isDirty());
 
-    fixture.view_->selectNode(BrepStudioFixture::nodePath(1u));
+    fixture.view_->selectOccurrence(BrepStudioFixture::nodePath(1u));
     const auto framed = commands.executeCommandAndWait(vn::String(u8"frame_selection"), target);
     EXPECT_EQ(framed.status(), vn::appfw::CommandStatus::Success);
 }
 
-TEST(BrepStudioTest, StructurePanelShowsTreePickKindReadoutAndHidesElements)
+TEST(BrepStudioTest, StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements)
 {
     BrepStudioFixture fixture;
     BrepDocument* document = fixture.open(makeBoxScene(2));
@@ -641,33 +757,33 @@ TEST(BrepStudioTest, StructurePanelShowsTreePickKindReadoutAndHidesElements)
     EXPECT_EQ(panel.rowText(4), QStringLiteral("box body"));
     EXPECT_EQ(panel.rowKind(4), QStringLiteral("Body"));
     EXPECT_FALSE(panel.rowChecked(2)) << "a shared body row has no independent placement visibility checkbox";
-    EXPECT_EQ(panel.pickKindText(), QStringLiteral("Face"));
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Face"));
 
-    panel.setPickKind(PickKind::Part);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
-    panel.setPickKind(PickKind::Face);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    panel.setSelectionDomain(SelectionDomain::Occurrence);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Occurrence);
+    panel.setSelectionDomain(SelectionDomain::Face);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
 
     panel.clickRow(2);
-    ASSERT_TRUE(fixture.view_->selectedNode().has_value());
-    EXPECT_EQ(*fixture.view_->selectedNode(), BrepStudioFixture::nodePath(1u))
+    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
+    EXPECT_EQ(fixture.view_->selectedOccurrences().front(), BrepStudioFixture::nodePath(1u))
       << "a body row selects its owning part-instance node";
     EXPECT_TRUE(panel.rowSelected(1));
     EXPECT_FALSE(panel.rowSelected(2));
-    panel.setPickKind(PickKind::Face);
+    panel.setSelectionDomain(SelectionDomain::Face);
 
     const auto face = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
     ASSERT_TRUE(face.has_value());
-    fixture.view_->selectElement(*face, false);
+    fixture.view_->selectElement(*face, SelectionMode::Replace);
     EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 12 faces selected"))) << panel.selectedText().toStdString();
 
     BrepStudioFixture::selectAll(*fixture.view_);
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 12u);
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 12u);
     EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("12 / 12 faces selected"))) << panel.selectedText().toStdString();
 
     panel.toggleRow(1, false);
     EXPECT_FALSE(fixture.view_->isNodeVisible(BrepStudioFixture::nodePath(1u)));
-    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 6u)
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 6u)
       << "hiding an instance drops its hidden face addresses";
     EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("6 / 12 faces selected"))) << panel.selectedText().toStdString();
 }
@@ -718,7 +834,7 @@ TEST(BrepStudioTest, ReloadDocumentReplacesContentOrLeavesItUnchanged)
     ASSERT_EQ(vn::appfw::gui::targetView(target), fixture.view_);
 
     const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
-    const vn::brep::ElementId removed = body->topology().face(0u);
+    const vn::brep::ElementId removed = body->topology().element(vn::brep::ElementKind::Face, 0u);
     ASSERT_TRUE(document->deleteFaces(vn::brep::PartId(1u), vn::brep::BodyId(1u),
                                       std::span<const vn::brep::ElementId>(&removed, 1u))
                   .ok);
@@ -737,7 +853,7 @@ TEST(BrepStudioTest, ReloadDocumentReplacesContentOrLeavesItUnchanged)
     EXPECT_GT(fixture.view_->nodeCount(), 0u);
 
     const vn::sptr<const vn::brep::Body> reloaded_body = document->assembly()->parts()[0]->bodies()[0];
-    const vn::brep::ElementId reloaded_removed = reloaded_body->topology().face(0u);
+    const vn::brep::ElementId reloaded_removed = reloaded_body->topology().element(vn::brep::ElementKind::Face, 0u);
     ASSERT_TRUE(document->deleteFaces(vn::brep::PartId(1u), vn::brep::BodyId(1u),
                                       std::span<const vn::brep::ElementId>(&reloaded_removed, 1u))
                   .ok);

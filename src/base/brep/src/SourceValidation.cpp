@@ -79,21 +79,18 @@ vn::String validateAssembly(const Assembly& assembly)
             }
 #endif
 
-            std::unordered_set<std::uint64_t> element_ids;
-            element_ids.reserve(body->topology().faceCount() + body->topology().edgeCount());
-            const auto check_element = [&](ElementId id) -> bool {
-                return id.isValid() && element_ids.insert(id.value()).second;
-            };
-            for (const ElementId id : body->topology().faces()) {
-                if (!check_element(id)) {
-                    return vn::format(u8"part {} body {} has an invalid or duplicate element id", part->id().value(),
-                                      body->id().value());
-                }
+            std::size_t total_elements = 0u;
+            for (const ElementKind kind : kElementKinds) {
+                total_elements += body->topology().elementCount(kind);
             }
-            for (const ElementId id : body->topology().edges()) {
-                if (!check_element(id)) {
-                    return vn::format(u8"part {} body {} has an invalid or duplicate element id", part->id().value(),
-                                      body->id().value());
+            std::unordered_set<std::uint64_t> element_ids;
+            element_ids.reserve(total_elements);
+            for (const ElementKind kind : kElementKinds) {
+                for (const ElementId id : body->topology().elements(kind)) {
+                    if (!id.isValid() || !element_ids.insert(id.value()).second) {
+                        return vn::format(u8"part {} body {} has an invalid or duplicate element id",
+                                          part->id().value(), body->id().value());
+                    }
                 }
             }
         }

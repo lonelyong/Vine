@@ -102,9 +102,8 @@ face is not a node, a B-rep element needs its own address and its own displaying
   | model | `models` | `models::Model`: a placement tree of `Node`s referring to `Entry`s of `Mesh` + `Material` |
   | entry | `models` | one `Mesh` + one `Material`; a bounded face or edge slice of a solid is an ordinary `Entry` |
   | chunk | none (a role) | the role an `Entry` plays when a solid spans several entries; no `Chunk` class exists |
-  | topology map | `brep` | `brep::TopologyMap`: ordered face/edge element-record tables of one B-rep solid; not the
-  full B-rep handle (`BrepShape`) and not `graphics::Topology` (the primitive topology enum) |
-  | element | `brep` / product | one B-rep face or edge; vertices are not elements in this design |
+  | topology map | `brep` | `brep::TopologyMap`: ordered face/edge element-record tables of one B-rep solid; the face/edge display subset of source `brep::Topology` (`brep-source.md` 2.4), not the full B-rep handle (`BrepShape`) and not `graphics::Topology` (the primitive topology enum) |
+  | display element | `brep` / product | one B-rep face or edge with a `TopologyMap` record; source `Topology` also indexes vertices and shells, but this design gives them no display record |
   | element record | `brep` | one face or edge record in `TopologyMap`: table position is its ordinal identity, plus
   an optional `ElementSpan`; never coordinates or buffers |
   | element span | `brep` | optional `ElementSpan { entry, first_ordinal, count, bounds }` locating one
@@ -167,11 +166,13 @@ face is not a node, a B-rep element needs its own address and its own displaying
   type, and lets non-BREP models omit the map entirely. Keeping ordinals independent of tessellation success means a
   missing triangle block never renumbers the faces after it, and an edge table exists before the edge display
   family does.
-- **Boundary**: the map is not a second copy of geometry; it holds element identity, optional `ElementSpan`s and
-  derived bounds only. The model entry owns the vertices and indices (`models::Mesh`); deriving an index span uses
-  the mesh's own rule, not a second range stored in the record. Loading, reloading and editing pair a model with
-  its topology map through the document slot (`2.9`); a map without its matching revision is refused or discarded,
-  never silently resolved (`2.9`, `R5`).
+- **Boundary**: the map is not a second copy of geometry; it holds face/edge identity, optional `ElementSpan`s and
+  derived bounds only. Source `brep::Topology` owns all source element tables (vertices, edges, faces, shells;
+  `brep-source.md` 2.4); `TopologyMap` deliberately remains the face/edge display projection and stores no
+  vertex/shell records or geometry. The model entry owns the vertices and indices (`models::Mesh`); deriving an index
+  span uses the mesh's own rule, not a second range stored in the record. Loading, reloading and editing pair a model
+  with its topology map through the document slot (`2.9`); a map without its matching revision is refused or
+  discarded, never silently resolved (`2.9`, `R5`).
 
 ### 2.4 A chunk is a role of Entry, and the solid node owns the entries
 

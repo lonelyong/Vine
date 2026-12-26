@@ -47,57 +47,38 @@ std::size_t OccurrencePathHash::operator()(const OccurrencePath& path) const noe
 
 Topology::Topology() = default;
 
-Topology::Topology(std::vector<ElementId> faces, std::vector<ElementId> edges)
-  : faces_(std::move(faces))
-  , edges_(std::move(edges))
-{}
-
-std::size_t Topology::faceCount() const noexcept
+Topology::Topology(std::vector<ElementId> vertices, std::vector<ElementId> edges,
+                   std::vector<ElementId> faces, std::vector<ElementId> shells)
 {
-    return faces_.size();
+    tables_[static_cast<std::size_t>(ElementKind::Vertex)] = std::move(vertices);
+    tables_[static_cast<std::size_t>(ElementKind::Edge)]   = std::move(edges);
+    tables_[static_cast<std::size_t>(ElementKind::Face)]   = std::move(faces);
+    tables_[static_cast<std::size_t>(ElementKind::Shell)]  = std::move(shells);
 }
 
-std::size_t Topology::edgeCount() const noexcept
+std::size_t Topology::elementCount(ElementKind kind) const noexcept
 {
-    return edges_.size();
+    return tables_[static_cast<std::size_t>(kind)].size();
 }
 
-std::span<const ElementId> Topology::faces() const noexcept
+std::span<const ElementId> Topology::elements(ElementKind kind) const noexcept
 {
-    return faces_;
+    return tables_[static_cast<std::size_t>(kind)];
 }
 
-std::span<const ElementId> Topology::edges() const noexcept
+const ElementId& Topology::element(ElementKind kind, std::uint32_t ordinal) const noexcept
 {
-    return edges_;
+    return tables_[static_cast<std::size_t>(kind)][ordinal];
 }
 
-const ElementId& Topology::face(std::uint32_t ordinal) const noexcept
+std::optional<std::uint32_t> Topology::ordinalOf(ElementKind kind, ElementId id) const noexcept
 {
-    return faces_[ordinal];
-}
-
-const ElementId& Topology::edge(std::uint32_t ordinal) const noexcept
-{
-    return edges_[ordinal];
-}
-
-std::optional<std::uint32_t> Topology::faceOrdinal(ElementId id) const noexcept
-{
-    const auto found = std::find(faces_.begin(), faces_.end(), id);
-    if (found == faces_.end()) {
+    const std::vector<ElementId>& table = tables_[static_cast<std::size_t>(kind)];
+    const auto                    found = std::find(table.begin(), table.end(), id);
+    if (found == table.end()) {
         return std::nullopt;
     }
-    return static_cast<std::uint32_t>(found - faces_.begin());
-}
-
-std::optional<std::uint32_t> Topology::edgeOrdinal(ElementId id) const noexcept
-{
-    const auto found = std::find(edges_.begin(), edges_.end(), id);
-    if (found == edges_.end()) {
-        return std::nullopt;
-    }
-    return static_cast<std::uint32_t>(found - edges_.begin());
+    return static_cast<std::uint32_t>(found - table.begin());
 }
 
 Body::Body(BodyId id, vn::String name, vn::sptr<const vn::models::BrepShape> shape, Topology topology)
@@ -312,27 +293,40 @@ vn::sptr<const Body> makeBrepBody(BodyId id, vn::sptr<const vn::models::BrepShap
     }
 
     try {
-        const std::vector<TopoDS_Face> faces = detail::mapFaces(*shape->shape());
-        const std::vector<TopoDS_Edge> edges = detail::mapEdges(*shape->shape());
+        const std::vector<TopoDS_Vertex> vertices = detail::mapVertices(*shape->shape());
+        const std::vector<TopoDS_Edge>   edges    = detail::mapEdges(*shape->shape());
+        const std::vector<TopoDS_Face>   faces    = detail::mapFaces(*shape->shape());
+        const std::vector<TopoDS_Shell>  shells   = detail::mapShells(*shape->shape());
         if (faces.empty() && edges.empty()) {
             return {};
         }
 
-        std::vector<ElementId> face_ids;
-        face_ids.reserve(faces.size());
+        ElementId::Value next_id = 1;
+
+        std::vector<ElementId> vertex_ids;
+        vertex_ids.reserve(vertices.size());
+        for (std::size_t index = 0u; index < vertices.size(); ++index) {
+            vertex_ids.emplace_back(next_id++);
+        }
         std::vector<ElementId> edge_ids;
         edge_ids.reserve(edges.size());
-
-        ElementId::Value next_id = 1;
-        for (std::size_t index = 0u; index < faces.size(); ++index) {
-            face_ids.emplace_back(next_id++);
-        }
         for (std::size_t index = 0u; index < edges.size(); ++index) {
             edge_ids.emplace_back(next_id++);
         }
+        std::vector<ElementId> face_ids;
+        face_ids.reserve(faces.size());
+        for (std::size_t index = 0u; index < faces.size(); ++index) {
+            face_ids.emplace_back(next_id++);
+        }
+        std::vector<ElementId> shell_ids;
+        shell_ids.reserve(shells.size());
+        for (std::size_t index = 0u; index < shells.size(); ++index) {
+            shell_ids.emplace_back(next_id++);
+        }
 
         auto body = vn::make_shared<Body>(id, shape->name(), std::move(shape),
-                                          Topology(std::move(face_ids), std::move(edge_ids)));
+                                          Topology(std::move(vertex_ids), std::move(edge_ids),
+                                                   std::move(face_ids), std::move(shell_ids)));
         return body;
     }
     catch (const std::exception&) {

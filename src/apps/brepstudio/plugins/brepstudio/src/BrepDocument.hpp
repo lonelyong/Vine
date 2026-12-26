@@ -464,8 +464,8 @@ class BrepDocument : public vn::appfw::ContentDocument {
                         continue;
                     }
                     ++bodies_;
-                    faces_ += body->topology().faceCount();
-                    edges_ += body->topology().edgeCount();
+                    faces_ += body->topology().elementCount(vn::brep::ElementKind::Face);
+                    edges_ += body->topology().elementCount(vn::brep::ElementKind::Edge);
                 }
             }
         }

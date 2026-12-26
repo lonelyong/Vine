@@ -48,16 +48,16 @@ vn::async::Task<vn::appfw::CommandResult> DeleteFaceCommand::execute(vn::appfw::
         co_return noBrepDocument();
     }
 
-    const std::vector<BrepElementAddress> selected = view->elementSelection().selectedElements(ElementKind::Face);
+    const std::vector<BrepElementAddress> selected = view->selection().selectedElements(ElementKind::Face);
     if (selected.empty()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("brepstudio", "No face is selected"));
     }
 
-    const vn::brep::PartId part = selected.front().part;
-    const vn::brep::BodyId body = selected.front().body;
+    const vn::brep::PartId part = selected.front().owner.part;
+    const vn::brep::BodyId body = selected.front().owner.body;
     if (std::any_of(selected.begin(), selected.end(), [part, body](const BrepElementAddress& address) {
-            return address.part != part || address.body != body;
+            return address.owner.part != part || address.owner.body != body;
         })) {
         co_return vn::appfw::CommandResult(
           vn::appfw::CommandStatus::Failed,

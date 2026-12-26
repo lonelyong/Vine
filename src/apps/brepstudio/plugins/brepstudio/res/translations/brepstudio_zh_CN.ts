@@ -200,8 +200,8 @@
         <translation>撤销上一次 B-Rep 编辑</translation>
     </message>
     <message>
-        <source>What a click selects (keys 1-3)</source>
-        <translation>单击选择的对象（按键 1-3）</translation>
+        <source>What a click selects (keys 1-3; Shift adds, Ctrl toggles, Ctrl+Shift removes)</source>
+        <translation>单击选择的对象（按键 1-3；Shift 追加，Ctrl 切换，Ctrl+Shift 移除）</translation>
     </message>
     <message>
         <source>— (nothing selected)</source>
@@ -222,6 +222,14 @@
     <message>
         <source>edges selected</source>
         <translation>条边已选</translation>
+    </message>
+    <message>
+        <source>part selected</source>
+        <translation>个部件已选</translation>
+    </message>
+    <message>
+        <source>parts selected</source>
+        <translation>个部件已选</translation>
     </message>
 </context>
 </TS>

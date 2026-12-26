@@ -23,6 +23,7 @@ using vn::brep::AssemblyId;
 using vn::brep::Body;
 using vn::brep::BodyId;
 using vn::brep::EditResult;
+using vn::brep::ElementKind;
 using vn::brep::ElementMap;
 using vn::brep::Occurrence;
 using vn::brep::OccurrenceId;
@@ -97,24 +98,26 @@ TEST(BrepSourceTest, MakeBrepBodyIndexesShapeAndAssignsUniqueIds)
     EXPECT_TRUE(body->shape()->isValid());
 
     const Topology& topology = body->topology();
-    EXPECT_EQ(topology.faceCount(), 6u);
-    EXPECT_EQ(topology.edgeCount(), 12u);
+    EXPECT_EQ(topology.elementCount(ElementKind::Vertex), 8u);
+    EXPECT_EQ(topology.elementCount(ElementKind::Edge), 12u);
+    EXPECT_EQ(topology.elementCount(ElementKind::Face), 6u);
+    EXPECT_EQ(topology.elementCount(ElementKind::Shell), 1u);
 
     std::set<ElementId::Value> ids;
-    for (const ElementId id : topology.faces()) {
-        EXPECT_TRUE(id.isValid());
-        EXPECT_TRUE(ids.insert(id.value()).second) << "face ids must be unique";
+    for (const ElementKind kind : vn::brep::kElementKinds) {
+        for (const ElementId id : topology.elements(kind)) {
+            EXPECT_TRUE(id.isValid());
+            EXPECT_TRUE(ids.insert(id.value()).second) << "element ids must be unique across all element tables";
+        }
     }
-    for (const ElementId id : topology.edges()) {
-        EXPECT_TRUE(id.isValid());
-        EXPECT_TRUE(ids.insert(id.value()).second) << "edge ids must be unique across both tables";
-    }
-    EXPECT_EQ(ids.size(), 18u);
+    EXPECT_EQ(ids.size(), 27u);
 
-    for (std::uint32_t ordinal = 0u; ordinal < topology.faceCount(); ++ordinal) {
-        EXPECT_EQ(topology.faceOrdinal(topology.face(ordinal)), ordinal);
+    for (const ElementKind kind : vn::brep::kElementKinds) {
+        for (std::uint32_t ordinal = 0u; ordinal < topology.elementCount(kind); ++ordinal) {
+            EXPECT_EQ(topology.ordinalOf(kind, topology.element(kind, ordinal)), ordinal);
+        }
     }
-    EXPECT_FALSE(topology.faceOrdinal(ElementId(9999u)).has_value());
+    EXPECT_FALSE(topology.ordinalOf(ElementKind::Face, ElementId(9999u)).has_value());
     EXPECT_EQ(makeBrepBody(BodyId{}, body->shape() == nullptr ? nullptr : vn::sptr<const vn::models::BrepShape>{}), nullptr);
 }
 
@@ -126,8 +129,8 @@ TEST(BrepSourceTest, DeleteFaceKeepsSurvivingIdentityAndReportsMap)
 
     const auto body = boxBody(BodyId(3u));
     ASSERT_NE(body.get(), nullptr);
-    const ElementId removed_face = body->topology().face(0u);
-    const ElementId kept_face    = body->topology().face(1u);
+    const ElementId removed_face = body->topology().element(ElementKind::Face, 0u);
+    const ElementId kept_face    = body->topology().element(ElementKind::Face, 1u);
 
     const EditResult result = deleteFaces(*body, std::span<const ElementId>(&removed_face, 1u));
     ASSERT_TRUE(result.ok) << result.reason.as_std_str();
@@ -136,20 +139,41 @@ TEST(BrepSourceTest, DeleteFaceKeepsSurvivingIdentityAndReportsMap)
     EXPECT_EQ(result.body->id(), body->id()) << "a revision keeps the stable body id";
     ASSERT_NE(result.body->shape(), nullptr);
     EXPECT_EQ(result.body->shape()->revision(), body->shape()->revision() + 1u);
-    EXPECT_EQ(body->topology().faceCount(), 6u) << "the input revision must not be mutated";
+    EXPECT_EQ(body->topology().elementCount(ElementKind::Face), 6u)
+      << "the input revision must not be mutated";
 
-    EXPECT_EQ(result.body->topology().faceCount(), 5u);
-    EXPECT_FALSE(result.body->topology().faceOrdinal(removed_face).has_value());
-    EXPECT_TRUE(result.body->topology().faceOrdinal(kept_face).has_value());
+    EXPECT_EQ(result.body->topology().elementCount(ElementKind::Face), 5u);
+    EXPECT_FALSE(result.body->topology().ordinalOf(ElementKind::Face, removed_face).has_value());
+    EXPECT_TRUE(result.body->topology().ordinalOf(ElementKind::Face, kept_face).has_value());
+    EXPECT_GT(result.body->topology().elementCount(ElementKind::Vertex), 0u);
+    EXPECT_GT(result.body->topology().elementCount(ElementKind::Shell), 0u);
     EXPECT_EQ(result.elements.mapped(removed_face), std::nullopt);
     EXPECT_TRUE(result.elements.wasDeleted(removed_face));
     EXPECT_EQ(result.elements.mapped(kept_face), kept_face);
-    EXPECT_TRUE(result.elements.created().empty());
+    EXPECT_FALSE(result.elements.created().empty())
+      << "the reshaped shell gets a fresh id when backend identity is unproven";
+    for (const ElementId created : result.elements.created()) {
+        bool present = false;
+        for (const ElementKind kind : vn::brep::kElementKinds) {
+            present = present || result.body->topology().ordinalOf(kind, created).has_value();
+        }
+        EXPECT_TRUE(present);
+    }
     EXPECT_TRUE(result.elements.deleted().size() >= 1u);
 
-    for (const ElementId old_id : body->topology().faces()) {
-        if (old_id != removed_face) {
-            EXPECT_EQ(result.elements.mapped(old_id), old_id);
+    for (const ElementKind kind : vn::brep::kElementKinds) {
+        for (const ElementId old_id : body->topology().elements(kind)) {
+            if (kind == ElementKind::Face && old_id != removed_face) {
+                EXPECT_EQ(result.elements.mapped(old_id), old_id);
+            }
+            const std::optional<ElementId> mapped = result.elements.mapped(old_id);
+            if (mapped.has_value()) {
+                EXPECT_EQ(*mapped, old_id);
+                EXPECT_TRUE(result.body->topology().ordinalOf(kind, *mapped).has_value());
+            }
+            else {
+                EXPECT_TRUE(result.elements.wasDeleted(old_id));
+            }
         }
     }
 }
@@ -174,14 +198,14 @@ TEST(BrepSourceTest, DeleteRefusesStaleUnknownAndAllFacesWithoutMutation)
     EXPECT_EQ(stale.body, nullptr);
 
     std::vector<ElementId> all_faces;
-    for (const ElementId id : body->topology().faces()) {
+    for (const ElementId id : body->topology().elements(ElementKind::Face)) {
         all_faces.push_back(id);
     }
     const EditResult all = deleteFaces(*body, all_faces);
     EXPECT_FALSE(all.ok);
     EXPECT_FALSE(all.changed);
     EXPECT_EQ(all.body, nullptr);
-    EXPECT_EQ(body->topology().faceCount(), 6u);
+    EXPECT_EQ(body->topology().elementCount(ElementKind::Face), 6u);
 }
 
 TEST(BrepSourceTest, AssemblyResolvesStableDefinitionIdsAndSortsById)
@@ -417,8 +441,8 @@ TEST(BrepSourceTest, AssemblyEditReplacesMultipleBodiesInOneSnapshot)
     const Assembly base(root->id(), std::vector<vn::sptr<const AssemblyDefinition>>{ root },
                         std::vector<vn::sptr<const Part>>{ two_body_part, other_part });
 
-    const ElementId first_face  = first->topology().face(0u);
-    const ElementId second_face = second->topology().face(0u);
+    const ElementId first_face  = first->topology().element(ElementKind::Face, 0u);
+    const ElementId second_face = second->topology().element(ElementKind::Face, 0u);
     const EditResult first_edit  = deleteFaces(*first, std::span<const ElementId>(&first_face, 1u));
     const EditResult second_edit = deleteFaces(*second, std::span<const ElementId>(&second_face, 1u));
     ASSERT_TRUE(first_edit.ok) << first_edit.reason.as_std_str();
@@ -439,8 +463,8 @@ TEST(BrepSourceTest, AssemblyEditReplacesMultipleBodiesInOneSnapshot)
     EXPECT_EQ(edited_part->name().as_std_str(), std::string("two"));
     EXPECT_EQ(edited_part->body(BodyId(1u)), first_edit.body.get());
     EXPECT_EQ(edited_part->body(BodyId(2u)), second_edit.body.get());
-    EXPECT_EQ(edited_part->body(BodyId(1u))->topology().faceCount(), 5u);
-    EXPECT_EQ(edited_part->body(BodyId(2u))->topology().faceCount(), 5u);
+    EXPECT_EQ(edited_part->body(BodyId(1u))->topology().elementCount(ElementKind::Face), 5u);
+    EXPECT_EQ(edited_part->body(BodyId(2u))->topology().elementCount(ElementKind::Face), 5u);
 
     EXPECT_EQ(committed.assembly->part(PartId(2u)), other_part.get());
     EXPECT_EQ(committed.assembly->definition(AssemblyId(1u)), root.get());
@@ -486,9 +510,9 @@ TEST(BrepSourceTest, AssemblyEditStagesPartAndDefinitionStructureChanges)
       AssemblyId(1u), vn::String::fromUtf8("expanded"), std::move(expanded_occurrences));
 
     AssemblyEdit first(base);
-    first.putPart(renamed_part);
-    first.putPart(part_two);
-    first.putDefinition(expanded_root);
+    first.setPart(renamed_part);
+    first.setPart(part_two);
+    first.setDefinition(expanded_root);
     const AssemblyEdit::CommitResult first_commit = first.commit();
     ASSERT_TRUE(first_commit.ok) << first_commit.reason.as_std_str();
     ASSERT_NE(first_commit.assembly.get(), nullptr);
@@ -512,7 +536,7 @@ TEST(BrepSourceTest, AssemblyEditStagesPartAndDefinitionStructureChanges)
       AssemblyId(2u), vn::String::fromUtf8("sub"), std::move(sub_occurrences));
 
     AssemblyEdit second(*staged);
-    second.putDefinition(sub);
+    second.setDefinition(sub);
     second.setRoot(sub->id());
     second.removeDefinition(AssemblyId(1u));
     second.removePart(PartId(1u));
@@ -593,14 +617,14 @@ TEST(BrepSourceTest, AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation)
     }
     {
         AssemblyEdit edit(*assembly);
-        edit.putPart(nullptr);
+        edit.setPart(nullptr);
         expect_refusal(edit);
     }
     {
         const auto invalid_part = vn::make_shared<Part>(
           PartId{}, vn::String::fromUtf8("invalid"), std::vector<vn::sptr<const Body>>{ body });
         AssemblyEdit edit(*assembly);
-        edit.putPart(invalid_part);
+        edit.setPart(invalid_part);
         expect_refusal(edit);
     }
     {
@@ -612,7 +636,7 @@ TEST(BrepSourceTest, AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation)
         const auto extra_part = vn::make_shared<Part>(
           PartId(2u), vn::String::fromUtf8("extra"), std::vector<vn::sptr<const Body>>{ body });
         AssemblyEdit edit(*assembly);
-        edit.putPart(extra_part);
+        edit.setPart(extra_part);
         edit.removePart(PartId(1u));
         expect_refusal(edit);
     }
@@ -639,8 +663,8 @@ TEST(BrepSourceTest, AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation)
           AssemblyId(3u), vn::String::fromUtf8("third"), std::move(third_occurrences));
 
         AssemblyEdit edit(*assembly);
-        edit.putDefinition(second);
-        edit.putDefinition(third);
+        edit.setDefinition(second);
+        edit.setDefinition(third);
         expect_refusal(edit);
     }
 

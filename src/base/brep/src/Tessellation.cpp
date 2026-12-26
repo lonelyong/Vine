@@ -1071,8 +1071,10 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                     if (!tessellateShapeBody(*shape->shape(), options, body_tessellation)) {
                         return {};
                     }
-                    if (body_tessellation.face_records.size() != body.topology().faceCount() ||
-                        body_tessellation.edge_records.size() != body.topology().edgeCount()) {
+                    if (body_tessellation.face_records.size() !=
+                          body.topology().elementCount(ElementKind::Face) ||
+                        body_tessellation.edge_records.size() !=
+                          body.topology().elementCount(ElementKind::Edge)) {
                         return {}; // the source topology table does not describe this shape revision
                     }
                     if (cache != nullptr) {

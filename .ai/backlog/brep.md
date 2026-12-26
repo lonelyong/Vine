@@ -15,9 +15,11 @@
 
 - **Trigger**: a consumer needs B-rep vertices as model data (vertex display, vertex picking or snapping), not only
   faces and edges.
-- **What**: `tessellateToModel()` emits face and edge chunk entries with a `brep::TopologyMap` covering all face and
-  edge records. B-rep vertex records and point geometry are not part of `../design/brep-display.md`; a future consumer
-  would extend the topology map and add a generic point/vertex record path rather than adding vertices to `Model`.
+- **What**: source `brep::Topology` already indexes vertices, edges, faces and shells with stable `ElementId`s
+  (`../design/brep-source.md` 2.4), but `tessellateToModel()`/`tessellateToAssembly()` emit only face and edge chunk
+  entries with a `brep::TopologyMap` over those face/edge records. B-rep vertex display records and point geometry are
+  not part of `../design/brep-display.md`; a future consumer would add a vertex/shell display path keyed by the
+  existing source `ElementId` rather than adding vertices to `Model` or minting a second source identity.
 
 ## 3. Large-model B-rep benchmark and chunk tuning
 

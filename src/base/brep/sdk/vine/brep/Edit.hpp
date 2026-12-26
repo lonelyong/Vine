@@ -22,8 +22,8 @@ VN_BREP_NS_BEGIN
  *
  * @details
  * - `kept` maps every surviving old id to its id in the new revision, `deleted` lists old ids no longer present,
- *   and `created` lists fresh ids with no old identity. The map covers faces and edges together; ids are unique
- *   across both tables of a body.
+ *   and `created` lists fresh ids with no old identity. The map covers vertices, edges, faces and shells together;
+ *   ids are unique across all element tables of a body.
  * - A caller resolves selection through `mapped()`; it never guesses a surviving element from an old ordinal.
  */
 class VN_BREP_API ElementMap {
@@ -100,7 +100,7 @@ struct EditResult {
     bool                    changed{ false }; ///< Whether a new body revision was produced.
     vn::String              reason;           ///< Refusal message when ok is false.
     vn::sptr<const Body>    body;             ///< New body revision when changed; empty otherwise.
-    ElementMap              elements;         ///< Old-to-new face/edge identity map.
+    ElementMap              elements;         ///< Old-to-new element identity map across all kinds.
 };
 
 /**
@@ -110,9 +110,10 @@ struct EditResult {
  * - Every id in @p face_ids must name a face of @p body. Duplicate ids are treated as one request; an unknown or
  *   stale id refuses the whole operation. Removing faces may legitimately turn a closed solid into a shell; a
  *   result that leaves no face is refused rather than returning an empty body.
- * - On success the result carries a new `Body` whose topology table contains the surviving and newly created
- *   elements with fresh ids above the maximum old id, plus a complete `ElementMap`. The input body is not
- *   mutated. A shape element whose preservation cannot be proven by backend shape identity receives a new id.
+ * - On success the result carries a new `Body` whose element tables contain the surviving and newly created
+ *   vertices, edges, faces and shells with fresh ids above the maximum old id, plus a complete `ElementMap` over
+ *   all kinds. The input body is not mutated. A shape element whose preservation cannot be proven by backend shape
+ *   identity receives a new id.
  * - In a build without the OpenCASCADE backend the call refuses and leaves the input untouched.
  *
  * @param body     Body revision to edit; borrowed.
@@ -131,8 +132,8 @@ struct EditResult {
  *   uses, and returns either one new immutable `Assembly` snapshot or a refusal. Every unchanged definition, part
  *   and body is shared with the base snapshot.
  * - Body-level replacements are grouped per part, so several body edits in one transaction produce one new `Part`
- *   definition and leave all other bodies shared. Whole-definition operations (`putPart`, `removePart`,
- *   `putDefinition`, `removeDefinition`, `setRoot`) cover product-structure changes; a later operation for the same
+ *   definition and leave all other bodies shared. Whole-definition operations (`setPart`, `removePart`,
+ *   `setDefinition`, `removeDefinition`, `setRoot`) cover product-structure changes; a later operation for the same
  *   identity replaces the earlier staged state.
  * - A transaction is directional editing, not a live document: it owns no undo, selection or display. Its owner
  *   installs the committed snapshot and paired projection together, or discards the result on refusal.
@@ -200,7 +201,7 @@ class VN_BREP_API AssemblyEdit {
      *
      * @param part Part definition to install; borrowed by value as an owning handle only on commit.
      */
-    void putPart(vn::sptr<const Part> part);
+    void setPart(vn::sptr<const Part> part);
 
     /**
      * @brief Stages removal of one part definition by stable id.
@@ -222,7 +223,7 @@ class VN_BREP_API AssemblyEdit {
      *
      * @param definition Assembly definition to install; borrowed by value as an owning handle only on commit.
      */
-    void putDefinition(vn::sptr<const AssemblyDefinition> definition);
+    void setDefinition(vn::sptr<const AssemblyDefinition> definition);
 
     /**
      * @brief Stages removal of one assembly definition by stable id.
@@ -251,7 +252,7 @@ class VN_BREP_API AssemblyEdit {
      *
      * @details
      * - Operations apply in staging order to a draft copy of the base graph. A body replacement patches the part
-     *   definition current at that point; a whole-part replacement replaces any pending body patches for that id.
+     *   definition current at that point; a whole-part set replaces any pending body patches for that id.
      *   The final snapshot is checked for valid stable ids, unique definitions/parts/bodies/elements, occurrence
      *   targets and acyclic definition references before it is returned.
      * - The base snapshot is validated as well; a malformed base refuses even an empty transaction. Calling `commit()`

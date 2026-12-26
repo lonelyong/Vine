@@ -1,6 +1,6 @@
 #include "BrepFrameSelectionCommand.hpp"
 
-#include <optional>
+#include <algorithm>
 #include <vector>
 
 #include <vine/appfw/Translation.hpp>
@@ -41,26 +41,21 @@ vn::async::Task<vn::appfw::CommandResult> FrameSelectionCommand::execute(vn::app
           vn::appfw::translate("brepstudio", "No 3D view to frame the selection in"));
     }
 
-    std::optional<vn::brep::OccurrencePath> node = view->selectedNode();
-    if (!node.has_value()) {
-        const std::vector<BrepElementAddress> faces =
-          view->elementSelection().selectedElements(ElementKind::Face);
-        if (!faces.empty()) {
-            node = faces.front().occurrence;
-        }
-        else {
-            const std::vector<BrepElementAddress> edges =
-              view->elementSelection().selectedElements(ElementKind::Edge);
-            if (!edges.empty()) {
-                node = edges.front().occurrence;
-            }
+    std::vector<vn::brep::OccurrencePath> occurrences;
+    const std::span<const vn::brep::OccurrencePath> selected_occurrences = view->selection().selectedOccurrences();
+    occurrences.assign(selected_occurrences.begin(), selected_occurrences.end());
+    for (const vn::brep::ElementKind kind : vn::brep::kElementKinds) {
+        for (const BrepElementAddress& address : view->selection().selectedElements(kind)) {
+            occurrences.push_back(address.owner.occurrence);
         }
     }
-    if (!node.has_value()) {
+    std::sort(occurrences.begin(), occurrences.end());
+    occurrences.erase(std::unique(occurrences.begin(), occurrences.end()), occurrences.end());
+    if (occurrences.empty()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("brepstudio", "Nothing is selected"));
     }
-    if (!view->frameNode(*node)) {
+    if (!view->frameOccurrences(occurrences)) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("brepstudio", "The selected part is not in the scene"));
     }
