@@ -48,11 +48,12 @@ namespace brepstudio
  * @details
  * - One document has one view with its own `RenderControl`/`SceneView`. `BrepScene` builds the split opaque-face and
  *   transparent-edge scene from the document's paired projection; `BrepSelection` owns the active selection domain,
- *   the sorted occurrence selection set and per-kind element sets of occurrence-qualified source addresses;
+ *   the occurrence and placed-body sets and per-kind elements of occurrence-qualified `ElementAddress` values;
  *   `BrepHighlight` applies occurrence/element material switches and overlays.
  * - Picking resolves through `BrepDisplayMap` to
- *   `BrepElementAddress { occurrence, part, body, kind, ElementId }`. The same shared part definition under two
- *   occurrence paths therefore selects independently, while an edit of one definition affects both placements.
+ *   `ElementAddress { owner: PlacedBody { occurrence, part, body }, kind, ElementId }`. The same shared part
+ *   definition under two occurrence paths therefore selects independently, while an edit of one definition affects
+ *   both placements.
  * - Selection modes are explicit: click replaces, Shift+click adds, Ctrl+click toggles, Ctrl+Shift+click removes.
  *   Clicking empty space with Replace clears the active domain only; modified empty clicks are no-ops. Keys 1/2/3/4
  *   switch the active selection domain (Occurrence/Face/Edge/Body), Ctrl+A selects every visible item of the active
@@ -170,7 +171,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         applySelectionChange(selection_.setActiveDomain(domain));
     }
 
-    /// @return Headless view selection state (active domain, occurrence set and element sets).
+    /// @return Headless view selection state (active domain, occurrence/body sets and element sets).
     const BrepSelection& selection() const noexcept
     {
         return selection_;
@@ -188,7 +189,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
      * @param address Element address.
      * @param mode    Selection mode; defaults to replacing that kind's set.
      */
-    void selectElement(const BrepElementAddress& address, SelectionMode mode = SelectionMode::Replace)
+    void selectElement(const ElementAddress& address, SelectionMode mode = SelectionMode::Replace)
     {
         if (!elementHasVisiblePlacement(address)) {
             return;
@@ -196,7 +197,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         applySelectionChange(selection_.selectElement(address, mode));
     }
 
-    /// Clears every element kind's selection; occurrence selection is untouched (domains stay exclusive).
+    /// Clears every element kind's selection; occurrence and placed-body selections are untouched.
     void clearElementSelection()
     {
         applySelectionChange(selection_.clearElementSelection());
@@ -234,7 +235,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         applySelectionChange(change);
     }
 
-    /// Fires once after any selection fact changes (active domain, occurrence set or element set).
+    /// Fires once after any selection fact changes (active domain, occurrence, placed-body or element set).
     vn::Signal<BrepRenderView&> selectionChanged;
 
     /**
@@ -251,7 +252,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         applySelectionChange(selection_.selectOccurrence(path, mode));
     }
 
-    /// Clears the occurrence selection; element selection is untouched (domains stay exclusive).
+    /// Clears the occurrence selection; placed-body and element selections are untouched.
     void clearOccurrenceSelection()
     {
         applySelectionChange(selection_.clearOccurrenceSelection());
@@ -260,10 +261,10 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     /**
      * @brief Selects or modifies one placed body when it has a visible placement.
      *
-     * @param body Placed body owner context.
+     * @param body Placed body identity selected by the body domain.
      * @param mode Selection mode; defaults to replacing the body set.
      */
-    void selectBody(const BrepBodyAddress& body, SelectionMode mode = SelectionMode::Replace)
+    void selectBody(const PlacedBody& body, SelectionMode mode = SelectionMode::Replace)
     {
         if (!bodyHasVisiblePlacement(body)) {
             return;
@@ -271,7 +272,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         applySelectionChange(selection_.selectBody(body, mode));
     }
 
-    /// Clears the body selection; occurrence and element selections are untouched (domains stay exclusive).
+    /// Clears the placed-body selection; occurrence and element selections are untouched.
     void clearBodySelection()
     {
         applySelectionChange(selection_.clearBodySelection());
@@ -443,7 +444,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         return index.has_value() && scene_.hasNode(*index);
     }
 
-    bool elementHasVisiblePlacement(const BrepElementAddress& address) const
+    bool elementHasVisiblePlacement(const ElementAddress& address) const
     {
         if (scene_.displayMap().empty()) {
             return false;
@@ -452,7 +453,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
           address, [this](const std::uint32_t placement) { return placementIsVisible(placement); });
     }
 
-    bool bodyHasVisiblePlacement(const BrepBodyAddress& body) const
+    bool bodyHasVisiblePlacement(const PlacedBody& body) const
     {
         const std::span<const BrepDisplayPlacement> placements = scene_.displayMap().placements();
         for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
@@ -463,7 +464,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         return false;
     }
 
-    bool addressExists(const BrepElementAddress& address) const
+    bool addressExists(const ElementAddress& address) const
     {
         return scene_.displayMap().anyPlacement(address, [](const std::uint32_t) { return true; });
     }
@@ -613,7 +614,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
             transition_body = transition.body;
         }
         pending |= selection_.retarget(transition_map, transition_part, transition_body,
-                                       [this](const BrepElementAddress& address) { return addressExists(address); });
+                                       [this](const ElementAddress& address) { return addressExists(address); });
         pending |= pruneSelectionVisibility();
 
         vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
@@ -675,7 +676,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         }
 
         if (const std::optional<ElementKind> element_kind = elementKindOf(domain); element_kind.has_value()) {
-            std::optional<BrepElementAddress> address;
+            std::optional<ElementAddress> address;
             if (!scene_.displayMap().empty()) {
                 if (*element_kind == ElementKind::Face) {
                     const vn::graphics::RayIntersectionResult hit =

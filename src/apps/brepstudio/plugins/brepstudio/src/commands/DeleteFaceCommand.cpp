@@ -59,7 +59,7 @@ vn::async::Task<vn::appfw::CommandResult> DeleteFaceCommand::execute(vn::appfw::
     std::vector<vn::brep::ElementId> face_ids;
     std::unordered_set<vn::brep::ElementId::Value> seen;
     view->selection().forEachSelectedElement(ElementKind::Face,
-                                             [&](const BrepElementOwner& owner, ElementKind, vn::brep::ElementId id) {
+                                             [&](const PlacedBody& owner, ElementKind, vn::brep::ElementId id) {
         if (!part.has_value()) {
             part = owner.part;
             body = owner.body;

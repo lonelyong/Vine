@@ -36,7 +36,7 @@ using vn::brep::Coedge;
 using vn::brep::EdgeEndpoints;
 using vn::brep::EditResult;
 using vn::brep::ElementAddress;
-using vn::brep::ElementOwner;
+using vn::brep::PlacedBody;
 using vn::brep::ElementKind;
 using vn::brep::ElementMap;
 using vn::brep::Occurrence;
@@ -254,9 +254,9 @@ TEST(BrepSourceTest, ElementAddressCarriesOccurrencePartBodyAndElementIdentity)
 {
     const OccurrencePath first_path({ OccurrenceId(1u) });
     const OccurrencePath second_path({ OccurrenceId(2u) });
-    const ElementOwner first_owner{ first_path, PartId(1u), BodyId(2u) };
-    const ElementOwner second_owner{ second_path, PartId(1u), BodyId(2u) };
-    const ElementOwner expected_owner{ first_path, PartId(1u), BodyId(2u) };
+    const PlacedBody first_owner{ first_path, PartId(1u), BodyId(2u) };
+    const PlacedBody second_owner{ second_path, PartId(1u), BodyId(2u) };
+    const PlacedBody expected_owner{ first_path, PartId(1u), BodyId(2u) };
     EXPECT_EQ(first_owner, expected_owner);
     EXPECT_NE(first_owner, second_owner);
     EXPECT_LT(first_owner, second_owner);
@@ -831,6 +831,60 @@ TEST(BrepSourceTest, TessellateAssemblyExpandsSharedSubassemblyDefinitionsWithUn
     EXPECT_DOUBLE_EQ(model.nodes()[3].transform.element(0, 3), 10.0);
     ASSERT_EQ(topology.bodies().size(), 1u);
     EXPECT_TRUE(topology.matchesModel(model));
+}
+
+TEST(BrepSourceTest, TessellatedAssemblyMatchesOnlyItsSourceAndNodePathsAreUnique)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+    const auto body = boxBody();
+    ASSERT_NE(body.get(), nullptr);
+    const auto assembly = singleBodyAssembly(body, PartId(1u));
+    ASSERT_NE(assembly.get(), nullptr);
+    vn::brep::TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    EXPECT_TRUE(display->matches(*assembly));
+    EXPECT_TRUE(display->topology->matchesAssembly(*assembly));
+    EXPECT_TRUE(display->topology->matchesModel(*display->model));
+
+    const auto part = oneBodyPart(body);
+    Occurrence occurrence;
+    occurrence.id     = OccurrenceId(7u);
+    occurrence.name   = vn::String::fromUtf8("instance");
+    occurrence.target = part->id();
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String::fromUtf8("root"), std::vector<Occurrence>{ occurrence });
+    const auto other_structure = vn::make_shared<Assembly>(
+      root->id(), std::vector<vn::sptr<const AssemblyDefinition>>{ root },
+      std::vector<vn::sptr<const Part>>{ part });
+    EXPECT_FALSE(display->matches(*other_structure));
+    EXPECT_FALSE(display->topology->matchesAssembly(*other_structure));
+
+    // The topology sidecar carries structure and ids, not names or transforms; the full pairing check must still
+    // reject a projection of a differently placed revision with the same ids and paths.
+    occurrence.id        = OccurrenceId(1u);
+    occurrence.name      = vn::String::fromUtf8("renamed");
+    occurrence.transform.element(0, 3) = 5.0;
+    const auto renamed_root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String::fromUtf8("root"), std::vector<Occurrence>{ occurrence });
+    const auto renamed = vn::make_shared<Assembly>(
+      renamed_root->id(), std::vector<vn::sptr<const AssemblyDefinition>>{ renamed_root },
+      std::vector<vn::sptr<const Part>>{ part });
+    EXPECT_TRUE(display->topology->matchesAssembly(*renamed));
+    EXPECT_FALSE(display->matches(*renamed));
+
+    std::vector<vn::brep::AssemblyNodeRecord> nodes(display->topology->nodeRecords().begin(),
+                                                    display->topology->nodeRecords().end());
+    ASSERT_GE(nodes.size(), 2u);
+    nodes[1].path = OccurrencePath{};
+    std::vector<vn::brep::AssemblyBodyRecord> bodies(display->topology->bodies().begin(),
+                                                     display->topology->bodies().end());
+    const vn::brep::AssemblyTopology duplicate_paths(std::move(bodies), std::move(nodes));
+    EXPECT_FALSE(duplicate_paths.matchesModel(*display->model))
+      << "duplicate node paths cannot resolve one path to one model node";
 }
 
 TEST(BrepSourceTest, TessellateAssemblyRejectsMalformedGraphs)

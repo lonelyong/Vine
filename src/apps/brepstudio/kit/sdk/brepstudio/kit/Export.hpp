@@ -42,7 +42,7 @@ enum class MeshExportScope : std::uint8_t
  *
  * @details
  * - `occurrences` are occurrence paths (whole placed part/assembly subtrees).
- * - `bodies` are placed body owners (`occurrence`, `PartId`, `BodyId`).
+ * - `bodies` are occurrence-qualified placed bodies (`PlacedBody`: occurrence, `PartId`, `BodyId`).
  * - `faces` are occurrence-qualified source face addresses; their tessellated spans select only those triangles.
  * - `hidden_occurrences` are occurrence paths hidden in the view; used by `MeshExportScope::Visible`.
  */
@@ -51,7 +51,7 @@ struct MeshExportSelection {
     std::vector<vn::brep::OccurrencePath> occurrences;
 
     /// Selected placed bodies.
-    std::vector<vn::brep::ElementOwner> bodies;
+    std::vector<vn::brep::PlacedBody> bodies;
 
     /// Selected occurrence-qualified source faces.
     std::vector<vn::brep::ElementAddress> faces;
@@ -117,7 +117,7 @@ struct MeshExportResult {
  * @brief Derives a generic mesh-export model from a tessellated assembly and an explicit export scope.
  *
  * @details
- * - The source assembly and display projection must be a valid pair (`AssemblyTopology::matchesModel()`); the
+ * - The source assembly and display projection must be a valid pair (`TessellatedAssembly::matches()`); the
  *   projection is never mutated. Only triangle-bearing entries are included: edge `LineMesh` entries are display
  *   geometry and are omitted from the mesh export.
  * - `All` keeps the expanded product hierarchy and shared entries. `Visible` drops hidden occurrence paths and their

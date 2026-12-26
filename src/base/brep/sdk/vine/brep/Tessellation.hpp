@@ -158,17 +158,33 @@ class VN_BREP_API AssemblyTopology {
     vn::rptr<const AssemblyBodyRecord> bodyForNodeEntry(std::uint32_t node, std::uint32_t entry) const noexcept;
 
     /**
-     * @brief Reports whether this sidecar fits @p model structurally.
+     * @brief Reports whether this sidecar fits the projection tree and entries of @p model.
      *
      * @details
-     * - `nodeRecords()` must have one entry per model node; every body topology map must fit the model's entries
-     *   (`TopologyMap::matchesModel()`), every body entry must exist, and every part-instance node must name a part
-     *   that has a record in this sidecar.
+     * - `nodeRecords()` must have one unique path per model node, the model root record must be the empty root path
+     *   with no part, and every child path must extend its parent's path by one occurrence id. A part node's mesh
+     *   entries must be exactly the chunk entries of that part's body records; assembly and root nodes must carry no
+     *   entries; every body's topology map must fit the model and address only that body's own entries
+     *   (`TopologyMap::matchesModel()`), and body entries must partition the model's entries.
      *
      * @param model Model to test against; borrowed.
      * @return true when every structural reference resolves.
      */
     [[nodiscard]] bool matchesModel(const vn::models::Model& model) const;
+
+    /**
+     * @brief Reports whether this sidecar describes the expansion of @p assembly.
+     *
+     * @details
+     * - Validates @p assembly with the shared source validator, then requires one body record per source body with
+     *   matching stable ids and face/edge table counts, and one node record per expanded occurrence path with the
+     *   same part target (assembly/root nodes carry an invalid part). This checks source identity and structure;
+     *   `TessellatedAssembly::matches()` additionally checks the paired model's names and transforms.
+     *
+     * @param assembly Source assembly snapshot to compare against; borrowed.
+     * @return true when this sidecar is the topology projection of @p assembly.
+     */
+    [[nodiscard]] bool matchesAssembly(const Assembly& assembly) const;
 
   private:
     std::vector<AssemblyBodyRecord> bodies_;
@@ -277,6 +293,20 @@ struct TessellatedAssembly {
     vn::sptr<vn::models::Model> model;
     /// Per-body topology sidecar paired with `model`.
     vn::sptr<const AssemblyTopology> topology;
+
+    /**
+     * @brief Reports whether this projection is the valid display pair of @p assembly.
+     *
+     * @details
+     * - Requires both `model` and `topology` non-null, the sidecar to fit the model (`matchesModel()`) and describe
+     *   the source expansion (`matchesAssembly()`), and every model node to carry the name and local transform of the
+     *   source occurrence its node record names. This is the one pairing check a document, opener or export calls;
+     *   comparing only table counts would accept a projection of a differently placed or renamed revision.
+     *
+     * @param assembly Source assembly snapshot the projection must describe; borrowed.
+     * @return true when this value is the paired display projection of @p assembly.
+     */
+    [[nodiscard]] bool matches(const Assembly& assembly) const;
 };
 
 /**

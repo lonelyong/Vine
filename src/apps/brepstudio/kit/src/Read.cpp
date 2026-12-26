@@ -73,6 +73,10 @@ BrepFileReadResult readBrepFile(const std::filesystem::path& file_path, const vn
             result.reason = vn::String::fromUtf8("the file produced no drawable B-rep geometry");
             return result;
         }
+        if (!projected->matches(*assembly)) {
+            result.reason = vn::String::fromUtf8("the projected display does not match its source assembly");
+            return result;
+        }
 
         result.assembly     = std::move(assembly);
         result.display      = vn::sptr<const vn::brep::TessellatedAssembly>(std::move(projected));

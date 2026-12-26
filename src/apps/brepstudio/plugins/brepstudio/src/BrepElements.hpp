@@ -33,14 +33,11 @@ namespace brepstudio
 /// Source topology element domain shared with `vn::brep`; display addresses use its Face and Edge tables.
 using vn::brep::ElementKind;
 
-/// Source element owner context shared with `vn::brep`; the plugin keeps its product-local alias name.
-using BrepElementOwner = vn::brep::ElementOwner;
+/// Occurrence-qualified source element address shared with `vn::brep`.
+using vn::brep::ElementAddress;
 
-/// Source element address shared with `vn::brep`; the plugin keeps its product-local alias name.
-using BrepElementAddress = vn::brep::ElementAddress;
-
-/// Source body address: occurrence path plus stable part/body ids.
-using BrepBodyAddress = vn::brep::ElementOwner;
+/// Placed body identity shared with `vn::brep`: occurrence path plus stable part/body ids.
+using vn::brep::PlacedBody;
 
 /// Which selection set a click or selection action targets: a product occurrence or a source element kind.
 enum class SelectionDomain : std::uint8_t
@@ -150,7 +147,7 @@ struct BrepDisplayPlacement {
     std::uint32_t                    node{ 0 }; ///< Model node that placed the entry.
     std::uint32_t                    entry{ 0 }; ///< Model entry index the leaf draws.
     ElementKind                      kind{ ElementKind::Face }; ///< Display table the leaf draws (Face or Edge).
-    BrepElementOwner                 owner{};    ///< Source owner context resolved by `BrepDisplayMap::build()`.
+    PlacedBody                 owner{};    ///< Placed body that owns the displayed element; resolved by `BrepDisplayMap::build()`.
 };
 
 /// One tessellated element's triangle/segment span inside one placement's entry stream.
@@ -166,7 +163,7 @@ struct BrepDisplayRange {
  * @details
  * - Built from the current source assembly, its `AssemblyTopology`, and the scene placements; derived, never stored
  *   in the model, topology map or geometry. It maps `(geometry, primitive, triangle/segment ordinal)` to an
- *   occurrence-path-qualified `BrepElementAddress` and answers which placements display an address.
+ *   occurrence-path-qualified `ElementAddress` and answers which placements display an address.
  * - A shared part definition reused by two occurrence paths has two placements with different source paths; their
  *   element addresses therefore remain distinct even though both draw the same shared chunk entry and mesh buffer.
  * - Chunk entries carry primitive 0 only. An element record without an `ElementSpan` has no placement and never maps.
@@ -194,7 +191,7 @@ class BrepDisplayMap {
      * @param ordinal         Triangle ordinal (face) or line-segment ordinal (edge) inside the entry stream.
      * @return The element address, or no value when the placement/primitive/ordinal has no tessellated record.
      */
-    std::optional<BrepElementAddress> resolve(std::uint32_t placement_index, std::uint32_t primitive_index,
+    std::optional<ElementAddress> resolve(std::uint32_t placement_index, std::uint32_t primitive_index,
                                               std::size_t ordinal) const;
 
     /**
@@ -205,7 +202,7 @@ class BrepDisplayMap {
      * @param ordinal         Triangle or segment ordinal.
      * @return The element address, or no value when the leaf is not a mapped placement or the hit has no record.
      */
-    std::optional<BrepElementAddress> resolve(const vn::graphics::Geometry* geometry, std::uint32_t primitive_index,
+    std::optional<ElementAddress> resolve(const vn::graphics::Geometry* geometry, std::uint32_t primitive_index,
                                               std::size_t ordinal) const;
 
     /**
@@ -214,7 +211,7 @@ class BrepDisplayMap {
      * @param address Address to look up.
      * @return Placement indices in ascending placement order; empty when the address is unknown or untessellated.
      */
-    [[nodiscard]] std::vector<std::uint32_t> placementsOf(const BrepElementAddress& address) const;
+    [[nodiscard]] std::vector<std::uint32_t> placementsOf(const ElementAddress& address) const;
 
     /**
      * @brief Reports whether any placement displaying @p address satisfies @p predicate.
@@ -225,7 +222,7 @@ class BrepDisplayMap {
      * @return true when @p address is displayed by at least one placement accepted by @p predicate.
      */
     template <typename Predicate>
-    [[nodiscard]] bool anyPlacement(const BrepElementAddress& address, Predicate&& predicate) const
+    [[nodiscard]] bool anyPlacement(const ElementAddress& address, Predicate&& predicate) const
     {
         return anyPlacement(address.owner.occurrence, address.owner.part, address.owner.body, address.kind,
                             address.element, std::forward<Predicate>(predicate));
@@ -265,7 +262,7 @@ class BrepDisplayMap {
      * @return Address built from the placement's owner/kind and the range's stable element id; null when invalid or
      *         the placement has no resolved source owner.
      */
-    [[nodiscard]] std::optional<BrepElementAddress> addressAt(std::uint32_t placement_index,
+    [[nodiscard]] std::optional<ElementAddress> addressAt(std::uint32_t placement_index,
                                                               std::uint32_t range_index) const;
 
     /**
@@ -322,7 +319,7 @@ class BrepDisplayMap {
         vn::brep::ElementId                     element;
     };
 
-    /// Compares two address field tuples in `BrepElementAddress` lexicographic order.
+    /// Compares two address field tuples in `ElementAddress` lexicographic order.
     static bool addressLess(std::span<const vn::brep::OccurrenceId> left_occurrence, vn::brep::PartId left_part,
                             vn::brep::BodyId left_body, ElementKind left_kind, vn::brep::ElementId left_element,
                             std::span<const vn::brep::OccurrenceId> right_occurrence, vn::brep::PartId right_part,
@@ -346,11 +343,11 @@ class BrepDisplayMap {
  * @brief Headless selection state for a B-rep view: active domain, placement sets and per-kind element sets.
  *
  * @details
- * - The selection is split into two mutually exclusive groups: placement targets (a sorted set of selected
- *   occurrence paths and a sorted set of selected placed bodies) and element sets grouped by `ElementKind`. Each
- *   element set stores occurrence-qualified source addresses grouped by owner context (`occurrence`, `part`, `body`)
- *   and sorted by stable `ElementId`, so counts are O(1), enumeration is deterministic and repeated owner context is
- *   stored once per group.
+ * - The selection is split into three mutually exclusive groups through the shared domain layout: occurrence
+ *   placements (a sorted set of selected `OccurrencePath`s), placed bodies (a sorted set of selected `PlacedBody`s)
+ *   and element sets grouped by `ElementKind`. Each element set stores occurrence-qualified source addresses grouped
+ *   by placed-body owner context and sorted by stable `ElementId`, so counts are O(1), enumeration is deterministic
+ *   and repeated owner context is stored once per group.
  * - The shared `appfw::SelectionDomainState` applies the group layout: `Occurrence`, `Body` and the four element
  *   domains are three exclusive groups, with the element domains retaining each other. `Replace`/`Add`/`Toggle`
  *   clear other groups and make the target domain active; `Remove` is a pure deletion from its domain and leaves the
@@ -391,7 +388,7 @@ class BrepSelection {
     [[nodiscard]] bool containsOccurrence(const vn::brep::OccurrencePath& path) const noexcept;
 
     /// @return Selected placed bodies in ascending owner order.
-    [[nodiscard]] std::span<const BrepBodyAddress> selectedBodies() const noexcept
+    [[nodiscard]] std::span<const PlacedBody> selectedBodies() const noexcept
     {
         return bodies_.values();
     }
@@ -408,7 +405,7 @@ class BrepSelection {
      * @param body Occurrence/part/body owner context to look up.
      * @return true when @p body is in the body selection set.
      */
-    [[nodiscard]] bool containsBody(const BrepBodyAddress& body) const noexcept;
+    [[nodiscard]] bool containsBody(const PlacedBody& body) const noexcept;
 
     /**
      * @brief Reports whether one element address is selected.
@@ -416,7 +413,7 @@ class BrepSelection {
      * @param address Address to look up.
      * @return true when @p address is in its kind's element selection set.
      */
-    [[nodiscard]] bool contains(const BrepElementAddress& address) const noexcept;
+    [[nodiscard]] bool contains(const ElementAddress& address) const noexcept;
 
     /**
      * @brief Reports whether one expanded element address is selected without constructing an address value.
@@ -426,7 +423,7 @@ class BrepSelection {
      * @param element Stable source element id.
      * @return true when the element is selected in @p kind.
      */
-    [[nodiscard]] bool contains(const BrepElementOwner& owner, ElementKind kind,
+    [[nodiscard]] bool contains(const PlacedBody& owner, ElementKind kind,
                                 vn::brep::ElementId element) const noexcept;
 
     /**
@@ -446,7 +443,7 @@ class BrepSelection {
         return elements_.empty();
     }
 
-    /// @return True when neither an occurrence nor an element is selected.
+    /// @return True when no occurrence, body or element is selected.
     [[nodiscard]] bool empty() const noexcept
     {
         return occurrences_.empty() && bodies_.empty() && elements_.empty();
@@ -458,7 +455,7 @@ class BrepSelection {
      * @param kind Element table to enumerate.
      * @return Selected addresses ordered by owner context and ascending `ElementId`.
      */
-    [[nodiscard]] std::vector<BrepElementAddress> selectedElements(ElementKind kind) const;
+    [[nodiscard]] std::vector<ElementAddress> selectedElements(ElementKind kind) const;
 
     /**
      * @brief Visits every selected element of @p kind grouped by owner context.
@@ -467,7 +464,7 @@ class BrepSelection {
      * - The callback receives the stored owner reference, kind and element id without constructing or copying an
      *   address per element. Order is deterministic: owner order, then ascending element id.
      *
-     * @tparam Visitor Callable accepting `(const BrepElementOwner&, ElementKind, vn::brep::ElementId)`.
+     * @tparam Visitor Callable accepting `(const PlacedBody&, ElementKind, vn::brep::ElementId)`.
      * @param kind    Element table to visit.
      * @param visitor Callback invoked once per selected element.
      */
@@ -485,7 +482,7 @@ class BrepSelection {
     /**
      * @brief Visits each owner context that has at least one selected element.
      *
-     * @tparam Visitor Callable accepting `const BrepElementOwner&`.
+     * @tparam Visitor Callable accepting `const PlacedBody&`.
      * @param visitor Callback invoked once per non-empty owner group in deterministic owner order.
      */
     template <typename Visitor>
@@ -502,7 +499,8 @@ class BrepSelection {
      * @brief Switches the active selection domain and applies domain-exclusivity rules.
      *
      * @details
-     * - Switching to `Occurrence` clears every element set; switching to an element domain clears the occurrence set.
+     * - Switching to `Occurrence`, `Body` or an element domain clears both other groups (occurrence, placed bodies and
+     *   all element sets) and keeps the target group.
      * - Switching between two element domains keeps both element sets (a retained selection of the other kind stays
      *   selectable for commands until cleared).
      *
@@ -515,9 +513,9 @@ class BrepSelection {
      * @brief Selects an occurrence path with one selection mode.
      *
      * @details
-     * - `Replace`, `Add` and `Toggle` belong to the occurrence domain: they clear element selection and make
+     * - `Replace`, `Add` and `Toggle` belong to the occurrence domain: they clear body and element selection and make
      *   `Occurrence` active when the occurrence remains selected. `Remove` only removes @p path from the occurrence
-     *   set and leaves element selection untouched when @p path was absent.
+     *   set and leaves the active domain and other groups untouched when @p path was absent.
      *
      * @param path Occurrence path to select.
      * @param mode Selection mode; defaults to replacing the occurrence set.
@@ -541,11 +539,11 @@ class BrepSelection {
      *   `Body` active. `Remove` only removes @p body from the body set and leaves the active domain and other groups
      *   alone.
      *
-     * @param body Placed body owner context to select.
+     * @param body Placed body to select.
      * @param mode Selection mode; defaults to replacing the body set.
      * @return What changed.
      */
-    SelectionChange selectBody(const BrepBodyAddress& body, SelectionMode mode = SelectionMode::Replace);
+    SelectionChange selectBody(const PlacedBody& body, SelectionMode mode = SelectionMode::Replace);
 
     /**
      * @brief Clears the body selection set only; the active domain is kept.
@@ -558,15 +556,15 @@ class BrepSelection {
      * @brief Selects or modifies one element address with an explicit selection mode.
      *
      * @details
-     * - `Replace`/`Add`/`Toggle` clear the other group (occurrence) and make the addressed element domain active,
-     *   while retaining the other element kinds' sets. `Remove` only removes the address from its kind's set and
-     *   never switches the active domain or clears another domain.
+     * - `Replace`/`Add`/`Toggle` clear occurrence and placed-body selection and make the addressed element domain
+     *   active, while retaining the other element kinds' sets. `Remove` only removes the address from its kind's set
+     *   and never switches the active domain or clears another domain.
      *
      * @param address Element address to select.
      * @param mode    Selection mode; defaults to replacing that kind's set.
      * @return What changed.
      */
-    SelectionChange selectElement(const BrepElementAddress& address,
+    SelectionChange selectElement(const ElementAddress& address,
                                   SelectionMode mode = SelectionMode::Replace);
 
     /**
@@ -585,14 +583,14 @@ class BrepSelection {
     SelectionChange clearElementSelection(ElementKind kind);
 
     /**
-     * @brief Clears the active domain's selection only (occurrence set or the active element domain's set).
+     * @brief Clears the active domain's selection only (occurrence, placed-body or one element-domain set).
      *
      * @return What changed.
      */
     SelectionChange clearActiveDomainSelection();
 
     /**
-     * @brief Clears occurrence and element selection; the active domain is kept.
+     * @brief Clears occurrence, placed-body and element selection; the active domain is kept.
      *
      * @return What changed.
      */
@@ -602,8 +600,8 @@ class BrepSelection {
      * @brief Replaces one element kind's selection with every visible element of that kind.
      *
      * @details
-     * - Clears occurrence selection, makes the addressed element domain active and retains other element kinds.
-     *   Cost is proportional to visible placement ranges, not to a per-element placement scan.
+     * - Clears occurrence and placed-body selection, makes the addressed element domain active and retains other
+     *   element kinds. Cost is proportional to visible placement ranges, not to a per-element placement scan.
      *
      * @param kind    Element kind to fill.
      * @param map     Current scene display map.
@@ -617,8 +615,8 @@ class BrepSelection {
      * @brief Replaces occurrence selection with every visible part-instance occurrence in @p map.
      *
      * @details
-     * - Clears element selection and makes `Occurrence` active. Only projected nodes carrying a valid part id are
-     *   selected; assembly nodes without geometry and hidden/absent occurrences are excluded.
+     * - Clears body and element selection and makes `Occurrence` active. Only projected nodes carrying a valid part
+     *   id are selected; assembly nodes without geometry and hidden/absent occurrences are excluded.
      *
      * @param map                Current scene display map.
      * @param occurrence_visible Predicate answering whether an occurrence path is visible.
@@ -632,7 +630,7 @@ class BrepSelection {
      *
      * @details
      * - Clears occurrence and element selection and makes `Body` active. Only visible placements with a resolved
-     *   source owner contribute; each owner is selected once.
+     *   placed body contribute; each placed body is selected once.
      *
      * @param map               Current scene display map.
      * @param placement_visible Predicate answering whether a placement id is visible.
@@ -668,16 +666,16 @@ class BrepSelection {
      * @return What changed.
      */
     SelectionChange retarget(const vn::brep::ElementMap* map, vn::brep::PartId part, vn::brep::BodyId body,
-                             const std::function<bool(const BrepElementAddress&)>& alive);
+                             const std::function<bool(const ElementAddress&)>& alive);
 
   private:
-    struct ElementOwnerRef {
+    struct PlacedBodyRef {
         std::span<const vn::brep::OccurrenceId> occurrence;
         vn::brep::PartId                        part;
         vn::brep::BodyId                        body;
     };
 
-    struct ElementOwnerLess {
+    struct PlacedBodyLess {
         using is_transparent = void;
 
         static bool less(std::span<const vn::brep::OccurrenceId> left_occurrence, vn::brep::PartId left_part,
@@ -698,22 +696,22 @@ class BrepSelection {
             return left_body < right_body;
         }
 
-        bool operator()(const BrepElementOwner& left, const BrepElementOwner& right) const noexcept
+        bool operator()(const PlacedBody& left, const PlacedBody& right) const noexcept
         {
             return less(left.occurrence.ids(), left.part, left.body, right.occurrence.ids(), right.part, right.body);
         }
 
-        bool operator()(const BrepElementOwner& left, const ElementOwnerRef& right) const noexcept
+        bool operator()(const PlacedBody& left, const PlacedBodyRef& right) const noexcept
         {
             return less(left.occurrence.ids(), left.part, left.body, right.occurrence, right.part, right.body);
         }
 
-        bool operator()(const ElementOwnerRef& left, const BrepElementOwner& right) const noexcept
+        bool operator()(const PlacedBodyRef& left, const PlacedBody& right) const noexcept
         {
             return less(left.occurrence, left.part, left.body, right.occurrence.ids(), right.part, right.body);
         }
 
-        bool operator()(const ElementOwnerRef& left, const ElementOwnerRef& right) const noexcept
+        bool operator()(const PlacedBodyRef& left, const PlacedBodyRef& right) const noexcept
         {
             return less(left.occurrence, left.part, left.body, right.occurrence, right.part, right.body);
         }
@@ -723,25 +721,25 @@ class BrepSelection {
         std::array<std::vector<vn::brep::ElementId>, vn::brep::kElementKinds.size()> elements;
     };
 
-    using ElementOwnerMap = std::map<BrepElementOwner, OwnerElements, ElementOwnerLess>;
+    using PlacedBodyMap = std::map<PlacedBody, OwnerElements, PlacedBodyLess>;
 
     static constexpr std::size_t kindIndex(ElementKind kind) noexcept
     {
         return static_cast<std::size_t>(kind);
     }
 
-    static ElementOwnerRef ownerRef(const BrepElementOwner& owner) noexcept
+    static PlacedBodyRef ownerRef(const PlacedBody& owner) noexcept
     {
-        return ElementOwnerRef{ owner.occurrence.ids(), owner.part, owner.body };
+        return PlacedBodyRef{ owner.occurrence.ids(), owner.part, owner.body };
     }
 
     static bool ownerEmpty(const OwnerElements& elements) noexcept;
 
-    ElementOwnerMap::iterator findOwner(const BrepElementOwner& owner);
-    ElementOwnerMap::const_iterator findOwner(const BrepElementOwner& owner) const;
-    bool insertElement(const BrepElementOwner& owner, ElementKind kind, vn::brep::ElementId element);
-    bool insertElement(const BrepElementAddress& address);
-    bool eraseElement(const BrepElementAddress& address);
+    PlacedBodyMap::iterator findOwner(const PlacedBody& owner);
+    PlacedBodyMap::const_iterator findOwner(const PlacedBody& owner) const;
+    bool insertElement(const PlacedBody& owner, ElementKind kind, vn::brep::ElementId element);
+    bool insertElement(const ElementAddress& address);
+    bool eraseElement(const ElementAddress& address);
     bool clearKindStorage(ElementKind kind);
     bool clearDomainStorage(SelectionDomain domain);
 
@@ -749,8 +747,8 @@ class BrepSelection {
         kBrepSelectionDomainLayout, SelectionDomain::Occurrence
     };
     vn::appfw::SelectionSet<vn::brep::OccurrencePath>            occurrences_;
-    vn::appfw::SelectionSet<BrepBodyAddress>                     bodies_;
-    ElementOwnerMap                                              elements_;
+    vn::appfw::SelectionSet<PlacedBody>                     bodies_;
+    PlacedBodyMap                                              elements_;
     std::array<std::size_t, vn::brep::kElementKinds.size()>     element_counts_{};
 };
 
@@ -900,7 +898,7 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
         if (body == nullptr) {
             continue;
         }
-        placement.owner = BrepElementOwner{ node_record.path, body_record->part, body_record->body };
+        placement.owner = PlacedBody{ node_record.path, body_record->part, body_record->body };
         const vn::brep::TopologyMap& topology_map = *body_record->topology_map;
         const vn::brep::Topology& source_topology = body->topology();
         std::vector<BrepDisplayRange>& ranges = ranges_[index];
@@ -966,7 +964,7 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
     });
 }
 
-inline std::optional<BrepElementAddress> BrepDisplayMap::resolve(const std::uint32_t placement_index,
+inline std::optional<ElementAddress> BrepDisplayMap::resolve(const std::uint32_t placement_index,
                                                                  const std::uint32_t primitive_index,
                                                                  const std::size_t   ordinal) const
 {
@@ -991,10 +989,10 @@ inline std::optional<BrepElementAddress> BrepDisplayMap::resolve(const std::uint
     if (!placement.owner.part.isValid() || !placement.owner.body.isValid()) {
         return std::nullopt;
     }
-    return BrepElementAddress{ placement.owner, placement.kind, candidate.element };
+    return ElementAddress{ placement.owner, placement.kind, candidate.element };
 }
 
-inline std::optional<BrepElementAddress> BrepDisplayMap::resolve(const vn::graphics::Geometry* geometry,
+inline std::optional<ElementAddress> BrepDisplayMap::resolve(const vn::graphics::Geometry* geometry,
                                                                  const std::uint32_t primitive_index,
                                                                  const std::size_t   ordinal) const
 {
@@ -1062,7 +1060,7 @@ BrepDisplayMap::addressRange(const std::span<const vn::brep::OccurrenceId> occur
     return { lower, upper };
 }
 
-inline std::optional<BrepElementAddress> BrepDisplayMap::addressAt(const std::uint32_t placement_index,
+inline std::optional<ElementAddress> BrepDisplayMap::addressAt(const std::uint32_t placement_index,
                                                                     const std::uint32_t range_index) const
 {
     if (placement_index >= placements_.size() || range_index >= ranges_[placement_index].size()) {
@@ -1072,10 +1070,10 @@ inline std::optional<BrepElementAddress> BrepDisplayMap::addressAt(const std::ui
     if (!placement.owner.part.isValid() || !placement.owner.body.isValid()) {
         return std::nullopt;
     }
-    return BrepElementAddress{ placement.owner, placement.kind, ranges_[placement_index][range_index].element };
+    return ElementAddress{ placement.owner, placement.kind, ranges_[placement_index][range_index].element };
 }
 
-inline std::vector<std::uint32_t> BrepDisplayMap::placementsOf(const BrepElementAddress& address) const
+inline std::vector<std::uint32_t> BrepDisplayMap::placementsOf(const ElementAddress& address) const
 {
     std::vector<std::uint32_t> result;
     const auto bounds = addressRange(address.owner.occurrence.ids(), address.owner.part, address.owner.body,
@@ -1109,17 +1107,17 @@ inline bool BrepSelection::containsOccurrence(const vn::brep::OccurrencePath& pa
     return occurrences_.contains(path);
 }
 
-inline bool BrepSelection::containsBody(const BrepBodyAddress& body) const noexcept
+inline bool BrepSelection::containsBody(const PlacedBody& body) const noexcept
 {
     return bodies_.contains(body);
 }
 
-inline bool BrepSelection::contains(const BrepElementAddress& address) const noexcept
+inline bool BrepSelection::contains(const ElementAddress& address) const noexcept
 {
     return contains(address.owner, address.kind, address.element);
 }
 
-inline bool BrepSelection::contains(const BrepElementOwner& owner, const ElementKind kind,
+inline bool BrepSelection::contains(const PlacedBody& owner, const ElementKind kind,
                                     const vn::brep::ElementId element) const noexcept
 {
     const auto found = findOwner(owner);
@@ -1130,14 +1128,14 @@ inline bool BrepSelection::contains(const BrepElementOwner& owner, const Element
     return std::binary_search(ids.begin(), ids.end(), element);
 }
 
-inline std::vector<BrepElementAddress> BrepSelection::selectedElements(const ElementKind kind) const
+inline std::vector<ElementAddress> BrepSelection::selectedElements(const ElementKind kind) const
 {
-    std::vector<BrepElementAddress> result;
+    std::vector<ElementAddress> result;
     result.reserve(count(kind));
     const std::size_t index = kindIndex(kind);
     for (const auto& entry : elements_) {
         for (const vn::brep::ElementId id : entry.second.elements[index]) {
-            result.push_back(BrepElementAddress{ entry.first, kind, id });
+            result.push_back(ElementAddress{ entry.first, kind, id });
         }
     }
     return result;
@@ -1153,17 +1151,17 @@ inline bool BrepSelection::ownerEmpty(const OwnerElements& elements) noexcept
     return true;
 }
 
-inline BrepSelection::ElementOwnerMap::iterator BrepSelection::findOwner(const BrepElementOwner& owner)
+inline BrepSelection::PlacedBodyMap::iterator BrepSelection::findOwner(const PlacedBody& owner)
 {
     return elements_.find(ownerRef(owner));
 }
 
-inline BrepSelection::ElementOwnerMap::const_iterator BrepSelection::findOwner(const BrepElementOwner& owner) const
+inline BrepSelection::PlacedBodyMap::const_iterator BrepSelection::findOwner(const PlacedBody& owner) const
 {
     return elements_.find(ownerRef(owner));
 }
 
-inline bool BrepSelection::insertElement(const BrepElementOwner& owner, const ElementKind kind,
+inline bool BrepSelection::insertElement(const PlacedBody& owner, const ElementKind kind,
                                          const vn::brep::ElementId element)
 {
     const std::size_t index = kindIndex(kind);
@@ -1181,12 +1179,12 @@ inline bool BrepSelection::insertElement(const BrepElementOwner& owner, const El
     return true;
 }
 
-inline bool BrepSelection::insertElement(const BrepElementAddress& address)
+inline bool BrepSelection::insertElement(const ElementAddress& address)
 {
     return insertElement(address.owner, address.kind, address.element);
 }
 
-inline bool BrepSelection::eraseElement(const BrepElementAddress& address)
+inline bool BrepSelection::eraseElement(const ElementAddress& address)
 {
     const auto owner = findOwner(address.owner);
     if (owner == elements_.end()) {
@@ -1270,7 +1268,7 @@ inline SelectionChange BrepSelection::clearOccurrenceSelection()
     return change;
 }
 
-inline SelectionChange BrepSelection::selectBody(const BrepBodyAddress& body, const SelectionMode mode)
+inline SelectionChange BrepSelection::selectBody(const PlacedBody& body, const SelectionMode mode)
 {
     SelectionChange change;
     if (mode == SelectionMode::Remove) {
@@ -1297,7 +1295,7 @@ inline SelectionChange BrepSelection::clearBodySelection()
     return change;
 }
 
-inline SelectionChange BrepSelection::selectElement(const BrepElementAddress& address, const SelectionMode mode)
+inline SelectionChange BrepSelection::selectElement(const ElementAddress& address, const SelectionMode mode)
 {
     const SelectionDomain domain = selectionDomainOf(address.kind);
     SelectionChange       change = domains_.prepareSelection(
@@ -1434,13 +1432,13 @@ inline SelectionChange BrepSelection::selectAllVisibleBodies(
     SelectionChange change = domains_.activate(SelectionDomain::Body, [this](const SelectionDomain other) {
         return clearDomainStorage(other);
     });
-    std::vector<BrepBodyAddress> next;
+    std::vector<PlacedBody> next;
     const std::span<const BrepDisplayPlacement> placements = map.placements();
     for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
         if (!placement_visible(placement)) {
             continue;
         }
-        const BrepBodyAddress& owner = placements[placement].owner;
+        const PlacedBody& owner = placements[placement].owner;
         if (owner.part.isValid() && owner.body.isValid()) {
             next.push_back(owner);
         }
@@ -1506,23 +1504,23 @@ inline SelectionChange BrepSelection::pruneHidden(
     }
 
     if (!bodies_.empty()) {
-        std::vector<BrepBodyAddress> visible_owners;
+        std::vector<PlacedBody> visible_owners;
         const std::span<const BrepDisplayPlacement> placements = map.placements();
         visible_owners.reserve(placements.size());
         for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
             if (!placement_visible(placement)) {
                 continue;
             }
-            const BrepBodyAddress& owner = placements[placement].owner;
+            const PlacedBody& owner = placements[placement].owner;
             if (owner.part.isValid() && owner.body.isValid()) {
                 visible_owners.push_back(owner);
             }
         }
         std::sort(visible_owners.begin(), visible_owners.end());
         visible_owners.erase(std::unique(visible_owners.begin(), visible_owners.end()), visible_owners.end());
-        std::vector<BrepBodyAddress> kept;
+        std::vector<PlacedBody> kept;
         kept.reserve(bodies_.size());
-        for (const BrepBodyAddress& body : bodies_.values()) {
+        for (const PlacedBody& body : bodies_.values()) {
             if (std::binary_search(visible_owners.begin(), visible_owners.end(), body)) {
                 kept.push_back(body);
             }
@@ -1536,12 +1534,12 @@ inline SelectionChange BrepSelection::pruneHidden(
 
 inline SelectionChange BrepSelection::retarget(const vn::brep::ElementMap* map, const vn::brep::PartId part,
                                                const vn::brep::BodyId body,
-                                               const std::function<bool(const BrepElementAddress&)>& alive)
+                                               const std::function<bool(const ElementAddress&)>& alive)
 {
     SelectionChange change;
     for (auto it = elements_.begin(); it != elements_.end();) {
         const bool edited = map != nullptr && it->first.part == part && it->first.body == body;
-        BrepElementAddress address{ it->first, ElementKind::Face, {} };
+        ElementAddress address{ it->first, ElementKind::Face, {} };
         for (const ElementKind kind : vn::brep::kElementKinds) {
             const std::size_t index = kindIndex(kind);
             std::vector<vn::brep::ElementId>& ids = it->second.elements[index];

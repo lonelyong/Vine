@@ -56,7 +56,7 @@ identities and views.
   `OrdinalSelectionSet`, both applying the shared mode algebra.
 - One generic change value `SelectionChange<Domain, DomainCount>` reporting active-domain and per-domain content
   changes without product-specific boolean fields.
-- Typed product APIs remain typed: BrepStudio keeps `BrepElementAddress`/`OccurrencePath`, MeshStudio keeps
+- Typed product APIs remain typed: BrepStudio keeps `ElementAddress`/`PlacedBody`/`OccurrencePath`, MeshStudio keeps
   `ElementAddress`/`TriangleRef`/node index; no framework `std::any` key or universal selection view.
 - Selection stays view state: never saved, never dirtying a document, never living on `models::Model`/`BrepShape`/
   `graphics::Geometry`; product views map change values to their existing signals.
@@ -175,7 +175,7 @@ flowchart LR
     25 KiB), tail bits beyond `size()` stay clear, out-of-range ordinals are ignored, `forEachSet()` visits in
     ascending order, and `apply()` implements the same mode algebra.
   - Product storage chooses the policy: BrepStudio's occurrence set uses `SelectionSet<OccurrencePath>` and its body
-    set uses `SelectionSet<BrepBodyAddress>`; its element sets stay owner-grouped vectors because a repeated
+    set uses `SelectionSet<PlacedBody>`; its element sets stay owner-grouped vectors because a repeated
     `OccurrencePath` per element would be huge; MeshStudio's
     triangle set uses `SelectionSet<TriangleRef>` and its face/edge sets use `OrdinalSelectionSet`.
 - **Why**: `G4` - deterministic enumeration makes selection comparison, highlights, tests and later operations
@@ -206,7 +206,7 @@ flowchart LR
 - **What**: the framework deliberately exposes no type-erased `SelectionView`, `SelectionService` or `AnyKey`.
   Each product view keeps typed methods and typed keys:
   - BrepStudio: `selectOccurrence(OccurrencePath, SelectionMode)`,
-    `selectBody(BrepBodyAddress, SelectionMode)`, `selectElement(BrepElementAddress, SelectionMode)`,
+    `selectBody(PlacedBody, SelectionMode)`, `selectElement(ElementAddress, SelectionMode)`,
     `selectAllVisible()`, `clear*()`.
   - MeshStudio: `selectNode(index)`, `selectElement(ElementAddress, SelectionMode)`,
     `selectTriangle(entry, triangle, SelectionMode)`, `selectTriangleChord(...)`, `setActiveSelectionDomain()`,
@@ -253,7 +253,7 @@ flowchart LR
 | F2 | Domain layouts and state machine | `SelectionDomainLayout`, `SelectionDomainState` implement active-domain switching, retention groups and `Remove` purity | in place (`Selection.hpp`, `SelectionTest`) |
 | F3 | Deterministic selection sets | `SelectionSet<Key>` sparse sorted-unique and `OrdinalSelectionSet` dense bitset both apply the mode algebra and report actual changes | in place (`Selection.hpp`, `SelectionTest`) |
 | F4 | Generic change delta | `SelectionChange<Domain, DomainCount>` with exact active + per-domain bits, mapped by each view to its signals | in place (`Selection.hpp`, product views) |
-| F5 | BrepStudio selection migration | `BrepSelection` uses `SelectionMode`, `SelectionSet<OccurrencePath>`, `SelectionSet<BrepBodyAddress>`, `SelectionDomainState`, `SelectionChange`; occurrence, body and element groups; Remove no longer clears/switches | in place (`BrepElements.hpp`, `BrepSelectionModelTest`) |
+| F5 | BrepStudio selection migration | `BrepSelection` uses `SelectionMode`, `SelectionSet<OccurrencePath>`, `SelectionSet<PlacedBody>`, `SelectionDomainState`, `SelectionChange`; occurrence, body and element groups; Remove no longer clears/switches | in place (`BrepElements.hpp`, `BrepSelectionModelTest`) |
 | F6 | MeshStudio selection migration | `ModelSelection` uses `SelectionDomain`, `SelectionMode`, `OrdinalSelectionSet`, `SelectionSet<TriangleRef>`, `SelectionDomainState`, `SelectionChange`; explicit triangle chord; view/panel renamed | in place (`ModelSelection.hpp`, `ModelRenderView.hpp`, `ModelStructurePanel.hpp`, `ModelSelectionTest`) |
 | F7 | Shared modifier mapping | Both products' views/panels use `selectionModeFor`; duplicated static helpers removed | in place |
 
@@ -305,7 +305,7 @@ flowchart LR
 ### 3.6 F5 BrepStudio selection migration
 
 - **Behaviour**: `BrepSelection` keeps placement (`Occurrence`, `Body`) and element domains with stable source
-  addresses; occurrence set is `SelectionSet<OccurrencePath>`, body set is `SelectionSet<BrepBodyAddress>`, element
+  addresses; occurrence set is `SelectionSet<OccurrencePath>`, body set is `SelectionSet<PlacedBody>`, element
   storage stays owner-grouped sorted vectors; active/group transitions use `SelectionDomainState`; `SelectionChange`
   is the framework template alias over 6 domains; `selectOccurrence(Remove)`, `selectBody(Remove)` and
   `selectElement(Remove)` are pure deletions; selection retarget/prune/visibility remain product operations returning
@@ -469,7 +469,7 @@ flowchart LR
 | D2 | Put selection state on `models::Model`, `Geometry` or document/source | A click would dirty/save content and pollute every generic consumer (`G2`, `G13`, `G14`) | `../decisions/ADR-2026-12-26-selection-mechanics-are-framework-mechanics.md` |
 | D3 | Leave each product to implement mode/domain/sets again | Two products already drifted on `additive`/`PickKind`/`Remove`/modifier mapping; second bug class comes from duplicated rules (`G1`, `G5`, `G6`) | `../decisions/ADR-2026-12-26-selection-mechanics-are-framework-mechanics.md` |
 | D4 | One type-erased `SelectionView`/`SelectionService` in `appfw` | Loses product-typed addresses, forces dynamic allocation/type checks and a lowest-common-denominator API; no consumer needs runtime polymorphism (`G4`, `G8`, `G10`) | `../decisions/ADR-2026-12-26-selection-mechanics-are-framework-mechanics.md` |
-| D5 | One generic `SelectionSet<ElementAddress>` for every product | BrepStudio groups owner context to avoid repeating occurrence paths; MeshStudio needs dense bitsets for 200k elements; storage policy is product cost (`G10`, `G14`) | — |
+| D5 | One generic `SelectionSet<ElementAddress>` for every product | BrepStudio groups placed-body context to avoid repeating occurrence paths; MeshStudio needs dense bitsets for 200k elements; storage policy is product cost (`G10`, `G14`) | — |
 | D6 | Keep product-local `PickKind`/`additive` aliases alongside new names | Two spellings for one concept drift and hide the migration; pre-release product headers can move cleanly (`G1`, `G6`) | — |
 
 ## 8. Tests and Acceptance

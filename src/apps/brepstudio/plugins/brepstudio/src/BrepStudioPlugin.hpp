@@ -22,13 +22,14 @@ namespace brepstudio
 {
 
 /**
- * @brief The BrepStudio content plugin: the `brep` document type, its readable formats, its view and panels.
+ * @brief The BrepStudio content plugin: the `brep` document type, formats, view, panels, commands and shell entries.
  *
  * @details
- * - The skeleton registers the document surface in every host and adds the view and dock panels where the host has
- *   `Widgets`/`Render`. Opening files is the shell's registered format flow; no product command exists yet.
+ * - Every host gets the `brep` document surface, readable STEP/IGES/BREP formats and product commands
+ *   (`delete_face`, undo/redo, reload, frame, export_mesh, convert). A host with `Widgets`/`Render` also gets the
+ *   3D view, structure/information panels, B-Rep ribbon tab and Export Backstage page.
  * - The document, view and panels are plugin-private; the editable source/projection rules live in
- *   `brepstudio::Kit` and the B-rep modules.
+ *   `brepstudio::Kit` and the B-rep modules. Opening files is the shell's registered format flow.
  */
 class BrepStudioPlugin : public vn::appfw::Plugin {
   public:

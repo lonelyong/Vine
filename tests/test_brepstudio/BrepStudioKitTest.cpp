@@ -489,7 +489,7 @@ TEST(BrepStudioKitTest, BuildMeshExportModelSelectedBodyExportsOnlyThatBody)
 
     MeshExportOptions export_options;
     export_options.scope = MeshExportScope::Selected;
-    export_options.selection.bodies = { vn::brep::ElementOwner{
+    export_options.selection.bodies = { vn::brep::PlacedBody{
       vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(2u) } };
     const MeshExportModelResult result = buildMeshExportModel(*assembly, *display, export_options);
     ASSERT_TRUE(result.ok) << result.reason.as_std_str();
@@ -518,9 +518,9 @@ TEST(BrepStudioKitTest, BuildMeshExportModelSelectedFacesArePerOccurrenceForShar
     MeshExportOptions export_options;
     export_options.scope = MeshExportScope::Selected;
     export_options.selection.faces = {
-        vn::brep::ElementAddress{ vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u) },
+        vn::brep::ElementAddress{ vn::brep::PlacedBody{ vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u) },
                                   vn::brep::ElementKind::Face, face_a },
-        vn::brep::ElementAddress{ vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(2u) }), PartId(1u), BodyId(1u) },
+        vn::brep::ElementAddress{ vn::brep::PlacedBody{ vn::brep::OccurrencePath({ OccurrenceId(2u) }), PartId(1u), BodyId(1u) },
                                   vn::brep::ElementKind::Face, face_b },
     };
     const MeshExportModelResult result = buildMeshExportModel(*assembly, *display, export_options);
@@ -571,10 +571,10 @@ TEST(BrepStudioKitTest, BuildMeshExportModelSelectedScopesCombineAdditively)
     ASSERT_TRUE(face_record.span.has_value());
     const std::size_t face_triangles = face_record.span->count;
     const vn::brep::ElementId face_id = first->topology().element(vn::brep::ElementKind::Face, 0u);
-    const vn::brep::ElementOwner owner_first{
+    const vn::brep::PlacedBody owner_first{
       vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u)
     };
-    const vn::brep::ElementOwner owner_second{
+    const vn::brep::PlacedBody owner_second{
       vn::brep::OccurrencePath({ OccurrenceId(2u) }), PartId(1u), BodyId(1u)
     };
 
@@ -606,13 +606,48 @@ TEST(BrepStudioKitTest, BuildMeshExportModelSelectedScopesCombineAdditively)
 
     const vn::brep::ElementId second_face_id = second->topology().element(vn::brep::ElementKind::Face, 0u);
     export_options.selection.faces = { vn::brep::ElementAddress{
-      vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(2u) }), PartId(1u), BodyId(2u) },
+      vn::brep::PlacedBody{ vn::brep::OccurrencePath({ OccurrenceId(2u) }), PartId(1u), BodyId(2u) },
       vn::brep::ElementKind::Face, second_face_id } };
     result = buildMeshExportModel(*assembly, *display, export_options);
     ASSERT_TRUE(result.ok) << result.reason.as_std_str();
     EXPECT_EQ(result.triangles, whole_occurrence_triangles / 2u + face_triangles)
       << "a face on another body adds to the selected body";
     EXPECT_EQ(result.nodes, 2u);
+}
+
+TEST(BrepStudioKitTest, BuildMeshExportModelRefusesMismatchedSourceAndDisplay)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"box");
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    EXPECT_TRUE(display->matches(*assembly));
+
+    const auto part = assembly->parts().front();
+    std::vector<Occurrence> occurrences(2u);
+    occurrences[0].id     = OccurrenceId(1u);
+    occurrences[0].name   = vn::String::fromUtf8("renamed first");
+    occurrences[0].target = part->id();
+    occurrences[1].id     = OccurrenceId(2u);
+    occurrences[1].name   = vn::String::fromUtf8("second");
+    occurrences[1].target = part->id();
+    occurrences[1].transform.element(0, 3) = 7.0;
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String::fromUtf8("assembly"), std::move(occurrences));
+    const vn::sptr<const Assembly> renamed = vn::make_shared<Assembly>(
+      root->id(), std::vector<vn::sptr<const AssemblyDefinition>>{ root },
+      std::vector<vn::sptr<const Part>>{ part });
+    EXPECT_FALSE(display->matches(*renamed)) << "a renamed/moved occurrence cannot reuse the old display pair";
+    const MeshExportModelResult result = buildMeshExportModel(*renamed, *display);
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.reason.empty());
+    EXPECT_EQ(result.model, nullptr);
 }
 
 TEST(BrepStudioKitTest, BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants)
@@ -667,17 +702,17 @@ TEST(BrepStudioKitTest, BuildMeshExportModelRefusesEmptyAndInvalidSelections)
 
     export_options.selection.occurrences.clear();
     export_options.selection.faces = { vn::brep::ElementAddress{
-      vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u) },
+      vn::brep::PlacedBody{ vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u) },
       vn::brep::ElementKind::Edge, body->topology().element(vn::brep::ElementKind::Edge, 0u) } };
     EXPECT_FALSE(buildMeshExportModel(*assembly, *display, export_options).ok);
 
     export_options.selection.faces = { vn::brep::ElementAddress{
-      vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u) },
+      vn::brep::PlacedBody{ vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u) },
       vn::brep::ElementKind::Face, vn::brep::ElementId(99999u) } };
     EXPECT_FALSE(buildMeshExportModel(*assembly, *display, export_options).ok);
 
     export_options.selection.faces.clear();
-    export_options.selection.bodies = { vn::brep::ElementOwner{
+    export_options.selection.bodies = { vn::brep::PlacedBody{
       vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(99u) } };
     EXPECT_FALSE(buildMeshExportModel(*assembly, *display, export_options).ok);
 }

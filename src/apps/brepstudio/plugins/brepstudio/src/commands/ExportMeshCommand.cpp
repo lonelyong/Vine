@@ -168,7 +168,7 @@ vn::async::Task<vn::appfw::CommandResult> ExportMeshCommand::execute(vn::appfw::
         const BrepSelection& selection = view->selection();
         const std::span<const vn::brep::OccurrencePath> occurrences = selection.selectedOccurrences();
         options.selection.occurrences.assign(occurrences.begin(), occurrences.end());
-        const std::span<const BrepBodyAddress> bodies = selection.selectedBodies();
+        const std::span<const PlacedBody> bodies = selection.selectedBodies();
         options.selection.bodies.assign(bodies.begin(), bodies.end());
         options.selection.faces = selection.selectedElements(ElementKind::Face);
         if (options.selection.occurrences.empty() && options.selection.bodies.empty() &&

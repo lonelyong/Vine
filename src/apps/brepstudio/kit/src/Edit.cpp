@@ -56,6 +56,10 @@ AssemblyEditResult deleteFacesInAssembly(const vn::brep::Assembly& assembly,
         result.reason = vn::String::fromUtf8("the edited assembly produced no drawable B-rep geometry");
         return result;
     }
+    if (!display->matches(*committed.assembly)) {
+        result.reason = vn::String::fromUtf8("the edited assembly projection does not match its source snapshot");
+        return result;
+    }
 
     result.assembly = std::move(committed.assembly);
     result.display  = std::move(display);

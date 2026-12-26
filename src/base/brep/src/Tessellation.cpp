@@ -1121,30 +1121,221 @@ vn::rptr<const AssemblyBodyRecord> AssemblyTopology::bodyForNodeEntry(std::uint3
 
 bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
 {
-    if (nodes_.size() != model.nodes().size()) {
+    if (nodes_.size() != model.nodes().size() || nodes_.empty() || model.root() >= model.nodes().size() ||
+        node_by_path_.size() != nodes_.size()) {
         return false;
     }
+    if (!nodes_[model.root()].path.empty() || nodes_[model.root()].part.isValid()) {
+        return false;
+    }
+
+    // Node records must form the same path tree as the model node tree: each child path extends its parent path by
+    // exactly one valid occurrence id, and every model node is reachable from the root once.
+    std::vector<bool>                        reached(nodes_.size(), false);
+    std::vector<std::uint32_t>               stack{ model.root() };
+    reached[model.root()] = true;
+    while (!stack.empty()) {
+        const std::uint32_t parent = stack.back();
+        stack.pop_back();
+        const std::span<const OccurrenceId> parent_ids = nodes_[parent].path.ids();
+        for (const std::uint32_t child : model.nodes()[parent].children) {
+            if (child >= nodes_.size() || reached[child]) {
+                return false;
+            }
+            const std::span<const OccurrenceId> child_ids = nodes_[child].path.ids();
+            if (child_ids.size() != parent_ids.size() + 1u || !child_ids.back().isValid()) {
+                return false;
+            }
+            for (std::size_t index = 0u; index < parent_ids.size(); ++index) {
+                if (child_ids[index] != parent_ids[index]) {
+                    return false;
+                }
+            }
+            reached[child] = true;
+            stack.push_back(child);
+        }
+    }
+    if (std::find(reached.begin(), reached.end(), false) != reached.end()) {
+        return false;
+    }
+
     const std::span<const vn::models::Model::Entry> entries = model.meshes();
+    std::vector<bool>                               owned_entry(entries.size(), false);
     for (const AssemblyBodyRecord& body : bodies_) {
         if (!body.part.isValid() || !body.body.isValid() || body.topology_map == nullptr ||
             !body.topology_map->matchesModel(model)) {
             return false;
         }
         for (const std::uint32_t entry : body.entries) {
-            if (entry >= entries.size()) {
+            if (entry >= entries.size() || entries[entry].mesh == nullptr || owned_entry[entry]) {
+                return false;
+            }
+            owned_entry[entry] = true;
+        }
+        const auto owns_entry = [&body](const std::uint32_t entry) {
+            return std::find(body.entries.begin(), body.entries.end(), entry) != body.entries.end();
+        };
+        for (const ElementRecord& record : body.topology_map->faces()) {
+            if (record.span.has_value() && !owns_entry(record.span->entry)) {
+                return false;
+            }
+        }
+        for (const ElementRecord& record : body.topology_map->edges()) {
+            if (record.span.has_value() && !owns_entry(record.span->entry)) {
                 return false;
             }
         }
     }
+    if (std::find(owned_entry.begin(), owned_entry.end(), false) != owned_entry.end()) {
+        return false;
+    }
+
+    // Every model node must carry exactly the entries its part's body records own, and no entries for assembly/root
+    // nodes. Body records are stored by ascending part/body id, so the concatenation is deterministic.
+    bool seen_body = false;
+    PartId previous_part;
+    BodyId previous_body;
+    for (const AssemblyBodyRecord& body : bodies_) {
+        if (seen_body && (body.part < previous_part || (body.part == previous_part && body.body <= previous_body))) {
+            return false;
+        }
+        seen_body     = true;
+        previous_part = body.part;
+        previous_body = body.body;
+    }
     for (std::size_t node_index = 0u; node_index < nodes_.size(); ++node_index) {
-        const AssemblyNodeRecord& node = nodes_[node_index];
+        const AssemblyNodeRecord&      node       = nodes_[node_index];
+        const vn::models::Model::Node& model_node = model.nodes()[node_index];
         if (!node.part.isValid()) {
+            if (!model_node.meshes.empty()) {
+                return false;
+            }
             continue;
         }
-        const bool has_body = std::any_of(bodies_.begin(), bodies_.end(), [&node](const AssemblyBodyRecord& body) {
-            return body.part == node.part;
-        });
-        if (!has_body) {
+        std::vector<std::uint32_t> expected_entries;
+        for (const AssemblyBodyRecord& body : bodies_) {
+            if (body.part == node.part) {
+                expected_entries.insert(expected_entries.end(), body.entries.begin(), body.entries.end());
+            }
+        }
+        if (expected_entries.empty() || model_node.meshes != expected_entries) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool AssemblyTopology::matchesAssembly(const Assembly& assembly) const
+{
+    if (!detail::validateAssembly(assembly).empty() || node_by_path_.size() != nodes_.size()) {
+        return false;
+    }
+
+    // Body records must cover every source body exactly once, in ascending part/body id order, with the same face
+    // and edge table sizes as the source topology.
+    std::vector<std::pair<PartId, BodyId>> expected_bodies;
+    for (const vn::sptr<const Part>& part : assembly.parts()) {
+        for (const vn::sptr<const Body>& body : part->bodies()) {
+            expected_bodies.emplace_back(part->id(), body->id());
+        }
+    }
+    if (bodies_.size() != expected_bodies.size()) {
+        return false;
+    }
+    for (std::size_t index = 0u; index < expected_bodies.size(); ++index) {
+        const AssemblyBodyRecord& record = bodies_[index];
+        const auto& [part_id, body_id]   = expected_bodies[index];
+        if (record.part != part_id || record.body != body_id || record.topology_map == nullptr) {
+            return false;
+        }
+        const Part* part = assembly.part(part_id);
+        const Body* body = part != nullptr ? part->body(body_id) : nullptr;
+        if (body == nullptr ||
+            record.topology_map->faceCount() != body->topology().elementCount(ElementKind::Face) ||
+            record.topology_map->edgeCount() != body->topology().elementCount(ElementKind::Edge)) {
+            return false;
+        }
+    }
+
+    // Node records must cover the expanded expansion paths exactly once with the source's part targets.
+    std::unordered_map<OccurrencePath, PartId, OccurrencePathHash> expected_nodes;
+    expected_nodes.emplace(OccurrencePath{}, PartId{});
+    const auto expand = [&](auto&& self, AssemblyId definition_id, const OccurrencePath& path) -> bool {
+        const AssemblyDefinition* definition = assembly.definition(definition_id);
+        if (definition == nullptr) {
+            return false;
+        }
+        for (const Occurrence& occurrence : definition->occurrences()) {
+            const OccurrencePath child_path = path.appended(occurrence.id);
+            PartId               target_part;
+            if (occurrence.placesPart()) {
+                target_part = *occurrence.part();
+            }
+            if (!expected_nodes.emplace(child_path, target_part).second) {
+                return false;
+            }
+            if (occurrence.placesAssembly() && !self(self, *occurrence.assembly(), child_path)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!expand(expand, assembly.root(), OccurrencePath{}) || expected_nodes.size() != nodes_.size()) {
+        return false;
+    }
+    for (const AssemblyNodeRecord& node : nodes_) {
+        const auto found = expected_nodes.find(node.path);
+        if (found == expected_nodes.end() || found->second != node.part) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool TessellatedAssembly::matches(const Assembly& assembly) const
+{
+    if (model == nullptr || topology == nullptr || !topology->matchesModel(*model) ||
+        !topology->matchesAssembly(assembly)) {
+        return false;
+    }
+    const AssemblyDefinition* root_definition = assembly.definition(assembly.root());
+    if (root_definition == nullptr) {
+        return false;
+    }
+    const std::span<const AssemblyNodeRecord> node_records = topology->nodeRecords();
+    for (std::size_t index = 0u; index < node_records.size(); ++index) {
+        const AssemblyNodeRecord&      record = node_records[index];
+        const vn::models::Model::Node& node   = model->nodes()[index];
+        if (record.path.empty()) {
+            if (record.part.isValid() || node.name != root_definition->name() ||
+                node.transform != vn::math::Mat4d{}) {
+                return false;
+            }
+            continue;
+        }
+
+        const AssemblyDefinition* definition = root_definition;
+        const std::span<const OccurrenceId> ids = record.path.ids();
+        for (std::size_t edge = 0u; edge + 1u < ids.size(); ++edge) {
+            const Occurrence* occurrence = definition->occurrence(ids[edge]);
+            if (occurrence == nullptr || !occurrence->placesAssembly()) {
+                return false;
+            }
+            definition = assembly.definition(*occurrence->assembly());
+            if (definition == nullptr) {
+                return false;
+            }
+        }
+        const Occurrence* occurrence = definition->occurrence(ids.back());
+        if (occurrence == nullptr || node.name != occurrence->name || node.transform != occurrence->transform) {
+            return false;
+        }
+        if (occurrence->placesPart()) {
+            if (record.part != *occurrence->part()) {
+                return false;
+            }
+        }
+        else if (record.part.isValid()) {
             return false;
         }
     }

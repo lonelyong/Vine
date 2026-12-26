@@ -18,8 +18,9 @@ namespace brepstudio
  * @brief The one door that turns a source/projection pair into a `BrepDocument`.
  *
  * @details
- * - Every payload opener and future reload path delegates here; the paired projection is validated structurally
- *   before the document is built, so a payload from another model or revision is refused at one boundary.
+ * - Every payload opener and future reload path delegates here; the projection is validated against the source
+ *   snapshot (`TessellatedAssembly::matches()`) before the document is built, so a payload from another model or
+ *   revision is refused at one boundary.
  *
  * @param display_name Display title.
  * @param source       Document source; invalid means no origin.
@@ -32,8 +33,7 @@ inline std::unique_ptr<vn::appfw::Document> openBrepDocument(
   vn::sptr<const vn::brep::Assembly> assembly,
   vn::sptr<const vn::brep::TessellatedAssembly> display)
 {
-    if (assembly == nullptr || display == nullptr || display->model == nullptr || display->topology == nullptr ||
-        !display->topology->matchesModel(*display->model)) {
+    if (assembly == nullptr || display == nullptr || !display->matches(*assembly)) {
         VN_LOGW("brepstudio: the payload does not hold a source and matching display projection");
         return nullptr;
     }

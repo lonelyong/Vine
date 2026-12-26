@@ -110,3 +110,10 @@ Choose **D**:
   `tests/test_brepio/AssemblyLoadTest.cpp` (`StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`),
   `tests/test_gui/BrepStudioTest.cpp` (`SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`).
 - Prior source boundary: `ADR-2026-12-26-brep-source-is-a-separate-layer.md`.
+
+## Correction (2026-12-26)
+
+- The product element identity is the source-owned `brep::ElementAddress { owner: PlacedBody { occurrence, part, body },
+  kind, element }`: the concept previously called `ElementOwner` is `PlacedBody`, and BrepStudio imports
+  `brep::PlacedBody`/`ElementAddress` directly instead of carrying `BrepElementAddress`/`BrepBodyAddress` aliases. The
+  stable-id and occurrence-path identity rule above is unchanged.

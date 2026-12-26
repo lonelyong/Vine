@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -32,9 +31,10 @@ namespace brepstudio
  *
  * @details
  * - The document owns the source snapshot and the derived `TessellatedAssembly` as one revision; the source is the
- *   truth for editing and the generic model is what the view draws. Every installation validates the pair
- *   (`AssemblyTopology::matchesModel()`) before replacing either half, so a mismatched projection is refused rather
- *   than installed and later misaddressed.
+ *   truth for editing and the generic model is what the view draws. A document is either empty or holds one paired
+ *   revision (`display->matches(*assembly)`), so no API observes a half-paired document. Every installation validates
+ *   the pair before replacing either half, so a mismatched projection is refused rather than installed and later
+ *   misaddressed.
  * - An edit runs the kit operation first, then installs the new source and projection together under one revision,
  *   records the previous snapshot in the document-owned undo stack and announces one change. A refusal mutates
  *   nothing: revision, dirty flag, history and both halves stay as they were.
@@ -73,8 +73,9 @@ class BrepDocument : public vn::appfw::ContentDocument {
      *
      * @param name     Display name (file name when opened from a file).
      * @param source   Source location; empty for a memory payload.
-     * @param assembly Source assembly snapshot; null means an empty document.
-     * @param display  Display projection paired with @p assembly; null means no projection.
+     * @param assembly Source assembly snapshot; both halves must be non-null and paired for a content document.
+     * @param display  Display projection paired with @p assembly; a missing or mismatched pair yields an empty
+     *                 document with both halves discarded.
      * @param options  Projection options used for edit re-tessellation.
      */
     BrepDocument(vn::String name, vn::appfw::DocumentSource source,
@@ -86,10 +87,11 @@ class BrepDocument : public vn::appfw::ContentDocument {
     {
         setSource(std::move(source));
         if (!isValidPair(assembly, display)) {
-            if (display != nullptr) {
-                VN_LOGW("brepstudio: discarded a display projection that does not fit its source model");
+            if (assembly != nullptr || display != nullptr) {
+                VN_LOGW("brepstudio: discarded a source/projection pair that does not describe one revision");
             }
-            display_.reset();
+            assembly.reset();
+            display.reset();
         }
         assembly_ = std::move(assembly);
         display_  = std::move(display);
@@ -189,31 +191,31 @@ class BrepDocument : public vn::appfw::ContentDocument {
         return tessellation_options_;
     }
 
-    /// @return Number of expanded part-instance occurrences across the source definition graph.
+    /// @return Number of placed part occurrences in the expanded product (shared definitions counted per placement).
     std::size_t partCount() const noexcept
     {
         return parts_;
     }
 
-    /// @return Number of non-null bodies across all part definitions.
+    /// @return Number of bodies across all placed part occurrences (shared definitions counted per placement).
     std::size_t bodyCount() const noexcept
     {
         return bodies_;
     }
 
-    /// @return Total face count across body topology tables (shared definitions counted once).
+    /// @return Total face count across placed body topology tables (shared definitions counted per placement).
     std::size_t faceCount() const noexcept
     {
         return faces_;
     }
 
-    /// @return Total edge count across body topology tables (shared definitions counted once).
+    /// @return Total edge count across placed body topology tables (shared definitions counted per placement).
     std::size_t edgeCount() const noexcept
     {
         return edges_;
     }
 
-    /// @return Total triangle count over triangle mesh entries of the display model (shared entries once).
+    /// @return Total placed triangles in the display projection (a shared entry counts once per placement).
     std::size_t triangleCount() const noexcept
     {
         return triangles_;
@@ -402,8 +404,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
     static bool isValidPair(const vn::sptr<const vn::brep::Assembly>& assembly,
                             const vn::sptr<const vn::brep::TessellatedAssembly>& display)
     {
-        return assembly != nullptr && display != nullptr && display->model != nullptr && display->topology != nullptr &&
-               display->topology->matchesModel(*display->model);
+        return assembly != nullptr && display != nullptr && display->matches(*assembly);
     }
 
     Snapshot currentSnapshot() const
@@ -424,7 +425,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
         recount();
     }
 
-    /// Recomputes the counts shown by the info panel after an installation.
+    /// Recomputes the placed counts shown by the info panel after an installation.
     void recount()
     {
         parts_     = 0u;
@@ -432,50 +433,34 @@ class BrepDocument : public vn::appfw::ContentDocument {
         faces_     = 0u;
         edges_     = 0u;
         triangles_ = 0u;
-        if (assembly_ != nullptr) {
-            std::unordered_map<std::uint64_t, std::size_t> definition_occurrences;
-            const auto count_definition = [&](auto&& self, vn::brep::AssemblyId id) -> std::size_t {
-                if (!id.isValid()) {
-                    return 0u;
-                }
-                if (const auto found = definition_occurrences.find(id.value()); found != definition_occurrences.end()) {
-                    return found->second;
-                }
-                const vn::rptr<const vn::brep::AssemblyDefinition> definition = assembly_->definition(id);
-                if (definition == nullptr) {
-                    return 0u;
-                }
-                std::size_t total = 0u;
-                for (const vn::brep::Occurrence& occurrence : definition->occurrences()) {
-                    if (occurrence.placesPart()) {
-                        ++total;
-                    }
-                    else if (occurrence.placesAssembly()) {
-                        total += self(self, *occurrence.assembly());
-                    }
-                }
-                definition_occurrences.emplace(id.value(), total);
-                return total;
-            };
-            parts_ = count_definition(count_definition, assembly_->root());
-            for (const vn::sptr<const vn::brep::Part>& part : assembly_->parts()) {
-                if (part == nullptr) {
+        if (assembly_ == nullptr || display_ == nullptr || display_->model == nullptr ||
+            display_->topology == nullptr) {
+            return;
+        }
+        const std::span<const vn::brep::AssemblyNodeRecord> node_records = display_->topology->nodeRecords();
+        const std::span<const vn::models::Model::Node>      model_nodes  = display_->model->nodes();
+        const std::span<const vn::models::Model::Entry>     entries      = display_->model->meshes();
+        for (std::size_t index = 0u; index < node_records.size() && index < model_nodes.size(); ++index) {
+            const vn::brep::AssemblyNodeRecord& node = node_records[index];
+            if (!node.part.isValid()) {
+                continue;
+            }
+            ++parts_;
+            const vn::rptr<const vn::brep::Part> part = assembly_->part(node.part);
+            if (part == nullptr) {
+                continue;
+            }
+            for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
+                if (body == nullptr) {
                     continue;
                 }
-                for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
-                    if (body == nullptr) {
-                        continue;
-                    }
-                    ++bodies_;
-                    faces_ += body->topology().elementCount(vn::brep::ElementKind::Face);
-                    edges_ += body->topology().elementCount(vn::brep::ElementKind::Edge);
-                }
+                ++bodies_;
+                faces_ += body->topology().elementCount(vn::brep::ElementKind::Face);
+                edges_ += body->topology().elementCount(vn::brep::ElementKind::Edge);
             }
-        }
-        if (display_ != nullptr && display_->model != nullptr) {
-            for (const vn::models::Model::Entry& entry : display_->model->meshes()) {
-                if (entry.mesh != nullptr) {
-                    triangles_ += entry.mesh->triangleCount();
+            for (const std::uint32_t entry : model_nodes[index].meshes) {
+                if (entry < entries.size() && entries[entry].mesh != nullptr) {
+                    triangles_ += entries[entry].mesh->triangleCount();
                 }
             }
         }

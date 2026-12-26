@@ -23,7 +23,7 @@ namespace brepstudio::kit
  *
  * @details
  * - `ok && changed` is the only success shape: `assembly` and `display` are then non-null, describe the same source
- *   revision and are structurally paired (`AssemblyTopology::matchesModel()`). A refusal leaves both handles null
+ *   revision and are paired (`TessellatedAssembly::matches()`). A refusal leaves both handles null
  *   and states why in `reason` (English diagnostic text, never a translated UI string); the input snapshot is never
  *   mutated.
  * - `elements` is the complete face/edge identity transition of the edited body from the input snapshot to the new

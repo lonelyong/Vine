@@ -48,6 +48,7 @@
 #include "BrepDocument.hpp"
 #include "BrepDocumentOpeners.hpp"
 #include "BrepElements.hpp"
+#include "BrepInfoPanel.hpp"
 #include "BrepRead.hpp"
 #include "BrepRenderView.hpp"
 #include "BrepStructurePanel.hpp"
@@ -307,7 +308,7 @@ class BrepStudioFixture {
         return vn::brep::OccurrencePath({ vn::brep::OccurrenceId(occurrence) });
     }
 
-    static std::optional<BrepElementAddress> firstAddress(const BrepRenderView& view, ElementKind kind,
+    static std::optional<ElementAddress> firstAddress(const BrepRenderView& view, ElementKind kind,
                                                           std::uint32_t node)
     {
         const BrepDisplayMap& map = view.displayMap();
@@ -318,7 +319,7 @@ class BrepStudioFixture {
             }
             const std::span<const BrepDisplayRange> ranges = map.placementRanges(index);
             for (std::uint32_t range = 0u; range < ranges.size(); ++range) {
-                if (const std::optional<BrepElementAddress> address = map.addressAt(index, range);
+                if (const std::optional<ElementAddress> address = map.addressAt(index, range);
                     address.has_value()) {
                     return address;
                 }
@@ -327,7 +328,7 @@ class BrepStudioFixture {
         return std::nullopt;
     }
 
-    static std::optional<BrepElementAddress> addressOf(const BrepRenderView& view, ElementKind kind,
+    static std::optional<ElementAddress> addressOf(const BrepRenderView& view, ElementKind kind,
                                                        std::uint32_t node, vn::brep::ElementId element)
     {
         const BrepDisplayMap& map = view.displayMap();
@@ -497,7 +498,7 @@ TEST(BrepStudioTest, DisplayMapStoresOwnerPerPlacementAndStableElementPerRange)
         ASSERT_FALSE(ranges.empty());
         for (std::uint32_t range = 0u; range < ranges.size(); ++range) {
             EXPECT_TRUE(ranges[range].element.isValid());
-            const std::optional<BrepElementAddress> address = map.addressAt(placement, range);
+            const std::optional<ElementAddress> address = map.addressAt(placement, range);
             ASSERT_TRUE(address.has_value());
             EXPECT_EQ(address->owner, row.owner);
             EXPECT_EQ(address->kind, row.kind);
@@ -637,8 +638,8 @@ TEST(BrepStudioTest, SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibil
     ASSERT_NE(document, nullptr);
     ASSERT_NE(fixture.view_, nullptr);
     EXPECT_EQ(document->partCount(), 2u) << "two expanded part occurrences through one shared subassembly definition";
-    EXPECT_EQ(document->bodyCount(), 1u);
-    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_EQ(document->bodyCount(), 2u) << "both placements count the shared body definition";
+    EXPECT_EQ(document->faceCount(), 12u);
 
     const vn::rptr<const vn::brep::Part> part = document->assembly()->part(vn::brep::PartId(1u));
     ASSERT_NE(part, nullptr);
@@ -667,6 +668,33 @@ TEST(BrepStudioTest, SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibil
     const auto remaining = fixture.view_->selection().selectedElements(ElementKind::Face);
     ASSERT_EQ(remaining.size(), 1u);
     EXPECT_EQ(remaining.front().owner.occurrence, right->owner.occurrence);
+}
+
+TEST(BrepStudioTest, DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements)
+{
+    BoxScene one = makeBoxScene(1);
+    BoxScene two = makeBoxScene(2);
+    ASSERT_NE(one.assembly.get(), nullptr);
+    ASSERT_NE(two.assembly.get(), nullptr);
+    ASSERT_NE(one.display.get(), nullptr);
+    ASSERT_NE(two.display.get(), nullptr);
+
+    EXPECT_EQ(openBrepDocument(vn::String::fromUtf8("mismatch"), {}, two.assembly, one.display), nullptr);
+    EXPECT_EQ(openBrepDocument(vn::String::fromUtf8("mismatch"), {}, one.assembly, two.display), nullptr);
+    BrepDocument direct(vn::String::fromUtf8("mismatch"), two.assembly, one.display);
+    EXPECT_EQ(direct.assembly(), nullptr);
+    EXPECT_EQ(direct.display(), nullptr);
+    EXPECT_EQ(direct.faceCount(), 0u);
+
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    BrepInfoPanel panel;
+    panel.setDocument(document);
+    EXPECT_EQ(panel.partsText(), QStringLiteral("2"));
+    EXPECT_EQ(panel.bodiesText(), QStringLiteral("2"));
+    EXPECT_EQ(panel.facesText(), QStringLiteral("12"));
+    EXPECT_EQ(panel.trianglesText(), QStringLiteral("24"));
 }
 
 TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
@@ -749,8 +777,8 @@ TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelect
     ASSERT_NE(document, nullptr);
     ASSERT_NE(fixture.view_, nullptr);
     EXPECT_EQ(document->partCount(), 2u);
-    EXPECT_EQ(document->bodyCount(), 1u);
-    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_EQ(document->bodyCount(), 2u);
+    EXPECT_EQ(document->faceCount(), 12u);
 
     const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
     const vn::brep::ElementId removed = body->topology().element(vn::brep::ElementKind::Face, 0u);
@@ -772,8 +800,8 @@ TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelect
     const kit::AssemblyEditResult edited = document->deleteFaces(
       vn::brep::PartId(1u), vn::brep::BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u));
     ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
-    EXPECT_EQ(document->faceCount(), 5u);
-    EXPECT_EQ(document->bodyCount(), 1u);
+    EXPECT_EQ(document->faceCount(), 10u);
+    EXPECT_EQ(document->bodyCount(), 2u);
     ASSERT_NE(document->display(), nullptr);
     EXPECT_EQ(document->display()->topology->bodies()[0].topology_map->faceCount(), 5u);
     ASSERT_EQ(document->model()->nodes().size(), 3u);
@@ -788,12 +816,12 @@ TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelect
     EXPECT_EQ(remaining.front().element, kept);
 
     EXPECT_TRUE(document->undo());
-    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_EQ(document->faceCount(), 12u);
     EXPECT_FALSE(document->isDirty());
     EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u)
       << "undo reconciles selection by source id instead of stale ordinals";
     EXPECT_TRUE(document->redo());
-    EXPECT_EQ(document->faceCount(), 5u);
+    EXPECT_EQ(document->faceCount(), 10u);
 }
 
 TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
@@ -878,7 +906,7 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionDomainReadoutAndHidesElemen
     panel.clickRow(2);
     EXPECT_TRUE(fixture.view_->selectedOccurrences().empty());
     ASSERT_EQ(fixture.view_->selection().bodyCount(), 1u);
-    const BrepBodyAddress expected_body{ BrepStudioFixture::nodePath(1u), vn::brep::PartId(1u),
+    const PlacedBody expected_body{ BrepStudioFixture::nodePath(1u), vn::brep::PartId(1u),
                                          vn::brep::BodyId(1u) };
     EXPECT_EQ(fixture.view_->selection().selectedBodies().front(), expected_body)
       << "a body row selects the placed body, not its owning part occurrence";
@@ -1024,20 +1052,22 @@ TEST(BrepStudioTest, ExportMeshCommandExportsSelectedOccurrenceBodyAndFace)
     std::filesystem::remove(body_path, ignored);
     std::filesystem::remove(face_path, ignored);
 
+    EXPECT_EQ(document->triangleCount(), 24u) << "two placements of a twelve-triangle box count 24 placed triangles";
+    const std::size_t instance_triangles = document->triangleCount() / document->partCount();
     fixture.view_->selectOccurrence(BrepStudioFixture::nodePath(2u), SelectionMode::Replace);
     const auto occurrence_result = export_selected(occurrence_path);
     EXPECT_EQ(occurrence_result.status(), vn::appfw::CommandStatus::Success)
       << occurrence_result.message().as_std_str();
-    EXPECT_EQ(load_triangles(occurrence_path), document->triangleCount())
+    EXPECT_EQ(load_triangles(occurrence_path), instance_triangles)
       << "one selected occurrence exports one instance's triangles";
 
     fixture.view_->clearSelection();
-    fixture.view_->selectBody(BrepBodyAddress{ BrepStudioFixture::nodePath(1u), vn::brep::PartId(1u),
+    fixture.view_->selectBody(PlacedBody{ BrepStudioFixture::nodePath(1u), vn::brep::PartId(1u),
                                                vn::brep::BodyId(1u) },
                               SelectionMode::Replace);
     const auto body_result = export_selected(body_path);
     EXPECT_EQ(body_result.status(), vn::appfw::CommandStatus::Success) << body_result.message().as_std_str();
-    EXPECT_EQ(load_triangles(body_path), document->triangleCount());
+    EXPECT_EQ(load_triangles(body_path), instance_triangles);
 
     fixture.view_->clearSelection();
     const auto face = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);

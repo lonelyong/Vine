@@ -76,18 +76,18 @@ void includeAllFaceEntries(vn::models::ModelSubset& subset, const vn::models::Mo
 }
 
 /**
- * @brief Resolves one placed body owner against the source and projection.
+ * @brief Resolves one placed body against the source and projection.
  *
  * @param assembly  Source assembly.
  * @param topology  Projection sidecar.
- * @param owner     Occurrence/part/body owner to resolve.
+ * @param owner     Placed body to resolve.
  * @param node_out  Receives the projected model node index.
  * @param body_out  Receives the body record.
  * @param reason    Receives a refusal reason.
  * @return true when the owner names a projected body of the source assembly.
  */
 bool resolveBodyOwner(const vn::brep::Assembly& assembly, const vn::brep::AssemblyTopology& topology,
-                      const vn::brep::ElementOwner& owner, std::uint32_t& node_out,
+                      const vn::brep::PlacedBody& owner, std::uint32_t& node_out,
                       vn::rptr<const vn::brep::AssemblyBodyRecord>& body_out, vn::String& reason)
 {
     const std::optional<std::uint32_t> node = topology.nodeIndex(owner.occurrence);
@@ -125,8 +125,8 @@ MeshExportModelResult buildMeshExportModel(const vn::brep::Assembly& assembly,
         result.reason = vn::String::fromUtf8("the document has no display projection");
         return result;
     }
-    if (!display.topology->matchesModel(*display.model)) {
-        result.reason = vn::String::fromUtf8("the display projection does not fit its source model");
+    if (!display.matches(assembly)) {
+        result.reason = vn::String::fromUtf8("the display projection does not match its source assembly");
         return result;
     }
 
@@ -212,7 +212,7 @@ MeshExportModelResult buildMeshExportModel(const vn::brep::Assembly& assembly,
             has_selection = true;
         }
 
-        for (const vn::brep::ElementOwner& owner : options.selection.bodies) {
+        for (const vn::brep::PlacedBody& owner : options.selection.bodies) {
             std::uint32_t                                node = 0u;
             vn::rptr<const vn::brep::AssemblyBodyRecord> body_record = nullptr;
             if (!resolveBodyOwner(assembly, topology, owner, node, body_record, result.reason)) {

@@ -542,7 +542,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             bool selected = false;
             if (view != nullptr) {
                 if (row.kind == RowKind::Body) {
-                    selected = view->selection().containsBody(BrepBodyAddress{ row.path, row.part, row.body });
+                    selected = view->selection().containsBody(PlacedBody{ row.path, row.part, row.body });
                 }
                 else {
                     selected = view->selection().containsOccurrence(row.path);
@@ -589,7 +589,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         const SelectionMode mode = vn::appfw::selectionModeFor(modifiers.testFlag(Qt::ControlModifier),
                                                                modifiers.testFlag(Qt::ShiftModifier));
         if (row->kind == RowKind::Body) {
-            view->selectBody(BrepBodyAddress{ row->path, row->part, row->body }, mode);
+            view->selectBody(PlacedBody{ row->path, row->part, row->body }, mode);
             anchor_path_ = row->path;
             syncSelection();
             return;

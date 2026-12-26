@@ -32,9 +32,9 @@ OccurrencePath path(const std::uint64_t occurrence)
     return OccurrencePath({ OccurrenceId(occurrence) });
 }
 
-BrepElementAddress address(const std::uint64_t occurrence, const ElementKind kind, const std::uint64_t element)
+ElementAddress address(const std::uint64_t occurrence, const ElementKind kind, const std::uint64_t element)
 {
-    return BrepElementAddress{ BrepElementOwner{ path(occurrence), PartId(1u), BodyId(1u) }, kind,
+    return ElementAddress{ PlacedBody{ path(occurrence), PartId(1u), BodyId(1u) }, kind,
                                ElementId(element) };
 }
 
@@ -99,9 +99,9 @@ TEST(BrepSelectionModelTest, ElementSelectionModesRetainOtherKindsAndDomainRules
     BrepSelection selection;
     selection.setActiveDomain(SelectionDomain::Face);
 
-    const BrepElementAddress face_a = address(1u, ElementKind::Face, 1u);
-    const BrepElementAddress face_b = address(1u, ElementKind::Face, 2u);
-    const BrepElementAddress edge_c = address(1u, ElementKind::Edge, 3u);
+    const ElementAddress face_a = address(1u, ElementKind::Face, 1u);
+    const ElementAddress face_b = address(1u, ElementKind::Face, 2u);
+    const ElementAddress edge_c = address(1u, ElementKind::Edge, 3u);
 
     SelectionChange change = selection.selectElement(face_a, SelectionMode::Replace);
     EXPECT_TRUE(elementSelectionChanged(change));
@@ -169,8 +169,8 @@ TEST(BrepSelectionModelTest, ElementSelectionModesRetainOtherKindsAndDomainRules
 TEST(BrepSelectionModelTest, RemoveNeverSwitchesDomainsOrClearsRetainedSets)
 {
     BrepSelection selection;
-    const BrepElementAddress face = address(1u, ElementKind::Face, 1u);
-    const BrepElementAddress edge = address(1u, ElementKind::Edge, 2u);
+    const ElementAddress face = address(1u, ElementKind::Face, 1u);
+    const ElementAddress edge = address(1u, ElementKind::Edge, 2u);
 
     selection.selectOccurrence(path(1u), SelectionMode::Replace);
     const SelectionChange absent = selection.selectElement(face, SelectionMode::Remove);
@@ -201,11 +201,11 @@ TEST(BrepSelectionModelTest, ElementStorageIsDeterministicAndRetargetsOnlyEdited
     selection.selectElement(address(1u, ElementKind::Face, 5u), SelectionMode::Add);
     selection.selectElement(address(1u, ElementKind::Face, 1u), SelectionMode::Add);
     selection.selectElement(address(1u, ElementKind::Face, 7u), SelectionMode::Add);
-    selection.selectElement(BrepElementAddress{ BrepElementOwner{ path(2u), PartId(2u), BodyId(1u) }, ElementKind::Face, ElementId(5u) },
+    selection.selectElement(ElementAddress{ PlacedBody{ path(2u), PartId(2u), BodyId(1u) }, ElementKind::Face, ElementId(5u) },
                             SelectionMode::Add);
     ASSERT_EQ(selection.count(ElementKind::Face), 5u);
 
-    const std::vector<BrepElementAddress> before = selection.selectedElements(ElementKind::Face);
+    const std::vector<ElementAddress> before = selection.selectedElements(ElementKind::Face);
     ASSERT_EQ(before.size(), 5u);
     EXPECT_EQ(before[0].owner.occurrence, path(1u));
     EXPECT_EQ(before[0].element, ElementId(1u));
@@ -221,11 +221,11 @@ TEST(BrepSelectionModelTest, ElementStorageIsDeterministicAndRetargetsOnlyEdited
                                                     { ElementId(5u), ElementId(6u) } },
       std::vector<ElementId>{ ElementId(7u) }, std::vector<ElementId>{ ElementId(8u) });
     const SelectionChange change = selection.retarget(
-      &map, PartId(1u), BodyId(1u), [](const BrepElementAddress&) { return true; });
+      &map, PartId(1u), BodyId(1u), [](const ElementAddress&) { return true; });
     EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.count(ElementKind::Face), 4u);
 
-    const std::vector<BrepElementAddress> after = selection.selectedElements(ElementKind::Face);
+    const std::vector<ElementAddress> after = selection.selectedElements(ElementKind::Face);
     ASSERT_EQ(after.size(), 4u);
     EXPECT_EQ(after[0].owner.occurrence, path(1u));
     EXPECT_EQ(after[0].element, ElementId(1u));
@@ -240,10 +240,10 @@ TEST(BrepSelectionModelTest, ElementStorageIsDeterministicAndRetargetsOnlyEdited
 
     const SelectionChange pruned = selection.retarget(
       nullptr, PartId(1u), BodyId(1u),
-      [](const BrepElementAddress& candidate) { return candidate.owner.part == PartId(2u); });
+      [](const ElementAddress& candidate) { return candidate.owner.part == PartId(2u); });
     EXPECT_TRUE(elementSelectionChanged(pruned));
     ASSERT_EQ(selection.count(ElementKind::Face), 1u);
-    const BrepElementAddress remaining = selection.selectedElements(ElementKind::Face).front();
+    const ElementAddress remaining = selection.selectedElements(ElementKind::Face).front();
     EXPECT_EQ(remaining.owner.part, PartId(2u));
     EXPECT_EQ(remaining.element, ElementId(5u));
 }
@@ -251,8 +251,8 @@ TEST(BrepSelectionModelTest, ElementStorageIsDeterministicAndRetargetsOnlyEdited
 TEST(BrepSelectionModelTest, BodySelectionIsExclusiveAndRemoveIsPure)
 {
     BrepSelection selection;
-    const BrepBodyAddress first{ path(1u), PartId(1u), BodyId(1u) };
-    const BrepBodyAddress second{ path(2u), PartId(1u), BodyId(1u) };
+    const PlacedBody first{ path(1u), PartId(1u), BodyId(1u) };
+    const PlacedBody second{ path(2u), PartId(1u), BodyId(1u) };
 
     selection.selectOccurrence(path(1u), SelectionMode::Replace);
     SelectionChange change = selection.selectBody(first, SelectionMode::Replace);
