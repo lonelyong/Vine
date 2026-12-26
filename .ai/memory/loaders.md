@@ -137,7 +137,9 @@ therefore never see them and are never forced to build them.
   `VCPKG_INSTALLED_DIR` (default `R:/vcpkg/installed`). With FetchContent still ON (`VN_USE_FETCHCONTENT` defaults
   to ON), the toolchain only supplies the find_package-based dependencies (OpenCASCADE, glslang, Vulkan); the
   zlib it installs would otherwise collide with the fetched zlib, which is why `vn_provide_zlib()` publishes a
-  GLOBAL `ZLIB::ZLIB` at the top level before the OpenCASCADE probe (see `cmake/VineZlib.cmake`).
+  GLOBAL `ZLIB::ZLIB` at the top level before the OpenCASCADE probe (see `cmake/VineZlib.cmake`). The fetched
+  `zlibstatic` is linked into shared libraries (IOBase, MeshIO), so `VineZlib.cmake` marks it
+  `POSITION_INDEPENDENT_CODE ON`; without that the link fails with `R_X86_64_PC32 ... recompile with -fPIC`.
   Why it cannot be called `vcpkg.json` again: it would re-resolve against `builtin-baseline` (opencascade
   resolves to 8.0.1#0) while the global install is 8.0.0#0; `overrides` can pin 8.0.0 back, but the dependency
   chain (`freetype` `libpng` `zlib` `brotli` `bzip2` `opengl*` `egl-registry` `vcpkg-cmake*`) is all newer in

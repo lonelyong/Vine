@@ -38,6 +38,8 @@ function(vn_provide_zlib)
     set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE) # No example executables.
     set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)     # zlib is baked into the modules; do not install it.
     FetchContent_MakeAvailable(zlib)
+    # zlibstatic is linked into the framework's shared libraries (IOBase, MeshIO), so it must be position independent.
+    set_target_properties(zlibstatic PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
     # Every find_package(ZLIB) below this point (libzip, assimp, FreeType's dependency check) must see the fetched
     # zlib: point the cache variables FindZLIB reads at zlibstatic, and let the GLOBAL target own the name so no
