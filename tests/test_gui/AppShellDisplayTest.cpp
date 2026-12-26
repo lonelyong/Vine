@@ -35,6 +35,7 @@
 #include <vine/models/TriangleMesh.hpp>
 
 #include "ModelDocument.hpp"
+#include "ModelDocumentOpeners.hpp"
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
 #include "commands/ShadingModeCommands.hpp"
@@ -49,7 +50,7 @@ namespace
 {
 
 /**
- * @brief The payload this case opens a model with: the plugin's openers forward to the same ModelDocument constructor.
+ * @brief The payload this case opens a model with; its opener goes through the product's one document door.
  */
 struct DisplayMeshPayload : public vn::Object {
     VN_OBJECT_META_DECL;
@@ -74,7 +75,7 @@ bool registerModelOpener(vn::appfw::DocumentManager& documents)
     return documents.registerOpener<DisplayMeshPayload>({
       .type_id = kModelType,
       .open    = [](const DisplayMeshPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          return std::make_unique<meshstudio::ModelDocument>(payload.name, payload.mesh);
+          return meshstudio::openModelDocument(payload.name, {}, meshstudio::singleMeshModel(payload.name, payload.mesh));
       },
     });
 }

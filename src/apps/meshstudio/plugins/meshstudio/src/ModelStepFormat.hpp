@@ -145,22 +145,7 @@ inline vn::appfw::DocumentFormatRegistration stepFormatRegistration(const vn::ap
     format.name       = vn::String(u8"step");
     format.extensions = { vn::String(u8"stp"), vn::String(u8"step") };
     format.read       = [config](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
-        if (!vn::appfw::isFileSource(source)) {
-            VN_LOGW("meshstudio: the step format reads file: sources only");
-            return nullptr;
-        }
-
-        ModelFileReadResult read = readModelFile(vn::appfw::fileSourcePath(source), stepTessellationOptions(config), std::move(progress));
-        if (read.model == nullptr) {
-            VN_LOGW("meshstudio: {}", read.reason.as_std_str());
-            return nullptr;
-        }
-
-        auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
-        payload->display_name = std::move(read.display_name);
-        payload->model        = std::move(read.model);
-        payload->topology_map = std::move(read.topology_map);
-        return payload;
+        return readModelFormatPayload(source, stepTessellationOptions(config), std::move(progress));
     };
     return format;
 }

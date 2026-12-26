@@ -2,10 +2,12 @@
 
 #include <cstddef>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
 
+#include <meshstudio/kit/ModelDocumentPayload.hpp>
 #include <meshstudio/kit/Operations.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/Object.hpp>
@@ -13,6 +15,7 @@
 #include <vine/appfw/Document.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/io/IoError.hpp>
+#include <vine/logging/Log.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/models/Mesh.hpp>
 #include <vine/models/Model.hpp>
@@ -222,6 +225,56 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::
 inline ModelFileReadResult readModelFile(const std::filesystem::path& path)
 {
     return readModelFile(path, vn::progress::ProgressRange{});
+}
+
+/**
+ * @brief Reads one file-format source and packages the result as the `model` type's kit payload.
+ *
+ * @details
+ * - This is the single format-`read` implementation: both the meshio formats and the STEP format turn a file source
+ *   into the kit payload through this call, so "a model file becomes a payload" has one spelling and one log policy
+ *   (`meshstudio.md` 2.17, 2.21). The payload carries the paired model/topology-map result; a refusal logs the read
+ *   diagnostic and returns null so the shell reports that no format accepted the source.
+ * - The source must be a `file` source; another scheme is refused before any reader is resolved.
+ *
+ * @param source            Document source to read.
+ * @param brep_tessellation Precision a B-rep input is meshed with; ignored by mesh formats.
+ * @param progress          Portion of the caller's progress scale; consumed by the call.
+ * @return The kit payload, or null when the source is unreadable or the read succeeded with no model.
+ */
+inline std::unique_ptr<vn::Object> readModelFormatPayload(const vn::appfw::DocumentSource& source,
+                                                          const vn::brep::TessellationOptions& brep_tessellation,
+                                                          vn::progress::ProgressRange progress)
+{
+    if (!vn::appfw::isFileSource(source)) {
+        VN_LOGW("meshstudio: a model format reads file: sources only");
+        return nullptr;
+    }
+
+    ModelFileReadResult read = readModelFile(vn::appfw::fileSourcePath(source), brep_tessellation, std::move(progress));
+    if (read.model == nullptr) {
+        VN_LOGW("meshstudio: {}", read.reason.as_std_str());
+        return nullptr;
+    }
+
+    auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
+    payload->display_name = std::move(read.display_name);
+    payload->model        = std::move(read.model);
+    payload->topology_map = std::move(read.topology_map);
+    return payload;
+}
+
+/**
+ * @brief readModelFormatPayload() with default B-rep tessellation options.
+ *
+ * @param source   Document source to read.
+ * @param progress Portion of the caller's progress scale; consumed by the call.
+ * @return The kit payload, or null on refusal.
+ */
+inline std::unique_ptr<vn::Object> readModelFormatPayload(const vn::appfw::DocumentSource& source,
+                                                          vn::progress::ProgressRange progress)
+{
+    return readModelFormatPayload(source, vn::brep::TessellationOptions{}, std::move(progress));
 }
 
 } // namespace meshstudio

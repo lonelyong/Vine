@@ -1,8 +1,8 @@
 #include "FrameSelectionCommand.hpp"
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/appfw/gui/CommandTarget.hpp>
 
+#include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
 
@@ -32,7 +32,7 @@ vn::appfw::CommandRequirements FrameSelectionCommand::requirements() const
 
 vn::async::Task<vn::appfw::CommandResult> FrameSelectionCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    auto* view = context != nullptr ? dynamic_cast<ModelRenderView*>(vn::appfw::gui::targetView(context->target())) : nullptr;
+    auto* view = targetRenderView(context);
     if (view == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No 3D view to frame the selection in"));
     }

@@ -249,19 +249,7 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
             format.extensions.push_back(vn::String::fromUtf8(extension.substr(1)));
         }
         format.read = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
-            if (!vn::appfw::isFileSource(source)) {
-                VN_LOGW("meshstudio: a model format reads file: sources only");
-                return nullptr;
-            }
-            ModelFileReadResult read = readModelFile(vn::appfw::fileSourcePath(source), std::move(progress));
-            if (read.model == nullptr) {
-                VN_LOGW("meshstudio: {}", read.reason.as_std_str());
-                return nullptr;
-            }
-            auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
-            payload->display_name = std::move(read.display_name);
-            payload->model        = std::move(read.model);
-            return payload;
+            return readModelFormatPayload(source, std::move(progress));
         };
         format.write = [mesh_format](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {
             const auto* payload = vn::obj_cast<meshstudio::kit::ModelDocumentPayload>(&content);

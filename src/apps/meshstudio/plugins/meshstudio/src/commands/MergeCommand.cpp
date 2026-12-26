@@ -58,7 +58,7 @@ vn::async::Task<vn::appfw::CommandResult> MergeCommand::execute(vn::appfw::Comma
 {
     ModelDocument* document = targetModel(context);
     if (document == nullptr || document->model() == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
+        co_return noModelDocument();
     }
 
     bool                 selection_scope = true;
@@ -71,7 +71,7 @@ vn::async::Task<vn::appfw::CommandResult> MergeCommand::execute(vn::appfw::Comma
     kit::MergeOptions options;
     options.scope = selection_scope ? kit::MergeScope::Selection : kit::MergeScope::Model;
 
-    auto* view = context != nullptr ? dynamic_cast<ModelRenderView*>(vn::appfw::gui::targetView(context->target())) : nullptr;
+    auto* view = targetRenderView(context);
 
     std::vector<std::uint32_t> roots;
     if (selection_scope) {

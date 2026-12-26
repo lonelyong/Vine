@@ -47,11 +47,12 @@ inline std::size_t meshTriangleCount(const vn::models::Mesh& mesh)
  * @brief 模型查看器的文档：一份已经解析好的模型（节点树 + 网格 + 材质），外加"它是谁"。
  *
  * 文档只拿**数据**，不碰渲染：视图（把文档变成屏幕上的东西）是文档的消费者，由宿主在窗口就绪之后建 —— 见
- * appfw-document-model.md 3.1.5 的分工。把载荷变成这个对象的活儿在打开器里（MeshStudioPlugin 登记的那两个）。
+ * appfw-document-model.md 3.1.5 的分工。把载荷变成这个对象的活儿在打开器里（`ModelDocumentOpeners.hpp`）。
  *
  * 文档持的是 `models::Model` 而不是一个摊平的网格：**结构是模型的一部分**（节点变换、多部件、每部件材质），
  * 摊平发生在视图那一侧（`sceneFromModel` 把节点树变成场景节点），文档不该先把信息丢掉再让视图去猜。内存载荷
- * （一个网格）由第二个构造函数**包成单节点模型**，于是两种载荷在文档里只有一种形状。
+ * （一个网格）由打开器用 `singleMeshModel()` **包成单节点模型**，于是两种载荷在文档里只有一种形状
+ * （`ModelDocumentOpeners.hpp` 的 `openModelDocument()` 是唯一的文档门）。
  *
  * 类型 id 是 `"model"`（kTypeId）：查看器**一种文档类型吃多种载荷**（内存网格 / 磁盘上的网格文件）。编辑器要
  * 把 mesh 与 b-rep 分成两个类型（操作逻辑不同），那只是登记方式不同 —— 框架不需要为这两种应用分叉。
@@ -76,7 +77,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
       : name_(std::move(name))
     {
         installSlot(std::move(model), std::move(topology_map));
-        count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
+        recount();
     }
 
     /**
@@ -95,33 +96,6 @@ class ModelDocument : public vn::appfw::ContentDocument {
       : ModelDocument(std::move(name), std::move(model), std::move(topology_map))
     {
         setSource(std::move(source));
-    }
-
-    /**
-     * @brief 造一份只有**一个网格**的模型文档（内存载荷那条路）。
-     *
-     * 网格被包成一个单节点、单位变换、单个 entry 的 `models::Model`：文档对外只有"一个模型"这一种形状，
-     * 视图因此不需要为两种载荷写两套。
-     *
-     * @param name 显示名。
-     * @param mesh 解析好的网格；可以为空（空模型）。
-     */
-    ModelDocument(vn::String name, vn::sptr<vn::models::TriangleMesh> mesh)
-      : name_(std::move(name))
-    {
-        if (mesh != nullptr) {
-            auto                    model = vn::make_shared<vn::models::Model>();
-            vn::models::Model::Node node;
-            node.name   = name_;
-            node.meshes = { 0U };
-            vn::models::Model::Entry entry;
-            entry.mesh = std::move(mesh);
-            model->setNodes({ std::move(node) });
-            model->setMeshes({ std::move(entry) });
-            model->setRoot(0U);
-            slot_.model = std::move(model);
-        }
-        count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
     }
 
   public:
@@ -297,7 +271,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
         if (update == TopologyUpdate::Invalidate) {
             slot_.topology_map.reset();
         }
-        count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
+        recount();
         vn::appfw::ContentDocument::commitChange();
     }
 
@@ -328,7 +302,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
     {
         installSlot(std::move(model), std::move(topology_map));
         ++revision_;
-        count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
+        recount();
         vn::appfw::ContentDocument::adoptContent();
     }
 
@@ -357,6 +331,12 @@ class ModelDocument : public vn::appfw::ContentDocument {
         }
         slot_          = ModelSlot{ std::move(model), std::move(topology_map) };
         parts_by_node_ = supplied_topology;
+    }
+
+    /// Refreshes the cached counts after a slot installation or a committed edit.
+    void recount()
+    {
+        count(slot_.model.get(), parts_by_node_, vertices_, triangles_, parts_);
     }
 
     /**

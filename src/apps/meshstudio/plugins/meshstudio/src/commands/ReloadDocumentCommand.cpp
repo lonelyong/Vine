@@ -67,8 +67,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
 
     ModelDocument* document = targetModel(context);
     if (document == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("meshstudio", "No model document is open"));
+        co_return noModelDocument();
     }
 
     const vn::appfw::DocumentSource source = document->source();

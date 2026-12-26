@@ -54,7 +54,7 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
 {
     ModelDocument* document = targetModel(context);
     if (document == nullptr || document->model() == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
+        co_return noModelDocument();
     }
 
     kit::NormalsOptions options;
@@ -64,9 +64,8 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
 
     // The operation rewrites only the normal channel, so the topology map's element spans stay valid across its one
     // announcement; the other mesh edits keep the conservative invalidation policy.
-    co_return commitModelEdit(kit::generateNormals(*document->model(), options), [document] {
-        document->commitChange(ModelDocument::TopologyUpdate::Preserve);
-    });
+    co_return commitModelEdit(*document, kit::generateNormals(*document->model(), options),
+                              ModelDocument::TopologyUpdate::Preserve);
 }
 
 } // namespace meshstudio

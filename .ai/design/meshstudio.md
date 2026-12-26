@@ -442,8 +442,8 @@ the headless `convert` chain - run the same operations.**
   `DocumentManager::open(&payload)` and, when it wants the new document selected, `setCurrent()`; a plugin that
   writes a format for `model` registers it through `DocumentManager::registerFormat()` with `read` returning a
   `ModelDocumentPayload` and `write` receiving one (appfw-document-model.md 2.12). MeshStudio registers the meshio
-  formats for `model` the same way (`read` = `readModelFile()` -> `ModelDocumentPayload`; `write` = `kit::exportModel`
-  over the content payload); the shell's `open_document` is the open flow (suffix -> `readerForExtension()`,
+  formats for `model` the same way (`read` = `readModelFormatPayload()` -> `ModelDocumentPayload`; `write` =
+  `kit::exportModel` over the content payload); the shell's `open_document` is the open flow (suffix -> `readerForExtension()`,
   worker read, `openFormatPayload()` + `setCurrent()`), and `reload_document` resolves the format by the document
   source's suffix (`readerForExtension()`), reads on a worker and adopts the payload's model into the existing
   document.
@@ -493,6 +493,39 @@ the headless `convert` chain - run the same operations.**
   config key and no document. The solid's lifetime is the call: `loadModel()` creates its loader locally, clears its
   cache right after `tessellateToModel()`, and returns the paired model and optional topology map. The read band's range goes to the loader,
   which decides how its parse and OCCT translation divide it (`meshio-brepio-design.md` 2.7).
+
+### 2.22 The product plugin is layered by subject: document, selection, scene, highlight, view
+
+- **What**: the meshstudio plugin keeps one owner per subject, all header-only product code:
+  - **Data**: `ModelDocument` is the only content owner (paired slot, counts, revision, change broadcast); `ModelRead`
+    owns the single "a model file becomes a viewer model" rule (`readModelFile()`), the viewer acceptance rule
+    (`prepareModelForViewer()`) and the one format-read packaging (`readModelFormatPayload()`);
+    `ModelDocumentOpeners.hpp` exposes the one document door `openModelDocument()`, which every payload opener and
+    format payload passes through (`singleMeshModel()` wraps a memory mesh into the one model shape).
+    `ModelPayloads.hpp` carries values only.
+  - **Interaction**: `ModelSelection` owns the complete headless selection state (active pick kind, node, triangle
+    set, face/edge bitsets, topology-map pairing) and the point/element domain rules; every mutation returns a
+    `SelectionChange`; `ModelPickTool` owns click/key routing. `ModelRenderView` only installs the tool, resolves a
+    hit through the display map, forwards selection operations, and turns `SelectionChange` into its public
+    signals, highlight refresh and frame request.
+  - **Rendering**: `ModelDisplay` partitions model entries into face/edge placements; `ModelElements` maps
+    placements to element addresses and plans `None`/`All`/`Partial` highlights; `ModelScene` builds the face/edge
+    roots, node tables, base materials and depth/line states; `ModelHighlight` owns every scene mutation of
+    highlighting (overlays, per-leaf bindings, restore) and its caches.
+  - **Editing**: `ModelCommandSupport.hpp` owns the command-side target casts (`targetModel()`,
+    `targetRenderView()`), the standard no-document refusal (`noModelDocument()`) and the one
+    `OperationResult` -> command-answer mapping `commitModelEdit()` (with an explicit `TopologyUpdate` overload);
+    commands keep only their declaration, parameters and kit call.
+- **Why**: `G1`, `G5`, `G11`, `G12` - before this split one 1,800-line view owned scene construction, material
+  policy, selection state, domain transitions, highlight overlays and signal interpretation, while document creation
+  and format reading each repeated the acceptance and payload steps. One subject per type makes a change land in one
+  file, makes the headless rules testable without Qt or a render backend, and makes the view a presentation adapter
+  rather than a second state owner.
+- **Boundary**: these are product-internal headers, not framework types (`G8`); `ModelSelection` is headless and
+  knows neither Qt nor graphics, `ModelHighlight`/`ModelScene` know graphics scene facts but not documents or
+  widgets, and only `ModelRenderView` touches the render control and emits view signals. No document, model or
+  framework API changes for this split; existing `ModelRenderView` public methods and signals keep their contracts
+  (`clearSelection()` clears every selection domain and keeps the active pick kind).
 
 ## 3. Features
 
@@ -587,10 +620,12 @@ the headless `convert` chain - run the same operations.**
   linked by the commands, the opener and the suites; `ModelDocument.hpp` is the plugin's own header, beside the
   files that construct it. Each command registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes
   the module's queue when the product plugin loads. `smoothNormals()` is the one implementation of the smooth-normal channel: `generate_normals`, the
-  reduced result of `simplify` and both payload openers' "a source without normals still needs some to be drawn" all
-  call it. The file payload (`openMeshFilePayload`) and the memory payload (`openMeshPayload`) are two doors of that
-  one rule, because the built-in SMOOTH content stage reads vertex location 1 unconditionally: a mesh without normals
-  would leave the stage with an input the geometry cannot satisfy, and the Vulkan pipeline would not be created.
+  reduced result of `simplify` and the document door's "a source without normals still needs some to be drawn" all
+  call it. The file payload (`openMeshFilePayload`) and the memory payload (`openMeshPayload`) are two payload
+  openers that both delegate to `openModelDocument()` (`ModelDocumentOpeners.hpp`), the one door applying the viewer
+  acceptance and normal rule, because the built-in SMOOTH content stage reads vertex location 1 unconditionally: a
+  mesh without normals would leave the stage with an input the geometry cannot satisfy, and the Vulkan pipeline would
+  not be created.
 - **Constraints**: `C8`.
 - **Requirements**: `R8`.
 - **Acceptance**: `T4`, `T5`, `T10`.
@@ -810,19 +845,24 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | Interface | Contract | Notes |
 | --- | --- | --- |
 | `ModelDocument` | mutable model, optional paired `brep::TopologyMap`, slot `revision()`, `commitChange` / `commitChange(TopologyUpdate)`, `replaceModel`, dirty state | the paired content owner; a map that fails `brep::TopologyMap::matchesModel()` is discarded on installation, `commitChange()` invalidates the topology map by default, `commitChange(Preserve)` keeps it for channel-only edits, and element selection is paired with the map instance; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
+| `openModelDocument` / `singleMeshModel` | `(name, source, model, topology_map)` or a memory mesh -> `ModelDocument` through the one acceptance door | every payload opener and format payload calls `openModelDocument()`, which applies `prepareModelForViewer()` once; `ModelDocumentOpeners.hpp` |
+| `readModelFormatPayload` | `(source, tessellation, progress)` -> the `model` type's kit payload | the single format-`read` implementation for meshio and STEP; `ModelRead.hpp` |
+| `ModelSelection` / `SelectionChange` | headless selection state: active `PickKind`, node, `TriangleRef` set, face/edge bit sets, topology pairing; each mutator returns changed facts | owns the point/element domain rules and opening kind; `ModelSelection.hpp`; no Qt or graphics dependency |
+| `ModelScene` / `ModelHighlight` | scene builder (roots, node tables, placements, display map, depth/line state) and highlight pass (per-leaf material bindings, overlays, restore) | product rendering internals split out of the view; `ModelScene.hpp`, `ModelHighlight.hpp` |
 | `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
 | `LoadedModelPayload` + `openLoadedModelPayload` | an already-read `model + topology map` pair (`brep::TessellatedModel` fields), its display name and its source; the opener re-applies the viewer's acceptance rule and creates the `ModelDocument` without touching a file | the earlier worker-half payload; the open flow's format `read` returns `ModelDocumentPayload` instead |
 | `ModelDocumentPayload` + `openModelDocumentPayload` | a plugin's paired `Model` + optional `TopologyMap` and its display name; the opener refuses a null model, applies `prepareModelForViewer()` and builds the `ModelDocument` with no source | the public creation entry (`2.20`), opened by `DocumentManager::open(&payload)`; the same payload is what the `model` type's `content` callback returns | <!-- drift-ok -->
 | `ModelStepFormat.hpp` | `registerStepPrecision(ConfigRegistry&)`, `stepTessellationOptions(const ConfigManager*)`, `stepFormatRegistration(const ConfigManager*)` | plugin-private header: the `step` format (readable only) and its two precision settings; header-only so `test_gui` drives the same functions the plugin registers |
-| `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state; survives a rebuild, cleared when the part is gone |
-| `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a `(entry, triangle)` set, or empty | view state; cleared on every content change |
+| `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state owned by `ModelSelection`; survives a rebuild, cleared when the part is gone; `clearSelection()` clears every selection domain and keeps the active kind |
+| `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a `(entry, triangle)` set, or empty | view state owned by `ModelSelection`; cleared on every content change |
 | `ModelRenderView::triangleSelectionChanged` | `Signal<ModelRenderView&>` | the triangle selection changed |
 | `ModelRenderView::activePickKind` / `setActivePickKind` / `elementSelection` / `elementDisplayMap` / `activePickKindChanged` | one active `PickKind`, headless face/edge bitsets, derived display map, change signal | B-rep element selection state; keys `1`-`4` (Part/Face/Edge/Triangle) and the panel combo switch kinds; switching between `Face`/`Edge` retains both bitsets, switching domains clears the inactive domain's selection |
 | `ModelRenderView::selectElement` / `clearElementSelection` / `selectAllVisibleElements` / `elementSelectionChanged` | toggle/clear/select-all element addresses and signal changes | `Ctrl+A`/chord path; element selection clears node/triangle selection and only accepts a tessellated element with a visible placement; highlight is per-placement `None`/`All`/`Partial` with coalesced partial spans (`brep-display.md` 2.7) |
 | `ModelRenderView::setNodeVisible` / `isNodeVisible` | hide or show a node's subtree | view state; never dirties the document |
 | `ModelRenderView::frameNode` | index -> bool | aims the camera at that node's world box |
 | `ModelRenderView::selectionChanged` | `Signal<ModelRenderView&>` | the panel follows the selection through it |
-| `ModelRenderView` | rebuilds its scene on `changed` | one view per document |
+| `ModelRenderView` | rebuilds its scene on `changed`; wires `ModelPickTool`, `ModelScene`, `ModelSelection` and `ModelHighlight` to render control and public signals | one view per document; thin presentation adapter for the product modules (`2.22`) |
+| `ModelCommandSupport.hpp` | `targetModel` / `targetRenderView` / `noModelDocument` / `commitModelEdit` (default or explicit `TopologyUpdate`) | one command-side target and outcome vocabulary (`2.22`) |
 | `ModelInfoPanel` | re-reads counts on `changed` | follows the current document |
 
 ### 4.4 Console front end
@@ -1146,6 +1186,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T34 | a STEP file reads into one solid node over bounded face/edge chunk entries with a paired `brep::TopologyMap` and normals, the solid is released inside the load, `convert` reads a STEP input, and the format registers for `model` only by its suffixes when the backend is present | `MeshOperationsTest.ReadsAStepFileIntoOneSolidNodeWithATopologyMap`, `MeshOperationsTest.ConvertsAStepInputToStl`, `MeshOperationsTest.CancellingAStepLoadAnswersCancelled`; `MeshStudioStepTest.AReadStepModelCarriesChunksAndATopologyMap`, `MeshStudioStepTest.TheStepFormatRegistersForTheModelTypeAndResolvesByItsSuffixes` |
 | T35 | the precision configured before the open reaches the tessellation, and the settings register with the brep defaults | `MeshOperationsTest.ReadsAStepFileWithThePrecisionItIsGiven`, `MeshStudioStepTest.TheReaderUsesThePrecisionSetBeforeTheOpen`, `MeshStudioStepTest.ThePrecisionSettingsAreRegisteredWithBrepDefaults` |
 | T36 | a stop requested inside the OCCT translation of a STEP read answers `Cancelled` from the load band | `MeshOperationsTest.CancellingAStepLoadDuringTheTranslationAnswersCancelled` |
+| T37 | the headless selection state applies the point/element domain rules with one change value and pairs/resets element selection across topology-map sync | `ModelSelectionTest.PointAndElementDomainsStayExclusiveWhileFaceAndEdgeBitsetsRetain`, `ModelSelectionTest.TopologySyncPairsSelectionAndAppliesTheOpeningKind` |
 
 ## 9. Status and Evolution
 
@@ -1182,6 +1223,11 @@ read goes through `kit::loadModel()` (`BrepLoader`, which reports the STEP parse
 progress and observes the stop through the read band's range, + `tessellateToModel()`, the `BrepShape` released before returning), the precision comes
 from `meshstudio.step.deflection` / `meshstudio.step.angle` registered in the Settings window, and `convert` reads a
 STEP input through the same loader.
+
+The product plugin is layered by subject (`2.22`): `ModelDocument`/`ModelRead`/`ModelDocumentOpeners.hpp` own data and
+one document door, `ModelSelection` owns all headless selection state and domain rules, `ModelScene`/`ModelHighlight`
+own scene building and highlight resources, `ModelPickTool` owns click/key routing, and `ModelRenderView` only wires
+the render control and public signals; `ModelCommandSupport.hpp` gives commands one target/refusal/commit vocabulary.
 
 ### 9.2 Known gaps
 
@@ -1240,6 +1286,11 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   with `{type, input: sourceText}`), moves `reload_document` onto `readerForExtension()` + `read` + the document's
   adopt path, and removes the type's `open_entry` (the readable formats are its open door - the shell's Open page
   lists it while it has a readable format with a file suffix).
+
+- Product-internal module split (2026-12-26): `ModelSelection.hpp`, `ModelScene.hpp`, `ModelHighlight.hpp` and
+  `ModelPickTool.hpp` were extracted from `ModelRenderView.hpp`; `openModelDocument()` and
+  `readModelFormatPayload()` became the single document-creation and format-read doors. These are header-only
+  product modules: no framework, kit ABI, payload or command declaration changed.
 
 ## 10. References
 

@@ -33,7 +33,7 @@ vn::appfw::CommandRequirements DeleteTrianglesCommand::requirements() const
 
 vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    auto* view = context != nullptr ? dynamic_cast<ModelRenderView*>(vn::appfw::gui::targetView(context->target())) : nullptr;
+    auto* view = targetRenderView(context);
     if (view == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No 3D view to take the triangle selection from"));
     }
@@ -45,7 +45,7 @@ vn::async::Task<vn::appfw::CommandResult> DeleteTrianglesCommand::execute(vn::ap
 
     ModelDocument* document = targetModel(context);
     if (document == nullptr || document->model() == nullptr) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, vn::appfw::translate("meshstudio", "No model document is open"));
+        co_return noModelDocument();
     }
 
     // The view clears its triangle selection in the rebuild this announces: the ordinals renumbered.

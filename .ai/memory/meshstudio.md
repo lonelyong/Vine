@@ -14,10 +14,12 @@
 - The plugin's open chain: `ModelRead.hpp` owns "a file becomes a viewer model" (`readModelFile()` plus the one
   acceptance rule `prepareModelForViewer()`: at least one entry drawing triangles through `Mesh::triangleCount()`
   (so `QuadMesh`/`MixedMesh` pass), smooth normals where missing, and the `kLoaderShare` 0.9/0.1 split;
-  `ModelFileReadResult` also carries the optional `brep::TopologyMap`); `ModelDocumentOpeners.hpp` owns the three
-  document doors and passes `{model, topology_map}` into `ModelDocument`'s paired slot. Commands include
-  `ModelRead.hpp`, not the opener header. STEP opens request edges too (`stepTessellationOptions`), so B-rep models
-  display face and line chunks.
+  `ModelFileReadResult` also carries the optional `brep::TopologyMap`) and the one format-read packaging
+  `readModelFormatPayload()`. `ModelDocumentOpeners.hpp` owns the ONE document door `openModelDocument()`, which
+  every payload opener and format payload calls (applying `prepareModelForViewer()` once) and passes
+  `{model, topology_map}` into `ModelDocument`'s paired slot; `singleMeshModel()` wraps a memory mesh into the one
+  model shape. Commands include `ModelRead.hpp`, not the opener header. STEP opens request edges too
+  (`stepTessellationOptions`), so B-rep models display face and line chunks.
 - `ModelDocument::installSlot()` rejects a structurally mismatched topology map via
   `brep::TopologyMap::matchesModel()` (span entry/count must fit the paired mesh's triangle/segment count) and
   discards it with a warning instead of resolving stale records. The part-count policy stays node-based once a
@@ -36,9 +38,12 @@
 - An in-place edit's ANSWER has one home: `commitModelEdit()` (`commands/ModelCommandSupport.hpp`) reads
   `kit::OperationResult` as the command result (not implemented -> `NotApplicable`, refusal -> `Failed`, `ok` with
   nothing done -> `Success` carrying the kit's message, changed -> `Success` after ONE announcement); the
-  two-argument overload's announcement is `ModelDocument::commitChange()`. `generate_normals` and `delete_triangles`
-  use it as-is; `simplify` (the install band opens BEFORE the commit) and `merge` (the produced node is selected
-  AFTER the rebuild) pass their own `announce` instead of copying the mapping (`meshstudio.md` 2.5 / T29).
+  default announcement is `ModelDocument::commitChange()` (invalidate topology) and the three-argument overload
+  takes an explicit `TopologyUpdate` (`generate_normals` uses `Preserve`). `delete_triangles` uses the default;
+  `simplify` (the install band opens BEFORE the commit) and `merge` (the produced node is selected AFTER the
+  rebuild) pass their own `announce`. The same header owns `targetModel()`, `targetRenderView()` and the standard
+  `noModelDocument()` refusal, so command bodies do not repeat target casts or the missing-document result
+  (`meshstudio.md` 2.5 / 2.22 / T29).
 
 - **A launched file is opened by `open_document`, after the boot**: `MeshStudioPlugin::subscribeLaunchedFiles()`
   connects to `Application::bootFinished()` (`load()` calls it only inside its `Widgets` branch and the helper does
@@ -59,20 +64,27 @@
   over the caller's range (never from a step's message, per ADR-2026-12-05 `D14`) and answers not-ok, and the command
   maps its own `context->isCancelled()` to `Cancelled` (exit 130) before the failure mapping
   (`meshstudio.md` C16 / T32).
-- **B-rep selection is view state with two selection domains**: `Part`/`Triangle` (node or `TriangleRef` set)
-  and `Face`/`Edge` (topology-map bitsets); selecting in one domain clears the other, while switching between
-  `Face` and `Edge` keeps both bitsets. A topology-backed document opens in `Face` (a solid is one node, so a click
-  must address a face); a topology-less model keeps `Part`, and losing the map returns an element mode to `Part`. The
-  structure panel carries a pick-kind combo and a selection readout (`selected / total` for elements); keys `1`-`4`
-  (top row or numpad) switch Part/Face/Edge/Triangle through `ModelRenderView::handleKey()` and
-  `activePickKindChanged`. Selection is paired with the `TopologyMap` instance, so a `Preserve` edit/scene rebuild
-  keeps it and a map replacement, invalidation or discarded mismatch clears it. Partial highlight spans coalesce
-  adjacent selected ranges; highlight bindings are cached per leaf in the view and built as `MaterialInstance`s over
-  the base material, preserving culling/alpha for both element and node highlight. The split face/edge scenes wrap
-  the face root in a `StateNode` with negative `PolygonOffset{-1,-2}` (reverse-Z pushes faces away) and the edge root
-  in a `StateNode` with `DepthState{test=true, write=false, compare=LessEqual}` and `lineWidth=1.5`, so visible
-  edges draw over coincident face boundaries while hidden edges stay occluded; face overlays in that split scene use
-  `PolygonOffset{-1,-1}` between the base face (`-1,-2`) and the zero-offset edge.
+- **Plugin layering (2026-12-26)**: `ModelSelection` owns the complete headless selection state (active pick
+  kind, node, triangles, face/edge bitsets, topology pairing) and point/element domain rules, returning
+  `SelectionChange`; `ModelPickTool` owns click/key routing; `ModelScene` builds face/edge roots, node tables,
+  placements, display map and the depth/line state; `ModelHighlight` owns highlight bindings, overlays and restore;
+  `ModelRenderView` is the thin adapter wiring render control/lifecycle and emitting public signals. `ModelElements`
+  keeps the display map/highlight planner and `ModelDisplay` the face/edge partition. No Qt or graphics dependency
+  enters `ModelSelection`.
+- **B-rep selection is view state with two selection domains**: `ModelSelection` holds `Part`/`Triangle` (node or
+  `TriangleRef` set) and `Face`/`Edge` (topology-map bitsets); selecting in one domain clears the other, while
+  switching between `Face` and `Edge` keeps both bitsets. A topology-backed document opens in `Face` (a solid is one
+  node, so a click must address a face); a topology-less model keeps `Part`, and losing the map returns an element
+  mode to `Part`. The structure panel carries a pick-kind combo and a selection readout (`selected / total` for
+  elements); keys `1`-`4` (top row or numpad) switch Part/Face/Edge/Triangle through
+  `ModelRenderView::handleKey()` and `activePickKindChanged`. Selection is paired with the `TopologyMap` instance,
+  so a `Preserve` edit/scene rebuild keeps it and a map replacement, invalidation or discarded mismatch clears it.
+  Partial highlight spans coalesce adjacent selected ranges; `ModelHighlight` caches bindings per leaf and builds
+  `MaterialInstance`s over the base material, preserving culling/alpha for element and node highlight.
+  `ModelScene` wraps the split face root with `PolygonOffset{-1,-2}` (reverse-Z pushes faces away) and the edge
+  root with `DepthState{test=true, write=false, compare=LessEqual}` and `lineWidth=1.5`, so visible edges draw
+  over coincident face boundaries while hidden edges stay occluded; face overlays use `PolygonOffset{-1,-1}`
+  between the base face (`-1,-2`) and the zero-offset edge.
 - **STEP opens through the `model` type's readable `step` format (`stp`, `step`)**, registered only while
   `vn::brepio::BrepLoader::supportedExtensions()` is non-empty. `ModelStepFormat.hpp` (header-only so `test_gui` drives it)
   owns the registration, the precision keys `meshstudio.step.deflection` / `meshstudio.step.angle` (product tab
