@@ -296,7 +296,7 @@ class OccurrenceId {
  *   same shared assembly definition instanced twice yields two distinct paths even though the occurrence ids inside
  *   the definition are the same.
  */
-class OccurrencePath {
+class VN_BREP_API OccurrencePath {
   public:
     /// Constructs the root/empty path.
     OccurrencePath() = default;
@@ -346,7 +346,7 @@ class OccurrencePath {
 };
 
 /// Hash of an `OccurrencePath` for display-map and visibility lookup tables.
-struct OccurrencePathHash {
+struct VN_BREP_API OccurrencePathHash {
     /**
      * @brief Hashes one occurrence path.
      *
