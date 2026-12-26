@@ -165,7 +165,7 @@ class VN_BREP_API AssemblyTopology {
      * @param model Model to test against; borrowed.
      * @return true when every structural reference resolves.
      */
-    [[nodiscard]] VN_BREP_API bool matchesModel(const vn::models::Model& model) const;
+    [[nodiscard]] bool matchesModel(const vn::models::Model& model) const;
 
   private:
     std::vector<AssemblyBodyRecord> bodies_;
