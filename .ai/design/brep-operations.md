@@ -2,7 +2,7 @@
 
 > **Status**: current (all three interfaces, both branches and the OpenCASCADE bodies are in place; the backend branch
 > is verified in a build with OpenCASCADE 8.0.2, see 9.1)
-> **Last verified**: 2026-12-25
+> **Last verified**: 2026-12-26
 > **Scope**: `src/base/brep`: where the runtime operations on a B-rep live (tessellation into a model, building a
 > solid from a primitive, and booleans later) and what their contract is.
 > Excludes the data definition of `BrepShape` (see `graphics-geometry.md` §3.5), STEP/IGES reading and writing (see
@@ -66,11 +66,14 @@ model are the same kind of operation, and they share one module, one link and on
 | Module | Responsibility | Depends on | OpenCASCADE |
 |---|---|---|---|
 | `vn::Geometry` | shape data: `Shape` / `Mesh` / `Primitive` / `BrepShape` (a bare handle) | Math, Core | untouched |
-| `vn::Brep` | runtime operations: tessellation into a model, `makeBrep`, booleans later | Geometry, Models | optional, PRIVATE |
-| `vn::BrepIO` | files: reading and writing STEP/IGES/BREP | Runtime, Geometry, Crypto, IOBase | optional, PRIVATE |
+| `vn::Brep` | runtime operations: tessellation into a model, `makeBrep`, editable source/assembly projection, booleans later | Geometry, Models | optional, PRIVATE |
+| `vn::BrepIO` | files: reading and writing STEP/IGES/BREP, including the XCAF assembly read | Brep (public source values), Runtime, Geometry, Crypto, IOBase | optional, PRIVATE |
 
-`Brep` and `BrepIO` are siblings and do not depend on each other: one owns operations, the other owns files. That
-satisfies `G1` (one boundary per responsibility) and `G5` (an expected change stays inside the module).
+`Brep` owns runtime operations and the editable source values; `BrepIO` depends on `Brep` because its public
+assembly read returns the immutable `brep::Assembly` value. `Brep` does not depend on `BrepIO`, so the
+dependency stays one-way (loaders above base). That satisfies `G1` (one boundary per responsibility) and `G5`
+(an expected change stays inside the module). The `XCAF` modules are linked PRIVATE only for the product-aware
+reader (`vn_link_opencascade(... XCAF)`); OCCT still never propagates to a consumer.
 
 **Why `src/base` (G2, G5)**: the criterion is "the lowest layer that suffices", not "is there a third-party
 dependency" - `crypto` in `base` pulls in wolfSSL, `iobase` builds zlib, `window` uses platform APIs, `crash` uses
@@ -236,7 +239,9 @@ flowchart LR
   record with no span and never renumbers later elements. Extraction tasks work over bounded face/edge ranges rather
   than one task per element. Chunk budgets are display-model policy values, not mesh-format constants or public ABI
   values, and no placement, scaling or material is applied. Failure is a null `TessellatedModel`: no backend, no
-  shape, both element options false, or nothing asked for produced geometry.
+  shape, both element options false, or nothing asked for produced geometry. The editable source, assembly tree,
+  `deleteFaces` and `tessellateToAssembly()` projection are defined in `brep-source.md`; this page keeps the runtime
+  operation contract they share.
 
 ## 3. Features
 
@@ -438,7 +443,9 @@ tessellation; both sides were verified on one machine.
 The rendering path is connected: a `BrepShape` is tessellated into a paired `TessellatedModel` by
 `tessellateToModel()`, whose model is one solid node over bounded face/edge chunk entries; the product display builder
 partitions face chunks into the opaque scene and line chunks into the product-owned forward-only scene, each placement
-sharing its chunk mesh's buffers. `graphics::sceneFromModel()` still converts an ordinary model, model entry by entry;
+sharing its chunk mesh's buffers. The editable assembly projection, per-body `TessellationCache` and edit contracts
+built over the same tessellation worker live in `brep-source.md` (`Tessellation.hpp` also carries the cache and the
+three-argument `tessellateToAssembly()`). `graphics::sceneFromModel()` still converts an ordinary model, model entry by entry;
 the graphics image links no `vn::Brep` - element identity lives in the `brep::TopologyMap` sidecar consumed by the
 product.
 

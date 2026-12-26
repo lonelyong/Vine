@@ -1,0 +1,655 @@
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include <QString>
+
+#include <vine/Ptr.hpp>
+#include <vine/String.hpp>
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandManager.hpp>
+#include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/gui/CentralDocumentHost.hpp>
+#include <vine/appfw/gui/CommandTarget.hpp>
+#include <vine/appfw/gui/DocumentViewRegistry.hpp>
+#include <vine/appfw/MainThreadDispatcher.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/brep/Edit.hpp>
+#include <vine/brep/Source.hpp>
+#include <vine/brep/Construction.hpp>
+#include <vine/brep/Tessellation.hpp>
+#include <vine/brepio/BrepExporter.hpp>
+#include <vine/brepio/BrepFormat.hpp>
+#include <vine/graphics/Geometry.hpp>
+#include <vine/graphics/Group.hpp>
+#include <vine/graphics/Scene.hpp>
+#include <vine/io/IoError.hpp>
+#include <vine/models/Box.hpp>
+#include <vine/models/BrepShape.hpp>
+#include <vine/windowing/InputEvent.hpp>
+
+#include "BrepDocument.hpp"
+#include "BrepDocumentOpeners.hpp"
+#include "BrepElements.hpp"
+#include "BrepRead.hpp"
+#include "BrepRenderView.hpp"
+#include "BrepStructurePanel.hpp"
+#include "commands/DeleteFaceCommand.hpp"
+#include "commands/BrepFrameSelectionCommand.hpp"
+#include "commands/RedoEditCommand.hpp"
+#include "commands/BrepReloadDocumentCommand.hpp"
+#include "commands/UndoEditCommand.hpp"
+
+namespace
+{
+
+using namespace brepstudio;
+
+struct BoxScene {
+    vn::sptr<const vn::brep::Assembly>       assembly;
+    vn::sptr<const vn::brep::TessellatedAssembly> display;
+};
+
+BoxScene makeBoxScene(const int instance_count, const double spacing = 4.0)
+{
+    vn::models::Box box(2.0f, 2.0f, 2.0f);
+    box.setName(vn::String::fromUtf8("box body"));
+    const vn::sptr<vn::models::BrepShape> shape = vn::brep::makeBrep(box);
+    if (shape == nullptr) {
+        return {};
+    }
+    const vn::sptr<const vn::brep::Body> body = vn::brep::makeBrepBody(shape);
+    if (body == nullptr) {
+        return {};
+    }
+    const auto part = vn::make_shared<vn::brep::Part>(vn::String::fromUtf8("part"),
+                                                          std::vector<vn::sptr<const vn::brep::Body>>{ body });
+
+    std::vector<vn::brep::Node> nodes(static_cast<std::size_t>(instance_count) + 1u);
+    nodes[0].name = vn::String::fromUtf8("assembly");
+    for (int index = 0; index < instance_count; ++index) {
+        nodes[0].children.push_back(static_cast<std::uint32_t>(index + 1));
+        vn::brep::Node& node = nodes[static_cast<std::size_t>(index + 1)];
+        node.name                = vn::String::fromUtf8(index == 0 ? "first" : "second");
+        node.part                = 0u;
+        if (instance_count > 1) {
+            node.transform.element(0, 3) = (static_cast<double>(index) - (static_cast<double>(instance_count) - 1.0) / 2.0) * spacing;
+        }
+    }
+    std::vector<vn::sptr<const vn::brep::Part>> parts{ part };
+    auto assembly = vn::make_shared<vn::brep::Assembly>(0u, std::move(nodes), std::move(parts));
+
+    vn::brep::TessellationOptions options;
+    options.edges = true;
+    auto display = vn::brep::tessellateToAssembly(*assembly, options);
+    return BoxScene{ std::move(assembly), std::move(display) };
+}
+
+class BrepStudioFixture {
+  public:
+    BrepStudioFixture()
+      : host_(documents_, views_, *window_.dockPanelManager())
+    {
+        vn::appfw::DocumentTypeRegistration type;
+        type.type_id = BrepDocument::kTypeId;
+        EXPECT_TRUE(documents_.registerType(type));
+        EXPECT_TRUE(documents_.registerOpener<brepstudio::kit::BrepDocumentPayload>({
+          .type_id = BrepDocument::kTypeId,
+          .open    = [](const brepstudio::kit::BrepDocumentPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+              return openBrepDocumentPayload(payload);
+          },
+        }));
+        EXPECT_TRUE(views_.registerView(BrepDocument::kTypeId, &createBrepRenderView));
+        for (vn::appfw::DocumentFormatRegistration& format :
+             brepFormatRegistrations(vn::String(BrepDocument::kTypeId), brepDisplayOptions())) {
+            EXPECT_TRUE(documents_.registerFormat(format));
+        }
+    }
+
+    void attachView()
+    {
+        ASSERT_NE(document_, nullptr);
+        ASSERT_TRUE(documents_.setCurrent(document_));
+        view_ = dynamic_cast<BrepRenderView*>(host_.currentView());
+        ASSERT_NE(view_, nullptr);
+        view_->activate();
+        scene_view_ = view_->renderControl()->view();
+        ASSERT_NE(scene_view_, nullptr);
+        const auto camera = scene_view_->camera();
+        ASSERT_NE(camera, nullptr);
+        camera->lookAt(vn::math::Vec3d(0.0, 0.0, 10.0), vn::math::Vec3d(0.0, 0.0, 0.0), vn::math::Vec3d(0.0, 1.0, 0.0));
+        camera->setPerspective(30.0, 0.1, 100.0);
+        camera->setAspect(1.0);
+        scene_view_->resize(400, 400, 1.0);
+    }
+
+    BrepDocument* open(BoxScene scene)
+    {
+        brepstudio::kit::BrepDocumentPayload payload;
+        payload.display_name = vn::String::fromUtf8("box scene");
+        payload.assembly     = std::move(scene.assembly);
+        payload.display      = std::move(scene.display);
+        document_            = dynamic_cast<BrepDocument*>(documents_.open(&payload));
+        attachView();
+        return document_;
+    }
+
+    BrepDocument* openFormat(const std::filesystem::path& path, const char8_t* format)
+    {
+        document_ = dynamic_cast<BrepDocument*>(
+          documents_.openFormat(vn::String(BrepDocument::kTypeId), vn::String(format), vn::appfw::fileSource(path)));
+        attachView();
+        return document_;
+    }
+
+    static void click(BrepRenderView& view, const double x, const double y,
+                      const vn::windowing::ModifierKey modifiers = vn::windowing::ModifierKey::None)
+    {
+        auto scene_view = view.renderControl()->view();
+        vn::windowing::MouseEvent press;
+        press.button    = vn::windowing::MouseButton::Left;
+        press.modifiers = modifiers;
+        press.x         = x;
+        press.y         = y;
+        press.pressed   = true;
+        scene_view->pushEvent(press);
+        vn::windowing::MouseEvent release = press;
+        release.pressed                   = false;
+        scene_view->pushEvent(release);
+    }
+
+    static void selectAll(BrepRenderView& view)
+    {
+        auto scene_view = view.renderControl()->view();
+        vn::windowing::KeyEvent key;
+        key.code      = vn::windowing::KeyCode::A;
+        key.modifiers = vn::windowing::ModifierKey::Control;
+        key.pressed   = true;
+        scene_view->pushEvent(key);
+    }
+
+    static void pressKey(BrepRenderView& view, const vn::windowing::KeyCode code)
+    {
+        auto                     scene_view = view.renderControl()->view();
+        vn::windowing::KeyEvent key;
+        key.code    = code;
+        key.pressed = true;
+        scene_view->pushEvent(key);
+    }
+
+    static void collectGeometries(const vn::graphics::Node& node, std::vector<const vn::graphics::Geometry*>& out)
+    {
+        if (const auto* geometry = dynamic_cast<const vn::graphics::Geometry*>(&node)) {
+            out.push_back(geometry);
+            return;
+        }
+        if (const auto* group = dynamic_cast<const vn::graphics::Group*>(&node)) {
+            for (const auto& child : group->children()) {
+                if (child != nullptr) {
+                    collectGeometries(*child, out);
+                }
+            }
+        }
+    }
+
+    static int warmGeometries(const vn::graphics::Scene& scene)
+    {
+        if (scene.root() == nullptr) {
+            return 0;
+        }
+        std::vector<const vn::graphics::Geometry*> geometries;
+        collectGeometries(*scene.root(), geometries);
+        int warm = 0;
+        for (const vn::graphics::Geometry* geometry : geometries) {
+            if (!geometry->material().empty() &&
+                geometry->material().resolved().base_color.r > geometry->material().resolved().base_color.b) {
+                ++warm;
+            }
+        }
+        return warm;
+    }
+
+    static std::size_t geometryCount(const vn::graphics::Scene& scene)
+    {
+        if (scene.root() == nullptr) {
+            return 0u;
+        }
+        std::vector<const vn::graphics::Geometry*> geometries;
+        collectGeometries(*scene.root(), geometries);
+        return geometries.size();
+    }
+
+    static std::optional<BrepElementAddress> firstAddress(const BrepRenderView& view, ElementKind kind,
+                                                          std::uint32_t node)
+    {
+        const BrepDisplayMap& map = view.elementDisplayMap();
+        const auto placements     = map.placements();
+        for (std::uint32_t index = 0u; index < placements.size(); ++index) {
+            if (placements[index].kind != kind || placements[index].node != node) {
+                continue;
+            }
+            for (const BrepDisplayRange& range : map.placementRanges(index)) {
+                if (range.address.kind == kind) {
+                    return range.address;
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
+    static std::optional<BrepElementAddress> addressOf(const BrepRenderView& view, ElementKind kind,
+                                                       std::uint32_t node, vn::brep::ElementId element)
+    {
+        const BrepDisplayMap& map = view.elementDisplayMap();
+        const auto placements     = map.placements();
+        for (std::uint32_t index = 0u; index < placements.size(); ++index) {
+            if (placements[index].kind != kind || placements[index].node != node) {
+                continue;
+            }
+            for (const BrepDisplayRange& range : map.placementRanges(index)) {
+                if (range.address.kind == kind && range.address.element == element) {
+                    return range.address;
+                }
+            }
+        }
+        return std::nullopt;
+    }
+
+  public:
+    vn::appfw::DocumentManager          documents_;
+    vn::appfw::gui::DocumentViewRegistry views_;
+    vn::appfw::gui::MainWindow          window_;
+    vn::appfw::gui::CentralDocumentHost host_;
+    BrepDocument*                       document_   = nullptr;
+    BrepRenderView*                     view_       = nullptr;
+    vn::sptr<vn::graphics::SceneView>   scene_view_ = nullptr;
+};
+
+} // namespace
+
+TEST(BrepStudioTest, AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    ASSERT_EQ(document->faceCount(), 6u);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
+    const auto scene = fixture.scene_view_->scene();
+    ASSERT_NE(scene, nullptr);
+    EXPECT_EQ(BrepStudioFixture::warmGeometries(*scene), 1) << "the partial selection overlay is the warm geometry";
+    EXPECT_EQ(BrepStudioFixture::geometryCount(*scene), 2u) << "base leaf plus one overlay";
+
+    BrepStudioFixture::selectAll(*fixture.view_);
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), document->faceCount());
+    EXPECT_EQ(BrepStudioFixture::geometryCount(*scene), 1u) << "Ctrl+A creates no per-element overlay";
+    EXPECT_EQ(BrepStudioFixture::warmGeometries(*scene), 1) << "the all-selected placement switches material";
+}
+
+TEST(BrepStudioTest, HiddenPlacementsAreNotPickableAndBecomePickableWhenShown)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    fixture.view_->setNodeVisible(1u, false);
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 0u)
+      << "a hidden placement must not be pickable through the scene picker";
+    EXPECT_FALSE(fixture.view_->selectedNode().has_value());
+
+    fixture.view_->setNodeVisible(1u, true);
+    BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
+}
+
+TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    fixture.view_->setActivePickKind(PickKind::Edge);
+    BrepStudioFixture::click(*fixture.view_, 117.0, 200.0);
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Edge), 1u)
+      << "edge picking uses the generic line query on the edge scene";
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 0u);
+
+    const auto edge_scene = fixture.view_->renderControl()->viewerOptions().recipe.transparent;
+    ASSERT_NE(edge_scene, nullptr);
+    EXPECT_EQ(BrepStudioFixture::geometryCount(*edge_scene), 2u);
+    EXPECT_EQ(BrepStudioFixture::warmGeometries(*edge_scene), 1);
+
+    BrepStudioFixture::selectAll(*fixture.view_);
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Edge), document->edgeCount());
+    EXPECT_EQ(BrepStudioFixture::geometryCount(*edge_scene), 1u);
+
+    BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D2);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D1);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
+    EXPECT_TRUE(fixture.view_->elementSelection().elementsEmpty());
+
+    BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D3);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Edge);
+    fixture.view_->clearSelection();
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Edge) << "clearSelection keeps the active pick kind";
+}
+
+TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    EXPECT_EQ(document->revision(), 0u);
+    EXPECT_FALSE(document->isDirty());
+    EXPECT_FALSE(document->canUndo());
+    EXPECT_FALSE(document->canRedo());
+
+    const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId removed = body->topology().face(0u);
+    const vn::brep::ElementId kept    = body->topology().face(1u);
+    const kit::AssemblyEditResult edited =
+      document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u));
+    ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+    ASSERT_TRUE(edited.changed);
+    EXPECT_EQ(document->revision(), 1u);
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_TRUE(document->canUndo());
+    EXPECT_FALSE(document->canRedo());
+    EXPECT_EQ(document->faceCount(), 5u);
+    ASSERT_TRUE(document->lastElementTransition().has_value());
+    EXPECT_TRUE(document->lastElementTransition()->elements.wasDeleted(removed));
+    EXPECT_EQ(document->lastElementTransition()->elements.mapped(kept), kept);
+    ASSERT_NE(document->display(), nullptr);
+    EXPECT_EQ(document->display()->topology->bodies()[0].topology_map->faceCount(), 5u);
+
+    // A stale id and an all-face request are refused without touching revision, history or dirty state.
+    const kit::AssemblyEditResult stale =
+      document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u));
+    EXPECT_FALSE(stale.ok);
+    EXPECT_EQ(document->revision(), 1u);
+    EXPECT_EQ(document->undoDepth(), 1u);
+    EXPECT_TRUE(document->isDirty());
+
+    std::vector<vn::brep::ElementId> all_faces;
+    const auto new_body = document->assembly()->parts()[0]->bodies()[0];
+    for (const vn::brep::ElementId id : new_body->topology().faces()) {
+        all_faces.push_back(id);
+    }
+    const kit::AssemblyEditResult all = document->deleteFaces(0u, 0u, all_faces);
+    EXPECT_FALSE(all.ok);
+    EXPECT_EQ(document->faceCount(), 5u);
+    EXPECT_EQ(document->revision(), 1u);
+
+    EXPECT_TRUE(document->undo());
+    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_EQ(document->revision(), 2u);
+    EXPECT_FALSE(document->isDirty());
+    EXPECT_TRUE(document->canRedo());
+    EXPECT_FALSE(document->lastElementTransition().has_value());
+
+    EXPECT_TRUE(document->redo());
+    EXPECT_EQ(document->faceCount(), 5u);
+    EXPECT_EQ(document->revision(), 3u);
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_FALSE(document->canRedo());
+    EXPECT_EQ(document->undoDepth(), 1u);
+
+    BoxScene fresh = makeBoxScene(1);
+    EXPECT_TRUE(document->adoptSource(std::move(fresh.assembly), std::move(fresh.display)));
+    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_EQ(document->revision(), 4u);
+    EXPECT_FALSE(document->isDirty());
+    EXPECT_FALSE(document->canUndo());
+    EXPECT_FALSE(document->canRedo());
+    EXPECT_FALSE(document->adoptSource({}, {}));
+    EXPECT_EQ(document->revision(), 4u);
+    EXPECT_EQ(document->faceCount(), 6u);
+}
+
+TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    EXPECT_EQ(document->partCount(), 2u);
+    EXPECT_EQ(document->bodyCount(), 1u);
+    EXPECT_EQ(document->faceCount(), 6u);
+
+    const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId removed = body->topology().face(0u);
+    const vn::brep::ElementId kept    = body->topology().face(1u);
+
+    const auto kept_node1 = BrepStudioFixture::addressOf(*fixture.view_, ElementKind::Face, 1u, kept);
+    const auto removed_node2 = BrepStudioFixture::addressOf(*fixture.view_, ElementKind::Face, 2u, removed);
+    ASSERT_TRUE(kept_node1.has_value());
+    ASSERT_TRUE(removed_node2.has_value());
+    EXPECT_EQ(kept_node1->part, removed_node2->part);
+    EXPECT_EQ(kept_node1->body, removed_node2->body);
+    EXPECT_NE(kept_node1->node, removed_node2->node);
+
+    fixture.view_->setActivePickKind(PickKind::Face);
+    fixture.view_->selectElement(*kept_node1, false);
+    fixture.view_->selectElement(*removed_node2, true);
+    ASSERT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 2u);
+
+    const kit::AssemblyEditResult edited =
+      document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u));
+    ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+    EXPECT_EQ(document->faceCount(), 5u);
+    EXPECT_EQ(document->bodyCount(), 1u);
+    ASSERT_NE(document->display(), nullptr);
+    EXPECT_EQ(document->display()->topology->bodies()[0].topology_map->faceCount(), 5u);
+    ASSERT_EQ(document->model()->nodes().size(), 3u);
+    EXPECT_EQ(document->model()->nodes()[1].meshes, document->model()->nodes()[2].meshes)
+      << "both instances still share the edited definition's chunk entries";
+
+    // The deleted face address dropped; the kept face address survived through the element map.
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
+    const auto remaining = fixture.view_->elementSelection().selectedElements(ElementKind::Face);
+    ASSERT_EQ(remaining.size(), 1u);
+    EXPECT_EQ(remaining.front().node, 1u);
+    EXPECT_EQ(remaining.front().element, kept);
+
+    EXPECT_TRUE(document->undo());
+    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_FALSE(document->isDirty());
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u)
+      << "undo reconciles selection by source id instead of stale ordinals";
+    EXPECT_TRUE(document->redo());
+    EXPECT_EQ(document->faceCount(), 5u);
+}
+
+TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<DeleteFaceCommand>(vn::String(u8"delete_face")));
+    ASSERT_TRUE(commands.registerCommand<UndoEditCommand>(vn::String(u8"undo_edit")));
+    ASSERT_TRUE(commands.registerCommand<RedoEditCommand>(vn::String(u8"redo_edit")));
+    ASSERT_TRUE(commands.registerCommand<FrameSelectionCommand>(vn::String(u8"frame_selection")));
+
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&fixture.window_);
+    ASSERT_EQ(vn::appfw::gui::targetView(target), fixture.view_);
+
+    EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"delete_face"), target).status(),
+              vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"undo_edit"), target).status(),
+              vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"redo_edit"), target).status(),
+              vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"frame_selection"), target).status(),
+              vn::appfw::CommandStatus::NotApplicable);
+
+    const auto face = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
+    ASSERT_TRUE(face.has_value());
+    fixture.view_->selectElement(*face, false);
+    ASSERT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
+
+    const auto deleted = commands.executeCommandAndWait(vn::String(u8"delete_face"), target);
+    EXPECT_EQ(deleted.status(), vn::appfw::CommandStatus::Success) << deleted.message().as_std_str();
+    EXPECT_EQ(document->faceCount(), 5u);
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_TRUE(fixture.view_->elementSelection().elementsEmpty());
+
+    const auto undone = commands.executeCommandAndWait(vn::String(u8"undo_edit"), target);
+    EXPECT_EQ(undone.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_FALSE(document->isDirty());
+
+    const auto redone = commands.executeCommandAndWait(vn::String(u8"redo_edit"), target);
+    EXPECT_EQ(redone.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(document->faceCount(), 5u);
+    EXPECT_TRUE(document->isDirty());
+
+    fixture.view_->selectNode(1u);
+    const auto framed = commands.executeCommandAndWait(vn::String(u8"frame_selection"), target);
+    EXPECT_EQ(framed.status(), vn::appfw::CommandStatus::Success);
+}
+
+TEST(BrepStudioTest, StructurePanelShowsTreePickKindReadoutAndHidesElements)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    BrepStructurePanel panel;
+    panel.follow(fixture.documents_, fixture.window_);
+    ASSERT_EQ(panel.rowCount(), 5);
+    EXPECT_EQ(panel.rowText(0), QStringLiteral("assembly"));
+    EXPECT_EQ(panel.rowKind(0), QStringLiteral("Assembly"));
+    EXPECT_EQ(panel.rowText(1), QStringLiteral("first"));
+    EXPECT_EQ(panel.rowKind(1), QStringLiteral("Part"));
+    EXPECT_EQ(panel.rowText(2), QStringLiteral("box body"));
+    EXPECT_EQ(panel.rowKind(2), QStringLiteral("Body"));
+    EXPECT_EQ(panel.rowText(3), QStringLiteral("second"));
+    EXPECT_EQ(panel.rowKind(3), QStringLiteral("Part"));
+    EXPECT_EQ(panel.rowText(4), QStringLiteral("box body"));
+    EXPECT_EQ(panel.rowKind(4), QStringLiteral("Body"));
+    EXPECT_FALSE(panel.rowChecked(2)) << "a shared body row has no independent placement visibility checkbox";
+    EXPECT_EQ(panel.pickKindText(), QStringLiteral("Face"));
+
+    panel.setPickKind(PickKind::Part);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
+    panel.setPickKind(PickKind::Face);
+    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+
+    panel.clickRow(2);
+    ASSERT_TRUE(fixture.view_->selectedNode().has_value());
+    EXPECT_EQ(*fixture.view_->selectedNode(), 1u) << "a body row selects its owning part-instance node";
+    EXPECT_TRUE(panel.rowSelected(1));
+    EXPECT_FALSE(panel.rowSelected(2));
+    panel.setPickKind(PickKind::Face);
+
+    const auto face = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
+    ASSERT_TRUE(face.has_value());
+    fixture.view_->selectElement(*face, false);
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 12 faces selected"))) << panel.selectedText().toStdString();
+
+    BrepStudioFixture::selectAll(*fixture.view_);
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 12u);
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("12 / 12 faces selected"))) << panel.selectedText().toStdString();
+
+    panel.toggleRow(1, false);
+    EXPECT_FALSE(fixture.view_->isNodeVisible(1u));
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 6u)
+      << "hiding an instance drops its hidden face addresses";
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("6 / 12 faces selected"))) << panel.selectedText().toStdString();
+}
+
+TEST(BrepStudioTest, ReloadDocumentReplacesContentOrLeavesItUnchanged)
+{
+    if (vn::brepio::BrepLoader::supportedExtensions().empty()) {
+        GTEST_SKIP() << "reload needs the B-rep backend";
+    }
+    BrepStudioFixture fixture;
+
+    const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_reload_test.step";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    const vn::sptr<vn::models::BrepShape> shape = vn::brep::makeBrep(vn::models::Box(2.0f, 2.0f, 2.0f));
+    ASSERT_NE(shape, nullptr);
+    ASSERT_EQ(vn::brepio::BrepExporter().exportAs(*shape, vn::brepio::BrepFormat::Step, path), vn::io::IoError::Ok);
+
+    BrepDocument* document = fixture.openFormat(path, u8"step");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(document->source().valid());
+    EXPECT_EQ(document->format().as_std_str(), std::string("step"));
+    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_FALSE(document->isDirty());
+
+    // `reload_document` resolves its reader through the execution context's application manager; this case opens its
+    // document in a local manager for isolation, so the product type and readable formats must also be known there.
+    auto* app_documents = vn::appfw::Application::current() != nullptr
+                            ? vn::appfw::Application::current()->documentManager()
+                            : nullptr;
+    ASSERT_NE(app_documents, nullptr);
+    if (!app_documents->isTypeRegistered(vn::String(BrepDocument::kTypeId))) {
+        vn::appfw::DocumentTypeRegistration type;
+        type.type_id = BrepDocument::kTypeId;
+        ASSERT_TRUE(app_documents->registerType(type));
+    }
+    for (const vn::appfw::DocumentFormatRegistration& format :
+         brepFormatRegistrations(vn::String(BrepDocument::kTypeId), brepDisplayOptions())) {
+        if (!app_documents->findFormat(format.type_id, format.name).has_value()) {
+            ASSERT_TRUE(app_documents->registerFormat(format));
+        }
+    }
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<ReloadDocumentCommand>(vn::String(u8"reload_document")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&fixture.window_);
+    ASSERT_EQ(vn::appfw::gui::targetView(target), fixture.view_);
+
+    const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId removed = body->topology().face(0u);
+    ASSERT_TRUE(document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u)).ok);
+    ASSERT_EQ(document->faceCount(), 5u);
+    ASSERT_TRUE(document->isDirty());
+
+    const auto reload = [&]() {
+        return vn::appfw::MainThreadDispatcher::runToCompletion(
+          commands.executeCommandAsync(vn::String(u8"reload_document"), target));
+    };
+    const auto reloaded = reload();
+    EXPECT_EQ(reloaded.status(), vn::appfw::CommandStatus::Success) << reloaded.message().as_std_str();
+    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_FALSE(document->isDirty());
+    EXPECT_FALSE(document->canUndo());
+    EXPECT_GT(fixture.view_->nodeCount(), 0u);
+
+    const vn::sptr<const vn::brep::Body> reloaded_body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId reloaded_removed = reloaded_body->topology().face(0u);
+    ASSERT_TRUE(document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&reloaded_removed, 1u)).ok);
+    const std::uint64_t revision_before_failed_reload = document->revision();
+    std::filesystem::remove(path, ignored);
+
+    const auto failed = reload();
+    EXPECT_NE(failed.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_EQ(document->faceCount(), 5u);
+    EXPECT_EQ(document->revision(), revision_before_failed_reload);
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_TRUE(document->canUndo());
+}

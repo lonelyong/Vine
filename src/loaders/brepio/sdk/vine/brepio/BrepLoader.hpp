@@ -8,6 +8,7 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
+#include <vine/brep/Source.hpp>
 #include <vine/crypto/ByteSequenceFingerprint.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/io/IoError.hpp>
@@ -22,11 +23,12 @@ VN_BREPIO_NS_BEGIN
  * @brief Loads boundary-representation models (STEP, IGES, B-rep).
  *
  * @details
- * - Both entries answer a vn::io::Result: the solid on success, the failure class otherwise.
+ * - Every entry answers a vn::io::Result: the value on success, the failure class otherwise.
  * - A build without the OpenCASCADE backend keeps this contract but cannot open anything: supportedExtensions() is
  *   empty and every load answers IoError::Unsupported. formatFromPath() still names the format - the format is a
  *   fact, the ability to read it is not.
- * - Loaded solids are cached by content fingerprint, so loading the same file again reuses what was built before.
+ * - Loaded solids and immutable assembly sources are cached by content fingerprint, so loading the same file again
+ *   reuses what was built before.
  * - Both entries take a `vn::progress::ProgressRange`: a STEP parse reports the bytes OCCT's scanner pulls through
  *   the stream, the translation reports OCCT's own progress, and both observe the range's cancellation - while an
  *   empty range is unobserved, so a caller with no progress bar runs one code path (`meshstudio.md` 2.16).
@@ -97,9 +99,46 @@ class VN_BREPIO_API BrepLoader {
     [[nodiscard]] vn::io::Result<vn::sptr<vn::models::BrepShape>> load(std::istream& in, BrepFormat format,
                                                                         vn::progress::ProgressRange portion = {});
 
+    /**
+     * @brief Loads a B-rep assembly source from a file.
+     *
+     * @details
+     * - STEP is read through the XCAF product path so product/assembly labels, component references, names and
+     *   instance transforms survive; repeated references share a `brep::Part` and its bodies. IGES uses the same
+     *   XCAF reader when the format has product structure; BREP and files without product structure become one
+     *   synthetic part over bodies from their top-level solids/shells.
+     * - The source snapshot is immutable and cached by content fingerprint like `load()`. A later edit creates a new
+     *   source snapshot and never mutates a cached one. Progress and cancellation follow the shape load path.
+     *
+     * @param file_path File to read; its extension selects the format.
+     * @param portion   Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
+     * @return The assembly source, or a failure class (`Unsupported` without backend/format, `NotFound`, `IoFailure`,
+     *         `InvalidData`, `Cancelled`).
+     */
+    [[nodiscard]] vn::io::Result<vn::sptr<const vn::brep::Assembly>> loadAssembly(
+      const std::filesystem::path& file_path, vn::progress::ProgressRange portion = {});
+
+    /**
+     * @brief Loads a B-rep assembly source from a stream.
+     *
+     * @details
+     * - The format is mandatory because a stream carries no extension. Bytes are drained once with cancellation and
+     *   fingerprinted for the same content cache as the path entry; STEP/BREP streams are parsed through the XCAF /
+     *   shape reader, while an IGES stream follows the existing backend rule (OCCT 8 has no IGES stream read).
+     *
+     * @param in      Stream to parse; read to its end or until @p portion is cancelled.
+     * @param format  Format to parse as; `BrepFormat::Unknown` is refused with `Unsupported`.
+     * @param portion Where this read reports on the caller's scale, consumed by the call; empty = unobserved.
+     * @return The assembly source, or a failure class (see the path entry).
+     */
+    [[nodiscard]] vn::io::Result<vn::sptr<const vn::brep::Assembly>> loadAssembly(
+      std::istream& in, BrepFormat format, vn::progress::ProgressRange portion = {});
+
   private:
     /// Solids already built, keyed by the content fingerprint of the file they came from.
     vn::runtime::InMemoryCache<vn::crypto::ByteSequenceFingerprint, vn::sptr<vn::models::BrepShape>> cache_;
+    /// Immutable assembly sources already built, keyed by the content fingerprint they came from.
+    vn::runtime::InMemoryCache<vn::crypto::ByteSequenceFingerprint, vn::sptr<const vn::brep::Assembly>> assembly_cache_;
 };
 
 VN_BREPIO_NS_END

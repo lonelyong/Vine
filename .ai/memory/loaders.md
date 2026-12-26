@@ -36,6 +36,12 @@ therefore never see them and are never forced to build them.
   entry, its content is produced by `exportAs(stream)` (**the whole thing in memory**, generated on first
   pull, `rewind()` replays it).
 - brepio: `find_package(OpenCASCADE CONFIG QUIET)` links optionally (PRIVATE: `TKDESTEP` `TKDEIGES` `TKXSBase` `TKBRep`
+- **brepio depends on `vn::Brep` (PUBLIC) for `Assembly`**, and its XCAF assembly reader needs
+  `vn_link_opencascade(... XCAF)` (`TKXCAF` `TKCAF` `TKLCAF` `TKCDF`, all PRIVATE). The read creates/transfers/closes
+  one `XCAFApp_Application` document per call with auto-naming disabled, maps XCAF labels/components/names/locations
+  into `brep::Assembly`, and splits a compound's top-level solids/shells into bodies under one shared part.
+  `BrepLoader::loadAssembly()` caches immutable source snapshots separately from the shape cache; `clearCache()`
+  clears both. STEP/IGES streams still use OCCT's stream rules (IGES stream read fails in OCCT 8).
   `TKTopAlgo` `TKernel` `TKMath`) and defines `VN_BREPIO_HAS_OCCT` only when found; in a build without it
   `supportedExtensions()` is empty, reads and writes return `Unsupported`, and `formatFromPath()` still answers.
   OCCT 8's stream read is `ReadStream(fileName, stream)` (no single-argument form); the path entry goes through

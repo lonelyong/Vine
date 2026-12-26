@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/brepstudio/icons">
+        <file alias="reload.svg">icons/reload.svg</file>
+        <file alias="undo.svg">icons/undo.svg</file>
+        <file alias="redo.svg">icons/redo.svg</file>
+        <file alias="delete.svg">icons/delete.svg</file>
+        <file alias="frame.svg">icons/frame.svg</file>
+    </qresource>
+</RCC>

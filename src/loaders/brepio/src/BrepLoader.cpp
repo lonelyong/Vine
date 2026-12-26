@@ -3,9 +3,14 @@
 #include <array>
 #include <cstdint>
 #include <exception>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 #include <vine/progress/ProgressScope.hpp>
 
@@ -19,12 +24,30 @@
 #    include <BRepTools.hxx>
 #    include <BRep_Builder.hxx>
 #    include <IFSelect_ReturnStatus.hxx>
+#    include <IGESCAFControl_Reader.hxx>
 #    include <IGESControl_Reader.hxx>
 #    include <Message_ProgressIndicator.hxx>
 #    include <Message_ProgressRange.hxx>
+#    include <NCollection_Sequence.hxx>
+#    include <STEPCAFControl_Reader.hxx>
 #    include <STEPControl_Reader.hxx>
+#    include <TCollection_AsciiString.hxx>
+#    include <TCollection_ExtendedString.hxx>
+#    include <TDF_Label.hxx>
+#    include <TDF_Tool.hxx>
+#    include <TDocStd_Document.hxx>
+#    include <TDataStd_Name.hxx>
+#    include <TopAbs_ShapeEnum.hxx>
+#    include <TopExp_Explorer.hxx>
+#    include <TopLoc_Location.hxx>
+#    include <TopoDS.hxx>
+#    include <TopoDS_Iterator.hxx>
 #    include <TopoDS_Shape.hxx>
+#    include <XCAFApp_Application.hxx>
+#    include <XCAFDoc_DocumentTool.hxx>
+#    include <XCAFDoc_ShapeTool.hxx>
 #    include <XSControl_Reader.hxx>
+#    include <gp_Trsf.hxx>
 #endif
 
 VN_BREPIO_NS_BEGIN
@@ -417,6 +440,584 @@ TopoDS_Shape readShapeFromStream(std::istream& in, std::uint64_t byte_length, Br
 }
 
 /**
+ * @brief Converts an OpenCASCADE location into a column-vector 4x4 matrix.
+ *
+ * @param location Location to convert; borrowed.
+ * @return The transform in the models/brep matrix convention.
+ */
+vn::math::Mat4d matrixFromLocation(const TopLoc_Location& location)
+{
+    const gp_Trsf transformation = location.Transformation();
+    vn::math::Mat4d matrix;
+    for (int row = 1; row <= 3; ++row) {
+        for (int column = 1; column <= 4; ++column) {
+            matrix.element(static_cast<std::size_t>(row - 1), static_cast<std::size_t>(column - 1)) =
+              transformation.Value(row, column);
+        }
+    }
+    return matrix;
+}
+
+/**
+ * @brief Reads a label's UTF-8 name from its XCAF `TDataStd_Name` attribute.
+ *
+ * @param label Label to read; borrowed.
+ * @return The name, or an empty string when the label carries none.
+ */
+vn::String nameOfLabel(const TDF_Label& label)
+{
+    occ::handle<TDataStd_Name> attribute;
+    if (!label.FindAttribute(TDataStd_Name::GetID(), attribute) || attribute.IsNull()) {
+        return {};
+    }
+    const TCollection_ExtendedString& text = attribute->Get();
+    const int                         length = text.Length();
+    if (length <= 0) {
+        return {};
+    }
+    return vn::String::fromUtf16(text.ToExtString(), static_cast<std::size_t>(length));
+}
+
+/**
+ * @brief Returns a stable string key for one TDF label inside one document.
+ *
+ * @param label Label to key; borrowed.
+ * @return The label entry as UTF-8/ASCII bytes.
+ */
+std::string labelKey(const TDF_Label& label)
+{
+    TCollection_AsciiString entry;
+    TDF_Tool::Entry(label, entry);
+    return std::string(entry.ToCString());
+}
+
+/**
+ * @brief Reports whether a shape carries at least one face or edge.
+ *
+ * @param shape Shape to inspect; borrowed.
+ * @return true when the shape has drawable/topological elements.
+ */
+bool hasElements(const TopoDS_Shape& shape)
+{
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        return true;
+    }
+    for (TopExp_Explorer edges(shape, TopAbs_EDGE); edges.More(); edges.Next()) {
+        return true;
+    }
+    return false;
+}
+
+/**
+ * @brief Splits a shape container into body shapes at its solid/shell boundaries.
+ *
+ * @details
+ * - A compound or compsolid is a container, not a body; its top-level solids/shells become bodies under one part
+ *   definition. A non-container shape with faces/edges stays one body. Locations on children are preserved.
+ *
+ * @param shape Shape to split; borrowed.
+ * @param out   Receives body shapes in traversal order.
+ */
+void collectBodyShapes(const TopoDS_Shape& shape, std::vector<TopoDS_Shape>& out)
+{
+    if (shape.IsNull()) {
+        return;
+    }
+    const TopAbs_ShapeEnum type = shape.ShapeType();
+    if (type == TopAbs_COMPOUND || type == TopAbs_COMPSOLID) {
+        const std::size_t before = out.size();
+        for (TopoDS_Iterator it(shape, false, false); it.More(); it.Next()) {
+            collectBodyShapes(it.Value(), out);
+        }
+        if (out.size() == before && hasElements(shape)) {
+            out.push_back(shape);
+        }
+        return;
+    }
+    if (type == TopAbs_SOLID || type == TopAbs_SHELL || hasElements(shape)) {
+        out.push_back(shape);
+    }
+}
+
+/**
+ * @brief Wraps one backend body shape as an indexed immutable body revision.
+ *
+ * @param shape Body shape to index; borrowed into a copied shared handle.
+ * @return The body revision, or null when the shape has no elements or the backend is absent.
+ */
+vn::sptr<const vn::brep::Body> bodyFromShape(const TopoDS_Shape& shape)
+{
+    if (shape.IsNull()) {
+        return {};
+    }
+    auto brep_shape = vn::make_shared<vn::models::BrepShape>();
+    brep_shape->setShape(std::make_shared<const TopoDS_Shape>(shape));
+    return vn::brep::makeBrepBody(vn::sptr<const vn::models::BrepShape>(brep_shape));
+}
+
+/**
+ * @brief Builds a synthetic one-part assembly around a shape with no XCAF product structure.
+ *
+ * @param shape Shape to wrap; borrowed.
+ * @return An assembly with a synthetic root, one part-instance node and shared part definition.
+ */
+vn::sptr<const vn::brep::Assembly> assemblyFromShape(const TopoDS_Shape& shape)
+{
+    std::vector<TopoDS_Shape> body_shapes;
+    collectBodyShapes(shape, body_shapes);
+    std::vector<vn::sptr<const vn::brep::Body>> bodies;
+    for (const TopoDS_Shape& body_shape : body_shapes) {
+        if (auto body = bodyFromShape(body_shape); body != nullptr) {
+            bodies.push_back(std::move(body));
+        }
+    }
+    if (bodies.empty()) {
+        return {};
+    }
+
+    auto part = vn::make_shared<vn::brep::Part>(vn::String(), std::move(bodies));
+    vn::brep::Node root;
+    root.children = { 1u };
+    vn::brep::Node instance;
+    instance.part = 0u;
+    std::vector<vn::sptr<const vn::brep::Part>> parts{ std::move(part) };
+    return vn::make_shared<vn::brep::Assembly>(0u, std::vector<vn::brep::Node>{ std::move(root), std::move(instance) },
+                                                    std::move(parts));
+}
+
+/**
+ * @brief Converts one XCAF document's product-label tree into an immutable B-rep assembly source.
+ *
+ * @details
+ * - Free shape/assembly labels become top-level product nodes; an assembly label maps to an assembly node whose
+ *   children are its component labels; a component label maps to an instance node referencing its referred shape's
+ *   shared part definition and carrying the component location as its local transform. A shape definition with a
+ *   compound splits its top-level solids/shells into bodies of the one part. Product/instance names are read from
+ *   `TDataStd_Name`, falling back from an unnamed component to its referred label; absent names remain empty.
+ * - A shared subassembly definition is expanded per instance (the source model is a tree of shared part definitions,
+ *   not a shared-subassembly graph); a cycle in the label graph refuses the conversion.
+ */
+class XcafAssemblyBuilder {
+  public:
+    /**
+     * @brief Creates a builder over one XCAF shape tool.
+     *
+     * @param shape_tool Shape tool of the document being converted; borrowed.
+     */
+    explicit XcafAssemblyBuilder(occ::handle<XCAFDoc_ShapeTool> shape_tool)
+      : shape_tool_(std::move(shape_tool))
+    {}
+
+    /**
+     * @brief Converts the document's free shape labels.
+     *
+     * @param free_labels Top-level labels returned by the shape tool; borrowed.
+     * @return The assembly snapshot, or null when the label graph is invalid/empty.
+     */
+    vn::sptr<const vn::brep::Assembly> build(const NCollection_Sequence<TDF_Label>& free_labels)
+    {
+        if (free_labels.IsEmpty() || shape_tool_.IsNull()) {
+            return {};
+        }
+
+        std::uint32_t root = 0u;
+        if (free_labels.Length() > 1) {
+            nodes_.push_back(vn::brep::Node{});
+            for (int index = 1; index <= free_labels.Length(); ++index) {
+                const std::optional<std::uint32_t> child = buildNode(free_labels.Value(index));
+                if (!child.has_value()) {
+                    return {};
+                }
+                nodes_[0].children.push_back(*child);
+            }
+        }
+        else {
+            const std::optional<std::uint32_t> single = buildNode(free_labels.Value(1));
+            if (!single.has_value()) {
+                return {};
+            }
+            root = *single;
+        }
+
+        if (nodes_.empty()) {
+            return {};
+        }
+        return vn::make_shared<vn::brep::Assembly>(root, std::move(nodes_), std::move(parts_));
+    }
+
+  private:
+    /// Returns the definition label behind a reference label, or the label itself.
+    TDF_Label definitionLabel(const TDF_Label& label) const
+    {
+        if (XCAFDoc_ShapeTool::IsReference(label)) {
+            TDF_Label referred;
+            if (XCAFDoc_ShapeTool::GetReferredShape(label, referred)) {
+                return referred;
+            }
+        }
+        return label;
+    }
+
+    /// Returns the node name from the instance label, falling back to the referred definition label.
+    vn::String nodeName(const TDF_Label& label, const TDF_Label& definition) const
+    {
+        vn::String name = nameOfLabel(label);
+        if (name.empty() && !(label == definition)) {
+            name = nameOfLabel(definition);
+        }
+        return name;
+    }
+
+    /// Returns the shared part definition index for a shape label, creating it once.
+    std::optional<std::uint32_t> partForLabel(const TDF_Label& label)
+    {
+        const std::string key = labelKey(label);
+        if (const auto found = part_by_label_.find(key); found != part_by_label_.end()) {
+            return found->second;
+        }
+
+        TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(label);
+        if (shape.IsNull()) {
+            return std::nullopt;
+        }
+        shape = shape.Located(TopLoc_Location());
+
+        std::vector<TopoDS_Shape> body_shapes;
+        collectBodyShapes(shape, body_shapes);
+        std::vector<vn::sptr<const vn::brep::Body>> bodies;
+        for (const TopoDS_Shape& body_shape : body_shapes) {
+            if (auto body = bodyFromShape(body_shape); body != nullptr) {
+                bodies.push_back(std::move(body));
+            }
+        }
+        if (bodies.empty()) {
+            return std::nullopt;
+        }
+
+        const std::uint32_t part_index = static_cast<std::uint32_t>(parts_.size());
+        parts_.push_back(vn::make_shared<vn::brep::Part>(nameOfLabel(label), std::move(bodies)));
+        part_by_label_.emplace(key, part_index);
+        return part_index;
+    }
+
+    /// Builds one product node (recursively for an assembly definition).
+    std::optional<std::uint32_t> buildNode(const TDF_Label& label)
+    {
+        if (label.IsNull()) {
+            return std::nullopt;
+        }
+        const TDF_Label definition = definitionLabel(label);
+        const std::string key = labelKey(definition);
+        if (active_labels_.contains(key)) {
+            return std::nullopt; // product-structure cycle
+        }
+        active_labels_.insert(key);
+
+        vn::brep::Node node;
+        node.name      = nodeName(label, definition);
+        node.transform = matrixFromLocation(XCAFDoc_ShapeTool::GetLocation(label));
+
+        const std::uint32_t node_index = static_cast<std::uint32_t>(nodes_.size());
+        nodes_.push_back(std::move(node));
+
+        if (XCAFDoc_ShapeTool::IsAssembly(definition)) {
+            NCollection_Sequence<TDF_Label> components;
+            if (!XCAFDoc_ShapeTool::GetComponents(definition, components, false)) {
+                active_labels_.erase(key);
+                return std::nullopt;
+            }
+            for (int index = 1; index <= components.Length(); ++index) {
+                const std::optional<std::uint32_t> child = buildNode(components.Value(index));
+                if (!child.has_value()) {
+                    active_labels_.erase(key);
+                    return std::nullopt;
+                }
+                nodes_[node_index].children.push_back(*child);
+            }
+        }
+        else {
+            const std::optional<std::uint32_t> part_index = partForLabel(definition);
+            if (!part_index.has_value()) {
+                active_labels_.erase(key);
+                return std::nullopt;
+            }
+            nodes_[node_index].part = *part_index;
+        }
+
+        active_labels_.erase(key);
+        return node_index;
+    }
+
+    occ::handle<XCAFDoc_ShapeTool>                        shape_tool_;
+    std::vector<vn::brep::Node>                       nodes_;
+    std::vector<vn::sptr<const vn::brep::Part>>       parts_;
+    std::unordered_map<std::string, std::uint32_t>        part_by_label_;
+    std::unordered_set<std::string>                       active_labels_;
+};
+
+/// Closes an XCAF document when the read finishes, including on an early refusal.
+struct XcafDocumentCloser {
+    occ::handle<TDocStd_Document> document;
+
+    ~XcafDocumentCloser()
+    {
+        if (!document.IsNull()) {
+            if (const auto application = XCAFApp_Application::GetApplication(); !application.IsNull()) {
+                application->Close(document);
+            }
+        }
+    }
+};
+
+/// Restores the process-wide XCAF auto-naming switch after one source conversion.
+struct AutoNamingRestorer {
+    bool previous{ XCAFDoc_ShapeTool::AutoNaming() };
+
+    AutoNamingRestorer()
+    {
+        XCAFDoc_ShapeTool::SetAutoNaming(false);
+    }
+
+    ~AutoNamingRestorer()
+    {
+        XCAFDoc_ShapeTool::SetAutoNaming(previous);
+    }
+};
+
+/**
+ * @brief Creates an empty XCAF document for one product-structure read.
+ *
+ * @param document Receives the new document.
+ * @return true when the XCAF application created a document.
+ */
+bool createXcafDocument(occ::handle<TDocStd_Document>& document)
+{
+    const auto application = XCAFApp_Application::GetApplication();
+    if (application.IsNull()) {
+        return false;
+    }
+    application->NewDocument("MDTV-XCAF", document);
+    return !document.IsNull();
+}
+
+/**
+ * @brief Parses with @p reader, transfers into @p document and reports progress/cancellation.
+ *
+ * @tparam Reader Product-aware reader type (`STEPCAFControl_Reader` or `IGESCAFControl_Reader`).
+ * @tparam Parse  Callable `(ProgressScope&) -> bool` parsing the source into @p reader.
+ *
+ * @param reader       Reader whose parsed document is transferred.
+ * @param document     XCAF document receiving the product tree.
+ * @param scope        The load's reporting band.
+ * @param parse_length Local length of the parse stage.
+ * @param parse        Parses the source and reports through the parse stage.
+ * @return true when both parse and transfer completed without cancellation.
+ */
+template <typename Reader, typename Parse>
+bool parseAndTransferXcaf(Reader& reader, const occ::handle<TDocStd_Document>& document, vn::progress::ProgressScope& scope,
+                          double parse_length, Parse&& parse)
+{
+    if (scope.isCancelled()) {
+        return false;
+    }
+
+    vn::progress::ProgressScope parse_stage(scope.next(kParseShare), {}, parse_length);
+    const bool                  parsed = parse(parse_stage);
+    parse_stage.complete();
+    if (!parsed || scope.isCancelled()) {
+        return false;
+    }
+
+    vn::progress::ProgressScope translate_stage(scope.next(1.0 - kParseShare), {}, 1.0);
+    OcctProgress                progress(translate_stage);
+    const bool                  transferred = reader.Transfer(document, progress.Start());
+    if (translate_stage.isCancelled()) {
+        return false;
+    }
+    return transferred;
+}
+
+/**
+ * @brief Converts a transferred XCAF document into a B-rep assembly source.
+ *
+ * @param document XCAF document holding the product labels; borrowed.
+ * @return The immutable assembly source, or null when no product/body could be built.
+ */
+vn::sptr<const vn::brep::Assembly> assemblyFromXcafDocument(const occ::handle<TDocStd_Document>& document)
+{
+    if (document.IsNull()) {
+        return {};
+    }
+    const occ::handle<XCAFDoc_ShapeTool> shape_tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+    if (shape_tool.IsNull()) {
+        return {};
+    }
+    NCollection_Sequence<TDF_Label> free_labels;
+    shape_tool->GetFreeShapes(free_labels);
+    XcafAssemblyBuilder builder(shape_tool);
+    return builder.build(free_labels);
+}
+
+/**
+ * @brief Reads a STEP stream through the XCAF product path into an assembly source.
+ *
+ * @param in          Stream holding the STEP document.
+ * @param name        Synthetic document name for diagnostics.
+ * @param byte_length Document length in bytes; 0 when unknown.
+ * @param scope       The load's reporting band.
+ * @return The assembly source, or null on parse/transfer/cancellation failure.
+ */
+vn::sptr<const vn::brep::Assembly> readStepAssembly(std::istream& in, const char* name, std::uint64_t byte_length,
+                                                        vn::progress::ProgressScope& scope)
+{
+    occ::handle<TDocStd_Document> document;
+    if (!createXcafDocument(document)) {
+        return {};
+    }
+    XcafDocumentCloser closer{ document };
+    AutoNamingRestorer naming;
+    STEPCAFControl_Reader reader;
+    reader.SetNameMode(true);
+    reader.SetColorMode(false);
+    reader.SetLayerMode(false);
+    reader.SetPropsMode(false);
+
+    const double parse_length = byte_length > 0U ? static_cast<double>(byte_length) : 1.0;
+    const bool   ok = parseAndTransferXcaf(reader, document, scope, parse_length, [&](vn::progress::ProgressScope& parse_stage) {
+        if (byte_length == 0U) {
+            return reader.ReadStream(name, in) == IFSelect_RetDone;
+        }
+        CountingStreamBuf counted(in.rdbuf(), parse_stage);
+        std::istream      stream(&counted);
+        return reader.ReadStream(name, stream) == IFSelect_RetDone;
+    });
+    if (!ok) {
+        return {};
+    }
+    return assemblyFromXcafDocument(document);
+}
+
+/**
+ * @brief Reads an IGES file through the XCAF product path into an assembly source.
+ *
+ * @param utf8_path UTF-8 file path; borrowed.
+ * @param scope     The load's reporting band.
+ * @return The assembly source, or null on parse/transfer/cancellation failure.
+ */
+vn::sptr<const vn::brep::Assembly> readIgesAssemblyFile(const std::string& utf8_path, vn::progress::ProgressScope& scope)
+{
+    occ::handle<TDocStd_Document> document;
+    if (!createXcafDocument(document)) {
+        return {};
+    }
+    XcafDocumentCloser closer{ document };
+    AutoNamingRestorer naming;
+    IGESCAFControl_Reader reader;
+    reader.SetNameMode(true);
+    reader.SetColorMode(false);
+    reader.SetLayerMode(false);
+
+    const bool ok = parseAndTransferXcaf(reader, document, scope, 1.0, [&](vn::progress::ProgressScope&) {
+        return reader.ReadFile(utf8_path.c_str()) == IFSelect_RetDone;
+    });
+    if (!ok) {
+        return {};
+    }
+    return assemblyFromXcafDocument(document);
+}
+
+/**
+ * @brief Reads a B-rep file/stream into an assembly source without XCAF product structure.
+ *
+ * @param format Format-specific read; @p Brep reads through the shape reader and wraps one synthetic part.
+ * @param read_shape Callable taking the load's progress band and returning a translated shape.
+ * @return The assembly source, or null when the shape read failed or produced no body.
+ */
+template <typename ReadShape>
+vn::sptr<const vn::brep::Assembly> readSyntheticAssembly(ReadShape&& read_shape)
+{
+    TopoDS_Shape shape = read_shape();
+    if (shape.IsNull()) {
+        return {};
+    }
+    return assemblyFromShape(shape);
+}
+
+/**
+ * @brief Reads an assembly source from @p file_path with the reader @p format names.
+ *
+ * @param file_path File to read.
+ * @param format    Format to parse as; not Unknown.
+ * @param scope     The load's reporting band.
+ * @return The assembly source, or null when the read produced none or was cancelled.
+ */
+vn::sptr<const vn::brep::Assembly> readAssemblyFromFile(const std::filesystem::path& file_path, BrepFormat format,
+                                                             vn::progress::ProgressScope& scope)
+{
+    const std::string utf8_path = utf8Path(file_path);
+    switch (format) {
+    case BrepFormat::Step: {
+        std::ifstream file(file_path, std::ios::binary);
+        if (!file) {
+            return {};
+        }
+        std::error_code size_ec;
+        const auto      size = std::filesystem::file_size(file_path, size_ec);
+        return readStepAssembly(file, utf8_path.c_str(), size_ec ? 0U : static_cast<std::uint64_t>(size), scope);
+    }
+    case BrepFormat::Iges:
+        return readIgesAssemblyFile(utf8_path, scope);
+    case BrepFormat::Brep:
+        return readSyntheticAssembly([&]() { return readShapeFromFile(file_path, format, scope); });
+    case BrepFormat::Unknown:
+        break;
+    }
+    return {};
+}
+
+/**
+ * @brief Reads an assembly source from @p in with the reader @p format names.
+ *
+ * @param in          Stream holding the document.
+ * @param byte_length Document length in bytes; 0 when unknown.
+ * @param format      Format to parse as; not Unknown.
+ * @param scope       The load's reporting band.
+ * @return The assembly source, or null when the read produced none or was cancelled.
+ */
+vn::sptr<const vn::brep::Assembly> readAssemblyFromStream(std::istream& in, std::uint64_t byte_length, BrepFormat format,
+                                                               vn::progress::ProgressScope& scope)
+{
+    switch (format) {
+    case BrepFormat::Step:
+        return readStepAssembly(in, kStepStreamName, byte_length, scope);
+    case BrepFormat::Iges: {
+        occ::handle<TDocStd_Document> document;
+        if (!createXcafDocument(document)) {
+            return {};
+        }
+        XcafDocumentCloser closer{ document };
+        AutoNamingRestorer naming;
+        IGESCAFControl_Reader reader;
+        reader.SetNameMode(true);
+        reader.SetColorMode(false);
+        reader.SetLayerMode(false);
+        const bool ok = parseAndTransferXcaf(reader, document, scope, 1.0, [&](vn::progress::ProgressScope&) {
+            return reader.ReadStream(kIgesStreamName, in) == IFSelect_RetDone;
+        });
+        if (!ok) {
+            return {};
+        }
+        return assemblyFromXcafDocument(document);
+    }
+    case BrepFormat::Brep:
+        return readSyntheticAssembly([&]() { return readShapeFromStream(in, byte_length, format, scope); });
+    case BrepFormat::Unknown:
+        break;
+    }
+    return {};
+}
+
+/**
  * @brief Answers the cached solid for @p fingerprint, or runs @p read_shape and stores the wrapped result.
  *
  * @details
@@ -462,6 +1063,42 @@ vn::io::Result<vn::sptr<vn::models::BrepShape>> readThroughCache(Cache& cache,
     return brep;
 }
 
+/**
+ * @brief Answers the cached assembly source for @p fingerprint, or runs @p read_assembly on a miss.
+ *
+ * @tparam Cache         The loader's assembly content cache type.
+ * @tparam ReadAssembly  Callable taking the load's progress band and returning a source snapshot.
+ *
+ * @param cache         The loader's assembly cache.
+ * @param fingerprint   Content key the source is looked up and stored under.
+ * @param scope         The load's reporting band; also carries the caller's cancellation.
+ * @param read_assembly  The read that builds an assembly source on a cache miss.
+ * @return The source, or the failure class.
+ */
+template <typename Cache, typename ReadAssembly>
+vn::io::Result<vn::sptr<const vn::brep::Assembly>> readAssemblyThroughCache(
+  Cache& cache, const vn::crypto::ByteSequenceFingerprint& fingerprint, vn::progress::ProgressScope& scope,
+  ReadAssembly&& read_assembly)
+{
+    if (auto cached = cache.get(fingerprint); cached.ok()) {
+        return *cached.value;
+    }
+    if (scope.isCancelled()) {
+        return vn::io::IoError::Cancelled;
+    }
+
+    vn::sptr<const vn::brep::Assembly> assembly = read_assembly(scope);
+    if (scope.isCancelled()) {
+        return vn::io::IoError::Cancelled;
+    }
+    if (assembly == nullptr) {
+        return vn::io::IoError::InvalidData;
+    }
+
+    (void)cache.set(fingerprint, assembly, std::nullopt);
+    return assembly;
+}
+
 } // namespace
 
 #endif // VN_BREPIO_HAS_OCCT
@@ -490,6 +1127,7 @@ const std::set<String>& BrepLoader::supportedExtensions()
 void BrepLoader::clearCache()
 {
     (void)cache_.clear();
+    (void)assembly_cache_.clear();
 }
 
 vn::io::Result<vn::sptr<vn::models::BrepShape>> BrepLoader::load(const std::filesystem::path& file_path,
@@ -566,6 +1204,82 @@ vn::io::Result<vn::sptr<vn::models::BrepShape>> BrepLoader::load(std::istream& i
         const std::uint64_t byte_length = static_cast<std::uint64_t>(bytes.size());
         std::istringstream  image(std::move(bytes), std::ios::binary);
         return readShapeFromStream(image, byte_length, format, read_scope);
+    });
+#endif
+}
+
+vn::io::Result<vn::sptr<const vn::brep::Assembly>> BrepLoader::loadAssembly(const std::filesystem::path& file_path,
+                                                                                      vn::progress::ProgressRange portion)
+{
+#if !defined(VN_BREPIO_HAS_OCCT)
+    static_cast<void>(file_path);
+    static_cast<void>(portion);
+    return vn::io::IoError::Unsupported;
+#else
+    const BrepFormat format = formatFromPath(file_path);
+    if (format == BrepFormat::Unknown) {
+        return vn::io::IoError::Unsupported;
+    }
+
+    std::error_code ec;
+    if (file_path.empty() || !std::filesystem::is_regular_file(file_path, ec) || ec) {
+        return vn::io::IoError::NotFound;
+    }
+
+    vn::progress::ProgressScope scope(std::move(portion), {}, 1.0);
+    if (scope.isCancelled()) {
+        return vn::io::IoError::Cancelled;
+    }
+
+    vn::crypto::ByteSequenceFingerprint fingerprint;
+    try {
+        fingerprint = vn::crypto::ByteSequenceFingerprint(file_path);
+    }
+    catch (const std::exception&) {
+        return vn::io::IoError::IoFailure;
+    }
+
+    return readAssemblyThroughCache(assembly_cache_, fingerprint, scope, [&](vn::progress::ProgressScope& read_scope) {
+        return readAssemblyFromFile(file_path, format, read_scope);
+    });
+#endif
+}
+
+vn::io::Result<vn::sptr<const vn::brep::Assembly>> BrepLoader::loadAssembly(std::istream& in, BrepFormat format,
+                                                                                  vn::progress::ProgressRange portion)
+{
+#if !defined(VN_BREPIO_HAS_OCCT)
+    static_cast<void>(in);
+    static_cast<void>(format);
+    static_cast<void>(portion);
+    return vn::io::IoError::Unsupported;
+#else
+    if (format == BrepFormat::Unknown) {
+        return vn::io::IoError::Unsupported;
+    }
+
+    vn::progress::ProgressScope scope(std::move(portion), {}, 1.0);
+    if (scope.isCancelled()) {
+        return vn::io::IoError::Cancelled;
+    }
+
+    std::string bytes;
+    if (!drainStream(in, bytes, scope)) {
+        return vn::io::IoError::IoFailure;
+    }
+    if (scope.isCancelled()) {
+        return vn::io::IoError::Cancelled;
+    }
+    if (bytes.empty()) {
+        return vn::io::IoError::InvalidData;
+    }
+
+    const vn::crypto::ByteSequenceFingerprint fingerprint(
+      std::as_bytes(std::span<const char>(bytes.data(), bytes.size())));
+    return readAssemblyThroughCache(assembly_cache_, fingerprint, scope, [&](vn::progress::ProgressScope& read_scope) {
+        const std::uint64_t byte_length = static_cast<std::uint64_t>(bytes.size());
+        std::istringstream  image(bytes, std::ios::binary);
+        return readAssemblyFromStream(image, byte_length, format, read_scope);
     });
 #endif
 }

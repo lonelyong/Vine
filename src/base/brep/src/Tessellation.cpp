@@ -1,4 +1,5 @@
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brep/Source.hpp>
 
 #include <algorithm>
 #include <array>
@@ -7,8 +8,10 @@
 #include <cstdint>
 #include <exception>
 #include <future>
+#include <memory>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -20,16 +23,13 @@
 #    include <GeomLib.hxx>
 #    include <Geom_Surface.hxx>
 #    include <IMeshTools_Parameters.hxx>
-#    include <NCollection_IndexedMap.hxx>
 #    include <Poly_Connect.hxx>
 #    include <Poly_Triangulation.hxx>
 #    include <Poly_Triangle.hxx>
 #    include <Precision.hxx>
 #    include <Standard_Failure.hxx>
 #    include <TopAbs_Orientation.hxx>
-#    include <TopExp.hxx>
 #    include <TopLoc_Location.hxx>
-#    include <TopTools_ShapeMapHasher.hxx>
 #    include <TopoDS.hxx>
 #    include <TopoDS_Edge.hxx>
 #    include <TopoDS_Face.hxx>
@@ -47,6 +47,7 @@
 #include <vine/models/TriangleMesh.hpp>
 
 #include "FaceTessellation.hpp"
+#include "TopologyOrder.hpp"
 
 VN_BREP_NS_BEGIN
 
@@ -228,48 +229,6 @@ void runMesher(const TopoDS_Shape& solid, const TessellationOptions& options)
 
     BRepMesh_IncrementalMesh mesher(solid, parameters);
     mesher.Perform();
-}
-
-/**
- * @brief Maps the solid's faces in its own face order.
- *
- * @param solid Solid whose faces are mapped; borrowed.
- * @return Faces in face order.
- */
-[[nodiscard]] std::vector<TopoDS_Face> mapFaces(const TopoDS_Shape& solid)
-{
-    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> faces;
-    TopExp::MapShapes(solid, TopAbs_FACE, faces);
-
-    std::vector<TopoDS_Face> face_list;
-    face_list.reserve(static_cast<std::size_t>(faces.Extent()));
-    for (int face_index = 1; face_index <= faces.Extent(); ++face_index) {
-        face_list.push_back(TopoDS::Face(faces.FindKey(face_index)));
-    }
-    return face_list;
-}
-
-/**
- * @brief Maps the solid's edges in its own edge order.
- *
- * @details
- * - Every edge keeps a table position even when it is degenerate or has no polygon; the topology map therefore has
- *   stable edge ordinals independent of tessellation choices.
- *
- * @param solid Solid whose edges are mapped; borrowed.
- * @return Edges in edge order.
- */
-[[nodiscard]] std::vector<TopoDS_Edge> mapEdges(const TopoDS_Shape& solid)
-{
-    NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> edges;
-    TopExp::MapShapes(solid, TopAbs_EDGE, edges);
-
-    std::vector<TopoDS_Edge> edge_list;
-    edge_list.reserve(static_cast<std::size_t>(edges.Extent()));
-    for (int edge_index = 1; edge_index <= edges.Extent(); ++edge_index) {
-        edge_list.push_back(TopoDS::Edge(edges.FindKey(edge_index)));
-    }
-    return edge_list;
 }
 
 /**
@@ -541,54 +500,36 @@ void fillFaceChunkRange(const std::vector<TopoDS_Face>& faces,
     }
 }
 
-} // namespace
+/**
+ * @brief One body's tessellated entries and local element records.
+ */
+struct BodyTessellation {
+    std::vector<vn::models::Model::Entry> entries;
+    std::vector<ElementRecord>            face_records;
+    std::vector<ElementRecord>            edge_records;
+};
 
-#endif // defined(VN_BREP_HAS_OCCT)
-
-namespace detail {
-
-std::vector<FaceTriangulation>
-tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& options)
+/**
+ * @brief Tessellates one body shape into ordinary chunk entries and local element records.
+ *
+ * @details
+ * - This is the body-level worker shared by the single-body and assembly projections. Records carry local entry
+ *   indices; an assembly projection offsets them when it appends the body's entries to its shared model.
+ *
+ * @param solid   Body shape to tessellate; borrowed.
+ * @param options Deflection, angle, normal and face/edge selection options.
+ * @param out     Receives the body's entries and face/edge records on success.
+ * @return true when the shape was valid and tessellation ran; false on a backend/input failure.
+ */
+bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& options, BodyTessellation& out)
 {
-#if defined(VN_BREP_HAS_OCCT)
-    const TopoDS_Shape* const solid = shape.shape();
-    if (solid == nullptr || solid->IsNull()) {
-        return {};
+    if (solid.IsNull() || (!options.faces && !options.edges)) {
+        return false;
     }
 
     try {
-        runMesher(*solid, options);
-        return extractFaceBlocks(mapFaces(*solid), options.compute_normals);
-    }
-    catch (const Standard_Failure&) {
-        return {}; // a backend failure is "no mesh", the same answer as no backend
-    }
-    catch (const std::exception&) {
-        return {};
-    }
-#else
-    (void)shape;
-    (void)options;
-
-    // Nothing is produced without the backend. hasBackend() tells a build-level cause from an input-level one.
-    return {};
-#endif
-}
-
-} // namespace detail
-
-vn::sptr<TessellatedModel>
-tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options)
-{
-    try {
-#if defined(VN_BREP_HAS_OCCT)
-        const TopoDS_Shape* const solid = shape.shape();
-        if (solid == nullptr || solid->IsNull() || (!options.faces && !options.edges)) {
-            return {};
-        }
-
-        std::vector<TopoDS_Face> faces = mapFaces(*solid);
-        std::vector<TopoDS_Edge> edges = mapEdges(*solid);
+        std::vector<TopoDS_Face> faces = detail::mapFaces(solid);
+        std::vector<TopoDS_Edge> edges = detail::mapEdges(solid);
 
         std::vector<ElementRecord> face_records(faces.size());
         std::vector<ElementRecord> edge_records(edges.size());
@@ -596,7 +537,7 @@ tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions&
 
         // Face path: query counts, plan bounded chunks, then fill chunk buffers with range tasks.
         if (options.faces && !faces.empty()) {
-            runMesher(*solid, options);
+            runMesher(solid, options);
 
             struct FaceCounts {
                 std::uint32_t nodes{ 0 };
@@ -812,36 +753,432 @@ tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions&
             }
         }
 
+        out.entries      = std::move(entries);
+        out.face_records = std::move(face_records);
+        out.edge_records = std::move(edge_records);
+        return true;
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+    catch (const std::exception&) {
+        return false;
+    }
+}
+
+} // namespace
+
+#endif // defined(VN_BREP_HAS_OCCT)
+
+namespace detail {
+
+std::vector<FaceTriangulation>
+tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& options)
+{
+#if defined(VN_BREP_HAS_OCCT)
+    const TopoDS_Shape* const solid = shape.shape();
+    if (solid == nullptr || solid->IsNull()) {
+        return {};
+    }
+
+    try {
+        runMesher(*solid, options);
+        return extractFaceBlocks(detail::mapFaces(*solid), options.compute_normals);
+    }
+    catch (const Standard_Failure&) {
+        return {}; // a backend failure is "no mesh", the same answer as no backend
+    }
+    catch (const std::exception&) {
+        return {};
+    }
+#else
+    (void)shape;
+    (void)options;
+
+    // Nothing is produced without the backend. hasBackend() tells a build-level cause from an input-level one.
+    return {};
+#endif
+}
+
+} // namespace detail
+
+struct TessellationCache::Impl {
+#if defined(VN_BREP_HAS_OCCT)
+    struct Entry {
+        vn::sptr<const Body> body;
+        TessellationOptions       options;
+        BodyTessellation          data;
+    };
+    std::unordered_map<const Body*, Entry> entries;
+#endif
+};
+
+TessellationCache::TessellationCache()
+  : impl_(std::make_unique<Impl>())
+{}
+
+TessellationCache::~TessellationCache() = default;
+
+TessellationCache::TessellationCache(TessellationCache&&) noexcept = default;
+
+TessellationCache& TessellationCache::operator=(TessellationCache&&) noexcept = default;
+
+void TessellationCache::clear() noexcept
+{
+#if defined(VN_BREP_HAS_OCCT)
+    if (impl_ != nullptr) {
+        impl_->entries.clear();
+    }
+#endif
+}
+
+std::size_t TessellationCache::size() const noexcept
+{
+#if defined(VN_BREP_HAS_OCCT)
+    return impl_ != nullptr ? impl_->entries.size() : 0u;
+#else
+    return 0u;
+#endif
+}
+
+#if defined(VN_BREP_HAS_OCCT)
+
+namespace
+{
+
+/// Compares the two option sets that determine a body projection's output.
+bool sameOptions(const TessellationOptions& left, const TessellationOptions& right)
+{
+    return left.deflection == right.deflection && left.angle == right.angle &&
+           left.compute_normals == right.compute_normals && left.faces == right.faces && left.edges == right.edges;
+}
+
+} // namespace
+
+class TessellationCacheAccess {
+  public:
+    /**
+     * @brief Returns the cached body projection for @p body when its revision and options match.
+     *
+     * @param cache   Cache to read.
+     * @param body    Immutable body revision key.
+     * @param options Projection options.
+     * @param out     Receives a copy of the cached result on a hit.
+     * @return true on a cache hit.
+     */
+    static bool lookup(TessellationCache& cache,
+                       const Body&    body,
+                       const TessellationOptions& options,
+                       BodyTessellation&  out)
+    {
+        if (cache.impl_ == nullptr) {
+            return false;
+        }
+        const auto found = cache.impl_->entries.find(&body);
+        if (found == cache.impl_->entries.end() || !sameOptions(found->second.options, options)) {
+            return false;
+        }
+        out = found->second.data;
+        return true;
+    }
+
+    /**
+     * @brief Stores @p data under @p body's immutable revision and @p options.
+     *
+     * @param cache   Cache to write.
+     * @param body    Immutable body revision key; keeps the address alive while cached.
+     * @param options Projection options the data was produced with.
+     * @param data    Body projection data.
+     */
+    static void store(TessellationCache& cache,
+                      const vn::sptr<const Body>& body,
+                      const TessellationOptions& options,
+                      const BodyTessellation& data)
+    {
+        if (cache.impl_ == nullptr || body == nullptr) {
+            return;
+        }
+        cache.impl_->entries[body.get()] = TessellationCache::Impl::Entry{ body, options, data };
+    }
+};
+
+#endif // defined(VN_BREP_HAS_OCCT)
+
+vn::sptr<TessellatedModel>
+tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options)
+{
+#if defined(VN_BREP_HAS_OCCT)
+    const TopoDS_Shape* const solid = shape.shape();
+    if (solid == nullptr || solid->IsNull() || (!options.faces && !options.edges)) {
+        return {};
+    }
+
+    BodyTessellation body;
+    if (!tessellateShapeBody(*solid, options, body) || body.entries.empty()) {
+        return {};
+    }
+
+    std::vector<vn::models::Model::Node> nodes(1u);
+    nodes.front().name = shape.name();
+    nodes.front().meshes.reserve(body.entries.size());
+    for (std::uint32_t entry_index = 0u; entry_index < body.entries.size(); ++entry_index) {
+        nodes.front().meshes.push_back(entry_index);
+    }
+
+    auto model = vn::make_shared<vn::models::Model>();
+    model->setRoot(0u);
+    model->setNodes(std::move(nodes));
+    model->setMeshes(std::move(body.entries));
+
+    auto result          = vn::make_shared<TessellatedModel>();
+    result->model        = std::move(model);
+    result->topology_map = vn::make_shared<TopologyMap>(
+      std::move(body.face_records), std::move(body.edge_records));
+    return result;
+#else
+    (void)shape;
+    (void)options;
+    return {};
+#endif
+}
+
+AssemblyTopology::AssemblyTopology() = default;
+
+AssemblyTopology::AssemblyTopology(std::vector<AssemblyBodyRecord> bodies, std::vector<std::int32_t> node_parts)
+  : bodies_(std::move(bodies))
+  , node_parts_(std::move(node_parts))
+{}
+
+std::span<const AssemblyBodyRecord> AssemblyTopology::bodies() const noexcept
+{
+    return bodies_;
+}
+
+std::span<const std::int32_t> AssemblyTopology::nodeParts() const noexcept
+{
+    return node_parts_;
+}
+
+vn::rptr<const AssemblyBodyRecord> AssemblyTopology::bodyForNodeEntry(std::uint32_t node, std::uint32_t entry) const noexcept
+{
+    if (node >= node_parts_.size()) {
+        return nullptr;
+    }
+    const std::int32_t part = node_parts_[node];
+    if (part < 0) {
+        return nullptr;
+    }
+    for (const AssemblyBodyRecord& body : bodies_) {
+        if (body.part != static_cast<std::uint32_t>(part)) {
+            continue;
+        }
+        if (std::find(body.entries.begin(), body.entries.end(), entry) != body.entries.end()) {
+            return &body;
+        }
+    }
+    return nullptr;
+}
+
+bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
+{
+    if (node_parts_.size() != model.nodes().size()) {
+        return false;
+    }
+    const std::span<const vn::models::Model::Entry> entries = model.meshes();
+    for (const AssemblyBodyRecord& body : bodies_) {
+        if (body.topology_map == nullptr || !body.topology_map->matchesModel(model)) {
+            return false;
+        }
+        for (const std::uint32_t entry : body.entries) {
+            if (entry >= entries.size()) {
+                return false;
+            }
+        }
+    }
+    for (std::size_t node_index = 0u; node_index < node_parts_.size(); ++node_index) {
+        const std::int32_t part = node_parts_[node_index];
+        if (part < -1) {
+            return false;
+        }
+        if (part >= 0) {
+            const bool has_body = std::any_of(bodies_.begin(), bodies_.end(), [part](const AssemblyBodyRecord& body) {
+                return body.part == static_cast<std::uint32_t>(part);
+            });
+            if (!has_body) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, const TessellationOptions& options)
+{
+    return tessellateToAssembly(assembly, options, nullptr);
+}
+
+vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, const TessellationOptions& options,
+                                                   TessellationCache* cache)
+{
+#if defined(VN_BREP_HAS_OCCT)
+    const std::vector<Node>& nodes = assembly.nodes();
+    const std::vector<vn::sptr<const Part>>& parts = assembly.parts();
+    if (nodes.empty() || assembly.root() >= nodes.size() || (!options.faces && !options.edges)) {
+        return {};
+    }
+
+    for (const vn::sptr<const Part>& part : parts) {
+        if (part == nullptr || part->bodies().empty()) {
+            return {};
+        }
+        for (const vn::sptr<const Body>& body : part->bodies()) {
+            if (body == nullptr) {
+                return {};
+            }
+        }
+    }
+
+    std::vector<std::uint8_t> visit_state(nodes.size(), 0u);
+    const auto visit = [&](auto&& self, std::uint32_t node_index) -> bool {
+        if (node_index >= nodes.size()) {
+            return false;
+        }
+        if (visit_state[node_index] == 1u) {
+            return false; // cycle in the product tree
+        }
+        if (visit_state[node_index] == 2u) {
+            return true;
+        }
+        visit_state[node_index] = 1u;
+        const Node& node = nodes[node_index];
+        if (node.part.has_value() && *node.part >= parts.size()) {
+            return false;
+        }
+        if (node.part.has_value()) {
+            const vn::sptr<const Part>& part = parts[*node.part];
+            if (part == nullptr || part->bodies().empty()) {
+                return false;
+            }
+            for (const vn::sptr<const Body>& body : part->bodies()) {
+                if (body == nullptr) {
+                    return false;
+                }
+            }
+        }
+        for (const std::uint32_t child : node.children) {
+            if (!self(self, child)) {
+                return false;
+            }
+        }
+        visit_state[node_index] = 2u;
+        return true;
+    };
+    if (!visit(visit, assembly.root()) || std::any_of(visit_state.begin(), visit_state.end(), [](std::uint8_t state) { return state != 2u; })) {
+        return {};
+    }
+
+    try {
+        std::vector<vn::models::Model::Entry> entries;
+        std::vector<AssemblyBodyRecord>       body_records;
+        std::vector<std::vector<std::uint32_t>> part_entries(parts.size());
+
+        for (std::size_t part_index = 0u; part_index < parts.size(); ++part_index) {
+            const Part& part = *parts[part_index];
+            for (std::size_t body_index = 0u; body_index < part.bodies().size(); ++body_index) {
+                const Body& body = *part.bodies()[body_index];
+                const vn::rptr<const vn::models::BrepShape> shape = body.shape();
+                if (shape == nullptr || !shape->isValid() || shape->shape() == nullptr || shape->shape()->IsNull()) {
+                    return {};
+                }
+
+                BodyTessellation body_tessellation;
+                bool             cached = false;
+                if (cache != nullptr) {
+                    cached = TessellationCacheAccess::lookup(*cache, body, options, body_tessellation);
+                }
+                if (!cached) {
+                    if (!tessellateShapeBody(*shape->shape(), options, body_tessellation)) {
+                        return {};
+                    }
+                    if (body_tessellation.face_records.size() != body.topology().faceCount() ||
+                        body_tessellation.edge_records.size() != body.topology().edgeCount()) {
+                        return {}; // the source topology table does not describe this shape revision
+                    }
+                    if (cache != nullptr) {
+                        TessellationCacheAccess::store(*cache, part.bodies()[body_index], options, body_tessellation);
+                    }
+                }
+
+                const std::uint32_t base_entry = static_cast<std::uint32_t>(entries.size());
+                const std::uint32_t body_entry_count = static_cast<std::uint32_t>(body_tessellation.entries.size());
+                for (vn::models::Model::Entry& entry : body_tessellation.entries) {
+                    entries.push_back(std::move(entry));
+                }
+                for (ElementRecord& record : body_tessellation.face_records) {
+                    if (record.span.has_value()) {
+                        record.span->entry += base_entry;
+                    }
+                }
+                for (ElementRecord& record : body_tessellation.edge_records) {
+                    if (record.span.has_value()) {
+                        record.span->entry += base_entry;
+                    }
+                }
+
+                AssemblyBodyRecord body_record;
+                body_record.part         = static_cast<std::uint32_t>(part_index);
+                body_record.body         = static_cast<std::uint32_t>(body_index);
+                body_record.topology_map = vn::make_shared<TopologyMap>(
+                  std::move(body_tessellation.face_records), std::move(body_tessellation.edge_records));
+                body_record.entries.reserve(body_entry_count);
+                for (std::uint32_t offset = 0u; offset < body_entry_count; ++offset) {
+                    const std::uint32_t entry_index = base_entry + offset;
+                    body_record.entries.push_back(entry_index);
+                    part_entries[part_index].push_back(entry_index);
+                }
+                body_records.push_back(std::move(body_record));
+            }
+        }
+
         if (entries.empty()) {
             return {};
         }
 
-        std::vector<vn::models::Model::Node> nodes(1u);
-        nodes.front().name = shape.name();
-        nodes.front().meshes.reserve(entries.size());
-        for (std::uint32_t entry_index = 0u; entry_index < entries.size(); ++entry_index) {
-            nodes.front().meshes.push_back(entry_index);
+        std::vector<vn::models::Model::Node> model_nodes(nodes.size());
+        std::vector<std::int32_t>            node_parts(nodes.size(), -1);
+        for (std::size_t node_index = 0u; node_index < nodes.size(); ++node_index) {
+            const Node& source_node = nodes[node_index];
+            vn::models::Model::Node& node = model_nodes[node_index];
+            node.name      = source_node.name;
+            node.transform = source_node.transform;
+            node.children  = source_node.children;
+            if (source_node.part.has_value()) {
+                const std::uint32_t part_index = *source_node.part;
+                node.meshes = part_entries[part_index];
+                node_parts[node_index] = static_cast<std::int32_t>(part_index);
+            }
         }
 
         auto model = vn::make_shared<vn::models::Model>();
-        model->setRoot(0u);
-        model->setNodes(std::move(nodes));
+        model->setRoot(assembly.root());
+        model->setNodes(std::move(model_nodes));
         model->setMeshes(std::move(entries));
 
-        auto result         = vn::make_shared<TessellatedModel>();
-        result->model       = std::move(model);
-        result->topology_map = vn::make_shared<vn::brep::TopologyMap>(
-          std::move(face_records), std::move(edge_records));
+        auto topology = vn::make_shared<AssemblyTopology>(std::move(body_records), std::move(node_parts));
+        auto result   = vn::make_shared<TessellatedAssembly>();
+        result->model = std::move(model);
+        result->topology = std::move(topology);
         return result;
-#else
-        (void)shape;
-        (void)options;
-        return {};
-#endif
     }
     catch (const std::exception&) {
-        return {}; // allocation failure or backend failure is "no tessellation", the same answer as no backend
+        return {};
     }
+#else
+    (void)assembly;
+    (void)options;
+    (void)cache;
+    return {};
+#endif
 }
 
 vn::sptr<vn::models::TriangleMesh>

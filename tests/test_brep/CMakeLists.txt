@@ -1,5 +1,6 @@
 set(TEST_NAME test_brep)
 set(SRC_FILE_LIST
+	BrepSourceTest.cpp
 	ConstructionTest.cpp
 	TessellationTest.cpp
 )

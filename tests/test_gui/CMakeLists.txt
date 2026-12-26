@@ -39,6 +39,11 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # they speak (ModelDocument.hpp) sits beside them in that same
                                              # directory, so it is found through the include path above.
                                              ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src
+                                             # BrepStudio's plugin headers: the document, view, panels and commands
+                                             # are header/unit compiled into this suite so its cases drive the same code
+                                             # the plugin's load() registers.
+                                             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src
+                                             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands
                                              # RobotStudioTest.cpp includes the robotstudio plugin's own headers
                                              # (the two documents, the scene walk and the one view). Each layer is
                                              # its own include root, so a header keeps its bare name wherever it
@@ -102,6 +107,13 @@ target_sources(${TEST_NAME}
             # `reload_document`: the cases run it through a REAL command manager (the source record and the
             # read-first/install-second rule are pinned there), so its metadata lives here as well.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ReloadDocumentCommand.cpp
+            # BrepStudio's editing/history/reload/frame commands: the BrepStudio cases run them through a REAL command
+            # manager too, so their metadata and command implementations live in this target.
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/DeleteFaceCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/BrepReloadDocumentCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/BrepFrameSelectionCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/UndoEditCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/RedoEditCommand.cpp
             # The shell's display commands: the cases register and run them through a REAL command manager
             # (executeCommandAndWait), which is what the layer they live in is for, so the classes' metadata
             # has to exist in this target. The sandbox cases do load the real app_shell as well - that is
@@ -161,6 +173,8 @@ target_link_libraries(${TEST_NAME}
     # and drive the same STEP precision header the plugin registers (`ModelStepFormat.hpp`).
     vn::Brep
     vn::BrepIO
+    # BrepStudio's headless kit backs the product document's edit pipeline and its kit payload opener.
+    brepstudio::Kit
     # The RobotStudio cases drive the product's real view over the product's real file rules: the device case opens
     # the shared .rsdev fixture through the kit, so the suite needs exactly what the plugin links.
     robotstudio::Kit)
@@ -218,6 +232,16 @@ add_test(NAME robotstudio_product_layout
         -DAPP_NAME=robotstudio
         -DSHARED=$<TARGET_FILE:vn_plugin_app_shell>
         -DPACKAGE_CONFIG=${CMAKE_BINARY_DIR}/src/apps/robotstudio/RobotStudioConfig.cmake
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
+
+add_test(NAME brepstudio_product_layout
+    COMMAND ${CMAKE_COMMAND}
+        -DPLUGIN=$<TARGET_FILE:vn_plugin_brepstudio>
+        -DPRODUCT=brepstudio
+        -DAPP=$<TARGET_FILE:BrepStudio>
+        -DAPP_NAME=brepstudio
+        -DSHARED=$<TARGET_FILE:vn_plugin_app_shell>
+        -DPACKAGE_CONFIG=${CMAKE_BINARY_DIR}/src/apps/brepstudio/BrepStudioConfig.cmake
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductLayout.cmake)
 
 # The test harness' own product: demo_plugin is installed into plugins/vine/<id>, the GUI front end is named after the

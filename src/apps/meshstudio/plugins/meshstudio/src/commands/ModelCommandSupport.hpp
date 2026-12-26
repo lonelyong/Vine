@@ -96,17 +96,6 @@ vn::appfw::CommandResult commitModelEdit(const kit::OperationResult& result, Ann
 }
 
 /**
- * @brief Answers an in-place edit's outcome, announcing a changed model through `ModelDocument::commitChange()`.
- *
- * @details
- * - The document's own verb is the default announcement, so the ordinary command never says how a change is
- *   announced: `commitChange()` recounts, marks dirty and triggers `changed` once (`meshstudio.md` 2.3).
- *
- * @param document The document the operation transformed in place; notified when it changed.
- * @param result   What the kit operation reported.
- * @return The command's answer for @p result.
- */
-/**
  * @brief Answers an in-place edit and commits it with an explicit topology-map policy.
  *
  * @details

@@ -1,0 +1,343 @@
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include <vine/Ptr.hpp>
+#include <vine/String.hpp>
+#include <brepstudio/kit/BrepDocumentPayload.hpp>
+#include <brepstudio/kit/Editing.hpp>
+#include <brepstudio/kit/Operations.hpp>
+#include <vine/brep/Edit.hpp>
+#include <vine/brep/Source.hpp>
+#include <vine/brep/Construction.hpp>
+#include <vine/brep/Tessellation.hpp>
+#include <vine/brepio/BrepExporter.hpp>
+#include <vine/brepio/BrepFormat.hpp>
+#include <vine/brepio/BrepLoader.hpp>
+#include <vine/io/IoError.hpp>
+#include <vine/models/Box.hpp>
+#include <vine/models/BrepShape.hpp>
+#include <vine/models/Model.hpp>
+
+#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
+#    include <BRepPrimAPI_MakeBox.hxx>
+#    include <BRep_Builder.hxx>
+#    include <STEPCAFControl_Writer.hxx>
+#    include <STEPControl_StepModelType.hxx>
+#    include <TDataStd_Name.hxx>
+#    include <TDF_Label.hxx>
+#    include <TDocStd_Document.hxx>
+#    include <TopLoc_Location.hxx>
+#    include <TopoDS_Compound.hxx>
+#    include <XCAFApp_Application.hxx>
+#    include <XCAFDoc_DocumentTool.hxx>
+#    include <XCAFDoc_ShapeTool.hxx>
+#    include <gp_Trsf.hxx>
+#    include <gp_Vec.hxx>
+#endif
+
+using brepstudio::kit::AssemblyEditResult;
+using brepstudio::kit::BrepFileReadResult;
+using brepstudio::kit::deleteFacesInAssembly;
+using brepstudio::kit::readBrepFile;
+using vn::brep::Assembly;
+using vn::brep::Body;
+using vn::brep::Part;
+using vn::brep::TessellatedAssembly;
+using vn::brep::TessellationCache;
+using vn::brep::TessellationOptions;
+using vn::brep::makeBrep;
+using vn::brep::makeBrepBody;
+using vn::brep::tessellateToAssembly;
+using vn::brepio::BrepExporter;
+using vn::brepio::BrepFormat;
+using vn::brepio::BrepLoader;
+
+namespace
+{
+
+bool hasBackend()
+{
+    return !BrepLoader::supportedExtensions().empty();
+}
+
+/// One body made from a box primitive, or null without a backend.
+vn::sptr<const Body> boxBody(const float sx, const float sy, const float sz, const char8_t* name)
+{
+    vn::models::Box box(sx, sy, sz);
+    box.setName(vn::String(name));
+    const vn::sptr<vn::models::BrepShape> shape = makeBrep(box);
+    if (shape == nullptr) {
+        return {};
+    }
+    return makeBrepBody(shape);
+}
+
+/// One part definition with two box bodies under one root node.
+vn::sptr<const Assembly> twoBodyAssembly(const vn::sptr<const Body>& first,
+                                             const vn::sptr<const Body>& second)
+{
+    if (first == nullptr || second == nullptr) {
+        return {};
+    }
+    const auto part = vn::make_shared<Part>(vn::String::fromUtf8("part"),
+                                                std::vector<vn::sptr<const Body>>{ first, second });
+    vn::brep::Node root;
+    root.name     = vn::String::fromUtf8("assembly");
+    root.children = { 1u };
+    vn::brep::Node instance;
+    instance.name = vn::String::fromUtf8("instance");
+    instance.part = 0u;
+    std::vector<vn::sptr<const Part>> parts{ part };
+    return vn::make_shared<Assembly>(0u, std::vector<vn::brep::Node>{ root, instance }, std::move(parts));
+}
+
+#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
+
+/// Writes a STEP document with one assembly and two instances of one shared part definition.
+std::string makeSharedPartAssemblyStep()
+{
+    const auto application = XCAFApp_Application::GetApplication();
+    occ::handle<TDocStd_Document> document;
+    application->NewDocument("MDTV-XCAF", document);
+    const auto shape_tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+
+    const TopoDS_Shape part_shape  = BRepPrimAPI_MakeBox(2.0, 4.0, 6.0).Shape();
+    const TDF_Label    part_label  = shape_tool->AddShape(part_shape, false);
+    TDataStd_Name::Set(part_label, "shared_part");
+
+    TopoDS_Compound empty_assembly;
+    BRep_Builder    builder;
+    builder.MakeCompound(empty_assembly);
+    const TDF_Label assembly_label = shape_tool->AddShape(empty_assembly, true);
+    TDataStd_Name::Set(assembly_label, "assembly");
+
+    gp_Trsf first;
+    first.SetTranslation(gp_Vec(10.0, 0.0, 0.0));
+    const TDF_Label first_instance = shape_tool->AddComponent(assembly_label, part_label, TopLoc_Location(first));
+    TDataStd_Name::Set(first_instance, "first");
+
+    gp_Trsf second;
+    second.SetTranslation(gp_Vec(20.0, 0.0, 0.0));
+    const TDF_Label second_instance = shape_tool->AddComponent(assembly_label, part_label, TopLoc_Location(second));
+    TDataStd_Name::Set(second_instance, "second");
+    shape_tool->UpdateAssemblies();
+
+    STEPCAFControl_Writer writer;
+    writer.SetNameMode(true);
+    EXPECT_TRUE(writer.Transfer(document, STEPControl_AsIs));
+    std::ostringstream stream;
+    EXPECT_EQ(writer.WriteStream(stream), IFSelect_RetDone);
+    application->Close(document);
+    return stream.str();
+}
+
+#endif
+
+/// Writes a temporary STEP file from @p bytes and removes it when the guard goes out of scope.
+class TemporaryStepFile {
+  public:
+    explicit TemporaryStepFile(const std::string& bytes)
+      : path_(std::filesystem::temp_directory_path() / "vine_brepstudio_kit_test.step")
+    {
+        std::ofstream out(path_, std::ios::binary | std::ios::trunc);
+        EXPECT_TRUE(out.good());
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        EXPECT_TRUE(out.good());
+    }
+
+    ~TemporaryStepFile()
+    {
+        std::error_code ignored;
+        std::filesystem::remove(path_, ignored);
+    }
+
+    const std::filesystem::path& path() const noexcept
+    {
+        return path_;
+    }
+
+  private:
+    std::filesystem::path path_;
+};
+
+} // namespace
+
+TEST(BrepStudioKitTest, ReadBrepFileReturnsSourceAndProjectedHierarchy)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a STEP read needs the backend";
+    }
+#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
+    const TemporaryStepFile file(makeSharedPartAssemblyStep());
+    const BrepFileReadResult result = readBrepFile(file.path(), TessellationOptions{ 1.0, 0.5, true, true, true });
+    ASSERT_TRUE(result.ok()) << result.reason.as_std_str();
+    EXPECT_EQ(result.display_name.as_std_str(), std::string("vine_brepstudio_kit_test.step"));
+    ASSERT_NE(result.assembly.get(), nullptr);
+    ASSERT_NE(result.display.get(), nullptr);
+
+    EXPECT_EQ(result.assembly->parts().size(), 1u);
+    ASSERT_EQ(result.assembly->parts()[0]->bodies().size(), 1u);
+    EXPECT_EQ(result.assembly->parts()[0]->bodies()[0]->topology().faceCount(), 6u);
+
+    const TessellatedAssembly& display = *result.display;
+    ASSERT_NE(display.model.get(), nullptr);
+    ASSERT_NE(display.topology.get(), nullptr);
+    EXPECT_TRUE(display.topology->matchesModel(*display.model));
+    ASSERT_GE(display.model->nodes().size(), 3u);
+    EXPECT_EQ(display.topology->nodeParts().size(), display.model->nodes().size());
+    EXPECT_EQ(display.topology->bodies().size(), 1u);
+    EXPECT_EQ(display.topology->bodies()[0].topology_map->faceCount(), 6u);
+
+    std::size_t instance_count = 0u;
+    for (const std::int32_t part : display.topology->nodeParts()) {
+        if (part >= 0) {
+            ++instance_count;
+            EXPECT_EQ(part, 0);
+        }
+    }
+    EXPECT_EQ(instance_count, 2u);
+#else
+    GTEST_SKIP() << "the fixture needs XCAF";
+#endif
+}
+
+TEST(BrepStudioKitTest, ReadBrepFileRefusesMissingAndGarbageFiles)
+{
+    BrepFileReadResult empty = readBrepFile({});
+    EXPECT_FALSE(empty.ok());
+    EXPECT_FALSE(empty.reason.empty());
+
+    const TemporaryStepFile garbage("this is not a step file");
+    const BrepFileReadResult result = readBrepFile(garbage.path());
+    EXPECT_FALSE(result.ok());
+    EXPECT_FALSE(result.reason.empty());
+    EXPECT_EQ(result.assembly, nullptr);
+    EXPECT_EQ(result.display, nullptr);
+}
+
+TEST(BrepStudioKitTest, DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid edit needs the backend";
+    }
+    const vn::sptr<const Body> first  = boxBody(2.0f, 2.0f, 2.0f, u8"first body");
+    const vn::sptr<const Body> second = boxBody(4.0f, 2.0f, 2.0f, u8"second body");
+    const vn::sptr<const Assembly> assembly = twoBodyAssembly(first, second);
+    ASSERT_NE(assembly.get(), nullptr);
+
+    TessellationOptions options;
+    options.edges = true;
+    TessellationCache cache;
+    const auto old_display = tessellateToAssembly(*assembly, options, &cache);
+    ASSERT_NE(old_display.get(), nullptr);
+    ASSERT_EQ(cache.size(), 2u);
+
+    const vn::brep::ElementId removed = first->topology().face(0u);
+    const vn::brep::ElementId kept    = first->topology().face(1u);
+    const AssemblyEditResult result =
+      deleteFacesInAssembly(*assembly, 0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u), options, &cache);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    ASSERT_TRUE(result.changed);
+    ASSERT_EQ(result.part, 0u);
+    ASSERT_EQ(result.body, 0u);
+    ASSERT_NE(result.assembly.get(), nullptr);
+    ASSERT_NE(result.display.get(), nullptr);
+    EXPECT_TRUE(result.display->topology->matchesModel(*result.display->model));
+
+    EXPECT_NE(result.assembly.get(), assembly.get());
+    ASSERT_EQ(result.assembly->parts().size(), 1u);
+    ASSERT_NE(result.assembly->parts()[0].get(), assembly->parts()[0].get());
+    ASSERT_EQ(result.assembly->parts()[0]->bodies().size(), 2u);
+    EXPECT_NE(result.assembly->parts()[0]->bodies()[0].get(), first.get());
+    EXPECT_EQ(result.assembly->parts()[0]->bodies()[1].get(), second.get()) << "the untouched body is shared";
+    EXPECT_EQ(first->topology().faceCount(), 6u) << "the input body revision must not change";
+    EXPECT_EQ(result.assembly->parts()[0]->bodies()[0]->topology().faceCount(), 5u);
+    EXPECT_EQ(result.assembly->parts()[0]->bodies()[1]->topology().faceCount(), 6u);
+    EXPECT_EQ(result.elements.mapped(removed), std::nullopt);
+    EXPECT_TRUE(result.elements.wasDeleted(removed));
+    EXPECT_EQ(result.elements.mapped(kept), kept);
+
+    const vn::brep::AssemblyTopology& old_topology = *old_display->topology;
+    const vn::brep::AssemblyTopology& new_topology = *result.display->topology;
+    ASSERT_EQ(new_topology.bodies().size(), 2u);
+    EXPECT_EQ(new_topology.bodies()[0].topology_map->faceCount(), 5u);
+    EXPECT_EQ(new_topology.bodies()[1].topology_map->faceCount(), 6u);
+
+    // The unchanged body's cached chunk meshes are shared between the old and new display models.
+    const vn::brep::AssemblyBodyRecord& old_second = old_topology.bodies()[1];
+    const vn::brep::AssemblyBodyRecord& new_second = new_topology.bodies()[1];
+    ASSERT_EQ(old_second.entries.size(), new_second.entries.size());
+    for (std::size_t index = 0u; index < old_second.entries.size(); ++index) {
+        const auto& old_mesh = old_display->model->meshes()[old_second.entries[index]].mesh;
+        const auto& new_mesh = result.display->model->meshes()[new_second.entries[index]].mesh;
+        EXPECT_EQ(old_mesh.get(), new_mesh.get()) << "an unchanged body must reuse its projected mesh from the cache";
+    }
+    const vn::brep::AssemblyBodyRecord& old_first = old_topology.bodies()[0];
+    const vn::brep::AssemblyBodyRecord& new_first = new_topology.bodies()[0];
+    ASSERT_FALSE(old_first.entries.empty());
+    ASSERT_FALSE(new_first.entries.empty());
+    EXPECT_NE(old_display->model->meshes()[old_first.entries[0]].mesh.get(),
+              result.display->model->meshes()[new_first.entries[0]].mesh.get())
+      << "the edited body revision is a cache miss";
+
+    // The cache stores the new body revision; projecting the new snapshot again hits it.
+    EXPECT_EQ(cache.size(), 3u);
+    const auto projected_again = tessellateToAssembly(*result.assembly, options, &cache);
+    ASSERT_NE(projected_again.get(), nullptr);
+    EXPECT_EQ(cache.size(), 3u);
+    const vn::brep::AssemblyBodyRecord& again_first = projected_again->topology->bodies()[0];
+    ASSERT_EQ(again_first.entries.size(), new_first.entries.size());
+    EXPECT_EQ(projected_again->model->meshes()[again_first.entries[0]].mesh.get(),
+              result.display->model->meshes()[new_first.entries[0]].mesh.get());
+}
+
+TEST(BrepStudioKitTest, DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid edit needs the backend";
+    }
+    const vn::sptr<const Body> first  = boxBody(2.0f, 2.0f, 2.0f, u8"first body");
+    const vn::sptr<const Body> second = boxBody(4.0f, 2.0f, 2.0f, u8"second body");
+    const vn::sptr<const Assembly> assembly = twoBodyAssembly(first, second);
+    ASSERT_NE(assembly.get(), nullptr);
+
+    TessellationOptions options;
+    options.edges = true;
+    TessellationCache cache;
+
+    const vn::brep::ElementId face = first->topology().face(0u);
+    const AssemblyEditResult bad_part =
+      deleteFacesInAssembly(*assembly, 9u, 0u, std::span<const vn::brep::ElementId>(&face, 1u), options, &cache);
+    EXPECT_FALSE(bad_part.ok);
+    EXPECT_FALSE(bad_part.changed);
+    EXPECT_EQ(bad_part.assembly, nullptr);
+    EXPECT_EQ(bad_part.display, nullptr);
+    EXPECT_FALSE(bad_part.reason.empty());
+
+    const AssemblyEditResult bad_body =
+      deleteFacesInAssembly(*assembly, 0u, 9u, std::span<const vn::brep::ElementId>(&face, 1u), options, &cache);
+    EXPECT_FALSE(bad_body.ok);
+    EXPECT_EQ(bad_body.assembly, nullptr);
+
+    const vn::brep::ElementId unknown(99999u);
+    const AssemblyEditResult stale =
+      deleteFacesInAssembly(*assembly, 0u, 0u, std::span<const vn::brep::ElementId>(&unknown, 1u), options, &cache);
+    EXPECT_FALSE(stale.ok);
+    EXPECT_FALSE(stale.changed);
+    EXPECT_EQ(stale.assembly, nullptr);
+
+    std::vector<vn::brep::ElementId> all_faces;
+    for (const vn::brep::ElementId id : first->topology().faces()) {
+        all_faces.push_back(id);
+    }
+    const AssemblyEditResult all =
+      deleteFacesInAssembly(*assembly, 0u, 0u, all_faces, options, &cache);
+    EXPECT_FALSE(all.ok);
+    EXPECT_EQ(first->topology().faceCount(), 6u);
+    EXPECT_EQ(cache.size(), 0u);
+}

@@ -1,0 +1,561 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QGridLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QString>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
+#include <QVBoxLayout>
+#include <QWidget>
+
+#include <vine/Events.hpp>
+#include <vine/String.hpp>
+#include <vine/appfw/Document.hpp>
+#include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/Translation.hpp>
+#include <vine/appfw/gui/CentralDocumentHost.hpp>
+#include <vine/appfw/gui/Control.hpp>
+#include <vine/appfw/gui/DocumentView.hpp>
+#include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/models/Model.hpp>
+
+#include "BrepDocument.hpp"
+#include "BrepRenderView.hpp"
+
+namespace brepstudio
+{
+
+/**
+ * @brief Structure panel: the current `brep` document's product tree, visibility, pick kind and selection readout.
+ *
+ * @details
+ * - Rows read the generic model's node tree from the document's display projection; assembly/part kinds and body
+ *   leaves come from the paired source nodes/part definitions. Each part-instance row lists its shared definition's
+ *   bodies as non-checkable child rows; no second hierarchy is built or cached.
+ * - Row selection and visibility are view state; the panel forwards them to `BrepRenderView` and never mutates the
+ *   document. Body-row clicks select their owning part-instance node; node visibility is per placement, not per
+ *   shared body definition. The pick combo follows the view's active kind (Part/Face/Edge) and the selection readout
+ *   shows the selected node name or selected/total face/edge counts across instance placements.
+ */
+class BrepStructurePanel : public vn::appfw::gui::Control {
+  private:
+    enum class RowKind : int
+    {
+        Assembly = 0,
+        Part     = 1,
+        Body     = 2,
+    };
+    static constexpr int kNodeRole    = Qt::UserRole;
+    static constexpr int kRowKindRole = Qt::UserRole + 1;
+    static constexpr int kBodyRole    = Qt::UserRole + 2;
+
+  public:
+    /**
+     * @brief Builds the panel.
+     *
+     * @param parent Parent widget; the dock re-parents it after takeover.
+     */
+    explicit BrepStructurePanel(QWidget* parent = nullptr)
+      : Control(new QWidget(parent))
+    {
+        auto* root   = new QVBoxLayout(impl<QWidget>());
+        auto* layout = new QVBoxLayout();
+        layout->setContentsMargins(8, 8, 8, 8);
+
+        tree_ = new QTreeWidget(impl<QWidget>());
+        tree_->setColumnCount(2);
+        tree_->setHeaderLabels({ textOf(vn::appfw::translate("brepstudio", "Part")),
+                                 textOf(vn::appfw::translate("brepstudio", "Type")) });
+        tree_->setRootIsDecorated(true);
+        tree_->setUniformRowHeights(true);
+        tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+        tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        layout->addWidget(tree_, 1);
+        root->addLayout(layout);
+
+        pick_kind_ = new QComboBox(impl<QWidget>());
+        pick_kind_->addItem(textOf(vn::appfw::translate("brepstudio", "Part")), static_cast<int>(PickKind::Part));
+        pick_kind_->addItem(textOf(vn::appfw::translate("brepstudio", "Face")), static_cast<int>(PickKind::Face));
+        pick_kind_->addItem(textOf(vn::appfw::translate("brepstudio", "Edge")), static_cast<int>(PickKind::Edge));
+        pick_kind_->setToolTip(textOf(vn::appfw::translate("brepstudio", "What a click selects (keys 1-3)")));
+        QObject::connect(pick_kind_, QOverload<int>::of(&QComboBox::currentIndexChanged), pick_kind_,
+                         [this](int index) { onPickKindChanged(index); });
+
+        selected_label_ = new QLabel(impl<QWidget>());
+        selected_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
+        auto* readout = new QWidget(impl<QWidget>());
+        auto* grid    = new QGridLayout(readout);
+        grid->setContentsMargins(8, 0, 8, 8);
+        grid->setHorizontalSpacing(12);
+        grid->setVerticalSpacing(6);
+        grid->addWidget(new QLabel(textOf(vn::appfw::translate("brepstudio", "Pick")), readout), 0, 0,
+                        Qt::AlignRight | Qt::AlignVCenter);
+        grid->addWidget(pick_kind_, 0, 1);
+        grid->addWidget(new QLabel(textOf(vn::appfw::translate("brepstudio", "Selected")), readout), 1, 0,
+                        Qt::AlignRight | Qt::AlignVCenter);
+        grid->addWidget(selected_label_, 1, 1);
+        root->addWidget(readout, 0);
+
+        QObject::connect(tree_, &QTreeWidget::itemClicked, tree_, [this](QTreeWidgetItem* item, int) { onItemClicked(item); });
+        QObject::connect(tree_, &QTreeWidget::itemChanged, tree_, [this](QTreeWidgetItem* item, int) { onItemChanged(item); });
+        clear();
+    }
+
+  public:
+    /**
+     * @brief Makes the panel follow a document manager's current document and resolve its view through @p window.
+     *
+     * @param documents Document manager to follow; borrowed and must outlive the panel.
+     * @param window    Host window; borrowed and must outlive the panel.
+     */
+    void follow(vn::appfw::DocumentManager& documents, vn::appfw::gui::MainWindow& window)
+    {
+        window_ = &window;
+        connections_.push_back(documents.current_changed.connect(
+          [this](vn::appfw::DocumentManager& owner, vn::appfw::DocumentEventArgs&) { setDocument(owner.current()); }));
+        setDocument(documents.current());
+    }
+
+    /**
+     * @brief Displays one document (or clears the panel for null).
+     *
+     * @param document Document to display; borrowed.
+     */
+    void setDocument(vn::appfw::Document* document)
+    {
+        model_connection_.disconnect();
+        disconnectViewConnections();
+        document_ = document;
+        rebuild();
+    }
+
+  public:
+    /// @return Row count in pre-order.
+    int rowCount() const
+    {
+        return static_cast<int>(rows_.size());
+    }
+
+    /**
+     * @brief Returns one row's node label.
+     *
+     * @param row Row index.
+     * @return The label, or an empty string for an out-of-range row.
+     */
+    QString rowText(int row) const
+    {
+        const QTreeWidgetItem* item = itemAt(row);
+        return item != nullptr ? item->text(0) : QString();
+    }
+
+    /**
+     * @brief Returns one row's node kind label.
+     *
+     * @param row Row index.
+     * @return The kind text, or an empty string for an out-of-range row.
+     */
+    QString rowKind(int row) const
+    {
+        const QTreeWidgetItem* item = itemAt(row);
+        return item != nullptr ? item->text(1) : QString();
+    }
+
+    /**
+     * @brief Returns whether one row's check box is checked.
+     *
+     * @param row Row index.
+     * @return true when checked; false out of range.
+     */
+    bool rowChecked(int row) const
+    {
+        const QTreeWidgetItem* item = itemAt(row);
+        return item != nullptr && item->checkState(0) == Qt::Checked;
+    }
+
+    /**
+     * @brief Returns whether one row is selected in the tree.
+     *
+     * @param row Row index.
+     * @return true when selected; false out of range.
+     */
+    bool rowSelected(int row) const
+    {
+        const QTreeWidgetItem* item = itemAt(row);
+        return item != nullptr && item->isSelected();
+    }
+
+    /**
+     * @brief Clicks a row through the same path as a user click.
+     *
+     * @param row Row index.
+     */
+    void clickRow(int row)
+    {
+        if (QTreeWidgetItem* item = itemAt(row)) {
+            onItemClicked(item);
+        }
+    }
+
+    /**
+     * @brief Toggles a row's visibility through the same path as a user check box change.
+     *
+     * @param row     Row index.
+     * @param visible true to show, false to hide.
+     */
+    void toggleRow(int row, bool visible)
+    {
+        if (QTreeWidgetItem* item = itemAt(row)) {
+            item->setCheckState(0, visible ? Qt::Checked : Qt::Unchecked);
+        }
+    }
+
+    /// @return Selection readout label text.
+    QString selectedText() const
+    {
+        return selected_label_->text();
+    }
+
+    /// @return Pick-kind combo current text.
+    QString pickKindText() const
+    {
+        return pick_kind_->currentText();
+    }
+
+    /**
+     * @brief Selects a pick kind in the combo through the same path as a user choice.
+     *
+     * @param kind Target pick kind.
+     */
+    void setPickKind(PickKind kind)
+    {
+        const int index = pick_kind_->findData(static_cast<int>(kind));
+        if (index >= 0) {
+            pick_kind_->setCurrentIndex(index);
+        }
+    }
+
+  private:
+    QTreeWidgetItem* itemAt(int row) const
+    {
+        if (row < 0 || row >= static_cast<int>(rows_.size())) {
+            return nullptr;
+        }
+        return rows_[static_cast<std::size_t>(row)];
+    }
+
+    BrepRenderView* currentView() const
+    {
+        if (window_ == nullptr || document_ == nullptr) {
+            return nullptr;
+        }
+        auto* host = window_->centralDocumentHost();
+        return host != nullptr ? dynamic_cast<BrepRenderView*>(host->findView(*document_)) : nullptr;
+    }
+
+    void disconnectViewConnections()
+    {
+        selection_connection_.disconnect();
+        element_selection_connection_.disconnect();
+        pick_kind_connection_.disconnect();
+    }
+
+    void rebuild()
+    {
+        rebuilding_ = true;
+        tree_->clear();
+        rows_.clear();
+        model_connection_.disconnect();
+        disconnectViewConnections();
+
+        auto* document = dynamic_cast<BrepDocument*>(document_);
+        if (document == nullptr || document->model() == nullptr) {
+            pick_kind_->setCurrentIndex(0);
+            pick_kind_->setEnabled(false);
+            selected_label_->setText(document_ == nullptr ? noneText() : notABrepText());
+            rebuilding_ = false;
+            return;
+        }
+
+        auto* view = currentView();
+        model_connection_ = document->changed.connect([this](vn::appfw::ContentDocument&) { rebuild(); });
+        const vn::models::Model& model = *document->model();
+        const auto* brep_document = dynamic_cast<const BrepDocument*>(document_);
+        const vn::brep::Assembly* assembly =
+          brep_document != nullptr && brep_document->assembly() != nullptr ? brep_document->assembly() : nullptr;
+        std::vector<bool>        on_path(model.nodes().size(), false);
+        if (!model.nodes().empty() && model.root() < model.nodes().size()) {
+            addNodeRow(nullptr, model, model.root(), on_path, view, assembly);
+        }
+        if (view != nullptr) {
+            selection_connection_ = view->selectionChanged.connect([this](BrepRenderView&) { syncSelection(); });
+            element_selection_connection_ =
+              view->elementSelectionChanged.connect([this](BrepRenderView&) { syncSelection(); });
+            pick_kind_connection_ = view->activePickKindChanged.connect([this](BrepRenderView&) { syncSelection(); });
+        }
+        rebuilding_ = false;
+        syncSelection();
+    }
+
+    void addNodeRow(QTreeWidgetItem* parent, const vn::models::Model& model, std::uint32_t index,
+                    std::vector<bool>& on_path, const BrepRenderView* view,
+                    const vn::brep::Assembly* assembly)
+    {
+        if (index >= model.nodes().size() || on_path[index]) {
+            return;
+        }
+        on_path[index] = true;
+
+        const vn::models::Model::Node& node = model.nodes()[index];
+        auto*                          item = parent != nullptr ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(tree_);
+        item->setText(0, node.name.empty() ? unnamedText() : textOf(node.name));
+        const vn::brep::Node* source_node =
+          assembly != nullptr && index < assembly->nodes().size() ? &assembly->nodes()[index] : nullptr;
+        const bool is_part = source_node != nullptr && source_node->part.has_value();
+        item->setText(1, is_part ? partText() : assemblyText());
+        item->setData(0, kNodeRole, static_cast<uint>(index));
+        item->setData(0, kRowKindRole, static_cast<int>(is_part ? RowKind::Part : RowKind::Assembly));
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(0, view == nullptr || view->isNodeVisible(index) ? Qt::Checked : Qt::Unchecked);
+        rows_.push_back(item);
+
+        if (is_part && assembly != nullptr && *source_node->part < assembly->parts().size()) {
+            const vn::sptr<const vn::brep::Part>& part = assembly->parts()[*source_node->part];
+            if (part != nullptr) {
+                for (std::size_t body_index = 0u; body_index < part->bodies().size(); ++body_index) {
+                    addBodyRow(item, index, static_cast<std::uint32_t>(body_index), part->bodies()[body_index]);
+                }
+            }
+        }
+        for (const std::uint32_t child : node.children) {
+            addNodeRow(item, model, child, on_path, view, assembly);
+        }
+        on_path[index] = false;
+    }
+
+    void addBodyRow(QTreeWidgetItem* parent, std::uint32_t node_index, std::uint32_t body_index,
+                    const vn::sptr<const vn::brep::Body>& body)
+    {
+        auto* item = new QTreeWidgetItem(parent);
+        item->setText(0, body == nullptr || body->name().empty() ? unnamedText() : textOf(body->name()));
+        item->setText(1, bodyText());
+        item->setData(0, kNodeRole, static_cast<uint>(node_index));
+        item->setData(0, kRowKindRole, static_cast<int>(RowKind::Body));
+        item->setData(0, kBodyRole, static_cast<uint>(body_index));
+        rows_.push_back(item);
+    }
+
+    vn::String selectionText() const
+    {
+        const auto* view = currentView();
+        if (view == nullptr) {
+            return nothingSelectedText();
+        }
+        switch (view->activePickKind()) {
+        case PickKind::Part: {
+            const std::optional<std::uint32_t> node = view->selectedNode();
+            const auto* document = document_ != nullptr ? dynamic_cast<const BrepDocument*>(document_) : nullptr;
+            if (node.has_value() && document != nullptr && document->model() != nullptr &&
+                *node < document->model()->nodes().size()) {
+                const vn::String& name = document->model()->nodes()[*node].name;
+                return name.empty() ? vn::String::fromUtf8(unnamedText().toUtf8().constData()) : name;
+            }
+            return nothingSelectedText();
+        }
+        case PickKind::Face: {
+            const std::size_t total = totalElements(ElementKind::Face);
+            return countText(view->elementSelection().count(ElementKind::Face),
+                             vn::appfw::translate("brepstudio", "face selected"),
+                             vn::appfw::translate("brepstudio", "faces selected"), total);
+        }
+        case PickKind::Edge: {
+            const std::size_t total = totalElements(ElementKind::Edge);
+            return countText(view->elementSelection().count(ElementKind::Edge),
+                             vn::appfw::translate("brepstudio", "edge selected"),
+                             vn::appfw::translate("brepstudio", "edges selected"), total);
+        }
+        }
+        return nothingSelectedText();
+    }
+
+    std::size_t totalElements(ElementKind kind) const
+    {
+        const auto* document = document_ != nullptr ? dynamic_cast<const BrepDocument*>(document_) : nullptr;
+        if (document == nullptr || document->assembly() == nullptr) {
+            return 0u;
+        }
+        std::size_t total = 0u;
+        const vn::brep::Assembly& assembly = *document->assembly();
+        for (const vn::brep::Node& node : assembly.nodes()) {
+            if (!node.part.has_value() || *node.part >= assembly.parts().size()) {
+                continue;
+            }
+            const vn::sptr<const vn::brep::Part>& part = assembly.parts()[*node.part];
+            if (part == nullptr) {
+                continue;
+            }
+            for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
+                if (body == nullptr) {
+                    continue;
+                }
+                total += kind == ElementKind::Face ? body->topology().faceCount() : body->topology().edgeCount();
+            }
+        }
+        return total;
+    }
+
+    static vn::String countText(std::size_t selected, const vn::String& singular, const vn::String& plural,
+                                std::size_t total)
+    {
+        if (selected == 0u) {
+            return nothingSelectedText();
+        }
+        const std::size_t noun_count = total > 0u ? total : selected;
+        const QString     label      = textOf(noun_count == 1u ? singular : plural);
+        QString           text       = QString::number(static_cast<qulonglong>(selected));
+        if (total > 0u) {
+            text += QStringLiteral(" / ") + QString::number(static_cast<qulonglong>(total));
+        }
+        text += QStringLiteral(" ") + label;
+        return vn::String::fromUtf8(text.toUtf8().constData());
+    }
+
+    void syncSelection()
+    {
+        const auto* view = currentView();
+        const auto  node = view != nullptr ? view->selectedNode() : std::nullopt;
+        rebuilding_      = true;
+        pick_kind_->setEnabled(view != nullptr);
+        if (view != nullptr) {
+            const int index = pick_kind_->findData(static_cast<int>(view->activePickKind()));
+            if (index >= 0) {
+                pick_kind_->setCurrentIndex(index);
+            }
+        }
+        else if (pick_kind_->currentIndex() != 0) {
+            pick_kind_->setCurrentIndex(0);
+        }
+        for (QTreeWidgetItem* item : rows_) {
+            item->setSelected(rowKindOf(item) != RowKind::Body && node.has_value() &&
+                              item->data(0, kNodeRole).toUInt() == *node);
+        }
+        rebuilding_ = false;
+        selected_label_->setText(textOf(selectionText()));
+    }
+
+    void onPickKindChanged(int index)
+    {
+        if (rebuilding_ || index < 0) {
+            return;
+        }
+        if (auto* view = currentView()) {
+            view->setActivePickKind(static_cast<PickKind>(pick_kind_->itemData(index).toInt()));
+        }
+        else {
+            syncSelection();
+        }
+    }
+
+    void onItemClicked(QTreeWidgetItem* item)
+    {
+        if (rebuilding_ || item == nullptr) {
+            return;
+        }
+        if (auto* view = currentView()) {
+            view->selectNode(item->data(0, kNodeRole).toUInt());
+            // A body row names a shared definition body, not a separate selection domain: move the tree selection
+            // to the owning part-instance row even when that node was already selected.
+            syncSelection();
+        }
+    }
+
+    void onItemChanged(QTreeWidgetItem* item)
+    {
+        if (rebuilding_ || item == nullptr || rowKindOf(item) == RowKind::Body) {
+            return;
+        }
+        if (auto* view = currentView()) {
+            view->setNodeVisible(item->data(0, kNodeRole).toUInt(), item->checkState(0) == Qt::Checked);
+        }
+    }
+
+    void clear()
+    {
+        rebuilding_ = true;
+        tree_->clear();
+        rows_.clear();
+        pick_kind_->setCurrentIndex(0);
+        pick_kind_->setEnabled(false);
+        selected_label_->setText(noneText());
+        rebuilding_ = false;
+    }
+
+    static QString textOf(const vn::String& text)
+    {
+        return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
+    }
+
+    static RowKind rowKindOf(const QTreeWidgetItem* item)
+    {
+        return static_cast<RowKind>(item->data(0, kRowKindRole).toInt());
+    }
+
+    static QString unnamedText()
+    {
+        return QCoreApplication::translate("brepstudio", "(unnamed)");
+    }
+
+    static QString assemblyText()
+    {
+        return QCoreApplication::translate("brepstudio", "Assembly");
+    }
+
+    static QString partText()
+    {
+        return QCoreApplication::translate("brepstudio", "Part");
+    }
+
+    static QString bodyText()
+    {
+        return QCoreApplication::translate("brepstudio", "Body");
+    }
+
+    static vn::String nothingSelectedText()
+    {
+        return vn::appfw::translate("brepstudio", "— (nothing selected)");
+    }
+
+    static QString noneText()
+    {
+        return QCoreApplication::translate("brepstudio", "— (no current document)");
+    }
+
+    static QString notABrepText()
+    {
+        return QCoreApplication::translate("brepstudio", "— (not a B-rep document)");
+    }
+
+  private:
+    QTreeWidget*                    tree_ = nullptr;
+    QComboBox*                      pick_kind_ = nullptr;
+    QLabel*                         selected_label_ = nullptr;
+    vn::appfw::Document*            document_ = nullptr;
+    vn::appfw::gui::MainWindow*     window_ = nullptr;
+    std::vector<QTreeWidgetItem*>   rows_;
+    std::vector<vn::Connection>     connections_;
+    vn::Connection                  model_connection_;
+    vn::Connection                  selection_connection_;
+    vn::Connection                  element_selection_connection_;
+    vn::Connection                  pick_kind_connection_;
+    bool                            rebuilding_{ false };
+};
+
+} // namespace brepstudio

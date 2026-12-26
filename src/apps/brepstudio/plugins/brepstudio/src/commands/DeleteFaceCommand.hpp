@@ -1,0 +1,39 @@
+#pragma once
+
+#include <vine/String.hpp>
+#include <vine/appfw/Command.hpp>
+#include <vine/appfw/command_export.hpp>
+
+namespace brepstudio
+{
+
+/**
+ * @brief Deletes the selected faces from their active body (`delete_face`).
+ *
+ * @details
+ * - The selection is view state addressed by node/part/body/source `ElementId`; the command declares `needs_view`,
+ *   collects the active face selection and requires every selected address to name one part/body definition.
+ * - `BrepDocument::deleteFaces()` calls the kit edit operation, installs the new source + paired projection under one
+ *   revision, records undo history and announces one change. Shared part definitions are edited as definitions, so
+ *   every instance node updates; the view reconciles selection after the change.
+ */
+class DeleteFaceCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+    VN_DECLARE_COMMAND(DeleteFaceCommand, u8"delete_face")
+
+  public:
+    vn::String group() const override;
+
+    vn::String description() const override;
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::appfw::CommandRequirements requirements() const override;
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override;
+};
+
+} // namespace brepstudio

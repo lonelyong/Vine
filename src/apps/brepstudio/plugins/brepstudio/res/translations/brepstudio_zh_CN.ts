@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="zh_CN">
+<context>
+    <name>brepstudio</name>
+    <message>
+        <source>BRep</source>
+        <translation>B-Rep</translation>
+    </message>
+    <message>
+        <source>BRep document: an assembly source with a tessellated display</source>
+        <translation>B-Rep 文档：装配源及其三角化显示投影</translation>
+    </message>
+    <message>
+        <source>Preparing BRep Studio</source>
+        <translation>正在准备 BRep Studio</translation>
+    </message>
+    <message>
+        <source>Information</source>
+        <translation>信息</translation>
+    </message>
+    <message>
+        <source>Structure</source>
+        <translation>结构</translation>
+    </message>
+    <message>
+        <source>Part</source>
+        <translation>部件</translation>
+    </message>
+    <message>
+        <source>Type</source>
+        <translation>类型</translation>
+    </message>
+    <message>
+        <source>Title</source>
+        <translation>标题</translation>
+    </message>
+    <message>
+        <source>Parts</source>
+        <translation>部件数</translation>
+    </message>
+    <message>
+        <source>Bodies</source>
+        <translation>实体数</translation>
+    </message>
+    <message>
+        <source>Body</source>
+        <translation>实体</translation>
+    </message>
+    <message>
+        <source>Faces</source>
+        <translation>面数</translation>
+    </message>
+    <message>
+        <source>Triangles</source>
+        <translation>三角形数</translation>
+    </message>
+    <message>
+        <source>Assembly</source>
+        <translation>装配</translation>
+    </message>
+    <message>
+        <source>(unnamed)</source>
+        <translation>（未命名）</translation>
+    </message>
+    <message>
+        <source>— (no current document)</source>
+        <translation>—（没有当前文档）</translation>
+    </message>
+    <message>
+        <source>— (not a B-rep document)</source>
+        <translation>—（不是 B-Rep 文档）</translation>
+    </message>
+    <message>
+        <source>B-Rep</source>
+        <translation>B-Rep</translation>
+    </message>
+    <message>
+        <source>Building the scene</source>
+        <translation>正在构建场景</translation>
+    </message>
+    <message>
+        <source>Delete Face</source>
+        <translation>删除面</translation>
+    </message>
+    <message>
+        <source>Delete the selected faces</source>
+        <translation>删除选中的面</translation>
+    </message>
+    <message>
+        <source>Document</source>
+        <translation>文档</translation>
+    </message>
+    <message>
+        <source>Edge</source>
+        <translation>边</translation>
+    </message>
+    <message>
+        <source>Face</source>
+        <translation>面</translation>
+    </message>
+    <message>
+        <source>Frame</source>
+        <translation>对准</translation>
+    </message>
+    <message>
+        <source>Frame the selected part in the view</source>
+        <translation>在视图中对准选中的部件</translation>
+    </message>
+    <message>
+        <source>No 3D view to frame the selection in</source>
+        <translation>没有可用于对准选择的 3D 视图</translation>
+    </message>
+    <message>
+        <source>No 3D view to take the face selection from</source>
+        <translation>没有可用于读取面选择的 3D 视图</translation>
+    </message>
+    <message>
+        <source>No B-rep document is open</source>
+        <translation>没有打开的 B-Rep 文档</translation>
+    </message>
+    <message>
+        <source>No face is selected</source>
+        <translation>未选中面</translation>
+    </message>
+    <message>
+        <source>Nothing is selected</source>
+        <translation>没有选中的对象</translation>
+    </message>
+    <message>
+        <source>Nothing to redo</source>
+        <translation>没有可重做的操作</translation>
+    </message>
+    <message>
+        <source>Nothing to undo</source>
+        <translation>没有可撤销的操作</translation>
+    </message>
+    <message>
+        <source>Pick</source>
+        <translation>拾取</translation>
+    </message>
+    <message>
+        <source>Redo</source>
+        <translation>重做</translation>
+    </message>
+    <message>
+        <source>Redo the last undone B-rep edit</source>
+        <translation>重做上一次撤销的 B-Rep 编辑</translation>
+    </message>
+    <message>
+        <source>Reload</source>
+        <translation>重载</translation>
+    </message>
+    <message>
+        <source>Reload the current B-rep document from the file it was opened from</source>
+        <translation>从打开该文档的文件重载当前 B-Rep 文档</translation>
+    </message>
+    <message>
+        <source>Select faces of one body at a time</source>
+        <translation>一次只能选择一个实体的面</translation>
+    </message>
+    <message>
+        <source>Selected</source>
+        <translation>选中</translation>
+    </message>
+    <message>
+        <source>The application is not ready</source>
+        <translation>应用程序尚未就绪</translation>
+    </message>
+    <message>
+        <source>The file could not be read</source>
+        <translation>无法读取文件</translation>
+    </message>
+    <message>
+        <source>The reloaded source and display projection do not form a valid pair</source>
+        <translation>重载后的源与显示投影不构成有效配对</translation>
+    </message>
+    <message>
+        <source>The selected part is not in the scene</source>
+        <translation>选中的部件不在场景中</translation>
+    </message>
+    <message>
+        <source>This document was not opened from a file, so there is nothing to reload</source>
+        <translation>该文档不是从文件打开的，没有可重载的来源</translation>
+    </message>
+    <message>
+        <source>This document's source cannot be read</source>
+        <translation>无法读取该文档的来源</translation>
+    </message>
+    <message>
+        <source>This document's source cannot be read: no readable format for the file name</source>
+        <translation>无法读取该文档的来源：没有可处理该文件名的可读格式</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>撤销</translation>
+    </message>
+    <message>
+        <source>Undo the last B-rep edit</source>
+        <translation>撤销上一次 B-Rep 编辑</translation>
+    </message>
+    <message>
+        <source>What a click selects (keys 1-3)</source>
+        <translation>单击选择的对象（按键 1-3）</translation>
+    </message>
+    <message>
+        <source>— (nothing selected)</source>
+        <translation>—（未选中任何对象）</translation>
+    </message>
+    <message>
+        <source>face selected</source>
+        <translation>个面已选</translation>
+    </message>
+    <message>
+        <source>faces selected</source>
+        <translation>个面已选</translation>
+    </message>
+    <message>
+        <source>edge selected</source>
+        <translation>条边已选</translation>
+    </message>
+    <message>
+        <source>edges selected</source>
+        <translation>条边已选</translation>
+    </message>
+</context>
+</TS>

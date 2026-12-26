@@ -83,6 +83,13 @@ function(vn_link_opencascade target module_macro)
         target_link_libraries(${target} PRIVATE TKBO TKBool)
     endif()
 
+    # XCAF adds the product-structure document tools used by the assembly reader (XCAFDoc_ShapeTool,
+    # TDocStd_Document and TDataStd_Name). They stay optional because only a caller that reads product trees needs
+    # them, and the modules are linked PRIVATE like the rest of the backend.
+    if("XCAF" IN_LIST ARGN)
+        target_link_libraries(${target} PRIVATE TKXCAF TKCAF TKLCAF TKCDF)
+    endif()
+
     # Runtime: the modules are shared libraries, so anything that links the backend has to find them when it runs.
     # Windows: the modules are DLLs and vcpkg's applocal step only runs when the project is configured with its
     # toolchain, which a build that merely points OpenCASCADE_DIR at an installed tree is not, so the OCCT runtime is
