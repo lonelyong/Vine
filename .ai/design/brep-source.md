@@ -399,8 +399,10 @@ flowchart LR
   display-only performance problem must not rewrite the document, and a topology ordinal table cannot stand in for
   an instance tree. Keeping merge as a derivative/explicit edit leaves both the source and the display mapping exact.
 - **Boundary**: the document may offer a flat export (STL/OBJ) as a temporary derived copy with no promise of
-  element addresses in the output; a future "merge bodies within one part" operation belongs to `brep` source edits
-  and follows the element-map contract of 2.6. No automatic backend merge is reintroduced (`brep-display.md` 2.10).
+  element addresses in the output; BrepStudio's `export_mesh` does this through `models::ModelSubset`
+  (`models-subset.md`), including selected occurrences/bodies/faces, and never writes the derived model back. A
+  future "merge bodies within one part" operation belongs to `brep` source edits and follows the element-map
+  contract of 2.6. No automatic backend merge is reintroduced (`brep-display.md` 2.10).
 
 ### 2.9 Module and product boundaries (G2, G5, G9, G12)
 

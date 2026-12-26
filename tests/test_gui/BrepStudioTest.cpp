@@ -16,6 +16,7 @@
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
@@ -34,6 +35,8 @@
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/io/IoError.hpp>
+#include <vine/meshio/MeshLoader.hpp>
+#include <vine/meshio/MeshFormat.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/windowing/InputEvent.hpp>
@@ -46,6 +49,7 @@
 #include "BrepStructurePanel.hpp"
 #include "commands/DeleteFaceCommand.hpp"
 #include "commands/BrepFrameSelectionCommand.hpp"
+#include "commands/ExportMeshCommand.hpp"
 #include "commands/RedoEditCommand.hpp"
 #include "commands/BrepReloadDocumentCommand.hpp"
 #include "commands/UndoEditCommand.hpp"
@@ -808,11 +812,17 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionDomainReadoutAndHidesElemen
     EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
 
     panel.clickRow(2);
-    ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 1u);
-    EXPECT_EQ(fixture.view_->selectedOccurrences().front(), BrepStudioFixture::nodePath(1u))
-      << "a body row selects its owning part-instance node";
-    EXPECT_TRUE(panel.rowSelected(1));
-    EXPECT_FALSE(panel.rowSelected(2));
+    EXPECT_TRUE(fixture.view_->selectedOccurrences().empty());
+    ASSERT_EQ(fixture.view_->selection().bodyCount(), 1u);
+    const BrepBodyAddress expected_body{ BrepStudioFixture::nodePath(1u), vn::brep::PartId(1u),
+                                         vn::brep::BodyId(1u) };
+    EXPECT_EQ(fixture.view_->selection().selectedBodies().front(), expected_body)
+      << "a body row selects the placed body, not its owning part occurrence";
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Body);
+    EXPECT_FALSE(panel.rowSelected(1));
+    EXPECT_TRUE(panel.rowSelected(2));
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 2 bodies selected")))
+      << panel.selectedText().toStdString();
     panel.setSelectionDomain(SelectionDomain::Face);
 
     const auto face = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
@@ -909,4 +919,79 @@ TEST(BrepStudioTest, ReloadDocumentReplacesContentOrLeavesItUnchanged)
     EXPECT_EQ(document->revision(), revision_before_failed_reload);
     EXPECT_TRUE(document->isDirty());
     EXPECT_TRUE(document->canUndo());
+}
+
+TEST(BrepStudioTest, ExportMeshCommandExportsSelectedOccurrenceBodyAndFace)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<ExportMeshCommand>(vn::String(u8"export_mesh")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&fixture.window_);
+    ASSERT_EQ(vn::appfw::gui::targetView(target), fixture.view_);
+
+    const auto load_triangles = [](const std::filesystem::path& path) -> std::size_t {
+        vn::meshio::MeshLoader::Options options;
+        options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
+        vn::meshio::MeshLoader loader(options);
+        auto                   loaded = loader.loadMerged(path);
+        if (!loaded) {
+            return 0u;
+        }
+        return loaded.value()->triangleCount();
+    };
+    const auto export_selected = [&](const std::filesystem::path& path) {
+        const vn::String line = vn::String(u8"stl ") + vn::String(path.u8string()) + vn::String(u8" --scope selected");
+        return commands.executeCommandAndWait(vn::String(u8"export_mesh"),
+                                              vn::appfw::CommandArguments(vn::appfw::tokenizeCommandLine(line)), target);
+    };
+
+    const std::filesystem::path occurrence_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_export_occurrence.stl";
+    const std::filesystem::path body_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_export_body.stl";
+    const std::filesystem::path face_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_export_face.stl";
+    std::error_code ignored;
+    std::filesystem::remove(occurrence_path, ignored);
+    std::filesystem::remove(body_path, ignored);
+    std::filesystem::remove(face_path, ignored);
+
+    fixture.view_->selectOccurrence(BrepStudioFixture::nodePath(2u), SelectionMode::Replace);
+    const auto occurrence_result = export_selected(occurrence_path);
+    EXPECT_EQ(occurrence_result.status(), vn::appfw::CommandStatus::Success)
+      << occurrence_result.message().as_std_str();
+    EXPECT_EQ(load_triangles(occurrence_path), document->triangleCount())
+      << "one selected occurrence exports one instance's triangles";
+
+    fixture.view_->clearSelection();
+    fixture.view_->selectBody(BrepBodyAddress{ BrepStudioFixture::nodePath(1u), vn::brep::PartId(1u),
+                                               vn::brep::BodyId(1u) },
+                              SelectionMode::Replace);
+    const auto body_result = export_selected(body_path);
+    EXPECT_EQ(body_result.status(), vn::appfw::CommandStatus::Success) << body_result.message().as_std_str();
+    EXPECT_EQ(load_triangles(body_path), document->triangleCount());
+
+    fixture.view_->clearSelection();
+    const auto face = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
+    ASSERT_TRUE(face.has_value());
+    fixture.view_->selectElement(*face, SelectionMode::Replace);
+    const auto face_result = export_selected(face_path);
+    EXPECT_EQ(face_result.status(), vn::appfw::CommandStatus::Success) << face_result.message().as_std_str();
+    EXPECT_EQ(load_triangles(face_path), 2u) << "one box face is two triangles";
+
+    fixture.view_->clearSelection();
+    const auto edge = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Edge, 1u);
+    ASSERT_TRUE(edge.has_value());
+    fixture.view_->selectElement(*edge, SelectionMode::Replace);
+    const auto edge_result = export_selected(face_path);
+    EXPECT_EQ(edge_result.status(), vn::appfw::CommandStatus::NotApplicable)
+      << "edge selection is not mesh geometry";
+
+    std::filesystem::remove(occurrence_path, ignored);
+    std::filesystem::remove(body_path, ignored);
+    std::filesystem::remove(face_path, ignored);
 }

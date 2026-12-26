@@ -72,6 +72,9 @@
   `ModelRenderView` is the thin adapter wiring render control/lifecycle and emitting public signals. `ModelElements`
   keeps the display map/highlight planner and `ModelDisplay` the face/edge partition. No Qt or graphics dependency
   enters `ModelSelection`.
+- **Selected export (2026-12-26)**: `export --scope selected` maps the view selection to `models::ModelSubset`
+  (`models-subset.md`): selected node subtree, selected triangles or selected faces; edge-only or empty selection is
+  `NotApplicable`. The derived model is temporary and never installed into the document.
 - **B-rep selection is view state with a framework domain layout**: `ModelSelection` holds `Part` (node singleton),
   `Triangle` (`SelectionSet<TriangleRef>`), and `Face`/`Edge` (`OrdinalSelectionSet` topology-map bitsets);
   `Face`/`Edge` share one retention group while `Part` and `Triangle` are each exclusive groups. `Replace`/`Add`/

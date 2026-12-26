@@ -2,6 +2,8 @@
 
 #include <vine/appfw/Plugin.hpp>
 
+#include "BrepStudioBackstage.hpp"
+
 namespace vn::appfw
 {
 
@@ -35,6 +37,13 @@ class BrepStudioPlugin : public vn::appfw::Plugin {
   public:
     vn::async::Task<void> load(vn::appfw::PluginLoadContext* context) override;
 
+    /**
+     * @brief Withdraws the product's Backstage page before the plugin unloads.
+     *
+     * @param context Unload context.
+     */
+    void unload(vn::appfw::PluginLoadContext* context) override;
+
   private:
     /**
      * @brief Registers the `brep` type, its payload opener and its readable formats.
@@ -57,6 +66,9 @@ class BrepStudioPlugin : public vn::appfw::Plugin {
      * @param window Current main window.
      */
     void installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
+
+    /// Backstage page owners; the page widget belongs to the Backstage, the wrapper/action to this plugin.
+    BrepStudioBackstage backstage_pages_;
 };
 
 } // namespace brepstudio

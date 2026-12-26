@@ -104,6 +104,8 @@ target_sources(${TEST_NAME}
             # (appfw-command-constraints.md 2.10), so the same code the plugin registers is what the case reads.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/SimplifyCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ConvertCommand.cpp
+            # `export`: the selected-scope cases drive the same command the plugin registers, so its metadata lives here.
+            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ExportCommand.cpp
             # `reload_document`: the cases run it through a REAL command manager (the source record and the
             # read-first/install-second rule are pinned there), so its metadata lives here as well.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ReloadDocumentCommand.cpp
@@ -114,6 +116,11 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/BrepFrameSelectionCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/UndoEditCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/RedoEditCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/ExportMeshCommand.cpp
+            # The product's Backstage contribution: the Export page binds `export_mesh` and withdraws by provider.
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepStudioBackstage.cpp
+            # Its icons, addressed by resource path (see AUTORCC above).
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/res/brepstudio.qrc
             # The shell's display commands: the cases register and run them through a REAL command manager
             # (executeCommandAndWait), which is what the layer they live in is for, so the classes' metadata
             # has to exist in this target. The sandbox cases do load the real app_shell as well - that is

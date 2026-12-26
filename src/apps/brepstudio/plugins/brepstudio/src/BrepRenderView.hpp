@@ -54,9 +54,9 @@ namespace brepstudio
  *   `BrepElementAddress { occurrence, part, body, kind, ElementId }`. The same shared part definition under two
  *   occurrence paths therefore selects independently, while an edit of one definition affects both placements.
  * - Selection modes are explicit: click replaces, Shift+click adds, Ctrl+click toggles, Ctrl+Shift+click removes.
- *   Clicking empty space with Replace clears the active domain only; modified empty clicks are no-ops. Keys 1/2/3
- *   switch the active selection domain (Occurrence/Face/Edge), Ctrl+A selects every visible element of the active
- *   element domain and Escape clears all selection.
+ *   Clicking empty space with Replace clears the active domain only; modified empty clicks are no-ops. Keys 1/2/3/4
+ *   switch the active selection domain (Occurrence/Face/Edge/Body), Ctrl+A selects every visible item of the active
+ *   domain and Escape clears all selection.
  * - After a document edit the view applies the document's `lastElementTransition()` (`ElementMap`), drops addresses
  *   no longer present or visible in the new revision, and prunes hidden occurrence/element selections. Undo/redo/reload
  *   reconcile by source identity alone. Selection and visibility stay view state and never enter the document.
@@ -215,6 +215,15 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
             applySelectionChange(change);
             return;
         }
+        if (domain == SelectionDomain::Body) {
+            if (scene_.displayMap().empty()) {
+                return;
+            }
+            const SelectionChange change = selection_.selectAllVisibleBodies(
+              scene_.displayMap(), [this](const std::uint32_t placement) { return placementIsVisible(placement); });
+            applySelectionChange(change);
+            return;
+        }
         const std::optional<ElementKind> kind = elementKindOf(domain);
         if (!kind.has_value() || scene_.displayMap().empty()) {
             return;
@@ -248,7 +257,27 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         applySelectionChange(selection_.clearOccurrenceSelection());
     }
 
-    /// Clears every selection domain (occurrences and elements); the active domain is kept.
+    /**
+     * @brief Selects or modifies one placed body when it has a visible placement.
+     *
+     * @param body Placed body owner context.
+     * @param mode Selection mode; defaults to replacing the body set.
+     */
+    void selectBody(const BrepBodyAddress& body, SelectionMode mode = SelectionMode::Replace)
+    {
+        if (!bodyHasVisiblePlacement(body)) {
+            return;
+        }
+        applySelectionChange(selection_.selectBody(body, mode));
+    }
+
+    /// Clears the body selection; occurrence and element selections are untouched (domains stay exclusive).
+    void clearBodySelection()
+    {
+        applySelectionChange(selection_.clearBodySelection());
+    }
+
+    /// Clears every selection domain (occurrences, bodies and elements); the active domain is kept.
     void clearSelection()
     {
         applySelectionChange(selection_.clearAll());
@@ -269,6 +298,18 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     bool isNodeVisible(const vn::brep::OccurrencePath& path) const
     {
         return !hidden_.contains(path);
+    }
+
+    /**
+     * @brief Returns every occurrence path whose own visibility flag is hidden.
+     *
+     * @return Hidden occurrence paths in ascending path order.
+     */
+    std::vector<vn::brep::OccurrencePath> hiddenOccurrences() const
+    {
+        std::vector<vn::brep::OccurrencePath> paths(hidden_.begin(), hidden_.end());
+        std::sort(paths.begin(), paths.end());
+        return paths;
     }
 
     /**
@@ -409,6 +450,17 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         }
         return scene_.displayMap().anyPlacement(
           address, [this](const std::uint32_t placement) { return placementIsVisible(placement); });
+    }
+
+    bool bodyHasVisiblePlacement(const BrepBodyAddress& body) const
+    {
+        const std::span<const BrepDisplayPlacement> placements = scene_.displayMap().placements();
+        for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
+            if (placements[placement].owner == body && placementIsVisible(placement)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     bool addressExists(const BrepElementAddress& address) const
@@ -607,6 +659,21 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         const SelectionMode   mode   = vn::appfw::selectionModeFor(event.modifiers);
         const SelectionDomain domain = selection_.activeDomain();
 
+        if (domain == SelectionDomain::Body) {
+            const vn::graphics::RayIntersectionResult hit = context.picker().pick(event.x, event.y, pickMask());
+            if (hit.hit && hit.geometry != nullptr) {
+                if (const BrepDisplayPlacement* const placement = scene_.displayMap().placementOf(hit.geometry.get());
+                    placement != nullptr && placement->owner.part.isValid() && placement->owner.body.isValid()) {
+                    selectBody(placement->owner, mode);
+                    return;
+                }
+            }
+            if (mode == SelectionMode::Replace) {
+                applySelectionChange(selection_.clearBodySelection());
+            }
+            return;
+        }
+
         if (const std::optional<ElementKind> element_kind = elementKindOf(domain); element_kind.has_value()) {
             std::optional<BrepElementAddress> address;
             if (!scene_.displayMap().empty()) {
@@ -691,6 +758,10 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         case vn::windowing::KeyCode::D3:
         case vn::windowing::KeyCode::Numpad3:
             setActiveSelectionDomain(SelectionDomain::Edge);
+            return true;
+        case vn::windowing::KeyCode::D4:
+        case vn::windowing::KeyCode::Numpad4:
+            setActiveSelectionDomain(SelectionDomain::Body);
             return true;
         default: return false;
         }

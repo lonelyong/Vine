@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <vector>
 
@@ -9,9 +10,13 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
+#include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
+#include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/brep/Construction.hpp>
@@ -21,6 +26,8 @@
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/StateNode.hpp>
+#include <vine/io/IoError.hpp>
+#include <vine/meshio/MeshLoader.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
@@ -29,6 +36,7 @@
 #include "ModelPayloads.hpp"
 #include "ModelRenderView.hpp"
 #include "ModelStructurePanel.hpp"
+#include "commands/ExportCommand.hpp"
 
 namespace
 {
@@ -439,3 +447,45 @@ TEST(BrepSelectionTest, AStructuralMismatchDiscardsTheTopologyMapAtTheDocumentDo
 }
 
 } // namespace
+
+TEST(BrepSelectionTest, ExportCommandExportsSelectedFaceAndRefusesEdgeSelection)
+{
+    BrepViewFixture fixture;
+    fixture.openBox();
+    ASSERT_NE(fixture.view_, nullptr);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ExportCommand>(vn::String(u8"export")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&fixture.window_);
+    ASSERT_EQ(vn::appfw::gui::targetView(target), fixture.view_);
+
+    const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "vine_meshstudio_export_face.stl";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    const vn::String line = vn::String(u8"stl ") + vn::String(path.u8string()) + vn::String(u8" --scope selected");
+    const auto export_selected = [&]() {
+        return commands.executeCommandAndWait(vn::String(u8"export"),
+                                              vn::appfw::CommandArguments(vn::appfw::tokenizeCommandLine(line)), target);
+    };
+
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Face);
+    fixture.view_->selectElement(ElementAddress{ ElementKind::Face, 0u }, SelectionMode::Replace);
+    const auto face_result = export_selected();
+    EXPECT_EQ(face_result.status(), vn::appfw::CommandStatus::Success) << face_result.message().as_std_str();
+    vn::meshio::MeshLoader::Options options;
+    options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
+    vn::meshio::MeshLoader loader(options);
+    auto                   loaded = loader.loadMerged(path);
+    ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+    EXPECT_EQ(loaded.value()->triangleCount(), 2u) << "one box face is two triangles";
+
+    fixture.view_->clearSelection();
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Edge);
+    fixture.view_->selectElement(ElementAddress{ ElementKind::Edge, 0u }, SelectionMode::Replace);
+    const auto edge_result = export_selected();
+    EXPECT_EQ(edge_result.status(), vn::appfw::CommandStatus::NotApplicable)
+      << "edge selection is not mesh geometry";
+
+    std::filesystem::remove(path, ignored);
+}

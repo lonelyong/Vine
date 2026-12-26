@@ -200,8 +200,8 @@
         <translation>撤销上一次 B-Rep 编辑</translation>
     </message>
     <message>
-        <source>What a click selects (keys 1-3; Shift adds, Ctrl toggles, Ctrl+Shift removes)</source>
-        <translation>单击选择的对象（按键 1-3；Shift 追加，Ctrl 切换，Ctrl+Shift 移除）</translation>
+        <source>What a click selects (keys 1-4; Shift adds, Ctrl toggles, Ctrl+Shift removes)</source>
+        <translation>单击选择的对象（按键 1-4；Shift 追加，Ctrl 切换，Ctrl+Shift 移除）</translation>
     </message>
     <message>
         <source>— (nothing selected)</source>
@@ -230,6 +230,62 @@
     <message>
         <source>parts selected</source>
         <translation>个部件已选</translation>
+    </message>
+    <message>
+        <source>Binary or text output</source>
+        <translation>二进制或文本输出</translation>
+    </message>
+    <message>
+        <source>Edge selection cannot be exported as a mesh; select faces, bodies or occurrences</source>
+        <translation>边选择不能导出为网格；请选择面、实体或部件</translation>
+    </message>
+    <message>
+        <source>Export</source>
+        <translation>导出</translation>
+    </message>
+    <message>
+        <source>Export Mesh</source>
+        <translation>导出网格</translation>
+    </message>
+    <message>
+        <source>Export all occurrences, visible occurrences or the current selection</source>
+        <translation>导出全部实例、可见实例或当前选择</translation>
+    </message>
+    <message>
+        <source>Export the current B-rep document as a mesh file</source>
+        <translation>将当前 B-Rep 文档导出为网格文件</translation>
+    </message>
+    <message>
+        <source>No 3D view to take the selection from</source>
+        <translation>没有可用于读取选择的 3D 视图</translation>
+    </message>
+    <message>
+        <source>Output mesh file (created or overwritten)</source>
+        <translation>输出网格文件（创建或覆盖）</translation>
+    </message>
+    <message>
+        <source>This selection domain cannot be exported as a mesh</source>
+        <translation>该选择域不能导出为网格</translation>
+    </message>
+    <message>
+        <source>Unknown export scope</source>
+        <translation>未知的导出范围</translation>
+    </message>
+    <message>
+        <source>Unknown output format</source>
+        <translation>未知的输出格式</translation>
+    </message>
+    <message>
+        <source>bodies selected</source>
+        <translation>个实体已选</translation>
+    </message>
+    <message>
+        <source>body selected</source>
+        <translation>个实体已选</translation>
+    </message>
+    <message>
+        <source>export_mesh needs an output path</source>
+        <translation>export_mesh 需要输出路径</translation>
     </message>
 </context>
 </TS>

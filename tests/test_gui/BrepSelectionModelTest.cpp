@@ -244,3 +244,59 @@ TEST(BrepSelectionModelTest, ElementStorageIsDeterministicAndRetargetsOnlyEdited
     EXPECT_EQ(remaining.owner.part, PartId(2u));
     EXPECT_EQ(remaining.element, ElementId(5u));
 }
+
+TEST(BrepSelectionModelTest, BodySelectionIsExclusiveAndRemoveIsPure)
+{
+    BrepSelection selection;
+    const BrepBodyAddress first{ path(1u), PartId(1u), BodyId(1u) };
+    const BrepBodyAddress second{ path(2u), PartId(1u), BodyId(1u) };
+
+    selection.selectOccurrence(path(1u), SelectionMode::Replace);
+    SelectionChange change = selection.selectBody(first, SelectionMode::Replace);
+    EXPECT_TRUE(bodySelectionChanged(change));
+    EXPECT_TRUE(change.activeDomainChanged());
+    EXPECT_TRUE(change.domainChanged(SelectionDomain::Occurrence));
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Body);
+    EXPECT_EQ(selection.bodyCount(), 1u);
+    EXPECT_TRUE(selection.containsBody(first));
+    EXPECT_TRUE(selection.selectedOccurrences().empty()) << "body and occurrence are exclusive groups";
+
+    change = selection.selectBody(second, SelectionMode::Add);
+    EXPECT_TRUE(bodySelectionChanged(change));
+    ASSERT_EQ(selection.bodyCount(), 2u);
+    EXPECT_EQ(selection.selectedBodies()[0], first);
+    EXPECT_EQ(selection.selectedBodies()[1], second);
+
+    change = selection.selectBody(first, SelectionMode::Remove);
+    EXPECT_TRUE(bodySelectionChanged(change));
+    EXPECT_FALSE(change.activeDomainChanged());
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Body);
+    EXPECT_EQ(selection.bodyCount(), 1u);
+    EXPECT_TRUE(selection.containsBody(second)) << "Remove never clears another domain";
+
+    change = selection.selectElement(address(1u, ElementKind::Face, 1u), SelectionMode::Replace);
+    EXPECT_TRUE(elementSelectionChanged(change));
+    EXPECT_TRUE(change.domainChanged(SelectionDomain::Body));
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Face);
+    EXPECT_EQ(selection.bodyCount(), 0u);
+    EXPECT_TRUE(selection.selectedOccurrences().empty());
+
+    change = selection.selectBody(first, SelectionMode::Replace);
+    EXPECT_TRUE(bodySelectionChanged(change));
+    EXPECT_TRUE(elementSelectionChanged(change));
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Body);
+    EXPECT_EQ(selection.bodyCount(), 1u);
+    EXPECT_TRUE(selection.elementsEmpty());
+
+    change = selection.selectOccurrence(path(1u), SelectionMode::Replace);
+    EXPECT_TRUE(occurrenceSelectionChanged(change));
+    EXPECT_TRUE(bodySelectionChanged(change));
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Occurrence);
+    EXPECT_EQ(selection.bodyCount(), 0u);
+    EXPECT_TRUE(selection.containsOccurrence(path(1u)));
+
+    change = selection.clearAll();
+    EXPECT_TRUE(occurrenceSelectionChanged(change));
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Occurrence);
+    EXPECT_TRUE(selection.empty());
+}

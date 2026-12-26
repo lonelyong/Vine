@@ -23,6 +23,7 @@
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/CommandProgress.hpp>
 #include <vine/appfw/Document.hpp>
@@ -47,6 +48,7 @@
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
 #include <vine/meshio/MeshFormat.hpp>
+#include <vine/meshio/MeshLoader.hpp>
 #include <meshstudio/kit/ModelDocumentPayload.hpp>
 #include <meshstudio/kit/Operations.hpp>
 #include <vine/models/MixedMesh.hpp>
@@ -63,6 +65,7 @@
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
 #include "commands/ConvertCommand.hpp"
+#include "commands/ExportCommand.hpp"
 #include "commands/ModelCommandSupport.hpp"
 #include "commands/ReloadDocumentCommand.hpp"
 #include "commands/SimplifyCommand.hpp"
@@ -1977,4 +1980,75 @@ TEST(MeshStudioTest, TheRatioDeclarationStatesTheKitsDomain)
     EXPECT_EQ(batch->lower->excluded, in_place->lower->excluded);
     EXPECT_DOUBLE_EQ(batch->upper->value, in_place->upper->value);
     EXPECT_EQ(batch->upper->excluded, in_place->upper->excluded);
+}
+
+TEST(MeshStudioTest, ExportCommandExportsSelectedNodeAndTriangle)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+    auto*                                docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ASSERT_TRUE(registerModelType(documents));
+    ASSERT_TRUE(registerModelTreeOpener(documents));
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    TestModelTreePayload payload;
+    payload.name  = u8"two parts";
+    payload.model = makeTwoNodeModel();
+    vn::appfw::Document* document = documents.open(&payload);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(documents.setCurrent(document));
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<meshstudio::ExportCommand>(vn::String(u8"export")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&window);
+    ASSERT_EQ(vn::appfw::gui::targetView(target), view);
+
+    const auto load_triangles = [](const std::filesystem::path& path) -> std::size_t {
+        vn::meshio::MeshLoader::Options options;
+        options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
+        vn::meshio::MeshLoader loader(options);
+        auto                   loaded = loader.loadMerged(path);
+        if (!loaded) {
+            return 0u;
+        }
+        return loaded.value()->triangleCount();
+    };
+    const auto export_selected = [&](const std::filesystem::path& path) {
+        const vn::String line = vn::String(u8"stl ") + vn::String(path.u8string()) + vn::String(u8" --scope selected");
+        return commands.executeCommandAndWait(vn::String(u8"export"),
+                                              vn::appfw::CommandArguments(vn::appfw::tokenizeCommandLine(line)), target);
+    };
+
+    const std::filesystem::path node_path =
+      std::filesystem::temp_directory_path() / "vine_meshstudio_export_node.stl";
+    const std::filesystem::path triangle_path =
+      std::filesystem::temp_directory_path() / "vine_meshstudio_export_triangle.stl";
+    std::error_code ignored;
+    std::filesystem::remove(node_path, ignored);
+    std::filesystem::remove(triangle_path, ignored);
+
+    view->selectNode(1u);
+    const auto node_result = export_selected(node_path);
+    EXPECT_EQ(node_result.status(), vn::appfw::CommandStatus::Success) << node_result.message().as_std_str();
+    EXPECT_EQ(load_triangles(node_path), 1u) << "the selected node's subtree is one triangle";
+
+    view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
+    const auto triangle_result = export_selected(triangle_path);
+    EXPECT_EQ(triangle_result.status(), vn::appfw::CommandStatus::Success)
+      << triangle_result.message().as_std_str();
+    EXPECT_EQ(load_triangles(triangle_path), 1u);
+
+    view->clearSelection();
+    const auto empty_result = export_selected(triangle_path);
+    EXPECT_EQ(empty_result.status(), vn::appfw::CommandStatus::NotApplicable);
+
+    std::filesystem::remove(node_path, ignored);
+    std::filesystem::remove(triangle_path, ignored);
 }

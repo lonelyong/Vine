@@ -1,14 +1,20 @@
 #include "ExportCommand.hpp"
 
+#include <cstdint>
 #include <filesystem>
+#include <optional>
+#include <span>
 
 #include <vine/appfw/Translation.hpp>
+#include <vine/brep/TopologyMap.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/meshio/MeshFormat.hpp>
+#include <vine/models/ModelSubset.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
 #include "ModelCommandSupport.hpp"
 #include "ModelDocument.hpp"
+#include "ModelRenderView.hpp"
 
 namespace meshstudio
 {
@@ -92,6 +98,14 @@ std::vector<vn::appfw::CommandParameterSet> ExportCommand::parameterSets() const
             set.parameters.push_back(std::move(encoding));
         }
 
+        CommandParameter scope;
+        scope.name          = u8"scope";
+        scope.kind          = CommandParameterKind::Choice;
+        scope.choices       = { u8"all", u8"selected" };
+        scope.default_value = CommandValue(u8"all");
+        scope.description   = vn::appfw::translate("meshstudio", "Export the whole model or the current selection");
+        set.parameters.push_back(std::move(scope));
+
         sets.push_back(std::move(set));
     }
     return sets;
@@ -134,7 +148,83 @@ vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::Comm
         text = encoding->as_std_u8str() == u8"text";
     }
 
-    const vn::io::IoError error = kit::exportModel(*document->model(), path, format, text);
+    const vn::String scope = args.value<vn::String>(u8"scope").value_or(vn::String(u8"all"));
+    vn::sptr<vn::models::Model> export_model = document->sharedModel();
+    if (scope.as_std_u8str() == u8"selected") {
+        ModelRenderView* view = targetRenderView(context);
+        if (view == nullptr) {
+            co_return vn::appfw::CommandResult(
+              vn::appfw::CommandStatus::NotApplicable,
+              vn::appfw::translate("meshstudio", "No 3D view to take the selection from"));
+        }
+        vn::models::ModelSubset subset(*document->model());
+        bool                    has_selection = false;
+        if (const auto node = view->selectedNode(); node.has_value()) {
+            subset.includeSubtree(*node);
+            subset.includeAllEntries();
+            has_selection = true;
+        }
+        else if (const std::span<const kit::TriangleRef> triangles = view->selectedTriangles(); !triangles.empty()) {
+            for (const kit::TriangleRef& ref : triangles) {
+                subset.includeEntry(ref.entry);
+                subset.includeTriangle(ref.entry, ref.triangle);
+            }
+            subset.includeAllNodes();
+            has_selection = true;
+        }
+        else if (!view->elementSelection().faces().empty()) {
+            const vn::rptr<const vn::brep::TopologyMap> topology = document->topologyMap();
+            if (topology == nullptr) {
+                co_return vn::appfw::CommandResult(
+                  vn::appfw::CommandStatus::NotApplicable,
+                  vn::appfw::translate("meshstudio", "The selected faces have no tessellated geometry"));
+            }
+            bool has_geometry = false;
+            view->elementSelection().faces().forEachSet([&](const std::size_t ordinal) {
+                if (ordinal >= topology->faceCount()) {
+                    return;
+                }
+                const vn::brep::ElementRecord& record = topology->face(static_cast<std::uint32_t>(ordinal));
+                if (!record.span.has_value() || record.span->count == 0u) {
+                    return;
+                }
+                subset.includeEntry(record.span->entry);
+                for (std::uint32_t offset = 0u; offset < record.span->count; ++offset) {
+                    subset.includeTriangle(record.span->entry, record.span->first_ordinal + offset);
+                }
+                has_geometry = true;
+            });
+            if (!has_geometry) {
+                co_return vn::appfw::CommandResult(
+                  vn::appfw::CommandStatus::NotApplicable,
+                  vn::appfw::translate("meshstudio", "The selected faces have no tessellated geometry"));
+            }
+            subset.includeAllNodes();
+            has_selection = true;
+        }
+        else if (!view->elementSelection().edges().empty()) {
+            co_return vn::appfw::CommandResult(
+              vn::appfw::CommandStatus::NotApplicable,
+              vn::appfw::translate("meshstudio", "Edge selection cannot be exported as a mesh; select faces, triangles or a part"));
+        }
+        if (!has_selection) {
+            co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
+                                               vn::appfw::translate("meshstudio", "Nothing is selected"));
+        }
+        std::optional<vn::models::Model> built = subset.build();
+        if (!built.has_value()) {
+            co_return vn::appfw::CommandResult(
+              vn::appfw::CommandStatus::NotApplicable,
+              vn::appfw::translate("meshstudio", "The selection contains no mesh geometry"));
+        }
+        export_model = vn::make_shared<vn::models::Model>(std::move(*built));
+    }
+    else if (scope.as_std_u8str() != u8"all") {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::InvalidArguments,
+                                           vn::appfw::translate("meshstudio", "Unknown export scope"));
+    }
+
+    const vn::io::IoError error = kit::exportModel(*export_model, path, format, text);
     if (error != vn::io::IoError::Ok) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::String(u8"could not write ") + kit::pathText(path) + vn::String(u8" (") +

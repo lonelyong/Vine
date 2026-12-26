@@ -5,5 +5,6 @@
         <file alias="redo.svg">icons/redo.svg</file>
         <file alias="delete.svg">icons/delete.svg</file>
         <file alias="frame.svg">icons/frame.svg</file>
+        <file alias="export.svg">icons/export.svg</file>
     </qresource>
 </RCC>

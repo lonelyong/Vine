@@ -108,18 +108,22 @@ the headless `convert` chain - run the same operations.**
 
 ### 2.4 Export is serialization; the format belongs to the request
 
-- **What**: `export <output> [--format] [--encoding]` reads the current document's `Model` and writes it with
-  `kit::exportModel()`. The format defaults to the output extension and `--format` overrides it; `kit::resolveFormat()`
-  is the ONE implementation of that rule, called by `kit::convert()`, by the export body and by the `convert` command
-  that reports the format it wrote. `--encoding text` is refused for a format whose `MeshFormatInfo::has_encoding` is
-  false: the exporter would ignore the value, and a parameter that silently does nothing is not a value the domain
-  has (`G4`).
+- **What**: `export <output> [--format] [--encoding] [--scope all|selected]` reads the current document's `Model`
+  and writes it with `kit::exportModel()`. The format defaults to the output extension and `--format` overrides it;
+  `kit::resolveFormat()` is the ONE implementation of that rule, called by `kit::convert()`, by the export body and by
+  the `convert` command that reports the format it wrote. `--encoding text` is refused for a format whose
+  `MeshFormatInfo::has_encoding` is false: the exporter would ignore the value, and a parameter that silently does
+  nothing is not a value the domain has (`G4`). `--scope selected` derives a temporary `models::Model` through
+  `models::ModelSubset` (`models-subset.md`) from the view selection: the selected node subtree, selected triangles
+  or selected faces; edge-only selection is refused because mesh formats carry triangles. The derived model is never
+  installed into the document.
 - **Why**: `G4`, `G6` — a document holds a format-agnostic model, so the target format is a property of the export
   request, not of the document or of the operation that produced it. `export` is not `save`: it writes a NEW file and
   leaves the document's source and dirty state alone.
 - **Boundary**: the format vocabulary is `vn::meshio`'s; `kit::formatNames()` and `kit::formatFromName()` iterate its
   `allFormats()` list, so the choices cannot drift from what can be written - a format added to meshio's table reaches
-  the `--format` choice without an edit here.
+  the `--format` choice without an edit here. Selection stays view state; the command maps it to `ModelSubset` calls
+  and leaves the document source/dirty state untouched.
 
 ### 2.5 An operation answers success, change and availability separately
 
@@ -544,7 +548,7 @@ the headless `convert` chain - run the same operations.**
 | F2 | Open a document | `open_document type=model input=file:<path>` opens a mesh file through the `model` type's registered formats as the current `model` document | in place |
 | F3 | Simplify the current model | `simplify [--ratio]` clusters the current document's triangles towards the ratio | in place |
 | F4 | Generate normals | `generate_normals [--mode]` authors smooth or flat normals on the current document | in place |
-| F5 | Export the current model | `export <output> [--format] [--encoding]` serializes the current document | in place |
+| F5 | Export the current model | `export <output> [--format] [--encoding] [--scope all\|selected]` serializes the current document or its selection | in place |
 | F6 | Headless conversion and chain | `convert <input> <output> [--format] [--encoding] [--simplify] [--normals]` composes load → (simplify → normals) → export | in place |
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
 | F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
@@ -592,11 +596,13 @@ the headless `convert` chain - run the same operations.**
 
 ### 3.5 F5 Export the current model
 
-- **Behaviour**: `export <output> [--format] [--encoding]` serializes the current document's model. The format is
-  `--format`, else the output extension; `--encoding text` picks a text variant where the format offers both.
+- **Behaviour**: `export <output> [--format] [--encoding] [--scope all|selected]` serializes the current document's
+  model. The format is `--format`, else the output extension; `--encoding text` picks a text variant where the format
+  offers both. `--scope selected` exports the selected node subtree, selected triangles or selected faces through
+  `models::ModelSubset`; an edge-only or empty selection is refused with `NotApplicable`.
 - **Constraints**: `C4`, `C10`.
 - **Requirements**: `R6`.
-- **Acceptance**: `T8`.
+- **Acceptance**: `T8`, `T38`.
 
 ### 3.6 F6 Headless conversion and chain
 
@@ -1194,6 +1200,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T35 | the precision configured before the open reaches the tessellation, and the settings register with the brep defaults | `MeshOperationsTest.ReadsAStepFileWithThePrecisionItIsGiven`, `MeshStudioStepTest.TheReaderUsesThePrecisionSetBeforeTheOpen`, `MeshStudioStepTest.ThePrecisionSettingsAreRegisteredWithBrepDefaults` |
 | T36 | a stop requested inside the OCCT translation of a STEP read answers `Cancelled` from the load band | `MeshOperationsTest.CancellingAStepLoadDuringTheTranslationAnswersCancelled` |
 | T37 | the headless selection state applies the shared selection modes and domain-group rules with one change value and pairs/resets element selection across topology-map sync | `ModelSelectionTest.PointAndElementDomainsStayExclusiveWhileFaceAndEdgeBitsetsRetain`, `ModelSelectionTest.TopologySyncPairsSelectionAndAppliesTheOpeningKind` |
+| T38 | `export --scope selected` writes only the selected node subtree, selected triangles or selected faces and refuses an empty or edge-only selection | `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle`, `BrepSelectionTest.ExportCommandExportsSelectedFaceAndRefusesEdgeSelection` |
 
 ## 9. Status and Evolution
 
@@ -1247,7 +1254,8 @@ the render control and public signals; `ModelCommandSupport.hpp` gives commands 
   edge-collapse replacement would land behind the same `kit::simplify()` contract (`../backlog/meshstudio.md`
   M4).
 - Texture coordinates are not re-parameterised by simplification (`N6`); a textured model needs a high ratio.
-- `export` writes a new file and does not update the document's source; the shell's `save_document` /
+- `export` writes a new file and does not update the document's source; its optional `scope` parameter defaults to
+  `all`, so existing invocations are unchanged. The shell's `save_document` /
   `save_document_as` write through the registered formats and record the source. There is no undo and no close
   question yet, so a dirty document still closes freely (`N5`, `../backlog/meshstudio.md` M5). The workbench
   decision (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4) fixes the shape: a bounded stack of
@@ -1314,6 +1322,7 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   `commands/FrameSelectionCommand.cpp`; the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`)
   and the framing rule is `OrbitCameraManipulator::fitToBox` (`graphics-navigation.md` F8).
 - Mesh I/O: `src/loaders/meshio/sdk/vine/meshio/`; design in `meshio-brepio-design.md`.
+- Selected export subset: `src/base/models/sdk/vine/models/ModelSubset.hpp`; design in `models-subset.md`.
 - Host contract: `appfw-app-hosts.md`; command kinds and prompting: `appfw-command-arguments.md`; console
   front-end shape in `app-vntest-cli.md`; ribbon placement in `appfw-ribbon.md`.
 - The product-template contract this product is the reference for: `apps-product-template.md` (declaration, standard

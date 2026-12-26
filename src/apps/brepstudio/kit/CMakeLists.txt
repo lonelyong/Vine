@@ -6,10 +6,11 @@
 vn_add_library(KIT_TARGET_NAME Kit)
 
 # vn::Brep: the source assembly, tessellation projection and options named by the installed header.
-# vn::Models: generic model values carried by the display projection.
+# vn::Models: generic model values carried by the display projection and the derived export subset.
+# vn::MeshIO: the mesh format vocabulary and exporter named by the installed export header.
 # vn::Progress: the progress/cancellation range in readBrepFile()'s public signature.
 # vn::BrepIO: the file reader implementation, an implementation detail of the kit and therefore PRIVATE.
 target_link_libraries(${KIT_TARGET_NAME}
-    PUBLIC vn::Brep vn::Models vn::Progress
+    PUBLIC vn::Brep vn::Models vn::MeshIO vn::Progress
     PRIVATE vn::BrepIO
 )

@@ -44,13 +44,14 @@ namespace brepstudio
  * - Rows read the generic model's expanded node tree from the document's display projection; assembly/part kinds and
  *   body leaves come from the paired source snapshot through `AssemblyTopology` records. Each part-instance row lists
  *   its shared definition's bodies as non-checkable child rows; no second hierarchy is built or cached.
- * - Row selection and visibility are view state; the panel forwards occurrence paths to `BrepRenderView` and never
- *   mutates the document. Body-row clicks select their owning part-instance occurrence; node visibility is per
- *   occurrence path, not per shared body definition. The domain combo follows the view's active selection domain
- *   (Occurrence/Face/Edge, UI label Part/Face/Edge) and the readout shows the single selected occurrence name, the
- *   selected occurrence count or selected/total face/edge counts across projected occurrences. Multiple rows can be
- *   selected through the view's occurrence selection set; row clicks apply the same selection mode modifiers as the
- *   view.
+ * - Row selection and visibility are view state; the panel forwards occurrence paths and placed-body owners to
+ *   `BrepRenderView` and never mutates the document. Assembly/part-row clicks select occurrence paths; body-row
+ *   clicks select the placed body (`occurrence`, `PartId`, `BodyId`), so a multi-body part can export one body.
+ *   Node visibility is per occurrence path, not per shared body definition. The domain combo follows the view's
+ *   active selection domain (Occurrence/Body/Face/Edge, UI labels Part/Body/Face/Edge) and the readout shows the
+ *   single selected occurrence name or selected/total counts for occurrences, bodies, faces and edges across
+ *   projected occurrences. Multiple rows can be selected through the view's selection sets; row clicks apply the
+ *   same selection mode modifiers as the view.
  */
 class BrepStructurePanel : public vn::appfw::gui::Control {
   private:
@@ -103,8 +104,10 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
                          static_cast<int>(SelectionDomain::Face));
         domain_->addItem(textOf(vn::appfw::translate("brepstudio", "Edge")),
                          static_cast<int>(SelectionDomain::Edge));
+        domain_->addItem(textOf(vn::appfw::translate("brepstudio", "Body")),
+                         static_cast<int>(SelectionDomain::Body));
         domain_->setToolTip(textOf(vn::appfw::translate(
-          "brepstudio", "What a click selects (keys 1-3; Shift adds, Ctrl toggles, Ctrl+Shift removes)")));
+          "brepstudio", "What a click selects (keys 1-4; Shift adds, Ctrl toggles, Ctrl+Shift removes)")));
         QObject::connect(domain_, QOverload<int>::of(&QComboBox::currentIndexChanged), domain_,
                          [this](int index) { onSelectionDomainChanged(index); });
 
@@ -431,6 +434,11 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             return countText(occurrences.size(), vn::appfw::translate("brepstudio", "part selected"),
                              vn::appfw::translate("brepstudio", "parts selected"), total);
         }
+        case SelectionDomain::Body: {
+            const std::size_t total = totalBodies();
+            return countText(selection.bodyCount(), vn::appfw::translate("brepstudio", "body selected"),
+                             vn::appfw::translate("brepstudio", "bodies selected"), total);
+        }
         case SelectionDomain::Vertex:
         case SelectionDomain::Shell:
             return nothingSelectedText();
@@ -478,6 +486,28 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         return total;
     }
 
+    std::size_t totalBodies() const
+    {
+        const auto* document = document_ != nullptr ? dynamic_cast<const BrepDocument*>(document_) : nullptr;
+        if (document == nullptr || document->assembly() == nullptr || document->display() == nullptr ||
+            document->display()->topology == nullptr) {
+            return 0u;
+        }
+        const vn::brep::Assembly&         assembly = *document->assembly();
+        const vn::brep::AssemblyTopology& topology = *document->display()->topology;
+        std::size_t total = 0u;
+        for (const vn::brep::AssemblyNodeRecord& node : topology.nodeRecords()) {
+            if (!node.part.isValid()) {
+                continue;
+            }
+            const vn::rptr<const vn::brep::Part> part = assembly.part(node.part);
+            if (part != nullptr) {
+                total += part->bodies().size();
+            }
+        }
+        return total;
+    }
+
     static vn::String countText(std::size_t selected, const vn::String& singular, const vn::String& plural,
                                 std::size_t total)
     {
@@ -509,8 +539,15 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             domain_->setCurrentIndex(0);
         }
         for (const RowInfo& row : rows_) {
-            const bool selected = view != nullptr && row.kind != RowKind::Body &&
-                                  view->selection().containsOccurrence(row.path);
+            bool selected = false;
+            if (view != nullptr) {
+                if (row.kind == RowKind::Body) {
+                    selected = view->selection().containsBody(BrepBodyAddress{ row.path, row.part, row.body });
+                }
+                else {
+                    selected = view->selection().containsOccurrence(row.path);
+                }
+            }
             row.item->setSelected(selected);
         }
         rebuilding_ = false;
@@ -549,6 +586,15 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             return;
         }
 
+        const SelectionMode mode = vn::appfw::selectionModeFor(modifiers.testFlag(Qt::ControlModifier),
+                                                               modifiers.testFlag(Qt::ShiftModifier));
+        if (row->kind == RowKind::Body) {
+            view->selectBody(BrepBodyAddress{ row->path, row->part, row->body }, mode);
+            anchor_path_ = row->path;
+            syncSelection();
+            return;
+        }
+
         const bool shift = modifiers.testFlag(Qt::ShiftModifier);
         if (shift && anchor_path_.has_value()) {
             int anchor_index = -1;
@@ -565,7 +611,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             if (anchor_index >= 0 && clicked_index >= 0) {
                 const int first = std::min(anchor_index, clicked_index);
                 const int last  = std::max(anchor_index, clicked_index);
-                const SelectionMode mode = vn::appfw::selectionModeFor(modifiers.testFlag(Qt::ControlModifier), modifiers.testFlag(Qt::ShiftModifier));
                 std::vector<vn::brep::OccurrencePath> paths;
                 for (int index = first; index <= last; ++index) {
                     const RowInfo& candidate = rows_[static_cast<std::size_t>(index)];
@@ -585,10 +630,8 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             }
         }
 
-        view->selectOccurrence(row->path, vn::appfw::selectionModeFor(modifiers.testFlag(Qt::ControlModifier), modifiers.testFlag(Qt::ShiftModifier)));
+        view->selectOccurrence(row->path, mode);
         anchor_path_ = row->path;
-        // A body row names a shared definition body, not a separate selection domain: move the tree selection
-        // to the owning part-instance row even when that node was already selected.
         syncSelection();
     }
 

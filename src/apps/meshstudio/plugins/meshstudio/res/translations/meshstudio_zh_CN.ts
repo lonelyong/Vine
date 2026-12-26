@@ -355,5 +355,29 @@
         <source>triangles selected</source>
         <translation>个三角形已选</translation>
     </message>
+    <message>
+        <source>Export the whole model or the current selection</source>
+        <translation>导出整个模型或当前选择</translation>
+    </message>
+    <message>
+        <source>No 3D view to take the selection from</source>
+        <translation>没有可用于读取选择的 3D 视图</translation>
+    </message>
+    <message>
+        <source>The selected faces have no tessellated geometry</source>
+        <translation>选中的面没有三角化几何</translation>
+    </message>
+    <message>
+        <source>The selection contains no mesh geometry</source>
+        <translation>选择中没有网格几何</translation>
+    </message>
+    <message>
+        <source>Edge selection cannot be exported as a mesh; select faces, triangles or a part</source>
+        <translation>边选择不能导出为网格；请选择面、三角形或部件</translation>
+    </message>
+    <message>
+        <source>Unknown export scope</source>
+        <translation>未知的导出范围</translation>
+    </message>
 </context>
 </TS>

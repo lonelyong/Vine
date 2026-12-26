@@ -36,6 +36,9 @@ using BrepElementOwner = vn::brep::ElementOwner;
 /// Source element address shared with `vn::brep`; the plugin keeps its product-local alias name.
 using BrepElementAddress = vn::brep::ElementAddress;
 
+/// Source body address: occurrence path plus stable part/body ids.
+using BrepBodyAddress = vn::brep::ElementOwner;
+
 /// Which selection set a click or selection action targets: a product occurrence or a source element kind.
 enum class SelectionDomain : std::uint8_t
 {
@@ -44,6 +47,7 @@ enum class SelectionDomain : std::uint8_t
     Edge       = 2,
     Face       = 3,
     Shell      = 4,
+    Body       = 5,
 };
 
 /// What one selection action does to the target set; the framework vocabulary shared by every product.
@@ -54,25 +58,32 @@ enum class SelectionGroup : std::uint8_t
 {
     Placement = 0,
     Element   = 1,
+    Body      = 2,
 };
 
 /// Number of values of @ref SelectionDomain; the domain enum is dense from zero.
-inline constexpr std::size_t kSelectionDomainCount = 5u;
+inline constexpr std::size_t kSelectionDomainCount = 6u;
 
 /// Selection change facts over the product's domains.
 using SelectionChange = vn::appfw::SelectionChange<SelectionDomain, kSelectionDomainCount>;
 
-/// Domain layout: occurrence is its own exclusive group; the four element kinds retain each other's selections.
+/// Domain layout: occurrence, body and the four element kinds are three exclusive groups; elements retain each other.
 inline constexpr vn::appfw::SelectionDomainLayout<SelectionDomain, SelectionGroup, kSelectionDomainCount>
   kBrepSelectionDomainLayout{
       std::array{ SelectionGroup::Placement, SelectionGroup::Element, SelectionGroup::Element,
-                  SelectionGroup::Element, SelectionGroup::Element }
+                  SelectionGroup::Element, SelectionGroup::Element, SelectionGroup::Body }
   };
 
 /// @return True when @p change touched the occurrence selection domain.
 inline constexpr bool occurrenceSelectionChanged(const SelectionChange& change) noexcept
 {
     return change.domainChanged(SelectionDomain::Occurrence);
+}
+
+/// @return True when @p change touched the placed-body selection domain.
+inline constexpr bool bodySelectionChanged(const SelectionChange& change) noexcept
+{
+    return change.domainChanged(SelectionDomain::Body);
 }
 
 /// @return True when @p change touched any element selection domain.
@@ -82,10 +93,11 @@ inline constexpr bool elementSelectionChanged(const SelectionChange& change) noe
            change.domainChanged(SelectionDomain::Face) || change.domainChanged(SelectionDomain::Shell);
 }
 
-/// @return True when @p domain names a source topology element rather than a product occurrence.
+/// @return True when @p domain names a source topology element rather than a placement target.
 constexpr bool isElementDomain(SelectionDomain domain) noexcept
 {
-    return domain != SelectionDomain::Occurrence;
+    return domain == SelectionDomain::Vertex || domain == SelectionDomain::Edge || domain == SelectionDomain::Face ||
+           domain == SelectionDomain::Shell;
 }
 
 /// @return The source element table @p domain addresses, or no value for the occurrence domain.
@@ -93,6 +105,7 @@ constexpr std::optional<ElementKind> elementKindOf(SelectionDomain domain) noexc
 {
     switch (domain) {
     case SelectionDomain::Occurrence:
+    case SelectionDomain::Body:
         break;
     case SelectionDomain::Vertex:
         return ElementKind::Vertex;
@@ -327,19 +340,20 @@ class BrepDisplayMap {
 };
 
 /**
- * @brief Headless selection state for a B-rep view: active domain, occurrence set and per-kind element sets.
+ * @brief Headless selection state for a B-rep view: active domain, placement sets and per-kind element sets.
  *
  * @details
- * - The selection is split into two mutually exclusive domains: a sorted set of selected occurrence paths and
- *   element sets grouped by `ElementKind`. Each element set stores occurrence-qualified source addresses grouped by
- *   owner context (`occurrence`, `part`, `body`) and sorted by stable `ElementId`, so counts are O(1), enumeration is
- *   deterministic and repeated owner context is stored once per group.
- * - The shared `appfw::SelectionDomainState` applies the group layout: `Occurrence` is its own group and the four
- *   element domains share one retention group. `Replace`/`Add`/`Toggle` clear other groups and make the target
- *   domain active; `Remove` is a pure deletion from its domain and leaves the active domain and other groups alone.
- *   `clearAll()` clears every set and keeps the active domain.
+ * - The selection is split into two mutually exclusive groups: placement targets (a sorted set of selected
+ *   occurrence paths and a sorted set of selected placed bodies) and element sets grouped by `ElementKind`. Each
+ *   element set stores occurrence-qualified source addresses grouped by owner context (`occurrence`, `part`, `body`)
+ *   and sorted by stable `ElementId`, so counts are O(1), enumeration is deterministic and repeated owner context is
+ *   stored once per group.
+ * - The shared `appfw::SelectionDomainState` applies the group layout: `Occurrence`, `Body` and the four element
+ *   domains are three exclusive groups, with the element domains retaining each other. `Replace`/`Add`/`Toggle`
+ *   clear other groups and make the target domain active; `Remove` is a pure deletion from its domain and leaves the
+ *   active domain and other groups alone. `clearAll()` clears every set and keeps the active domain.
  * - Every mutation takes an explicit `appfw::SelectionMode` (`Replace`, `Add`, `Remove`, `Toggle`) and returns
- *   `appfw::SelectionChange<SelectionDomain, 5>` naming the active-domain and/or per-domain content changes. The
+ *   `appfw::SelectionChange<SelectionDomain, 6>` naming the active-domain and/or per-domain content changes. The
  *   view maps the change to one `selectionChanged` notification, highlight refresh and frame request. Selection
  *   never enters the document, source assembly or generic model.
  */
@@ -372,6 +386,26 @@ class BrepSelection {
      * @return true when @p path is in the occurrence selection set.
      */
     [[nodiscard]] bool containsOccurrence(const vn::brep::OccurrencePath& path) const noexcept;
+
+    /// @return Selected placed bodies in ascending owner order.
+    [[nodiscard]] std::span<const BrepBodyAddress> selectedBodies() const noexcept
+    {
+        return bodies_.values();
+    }
+
+    /// @return Number of selected placed bodies.
+    [[nodiscard]] std::size_t bodyCount() const noexcept
+    {
+        return bodies_.size();
+    }
+
+    /**
+     * @brief Reports whether one placed body is selected.
+     *
+     * @param body Occurrence/part/body owner context to look up.
+     * @return true when @p body is in the body selection set.
+     */
+    [[nodiscard]] bool containsBody(const BrepBodyAddress& body) const noexcept;
 
     /**
      * @brief Reports whether one element address is selected.
@@ -412,7 +446,7 @@ class BrepSelection {
     /// @return True when neither an occurrence nor an element is selected.
     [[nodiscard]] bool empty() const noexcept
     {
-        return occurrences_.empty() && elements_.empty();
+        return occurrences_.empty() && bodies_.empty() && elements_.empty();
     }
 
     /**
@@ -497,6 +531,27 @@ class BrepSelection {
     SelectionChange clearOccurrenceSelection();
 
     /**
+     * @brief Selects or modifies one placed body with one selection mode.
+     *
+     * @details
+     * - `Replace`, `Add` and `Toggle` address the body group: they clear occurrence and element selection and make
+     *   `Body` active. `Remove` only removes @p body from the body set and leaves the active domain and other groups
+     *   alone.
+     *
+     * @param body Placed body owner context to select.
+     * @param mode Selection mode; defaults to replacing the body set.
+     * @return What changed.
+     */
+    SelectionChange selectBody(const BrepBodyAddress& body, SelectionMode mode = SelectionMode::Replace);
+
+    /**
+     * @brief Clears the body selection set only; the active domain is kept.
+     *
+     * @return What changed.
+     */
+    SelectionChange clearBodySelection();
+
+    /**
      * @brief Selects or modifies one element address with an explicit selection mode.
      *
      * @details
@@ -570,7 +625,21 @@ class BrepSelection {
       const BrepDisplayMap& map, const std::function<bool(const vn::brep::OccurrencePath&)>& occurrence_visible);
 
     /**
-     * @brief Removes selected occurrences and elements that no longer have a visible placement.
+     * @brief Replaces body selection with every visible placed body in @p map.
+     *
+     * @details
+     * - Clears occurrence and element selection and makes `Body` active. Only visible placements with a resolved
+     *   source owner contribute; each owner is selected once.
+     *
+     * @param map               Current scene display map.
+     * @param placement_visible Predicate answering whether a placement id is visible.
+     * @return What changed.
+     */
+    SelectionChange selectAllVisibleBodies(const BrepDisplayMap& map,
+                                           const std::function<bool(std::uint32_t)>& placement_visible);
+
+    /**
+     * @brief Removes selected occurrences, bodies and elements that no longer have a visible placement.
      *
      * @param map                 Current scene display map.
      * @param placement_visible   Predicate answering whether a placement id is visible.
@@ -677,6 +746,7 @@ class BrepSelection {
         kBrepSelectionDomainLayout, SelectionDomain::Occurrence
     };
     vn::appfw::SelectionSet<vn::brep::OccurrencePath>            occurrences_;
+    vn::appfw::SelectionSet<BrepBodyAddress>                     bodies_;
     ElementOwnerMap                                              elements_;
     std::array<std::size_t, vn::brep::kElementKinds.size()>     element_counts_{};
 };
@@ -727,6 +797,11 @@ planBrepPlacementHighlights(const BrepSelection& selection, const BrepDisplayMap
         const BrepDisplayPlacement& placement_row = placements[placement];
         PlacementHighlight           highlight;
         highlight.placement = placement;
+        if (selection.containsBody(placement_row.owner)) {
+            highlight.state = HighlightState::All;
+            plan.push_back(std::move(highlight));
+            continue;
+        }
         std::size_t selected = 0u;
         for (const BrepDisplayRange& range : ranges) {
             if (!selection.contains(placement_row.owner, placement_row.kind, range.element)) {
@@ -1031,6 +1106,11 @@ inline bool BrepSelection::containsOccurrence(const vn::brep::OccurrencePath& pa
     return occurrences_.contains(path);
 }
 
+inline bool BrepSelection::containsBody(const BrepBodyAddress& body) const noexcept
+{
+    return bodies_.contains(body);
+}
+
 inline bool BrepSelection::contains(const BrepElementAddress& address) const noexcept
 {
     return contains(address.owner, address.kind, address.element);
@@ -1147,6 +1227,9 @@ inline bool BrepSelection::clearDomainStorage(const SelectionDomain domain)
     if (domain == SelectionDomain::Occurrence) {
         return occurrences_.clear();
     }
+    if (domain == SelectionDomain::Body) {
+        return bodies_.clear();
+    }
     const std::optional<ElementKind> kind = elementKindOf(domain);
     return kind.has_value() && clearKindStorage(*kind);
 }
@@ -1180,6 +1263,33 @@ inline SelectionChange BrepSelection::clearOccurrenceSelection()
     SelectionChange change;
     if (occurrences_.clear()) {
         change.markDomainChanged(SelectionDomain::Occurrence);
+    }
+    return change;
+}
+
+inline SelectionChange BrepSelection::selectBody(const BrepBodyAddress& body, const SelectionMode mode)
+{
+    SelectionChange change;
+    if (mode == SelectionMode::Remove) {
+        if (bodies_.erase(body)) {
+            change.markDomainChanged(SelectionDomain::Body);
+        }
+        return change;
+    }
+
+    change |= domains_.prepareSelection(
+      SelectionDomain::Body, mode, [this](const SelectionDomain other) { return clearDomainStorage(other); });
+    if (bodies_.apply(mode, body)) {
+        change.markDomainChanged(SelectionDomain::Body);
+    }
+    return change;
+}
+
+inline SelectionChange BrepSelection::clearBodySelection()
+{
+    SelectionChange change;
+    if (bodies_.clear()) {
+        change.markDomainChanged(SelectionDomain::Body);
     }
     return change;
 }
@@ -1258,6 +1368,9 @@ inline SelectionChange BrepSelection::clearAll()
     if (clearDomainStorage(SelectionDomain::Occurrence)) {
         change.markDomainChanged(SelectionDomain::Occurrence);
     }
+    if (clearDomainStorage(SelectionDomain::Body)) {
+        change.markDomainChanged(SelectionDomain::Body);
+    }
     for (const ElementKind kind : vn::brep::kElementKinds) {
         if (clearKindStorage(kind)) {
             change.markDomainChanged(selectionDomainOf(kind));
@@ -1308,6 +1421,29 @@ inline SelectionChange BrepSelection::selectAllVisibleOccurrences(
     }
     if (occurrences_.assign(std::move(next))) {
         change.markDomainChanged(SelectionDomain::Occurrence);
+    }
+    return change;
+}
+
+inline SelectionChange BrepSelection::selectAllVisibleBodies(
+  const BrepDisplayMap& map, const std::function<bool(std::uint32_t)>& placement_visible)
+{
+    SelectionChange change = domains_.activate(SelectionDomain::Body, [this](const SelectionDomain other) {
+        return clearDomainStorage(other);
+    });
+    std::vector<BrepBodyAddress> next;
+    const std::span<const BrepDisplayPlacement> placements = map.placements();
+    for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
+        if (!placement_visible(placement)) {
+            continue;
+        }
+        const BrepBodyAddress& owner = placements[placement].owner;
+        if (owner.part.isValid() && owner.body.isValid()) {
+            next.push_back(owner);
+        }
+    }
+    if (bodies_.assign(std::move(next))) {
+        change.markDomainChanged(SelectionDomain::Body);
     }
     return change;
 }
@@ -1363,6 +1499,33 @@ inline SelectionChange BrepSelection::pruneHidden(
             else {
                 ++it;
             }
+        }
+    }
+
+    if (!bodies_.empty()) {
+        std::vector<BrepBodyAddress> visible_owners;
+        const std::span<const BrepDisplayPlacement> placements = map.placements();
+        visible_owners.reserve(placements.size());
+        for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
+            if (!placement_visible(placement)) {
+                continue;
+            }
+            const BrepBodyAddress& owner = placements[placement].owner;
+            if (owner.part.isValid() && owner.body.isValid()) {
+                visible_owners.push_back(owner);
+            }
+        }
+        std::sort(visible_owners.begin(), visible_owners.end());
+        visible_owners.erase(std::unique(visible_owners.begin(), visible_owners.end()), visible_owners.end());
+        std::vector<BrepBodyAddress> kept;
+        kept.reserve(bodies_.size());
+        for (const BrepBodyAddress& body : bodies_.values()) {
+            if (std::binary_search(visible_owners.begin(), visible_owners.end(), body)) {
+                kept.push_back(body);
+            }
+        }
+        if (bodies_.assign(std::move(kept))) {
+            change.markDomainChanged(SelectionDomain::Body);
         }
     }
     return change;

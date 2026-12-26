@@ -10,6 +10,7 @@
 #include <vine/String.hpp>
 #include <brepstudio/kit/BrepDocumentPayload.hpp>
 #include <brepstudio/kit/Editing.hpp>
+#include <brepstudio/kit/Export.hpp>
 #include <brepstudio/kit/Operations.hpp>
 #include <vine/brep/Edit.hpp>
 #include <vine/brep/Source.hpp>
@@ -19,9 +20,11 @@
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/brepio/BrepLoader.hpp>
 #include <vine/io/IoError.hpp>
+#include <vine/meshio/MeshLoader.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/models/Shape.hpp>
 
 #if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
 #    include <BRepPrimAPI_MakeBox.hxx>
@@ -42,7 +45,13 @@
 
 using brepstudio::kit::AssemblyEditResult;
 using brepstudio::kit::BrepFileReadResult;
+using brepstudio::kit::buildMeshExportModel;
 using brepstudio::kit::deleteFacesInAssembly;
+using brepstudio::kit::exportMesh;
+using brepstudio::kit::MeshExportModelResult;
+using brepstudio::kit::MeshExportOptions;
+using brepstudio::kit::MeshExportResult;
+using brepstudio::kit::MeshExportScope;
 using brepstudio::kit::readBrepFile;
 using vn::brep::Assembly;
 using vn::brep::AssemblyDefinition;
@@ -104,6 +113,42 @@ vn::sptr<const Assembly> twoBodyAssembly(const vn::sptr<const Body>& first,
 }
 
 #if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
+
+/// One part definition with one body placed twice under the root assembly.
+vn::sptr<const Assembly> twoInstanceAssembly(const vn::sptr<const Body>& body)
+{
+    if (body == nullptr) {
+        return {};
+    }
+    const auto part = vn::make_shared<Part>(PartId(1u), vn::String::fromUtf8("part"),
+                                            std::vector<vn::sptr<const Body>>{ body });
+    std::vector<Occurrence> occurrences(2u);
+    occurrences[0].id   = OccurrenceId(1u);
+    occurrences[0].name = vn::String::fromUtf8("first");
+    occurrences[0].part = part->id();
+    occurrences[0].transform.element(0, 3) = -2.0;
+    occurrences[1].id   = OccurrenceId(2u);
+    occurrences[1].name = vn::String::fromUtf8("second");
+    occurrences[1].part = part->id();
+    occurrences[1].transform.element(0, 3) = 2.0;
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String::fromUtf8("assembly"), std::move(occurrences));
+    std::vector<vn::sptr<const Part>> parts{ part };
+    std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
+    return vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
+}
+
+/// Counts triangles in triangle-bearing entries of a projected display model.
+std::size_t faceTriangleCount(const TessellatedAssembly& display)
+{
+    std::size_t total = 0u;
+    for (const vn::models::Model::Entry& entry : display.model->meshes()) {
+        if (entry.mesh != nullptr && entry.mesh->shapeType() != vn::models::ShapeType::LineMesh) {
+            total += entry.mesh->triangleCount();
+        }
+    }
+    return total;
+}
 
 /// Writes a STEP document with one assembly and two instances of one shared part definition.
 std::string makeSharedPartAssemblyStep()
@@ -356,4 +401,230 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatin
     EXPECT_FALSE(all.ok);
     EXPECT_EQ(first->topology().elementCount(vn::brep::ElementKind::Face), 6u);
     EXPECT_EQ(cache.size(), 0u);
+}
+
+TEST(BrepStudioKitTest, BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"box");
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    const std::size_t expected_triangles = faceTriangleCount(*display);
+    ASSERT_GT(expected_triangles, 0u);
+
+    const MeshExportModelResult result = buildMeshExportModel(*assembly, *display);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    ASSERT_NE(result.model.get(), nullptr);
+    EXPECT_EQ(result.nodes, 3u);
+    EXPECT_EQ(result.triangles, expected_triangles * 2u);
+    ASSERT_EQ(result.model->nodes().size(), 3u);
+    EXPECT_EQ(result.model->nodes()[1].name.as_std_str(), std::string("first"));
+    EXPECT_DOUBLE_EQ(result.model->nodes()[1].transform.element(0, 3), -2.0);
+    EXPECT_EQ(result.model->nodes()[2].name.as_std_str(), std::string("second"));
+    EXPECT_DOUBLE_EQ(result.model->nodes()[2].transform.element(0, 3), 2.0);
+    for (const vn::models::Model::Entry& entry : result.model->meshes()) {
+        EXPECT_NE(entry.mesh->shapeType(), vn::models::ShapeType::LineMesh)
+          << "edge display entries are not part of a mesh export";
+    }
+}
+
+TEST(BrepStudioKitTest, BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"box");
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    const std::size_t expected_triangles = faceTriangleCount(*display);
+
+    MeshExportOptions export_options;
+    export_options.scope = MeshExportScope::Selected;
+    export_options.selection.occurrences = { vn::brep::OccurrencePath({ OccurrenceId(2u) }) };
+    const MeshExportModelResult result = buildMeshExportModel(*assembly, *display, export_options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_EQ(result.nodes, 2u) << "the root is kept as the selected occurrence's ancestor";
+    EXPECT_EQ(result.triangles, expected_triangles);
+    ASSERT_EQ(result.model->nodes().size(), 2u);
+    EXPECT_EQ(result.model->nodes()[1].name.as_std_str(), std::string("second"));
+    EXPECT_DOUBLE_EQ(result.model->nodes()[1].transform.element(0, 3), 2.0);
+    EXPECT_EQ(result.model->nodes()[0].children, (std::vector<std::uint32_t>{ 1u }));
+}
+
+TEST(BrepStudioKitTest, BuildMeshExportModelSelectedBodyExportsOnlyThatBody)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> first  = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"first body");
+    const vn::sptr<const Body> second = boxBody(BodyId(2u), 4.0f, 2.0f, 2.0f, u8"second body");
+    const vn::sptr<const Assembly> assembly = twoBodyAssembly(first, second);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    const std::size_t all_triangles = faceTriangleCount(*display);
+    ASSERT_GT(all_triangles, 0u);
+
+    MeshExportOptions export_options;
+    export_options.scope = MeshExportScope::Selected;
+    export_options.selection.bodies = { vn::brep::ElementOwner{
+      vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(2u) } };
+    const MeshExportModelResult result = buildMeshExportModel(*assembly, *display, export_options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_EQ(result.nodes, 2u);
+    EXPECT_GT(result.triangles, 0u);
+    EXPECT_LT(result.triangles, all_triangles) << "only the selected body's faces are exported";
+    ASSERT_EQ(result.model->meshes().size(), 1u);
+    EXPECT_EQ(result.model->meshes()[0].mesh->triangleCount(), result.triangles);
+}
+
+TEST(BrepStudioKitTest, BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"box");
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    const vn::brep::ElementId face_a = body->topology().element(vn::brep::ElementKind::Face, 0u);
+    const vn::brep::ElementId face_b = body->topology().element(vn::brep::ElementKind::Face, 1u);
+
+    MeshExportOptions export_options;
+    export_options.scope = MeshExportScope::Selected;
+    export_options.selection.faces = {
+        vn::brep::ElementAddress{ vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u) },
+                                  vn::brep::ElementKind::Face, face_a },
+        vn::brep::ElementAddress{ vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(2u) }), PartId(1u), BodyId(1u) },
+                                  vn::brep::ElementKind::Face, face_b },
+    };
+    const MeshExportModelResult result = buildMeshExportModel(*assembly, *display, export_options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_EQ(result.nodes, 3u);
+    EXPECT_EQ(result.triangles, 4u) << "two selected faces, two triangles each";
+    ASSERT_EQ(result.model->meshes().size(), 2u)
+      << "different face selections of one shared part need distinct derived entries";
+    EXPECT_EQ(result.model->meshes()[0].mesh->triangleCount(), 2u);
+    EXPECT_EQ(result.model->meshes()[1].mesh->triangleCount(), 2u);
+    ASSERT_EQ(result.model->nodes()[1].meshes.size(), 1u);
+    ASSERT_EQ(result.model->nodes()[2].meshes.size(), 1u);
+    EXPECT_NE(result.model->nodes()[1].meshes[0], result.model->nodes()[2].meshes[0]);
+}
+
+TEST(BrepStudioKitTest, BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"box");
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    const std::size_t expected_triangles = faceTriangleCount(*display);
+
+    MeshExportOptions export_options;
+    export_options.scope = MeshExportScope::Visible;
+    export_options.selection.hidden_occurrences = { vn::brep::OccurrencePath({ OccurrenceId(1u) }) };
+    const MeshExportModelResult result = buildMeshExportModel(*assembly, *display, export_options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_EQ(result.nodes, 2u);
+    EXPECT_EQ(result.triangles, expected_triangles);
+    ASSERT_EQ(result.model->nodes().size(), 2u);
+    EXPECT_EQ(result.model->nodes()[1].name.as_std_str(), std::string("second"));
+
+    export_options.selection.hidden_occurrences = { vn::brep::OccurrencePath{} };
+    const MeshExportModelResult hidden_root = buildMeshExportModel(*assembly, *display, export_options);
+    EXPECT_FALSE(hidden_root.ok);
+    EXPECT_FALSE(hidden_root.reason.empty());
+}
+
+TEST(BrepStudioKitTest, BuildMeshExportModelRefusesEmptyAndInvalidSelections)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"box");
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+
+    MeshExportOptions export_options;
+    export_options.scope = MeshExportScope::Selected;
+    EXPECT_FALSE(buildMeshExportModel(*assembly, *display, export_options).ok);
+
+    export_options.selection.occurrences = { vn::brep::OccurrencePath({ OccurrenceId(99u) }) };
+    EXPECT_FALSE(buildMeshExportModel(*assembly, *display, export_options).ok);
+
+    export_options.selection.occurrences.clear();
+    export_options.selection.faces = { vn::brep::ElementAddress{
+      vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u) },
+      vn::brep::ElementKind::Edge, body->topology().element(vn::brep::ElementKind::Edge, 0u) } };
+    EXPECT_FALSE(buildMeshExportModel(*assembly, *display, export_options).ok);
+
+    export_options.selection.faces = { vn::brep::ElementAddress{
+      vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u) },
+      vn::brep::ElementKind::Face, vn::brep::ElementId(99999u) } };
+    EXPECT_FALSE(buildMeshExportModel(*assembly, *display, export_options).ok);
+
+    export_options.selection.faces.clear();
+    export_options.selection.bodies = { vn::brep::ElementOwner{
+      vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(99u) } };
+    EXPECT_FALSE(buildMeshExportModel(*assembly, *display, export_options).ok);
+}
+
+TEST(BrepStudioKitTest, ExportMeshWritesSelectedOccurrenceToStl)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> body = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"box");
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly.get(), nullptr);
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+    const std::size_t expected_triangles = faceTriangleCount(*display);
+
+    const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_export_selected.stl";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    MeshExportOptions export_options;
+    export_options.scope = MeshExportScope::Selected;
+    export_options.selection.occurrences = { vn::brep::OccurrencePath({ OccurrenceId(2u) }) };
+    const MeshExportResult result =
+      exportMesh(*assembly, *display, path, vn::meshio::MeshFormat::Stl, false, export_options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_EQ(result.triangles, expected_triangles);
+
+    vn::meshio::MeshLoader::Options loader_options;
+    loader_options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
+    vn::meshio::MeshLoader loader(loader_options);
+    auto                   loaded = loader.loadMerged(path);
+    ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+    EXPECT_EQ(loaded.value()->triangleCount(), expected_triangles);
+    std::filesystem::remove(path, ignored);
 }

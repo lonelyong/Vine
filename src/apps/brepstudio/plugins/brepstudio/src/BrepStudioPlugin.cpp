@@ -24,6 +24,7 @@
 #include "BrepRead.hpp"
 #include "BrepRenderView.hpp"
 #include "BrepStructurePanel.hpp"
+#include "BrepStudioBackstage.hpp"
 #include "BrepStudioRibbon.hpp"
 
 namespace brepstudio
@@ -62,6 +63,18 @@ vn::async::Task<void> BrepStudioPlugin::load(vn::appfw::PluginLoadContext* conte
         }
     }
     co_return;
+}
+
+void BrepStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
+{
+    static_cast<void>(context);
+    if (auto* window = vn::appfw::gui::MainWindow::current(); window != nullptr) {
+        removeBrepStudioBackstage(*window, backstage_pages_);
+    }
+    else {
+        backstage_pages_.export_page.reset();
+        backstage_pages_.export_item.reset();
+    }
 }
 
 void BrepStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
@@ -139,6 +152,7 @@ void BrepStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
     }
 
     installBrepStudioRibbon(window, app.commandPolicy());
+    backstage_pages_ = installBrepStudioBackstage(window, app.commandPolicy());
 }
 
 } // namespace brepstudio

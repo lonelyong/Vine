@@ -1,11 +1,11 @@
 # BrepStudio: the B-rep editing product
 
-> **Status**: draft (the product and first editing round are landed: `brepstudio::Kit` read/edit operations,
+> **Status**: draft (the product and first editing round are landed: `brepstudio::Kit` read/edit/export operations,
 > `BrepDocument` with atomic source+projection install/undo/redo/baseline dirty state, `brep` document type and
-> STEP/IGES/BREP readers, split face/edge view with face/edge selection/highlight/readout, delete/undo/redo/reload/frame
-> commands, structure/information panels with assembly/part/body rows, stable-id shared-subassembly product
-> structure and occurrence-path selection/highlight, and the B-Rep ribbon; modify/replace-face and saving remain
-> future work)
+> STEP/IGES/BREP readers, split face/edge view with occurrence/body/face/edge selection/highlight/readout,
+> delete/undo/redo/reload/frame/export commands, structure/information panels with assembly/part/body rows,
+> stable-id shared-subassembly product structure, derived mesh export with all/visible/selected scopes and the
+> Export Backstage page, and the B-Rep ribbon; modify/replace-face and STEP saving remain future work)
 > **Last verified**: 2026-12-26
 > **Scope**: the planned `brepstudio` product: one GUI front end, a product library, a content plugin, one `brep`
 > document type owning an editable assembly source and its derived display, element selection and face editing
@@ -51,12 +51,15 @@ library, one content plugin, document type/format registration, commands declare
   readout and active selection domain; selection is view state, not document state.
 - Implement `delete_face` as the first B-rep edit and `modify_face`/`replace_face` against the same edit/result/map
   contract; every edit produces a new source revision, re-tessellates only affected bodies and announces one change.
+- Export the current display projection as a mesh through `models::ModelSubset` and `meshio`, with all/visible/selected
+  scopes (selected occurrences, placed bodies and faces) and an Export Backstage page; export is derived and never
+  changes the source, projection or dirty state.
 - Remap selection through `ElementMap`; drop deleted ids and keep surviving ids selected; undo restores the
   previous assembly snapshot, paired projection and selection without stale maps.
 - Keep all B-rep source and edit contracts in `brep`, all generic display in `models`/`graphics`, and this product's
   UI/commands/document in the product root.
-- State honestly what saving does: an assembly writer is not part of the first round; a save/export is offered only
-  when the format contract can write it (`BS1`).
+- State honestly what saving does: an assembly writer is not part of the first round; derived mesh export is offered
+  as an explicit lossy artifact, while STEP save waits for a writer that stores the edited structure (`BS1`).
 
 ### 1.3 Non-goals
 
@@ -71,7 +74,8 @@ library, one content plugin, document type/format registration, commands declare
   definition editing (`brep-source.md` 2.6).
 - No console front end until a batch/script consumer exists (deviation from the two-front-end template checklist is
   stated in 2.1), and no new framework selection/element type.
-- No save-to-STEP claim until an assembly writer exists (`BS1`, 2.9).
+- No save-to-STEP claim until an assembly writer exists (`BS1`, 2.9); mesh export is an explicit derived artifact,
+  not a round-trip save.
 
 ### 1.4 One-paragraph conclusion
 
@@ -168,22 +172,25 @@ flowchart LR
 ### 2.4 Selection is a domain-addressed view state over stable source identity (G1, G4, G11, G14)
 
 - **What**: the view owns one `BrepSelection` with a small, explicit vocabulary:
-  - **Selection domain** (`SelectionDomain`): `Occurrence`, `Vertex`, `Edge`, `Face`, `Shell`. `Occurrence` is the
-    product placement domain (the UI combo labels it `Part`); the element domains mirror source `ElementKind`. The
-    current display table addresses `Face` and `Edge`; vertex/shell domains already exist in the state machine for
-    source-parity and future display paths.
+  - **Selection domain** (`SelectionDomain`): `Occurrence`, `Body`, `Vertex`, `Edge`, `Face`, `Shell`. `Occurrence`
+    is the product placement domain (the UI combo labels it `Part`); `Body` is a placed body owner
+    (`occurrence`, `PartId`, `BodyId`); the element domains mirror source `ElementKind`. The current display table
+    addresses `Face` and `Edge`; vertex/shell domains already exist in the state machine for source-parity and future
+    display paths.
   - **Selection mode** (`SelectionMode`, framework `appfw::SelectionMode`): `Replace`, `Add`, `Remove`, `Toggle`.
-    Every mutation takes one explicit mode and returns `appfw::SelectionChange<SelectionDomain, 5>` with exact
+    Every mutation takes one explicit mode and returns `appfw::SelectionChange<SelectionDomain, 6>` with exact
     active-domain and per-domain content bits describing what actually changed. The shared
-    `appfw::SelectionDomainState` owns the group transition rule: `Occurrence` is its own group, the four element
-    domains share one retention group, and `Remove` is a pure deletion that never switches the active domain or
-    clears another group (`appfw-selection.md` 2.3-2.4). View clicks/panels map modifiers through the one framework
+    `appfw::SelectionDomainState` owns the group transition rule: `Occurrence`, `Body` and the four element domains
+    are three exclusive groups, with the element domains retaining each other, and `Remove` is a pure deletion that
+    never switches the active domain or clears another group (`appfw-selection.md` 2.3-2.4). View clicks/panels map
+    modifiers through the one framework
     `selectionModeFor()` helper: plain click = `Replace`, `Shift` = `Add`, `Ctrl` = `Toggle`, `Ctrl+Shift` =
     `Remove`. A plain click on empty space clears the active domain only; modified empty clicks are no-ops. Structure
     panel clicks share the mode mapping and `Shift` extends an occurrence range from the last plain-click anchor
     (`Ctrl+Shift` removes the range).
-  - **Selection sets**: the occurrence set is `appfw::SelectionSet<OccurrencePath>` (sorted unique, deterministic
-    batch assign/apply); each element domain has its own address set
+  - **Selection sets**: the occurrence set is `appfw::SelectionSet<OccurrencePath>` and the body set is
+    `appfw::SelectionSet<BrepBodyAddress>` (both sorted unique, deterministic batch assign/apply); each element
+    domain has its own address set
     `BrepElementAddress { owner: BrepElementOwner {occurrence, part, body}, ElementKind, ElementId }`.
     `BrepElementAddress`/`BrepElementOwner` are product-local aliases of the source-owned
     `brep::ElementAddress`/`brep::ElementOwner` values (`brep-source.md` 2.4, `C11`), not product-defined structs;
@@ -196,20 +203,22 @@ flowchart LR
     allocation-free. No occurrence path is repeated per displayed element. Large consumers iterate selections through
     `forEachSelectedElement()`/`forEachSelectedOwner()` (owner reference + element id) rather than materialising every
     `BrepElementAddress`; `selectedElements(kind)` remains the value-returning convenience for smaller callers.
-  - **Domain exclusivity**: occurrence and element domains are mutually exclusive through the framework group layout.
-    Selecting an occurrence with `Replace`/`Add`/`Toggle` clears all element sets and makes `Occurrence` active;
-    selecting an element the same way clears occurrence selection and makes its kind's domain active. Switching
-    between two element domains (`Face` <-> `Edge`) keeps both element sets; switching to/from `Occurrence` clears
-    the other group. `clearAll()`/Escape clears every set and keeps the active domain.
+  - **Domain exclusivity**: `Occurrence`, `Body` and the element domains are mutually exclusive groups through the
+    framework group layout. Selecting an occurrence or body with `Replace`/`Add`/`Toggle` clears the other groups and
+    makes that domain active; selecting an element the same way clears occurrence and body selection and makes its
+    kind's domain active. Switching between two element domains keeps both element sets; switching to another group
+    clears it. `clearAll()`/Escape clears every set and keeps the active domain.
   - **Picking and visibility**: a click resolves through `BrepDisplayMap` (`resolve(geometry, primitive, ordinal)`)
-    to a source address, or an occurrence hit resolves through `AssemblyNodeRecord::path`. Only visible projected
-    occurrences/elements are selectable; hidden or untessellated hits behave as empty space. Hiding an occurrence
-    (including an ancestor) prunes selected occurrences and elements whose placements are all hidden; `Ctrl+A` selects
-    every visible item of the active domain (visible part-instance occurrences or visible face/edge elements).
+    to a source address, or an occurrence/body hit resolves through `AssemblyNodeRecord::path` and the placement
+    owner. Only visible projected occurrences/bodies/elements are selectable; hidden or untessellated hits behave as
+    empty space. Hiding an occurrence (including an ancestor) prunes selected occurrences, bodies and elements whose
+    placements are all hidden; `Ctrl+A` selects every visible item of the active domain (visible part-instance
+    occurrences, visible placed bodies or visible face/edge elements).
   - **Edit/reload reconciliation**: after a linear edit the view applies
     `BrepDocument::lastElementTransition()`'s `ElementMap` to every selected owner of the edited
     `PartId`/`BodyId` (so both occurrence paths of a shared definition follow old->new ids), drops deleted ids and
-    keeps untouched bodies' ids; alive checks use the new display map index. Undo/redo/reload reconcile by source
+    keeps untouched bodies' ids; alive checks use the new display map index. Body selection keeps its stable owner
+    context across the edit and is pruned when no visible placement remains. Undo/redo/reload reconcile by source
     identity alone. Selection never enters the document, source snapshot or `models::Model`.
 - **Why**: `G1`, `G4`, `G14` - selection is view state with stable source identity across revisions; domain and mode
   are first-class facts, shared as framework mechanics (`appfw-selection.md`) rather than product booleans or a
@@ -258,14 +267,18 @@ flowchart LR
   | `undo_edit` / `redo_edit` | document | implemented: restore the previous/next source+projection snapshot |
   | `frame_selection` | view | implemented: frame the union of selected occurrences and occurrences containing selected elements |
   | `reload_document` | document | implemented: reread the recorded source on a worker, replacing source and display only on success |
+  | `export_mesh` | export | implemented: derive a mesh model from the current display projection for `all`/`visible`/`selected` scope and write it through `meshio`; selected occurrences, placed bodies and faces are additive; edge-only selection is refused; never mutates the document |
   | `modify_face` / `replace_face` | edit | planned after `delete_face` on the same edit contract |
 
   Open/save/close are the shell's document flow and registered formats, not product-owned duplicate commands. The
   B-Rep ribbon tab binds these names and the structure panel shows the expanded assembly/occurrence/body rows with
-  occurrence-path visibility, the active selection domain and selection readout; it selects rows/ranges through the view and never
-  mutates the document directly. The body rows are non-checkable leaves under each part occurrence (visibility belongs
-  to the occurrence path) and a body-row click selects its owning occurrence. The modify/replace command remains
-  pending. Dialogs/forms are derived from command parameter declarations, not from a per-command widget.
+  occurrence-path visibility, the active selection domain and selection readout; it selects rows/ranges through the
+  view and never mutates the document directly. The body rows are non-checkable leaves under each part occurrence
+  (visibility belongs to the occurrence path) and a body-row click selects that placed body (`occurrence`, `PartId`,
+  `BodyId`), so a multi-body part can export one body. The product contributes an Export Backstage page bound to
+  `export_mesh`; the shell's Open page stays built from the `brep` type's readable formats. The modify/replace
+  command remains pending. Dialogs/forms are derived from command parameter declarations, not from a per-command
+  widget.
 - **Why**: `G4`, `G12` - a command name is the one identity shared by GUI button, console/script and history; a panel
   that writes state directly creates a second path around the document's atomic install. Command declarations keep
   parameters and requirements in one place and let a future console front end exist without a second grammar.
@@ -314,10 +327,12 @@ flowchart LR
   keeping document/view identity; a failed read leaves everything untouched. The current `brepio` writer is
   single-shape: an edited assembly has no round-trip STEP writer until `BS1` defines
   product-structure/names/instances/body write semantics. Until then the product registers no write format for `brep`
-  and does not advertise save-as STEP; a flat export (STL/OBJ) or a single-body export is offered only as an explicit
-  derived export, never as a round-trip promise. Dirty state advances on every installed edit and resets on undo back
-  to the clean baseline or on a successful reload; with no writer/close question yet, `canClose()` currently allows a
-  dirty document to close and lose in-memory edits (`N7`). Close/quit questions follow the framework's seam when `BS1`
+  and does not advertise save-as STEP. `export_mesh` is the explicit derived mesh export: it derives a generic
+  `models::Model` through `models::ModelSubset` (all/visible/selected occurrences, placed bodies and faces) and writes
+  it through `meshio::MeshExporter`; it never installs the derived model, changes the source or clears dirty state,
+  and states its loss of B-rep structure. Dirty state advances on every installed edit and resets on undo back to the
+  clean baseline or on a successful reload; with no writer/close question yet, `canClose()` currently allows a dirty
+  document to close and lose in-memory edits (`N7`). Close/quit questions follow the framework's seam when `BS1`
   lands.
 - **Why**: `G4`, `G6` - a save that silently drops assembly hierarchy, names or edits is worse than no save; the
   format capability must be stated where the user sees it. `G11` - one install/reload rule keeps failure from
@@ -329,10 +344,12 @@ flowchart LR
 
 - **What**: the document never merges assembly parts to speed rendering or to "simplify" save; rendering uses shared
   chunk entries/instances (`brep-source.md` 2.5), and `mergeNodes`-style generic merges are not applied to a paired
-  B-rep document because they drop face/edge identity (`brep-display.md` 2.9; `meshstudio-editing.md` 2.5). If a
-  future command needs one flat mesh for STL/OBJ export, it builds a derived artifact from the current display model
-  and leaves the document and topology sidecar untouched; a geometric union of bodies is an explicit `brep` boolean
-  edit (`../backlog/brep.md` item 1, `BS4`), not a display performance operation.
+  B-rep document because they drop face/edge identity (`brep-display.md` 2.9; `meshstudio-editing.md` 2.5).
+  `export_mesh` builds a derived generic `models::Model` through `models::ModelSubset` from the current display model
+  and leaves the document and topology sidecar untouched; selected faces become per-occurrence triangle subsets,
+  selected bodies keep only their face entries, and selected occurrences keep their subtree. A geometric union of
+  bodies is an explicit `brep` boolean edit (`../backlog/brep.md` item 1, `BS4`), not a display performance
+  operation.
 - **Why**: `G1`, `G13` - assembly structure and element identity are source facts; a display/export optimization must
   not rewrite them. `G10` - bounded chunk/instance draws are already the scale answer; flattening does not remove
   per-draw cost without breaking picking/identity.
@@ -348,10 +365,10 @@ flowchart LR
 | F1 | Product skeleton and tests seams | product root, kit, plugin, GUI boot, package/ABI, build registration | in place |
 | F2 | `brep` document | `BrepDocument` owns source snapshot + paired projection + revision + undo/dirty | in place (source/projection/counts/undo/redo/baseline dirty/reload adoption; close question with `BS1`) |
 | F3 | Assembly open and structure panel | XCAF STEP/single-format open, definition/occurrence graph, expanded assembly/part/body tree, occurrence-path visibility/selection | in place (formats, shared-subassembly graph, hierarchy tree with body leaves, occurrence visibility, selection domain/range/readout) |
-| F4 | 3D view and selection | generic scene view over `TessellatedAssembly`, occurrence/face/edge selection domains, explicit modes, readout, highlight | in place (split face/edge scenes, Replace/Add/Remove/Toggle, multi-occurrence + range + Ctrl+A/Escape, occurrence-path source-address selection, address-indexed display map, highlight, hidden/ancestor pruning) |
+| F4 | 3D view and selection | generic scene view over `TessellatedAssembly`, occurrence/body/face/edge selection domains, explicit modes, readout, highlight | in place (split face/edge scenes, Replace/Add/Remove/Toggle, multi-occurrence + body + range + Ctrl+A/Escape, occurrence-path source-address selection, address-indexed display map, highlight, hidden/ancestor pruning) |
 | F5 | Delete face edit and undo | `delete_face` command, `brep::deleteFaces` edit by stable ids, atomic install, element-map selection remap, undo | in place (`delete_face`, `undo_edit`, `redo_edit`, cache reuse, selection retarget by occurrence path/ids, shared-definition propagation) |
 | F6 | Modify/replace face edit | `modify_face`/`replace_face` on the same edit/map/revision contract | not started |
-| F7 | Reload and truthful save/export | reload source on success; save only formats that store the edited structure (`BS1` for STEP) | partial (reload command implemented; write formats/save not started) |
+| F7 | Reload and truthful save/export | reload source on success; derived mesh export with all/visible/selected scope; save only formats that store the edited structure (`BS1` for STEP) | partial (reload and `export_mesh` implemented; STEP write formats/save not started) |
 
 ### 3.2 F1 Product skeleton and test seams
 
@@ -404,14 +421,15 @@ flowchart LR
 ### 3.5 F4 3D view and element selection
 
 - **Behaviour**: one view draws `TessellatedAssembly`'s generic model with face chunks and edge overlay; face/edge
-  picking uses generic picker + product display map; active selection domain switches via UI/keys 1/2/3 (Occurrence/
-  Face/Edge; UI labels Occurrence as Part); clicks use explicit Replace/Add/Remove/Toggle modes mapped from modifiers
-  (plain/Shift/Ctrl/Ctrl+Shift), empty clicks clear only on Replace, Ctrl+A selects every visible item of the active
-  domain and Escape clears all selection while keeping the domain; multiple occurrences can be selected and
-  structure-panel Shift ranges extend/remove occurrence selection; selection readout shows single name or
-  selected/total counts; highlight uses material switch for all-selected placements/selected occurrences and overlay
-  for partial element selection; hidden occurrences/ancestors and placements gate visibility, selection pruning and
-  pickability; frame_selection frames the union of selected occurrence boxes.
+  picking uses generic picker + product display map; active selection domain switches via UI/keys 1/2/3/4
+  (Occurrence/Face/Edge/Body; UI labels Occurrence as Part); clicks use explicit Replace/Add/Remove/Toggle modes
+  mapped from modifiers (plain/Shift/Ctrl/Ctrl+Shift), empty clicks clear only on Replace, Ctrl+A selects every
+  visible item of the active domain and Escape clears all selection while keeping the domain; multiple occurrences
+  and placed bodies can be selected and structure-panel Shift ranges extend/remove occurrence selection; selection
+  readout shows single name or selected/total counts; highlight uses material switch for all-selected
+  placements/selected occurrences/selected bodies and overlay for partial element selection; hidden
+  occurrences/ancestors and placements gate visibility, selection pruning and pickability; frame_selection frames the
+  union of selected occurrence boxes.
 - **Constraints** (C3, C7): selection view state only; no selection state in graphics/models (framework mechanics in `appfw`); no per-element draw
   storm; product-private view code until `BS2`.
 - **Requirements** (R3, R6): element resolution includes occurrence path + stable part/body ids; same definition
@@ -427,6 +445,7 @@ flowchart LR
   `BrepSelectionModelTest.OccurrenceSelectionAppliesModesAndClearsElementDomain`,
   `BrepSelectionModelTest.ElementSelectionModesRetainOtherKindsAndDomainRules`,
   `BrepSelectionModelTest.ElementStorageIsDeterministicAndRetargetsOnlyEditedBody`,
+  `BrepSelectionModelTest.BodySelectionIsExclusiveAndRemoveIsPure`,
   `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`,
   `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` (occurrence-path addresses,
   explicit selection modes, multi-occurrence range/Ctrl+A, readout, highlight, hidden pruning and picking refusal).
@@ -468,14 +487,19 @@ flowchart LR
 
 - **Behaviour**: `reload_document` rereads the recorded source, replaces source+projection on success, keeps
   document/view identity, clears stale selection according to source ids available after reload, and announces one
-  change; a failed read leaves document untouched. Save is offered for a format only when its writer stores the
-  edited structure; until `BS1`, STEP assembly save is not advertised; flat/single-body export is explicit and
-  derived.
+  change; a failed read leaves document untouched. `export_mesh` derives a mesh model from the current display
+  projection for `all`/`visible`/`selected` scope and writes it through `meshio`; selected occurrences, placed bodies
+  and faces are additive, edge-only selection is refused, and the document source/projection/revision/dirty state
+  stay unchanged. Save is offered for a format only when its writer stores the edited structure; until `BS1`, STEP
+  assembly save is not advertised.
 - **Constraints** (C1, C5): source truth vs saved bytes; no fake writer; failed operation no mutation.
 - **Requirements** (R4, R5, R9): reload atomic; dirty/save state truthful; export does not modify document.
 - **Acceptance** (T7): `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged` (successful reload clears
   dirty/history and replaces source/view; failed read leaves revision/content/dirty intact); the format registrations
   are read-only (`BrepRead.hpp`), so no unsupported save is advertised; a write-format test waits for `BS1`.
+  `BrepStudioKitTest.BuildMeshExportModel*`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`,
+  `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, and `BrepStudioBackstageTest.*` cover the
+  derived mesh export and its Backstage page.
 - **Caveats** (N7): no assembly writer yet; do not silently save a flattened result as round-trip.
 
 ## 4. Public Interface
@@ -493,12 +517,15 @@ Full signatures live in the owning headers when implemented; this table records 
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `brepstudio::Kit` | headless product library: `readBrepFile()`, `deleteFacesInAssembly()` by stable ids | implemented; no Appfw/Graphics; ABI 2u |
+| `brepstudio::Kit` | headless product library: `readBrepFile()`, `deleteFacesInAssembly()` by stable ids, `buildMeshExportModel()`/`exportMesh()` | implemented; no Appfw/Graphics; ABI 2u |
 | `brepstudio::kit::AssemblyEditResult` | ok/changed/reason + new source snapshot + paired display + `ElementMap` + `PartId`/`BodyId` | implemented in `Editing.hpp`; refusal carries null handles |
 | `BrepDocument` | plugin-private document: source + paired projection + revision + undo/redo/baseline dirty + `DocumentSource` + `lastElementTransition()` | implemented; type id `brep` |
-| `SelectionDomain` / `SelectionMode` | product domain (`Occurrence`/element kind) and framework action mode (`Replace`/`Add`/`Remove`/`Toggle`) | `SelectionDomain` in `BrepElements.hpp`; `SelectionMode` aliases `appfw::SelectionMode`; group layout/state/change use `appfw-selection.md` |
+| `SelectionDomain` / `SelectionMode` | product domain (`Occurrence`/`Body`/element kind) and framework action mode (`Replace`/`Add`/`Remove`/`Toggle`) | `SelectionDomain` in `BrepElements.hpp`; `SelectionMode` aliases `appfw::SelectionMode`; group layout/state/change use `appfw-selection.md` |
 | `ElementOwner` / `ElementAddress` (plugin aliases `BrepElementOwner` / `BrepElementAddress`) | source-owned owner context `{occurrence, PartId, BodyId}` plus `{ElementKind, ElementId}`; display placement stores owner once and range stores element id only | implemented in `brep` SDK (`Address.hpp`); product aliases them, address built on demand, no per-element occurrence-path copy |
-| `BrepSelection` | view state: active domain (`appfw::SelectionDomainState`), `SelectionSet<OccurrencePath>`, per-kind owner-grouped element sets, `SelectionChange`, `forEachSelected*` visitor enumeration | implemented; deterministic enumeration, O(1) counts; `Remove` pure; no selection state in graphics/models |
+| `BrepSelection` | view state: active domain (`appfw::SelectionDomainState`), `SelectionSet<OccurrencePath>`, `SelectionSet<BrepBodyAddress>`, per-kind owner-grouped element sets, `SelectionChange`, `forEachSelected*` visitor enumeration | implemented; deterministic enumeration, O(1) counts; `Remove` pure; no selection state in graphics/models |
+| `brepstudio::kit::MeshExportOptions` / `MeshExportSelection` / `MeshExportScope` | derived mesh export scope (`All`/`Visible`/`Selected`) and explicit occurrence/body/face/hidden selection | implemented in `Export.hpp`; product maps view selection to it |
+| `brepstudio::kit::MeshExportModelResult` / `MeshExportResult` | ok/reason/model/counts or ok/reason/counts; refusal carries reason | implemented in `Export.hpp`; derived model never installed |
+| `export_mesh` | command: derive and write a mesh file for `all`/`visible`/`selected` scope; edge-only selection refused | implemented; one parameter set per mesh format; Backstage Export page |
 | `delete_face` | command: delete selected faces through `brep::deleteFaces` by stable ids, one atomic document install | implemented; requires one `PartId`/`BodyId` face selection/view |
 | `undo_edit` / `redo_edit` | document commands: restore previous/next paired snapshot | implemented; `NotApplicable` when no history |
 | `modify_face` / `replace_face` | command: modify/replace selected faces on the same edit contract | planned; after F5 <!-- drift-ok --> |
@@ -514,8 +541,8 @@ Full signatures live in the owning headers when implemented; this table records 
 - `C2` A source `Body` is immutable; an edit replaces a body and installs one new `Assembly` snapshot; stable
   definition ids and occurrence paths identify source facts across snapshots/edits, never dense vector positions.
 - `C3` Selection and camera/visibility state are view state, never stored on the document, source or model.
-  Selection has explicit domains and modes; occurrence and element sets are mutually exclusive, while two element
-  domains retain their own sets across a domain switch.
+  Selection has explicit domains and modes; `Occurrence`, `Body` and element sets are mutually exclusive groups,
+  while domains in one retention group retain their own sets across a domain switch.
 - `C4` An edit carries an explicit `ElementMap` and stable `PartId`/`BodyId`; selection remaps through it for the
   linear edit transition, and undo/redo/reload reconcile by source occurrence path + `PartId`/`BodyId` + `ElementId`
   and visibility; ordinals and display node indices are never selection identity.
@@ -550,7 +577,8 @@ Full signatures live in the owning headers when implemented; this table records 
 - `R8` Deleting faces may legally produce an open shell; refusal (would leave no faces, stale id, backend failure)
   changes nothing and reports why.
 - `R9` Product surfaces state save/export capability truthfully from registered formats/writers; no STEP save claim
-  before an assembly writer exists.
+  before an assembly writer exists; `export_mesh` is an explicit derived mesh export and never claims round-trip
+  source preservation.
 - `R10` MeshStudio's existing document/view/display behavior and tests are unaffected; BrepStudio does not include
   MeshStudio plugin-private headers.
 
@@ -567,9 +595,9 @@ Full signatures live in the owning headers when implemented; this table records 
   unique copy (`BS3`).
 - `N6` A B-rep face edit can open a shell or split/create faces; repair/patch/boolean operations are separate
   operations and must be explicit.
-- `N7` Without an assembly writer, editing is in-memory only; flat export is explicitly lossy and does not write back
-  the source. The product currently registers no write format and `BrepDocument::canClose()` allows closing a dirty
-  document (no close question seam installed yet) until `BS1` adds the writer and close flow.
+- `N7` Without an assembly writer, editing is in-memory only; `export_mesh` is explicitly lossy and does not write
+  back the source. The product currently registers no write format and `BrepDocument::canClose()` allows closing a
+  dirty document (no close question seam installed yet) until `BS1` adds the writer and close flow.
 - `N8` A document/model revision pair is atomic; a stale `AssemblyTopology`/`TopologyMap` from another revision is
   refused, never resolved.
 
@@ -606,8 +634,8 @@ Full signatures live in the owning headers when implemented; this table records 
 - **How it fails**: user saves an edited assembly to STEP via the existing single-shape exporter, losing hierarchy,
   names or edits silently.
 - **How to detect it**: `brep` type registers a write format whose writer only consumes one `BrepShape`.
-- **How to prevent it**: register only readable formats until `BS1`; make flat export explicitly separate and lossy
-  (2.9, `N7`).
+- **How to prevent it**: register only readable formats until `BS1`; keep `export_mesh` explicitly separate and
+  derived (2.9, `N7`).
 
 ### 6.5 P5 BrepStudio imports MeshStudio's plugin-private display code
 
@@ -646,6 +674,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | D5 | Put the B-rep view/selection logic into `graphics` or a framework selection type | graphics must stay B-rep/selection-free; framework selection has no second consumer and would lock a product policy into the SDK (`G2`, `G8`, `G13`) | `../decisions/ADR-2026-12-25-brep-topology-is-a-model-sidecar.md` |
 | D6 | Copy MeshStudio's plugin-private display/selection modules into BrepStudio now | plugin-to-plugin coupling or divergent product code; wait for the second real consumer and extract a shared product viewer (`BS2`) (`G5`, `G8`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
 | D7 | Use dense source/display node indices as product identity and expand shared subassemblies in the source | Indices break on structural edits and cannot distinguish placements of one shared definition; source expansion loses DAG scale (`G1`, `G4`, `G14`) | `../decisions/ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md` |
+| D8 | Export by flattening the source assembly or mutating the display model | loses assembly structure/identity and makes a derived artifact a second source; `models::ModelSubset` builds a temporary derived model instead (`G1`, `G13`, `G14`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
 
 ## 8. Tests and Acceptance
 
@@ -654,11 +683,12 @@ Full signatures live in the owning headers when implemented; this table records 
 | T1 | Product skeleton builds one executable, one kit and one plugin; kit links no Appfw/Graphics; headless suite runs | `brepstudio_product_layout` CTest, `tests/test_brepstudio` |
 | T2 | `BrepDocument` installs source+projection atomically; undo/redo and failed edits/reloads leave coherent state | `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged` |
 | T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
-| T4 | Picking/selection resolves occurrence path + stable part/body/element ids; explicit domain/mode rules, multi-occurrence selection/range/Ctrl+A/readout/highlight work without per-element draws and shared subassembly placements select/hide independently; display map stores owner context once per placement and stable element id per range | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepSelectionModelTest.*` |
+| T4 | Picking/selection resolves occurrence path + stable part/body/element ids; explicit domain/mode rules, multi-occurrence/body selection/range/Ctrl+A/readout/highlight work without per-element draws and shared subassembly placements select/hide independently; display map stores owner context once per placement and stable element id per range | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepSelectionModelTest.*` |
 | T5 | Delete face on a box yields five faces with map; stale id/refusal unchanged; undo restores six; selection remaps by occurrence path + stable ids | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T6 | Modify/replace face uses the same revision/map/install path and preserves unaffected ids | planned - not started (kit edit suite) |
 | T7 | Reload failed/success semantics and truthful save/export format surface | `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`; save format waits for `BS1` |
 | T8 | MeshStudio existing gui/B-rep suites remain green; no product-to-product include exists | existing suites continue to pass; no `meshstudio` include/dependency in `brepstudio` sources |
+| T9 | Derived mesh export covers all/visible/selected occurrence/body/face scopes, per-occurrence face selection of a shared part, STL writing, command selection mapping and Export Backstage page; edge-only selection is refused | `BrepStudioKitTest.BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries`, `BrepStudioKitTest.BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree`, `BrepStudioKitTest.BuildMeshExportModelSelectedBodyExportsOnlyThatBody`, `BrepStudioKitTest.BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart`, `BrepStudioKitTest.BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants`, `BrepStudioKitTest.BuildMeshExportModelRefusesEmptyAndInvalidSelections`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`, `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, `BrepStudioBackstageTest.*` |
 
 ## 9. Status and Evolution
 
@@ -666,27 +696,31 @@ Full signatures live in the owning headers when implemented; this table records 
 
 The product and its first editing round are landed: `src/apps/brepstudio/` builds `BrepStudio` (GUI),
 `brepstudio::Kit` and the `brepstudio` content plugin. The kit reads a file into `{assembly, display}`
-(`readBrepFile()`) and performs atomic assembly face edits (`deleteFacesInAssembly()`, `Editing.hpp`) through
-`brep::AssemblyEdit` and a caller-owned `brep::TessellationCache` so unchanged bodies reuse their projected meshes.
+(`readBrepFile()`), performs atomic assembly face edits (`deleteFacesInAssembly()`, `Editing.hpp`) through
+`brep::AssemblyEdit` and a caller-owned `brep::TessellationCache` so unchanged bodies reuse their projected meshes,
+and derives/writes mesh exports (`buildMeshExportModel()`/`exportMesh()`, `Export.hpp`) through
+`models::ModelSubset` and `meshio`.
 `BrepDocument` owns paired source+projection snapshots, undo/redo, baseline dirty state, reload adoption and the last
 edit's element transition; its `deleteFaces()` validates the pair and installs one revision per edit. The
 document-owned `TessellationCache` is bounded with configurable LRU capacity (`brep-source.md` F6). The plugin registers the `brep` type and
 read-only `step`/`iges`/`brep` formats, the split face/edge assembly view with face/edge picking, domain/mode-driven
-occurrence and element selection (`Occurrence`/`Vertex`/`Edge`/`Face`/`Shell`, Replace/Add/Remove/Toggle),
-multi-occurrence selection and range/select-all, occurrence-path `PartId`/`BodyId`/`ElementId` reconciliation,
+occurrence, body and element selection (`Occurrence`/`Body`/`Vertex`/`Edge`/`Face`/`Shell`,
+Replace/Add/Remove/Toggle), multi-occurrence/body selection and range/select-all, occurrence-path
+`PartId`/`BodyId`/`ElementId` reconciliation,
 one `selectionChanged` signal, material/overlay highlight and hidden-occurrence/ancestor pruning, the structure panel
 (expanded assembly/part/body tree, occurrence-path visibility, selection domain, range selection, readout),
-information panel and B-Rep ribbon. The source keeps shared subassembly definitions as a definition/occurrence DAG and
-the XCAF reader preserves them without expansion; projection expands occurrence paths for display. Commands `delete_face`, `undo_edit`,
-`redo_edit`, `reload_document` and `frame_selection` are registered (module queue) and covered by GUI tests; kit
-tests cover cache reuse and edit refusals. MeshStudio remains on its single-shape path until the follow-up removes its
-STEP support. Modify/replace-face, save/close question and projection progress/cancellation remain pending.
+information panel, B-Rep ribbon and Export Backstage page. The source keeps shared subassembly definitions as a
+definition/occurrence DAG and the XCAF reader preserves them without expansion; projection expands occurrence paths
+for display. Commands `delete_face`, `undo_edit`, `redo_edit`, `reload_document`, `frame_selection` and `export_mesh`
+are registered (module queue) and covered by GUI tests; kit tests cover cache reuse, edit refusals and mesh export
+scopes. MeshStudio remains on its single-shape path until the follow-up removes its STEP support. Modify/replace-face,
+STEP save/close question and projection progress/cancellation remain pending.
 
 ### 9.2 Known Gaps and Backlog
 
-- Remaining gaps: F6 `modify_face`/`replace_face` (and `replaceFaces` in `brep`), F7 write formats/save and a close
-  question for dirty documents (`BS1`), projection progress/cancellation (`BS5`). The cache is already bounded by
-  capacity with LRU eviction.
+- Remaining gaps: F6 `modify_face`/`replace_face` (and `replaceFaces` in `brep`), F7 STEP write formats/save and a
+  close question for dirty documents (`BS1`), projection progress/cancellation (`BS5`). The cache is already bounded
+  by capacity with LRU eviction; derived mesh export is landed.
 - Trigger-gated follow-ups are in `../backlog/brepstudio.md`: STEP assembly writer/save (`BS1`), shared product
   viewer assessment/extraction (`BS2`), per-instance unique copy (`BS3`), boolean/body merge (`BS4`), projection
   progress/cancellation (`BS5`), XCAF colors/materials (`BS6`).
@@ -704,9 +738,12 @@ bounded `TessellationCache` keeps the same projection answers with a default cap
 source/tessellation/cache additions are additive (`brep-source.md` 9.3); the kit commits source edits through
 `brep::AssemblyEdit`, and
 `BREPSTUDIO_KIT_ABI_VERSION` is 2u because `AssemblyEditResult` and
-`deleteFacesInAssembly()` moved from dense part/body indices to stable `PartId`/`BodyId` ids. MeshStudio
-STP/IGES/B-rep format support remains until a later follow-up removes it once BrepStudio owns the full editing flow; no
-existing `models`/`graphics` public API changes.
+`deleteFacesInAssembly()` moved from dense part/body indices to stable `PartId`/`BodyId` ids; the additive
+`Export.hpp` types and functions change no existing layout. BrepStudio's `SelectionDomain` adds `Body` (value 5) and
+`SelectionChange` grows from 5 to 6 domains; `Body` is its own exclusive group and the structure panel selects
+placed bodies on body rows. `models` gains
+the additive `ModelSubset` header/source; `graphics` is unchanged. MeshStudio STP/IGES/B-rep format support remains
+until a later follow-up removes it once BrepStudio owns the full editing flow.
 
 ## 10. References
 
@@ -715,9 +752,13 @@ existing `models`/`graphics` public API changes.
 - Product root and front end: `src/apps/brepstudio/CMakeLists.txt`, `src/apps/brepstudio/gui/main.cpp`.
 - Kit: `src/apps/brepstudio/kit/sdk/brepstudio/kit/Operations.hpp`,
   `src/apps/brepstudio/kit/sdk/brepstudio/kit/Editing.hpp`,
+  `src/apps/brepstudio/kit/sdk/brepstudio/kit/Export.hpp`,
   `src/apps/brepstudio/kit/sdk/brepstudio/kit/BrepDocumentPayload.hpp`, `src/apps/brepstudio/kit/src/Read.cpp`,
-  `src/apps/brepstudio/kit/src/Edit.cpp`, `src/apps/brepstudio/kit/src/BrepDocumentPayload.cpp`.
+  `src/apps/brepstudio/kit/src/Edit.cpp`, `src/apps/brepstudio/kit/src/Export.cpp`,
+  `src/apps/brepstudio/kit/src/BrepDocumentPayload.cpp`.
 - Plugin product surfaces: `src/apps/brepstudio/plugins/brepstudio/src/BrepDocument.hpp`,
+  `src/apps/brepstudio/plugins/brepstudio/src/BrepStudioBackstage.hpp`,
+  `src/apps/brepstudio/plugins/brepstudio/src/commands/ExportMeshCommand.hpp`,
   `BrepDocumentOpeners.hpp`, `BrepDisplayOptions.hpp`, `BrepRead.hpp`, `BrepElements.hpp`, `BrepScene.hpp`,
   `BrepHighlight.hpp`, `BrepPickTool.hpp`, `BrepRenderView.hpp`, `BrepInfoPanel.hpp`, `BrepStructurePanel.hpp`,
   `BrepStudioRibbon.hpp/.cpp`, `BrepStudioPlugin.hpp`, `BrepStudioPlugin.cpp`, and `src/commands/` (`DeleteFaceCommand`,

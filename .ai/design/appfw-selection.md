@@ -114,7 +114,7 @@ flowchart LR
   | Concept | Owner | Meaning |
   | --- | --- | --- |
   | selection mode | `appfw` | One of `Replace`, `Add`, `Remove`, `Toggle`: the set-algebra verb of one action. |
-  | selection domain | product | A named kind of selectable thing (`SelectionDomain`: BrepStudio occurrence/vertex/edge/face/shell; MeshStudio part/face/edge/triangle). |
+  | selection domain | product | A named kind of selectable thing (`SelectionDomain`: BrepStudio occurrence/body/vertex/edge/face/shell; MeshStudio part/face/edge/triangle). |
   | selection group | product layout consumed by `appfw` | Domains whose selections coexist/retain when the active domain moves; different groups are mutually exclusive. |
   | active domain | `appfw::SelectionDomainState` | The domain a plain click or command targets; a value, not a second selection set. |
   | selection key / set | product + `appfw` containers | A product-typed value naming one selectable item; `SelectionSet<Key>` or `OrdinalSelectionSet` stores a domain's set deterministically. |
@@ -156,7 +156,7 @@ flowchart LR
 
   | Product | Domains | Layout |
   | --- | --- | --- |
-  | BrepStudio | `Occurrence`, `Vertex`, `Edge`, `Face`, `Shell` | `Occurrence` = Placement group; the four element kinds = Element group |
+  | BrepStudio | `Occurrence`, `Body`, `Vertex`, `Edge`, `Face`, `Shell` | `Occurrence` = Placement group; `Body` = Body group; the four element kinds = Element group |
   | MeshStudio | `Part`, `Face`, `Edge`, `Triangle` | `Face`/`Edge` = Element group; `Part` = Part group; `Triangle` = Triangle group |
 
   Adding a product domain is one enum value + one layout slot; `appfw` needs no edit.
@@ -174,8 +174,9 @@ flowchart LR
   - `OrdinalSelectionSet` is a dense bitset over contiguous ordinals: one bit per ordinal (200,000 faces cost about
     25 KiB), tail bits beyond `size()` stay clear, out-of-range ordinals are ignored, `forEachSet()` visits in
     ascending order, and `apply()` implements the same mode algebra.
-  - Product storage chooses the policy: BrepStudio's occurrence set uses `SelectionSet<OccurrencePath>`; its
-    element sets stay owner-grouped vectors because a repeated `OccurrencePath` per element would be huge; MeshStudio's
+  - Product storage chooses the policy: BrepStudio's occurrence set uses `SelectionSet<OccurrencePath>` and its body
+    set uses `SelectionSet<BrepBodyAddress>`; its element sets stay owner-grouped vectors because a repeated
+    `OccurrencePath` per element would be huge; MeshStudio's
     triangle set uses `SelectionSet<TriangleRef>` and its face/edge sets use `OrdinalSelectionSet`.
 - **Why**: `G4` - deterministic enumeration makes selection comparison, highlights, tests and later operations
   predictable. `G10` - dense element tables need a bitset (Ctrl+A must not insert 200,000 sorted entries), while
@@ -191,7 +192,7 @@ flowchart LR
 
   | Product | Change mapping |
   | --- | --- |
-  | BrepStudio | `occurrenceSelectionChanged` / `elementSelectionChanged` helpers; one `selectionChanged` signal; view refreshes highlights when `anyDomainChanged()` |
+  | BrepStudio | `occurrenceSelectionChanged` / `bodySelectionChanged` / `elementSelectionChanged` helpers; one `selectionChanged` signal; view refreshes highlights when `anyDomainChanged()` |
   | MeshStudio | `hasNodeSelectionChange`→`selectionChanged`, `activeDomainChanged`→`activeSelectionDomainChanged`, `hasTriangleSelectionChange`→`triangleSelectionChanged`, `hasElementSelectionChange`→`elementSelectionChanged` |
 
 - **Why**: `G4` - the change value says exactly which domains changed, so a product view does not introspect a
@@ -205,7 +206,8 @@ flowchart LR
 - **What**: the framework deliberately exposes no type-erased `SelectionView`, `SelectionService` or `AnyKey`.
   Each product view keeps typed methods and typed keys:
   - BrepStudio: `selectOccurrence(OccurrencePath, SelectionMode)`,
-    `selectElement(BrepElementAddress, SelectionMode)`, `selectAllVisible()`, `clear*()`.
+    `selectBody(BrepBodyAddress, SelectionMode)`, `selectElement(BrepElementAddress, SelectionMode)`,
+    `selectAllVisible()`, `clear*()`.
   - MeshStudio: `selectNode(index)`, `selectElement(ElementAddress, SelectionMode)`,
     `selectTriangle(entry, triangle, SelectionMode)`, `selectTriangleChord(...)`, `setActiveSelectionDomain()`,
     `selectAllVisibleElements()`.
@@ -251,7 +253,7 @@ flowchart LR
 | F2 | Domain layouts and state machine | `SelectionDomainLayout`, `SelectionDomainState` implement active-domain switching, retention groups and `Remove` purity | in place (`Selection.hpp`, `SelectionTest`) |
 | F3 | Deterministic selection sets | `SelectionSet<Key>` sparse sorted-unique and `OrdinalSelectionSet` dense bitset both apply the mode algebra and report actual changes | in place (`Selection.hpp`, `SelectionTest`) |
 | F4 | Generic change delta | `SelectionChange<Domain, DomainCount>` with exact active + per-domain bits, mapped by each view to its signals | in place (`Selection.hpp`, product views) |
-| F5 | BrepStudio selection migration | `BrepSelection` uses `SelectionMode`, `SelectionSet<OccurrencePath>`, `SelectionDomainState`, `SelectionChange`; occurrence/element groups; Remove no longer clears/switches | in place (`BrepElements.hpp`, `BrepSelectionModelTest`) |
+| F5 | BrepStudio selection migration | `BrepSelection` uses `SelectionMode`, `SelectionSet<OccurrencePath>`, `SelectionSet<BrepBodyAddress>`, `SelectionDomainState`, `SelectionChange`; occurrence, body and element groups; Remove no longer clears/switches | in place (`BrepElements.hpp`, `BrepSelectionModelTest`) |
 | F6 | MeshStudio selection migration | `ModelSelection` uses `SelectionDomain`, `SelectionMode`, `OrdinalSelectionSet`, `SelectionSet<TriangleRef>`, `SelectionDomainState`, `SelectionChange`; explicit triangle chord; view/panel renamed | in place (`ModelSelection.hpp`, `ModelRenderView.hpp`, `ModelStructurePanel.hpp`, `ModelSelectionTest`) |
 | F7 | Shared modifier mapping | Both products' views/panels use `selectionModeFor`; duplicated static helpers removed | in place |
 
@@ -302,15 +304,17 @@ flowchart LR
 
 ### 3.6 F5 BrepStudio selection migration
 
-- **Behaviour**: `BrepSelection` keeps occurrence and element domains with stable source addresses; occurrence set
-  is `SelectionSet<OccurrencePath>`; element storage stays owner-grouped sorted vectors; active/group transitions use
-  `SelectionDomainState`; `SelectionChange` is the framework template alias; `selectOccurrence(Remove)` and
+- **Behaviour**: `BrepSelection` keeps placement (`Occurrence`, `Body`) and element domains with stable source
+  addresses; occurrence set is `SelectionSet<OccurrencePath>`, body set is `SelectionSet<BrepBodyAddress>`, element
+  storage stays owner-grouped sorted vectors; active/group transitions use `SelectionDomainState`; `SelectionChange`
+  is the framework template alias over 6 domains; `selectOccurrence(Remove)`, `selectBody(Remove)` and
   `selectElement(Remove)` are pure deletions; selection retarget/prune/visibility remain product operations returning
   exact per-domain changes.
 - **Constraints** (C1, C2, C7): selection stays view state; stable ids/occurrence path are the product identity;
   no display ordinal in selection.
 - **Requirements** (R2, R3, R6, R8): shared-definition remap; hidden pruning; no mutation of document/source/model.
-- **Acceptance** (T3): `BrepSelectionModelTest.*`, `BrepStudioTest.*`, `BrepSelectionModelTest.RemoveNever...`.
+- **Acceptance** (T3): `BrepSelectionModelTest.*`, `BrepStudioTest.*`,
+  `BrepSelectionModelTest.BodySelectionIsExclusiveAndRemoveIsPure`.
 
 ### 3.7 F6 MeshStudio selection migration
 
@@ -344,7 +348,7 @@ flowchart LR
 | `SelectionDomainState<Domain, Group, DomainCount>` | active domain + `activate`/`prepareSelection` with clear callback | framework transition rule; storage stays product |
 | `SelectionSet<Key, Compare>` | sorted unique keys; `apply(mode,key)`, `insert/erase/assign/clear/contains/values` | sparse deterministic container |
 | `OrdinalSelectionSet` | dense bitset; `resize/clear/set/toggle/apply/test/setAll/count/forEachSet` | dense deterministic container; tail bits clear |
-| BrepStudio aliases | `SelectionMode = appfw::SelectionMode`, `SelectionChange = appfw::SelectionChange<SelectionDomain,5>`, domain layout, `occurrenceSelectionChanged`/`elementSelectionChanged` | `BrepElements.hpp` |
+| BrepStudio aliases | `SelectionMode = appfw::SelectionMode`, `SelectionChange = appfw::SelectionChange<SelectionDomain,6>`, domain layout, `occurrenceSelectionChanged`/`bodySelectionChanged`/`elementSelectionChanged` | `BrepElements.hpp` |
 | MeshStudio aliases | `SelectionMode = appfw::SelectionMode`, `SelectionChange = appfw::SelectionChange<SelectionDomain,4>`, `hasNode/Triangle/Element/PointSelectionChange` | `ModelSelection.hpp`; view API renamed to `activeSelectionDomain` family |
 | `ModelRenderView` selection API | `activeSelectionDomain()`, `setActiveSelectionDomain()`, `selectElement(ElementAddress, SelectionMode)`, `selectTriangle(entry, triangle, SelectionMode)`, signals `selectionChanged`, `activeSelectionDomainChanged`, `elementSelectionChanged`, `triangleSelectionChanged` | product view adapter over `ModelSelection` |
 | `ModelStructurePanel` domain API | `selectionDomainText()`, `setSelectionDomain(SelectionDomain)` | renamed from pick-kind spellings |
@@ -474,7 +478,7 @@ flowchart LR
 | --- | --- | --- |
 | T1 | Framework mode mapping, domain layout/state machine (activation, retention, Remove purity, same-active clearing), sparse/dense sets and mode algebra are covered without a product/Qt dependency | `tests/test_appfw/SelectionTest.cpp`: `SelectionModeMapsTheStandardModifierChord`, `SelectionSetAppliesEveryModeDeterministically`, `OrdinalSelectionSetKeepsTailBitsClearAndAppliesModes`, `DomainStateRetainsWithinOneGroupAndClearsOtherGroups`; `./build/bin/test_appfw --gtest_filter=SelectionTest.*` |
 | T2 | Product views map generic change bits to their signals; highlight/frame updates only on content change | `tests/test_gui/BrepStudioTest.*`, `tests/test_gui/BrepSelectionTest.*`, `tests/test_gui/ModelSelectionTest.*`, `tests/test_gui/ModelElementsTest.*` |
-| T3 | BrepStudio selection uses stable owner/address identity, element groups, pure Remove, visibility prune and edit retarget through framework mechanics | `tests/test_gui/BrepSelectionModelTest.cpp` (`OccurrenceSelectionAppliesModesAndClearsElementDomain`, `ElementSelectionModesRetainOtherKindsAndDomainRules`, `RemoveNeverSwitchesDomainsOrClearsRetainedSets`, `ElementStorageIsDeterministicAndRetargetsOnlyEditedBody`), `BrepStudioTest.*` |
+| T3 | BrepStudio selection uses stable owner/address identity, placement/element groups, pure Remove, visibility prune and edit retarget through framework mechanics | `tests/test_gui/BrepSelectionModelTest.cpp` (`OccurrenceSelectionAppliesModesAndClearsElementDomain`, `ElementSelectionModesRetainOtherKindsAndDomainRules`, `RemoveNeverSwitchesDomainsOrClearsRetainedSets`, `ElementStorageIsDeterministicAndRetargetsOnlyEditedBody`, `BodySelectionIsExclusiveAndRemoveIsPure`), `BrepStudioTest.*` |
 | T4 | MeshStudio selection uses `SelectionDomain`/`SelectionMode`, opening Face/losing map return to Part, retained Face/Edge bitsets, topology-map pairing, triangle chord and deterministic triangle set | `tests/test_gui/ModelSelectionTest.cpp`, `ModelElementsTest.cpp`, `BrepSelectionTest.cpp` (MeshStudio selection suite), `MeshStudioStructureTest.cpp`, `MeshStudioTest.CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick` |
 | T5 | Existing product suites and the full filtered GUI selection suites remain green | `test_appfw`, `test_gui` filtered selection suites, `test_brepstudio`, `test_meshstudio` |
 
@@ -508,7 +512,9 @@ does not duplicate the domain/mode machinery because it selects one object ident
   `SelectionChange` is the framework template alias; `SelectionChange` fields were replaced by per-domain queries
   and helpers.
 - Behavior change: `BrepSelection::selectElement(Remove)` and `ModelSelection::selectElement(Remove)` are pure
-  deletions (no active switch, no cross-group clear); `SelectionSet` enumerates keys in sorted order; MeshStudio's
+  deletions (no active switch, no cross-group clear); BrepStudio adds `SelectionDomain::Body` (value 5) as its own
+  exclusive group and grows `SelectionChange` to 6 domains, with body rows selecting placed bodies;
+  `SelectionSet` enumerates keys in sorted order; MeshStudio's
   element clicks now use the full `SelectionMode` chord mapping (Shift adds, Ctrl toggles, Ctrl+Shift removes) while
   plain click still replaces and the Part-mode Ctrl triangle chord still keeps Part active.
 - `graphics::Picker`, `models::Model`, `brep` source types and document/undo contracts are unchanged.
