@@ -48,7 +48,7 @@ its depth can no longer be read back as a geometric distance.
 2.3.2 **Every resolved item has one destination**: a pipeline variant (`topology`) / dynamic state (depth, cull, blend, `polygonMode`, `lineWidth`) / a **data block** (`pointSize` → the draw block's `params.y`, because point size is a vertex-shader output rather than API state). The destination decides "does changing it need a rebuild": none of the three rebuilds (this engine's cull/polygon/line width are all dynamic state), only `topology` enters the variant key — but `pointSize`'s destination is **data**, so it is not even dynamic state. This must be written in `StateResolution.hpp`'s item comment, otherwise the next item is easily slipped into `PipelineKey` by accident.
 2.4 **Collection selects only from published values, and there is one rule set**: camera + scene publication (`SceneSnapshot`) + layer mask → a shared immutable command table; the content query and the frame's source both go through `detail::selectSnapshot`, there is no second direct walk. The memo key is **published revision + the view's camera value + layer_mask (+ viewport when needed)**: the camera value is compared WHOLE (`projection`, `view`, `eye`, `target`, `up`), because the collection reads more than a product of two of those fields - a key built from `projection * view` plus the eye once answered one view's billboard for another whose product agreed while its `view` or `up` differed (`../bugs/graphics-scene-memo-key-missing-view-basis.md`). The published revision advances exactly when the picture, a box or a value changes, so "what invalidates the list" is answered by the publication's own version rather than a second epoch bookkeeping. A query inside an edit batch gives the picture at batch start (the same account as `publish`).
 2.5 **The view context is explicit**: `View` carries the camera values (`CameraSnapshot`), the device-pixel `viewport` and the `layer_mask`; billboarding takes effect only here.
-2.6 **Picking is a mechanism**: a ray + a scene walk; selection/outline/box selection are not in the framework.
+2.6 **Picking is a mechanism**: a ray + a scene walk; selection content/outline/box selection are not in `graphics`. Domain-agnostic selection mechanics live in `appfw` (`appfw-selection.md`); product selection state stays with the product view.
 2.7 **Lights are the scene's ambient quantity**: lights hang off `Scene`, not off nodes (one scene, one lighting; every pass gets the same one, so the main/offscreen/shadow passes always agree), positions and directions are world coordinates. Node lights (a light moving with a subtree) and per-draw light selection are trigger-gated (backlog T7 / S7), not today's model.
 
 **The scene has no light-count limit**: `addLight` / `setLighting` take as many as they are given, because capacity is a property of the lighting program, not content semantics — the same Scene is drawn today by the forward and the deferred path, and may later be drawn by host programs with different capacities. The limit is `kMaxLights` (`LightAbi.hpp`); excess lights are not represented when packing and one `ChannelIgnored` warning per episode is reported (`vk.content.lights_ignored` on the shipped backend, see `graphics-shader-params.md` §2.2). What should limit the light count is the light-selection policy (backlog S7), not a `Scene` cap.
@@ -261,7 +261,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 
 | # | Requirement |
 |---|---|
-| R1 | Selection/highlighting/box selection are business, not the framework. |
+| R1 | Selection/highlighting/box selection are business, not the graphics framework; generic selection mechanics live in `appfw` (`appfw-selection.md`). |
 | R2 | Picking is a mechanism: a `Camera` ray + `RayIntersection`, no selected state introduced. |
 | R3 | A bounding box / world matrix has one answer, on the single parent chain. |
 
@@ -300,7 +300,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | # | Rejected | Reason |
 |---|---|---|
 | D1 | Multi-parent / DAG scene graph | `worldMatrix()` / `boundingBox()` / picking identity lose their unique answer; duplicating a subtree means copying nodes. See [ADR](../decisions/ADR-2026-10-23-no-multi-parent-dag.md). |
-| D2 | Selection state (selection set / outline / box selection / multi-select) in the framework | Picking is a mechanism, selection is business; the industry's pickers are libraries too. |
+| D2 | Selection state (selection set / outline / box selection / multi-select) in `graphics` | Picking is a mechanism, selection content is business; shared domain-agnostic mechanics live in `appfw` (`appfw-selection.md`) and never in the renderer. |
 | D3 | Built-in LOD / spatial partitioning in the framework | Wait for a real load where "collection itself per frame" is the bottleneck; see the backlog. |
 | D4 | Layer-mask pruning on containers | Nearest declaration wins would make a descendant's redeclaration unreachable. |
 | D5 | State folding as a per-leaf upward query | O(depth) and allocating; top-down `InheritedState` is the only implementation. |

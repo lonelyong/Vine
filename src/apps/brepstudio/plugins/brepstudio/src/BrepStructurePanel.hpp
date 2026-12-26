@@ -530,22 +530,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         }
     }
 
-    static SelectionMode selectionModeForModifiers(const Qt::KeyboardModifiers modifiers) noexcept
-    {
-        const bool control = modifiers.testFlag(Qt::ControlModifier);
-        const bool shift   = modifiers.testFlag(Qt::ShiftModifier);
-        if (control && shift) {
-            return SelectionMode::Remove;
-        }
-        if (control) {
-            return SelectionMode::Toggle;
-        }
-        if (shift) {
-            return SelectionMode::Add;
-        }
-        return SelectionMode::Replace;
-    }
-
     void onItemClicked(QTreeWidgetItem* item)
     {
         applyItemClick(item, QApplication::keyboardModifiers());
@@ -581,7 +565,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             if (anchor_index >= 0 && clicked_index >= 0) {
                 const int first = std::min(anchor_index, clicked_index);
                 const int last  = std::max(anchor_index, clicked_index);
-                const SelectionMode mode = selectionModeForModifiers(modifiers);
+                const SelectionMode mode = vn::appfw::selectionModeFor(modifiers.testFlag(Qt::ControlModifier), modifiers.testFlag(Qt::ShiftModifier));
                 std::vector<vn::brep::OccurrencePath> paths;
                 for (int index = first; index <= last; ++index) {
                     const RowInfo& candidate = rows_[static_cast<std::size_t>(index)];
@@ -601,7 +585,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             }
         }
 
-        view->selectOccurrence(row->path, selectionModeForModifiers(modifiers));
+        view->selectOccurrence(row->path, vn::appfw::selectionModeFor(modifiers.testFlag(Qt::ControlModifier), modifiers.testFlag(Qt::ShiftModifier)));
         anchor_path_ = row->path;
         // A body row names a shared definition body, not a separate selection domain: move the tree selection
         // to the owning part-instance row even when that node was already selected.

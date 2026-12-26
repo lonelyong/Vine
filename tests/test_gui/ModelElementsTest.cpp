@@ -95,8 +95,6 @@ TEST(ModelElementsTest, SelectionAndHighlightPlanKeepSharedPlacementsIndependent
 
     ElementSelection selection;
     selection.resize(3u, 0u);
-    selection.setActiveKind(PickKind::Face);
-    EXPECT_EQ(selection.activeKind(), PickKind::Face);
 
     selection.setSelected(ElementAddress{ ElementKind::Face, 1u });
     EXPECT_TRUE(selection.isSelected(ElementAddress{ ElementKind::Face, 1u }));
@@ -138,12 +136,12 @@ TEST(ModelElementsTest, SelectionAndHighlightPlanKeepSharedPlacementsIndependent
     EXPECT_TRUE(selection.faces().empty());
 
     // Bitset tail bits stay outside count() and ordinal range.
-    ElementBitset bits;
+    vn::appfw::OrdinalSelectionSet bits;
     bits.resize(3u);
     bits.setAll();
     EXPECT_EQ(bits.count(), 3u);
     EXPECT_FALSE(bits.test(3u));
-    bits.toggle(1u);
+    (void)bits.toggle(1u);
     EXPECT_EQ(bits.count(), 2u);
 }
 

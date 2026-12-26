@@ -44,13 +44,13 @@ TEST(BrepSelectionModelTest, OccurrenceSelectionAppliesModesAndClearsElementDoma
     EXPECT_TRUE(selection.empty());
 
     SelectionChange change = selection.selectOccurrence(path(2u), SelectionMode::Replace);
-    EXPECT_TRUE(change.occurrences);
-    EXPECT_FALSE(change.active_domain);
+    EXPECT_TRUE(occurrenceSelectionChanged(change));
+    EXPECT_FALSE(change.activeDomainChanged());
     EXPECT_EQ(selection.occurrenceCount(), 1u);
     EXPECT_EQ(selection.selectedOccurrences().front(), path(2u));
 
     change = selection.selectOccurrence(path(1u), SelectionMode::Add);
-    EXPECT_TRUE(change.occurrences);
+    EXPECT_TRUE(occurrenceSelectionChanged(change));
     ASSERT_EQ(selection.occurrenceCount(), 2u);
     EXPECT_EQ(selection.selectedOccurrences()[0], path(1u)) << "occurrence selection is stored in path order";
     EXPECT_EQ(selection.selectedOccurrences()[1], path(2u));
@@ -59,34 +59,34 @@ TEST(BrepSelectionModelTest, OccurrenceSelectionAppliesModesAndClearsElementDoma
     EXPECT_FALSE(change.any()) << "adding an already selected occurrence is a no-op";
 
     change = selection.selectOccurrence(path(1u), SelectionMode::Toggle);
-    EXPECT_TRUE(change.occurrences);
+    EXPECT_TRUE(occurrenceSelectionChanged(change));
     ASSERT_EQ(selection.occurrenceCount(), 1u);
     EXPECT_EQ(selection.selectedOccurrences().front(), path(2u));
     EXPECT_TRUE(selection.containsOccurrence(path(2u)));
     EXPECT_FALSE(selection.containsOccurrence(path(1u)));
 
     change = selection.selectOccurrence(path(2u), SelectionMode::Remove);
-    EXPECT_TRUE(change.occurrences);
+    EXPECT_TRUE(occurrenceSelectionChanged(change));
     EXPECT_TRUE(selection.empty());
 
     change = selection.selectElement(address(1u, ElementKind::Face, 4u), SelectionMode::Replace);
-    EXPECT_TRUE(change.active_domain);
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(change.activeDomainChanged());
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.activeDomain(), SelectionDomain::Face);
     EXPECT_EQ(selection.count(ElementKind::Face), 1u);
 
     change = selection.selectOccurrence(path(1u), SelectionMode::Add);
-    EXPECT_TRUE(change.occurrences);
-    EXPECT_TRUE(change.elements);
-    EXPECT_TRUE(change.active_domain);
+    EXPECT_TRUE(occurrenceSelectionChanged(change));
+    EXPECT_TRUE(elementSelectionChanged(change));
+    EXPECT_TRUE(change.activeDomainChanged());
     EXPECT_EQ(selection.activeDomain(), SelectionDomain::Occurrence);
     EXPECT_EQ(selection.count(ElementKind::Face), 0u);
     EXPECT_TRUE(selection.elementsEmpty());
 
     selection.selectElement(address(1u, ElementKind::Face, 4u), SelectionMode::Replace);
     change = selection.setActiveDomain(SelectionDomain::Occurrence);
-    EXPECT_TRUE(change.active_domain);
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(change.activeDomainChanged());
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.activeDomain(), SelectionDomain::Occurrence);
     EXPECT_TRUE(selection.elementsEmpty());
 }
@@ -101,7 +101,7 @@ TEST(BrepSelectionModelTest, ElementSelectionModesRetainOtherKindsAndDomainRules
     const BrepElementAddress edge_c = address(1u, ElementKind::Edge, 3u);
 
     SelectionChange change = selection.selectElement(face_a, SelectionMode::Replace);
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.count(ElementKind::Face), 1u);
     EXPECT_TRUE(selection.contains(face_a));
 
@@ -109,46 +109,46 @@ TEST(BrepSelectionModelTest, ElementSelectionModesRetainOtherKindsAndDomainRules
     EXPECT_FALSE(change.any()) << "replacing a single-address set with the same address is a no-op";
 
     change = selection.selectElement(face_a, SelectionMode::Remove);
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_TRUE(selection.elementsEmpty());
 
     selection.selectElement(face_a, SelectionMode::Replace);
     change = selection.selectElement(face_b, SelectionMode::Add);
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.count(ElementKind::Face), 2u);
     EXPECT_TRUE(selection.contains(face_a));
     EXPECT_TRUE(selection.contains(face_b));
 
     change = selection.selectElement(face_b, SelectionMode::Remove);
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.count(ElementKind::Face), 1u);
     EXPECT_FALSE(selection.contains(face_b));
 
     change = selection.selectElement(face_b, SelectionMode::Toggle);
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.count(ElementKind::Face), 2u);
 
     change = selection.selectElement(edge_c, SelectionMode::Add);
-    EXPECT_TRUE(change.active_domain);
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(change.activeDomainChanged());
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.activeDomain(), SelectionDomain::Edge);
     EXPECT_EQ(selection.count(ElementKind::Edge), 1u);
     EXPECT_EQ(selection.count(ElementKind::Face), 2u) << "switching element domains retains both sets";
 
     change = selection.setActiveDomain(SelectionDomain::Face);
-    EXPECT_TRUE(change.active_domain);
-    EXPECT_FALSE(change.elements);
+    EXPECT_TRUE(change.activeDomainChanged());
+    EXPECT_FALSE(elementSelectionChanged(change));
     EXPECT_EQ(selection.count(ElementKind::Edge), 1u);
     EXPECT_EQ(selection.count(ElementKind::Face), 2u);
 
     change = selection.clearActiveDomainSelection();
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.count(ElementKind::Face), 0u);
     EXPECT_EQ(selection.count(ElementKind::Edge), 1u)
       << "clearing the active domain leaves the retained other-kind set";
 
     change = selection.clearElementSelection(ElementKind::Edge);
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_TRUE(selection.elementsEmpty());
     EXPECT_TRUE(selection.empty());
 
@@ -156,10 +156,36 @@ TEST(BrepSelectionModelTest, ElementSelectionModesRetainOtherKindsAndDomainRules
     selection.setActiveDomain(SelectionDomain::Edge);
     selection.selectElement(edge_c, SelectionMode::Add);
     change = selection.clearAll();
-    EXPECT_TRUE(change.elements);
-    EXPECT_FALSE(change.active_domain);
+    EXPECT_TRUE(elementSelectionChanged(change));
+    EXPECT_FALSE(change.activeDomainChanged());
     EXPECT_EQ(selection.activeDomain(), SelectionDomain::Edge);
     EXPECT_EQ(selection.count(ElementKind::Face), 0u);
+    EXPECT_EQ(selection.count(ElementKind::Edge), 0u);
+}
+
+TEST(BrepSelectionModelTest, RemoveNeverSwitchesDomainsOrClearsRetainedSets)
+{
+    BrepSelection selection;
+    const BrepElementAddress face = address(1u, ElementKind::Face, 1u);
+    const BrepElementAddress edge = address(1u, ElementKind::Edge, 2u);
+
+    selection.selectOccurrence(path(1u), SelectionMode::Replace);
+    const SelectionChange absent = selection.selectElement(face, SelectionMode::Remove);
+    EXPECT_FALSE(absent.any());
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Occurrence);
+    EXPECT_TRUE(selection.containsOccurrence(path(1u)));
+
+    selection.selectElement(face, SelectionMode::Replace);
+    selection.selectElement(edge, SelectionMode::Add);
+    ASSERT_EQ(selection.activeDomain(), SelectionDomain::Edge);
+    ASSERT_EQ(selection.count(ElementKind::Face), 1u);
+    ASSERT_EQ(selection.count(ElementKind::Edge), 1u);
+
+    const SelectionChange removed = selection.selectElement(edge, SelectionMode::Remove);
+    EXPECT_FALSE(removed.activeDomainChanged());
+    EXPECT_TRUE(removed.domainChanged(SelectionDomain::Edge));
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Edge);
+    EXPECT_EQ(selection.count(ElementKind::Face), 1u) << "removing an Edge keeps the retained Face set";
     EXPECT_EQ(selection.count(ElementKind::Edge), 0u);
 }
 
@@ -193,7 +219,7 @@ TEST(BrepSelectionModelTest, ElementStorageIsDeterministicAndRetargetsOnlyEdited
       std::vector<ElementId>{ ElementId(7u) }, std::vector<ElementId>{ ElementId(8u) });
     const SelectionChange change = selection.retarget(
       &map, PartId(1u), BodyId(1u), [](const BrepElementAddress&) { return true; });
-    EXPECT_TRUE(change.elements);
+    EXPECT_TRUE(elementSelectionChanged(change));
     EXPECT_EQ(selection.count(ElementKind::Face), 4u);
 
     const std::vector<BrepElementAddress> after = selection.selectedElements(ElementKind::Face);
@@ -212,7 +238,7 @@ TEST(BrepSelectionModelTest, ElementStorageIsDeterministicAndRetargetsOnlyEdited
     const SelectionChange pruned = selection.retarget(
       nullptr, PartId(1u), BodyId(1u),
       [](const BrepElementAddress& candidate) { return candidate.owner.part == PartId(2u); });
-    EXPECT_TRUE(pruned.elements);
+    EXPECT_TRUE(elementSelectionChanged(pruned));
     ASSERT_EQ(selection.count(ElementKind::Face), 1u);
     const BrepElementAddress remaining = selection.selectedElements(ElementKind::Face).front();
     EXPECT_EQ(remaining.owner.part, PartId(2u));

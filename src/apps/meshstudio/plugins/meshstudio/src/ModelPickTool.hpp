@@ -37,7 +37,7 @@ class ModelPickTool final : public vn::graphics::Tool {
      * @brief Constructs the click tool.
      *
      * @param on_click Click callback; the view turns the live pick hit into selection.
-     * @param on_key   Key callback; the view owns its product chords (Ctrl+A, pick-kind digits). May be empty.
+     * @param on_key   Key callback; the view owns its product chords (Ctrl+A, selection-domain digits). May be empty.
      */
     explicit ModelPickTool(Click on_click, Key on_key = {})
       : on_click_(std::move(on_click))

@@ -43,7 +43,7 @@ namespace meshstudio
  *
  * 面板不拥有任何"选择"、"显隐"或"取点模式"的状态：那份状态住在**当前文档的视图**里（`ModelRenderView`）。
  * 面板只是它的一个读者/写入口 —— 点一行就选中那个节点，拨一行的勾就显隐那个节点，下拉框切换
- * Part / Face / Edge / Triangle 取点模式并与视图的 `activePickKind()` 对齐；选择读数按当前模式显示节点名、
+ * Part / Face / Edge / Triangle 选择域并与视图的 `activeSelectionDomain()` 对齐；选择读数按当前模式显示节点名、
  * 三角形数或面/边计数。这也让文档保持干净：这些操作都不碰模型、不标脏。
  *
  * 与 `ModelInfoPanel` 一样是 header-only 的 `Control`（没有元数据、没有信号槽），GUI 用例可以直接 include 它。
@@ -73,13 +73,13 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
         tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         root->addWidget(tree_, 1);
 
-        pick_kind_ = new QComboBox(impl<QWidget>());
-        pick_kind_->addItem(textOf(vn::appfw::translate("meshstudio", "Part")), static_cast<int>(PickKind::Part));
-        pick_kind_->addItem(textOf(vn::appfw::translate("meshstudio", "Face")), static_cast<int>(PickKind::Face));
-        pick_kind_->addItem(textOf(vn::appfw::translate("meshstudio", "Edge")), static_cast<int>(PickKind::Edge));
-        pick_kind_->addItem(textOf(vn::appfw::translate("meshstudio", "Triangle")), static_cast<int>(PickKind::Triangle));
-        pick_kind_->setToolTip(textOf(vn::appfw::translate("meshstudio", "What a click selects (keys 1-4)")));
-        QObject::connect(pick_kind_, QOverload<int>::of(&QComboBox::currentIndexChanged), pick_kind_, [this](int index) { onPickKindChanged(index); });
+        selection_domain_ = new QComboBox(impl<QWidget>());
+        selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Part")), static_cast<int>(SelectionDomain::Part));
+        selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Face")), static_cast<int>(SelectionDomain::Face));
+        selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Edge")), static_cast<int>(SelectionDomain::Edge));
+        selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Triangle")), static_cast<int>(SelectionDomain::Triangle));
+        selection_domain_->setToolTip(textOf(vn::appfw::translate("meshstudio", "What a click selects (keys 1-4)")));
+        QObject::connect(selection_domain_, QOverload<int>::of(&QComboBox::currentIndexChanged), selection_domain_, [this](int index) { onSelectionDomainChanged(index); });
 
         size_label_     = new QLabel(impl<QWidget>());
         selected_label_ = new QLabel(impl<QWidget>());
@@ -92,7 +92,7 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
         grid->setHorizontalSpacing(12);
         grid->setVerticalSpacing(6);
         grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Pick")), readout), 0, 0, Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(pick_kind_, 0, 1);
+        grid->addWidget(selection_domain_, 0, 1);
         grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Size")), readout), 1, 0, Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(size_label_, 1, 1);
         grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Selected")), readout), 2, 0, Qt::AlignRight | Qt::AlignVCenter);
@@ -249,21 +249,21 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
      *
      * @return 模式标签文本。
      */
-    QString pickKindText() const
+    QString selectionDomainText() const
     {
-        return pick_kind_->currentText();
+        return selection_domain_->currentText();
     }
 
     /**
-     * @brief 模拟用户在下拉框里选择一种取点模式（与点击同一个处理路径）。
+     * @brief 模拟用户在下拉框里选择一种选择域（与点击同一个处理路径）。
      *
-     * @param kind 目标模式。
+     * @param domain 目标选择域。
      */
-    void setPickKind(PickKind kind)
+    void setSelectionDomain(SelectionDomain domain)
     {
-        const int index = pick_kind_->findData(static_cast<int>(kind));
+        const int index = selection_domain_->findData(static_cast<int>(domain));
         if (index >= 0) {
-            pick_kind_->setCurrentIndex(index);
+            selection_domain_->setCurrentIndex(index);
         }
     }
 
@@ -275,8 +275,8 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
         rebuilding_ = true;
         tree_->clear();
         rows_.clear();
-        pick_kind_->setCurrentIndex(0);
-        pick_kind_->setEnabled(false);
+        selection_domain_->setCurrentIndex(0);
+        selection_domain_->setEnabled(false);
         rebuilding_ = false;
         size_label_->setText(noneText());
         selected_label_->setText(noneText());
@@ -313,8 +313,8 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
         auto*          view     = currentView();
 
         if (model == nullptr || model->model() == nullptr) {
-            pick_kind_->setCurrentIndex(0);
-            pick_kind_->setEnabled(false);
+            selection_domain_->setCurrentIndex(0);
+            selection_domain_->setEnabled(false);
             rebuilding_ = false;
             size_label_->setText(document_ == nullptr ? noneText() : notAModelText());
             selected_label_->setText(document_ == nullptr ? noneText() : notAModelText());
@@ -326,7 +326,7 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
             selection_connection_        = view->selectionChanged.connect([this](ModelRenderView&) { syncSelection(); });
             element_selection_connection_ = view->elementSelectionChanged.connect([this](ModelRenderView&) { syncSelection(); });
             triangle_selection_connection_ = view->triangleSelectionChanged.connect([this](ModelRenderView&) { syncSelection(); });
-            pick_kind_connection_          = view->activePickKindChanged.connect([this](ModelRenderView&) { syncSelection(); });
+            selection_domain_connection_          = view->activeSelectionDomainChanged.connect([this](ModelRenderView&) { syncSelection(); });
         }
 
         const vn::models::Model& source = *model->model();
@@ -428,8 +428,8 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
             return nothingSelectedText();
         }
         const auto* model_document = dynamic_cast<const ModelDocument*>(document_);
-        switch (view->activePickKind()) {
-        case PickKind::Part: {
+        switch (view->activeSelectionDomain()) {
+        case SelectionDomain::Part: {
             const std::optional<std::uint32_t> node = view->selectedNode();
             if (node.has_value() && *node < model.nodes().size()) {
                 const vn::String& name = model.nodes()[*node].name;
@@ -439,15 +439,15 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
             return countText(view->selectedTriangles().size(), u8"triangle selected", u8"triangles selected",
                              model_document != nullptr ? model_document->triangleCount() : 0u);
         }
-        case PickKind::Triangle:
+        case SelectionDomain::Triangle:
             return countText(view->selectedTriangles().size(), u8"triangle selected", u8"triangles selected",
                              model_document != nullptr ? model_document->triangleCount() : 0u);
-        case PickKind::Face: {
+        case SelectionDomain::Face: {
             const auto* topology = model_document != nullptr ? model_document->topologyMap() : nullptr;
             return countText(view->elementSelection().faces().count(), u8"face selected", u8"faces selected",
                              topology != nullptr ? topology->faceCount() : 0u);
         }
-        case PickKind::Edge: {
+        case SelectionDomain::Edge: {
             const auto* topology = model_document != nullptr ? model_document->topologyMap() : nullptr;
             return countText(view->elementSelection().edges().count(), u8"edge selected", u8"edges selected",
                              topology != nullptr ? topology->edgeCount() : 0u);
@@ -488,15 +488,15 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
         const auto* view = currentView();
         const auto  node = view != nullptr ? view->selectedNode() : std::nullopt;
         rebuilding_      = true;
-        pick_kind_->setEnabled(view != nullptr);
+        selection_domain_->setEnabled(view != nullptr);
         if (view != nullptr) {
-            const int index = pick_kind_->findData(static_cast<int>(view->activePickKind()));
+            const int index = selection_domain_->findData(static_cast<int>(view->activeSelectionDomain()));
             if (index >= 0) {
-                pick_kind_->setCurrentIndex(index);
+                selection_domain_->setCurrentIndex(index);
             }
         }
-        else if (pick_kind_->currentIndex() != 0) {
-            pick_kind_->setCurrentIndex(0);
+        else if (selection_domain_->currentIndex() != 0) {
+            selection_domain_->setCurrentIndex(0);
         }
         for (QTreeWidgetItem* item : rows_) {
             item->setSelected(node.has_value() && item->data(0, Qt::UserRole).toUInt() == *node);
@@ -513,7 +513,7 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
      *
      * @param index 下拉框新索引。
      */
-    void onPickKindChanged(int index)
+    void onSelectionDomainChanged(int index)
     {
         if (rebuilding_ || index < 0) {
             return;
@@ -523,7 +523,7 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
             syncSelection();
             return;
         }
-        view->setActivePickKind(static_cast<PickKind>(pick_kind_->itemData(index).toInt()));
+        view->setActiveSelectionDomain(static_cast<SelectionDomain>(selection_domain_->itemData(index).toInt()));
     }
 
     void disconnectViewConnections()
@@ -531,7 +531,7 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
         selection_connection_.disconnect();
         element_selection_connection_.disconnect();
         triangle_selection_connection_.disconnect();
-        pick_kind_connection_.disconnect();
+        selection_domain_connection_.disconnect();
     }
 
     static vn::String nothingSelectedText()
@@ -589,7 +589,7 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
     vn::appfw::gui::MainWindow* window_         = nullptr;
     vn::appfw::Document*        document_       = nullptr;
     QTreeWidget*                tree_           = nullptr;
-    QComboBox*                  pick_kind_      = nullptr;
+    QComboBox*                  selection_domain_      = nullptr;
     QLabel*                     size_label_     = nullptr;
     QLabel*                     selected_label_ = nullptr;
     /// 先序排好的行（测试与同步都按它下标访问）。
@@ -601,7 +601,7 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
     vn::Connection selection_connection_;
     vn::Connection element_selection_connection_;
     vn::Connection triangle_selection_connection_;
-    vn::Connection pick_kind_connection_;
+    vn::Connection selection_domain_connection_;
     /// 重建期间挡掉 itemChanged / itemClicked：那是面板自己在写控件，不是用户在操作。
     bool rebuilding_ = false;
 };

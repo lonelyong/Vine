@@ -366,8 +366,9 @@ planPlacementHighlights(const ElementSelection& selection,
         if (!placement_visible(placement)) {
             continue;
         }
-        const ElementKind    kind   = placements[placement].kind;
-        const ElementBitset& bits   = kind == ElementKind::Face ? selection.faces() : selection.edges();
+        const ElementKind                     kind = placements[placement].kind;
+        const vn::appfw::OrdinalSelectionSet& bits =
+          kind == ElementKind::Face ? selection.faces() : selection.edges();
         const std::span<const ElementRange> ranges = map.placementRanges(placement);
         if (ranges.empty()) {
             continue;

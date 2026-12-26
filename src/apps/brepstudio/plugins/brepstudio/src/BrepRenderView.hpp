@@ -423,22 +423,6 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
           [this](const vn::brep::OccurrencePath& path) { return occurrenceVisible(path); });
     }
 
-    static SelectionMode selectionModeFor(const vn::windowing::ModifierKey modifiers) noexcept
-    {
-        const bool control = vn::testFlag(modifiers, vn::windowing::ModifierKey::Control);
-        const bool shift   = vn::testFlag(modifiers, vn::windowing::ModifierKey::Shift);
-        if (control && shift) {
-            return SelectionMode::Remove;
-        }
-        if (control) {
-            return SelectionMode::Toggle;
-        }
-        if (shift) {
-            return SelectionMode::Add;
-        }
-        return SelectionMode::Replace;
-    }
-
     static void addLighting(vn::graphics::Scene& scene)
     {
         if (!scene.hasLights()) {
@@ -458,7 +442,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         if (!change.any()) {
             return;
         }
-        const bool visual = change.occurrences || change.elements;
+        const bool visual = change.anyDomainChanged();
         if (visual) {
             refreshHighlights();
         }
@@ -620,7 +604,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         if (view_ == nullptr || control_ == nullptr) {
             return;
         }
-        const SelectionMode   mode   = selectionModeFor(event.modifiers);
+        const SelectionMode   mode   = vn::appfw::selectionModeFor(event.modifiers);
         const SelectionDomain domain = selection_.activeDomain();
 
         if (const std::optional<ElementKind> element_kind = elementKindOf(domain); element_kind.has_value()) {

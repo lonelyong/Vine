@@ -60,8 +60,8 @@ it for scene picks - a request its console backend cannot answer.
   ownership (the pointer's shape is the host's).
 - No application-wide tool session: an activation belongs to ONE view; the first host with several 3D panes is
   the trigger to state how one tool follows the focused pane.
-- No selection set, outline pass, rubber band or multi-select in the framework (`graphics-scene.md` §2.6;
-  backlog `T2` stays gated).
+- No selection set, outline pass, rubber band or multi-select in `graphics` (`graphics-scene.md` §2.6); domain-
+  agnostic selection mechanics live in `appfw` (`appfw-selection.md`) and the tool protocol carries no selection.
 - No new way to mutate the model: a tool reports, a command applies.
 - No pick parameter kind: a view pick produces the value a command parameter already carries
   (`ADR-2026-12-01-parameter-collection-is-one-modeless-seam`).
@@ -236,7 +236,8 @@ stateDiagram-v2
 - What: `Tool` has no result type in its interface. The owner that creates a tool injects its result channel and
 - Why: a generic `Tool` cannot know whether its result is a triangle set, a point, a rectangle or a transform;
   a variant of every product's vocabulary inside the SDK would be a second, worse model (`G1`). Keeping
-  selection in business also keeps `graphics-scene.md` D2 true.
+  selection content in the product view also keeps `graphics-scene.md` D2 true; the shared mode/domain mechanics
+  live in `appfw` (`appfw-selection.md`).
 - Boundary: a tool may change VIEW-OWNED presentation while it runs - an overlay, a scene-side transform of the
   dragged subtree, a section parameter - as long as the document is untouched, the change is reversible, and it
   is dropped on cancel or `ContentChanged`. It may add or remove only the presentation nodes it owns (its overlay,
@@ -457,7 +458,7 @@ the types above.
 | D1 | Unify `Tool` and `CameraManipulator`, or make navigation a tool | They answer different questions; navigation is a result-less standing behaviour that must stay usable with no tool, and its `Mode` / `DragAction` vocabulary belongs to the viewpoint (`G1`, `G8`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
 | D2 | A mode enum in the router (MeshLab's `TrackMode`) | No per-activation state (anchor, draft), no ownership of the press, no terminal call - the enum only says which branch to run (`G1`, `G4`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
 | D3 | A tool registry keyed by name | A second identity beside the object, with lifetime rules nobody needs; `gui::View3D`'s ability pattern is the repository's counter-example (`G1`, `G4`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
-| D4 | Selection, highlight or rubber band in the framework | Selection is business; the framework carries the pick (`G13`, `graphics-scene.md` §2.6; backlog `T2`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
+| D4 | Selection state, highlight or rubber band in `graphics`/`Tool` | The renderer and tool protocol carry only the pick; selection content is product view state and the shared mechanics live in `appfw` (`appfw-selection.md`; `G13`, `graphics-scene.md` §2.6) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
 | D5 | Picking through `UserIO` | Wrong dependency direction, thread model and rate; the console backend cannot answer (`G2`, `G4`, `G10`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
 | D6 | A tool stack (nested activations) | No consumer; a tool that must run inside another is the trigger (`G8`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
 | D7 | Pluggable pick providers or a global pick-callback registry | Two answers to "what is under the cursor", plus order and priority; a custom hit test is a different `Picker`, and a custom pickable is a `Geometry` in the scene (`G1`, `G8`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
@@ -507,7 +508,7 @@ UI in `meshstudio-editing.md`), because one word with two owners is two concepts
 
 - P2 (the first `Drag` tool, and the statement that its claimed button no longer navigates): `../backlog/graphics.md` `T93`.
 - P3 (the transient request as a view ability, once a command or a shell needs it): `T94`.
-- Selection state itself stays gated in `T2`; a keymap stays absent by `1.3`.
+- Selection content stays product-owned and domain-agnostic selection mechanics live in `appfw` (`appfw-selection.md`); box selection remains a picker/tool query (`T93`) and a keymap stays absent by `1.3`.
 - The first transform tool and the first cut are sized in `9.4`: `../backlog/meshstudio.md` `M15` / `M16`.
 
 ### 9.3 Compatibility and Migration

@@ -138,7 +138,7 @@ flowchart LR
 
 - **What**: `SceneRenderView` keeps the selected `rptr<const SceneObject>` (and, when a leaf is picked, the link/visual pair inside it). The pick tool returns the graphics hit; the view translates it through the build's leaf table. A rebuild clears a selection whose object disappeared; `frame_selection` frames it.
 - **Why**: selection is not saved, not dirty and not part of the document, so putting it on the document would make a view concern a content concern (`G4`); and the object pointer is the identity the workcell already has, so no second id space is introduced (`G1`).
-- **Boundary**: the panels read the selection from the view, the view reads nothing from the panels. Multi-selection and gizmo editing are backlog (`RS2`).
+- **Boundary**: the panels read the selection from the view, the view reads nothing from the panels. Multi-selection and gizmo editing are backlog (`RS2`); when that lands, the shared `appfw` selection mechanics (`appfw-selection.md`) provide mode/domain/set/change vocabulary for a pointer-keyed selection set without moving state out of the view.
 
 ### 2.10 Panels follow the current document; they own no state (G5, G11)
 

@@ -64,20 +64,25 @@
   over the caller's range (never from a step's message, per ADR-2026-12-05 `D14`) and answers not-ok, and the command
   maps its own `context->isCancelled()` to `Cancelled` (exit 130) before the failure mapping
   (`meshstudio.md` C16 / T32).
-- **Plugin layering (2026-12-26)**: `ModelSelection` owns the complete headless selection state (active pick
-  kind, node, triangles, face/edge bitsets, topology pairing) and point/element domain rules, returning
-  `SelectionChange`; `ModelPickTool` owns click/key routing; `ModelScene` builds face/edge roots, node tables,
+- **Plugin layering (2026-12-26)**: `ModelSelection` owns the complete headless selection state (active
+  `SelectionDomain`, node, deterministic `SelectionSet<TriangleRef>`, face/edge `OrdinalSelectionSet`, topology
+  pairing) and composes `appfw::SelectionDomainState`/`SelectionMode`/`SelectionChange` (`appfw-selection.md`);
+  `ModelPickTool` owns click/key routing; `ModelScene` builds face/edge roots, node tables,
   placements, display map and the depth/line state; `ModelHighlight` owns highlight bindings, overlays and restore;
   `ModelRenderView` is the thin adapter wiring render control/lifecycle and emitting public signals. `ModelElements`
   keeps the display map/highlight planner and `ModelDisplay` the face/edge partition. No Qt or graphics dependency
   enters `ModelSelection`.
-- **B-rep selection is view state with two selection domains**: `ModelSelection` holds `Part`/`Triangle` (node or
-  `TriangleRef` set) and `Face`/`Edge` (topology-map bitsets); selecting in one domain clears the other, while
-  switching between `Face` and `Edge` keeps both bitsets. A topology-backed document opens in `Face` (a solid is one
-  node, so a click must address a face); a topology-less model keeps `Part`, and losing the map returns an element
-  mode to `Part`. The structure panel carries a pick-kind combo and a selection readout (`selected / total` for
-  elements); keys `1`-`4` (top row or numpad) switch Part/Face/Edge/Triangle through
-  `ModelRenderView::handleKey()` and `activePickKindChanged`. Selection is paired with the `TopologyMap` instance,
+- **B-rep selection is view state with a framework domain layout**: `ModelSelection` holds `Part` (node singleton),
+  `Triangle` (`SelectionSet<TriangleRef>`), and `Face`/`Edge` (`OrdinalSelectionSet` topology-map bitsets);
+  `Face`/`Edge` share one retention group while `Part` and `Triangle` are each exclusive groups. `Replace`/`Add`/
+  `Toggle` clear other groups and activate their domain through `appfw::SelectionDomainState`; `Remove` is a pure
+  deletion. MeshStudio's Part-mode Ctrl-shortcut selects a triangle through explicit `selectTriangleChord()` while
+  keeping Part active. A topology-backed document opens in `Face` (a solid is one node, so a click must address a
+  face); a topology-less model keeps `Part`, and losing the map returns an element domain to `Part`. The structure
+  panel carries a selection-domain combo and a selection readout (`selected / total` for elements); keys `1`-`4`
+  (top row or numpad) switch Part/Face/Edge/Triangle through `ModelRenderView::handleKey()` and
+  `activeSelectionDomainChanged`. Selection uses `SelectionDomain`/`SelectionMode`, `appfw::SelectionDomainState`/
+  `SelectionChange`, and is paired with the `TopologyMap` instance,
   so a `Preserve` edit/scene rebuild keeps it and a map replacement, invalidation or discarded mismatch clears it.
   Partial highlight spans coalesce adjacent selected ranges; `ModelHighlight` caches bindings per leaf and builds
   `MaterialInstance`s over the base material, preserving culling/alpha for element and node highlight.

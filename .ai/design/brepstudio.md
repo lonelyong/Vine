@@ -172,14 +172,18 @@ flowchart LR
     product placement domain (the UI combo labels it `Part`); the element domains mirror source `ElementKind`. The
     current display table addresses `Face` and `Edge`; vertex/shell domains already exist in the state machine for
     source-parity and future display paths.
-  - **Selection mode** (`SelectionMode`): `Replace`, `Add`, `Remove`, `Toggle`. Every mutation takes one explicit mode
-    and returns `SelectionChange { active_domain, occurrences, elements }` describing what actually changed. View
-    clicks map modifiers to modes: plain click = `Replace`, `Shift` = `Add`, `Ctrl` = `Toggle`, `Ctrl+Shift` =
+  - **Selection mode** (`SelectionMode`, framework `appfw::SelectionMode`): `Replace`, `Add`, `Remove`, `Toggle`.
+    Every mutation takes one explicit mode and returns `appfw::SelectionChange<SelectionDomain, 5>` with exact
+    active-domain and per-domain content bits describing what actually changed. The shared
+    `appfw::SelectionDomainState` owns the group transition rule: `Occurrence` is its own group, the four element
+    domains share one retention group, and `Remove` is a pure deletion that never switches the active domain or
+    clears another group (`appfw-selection.md` 2.3-2.4). View clicks/panels map modifiers through the one framework
+    `selectionModeFor()` helper: plain click = `Replace`, `Shift` = `Add`, `Ctrl` = `Toggle`, `Ctrl+Shift` =
     `Remove`. A plain click on empty space clears the active domain only; modified empty clicks are no-ops. Structure
     panel clicks share the mode mapping and `Shift` extends an occurrence range from the last plain-click anchor
     (`Ctrl+Shift` removes the range).
-  - **Selection sets**: the occurrence set is a sorted `OccurrencePath` vector (multiple occurrences can be selected);
-    each element domain has its own address set
+  - **Selection sets**: the occurrence set is `appfw::SelectionSet<OccurrencePath>` (sorted unique, deterministic
+    batch assign/apply); each element domain has its own address set
     `BrepElementAddress { owner: BrepElementOwner {occurrence, part, body}, ElementKind, ElementId }`.
     `BrepElementAddress`/`BrepElementOwner` are product-local aliases of the source-owned
     `brep::ElementAddress`/`brep::ElementOwner` values (`brep-source.md` 2.4, `C11`), not product-defined structs;
@@ -192,10 +196,11 @@ flowchart LR
     allocation-free. No occurrence path is repeated per displayed element. Large consumers iterate selections through
     `forEachSelectedElement()`/`forEachSelectedOwner()` (owner reference + element id) rather than materialising every
     `BrepElementAddress`; `selectedElements(kind)` remains the value-returning convenience for smaller callers.
-  - **Domain exclusivity**: occurrence and element domains are mutually exclusive. Selecting an occurrence clears all
-    element sets and makes `Occurrence` active; selecting an element clears occurrence selection and makes its kind's
-    domain active. Switching between two element domains (`Face` <-> `Edge`) keeps both element sets; switching
-    to/from `Occurrence` clears the other domain. `clearAll()`/Escape clears every set and keeps the active domain.
+  - **Domain exclusivity**: occurrence and element domains are mutually exclusive through the framework group layout.
+    Selecting an occurrence with `Replace`/`Add`/`Toggle` clears all element sets and makes `Occurrence` active;
+    selecting an element the same way clears occurrence selection and makes its kind's domain active. Switching
+    between two element domains (`Face` <-> `Edge`) keeps both element sets; switching to/from `Occurrence` clears
+    the other group. `clearAll()`/Escape clears every set and keeps the active domain.
   - **Picking and visibility**: a click resolves through `BrepDisplayMap` (`resolve(geometry, primitive, ordinal)`)
     to a source address, or an occurrence hit resolves through `AssemblyNodeRecord::path`. Only visible projected
     occurrences/elements are selectable; hidden or untessellated hits behave as empty space. Hiding an occurrence
@@ -206,15 +211,16 @@ flowchart LR
     `PartId`/`BodyId` (so both occurrence paths of a shared definition follow old->new ids), drops deleted ids and
     keeps untouched bodies' ids; alive checks use the new display map index. Undo/redo/reload reconcile by source
     identity alone. Selection never enters the document, source snapshot or `models::Model`.
-- **Why**: `G1`, `G4`, `G14` - selection is view state with stable source identity across revisions, and domain/mode
-  are first-class facts instead of booleans (`additive`) or a misleading `PickKind::Part` name. `G11` - explicit
-  modes, deterministic sets, multi-occurrence sets and source-id reconciliation let a user inspect or edit a shared
+- **Why**: `G1`, `G4`, `G14` - selection is view state with stable source identity across revisions; domain and mode
+  are first-class facts, shared as framework mechanics (`appfw-selection.md`) rather than product booleans or a
+  misleading pick-kind enum. `G11` - explicit modes, deterministic sets, multi-occurrence sets and source-id reconciliation let a user inspect or edit a shared
   definition without silent drift while two placements remain independently selectable/hideable. `G10` - grouping by
   owner context, O(1) counts, sorted enumeration and an address-indexed display map keep large selections affordable
   and avoid per-element source-ordinal scans.
-- **Boundary**: no selection type enters graphics or models. `ElementKind` is the shared source vocabulary;
-  `SelectionDomain` adds the product occurrence domain (and `SelectionMode` is product view semantics), never a
-  second source element enum. Commands consume only the element kind they declare (`delete_face` reads selected faces
+- **Boundary**: no selection state enters graphics or models; `appfw::Selection.hpp` owns only domain-agnostic
+  mechanics (mode, layout/state, sets, change delta). `ElementKind` is the shared source vocabulary;
+  `SelectionDomain` adds the product occurrence domain, never a second source element enum; the typed view API and
+  ownership/display map stay product code. Commands consume only the element kind they declare (`delete_face` reads selected faces
   regardless of the active filter; `frame_selection` frames the union box of all selected occurrences and all
   occurrences containing selected elements); no command interprets an arbitrary mixed selection. Highlight applies the
   product material-switch/overlay policy to every selected occurrence/element placement, never per-element overlay
@@ -406,7 +412,7 @@ flowchart LR
   selected/total counts; highlight uses material switch for all-selected placements/selected occurrences and overlay
   for partial element selection; hidden occurrences/ancestors and placements gate visibility, selection pruning and
   pickability; frame_selection frames the union of selected occurrence boxes.
-- **Constraints** (C3, C7): selection view state only; no selection type in graphics/models; no per-element draw
+- **Constraints** (C3, C7): selection view state only; no selection state in graphics/models (framework mechanics in `appfw`); no per-element draw
   storm; product-private view code until `BS2`.
 - **Requirements** (R3, R6): element resolution includes occurrence path + stable part/body ids; same definition
   under two occurrence paths (including through a shared subassembly) selects/hides independently; no clicks select
@@ -490,9 +496,9 @@ Full signatures live in the owning headers when implemented; this table records 
 | `brepstudio::Kit` | headless product library: `readBrepFile()`, `deleteFacesInAssembly()` by stable ids | implemented; no Appfw/Graphics; ABI 2u |
 | `brepstudio::kit::AssemblyEditResult` | ok/changed/reason + new source snapshot + paired display + `ElementMap` + `PartId`/`BodyId` | implemented in `Editing.hpp`; refusal carries null handles |
 | `BrepDocument` | plugin-private document: source + paired projection + revision + undo/redo/baseline dirty + `DocumentSource` + `lastElementTransition()` | implemented; type id `brep` |
-| `SelectionDomain` / `SelectionMode` | domain (`Occurrence`/element kind) and action mode (`Replace`/`Add`/`Remove`/`Toggle`) | implemented in `BrepElements.hpp`; product view vocabulary |
+| `SelectionDomain` / `SelectionMode` | product domain (`Occurrence`/element kind) and framework action mode (`Replace`/`Add`/`Remove`/`Toggle`) | `SelectionDomain` in `BrepElements.hpp`; `SelectionMode` aliases `appfw::SelectionMode`; group layout/state/change use `appfw-selection.md` |
 | `ElementOwner` / `ElementAddress` (plugin aliases `BrepElementOwner` / `BrepElementAddress`) | source-owned owner context `{occurrence, PartId, BodyId}` plus `{ElementKind, ElementId}`; display placement stores owner once and range stores element id only | implemented in `brep` SDK (`Address.hpp`); product aliases them, address built on demand, no per-element occurrence-path copy |
-| `BrepSelection` | view state: active domain, sorted occurrence set, per-kind owner-grouped element sets, `forEachSelected*` visitor enumeration | implemented; deterministic enumeration, O(1) counts; no selection type in graphics/models |
+| `BrepSelection` | view state: active domain (`appfw::SelectionDomainState`), `SelectionSet<OccurrencePath>`, per-kind owner-grouped element sets, `SelectionChange`, `forEachSelected*` visitor enumeration | implemented; deterministic enumeration, O(1) counts; `Remove` pure; no selection state in graphics/models |
 | `delete_face` | command: delete selected faces through `brep::deleteFaces` by stable ids, one atomic document install | implemented; requires one `PartId`/`BodyId` face selection/view |
 | `undo_edit` / `redo_edit` | document commands: restore previous/next paired snapshot | implemented; `NotApplicable` when no history |
 | `modify_face` / `replace_face` | command: modify/replace selected faces on the same edit contract | planned; after F5 <!-- drift-ok --> |
@@ -689,9 +695,9 @@ STEP support. Modify/replace-face, save/close question and projection progress/c
 ### 9.3 Compatibility and Migration
 
 MeshStudio keeps its `ModelDocument`, view and generic model contracts; BrepStudio adds its own document type and
-view without a dependency between the two product plugins. BrepStudio's selection vocabulary is pre-release: the old
-`PickKind`/single `selectedNode`/`additive` boolean APIs are replaced by `SelectionDomain`, `SelectionMode`, multiple
-occurrence paths (`selectedOccurrences()`), `BrepSelection::selection()` and one `selectionChanged` signal; element
+view without a dependency between the two product plugins. BrepStudio's selection vocabulary is pre-release: `SelectionDomain`/`SelectionMode` with framework
+`appfw::SelectionDomainState`/`SelectionSet`/`SelectionChange`, multiple occurrence paths (`selectedOccurrences()`),
+`BrepSelection::selection()` and one `selectionChanged` signal; element
 storage remains addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`, and the owner/address structs are
 now aliases of `brep::ElementOwner`/`ElementAddress` (`brep-source.md` 9.3) instead of product-local definitions. The
 bounded `TessellationCache` keeps the same projection answers with a default capacity of 64 body revisions. The `brep`

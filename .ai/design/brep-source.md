@@ -209,8 +209,9 @@ flowchart LR
   `ElementId` per element; ids are allocated from one sequence and are unique across all tables of a body. `ElementId`
   is a stable source identity; a table position is the revision-local ordinal used by `TopologyMap` (face/edge
   subset) and display selection. `ElementKind` is a `brep` source vocabulary type; BrepStudio aliases that type for
-  display addresses instead of defining a parallel enum (`SelectionDomain`/`SelectionMode` stay product-only because
-  a selected occurrence is a placement, not a source element).
+  display addresses instead of defining a parallel enum (`SelectionDomain` stays product-only because a selected
+  occurrence is a placement, not a source element; `SelectionMode` and generic selection mechanics live in `appfw`,
+  `appfw-selection.md`).
   - **Boundary incidence**: `Topology` also owns the complete incidence structure of the same revision:
     - `EdgeEndpoints { start, end }` per edge, naming the start/end vertex ids relative to the edge's canonical
       direction. A closed edge has `start == end`; an edge without a vertex at one end has an invalid id there.
@@ -429,7 +430,8 @@ flowchart LR
   `AssemblyDefinition`, `Occurrence`, `OccurrencePath`, `Part`, `Body`, `Topology`, `ElementKind`, `ElementMap`,
   `ElementOwner`, `ElementAddress`, `EditResult`, `makeBody`), matching existing
   `TopologyMap`/`TessellationOptions`/`ElementId`; the BrepStudio plugin aliases `vn::brep::ElementKind` and the
-  source address types for display/selection and keeps only its product-specific `SelectionDomain`/`SelectionMode`;
+  source address types for display/selection and keeps its product-specific `SelectionDomain` while aliasing
+  `appfw::SelectionMode`;
   `BrepShape` keeps its prefix because it lives in `vn::models` beside generic `Shape`. `Edit.hpp` and `deleteFaces()` are core immutable-body algorithm and data
   values, not product business: the assembly edit plus projection (`deleteFacesInAssembly`/`AssemblyEditResult`),
   document history/undo/dirty, selection remap and commands stay in `brepstudio::Kit` and the BrepStudio plugin; the
@@ -745,8 +747,9 @@ signatures and documentation become the contract when they land.
   vertices and shells are indexed in source but have no display records yet; a future vertex/shell display adds a
   display path rather than new source ids.
 - `N14` `vn::brep::ElementKind` is the one element-domain vocabulary; products alias or reference that type instead of
-  defining a parallel source-element enum. `SelectionDomain`/`SelectionMode` stay product-only because a selected
-  occurrence is a placement, not a source element.
+  defining a parallel source-element enum. `SelectionDomain` stays product-only because a selected occurrence is a
+  placement, not a source element; `SelectionMode` and the domain-group/state mechanics are framework `appfw`
+  vocabulary (`appfw-selection.md`).
 - `N15` `Topology` incidence is structural, not geometric: wires/coedges carry no points, curves or surfaces, and a
   wire/coedge index is valid only for the body revision it was read from. Editing a body rebuilds incidence; carrying
   a wire index or ordinal across revisions is invalid.

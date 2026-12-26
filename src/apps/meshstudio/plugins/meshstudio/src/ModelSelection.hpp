@@ -1,16 +1,16 @@
 #pragma once
 
 #include <algorithm>
-#include <bit>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include <vine/Ptr.hpp>
+#include <vine/appfw/Selection.hpp>
 #include <vine/brep/TopologyMap.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
@@ -40,137 +40,110 @@ struct ElementAddress {
     friend bool operator==(const ElementAddress&, const ElementAddress&) = default;
 };
 
+/// One selection action's intent; the framework vocabulary shared by every product.
+using vn::appfw::SelectionMode;
+
 /**
- * @brief Compact bit set over densely numbered element ordinals.
+ * @brief Which selection set a click or selection action targets.
  *
  * @details
- * - One bit per ordinal; a 200,000-face table costs about 25 KiB. The tail bits beyond size() are kept clear so
- *   count() and enumeration never read a phantom ordinal.
+ * - `Part` is the model-node placement domain (a single selected node in this product), `Triangle` is the
+ *   triangle-address domain, and `Face`/`Edge` address the paired topology map's element tables.
+ * - The value names the domain a plain click or command acts on; it is not a geometry type and never replaces
+ *   `ElementKind`.
  */
-class ElementBitset {
-  public:
-    ElementBitset() = default;
-
-    /**
-     * @brief Sizes the bit set to @p bit_count bits and clears every bit.
-     *
-     * @param bit_count Number of element ordinals.
-     */
-    void resize(std::size_t bit_count);
-
-    /// Resets every bit to clear.
-    void clear() noexcept;
-
-    /**
-     * @brief Sets or clears one bit.
-     *
-     * @param bit   Ordinal; values past size() are ignored.
-     * @param value true to select, false to clear.
-     */
-    void set(std::size_t bit, bool value = true) noexcept;
-
-    /**
-     * @brief Toggles one bit.
-     *
-     * @param bit Ordinal; values past size() are ignored.
-     */
-    void toggle(std::size_t bit) noexcept;
-
-    /**
-     * @brief Reads one bit.
-     *
-     * @param bit Ordinal.
-     * @return true when the bit is set; false when past size().
-     */
-    [[nodiscard]] bool test(std::size_t bit) const noexcept;
-
-    /// Sets every bit inside size() and leaves tail bits clear.
-    void setAll() noexcept;
-
-    /// @return Number of bits currently set.
-    [[nodiscard]] std::size_t count() const noexcept;
-
-    /// @return Number of addressable ordinals.
-    [[nodiscard]] std::size_t size() const noexcept
-    {
-        return size_;
-    }
-
-    /// @return True when no bit is set.
-    [[nodiscard]] bool empty() const noexcept
-    {
-        return count() == 0u;
-    }
-
-    /**
-     * @brief Calls @p visitor for every set bit in ascending order.
-     *
-     * @tparam Visitor Callable accepting `std::size_t`.
-     * @param visitor Visitor invoked once per selected ordinal.
-     */
-    template <typename Visitor>
-    void forEachSet(Visitor&& visitor) const
-    {
-        for (std::size_t word_index = 0u; word_index < words_.size(); ++word_index) {
-            std::uint64_t word = words_[word_index];
-            while (word != 0u) {
-                const unsigned bit = static_cast<unsigned>(std::countr_zero(word));
-                visitor(word_index * 64u + bit);
-                word &= word - 1u;
-            }
-        }
-    }
-
-  private:
-    void trimTail() noexcept;
-
-    std::vector<std::uint64_t> words_;
-    std::size_t                size_{ 0 };
+enum class SelectionDomain : std::uint8_t
+{
+    Part     = 0,
+    Face     = 1,
+    Edge     = 2,
+    Triangle = 3,
 };
 
-/// Active pick kind; one command/chord modifies only the kind it names.
-enum class PickKind : std::uint8_t
+/// Retention group of one selection domain: domains in one group retain their selections when the active domain moves.
+enum class SelectionGroup : std::uint8_t
 {
-    Part,
-    Face,
-    Edge,
-    Triangle,
+    Part     = 0,
+    Element  = 1,
+    Triangle = 2,
 };
 
-/// @return True when @p kind selects a B-rep element (face or edge).
-constexpr bool isElementPick(PickKind kind) noexcept
+/// Number of values of @ref SelectionDomain; the domain enum is dense from zero.
+inline constexpr std::size_t kSelectionDomainCount = 4u;
+
+/// Selection change facts over the product's domains.
+using SelectionChange = vn::appfw::SelectionChange<SelectionDomain, kSelectionDomainCount>;
+
+/// Domain layout: Part and Triangle are each exclusive; Face and Edge retain each other's selection.
+inline constexpr vn::appfw::SelectionDomainLayout<SelectionDomain, SelectionGroup, kSelectionDomainCount>
+  kModelSelectionDomainLayout{
+      std::array{ SelectionGroup::Part, SelectionGroup::Element, SelectionGroup::Element, SelectionGroup::Triangle }
+  };
+
+/// @return True when @p domain selects a B-rep element (face or edge).
+constexpr bool isElementDomain(const SelectionDomain domain) noexcept
 {
-    return kind == PickKind::Face || kind == PickKind::Edge;
+    return domain == SelectionDomain::Face || domain == SelectionDomain::Edge;
 }
 
-/// @return True when @p kind selects a point-domain item (a node/part or a triangle).
-constexpr bool isPointPick(PickKind kind) noexcept
+/// @return True when @p domain selects a point-domain item (a node/part or a triangle).
+constexpr bool isPointDomain(const SelectionDomain domain) noexcept
 {
-    return !isElementPick(kind);
+    return !isElementDomain(domain);
 }
 
-/// @return The element table @p kind addresses, or empty for a point-domain kind.
-constexpr std::optional<ElementKind> elementKindOf(PickKind kind) noexcept
+/// @return The element table @p domain addresses, or no value for a point-domain kind.
+constexpr std::optional<ElementKind> elementKindOf(const SelectionDomain domain) noexcept
 {
-    switch (kind) {
-    case PickKind::Face:
+    switch (domain) {
+    case SelectionDomain::Face:
         return ElementKind::Face;
-    case PickKind::Edge:
+    case SelectionDomain::Edge:
         return ElementKind::Edge;
-    case PickKind::Part:
-    case PickKind::Triangle:
+    case SelectionDomain::Part:
+    case SelectionDomain::Triangle:
         break;
     }
     return std::nullopt;
 }
 
+/// @return The selection domain that addresses @p kind.
+constexpr SelectionDomain selectionDomainOf(const ElementKind kind) noexcept
+{
+    return kind == ElementKind::Face ? SelectionDomain::Face : SelectionDomain::Edge;
+}
+
+/// @return True when @p change touched the node/part domain.
+inline constexpr bool hasNodeSelectionChange(const SelectionChange& change) noexcept
+{
+    return change.domainChanged(SelectionDomain::Part);
+}
+
+/// @return True when @p change touched the triangle domain.
+inline constexpr bool hasTriangleSelectionChange(const SelectionChange& change) noexcept
+{
+    return change.domainChanged(SelectionDomain::Triangle);
+}
+
+/// @return True when @p change touched either face or edge element domain.
+inline constexpr bool hasElementSelectionChange(const SelectionChange& change) noexcept
+{
+    return change.domainChanged(SelectionDomain::Face) || change.domainChanged(SelectionDomain::Edge);
+}
+
+/// @return True when @p change touched either point-domain selection set (node or triangle).
+inline constexpr bool hasPointSelectionChange(const SelectionChange& change) noexcept
+{
+    return hasNodeSelectionChange(change) || hasTriangleSelectionChange(change);
+}
+
 /**
- * @brief Element-domain selection state: two face/edge bit sets and the active pick kind.
+ * @brief Element-domain selection state: two face/edge bit sets paired with one topology map.
  *
  * @details
- * - Face and edge bitsets may both retain selections while the active kind switches; a pick or select-all reads the
- *   active kind only. The complete selection state (node, triangles, pick kind and these bit sets) lives in
- *   `ModelSelection`, which applies the point/element domain rules.
+ * - Face and edge bitsets may both retain selections while the active domain moves between them; a pick or
+ *   select-all reads only the domain it names. The complete selection state (active domain, node, triangle set and
+ *   these bitsets) lives in `ModelSelection`, which applies the domain-group rules.
  * - Element selection is paired with the topology map instance; the owner resizes/clears it when that map is
  *   replaced or invalidated.
  */
@@ -184,10 +157,18 @@ class ElementSelection {
      * @param face_count Number of face ordinals.
      * @param edge_count Number of edge ordinals.
      */
-    void resize(std::size_t face_count, std::size_t edge_count);
+    void resize(std::size_t face_count, std::size_t edge_count)
+    {
+        faces_.resize(face_count);
+        edges_.resize(edge_count);
+    }
 
-    /// Clears both element bit sets (active kind is kept).
-    void clear();
+    /// Clears both element bit sets.
+    void clear()
+    {
+        (void)faces_.clear();
+        (void)edges_.clear();
+    }
 
     /// @return True when neither the face nor the edge bit set holds a selected ordinal.
     [[nodiscard]] bool empty() const noexcept
@@ -200,34 +181,21 @@ class ElementSelection {
      *
      * @param kind Face or edge table to clear.
      */
-    void clear(ElementKind kind);
+    void clear(ElementKind kind)
+    {
+        (void)bitsetOf(kind).clear();
+    }
 
     /// @return Face selection bit set.
-    [[nodiscard]] const ElementBitset& faces() const noexcept
+    [[nodiscard]] const vn::appfw::OrdinalSelectionSet& faces() const noexcept
     {
         return faces_;
     }
 
     /// @return Edge selection bit set.
-    [[nodiscard]] const ElementBitset& edges() const noexcept
+    [[nodiscard]] const vn::appfw::OrdinalSelectionSet& edges() const noexcept
     {
         return edges_;
-    }
-
-    /// @return Active pick kind.
-    [[nodiscard]] PickKind activeKind() const noexcept
-    {
-        return active_kind_;
-    }
-
-    /**
-     * @brief States the active pick kind without applying domain rules.
-     *
-     * @param kind New active kind; only picks and commands that name this kind modify its set.
-     */
-    void setActiveKind(PickKind kind) noexcept
-    {
-        active_kind_ = kind;
     }
 
     /**
@@ -236,7 +204,10 @@ class ElementSelection {
      * @param address Element address.
      * @return true when its kind's bit is set.
      */
-    [[nodiscard]] bool isSelected(ElementAddress address) const noexcept;
+    [[nodiscard]] bool isSelected(ElementAddress address) const noexcept
+    {
+        return bitsetOf(address.kind).test(address.ordinal);
+    }
 
     /**
      * @brief Sets or clears one element address.
@@ -244,14 +215,32 @@ class ElementSelection {
      * @param address  Element address.
      * @param selected true to select, false to clear.
      */
-    void setSelected(ElementAddress address, bool selected = true) noexcept;
+    void setSelected(ElementAddress address, bool selected = true) noexcept
+    {
+        (void)bitsetOf(address.kind).set(address.ordinal, selected);
+    }
 
     /**
      * @brief Toggles one element address.
      *
      * @param address Element address.
      */
-    void toggleSelected(ElementAddress address) noexcept;
+    void toggleSelected(ElementAddress address) noexcept
+    {
+        (void)bitsetOf(address.kind).toggle(address.ordinal);
+    }
+
+    /**
+     * @brief Applies one selection mode to one element address.
+     *
+     * @param address Element address.
+     * @param mode    Selection mode to apply.
+     * @return true when the addressed kind's bit set changed.
+     */
+    bool apply(ElementAddress address, SelectionMode mode) noexcept
+    {
+        return bitsetOf(address.kind).apply(mode, address.ordinal);
+    }
 
     /**
      * @brief Selects every visible element of @p kind and clears hidden elements of that kind.
@@ -271,15 +260,15 @@ class ElementSelection {
     template <typename Map, typename Visible>
     void selectAllVisible(ElementKind kind, const Map& map, Visible&& placement_visible)
     {
-        ElementBitset& bits = bitsetOf(kind);
-        bits.clear();
+        vn::appfw::OrdinalSelectionSet& bits = bitsetOf(kind);
+        (void)bits.clear();
         const auto placements = map.placements();
         for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
             if (placements[placement].kind != kind || !placement_visible(placement)) {
                 continue;
             }
             for (const auto& range : map.placementRanges(placement)) {
-                bits.set(range.address.ordinal);
+                (void)bits.set(range.address.ordinal, true);
             }
         }
     }
@@ -295,10 +284,10 @@ class ElementSelection {
      * @tparam Visible Predicate answering whether a placement id is visible.
      * @param map               Display map of the current scene.
      * @param placement_visible Visibility predicate.
-     * @return True when at least one selected element was removed.
+     * @return Per-kind changed flags: `{face_changed, edge_changed}`.
      */
     template <typename Map, typename Visible>
-    bool pruneHidden(const Map& map, Visible&& placement_visible)
+    std::array<bool, 2u> pruneHidden(const Map& map, Visible&& placement_visible)
     {
         // Resolve placement visibility once: selected elements of one chunk share placement rows, so walking the
         // scene parent chain per selected element would repeat the same answer 200,000 times.
@@ -308,90 +297,71 @@ class ElementSelection {
             visible[placement] = placement_visible(placement);
         }
 
-        bool removed = false;
-        for (const ElementKind kind : { ElementKind::Face, ElementKind::Edge }) {
-            ElementBitset& bits = bitsetOf(kind);
+        std::array<bool, 2u> changed{ false, false };
+        const auto           prune_kind = [&](const ElementKind kind, const std::size_t changed_index) {
+            vn::appfw::OrdinalSelectionSet& bits = bitsetOf(kind);
             bits.forEachSet([&](const std::size_t ordinal) {
                 const auto ids = map.placementsOf(ElementAddress{ kind, static_cast<std::uint32_t>(ordinal) });
                 const bool any_visible =
                   std::any_of(ids.begin(), ids.end(), [&](const std::uint32_t placement) { return visible[placement]; });
                 if (!any_visible) {
-                    bits.set(ordinal, false);
-                    removed = true;
+                    (void)bits.set(ordinal, false);
+                    changed[changed_index] = true;
                 }
             });
-        }
-        return removed;
+        };
+        prune_kind(ElementKind::Face, 0u);
+        prune_kind(ElementKind::Edge, 1u);
+        return changed;
     }
 
   private:
-    ElementBitset&       bitsetOf(ElementKind kind) noexcept;
-    const ElementBitset& bitsetOf(ElementKind kind) const noexcept;
+    vn::appfw::OrdinalSelectionSet&       bitsetOf(ElementKind kind) noexcept
+    {
+        return kind == ElementKind::Face ? faces_ : edges_;
+    }
 
-    ElementBitset faces_;
-    ElementBitset edges_;
-    PickKind      active_kind_{ PickKind::Part };
+    const vn::appfw::OrdinalSelectionSet& bitsetOf(ElementKind kind) const noexcept
+    {
+        return kind == ElementKind::Face ? faces_ : edges_;
+    }
+
+    vn::appfw::OrdinalSelectionSet faces_;
+    vn::appfw::OrdinalSelectionSet edges_;
 };
 
 /**
- * @brief What one selection operation changed; the view emits the matching signals once per operation.
- */
-struct SelectionChange {
-    bool active_kind{ false };
-    bool node{ false };
-    bool triangles{ false };
-    bool elements{ false };
-
-    /// @return True when any selection fact changed.
-    [[nodiscard]] bool any() const noexcept
-    {
-        return active_kind || node || triangles || elements;
-    }
-
-    SelectionChange& operator|=(const SelectionChange& other) noexcept
-    {
-        active_kind = active_kind || other.active_kind;
-        node        = node || other.node;
-        triangles   = triangles || other.triangles;
-        elements    = elements || other.elements;
-        return *this;
-    }
-};
-
-inline SelectionChange operator|(SelectionChange lhs, const SelectionChange& rhs)
-{
-    lhs |= rhs;
-    return lhs;
-}
-
-/**
- * @brief The view's complete headless selection state: point and element domains plus the active pick kind.
+ * @brief The view's complete headless selection state: domain sets, active domain and topology pairing.
  *
  * @details
- * - One owner for everything a click, chord, structure-panel row or selection command changes. The state machine
- *   applies the two-domain rules in one place: `Part`/`Triangle` hold a node or a `TriangleRef` set, `Face`/`Edge`
- *   hold topology-map bitsets; selecting in one domain clears the other, while switching `Face`<->`Edge` keeps both
- *   element bitsets. It owns no scene, geometry or widget.
+ * - One owner for everything a click, chord, structure-panel row or selection command changes. The framework
+ *   `SelectionDomainState` applies the product layout once: `Face` and `Edge` retain each other's selection while
+ *   the active domain moves between them; `Part` and `Triangle` are exclusive groups, so selecting or activating a
+ *   domain in one group clears every other group.
+ * - `Replace`/`Add`/`Toggle` address a domain and clear the other groups; `Remove` is a pure deletion from its
+ *   domain and never switches the active domain. The `Part`-mode triangle chord (`selectTriangleChord`) is a
+ *   product shortcut: it clears every non-triangle domain but deliberately keeps the active domain unchanged so a
+ *   following plain click still selects a part.
  * - The element bitsets are paired with one `brep::TopologyMap` instance. `syncTopology()` resizes/clears them when
- *   the map instance changes, chooses the opening Face kind for a first topology-backed model and returns Face/Edge
- *   to Part when the map disappears.
- * - Every mutating method returns a `SelectionChange` describing which public facts changed; the view maps that
- *   value to its signals, highlight refresh and frame request. Nothing else writes the state.
+ *   the map instance changes, chooses the opening Face domain for a first topology-backed model and returns
+ *   Face/Edge to Part when the map disappears.
+ * - Every mutating method returns a `SelectionChange` whose domain bits name exactly which sets changed; the view
+ *   maps that value to its public signals, highlight refresh and frame request. Nothing else writes the state.
  */
 class ModelSelection {
   public:
     ModelSelection() = default;
 
-    /// @return The element-domain bit sets and active kind.
+    /// @return The element-domain bit sets.
     [[nodiscard]] const ElementSelection& elements() const noexcept
     {
         return elements_;
     }
 
-    /// @return The active pick kind.
-    [[nodiscard]] PickKind activeKind() const noexcept
+    /// @return The active selection domain.
+    [[nodiscard]] SelectionDomain activeDomain() const noexcept
     {
-        return elements_.activeKind();
+        return domains_.activeDomain();
     }
 
     /// @return The selected model node index, or null when no node is selected.
@@ -400,10 +370,10 @@ class ModelSelection {
         return selected_node_;
     }
 
-    /// @return The selected triangles in selection order.
+    /// @return The selected triangles in ascending `(entry, triangle)` order.
     [[nodiscard]] std::span<const kit::TriangleRef> selectedTriangles() const noexcept
     {
-        return selected_triangles_;
+        return selected_triangles_.values();
     }
 
     /// @return The topology map instance the element selection is paired with, or null.
@@ -416,100 +386,249 @@ class ModelSelection {
      * @brief Pairs the selection with one topology map instance.
      *
      * @details
-     * - A different map instance resizes (and therefore clears) both element bitsets; the same instance is a no-op,
-     *   so a `Preserve` edit or scene rebuild keeps the element selection.
-     * - The first non-null map opens a Part-kind view in Face mode (a solid is one model node, so a click must
-     *   address an individual face). Losing the map returns an element mode to Part. A later non-null map after a
-     *   loss applies the opening choice again.
-     * - `change.elements` is true whenever the map instance changed, matching the view's promise that
-     *   `elementSelectionChanged` fires on scene mapping changes.
+     * - A different map instance resizes (and clears) both element bitsets; the same instance is a no-op, so a
+     *   `Preserve` edit or scene rebuild keeps the element selection. The map change reports both element domains.
+     * - The first non-null map opens a Part-kind view in Face domain (a solid is one model node, so a click must
+     *   address an individual face), clearing any point-domain selection through the normal group rule. Losing the
+     *   map returns an element domain to Part; a later non-null map after a loss applies the opening choice again.
+     * - `change` reports the element domains and any active-domain transition caused by the opening/loss rule.
      *
      * @param topology New paired topology-map handle; may be empty.
      * @return What changed.
      */
-    SelectionChange syncTopology(vn::sptr<const vn::brep::TopologyMap> topology);
+    SelectionChange syncTopology(vn::sptr<const vn::brep::TopologyMap> topology)
+    {
+        SelectionChange change;
+        if (topology == topology_) {
+            return change;
+        }
+        topology_ = std::move(topology);
+        elements_.resize(topology_ != nullptr ? topology_->faceCount() : 0u,
+                         topology_ != nullptr ? topology_->edgeCount() : 0u);
+        change.markDomainChanged(SelectionDomain::Face);
+        change.markDomainChanged(SelectionDomain::Edge);
+
+        if (topology_ != nullptr && !opening_domain_applied_) {
+            opening_domain_applied_ = true;
+            if (domains_.activeDomain() == SelectionDomain::Part) {
+                change |= domains_.activate(SelectionDomain::Face, [this](const SelectionDomain other) {
+                    return clearDomainStorage(other);
+                });
+            }
+        }
+        else if (topology_ == nullptr) {
+            opening_domain_applied_ = false;
+            if (isElementDomain(domains_.activeDomain())) {
+                change |= domains_.activate(SelectionDomain::Part, [this](const SelectionDomain other) {
+                    return clearDomainStorage(other);
+                });
+            }
+        }
+        return change;
+    }
 
     /**
-     * @brief Switches the active pick kind and applies the point/element domain rules.
+     * @brief Switches the active selection domain and applies the group-exclusivity rule.
      *
-     * @param kind New active kind.
+     * @param domain New active domain.
      * @return What changed.
      */
-    SelectionChange setActiveKind(PickKind kind);
+    SelectionChange setActiveDomain(SelectionDomain domain)
+    {
+        return domains_.activate(domain, [this](const SelectionDomain other) { return clearDomainStorage(other); });
+    }
 
     /**
      * @brief Selects one model node, or clears the node selection with an empty optional.
      *
      * @details
-     * - Selecting a node is a point-domain act: it clears element selection, selects Part and clears triangles.
+     * - A node selection is a `Part`-domain act: it clears element and triangle selections and makes `Part` active.
      *
      * @param index Model node index, or null to clear.
      * @return What changed.
      */
-    SelectionChange selectNode(std::optional<std::uint32_t> index);
+    SelectionChange selectNode(std::optional<std::uint32_t> index)
+    {
+        SelectionChange change = domains_.prepareSelection(
+          SelectionDomain::Part, SelectionMode::Replace, [this](const SelectionDomain other) {
+              return clearDomainStorage(other);
+          });
+        if (selected_node_ != index) {
+            selected_node_ = index;
+            change.markDomainChanged(SelectionDomain::Part);
+        }
+        return change;
+    }
 
     /// Clears the node selection only.
-    SelectionChange clearNodeSelection();
+    SelectionChange clearNodeSelection()
+    {
+        SelectionChange change;
+        if (selected_node_.has_value()) {
+            selected_node_.reset();
+            change.markDomainChanged(SelectionDomain::Part);
+        }
+        return change;
+    }
 
     /**
-     * @brief Selects (or with @p additive toggles) one triangle.
+     * @brief Selects, adds, toggles or removes one triangle.
      *
      * @details
-     * - Clears the element selection and node selection (the domains are exclusive). @p additive false replaces the
-     *   triangle set with this triangle; true toggles it in the current set. The active pick kind is unchanged, so
-     *   Part mode's Ctrl+click chord and explicit Triangle mode share this one operation.
+     * - `Replace`/`Add`/`Toggle` address the `Triangle` domain: they clear every other group and make `Triangle`
+     *   active. `Remove` only removes the triangle from its set and leaves the active domain untouched.
      *
      * @param entry    Entry index into the model's meshes.
      * @param triangle Triangle ordinal inside that entry.
-     * @param additive true to toggle, false to replace.
+     * @param mode     Selection mode; defaults to replacing the triangle set.
      * @return What changed.
      */
-    SelectionChange selectTriangle(std::uint32_t entry, std::uint32_t triangle, bool additive);
-
-    /// Clears the triangle selection.
-    SelectionChange clearTriangleSelection();
+    SelectionChange selectTriangle(std::uint32_t entry, std::uint32_t triangle, SelectionMode mode = SelectionMode::Replace)
+    {
+        SelectionChange change = domains_.prepareSelection(
+          SelectionDomain::Triangle, mode, [this](const SelectionDomain other) { return clearDomainStorage(other); });
+        if (selected_triangles_.apply(mode, kit::TriangleRef{ entry, triangle })) {
+            change.markDomainChanged(SelectionDomain::Triangle);
+        }
+        return change;
+    }
 
     /**
-     * @brief Selects (or with @p additive toggles) one element in its kind's bitset.
+     * @brief Applies one selection mode to the triangle chord while keeping the active domain unchanged.
      *
      * @details
-     * - Clears the point-domain selection (node and triangles). @p additive false replaces that kind's set with this
-     *   address; true toggles it. The caller has already checked that the address is tessellated and visible.
+     * - This is the product's `Part`-mode Control-click shortcut: the triangle set is edited and every non-triangle
+     *   domain is cleared, but the active domain stays whatever the user had selected. A following plain click
+     *   therefore still selects a part. Switching the active domain later clears the chord selection through the
+     *   normal group rule; `Remove` on the chord does not clear other domains.
      *
-     * @param address  Element address to select.
-     * @param additive true to toggle, false to replace the kind's set.
+     * @param entry    Entry index into the model's meshes.
+     * @param triangle Triangle ordinal inside that entry.
+     * @param mode     Selection mode; defaults to toggling the triangle.
      * @return What changed.
      */
-    SelectionChange selectElement(ElementAddress address, bool additive);
+    SelectionChange selectTriangleChord(std::uint32_t entry, std::uint32_t triangle,
+                                        SelectionMode mode = SelectionMode::Toggle)
+    {
+        SelectionChange change;
+        if (mode != SelectionMode::Remove) {
+            if (clearDomainStorage(SelectionDomain::Part)) {
+                change.markDomainChanged(SelectionDomain::Part);
+            }
+            if (clearDomainStorage(SelectionDomain::Face)) {
+                change.markDomainChanged(SelectionDomain::Face);
+            }
+            if (clearDomainStorage(SelectionDomain::Edge)) {
+                change.markDomainChanged(SelectionDomain::Edge);
+            }
+        }
+        if (selected_triangles_.apply(mode, kit::TriangleRef{ entry, triangle })) {
+            change.markDomainChanged(SelectionDomain::Triangle);
+        }
+        return change;
+    }
+
+    /// Clears the triangle selection.
+    SelectionChange clearTriangleSelection()
+    {
+        SelectionChange change;
+        if (clearDomainStorage(SelectionDomain::Triangle)) {
+            change.markDomainChanged(SelectionDomain::Triangle);
+        }
+        return change;
+    }
+
+    /**
+     * @brief Applies one selection mode to one element address.
+     *
+     * @details
+     * - `Replace`/`Add`/`Toggle` address the element's domain: they clear the point groups and make the element
+     *   domain active, retaining the other element kind. `Remove` only removes the address from its kind's set.
+     *   The caller has already checked that the address is tessellated and visible.
+     *
+     * @param address Element address to modify.
+     * @param mode    Selection mode; defaults to replacing that kind's set.
+     * @return What changed.
+     */
+    SelectionChange selectElement(ElementAddress address, SelectionMode mode = SelectionMode::Replace)
+    {
+        const SelectionDomain domain = selectionDomainOf(address.kind);
+        SelectionChange       change = domains_.prepareSelection(
+          domain, mode, [this](const SelectionDomain other) { return clearDomainStorage(other); });
+        if (elements_.apply(address, mode)) {
+            change.markDomainChanged(domain);
+        }
+        return change;
+    }
 
     /// Clears both face and edge element bitsets.
-    SelectionChange clearElementSelection();
+    SelectionChange clearElementSelection()
+    {
+        SelectionChange change;
+        if (clearDomainStorage(SelectionDomain::Face)) {
+            change.markDomainChanged(SelectionDomain::Face);
+        }
+        if (clearDomainStorage(SelectionDomain::Edge)) {
+            change.markDomainChanged(SelectionDomain::Edge);
+        }
+        return change;
+    }
 
-    /// Clears one element kind's bitset.
-    SelectionChange clearElementSelection(ElementKind kind);
+    /// Clears one element domain's bitset.
+    SelectionChange clearElementSelection(ElementKind kind)
+    {
+        const SelectionDomain domain = selectionDomainOf(kind);
+        SelectionChange       change;
+        if (clearDomainStorage(domain)) {
+            change.markDomainChanged(domain);
+        }
+        return change;
+    }
 
-    /// Clears the point domain: node and triangle selections.
-    SelectionChange clearPointSelection();
+    /// Clears the point domains: node and triangle selections.
+    SelectionChange clearPointSelection()
+    {
+        SelectionChange change;
+        if (clearDomainStorage(SelectionDomain::Part)) {
+            change.markDomainChanged(SelectionDomain::Part);
+        }
+        if (clearDomainStorage(SelectionDomain::Triangle)) {
+            change.markDomainChanged(SelectionDomain::Triangle);
+        }
+        return change;
+    }
 
-    /// Clears every selection fact (node, triangles, elements); the active pick kind is kept.
-    SelectionChange clearAll();
+    /// Clears every selection fact (node, triangles, elements); the active domain is kept.
+    SelectionChange clearAll()
+    {
+        SelectionChange change;
+        change |= clearPointSelection();
+        change |= clearElementSelection();
+        return change;
+    }
 
     /**
      * @brief Clears the point domain and selects every visible element of @p kind.
      *
      * @tparam Map Display map answering placements() and placementRanges().
      * @tparam Visible Predicate answering whether a placement id is visible.
-     * @param kind               Element kind to fill.
-     * @param map                Display map of the current scene.
-     * @param placement_visible  Visibility predicate.
+     * @param kind              Element kind to fill.
+     * @param map               Display map of the current scene.
+     * @param placement_visible Visibility predicate.
      * @return What changed.
      */
     template <typename Map, typename Visible>
     SelectionChange selectAllVisibleElements(ElementKind kind, const Map& map, Visible&& placement_visible)
     {
-        SelectionChange change = clearPointSelection();
+        const SelectionDomain domain = selectionDomainOf(kind);
+        SelectionChange       change = domains_.prepareSelection(
+          domain, SelectionMode::Replace, [this](const SelectionDomain other) { return clearDomainStorage(other); });
+        const std::size_t old_count = kind == ElementKind::Face ? elements_.faces().count() : elements_.edges().count();
         elements_.selectAllVisible(kind, map, std::forward<Visible>(placement_visible));
-        change.elements = true;
+        const std::size_t new_count = kind == ElementKind::Face ? elements_.faces().count() : elements_.edges().count();
+        if (old_count > 0u || new_count > 0u) {
+            change.markDomainChanged(domain);
+        }
         return change;
     }
 
@@ -520,304 +639,59 @@ class ModelSelection {
      * @tparam Visible Predicate answering whether a placement id is visible.
      * @param map               Display map of the current scene.
      * @param placement_visible Visibility predicate.
-     * @return `elements` set when any selected element was removed.
+     * @return Domain bits for any face/edge selection that changed.
      */
     template <typename Map, typename Visible>
     SelectionChange pruneHiddenElements(const Map& map, Visible&& placement_visible)
     {
         SelectionChange change;
-        change.elements = elements_.pruneHidden(map, std::forward<Visible>(placement_visible));
+        const std::array<bool, 2u> changed =
+          elements_.pruneHidden(map, std::forward<Visible>(placement_visible));
+        if (changed[0]) {
+            change.markDomainChanged(SelectionDomain::Face);
+        }
+        if (changed[1]) {
+            change.markDomainChanged(SelectionDomain::Edge);
+        }
         return change;
     }
 
   private:
-    ElementSelection             elements_;
-    std::optional<std::uint32_t> selected_node_;
-    std::vector<kit::TriangleRef> selected_triangles_;
-    std::unordered_set<std::uint64_t> selected_triangle_keys_;
-    vn::sptr<const vn::brep::TopologyMap> topology_;
-    bool                         topology_pick_kind_default_applied_{ false };
-};
-
-inline void ElementBitset::resize(std::size_t bit_count)
-{
-    size_ = bit_count;
-    words_.assign((bit_count + 63u) / 64u, 0u);
-}
-
-inline void ElementBitset::clear() noexcept
-{
-    std::fill(words_.begin(), words_.end(), 0u);
-}
-
-inline void ElementBitset::set(std::size_t bit, bool value) noexcept
-{
-    if (bit >= size_) {
-        return;
-    }
-    const std::size_t word_index = bit / 64u;
-    const std::uint64_t mask     = std::uint64_t{ 1u } << (bit % 64u);
-    if (value) {
-        words_[word_index] |= mask;
-    }
-    else {
-        words_[word_index] &= ~mask;
-    }
-}
-
-inline void ElementBitset::toggle(std::size_t bit) noexcept
-{
-    if (bit >= size_) {
-        return;
-    }
-    words_[bit / 64u] ^= std::uint64_t{ 1u } << (bit % 64u);
-}
-
-inline bool ElementBitset::test(std::size_t bit) const noexcept
-{
-    if (bit >= size_) {
+    bool clearDomainStorage(SelectionDomain domain)
+    {
+        switch (domain) {
+        case SelectionDomain::Part:
+            if (!selected_node_.has_value()) {
+                return false;
+            }
+            selected_node_.reset();
+            return true;
+        case SelectionDomain::Face:
+            if (elements_.faces().empty()) {
+                return false;
+            }
+            elements_.clear(ElementKind::Face);
+            return true;
+        case SelectionDomain::Edge:
+            if (elements_.edges().empty()) {
+                return false;
+            }
+            elements_.clear(ElementKind::Edge);
+            return true;
+        case SelectionDomain::Triangle:
+            return selected_triangles_.clear();
+        }
         return false;
     }
-    return (words_[bit / 64u] & (std::uint64_t{ 1u } << (bit % 64u))) != 0u;
-}
 
-inline void ElementBitset::trimTail() noexcept
-{
-    if (words_.empty() || size_ % 64u == 0u) {
-        return;
-    }
-    words_.back() &= (std::uint64_t{ 1u } << (size_ % 64u)) - 1u;
-}
-
-inline void ElementBitset::setAll() noexcept
-{
-    std::fill(words_.begin(), words_.end(), ~std::uint64_t{ 0u });
-    trimTail();
-}
-
-inline std::size_t ElementBitset::count() const noexcept
-{
-    std::size_t total = 0u;
-    for (const std::uint64_t word : words_) {
-        total += static_cast<std::size_t>(std::popcount(word));
-    }
-    return total;
-}
-
-inline void ElementSelection::resize(std::size_t face_count, std::size_t edge_count)
-{
-    faces_.resize(face_count);
-    edges_.resize(edge_count);
-}
-
-inline void ElementSelection::clear()
-{
-    faces_.clear();
-    edges_.clear();
-}
-
-inline void ElementSelection::clear(ElementKind kind)
-{
-    bitsetOf(kind).clear();
-}
-
-inline ElementBitset& ElementSelection::bitsetOf(ElementKind kind) noexcept
-{
-    return kind == ElementKind::Face ? faces_ : edges_;
-}
-
-inline const ElementBitset& ElementSelection::bitsetOf(ElementKind kind) const noexcept
-{
-    return kind == ElementKind::Face ? faces_ : edges_;
-}
-
-inline bool ElementSelection::isSelected(ElementAddress address) const noexcept
-{
-    return bitsetOf(address.kind).test(address.ordinal);
-}
-
-inline void ElementSelection::setSelected(ElementAddress address, bool selected) noexcept
-{
-    bitsetOf(address.kind).set(address.ordinal, selected);
-}
-
-inline void ElementSelection::toggleSelected(ElementAddress address) noexcept
-{
-    bitsetOf(address.kind).toggle(address.ordinal);
-}
-
-inline SelectionChange ModelSelection::syncTopology(vn::sptr<const vn::brep::TopologyMap> topology)
-{
-    SelectionChange change;
-    if (topology == topology_) {
-        return change;
-    }
-    topology_ = std::move(topology);
-    elements_.resize(topology_ != nullptr ? topology_->faceCount() : 0u,
-                     topology_ != nullptr ? topology_->edgeCount() : 0u);
-    change.elements = true;
-
-    if (topology_ != nullptr && !topology_pick_kind_default_applied_) {
-        topology_pick_kind_default_applied_ = true;
-        if (elements_.activeKind() == PickKind::Part) {
-            elements_.setActiveKind(PickKind::Face);
-            change.active_kind = true;
-        }
-    }
-    else if (topology_ == nullptr) {
-        topology_pick_kind_default_applied_ = false;
-        if (isElementPick(elements_.activeKind())) {
-            elements_.setActiveKind(PickKind::Part);
-            change.active_kind = true;
-        }
-    }
-    return change;
-}
-
-inline SelectionChange ModelSelection::setActiveKind(PickKind kind)
-{
-    SelectionChange change;
-    if (elements_.activeKind() == kind) {
-        return change;
-    }
-    elements_.setActiveKind(kind);
-    change.active_kind = true;
-    if (isElementPick(kind)) {
-        change |= clearPointSelection();
-    }
-    else {
-        change |= clearElementSelection();
-        if (kind == PickKind::Triangle) {
-            change |= clearNodeSelection();
-        }
-        else if (kind == PickKind::Part) {
-            change |= clearTriangleSelection();
-        }
-    }
-    return change;
-}
-
-inline SelectionChange ModelSelection::selectNode(std::optional<std::uint32_t> index)
-{
-    SelectionChange change;
-    change |= clearElementSelection();
-    if (elements_.activeKind() != PickKind::Part) {
-        elements_.setActiveKind(PickKind::Part);
-        change.active_kind = true;
-    }
-    change |= clearTriangleSelection();
-    if (selected_node_ != index) {
-        selected_node_ = index;
-        change.node    = true;
-    }
-    return change;
-}
-
-inline SelectionChange ModelSelection::clearNodeSelection()
-{
-    SelectionChange change;
-    if (selected_node_.has_value()) {
-        selected_node_.reset();
-        change.node = true;
-    }
-    return change;
-}
-
-inline SelectionChange ModelSelection::selectTriangle(std::uint32_t entry, std::uint32_t triangle, bool additive)
-{
-    SelectionChange change;
-    change |= clearElementSelection();
-    change |= clearNodeSelection();
-
-    const std::uint64_t key = (static_cast<std::uint64_t>(entry) << 32u) | triangle;
-    if (!additive) {
-        selected_triangles_.clear();
-        selected_triangle_keys_.clear();
-        selected_triangles_.push_back(kit::TriangleRef{ entry, triangle });
-        selected_triangle_keys_.insert(key);
-    }
-    else if (selected_triangle_keys_.contains(key)) {
-        selected_triangle_keys_.erase(key);
-        selected_triangles_.erase(std::remove_if(selected_triangles_.begin(),
-                                                 selected_triangles_.end(),
-                                                 [entry, triangle](const kit::TriangleRef& ref) {
-                                                     return ref.entry == entry && ref.triangle == triangle;
-                                                 }),
-                                  selected_triangles_.end());
-    }
-    else {
-        selected_triangles_.push_back(kit::TriangleRef{ entry, triangle });
-        selected_triangle_keys_.insert(key);
-    }
-    change.triangles = true;
-    return change;
-}
-
-inline SelectionChange ModelSelection::clearTriangleSelection()
-{
-    SelectionChange change;
-    if (selected_triangles_.empty()) {
-        return change;
-    }
-    selected_triangles_.clear();
-    selected_triangle_keys_.clear();
-    change.triangles = true;
-    return change;
-}
-
-inline SelectionChange ModelSelection::selectElement(ElementAddress address, bool additive)
-{
-    SelectionChange change;
-    change |= clearPointSelection();
-    if (additive) {
-        elements_.toggleSelected(address);
-    }
-    else {
-        elements_.clear(address.kind);
-        elements_.setSelected(address, true);
-    }
-    change.elements = true;
-    return change;
-}
-
-inline SelectionChange ModelSelection::clearElementSelection()
-{
-    SelectionChange change;
-    if (elements_.empty()) {
-        return change;
-    }
-    elements_.clear();
-    change.elements = true;
-    return change;
-}
-
-inline SelectionChange ModelSelection::clearElementSelection(ElementKind kind)
-{
-    SelectionChange change;
-    const bool had = kind == ElementKind::Face ? !elements_.faces().empty() : !elements_.edges().empty();
-    if (!had) {
-        return change;
-    }
-    elements_.clear(kind);
-    change.elements = true;
-    return change;
-}
-
-inline SelectionChange ModelSelection::clearPointSelection()
-{
-    SelectionChange change;
-    change |= clearNodeSelection();
-    change |= clearTriangleSelection();
-    return change;
-}
-
-inline SelectionChange ModelSelection::clearAll()
-{
-    SelectionChange change;
-    change |= clearNodeSelection();
-    change |= clearTriangleSelection();
-    change |= clearElementSelection();
-    return change;
-}
+    ElementSelection       elements_;
+    std::optional<std::uint32_t> selected_node_;
+    vn::appfw::SelectionSet<kit::TriangleRef> selected_triangles_;
+    vn::sptr<const vn::brep::TopologyMap>     topology_;
+    vn::appfw::SelectionDomainState<SelectionDomain, SelectionGroup, kSelectionDomainCount> domains_{
+        kModelSelectionDomainLayout, SelectionDomain::Part
+    };
+    bool opening_domain_applied_{ false };
+};
 
 } // namespace meshstudio

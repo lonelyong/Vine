@@ -2,6 +2,7 @@
 
 #include "kit_global.hpp"
 
+#include <compare>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -347,6 +348,10 @@ MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, con
 struct TriangleRef {
     std::uint32_t entry{ 0 };    ///< Index into `Model::meshes()`.
     std::uint32_t triangle{ 0 }; ///< Triangle ordinal inside that entry's mesh.
+
+    friend bool operator==(const TriangleRef&, const TriangleRef&) = default;
+
+    friend auto operator<=>(const TriangleRef&, const TriangleRef&) = default;
 };
 
 /**

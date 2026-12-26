@@ -182,7 +182,7 @@ TEST(BrepSelectionTest, AClickPicksAFaceAndCtrlASelectsAllVisibleFacesByMaterial
     ASSERT_NE(topology, nullptr);
     ASSERT_EQ(topology->faceCount(), 6u);
 
-    fixture.view_->setActivePickKind(PickKind::Face);
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Face);
     BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
     EXPECT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
 
@@ -208,7 +208,7 @@ TEST(BrepSelectionTest, EdgeSelectionUsesTheLineSceneAndCtrlASwitchesItsMaterial
     ASSERT_EQ(topology->edgeCount(), 12u);
     ASSERT_NE(fixture.scene_view_->chain(), nullptr);
 
-    fixture.view_->setActivePickKind(PickKind::Edge);
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Edge);
     // Click the screen projection of the front-left vertical box edge (x = -1, z = 1).
     BrepViewFixture::click(*fixture.view_, 117.0, 200.0);
     EXPECT_EQ(fixture.view_->elementSelection().edges().count(), 1u)
@@ -232,7 +232,7 @@ TEST(BrepSelectionTest, ARevisionPreservingEditKeepsSelectionWhileInvalidationDr
     BrepViewFixture fixture;
     fixture.openBox();
     ASSERT_NE(fixture.view_, nullptr);
-    fixture.view_->setActivePickKind(PickKind::Face);
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Face);
     BrepViewFixture::selectAll(*fixture.view_);
     const std::size_t faces = fixture.view_->elementSelection().faces().count();
     ASSERT_GT(faces, 0u);
@@ -250,35 +250,35 @@ TEST(BrepSelectionTest, ARevisionPreservingEditKeepsSelectionWhileInvalidationDr
     EXPECT_EQ(fixture.document_->partCount(), 1u);
 }
 
-TEST(BrepSelectionTest, PickKindChordsSwitchTheActiveDomainAndKeepFaceAndEdgeSetsTogether)
+TEST(BrepSelectionTest, SelectionDomainChordsSwitchTheActiveDomainAndKeepFaceAndEdgeSetsTogether)
 {
     BrepViewFixture fixture;
     fixture.openBox();
     ASSERT_NE(fixture.view_, nullptr);
 
     // A B-rep document opens in Face mode: a plain click selects one face, not the solid node.
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
     BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
     ASSERT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
     EXPECT_FALSE(fixture.view_->selectedNode().has_value());
 
     // `1` switches to Part mode and drops the element selection; clicking selects the solid node.
     BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D1);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Part);
     EXPECT_TRUE(fixture.view_->elementSelection().empty());
     BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
     ASSERT_TRUE(fixture.view_->selectedNode().has_value());
 
     // `2` switches back to Face mode and drops the point selection; clicking the face selects one face.
     BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D2);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
     EXPECT_FALSE(fixture.view_->selectedNode().has_value());
     BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
     ASSERT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
 
     // `3` switches to Edge mode; the face bitset is retained while the edge set fills independently.
     BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D3);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Edge);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Edge);
     EXPECT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
     BrepViewFixture::click(*fixture.view_, 117.0, 200.0);
     ASSERT_EQ(fixture.view_->elementSelection().edges().count(), 1u);
@@ -286,23 +286,23 @@ TEST(BrepSelectionTest, PickKindChordsSwitchTheActiveDomainAndKeepFaceAndEdgeSet
 
     // Point and element domains are exclusive: `4` drops the element selection, and `1` drops the triangle set.
     BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D4);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Triangle);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Triangle);
     EXPECT_TRUE(fixture.view_->elementSelection().empty());
-    fixture.view_->selectTriangle(0u, 0u, false);
-    fixture.view_->selectTriangle(0u, 1u, true);
-    fixture.view_->selectTriangle(0u, 2u, true);
+    fixture.view_->selectTriangle(0u, 0u, SelectionMode::Replace);
+    fixture.view_->selectTriangle(0u, 1u, SelectionMode::Toggle);
+    fixture.view_->selectTriangle(0u, 2u, SelectionMode::Toggle);
     ASSERT_EQ(fixture.view_->selectedTriangles().size(), 3u);
     BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
     ASSERT_EQ(fixture.view_->selectedTriangles().size(), 1u) << "a plain click in Triangle mode replaces the set";
     BrepViewFixture::click(*fixture.view_, 200.0, 200.0, vn::windowing::ModifierKey::Control);
     EXPECT_TRUE(fixture.view_->selectedTriangles().empty()) << "Ctrl+click toggles the hit triangle";
     BrepViewFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D1);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Part);
     EXPECT_TRUE(fixture.view_->selectedTriangles().empty());
     EXPECT_FALSE(fixture.view_->selectedNode().has_value());
 }
 
-TEST(BrepSelectionTest, TheStructurePanelShowsAndSwitchesThePickKindAndReadout)
+TEST(BrepSelectionTest, TheStructurePanelShowsAndSwitchesTheSelectionDomainAndReadout)
 {
     BrepViewFixture fixture;
     fixture.openBox();
@@ -310,15 +310,15 @@ TEST(BrepSelectionTest, TheStructurePanelShowsAndSwitchesThePickKindAndReadout)
 
     ModelStructurePanel panel;
     panel.follow(fixture.documents_, fixture.window_);
-    EXPECT_EQ(panel.pickKindText(), QStringLiteral("Face"));
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Face"));
 
-    panel.setPickKind(PickKind::Part);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
-    EXPECT_EQ(panel.pickKindText(), QStringLiteral("Part"));
+    panel.setSelectionDomain(SelectionDomain::Part);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Part);
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Part"));
 
-    panel.setPickKind(PickKind::Face);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
-    EXPECT_EQ(panel.pickKindText(), QStringLiteral("Face"));
+    panel.setSelectionDomain(SelectionDomain::Face);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Face"));
 
     BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
     ASSERT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
@@ -327,8 +327,8 @@ TEST(BrepSelectionTest, TheStructurePanelShowsAndSwitchesThePickKindAndReadout)
     BrepViewFixture::selectAll(*fixture.view_);
     EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("6 / 6 faces selected"))) << panel.selectedText().toStdString();
 
-    panel.setPickKind(PickKind::Part);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part);
+    panel.setSelectionDomain(SelectionDomain::Part);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Part);
     EXPECT_TRUE(fixture.view_->elementSelection().empty());
     EXPECT_EQ(panel.selectedText(), QStringLiteral("— (nothing selected)"));
 }
@@ -339,19 +339,19 @@ TEST(BrepSelectionTest, ATopologyBackedModelOpensInFaceAndLosingTheMapReturnsToP
     fixture.openBox();
     ASSERT_NE(fixture.view_, nullptr);
     ASSERT_NE(fixture.document_->topologyMap(), nullptr);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face)
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face)
       << "a B-rep solid is one node, so opening it must allow selecting an individual face directly";
 
     BrepViewFixture::click(*fixture.view_, 200.0, 200.0);
     ASSERT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
 
     fixture.document_->commitChange(ModelDocument::TopologyUpdate::Preserve);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Face);
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
     EXPECT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
 
     fixture.document_->commitChange(); // drops the topology map
     ASSERT_EQ(fixture.document_->topologyMap(), nullptr);
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part)
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Part)
       << "face selection is unavailable once the topology map is gone";
     EXPECT_TRUE(fixture.view_->elementSelection().empty());
 }
@@ -411,14 +411,14 @@ TEST(BrepSelectionTest, SelectingAnElementAndASelectedPartAreMutuallyExclusive)
     fixture.view_->selectNode(0u);
     ASSERT_TRUE(fixture.view_->selectedNode().has_value());
 
-    fixture.view_->setActivePickKind(PickKind::Face);
-    fixture.view_->selectElement(ElementAddress{ ElementKind::Face, 0u }, false);
+    fixture.view_->setActiveSelectionDomain(SelectionDomain::Face);
+    fixture.view_->selectElement(ElementAddress{ ElementKind::Face, 0u }, SelectionMode::Replace);
     EXPECT_FALSE(fixture.view_->selectedNode().has_value());
     EXPECT_EQ(fixture.view_->elementSelection().faces().count(), 1u);
 
     fixture.view_->selectNode(0u);
     EXPECT_TRUE(fixture.view_->selectedNode().has_value());
-    EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Part) << "selecting a node makes Part the active kind";
+    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Part) << "selecting a node makes Part the active kind";
     EXPECT_TRUE(fixture.view_->elementSelection().empty());
 }
 

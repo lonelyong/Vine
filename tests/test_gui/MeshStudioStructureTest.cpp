@@ -269,7 +269,7 @@ TEST(MeshStudioStructureTest, DeleteTrianglesConsumesTheViewSelectionAndPrunesTh
     EXPECT_EQ(document->triangleCount(), 2u);
 
     // The left part's only triangle goes: its entry has no triangle left and is pruned, the right entry is remapped.
-    view->selectTriangle(0u, 0u, false);
+    view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
     ASSERT_EQ(view->selectedTriangles().size(), 1u);
     const auto ran = commands.executeCommandAndWait(vn::String(u8"delete_triangles"), target);
     EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success);

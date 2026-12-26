@@ -29,5 +29,5 @@
   hide/rebuild cost for the chunked model/topology-map path; tune the internal face-triangle and edge-segment chunk
   budgets from that measurement, and decide from the line-pick numbers whether a generic lazy line tree is needed.
   Structural scale work (chunk entries, topology map, lazy triangle BVH, line picking, element selection/highlight,
-  pick-kind switching UI/chords and a headless 200,000-face/edge selection/highlight case) has landed per
+  selection-domain switching UI/chords and a headless 200,000-face/edge selection/highlight case) has landed per
   `../design/brep-display.md` 8/9.1-9.2.

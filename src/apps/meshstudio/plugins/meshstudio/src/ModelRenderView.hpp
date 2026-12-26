@@ -50,7 +50,7 @@ namespace meshstudio
  *   (`ModelPickTool`) that turns a released click or product chord back into selection.
  * - The view delegates the three non-render concerns to the product modules:
  *   - `ModelScene` builds the face/edge roots, node tables, placement display map and depth/line state;
- *   - `ModelSelection` owns pick kind, node/triangle/element selection and the point/element domain rules;
+ *   - `ModelSelection` owns the typed selection sets, active `SelectionDomain` and the shared domain-group rules;
  *   - `ModelHighlight` applies the selection to the scene through cached material bindings and overlays.
  *   The view itself holds only what depends on the render control (scenes, recipe, lighting, camera) plus node
  *   visibility, and it translates `SelectionChange` into its public signals and frame requests.
@@ -123,25 +123,24 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
         return selection_.selectedNode();
     }
 
-    /// @return Active pick kind (Part, Face, Edge or Triangle).
-    PickKind activePickKind() const noexcept
+    /// @return Active selection domain (Part, Face, Edge or Triangle).
+    SelectionDomain activeSelectionDomain() const noexcept
     {
-        return selection_.activeKind();
+        return selection_.activeDomain();
     }
 
     /**
-     * @brief Switches the active pick kind and applies point/element domain rules.
+     * @brief Switches the active selection domain and applies the domain-group rules.
      *
      * @details
-     * - One pick kind is active at a time. `Part`/`Triangle` are the point domain (node or triangle set) and
-     *   `Face`/`Edge` the element domain (topology-map bitsets); switching domains clears the domain being left,
-     *   while `Face`<->`Edge` keeps both element bitsets.
+     * - `Face` and `Edge` retain each other's bitsets; `Part` and `Triangle` are exclusive groups, so switching to
+     *   or from them clears the other groups through the shared framework rule.
      *
-     * @param kind New active pick kind.
+     * @param domain New active selection domain.
      */
-    void setActivePickKind(PickKind kind);
+    void setActiveSelectionDomain(SelectionDomain domain);
 
-    /// @return Headless element selection state (bitsets and active pick kind).
+    /// @return Headless element selection state (face/edge bitsets).
     const ElementSelection& elementSelection() const noexcept
     {
         return selection_.elements();
@@ -154,16 +153,17 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     }
 
     /**
-     * @brief Selects or toggles one B-rep element in its kind's set.
+     * @brief Applies one selection mode to a B-rep element in its kind's set.
      *
      * @details
-     * - The address must be tessellated and have at least one visible placement; otherwise it is ignored. Selecting
-     *   clears the node/triangle selection, modifies only the addressed kind and refreshes highlights.
+     * - The address must be tessellated and have at least one visible placement; otherwise it is ignored. `Replace`,
+     *   `Add` and `Toggle` clear the point groups and make the element domain active; `Remove` only removes the
+     *   address from its kind's bitset.
      *
-     * @param address  Element address.
-     * @param additive true to toggle, false to replace that kind's selection.
+     * @param address Element address.
+     * @param mode    Selection mode; defaults to replacing that kind's set.
      */
-    void selectElement(ElementAddress address, bool additive = true);
+    void selectElement(ElementAddress address, SelectionMode mode = SelectionMode::Replace);
 
     /// Clears face and edge element selection (node/triangle selection is untouched).
     void clearElementSelection();
@@ -171,8 +171,8 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// Ctrl+A: selects every visible element of the active face/edge kind.
     void selectAllVisibleElements();
 
-    /// Fires when the active pick kind changes (API, panel or key chord).
-    vn::Signal<ModelRenderView&> activePickKindChanged;
+    /// Fires when the active selection domain changes (API, panel or key chord).
+    vn::Signal<ModelRenderView&> activeSelectionDomainChanged;
 
     /// Fires when element selection or the scene's element mapping changes.
     vn::Signal<ModelRenderView&> elementSelectionChanged;
@@ -184,13 +184,13 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     }
 
     /**
-     * @brief Selects (or toggles) one triangle and clears the node selection.
+     * @brief Applies one selection mode to one triangle.
      *
      * @param entry    Entry index into the model's meshes.
      * @param triangle Triangle ordinal inside that entry's mesh.
-     * @param additive true to toggle, false to replace the set.
+     * @param mode     Selection mode; defaults to replacing the set.
      */
-    void selectTriangle(std::uint32_t entry, std::uint32_t triangle, bool additive);
+    void selectTriangle(std::uint32_t entry, std::uint32_t triangle, SelectionMode mode = SelectionMode::Replace);
 
     /// Clears the triangle selection and removes its highlight overlay.
     void clearTriangleSelection();
@@ -210,7 +210,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      */
     void selectNode(std::uint32_t index);
 
-    /// Clears every selection domain (node, triangles and elements); the active pick kind is kept.
+    /// Clears every selection domain (node, triangles and elements); the active domain is kept.
     void clearSelection();
 
     /**
@@ -273,10 +273,10 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void onModelChanged();
 
     /**
-     * @brief Resolves one click through the active pick kind and updates selection.
+     * @brief Resolves one click through the active selection domain and updates selection.
      *
      * @param context Live view facts (camera, extent, presented picture, main scene).
-     * @param event Click event; Control is the additive chord.
+     * @param event Click event; its modifiers map through `appfw::selectionModeFor()`.
      */
     void handlePick(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event);
 
@@ -343,16 +343,16 @@ inline void ModelRenderView::addLighting(vn::graphics::Scene& scene)
 
 inline void ModelRenderView::emitSelectionChange(const SelectionChange& change)
 {
-    if (change.node) {
+    if (hasNodeSelectionChange(change)) {
         selectionChanged.trigger(*this);
     }
-    if (change.active_kind) {
-        activePickKindChanged.trigger(*this);
+    if (change.activeDomainChanged()) {
+        activeSelectionDomainChanged.trigger(*this);
     }
-    if (change.triangles) {
+    if (hasTriangleSelectionChange(change)) {
         triangleSelectionChanged.trigger(*this);
     }
-    if (change.elements) {
+    if (hasElementSelectionChange(change)) {
         elementSelectionChanged.trigger(*this);
     }
 }
@@ -362,7 +362,7 @@ inline void ModelRenderView::applySelectionChange(const SelectionChange& change,
     if (!change.any()) {
         return;
     }
-    const bool visual = change.node || change.triangles || change.elements;
+    const bool visual = change.anyDomainChanged();
     if (visual) {
         refreshHighlights();
     }
@@ -386,9 +386,9 @@ inline void ModelRenderView::refreshHighlights()
     highlight_.apply(context);
 }
 
-inline void ModelRenderView::setActivePickKind(PickKind kind)
+inline void ModelRenderView::setActiveSelectionDomain(SelectionDomain domain)
 {
-    applySelectionChange(selection_.setActiveKind(kind));
+    applySelectionChange(selection_.setActiveDomain(domain));
 }
 
 inline void ModelRenderView::selectNode(std::uint32_t index)
@@ -417,7 +417,7 @@ inline void ModelRenderView::setNodeVisible(std::uint32_t index, bool visible)
     const SelectionChange change =
       selection_.pruneHiddenElements(scene_.displayMap(), [this](const std::uint32_t placement) { return placementIsVisible(placement); });
     refreshHighlights();
-    if (change.elements) {
+    if (hasElementSelectionChange(change)) {
         elementSelectionChanged.trigger(*this);
     }
     if (control_ != nullptr) {
@@ -444,12 +444,12 @@ inline bool ModelRenderView::frameNode(std::uint32_t index)
     return true;
 }
 
-inline void ModelRenderView::selectElement(ElementAddress address, bool additive)
+inline void ModelRenderView::selectElement(ElementAddress address, SelectionMode mode)
 {
     if (!elementHasVisiblePlacement(address)) {
         return;
     }
-    applySelectionChange(selection_.selectElement(address, additive));
+    applySelectionChange(selection_.selectElement(address, mode));
 }
 
 inline void ModelRenderView::clearElementSelection()
@@ -483,7 +483,7 @@ inline bool ModelRenderView::placementIsVisible(std::uint32_t placement_index) c
 
 inline void ModelRenderView::selectAllVisibleElements()
 {
-    const std::optional<ElementKind> element_kind = elementKindOf(selection_.activeKind());
+    const std::optional<ElementKind> element_kind = elementKindOf(selection_.activeDomain());
     if (!element_kind.has_value() || scene_.displayMap().topology() == nullptr) {
         return;
     }
@@ -509,19 +509,19 @@ inline bool ModelRenderView::handleKey(const vn::windowing::KeyEvent& event)
     switch (event.code) {
     case vn::windowing::KeyCode::D1:
     case vn::windowing::KeyCode::Numpad1:
-        setActivePickKind(PickKind::Part);
+        setActiveSelectionDomain(SelectionDomain::Part);
         return true;
     case vn::windowing::KeyCode::D2:
     case vn::windowing::KeyCode::Numpad2:
-        setActivePickKind(PickKind::Face);
+        setActiveSelectionDomain(SelectionDomain::Face);
         return true;
     case vn::windowing::KeyCode::D3:
     case vn::windowing::KeyCode::Numpad3:
-        setActivePickKind(PickKind::Edge);
+        setActiveSelectionDomain(SelectionDomain::Edge);
         return true;
     case vn::windowing::KeyCode::D4:
     case vn::windowing::KeyCode::Numpad4:
-        setActivePickKind(PickKind::Triangle);
+        setActiveSelectionDomain(SelectionDomain::Triangle);
         return true;
     default: return false;
     }
@@ -533,11 +533,11 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
         return;
     }
 
-    const bool          additive = vn::testFlag(event.modifiers, vn::windowing::ModifierKey::Control);
-    const PickKind      kind     = selection_.activeKind();
-    const std::uint32_t mask     = vn::graphics::kAllLayers & ~ModelPickTool::kOverlayLayer;
+    const SelectionMode mode = vn::appfw::selectionModeFor(event.modifiers);
+    const SelectionDomain domain = selection_.activeDomain();
+    const std::uint32_t mask = vn::graphics::kAllLayers & ~ModelPickTool::kOverlayLayer;
 
-    if (const std::optional<ElementKind> element_kind = elementKindOf(kind);
+    if (const std::optional<ElementKind> element_kind = elementKindOf(domain);
         element_kind.has_value() && scene_.displayMap().topology() != nullptr) {
         std::optional<ElementAddress> address;
         if (*element_kind == ElementKind::Face) {
@@ -557,30 +557,35 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
             }
         }
         if (address.has_value() && address->kind == *element_kind) {
-            selectElement(*address, additive);
+            selectElement(*address, mode);
         }
-        else {
-            SelectionChange change = selection_.clearPointSelection();
-            change |= selection_.clearElementSelection(*element_kind);
-            applySelectionChange(change);
+        else if (mode == SelectionMode::Replace) {
+            applySelectionChange(selection_.clearElementSelection(*element_kind));
         }
         return;
     }
 
     const vn::graphics::RayIntersectionResult hit = context.picker().pick(event.x, event.y, mask);
     if (!hit.hit || hit.geometry == nullptr) {
-        applySelectionChange(selection_.clearPointSelection());
+        if (mode == SelectionMode::Replace) {
+            applySelectionChange(selection_.clearPointSelection());
+        }
         return;
     }
 
     const ElementPlacement* const placement = scene_.displayMap().placementOf(hit.geometry.get());
-    const bool                    triangle_chord = additive || kind == PickKind::Triangle;
-    if (triangle_chord && placement != nullptr && hit.triangleIndex != std::numeric_limits<std::size_t>::max()) {
-        // In Triangle mode a plain click replaces the triangle selection; Ctrl toggles it. In Part mode Ctrl+click
-        // keeps its toggle meaning.
-        const bool additive_selection = !(kind == PickKind::Triangle && !additive);
-        applySelectionChange(selection_.selectTriangle(placement->entry, static_cast<std::uint32_t>(hit.triangleIndex),
-                                                        additive_selection));
+    const bool triangle_target = domain == SelectionDomain::Triangle || mode != SelectionMode::Replace;
+    if (triangle_target && placement != nullptr && hit.triangleIndex != std::numeric_limits<std::size_t>::max()) {
+        if (domain == SelectionDomain::Triangle) {
+            applySelectionChange(selection_.selectTriangle(placement->entry,
+                                                            static_cast<std::uint32_t>(hit.triangleIndex), mode));
+        }
+        else {
+            // Part-mode modified clicks target the triangle under the cursor through the product chord; the active
+            // domain (Part) stays unchanged so a following plain click still selects the part.
+            applySelectionChange(selection_.selectTriangleChord(
+              placement->entry, static_cast<std::uint32_t>(hit.triangleIndex), mode));
+        }
         return;
     }
 
@@ -594,9 +599,9 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
     applySelectionChange(change);
 }
 
-inline void ModelRenderView::selectTriangle(std::uint32_t entry, std::uint32_t triangle, bool additive)
+inline void ModelRenderView::selectTriangle(std::uint32_t entry, std::uint32_t triangle, SelectionMode mode)
 {
-    applySelectionChange(selection_.selectTriangle(entry, triangle, additive));
+    applySelectionChange(selection_.selectTriangle(entry, triangle, mode));
 }
 
 inline void ModelRenderView::clearTriangleSelection()
@@ -681,7 +686,7 @@ inline void ModelRenderView::onModelChanged()
     }
     highlight_.clearScene();
     const SelectionChange change = selection_.clearTriangleSelection();
-    if (change.triangles) {
+    if (hasTriangleSelectionChange(change)) {
         triangleSelectionChanged.trigger(*this);
     }
     if (view_ == nullptr) {
