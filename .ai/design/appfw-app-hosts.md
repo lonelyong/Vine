@@ -92,12 +92,14 @@ The resolved profiles today and next:
 | `vntest-cli` | `Console` | `None` |
 | `meshstudio` | `Desktop` | `Widgets \| Render` |
 | `meshstudio-cli` | `Console` | `None` |
+| `brepstudio` | `Desktop` | `Widgets \| Render` |
+| `brepstudio-cli` | `Console` | `None` |
 | a future server | `Server` | `None` (declares `Render` only if it owns a device) |
 | tests | `Test` | `None` |
 
 ### 2.4 Plugins load everywhere; contributions branch on capability (G5, G7, G12)
 
-- What: `app_shell` loads in every host. Its `load()` checks `hasCapability(Widgets)` before building the ribbon, the dock and the console-log routing; its commands are registered statically by the plugin manager and remain available. `postLoad()` opens a command-line document only when a window exists. `demo_plugin` registers its document type, openers and commands unconditionally and creates its view only when `Widgets` / `Render` is present; `meshstudio` does the same inside its own product. `gfx_backend_vk` registers its backend factory; it creates no device during `load()`.
+- What: `app_shell` loads in every host. Its `load()` checks `hasCapability(Widgets)` before building the ribbon, the dock and the console-log routing; its commands are registered statically by the plugin manager and remain available. `postLoad()` opens a command-line document only when a window exists. `demo_plugin` registers its document type, openers and commands unconditionally and creates its view only when `Widgets` / `Render` is present; `meshstudio` and `brepstudio` do the same inside their own products. `gfx_backend_vk` registers its backend factory; it creates no device during `load()`.
 - Why: one plugin can carry headless and GUI contributions. A whole-plugin gate loses the headless half and makes `test_plugin -> app_shell` unloadable in a console host, although neither plugin's `load()` needs a widget.
 - Boundary: a plugin whose `load()` truly cannot run without a capability is a plugin bug or a packaging case (per-host directory / sidecar manifest). This design adds no `PluginInfo::host_requirements` field: there is no in-tree plugin whose `load()` needs one, and `G8` rejects a gate with no consumer.
 

@@ -13,7 +13,10 @@
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 
-#include "Source.hpp"
+#include "Assembly.hpp"
+#include "Body.hpp"
+#include "Part.hpp"
+#include "Topology.hpp"
 
 VN_BREP_NS_BEGIN
 

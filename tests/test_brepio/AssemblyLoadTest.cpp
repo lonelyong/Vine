@@ -7,8 +7,11 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
 #include <vine/brep/Construction.hpp>
+#include <vine/brep/Part.hpp>
+#include <vine/brep/Topology.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/brepio/BrepLoader.hpp>
@@ -204,10 +207,10 @@ TEST(AssemblyLoadTest, StepAssemblyPreservesSharedDefinitionsInstancesAndNames)
     bool        saw_ten = false;
     bool        saw_twenty = false;
     for (const auto& occurrence : root->occurrences()) {
-        ASSERT_TRUE(occurrence.part.has_value());
-        ASSERT_FALSE(occurrence.assembly.has_value());
+        ASSERT_TRUE(occurrence.placesPart());
+        ASSERT_FALSE(occurrence.placesAssembly());
         ++instance_count;
-        EXPECT_EQ(*occurrence.part, assembly->parts()[0]->id());
+        EXPECT_EQ(*occurrence.part(), assembly->parts()[0]->id());
         saw_first_name = saw_first_name || occurrence.name.as_std_str() == "first";
         saw_second_name = saw_second_name || occurrence.name.as_std_str() == "second";
         saw_ten = saw_ten || occurrence.transform.element(0, 3) == 10.0;
@@ -246,15 +249,17 @@ TEST(AssemblyLoadTest, StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpa
     ASSERT_NE(root, nullptr);
     ASSERT_EQ(root->occurrences().size(), 2u);
 
-    const vn::rptr<const AssemblyDefinition> sub = assembly->definition(root->occurrences()[0].assembly.value_or(AssemblyId{}));
+    const std::optional<AssemblyId> sub_id = root->occurrences()[0].assembly();
+    ASSERT_TRUE(sub_id.has_value());
+    const vn::rptr<const AssemblyDefinition> sub = assembly->definition(*sub_id);
     ASSERT_NE(sub, nullptr);
-    EXPECT_EQ(root->occurrences()[1].assembly, sub->id());
+    EXPECT_EQ(root->occurrences()[1].assembly(), sub->id());
     EXPECT_EQ(root->occurrences()[0].name.as_std_str(), std::string("left"));
     EXPECT_EQ(root->occurrences()[1].name.as_std_str(), std::string("right"));
     EXPECT_DOUBLE_EQ(root->occurrences()[1].transform.element(0, 3), 10.0);
     ASSERT_EQ(sub->occurrences().size(), 1u);
-    ASSERT_TRUE(sub->occurrences()[0].part.has_value());
-    EXPECT_EQ(*sub->occurrences()[0].part, assembly->parts()[0]->id());
+    ASSERT_TRUE(sub->occurrences()[0].placesPart());
+    EXPECT_EQ(*sub->occurrences()[0].part(), assembly->parts()[0]->id());
     EXPECT_EQ(assembly->parts()[0]->name().as_std_str(), std::string("leaf_part"));
 #else
     GTEST_SKIP() << "the fixture writes STEP through XCAF";

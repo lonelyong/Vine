@@ -72,6 +72,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "FrameExpand.hpp"
@@ -266,6 +267,49 @@ sptr<MatrixTransform> makeTriangleNode(const Vec3d& position, sptr<Material> mat
     node->setMatrix(vn::math::translate(position));
     node->addChild(geom);
     return node;
+}
+
+/**
+ * @brief Builds a unit triangle in the XZ plane (normal +Y), translated to @p position.
+ *
+ * @param position World-space translation of the node.
+ * @param material Material to apply to the geometry (may be null).
+ * @param name     Name assigned to the geometry drawable.
+ * @return Node with one triangle drawable facing +Y.
+ */
+sptr<MatrixTransform> makeTriangleNodeInXZ(const Vec3d& position, sptr<Material> material, const vn::String& name = {})
+{
+    auto node = vn::make_shared<MatrixTransform>();
+    auto geom = geometryOf(*makeUnitTriangle());
+    geom->setMaterial(std::move(material));
+    geom->setName(name);
+    node->setMatrix(vn::math::translate(position) * vn::math::rotate(Vec3d(1.0, 0.0, 0.0), -vn::math::PI_HALF));
+    node->addChild(geom);
+    return node;
+}
+
+/**
+ * @brief Projects a world point to viewport pixels for a perspective camera.
+ *
+ * @param cam    Camera whose view and field of view are read.
+ * @param point  World point to project.
+ * @param width  Viewport width in pixels.
+ * @param height Viewport height in pixels.
+ * @return Pixel coordinates (x, y) with the origin at the top-left.
+ */
+std::pair<double, double> projectToPixels(const Camera& cam, const Vec3d& point, double width, double height)
+{
+    const Vec3d  eye      = cam.eye();
+    const Vec3d  fwd      = (cam.target() - eye).normalized();
+    const Vec3d  right    = fwd.cross(cam.up()).normalized();
+    const Vec3d  up       = right.cross(fwd).normalized();
+    const Vec3d  d        = point - eye;
+    const double depth    = d.dot(fwd);
+    const double tan_half = std::tan(*cam.fieldOfView() * vn::math::DEG_TO_RAD * 0.5);
+    const double aspect   = cam.aspect();
+    const double ndc_x    = d.dot(right) / (depth * tan_half * aspect);
+    const double ndc_y    = d.dot(up) / (depth * tan_half);
+    return { (ndc_x * 0.5 + 0.5) * width, (0.5 - ndc_y * 0.5) * height };
 }
 
 /**
@@ -1437,6 +1481,193 @@ TEST(CameraManipulatorTest, PressOnEmptyKeepsCentre)
     EXPECT_NEAR(cam->eye().x, eye.x, 1e-6);
     EXPECT_NEAR(cam->eye().y, eye.y, 1e-6);
     EXPECT_NEAR(cam->eye().z, eye.z, 1e-6);
+}
+
+TEST(CameraManipulatorTest, OrbitDragPivotsAboutThePickedPointUnderTheCursor)
+{
+    Scene scene;
+    scene.setRoot(makeTriangleNodeInXZ(Vec3d(2.0, 0.0, 1.0), nullptr, u8"tri"));
+
+    auto cam = vn::make_shared<Camera>();
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get(), &scene);
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+
+    const auto [press_x, press_y] = projectToPixels(*cam, Vec3d(7.0 / 3.0, 0.0, 2.0 / 3.0), 800.0, 600.0);
+    const std::optional<Vec3d> hit = manip.pickAt(press_x, press_y);
+    ASSERT_TRUE(hit.has_value()) << "the fixture triangle must cover the press pixel";
+    const Vec3d anchor = *hit;
+    const auto  before = projectToPixels(*cam, anchor, 800.0, 600.0);
+
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
+    press.x       = press_x;
+    press.y       = press_y;
+    press.pressed = true;
+    manip.onMousePress(press);
+
+    const Vec3d  eye0  = cam->eye();
+    const double dist0 = manip.orbitDistance();
+
+    vn::windowing::MouseEvent move;
+    move.pressed = true;
+    move.x       = press_x + 80.0;
+    move.y       = press_y + 30.0;
+    manip.onMouseMove(move);
+
+    const auto after = projectToPixels(*cam, anchor, 800.0, 600.0);
+    EXPECT_NEAR(after.first, before.first, 1e-6) << "the grabbed point stays pinned under the cursor";
+    EXPECT_NEAR(after.second, before.second, 1e-6) << "the grabbed point stays pinned under the cursor";
+    EXPECT_GT((cam->eye() - eye0).length(), 0.1) << "the drag turns the view about the anchor";
+    EXPECT_NEAR(manip.orbitDistance(), dist0, 1e-9) << "a rigid pivot rotation keeps the eye-to-target distance";
+    EXPECT_GT(cam->up().z, 0.0) << "the turntable keeps the horizon level";
+}
+
+TEST(CameraManipulatorTest, OrbitDragPivotsAboutTheSceneCentreOnEmptySpace)
+{
+    Scene scene;
+    scene.setRoot(makeTriangleNodeInXZ(Vec3d(2.0, 0.0, 1.0), nullptr, u8"tri"));
+    const vn::math::Point3d box_centre = scene.boundingBox().center();
+    const Vec3d             anchor(box_centre.x, box_centre.y, box_centre.z);
+
+    auto cam = vn::make_shared<Camera>();
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get(), &scene);
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+
+    const double press_x = 40.0;
+    const double press_y = 40.0;
+    ASSERT_FALSE(manip.pickAt(press_x, press_y).has_value()) << "the press pixel must miss the triangle";
+    const auto before = projectToPixels(*cam, anchor, 800.0, 600.0);
+
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
+    press.x       = press_x;
+    press.y       = press_y;
+    press.pressed = true;
+    manip.onMousePress(press);
+
+    vn::windowing::MouseEvent move;
+    move.pressed = true;
+    move.x       = press_x + 70.0;
+    move.y       = press_y + 25.0;
+    manip.onMouseMove(move);
+
+    const auto after = projectToPixels(*cam, anchor, 800.0, 600.0);
+    EXPECT_NEAR(after.first, before.first, 1e-6) << "empty-space rotation pivots about the scene centre";
+    EXPECT_NEAR(after.second, before.second, 1e-6) << "empty-space rotation pivots about the scene centre";
+    EXPECT_GT(cam->up().z, 0.0);
+}
+
+TEST(CameraManipulatorTest, OrbitDragLevelsARolledCameraWithoutMovingThePivot)
+{
+    Scene scene;
+    scene.setRoot(makeTriangleNodeInXZ(Vec3d(2.0, 0.0, 1.0), nullptr, u8"tri"));
+
+    auto cam = vn::make_shared<Camera>();
+    // Level +Z up turned 30 degrees about the view axis (forward = -Y).
+    const Vec3d rolled_up(-0.5, 0.0, std::sqrt(3.0) * 0.5);
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), rolled_up);
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get(), &scene);
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+
+    const auto [press_x, press_y] = projectToPixels(*cam, Vec3d(7.0 / 3.0, 0.0, 2.0 / 3.0), 800.0, 600.0);
+    const std::optional<Vec3d> hit = manip.pickAt(press_x, press_y);
+    ASSERT_TRUE(hit.has_value());
+    const Vec3d anchor = *hit;
+    const auto  before = projectToPixels(*cam, anchor, 800.0, 600.0);
+
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
+    press.x       = press_x;
+    press.y       = press_y;
+    press.pressed = true;
+    manip.onMousePress(press);
+
+    vn::windowing::MouseEvent move;
+    move.pressed = true;
+    move.x       = press_x + 60.0;
+    move.y       = press_y + 20.0;
+    manip.onMouseMove(move);
+
+    const auto after = projectToPixels(*cam, anchor, 800.0, 600.0);
+    EXPECT_NEAR(after.first, before.first, 1e-6) << "levelling about the view axis through the anchor keeps it pinned";
+    EXPECT_NEAR(after.second, before.second, 1e-6) << "levelling about the view axis through the anchor keeps it pinned";
+
+    const Vec3d world_up{ 0.0, 0.0, 1.0 };
+    const Vec3d fwd   = (cam->target() - cam->eye()).normalized();
+    const Vec3d level = (world_up - fwd * fwd.dot(world_up)).normalized();
+    EXPECT_NEAR(cam->up().normalized().dot(level), 1.0, 1e-9) << "the turntable restores the level horizon";
+}
+
+TEST(CameraManipulatorTest, TrackballDragPivotsAboutThePickedPointUnderTheCursor)
+{
+    Scene scene;
+    scene.setRoot(makeTriangleNodeInXZ(Vec3d(2.0, 0.0, 1.0), nullptr, u8"tri"));
+
+    auto cam = vn::make_shared<Camera>();
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get(), &scene);
+    manip.setMode(CameraManipulator::Mode::Trackball);
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+
+    const auto [press_x, press_y] = projectToPixels(*cam, Vec3d(7.0 / 3.0, 0.0, 2.0 / 3.0), 800.0, 600.0);
+    const std::optional<Vec3d> hit = manip.pickAt(press_x, press_y);
+    ASSERT_TRUE(hit.has_value());
+    const Vec3d anchor = *hit;
+    const auto  before = projectToPixels(*cam, anchor, 800.0, 600.0);
+
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
+    press.x       = press_x;
+    press.y       = press_y;
+    press.pressed = true;
+    manip.onMousePress(press);
+
+    const Vec3d  up0   = cam->up();
+    const double dist0 = manip.orbitDistance();
+
+    vn::windowing::MouseEvent move;
+    move.pressed = true;
+    move.x       = press_x + 80.0;
+    move.y       = press_y + 30.0;
+    manip.onMouseMove(move);
+
+    const auto after = projectToPixels(*cam, anchor, 800.0, 600.0);
+    EXPECT_NEAR(after.first, before.first, 1e-6) << "the trackball keeps the grabbed point pinned under the cursor";
+    EXPECT_NEAR(after.second, before.second, 1e-6) << "the trackball keeps the grabbed point pinned under the cursor";
+    EXPECT_GT((cam->up() - up0).length(), 0.01) << "the trackball carries the up with the rotation";
+    EXPECT_NEAR(manip.orbitDistance(), dist0, 1e-9) << "a rigid pivot rotation keeps the eye-to-target distance";
+}
+
+TEST(CameraManipulatorTest, PivotRotationsRefuseWhenTheEyeSitsOnThePivot)
+{
+    auto cam = vn::make_shared<Camera>();
+    cam->lookAt(Vec3d(0.0, 5.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cam->setPerspective(60.0, 0.1, 1000.0);
+
+    OrbitCameraManipulator manip(cam.get());
+    const Vec3d  eye    = cam->eye();
+    const Vec3d  target = cam->target();
+    const Vec3d  up     = cam->up();
+
+    manip.orbitAbout(eye, 0.5, 0.2);
+    EXPECT_EQ(cam->eye(), eye) << "an orbit whose pivot is the eye has no radius to turn";
+    EXPECT_EQ(cam->target(), target);
+    EXPECT_EQ(cam->up(), up);
+
+    manip.tumbleAbout(eye, 0.5, 0.2);
+    EXPECT_EQ(cam->eye(), eye) << "a tumble whose pivot is the eye has no radius to turn";
+    EXPECT_EQ(cam->target(), target);
+    EXPECT_EQ(cam->up(), up);
 }
 
 TEST(CameraManipulatorTest, RotateDragOrbitsAboutTheCentre)

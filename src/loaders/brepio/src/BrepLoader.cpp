@@ -583,9 +583,8 @@ vn::sptr<const vn::brep::Assembly> assemblyFromShape(const TopoDS_Shape& shape)
     const auto                                part =
       vn::make_shared<vn::brep::Part>(part_id, vn::String(), std::move(bodies));
     vn::brep::Occurrence                      instance;
-    instance.id       = vn::brep::OccurrenceId(1u);
-    instance.part     = part_id;
-    instance.assembly = std::nullopt;
+    instance.id     = vn::brep::OccurrenceId(1u);
+    instance.target = part_id;
     const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
       root_id, vn::String(), std::vector<vn::brep::Occurrence>{ std::move(instance) });
     std::vector<vn::sptr<const vn::brep::Part>>              parts{ part };
@@ -657,14 +656,14 @@ class XcafAssemblyBuilder {
                     if (!built.has_value()) {
                         return {};
                     }
-                    occurrence.assembly = *built;
+                    occurrence.target = *built;
                 }
                 else {
                     const std::optional<vn::brep::PartId> built = partForLabel(definition);
                     if (!built.has_value()) {
                         return {};
                     }
-                    occurrence.part = *built;
+                    occurrence.target = *built;
                 }
                 occurrences.push_back(std::move(occurrence));
             }
@@ -790,7 +789,7 @@ class XcafAssemblyBuilder {
                     active_labels_.erase(key);
                     return std::nullopt;
                 }
-                occurrence.assembly = *built;
+                occurrence.target = *built;
             }
             else {
                 const std::optional<vn::brep::PartId> built = partForLabel(referred);
@@ -798,7 +797,7 @@ class XcafAssemblyBuilder {
                     active_labels_.erase(key);
                     return std::nullopt;
                 }
-                occurrence.part = *built;
+                occurrence.target = *built;
             }
             occurrences.push_back(std::move(occurrence));
         }

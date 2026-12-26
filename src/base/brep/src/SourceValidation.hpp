@@ -1,7 +1,7 @@
 #pragma once
 
 #include <vine/String.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
 
 namespace vn::brep::detail
 {

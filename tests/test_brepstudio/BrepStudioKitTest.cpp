@@ -2,7 +2,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -12,10 +14,13 @@
 #include <brepstudio/kit/Editing.hpp>
 #include <brepstudio/kit/Export.hpp>
 #include <brepstudio/kit/Operations.hpp>
-#include <vine/brep/Edit.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
 #include <vine/brep/Construction.hpp>
+#include <vine/brep/Edit.hpp>
+#include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brep/Topology.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/brepio/BrepLoader.hpp>
@@ -25,6 +30,7 @@
 #include <vine/models/BrepShape.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/Shape.hpp>
+#include <vine/progress/ProgressIndicator.hpp>
 
 #if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
 #    include <BRepPrimAPI_MakeBox.hxx>
@@ -46,6 +52,9 @@
 using brepstudio::kit::AssemblyEditResult;
 using brepstudio::kit::BrepFileReadResult;
 using brepstudio::kit::buildMeshExportModel;
+using brepstudio::kit::convertBrepFile;
+using brepstudio::kit::ConvertOptions;
+using brepstudio::kit::ConvertResult;
 using brepstudio::kit::deleteFacesInAssembly;
 using brepstudio::kit::exportMesh;
 using brepstudio::kit::MeshExportModelResult;
@@ -53,6 +62,7 @@ using brepstudio::kit::MeshExportOptions;
 using brepstudio::kit::MeshExportResult;
 using brepstudio::kit::MeshExportScope;
 using brepstudio::kit::readBrepFile;
+using brepstudio::kit::resolveMeshFormat;
 using vn::brep::Assembly;
 using vn::brep::AssemblyDefinition;
 using vn::brep::AssemblyId;
@@ -102,17 +112,15 @@ vn::sptr<const Assembly> twoBodyAssembly(const vn::sptr<const Body>& first,
     const auto part = vn::make_shared<Part>(PartId(1u), vn::String::fromUtf8("part"),
                                                 std::vector<vn::sptr<const Body>>{ first, second });
     Occurrence instance;
-    instance.id   = OccurrenceId(1u);
-    instance.name = vn::String::fromUtf8("instance");
-    instance.part = part->id();
+    instance.id     = OccurrenceId(1u);
+    instance.name   = vn::String::fromUtf8("instance");
+    instance.target = part->id();
     const auto root = vn::make_shared<AssemblyDefinition>(
       AssemblyId(1u), vn::String::fromUtf8("assembly"), std::vector<Occurrence>{ instance });
     std::vector<vn::sptr<const Part>> parts{ part };
     std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
     return vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
 }
-
-#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
 
 /// One part definition with one body placed twice under the root assembly.
 vn::sptr<const Assembly> twoInstanceAssembly(const vn::sptr<const Body>& body)
@@ -123,13 +131,13 @@ vn::sptr<const Assembly> twoInstanceAssembly(const vn::sptr<const Body>& body)
     const auto part = vn::make_shared<Part>(PartId(1u), vn::String::fromUtf8("part"),
                                             std::vector<vn::sptr<const Body>>{ body });
     std::vector<Occurrence> occurrences(2u);
-    occurrences[0].id   = OccurrenceId(1u);
-    occurrences[0].name = vn::String::fromUtf8("first");
-    occurrences[0].part = part->id();
+    occurrences[0].id     = OccurrenceId(1u);
+    occurrences[0].name   = vn::String::fromUtf8("first");
+    occurrences[0].target = part->id();
     occurrences[0].transform.element(0, 3) = -2.0;
-    occurrences[1].id   = OccurrenceId(2u);
-    occurrences[1].name = vn::String::fromUtf8("second");
-    occurrences[1].part = part->id();
+    occurrences[1].id     = OccurrenceId(2u);
+    occurrences[1].name   = vn::String::fromUtf8("second");
+    occurrences[1].target = part->id();
     occurrences[1].transform.element(0, 3) = 2.0;
     const auto root = vn::make_shared<AssemblyDefinition>(
       AssemblyId(1u), vn::String::fromUtf8("assembly"), std::move(occurrences));
@@ -149,6 +157,8 @@ std::size_t faceTriangleCount(const TessellatedAssembly& display)
     }
     return total;
 }
+
+#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
 
 /// Writes a STEP document with one assembly and two instances of one shared part definition.
 std::string makeSharedPartAssemblyStep()
@@ -526,6 +536,85 @@ TEST(BrepStudioKitTest, BuildMeshExportModelSelectedFacesArePerOccurrenceForShar
     EXPECT_NE(result.model->nodes()[1].meshes[0], result.model->nodes()[2].meshes[0]);
 }
 
+TEST(BrepStudioKitTest, BuildMeshExportModelSelectedScopesCombineAdditively)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid projection needs the backend";
+    }
+    const vn::sptr<const Body> first  = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"first");
+    const vn::sptr<const Body> second = boxBody(BodyId(2u), 2.0f, 2.0f, 2.0f, u8"second");
+    ASSERT_NE(first.get(), nullptr);
+    ASSERT_NE(second.get(), nullptr);
+    const auto part = vn::make_shared<Part>(
+      PartId(1u), vn::String::fromUtf8("two"), std::vector<vn::sptr<const Body>>{ first, second });
+    std::vector<Occurrence> occurrences(2u);
+    occurrences[0].id     = OccurrenceId(1u);
+    occurrences[0].target = part->id();
+    occurrences[1].id     = OccurrenceId(2u);
+    occurrences[1].target = part->id();
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String::fromUtf8("assembly"), std::move(occurrences));
+    const vn::sptr<const Assembly> assembly = vn::make_shared<Assembly>(
+      AssemblyId(1u), std::vector<vn::sptr<const AssemblyDefinition>>{ root },
+      std::vector<vn::sptr<const Part>>{ part });
+    TessellationOptions options;
+    options.edges = true;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display.get(), nullptr);
+
+    const std::size_t whole_occurrence_triangles = faceTriangleCount(*display);
+    ASSERT_EQ(whole_occurrence_triangles, 24u) << "two box bodies, twelve triangles each";
+    const vn::rptr<const vn::brep::AssemblyBodyRecord> first_body =
+      display->topology->body(PartId(1u), BodyId(1u));
+    ASSERT_NE(first_body, nullptr);
+    const vn::brep::ElementRecord& face_record = first_body->topology_map->face(0u);
+    ASSERT_TRUE(face_record.span.has_value());
+    const std::size_t face_triangles = face_record.span->count;
+    const vn::brep::ElementId face_id = first->topology().element(vn::brep::ElementKind::Face, 0u);
+    const vn::brep::ElementOwner owner_first{
+      vn::brep::OccurrencePath({ OccurrenceId(1u) }), PartId(1u), BodyId(1u)
+    };
+    const vn::brep::ElementOwner owner_second{
+      vn::brep::OccurrencePath({ OccurrenceId(2u) }), PartId(1u), BodyId(1u)
+    };
+
+    MeshExportOptions export_options;
+    export_options.scope = MeshExportScope::Selected;
+    export_options.selection.occurrences = { vn::brep::OccurrencePath({ OccurrenceId(1u) }) };
+    export_options.selection.faces = { vn::brep::ElementAddress{ owner_first, vn::brep::ElementKind::Face, face_id } };
+    MeshExportModelResult result = buildMeshExportModel(*assembly, *display, export_options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_EQ(result.triangles, whole_occurrence_triangles)
+      << "a selected occurrence keeps both bodies even beside a face selection on it";
+    EXPECT_EQ(result.nodes, 2u);
+
+    export_options.selection.faces = { vn::brep::ElementAddress{ owner_second, vn::brep::ElementKind::Face, face_id } };
+    result = buildMeshExportModel(*assembly, *display, export_options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_EQ(result.triangles, whole_occurrence_triangles + face_triangles)
+      << "a face on another occurrence adds only that face, not the whole other occurrence";
+    EXPECT_EQ(result.nodes, 3u);
+
+    export_options.selection.occurrences.clear();
+    export_options.selection.bodies = { owner_second };
+    export_options.selection.faces = { vn::brep::ElementAddress{ owner_second, vn::brep::ElementKind::Face, face_id } };
+    result = buildMeshExportModel(*assembly, *display, export_options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_EQ(result.triangles, whole_occurrence_triangles / 2u)
+      << "a selected body keeps its whole entry beside a face on it";
+    EXPECT_EQ(result.nodes, 2u);
+
+    const vn::brep::ElementId second_face_id = second->topology().element(vn::brep::ElementKind::Face, 0u);
+    export_options.selection.faces = { vn::brep::ElementAddress{
+      vn::brep::ElementOwner{ vn::brep::OccurrencePath({ OccurrenceId(2u) }), PartId(1u), BodyId(2u) },
+      vn::brep::ElementKind::Face, second_face_id } };
+    result = buildMeshExportModel(*assembly, *display, export_options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_EQ(result.triangles, whole_occurrence_triangles / 2u + face_triangles)
+      << "a face on another body adds to the selected body";
+    EXPECT_EQ(result.nodes, 2u);
+}
+
 TEST(BrepStudioKitTest, BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants)
 {
     if (!hasBackend()) {
@@ -627,4 +716,139 @@ TEST(BrepStudioKitTest, ExportMeshWritesSelectedOccurrenceToStl)
     ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
     EXPECT_EQ(loaded.value()->triangleCount(), expected_triangles);
     std::filesystem::remove(path, ignored);
+}
+
+TEST(BrepStudioKitTest, ConvertBrepFileDefaultsFormatToOutputExtensionAndWritesMesh)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a B-rep conversion needs the backend";
+    }
+#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
+    const TemporaryStepFile file(makeSharedPartAssemblyStep());
+    const std::filesystem::path output =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_default.stl";
+    std::error_code ignored;
+    std::filesystem::remove(output, ignored);
+
+    ConvertOptions options;
+    options.input  = file.path();
+    options.output = output;
+    options.text   = true;
+    EXPECT_EQ(resolveMeshFormat(options), vn::meshio::MeshFormat::Stl) << "the extension names the format";
+
+    const ConvertResult result = convertBrepFile(options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_TRUE(std::filesystem::exists(output));
+    EXPECT_GT(result.nodes, 0u);
+    EXPECT_GT(result.triangles, 0u);
+
+    std::ifstream stream(output, std::ios::binary);
+    std::string   head(5, '\0');
+    stream.read(head.data(), static_cast<std::streamsize>(head.size()));
+    EXPECT_EQ(head, "solid") << "text encoding writes an ASCII STL";
+
+    vn::meshio::MeshLoader::Options loader_options;
+    loader_options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
+    vn::meshio::MeshLoader loader(loader_options);
+    auto                   loaded = loader.loadMerged(output);
+    ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+    EXPECT_EQ(loaded.value()->triangleCount(), result.triangles)
+      << "the result counts placed triangles, matching the written mesh";
+    std::filesystem::remove(output, ignored);
+#endif
+}
+
+TEST(BrepStudioKitTest, ConvertBrepFileHonoursExplicitFormatAndResolvesUnknownExtension)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a B-rep conversion needs the backend";
+    }
+#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
+    const TemporaryStepFile file(makeSharedPartAssemblyStep());
+    const std::filesystem::path output =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_explicit.meshdata";
+    std::error_code ignored;
+    std::filesystem::remove(output, ignored);
+
+    ConvertOptions options;
+    options.input  = file.path();
+    options.output = output;
+    options.format = vn::meshio::MeshFormat::Obj;
+    EXPECT_EQ(resolveMeshFormat(options), vn::meshio::MeshFormat::Obj)
+      << "the explicit format wins over an unknown extension";
+
+    options.output = std::filesystem::temp_directory_path() / "vine_brepstudio_convert_explicit.stl";
+    EXPECT_EQ(resolveMeshFormat(options), vn::meshio::MeshFormat::Obj)
+      << "the explicit format wins over a recognised extension too";
+    options.output = output;
+
+    const ConvertResult result = convertBrepFile(options);
+    ASSERT_TRUE(result.ok) << result.reason.as_std_str();
+    EXPECT_TRUE(std::filesystem::exists(output));
+    std::ifstream in(output, std::ios::binary);
+    const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_NE(content.find("v "), std::string::npos) << "an OBJ writer emits vertices";
+    EXPECT_NE(content.find("f "), std::string::npos) << "an OBJ writer emits faces";
+    std::filesystem::remove(output, ignored);
+
+    ConvertOptions unknown;
+    unknown.input  = file.path();
+    unknown.output = std::filesystem::temp_directory_path() / "vine_brepstudio_convert_unknown.meshdata";
+    EXPECT_EQ(resolveMeshFormat(unknown), vn::meshio::MeshFormat::Unknown);
+#endif
+}
+
+TEST(BrepStudioKitTest, ConvertBrepFileRefusesAStoppedRunBeforeWriting)
+{
+    const std::filesystem::path output =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_cancelled.stl";
+    std::error_code ignored;
+    std::filesystem::remove(output, ignored);
+
+    std::stop_source stop_source;
+    stop_source.request_stop();
+    vn::progress::ProgressIndicator indicator(stop_source.get_token());
+    vn::progress::ProgressRange   range = indicator.start();
+
+    ConvertOptions options;
+    options.input  = std::filesystem::temp_directory_path() / "vine_brepstudio_convert_cancelled.step";
+    options.output = output;
+    const ConvertResult result = convertBrepFile(options, std::move(range));
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.reason.as_std_str().find("cancelled"), std::string::npos) << result.reason.as_std_str();
+    EXPECT_FALSE(std::filesystem::exists(output)) << "a stopped conversion writes nothing";
+}
+
+TEST(BrepStudioKitTest, ConvertBrepFileRefusesMissingPathsUnknownFormatAndUnreadableInput)
+{
+    ConvertOptions options;
+    ConvertResult result = convertBrepFile(options);
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.reason.empty());
+
+    options.input = std::filesystem::temp_directory_path() / "vine_brepstudio_convert_in.step";
+    result        = convertBrepFile(options);
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.reason.empty());
+
+    const std::filesystem::path unknown_output =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_unknown.meshdata";
+    std::error_code ignored;
+    std::filesystem::remove(unknown_output, ignored);
+    options.output = unknown_output;
+    result         = convertBrepFile(options);
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.reason.empty());
+    EXPECT_FALSE(std::filesystem::exists(unknown_output)) << "an unresolved format writes nothing";
+
+    const std::filesystem::path missing_input =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_missing.step";
+    std::filesystem::remove(missing_input, ignored);
+    options.input  = missing_input;
+    options.output = std::filesystem::temp_directory_path() / "vine_brepstudio_convert_missing.stl";
+    std::filesystem::remove(options.output, ignored);
+    result = convertBrepFile(options);
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.reason.empty());
+    EXPECT_FALSE(std::filesystem::exists(options.output)) << "an unreadable input writes nothing";
 }

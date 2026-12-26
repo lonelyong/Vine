@@ -12,8 +12,9 @@
 
 MeshStudio is the first product that is complete in every direction: a GUI front end, a console front end, a product
 library, a content plugin, a document type, a view, panels, ribbon and Backstage contributions, and three test seams.
-`robotstudio` and `brepstudio` exist as empty product roots, and the next application is expected to be built from
-MeshStudio's shape rather than from a new framework.
+`robotstudio` and `brepstudio` have since been built from this template (`brepstudio` includes both a GUI and a
+console front end), and the next application is expected to be built from the same shape rather than from a new
+framework.
 
 Two different things were being copied as one:
 

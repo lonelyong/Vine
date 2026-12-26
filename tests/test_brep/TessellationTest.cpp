@@ -1,9 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <vine/String.hpp>
 #include <vine/brep/Construction.hpp>
@@ -297,6 +300,85 @@ TEST(Tessellation, anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecord
         EXPECT_EQ(entry.mesh->shapeType(), vn::models::ShapeType::LineMesh);
     }
     EXPECT_FALSE(tessellateToMesh(*solid, options)) << "a line-only result has no triangles to serialize";
+}
+
+TEST(Tessellation, edgesCoincideWithTessellatedFaceBoundaries)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a curved solid needs the backend to exist";
+    }
+
+    const auto solid = vn::brep::makeBrep(vn::models::Cylinder(10.0f, 20.0f));
+    ASSERT_NE(solid.get(), nullptr);
+
+    vn::brep::TessellationOptions options;
+    options.deflection = 1.0;
+    options.angle      = 0.5;
+    options.edges      = true;
+
+    const auto result = tessellateToModel(*solid, options);
+    ASSERT_TRUE(result);
+    ASSERT_NE(result->model, nullptr);
+    ASSERT_NE(result->topology_map, nullptr);
+
+    const vn::models::Model&     model = *result->model;
+    const vn::brep::TopologyMap& map   = *result->topology_map;
+
+    const auto same_point = [](const vn::math::Vec3f& left, const vn::math::Vec3f& right) {
+        const float dx = left.x - right.x;
+        const float dy = left.y - right.y;
+        const float dz = left.z - right.z;
+        return dx * dx + dy * dy + dz * dz <= 1.0e-6f;
+    };
+
+    std::vector<std::pair<vn::math::Vec3f, vn::math::Vec3f>> face_segments;
+    for (std::uint32_t face = 0u; face < map.faceCount(); ++face) {
+        const vn::brep::ElementRecord& record = map.face(face);
+        ASSERT_TRUE(record.span.has_value());
+        const vn::brep::ElementSpan&   span = *record.span;
+        const vn::models::TriangleMesh& mesh = triangleMeshOf(model.meshes()[span.entry]);
+        const std::span<const vn::math::Vec3f> positions = mesh.positions();
+        for (std::uint32_t offset = 0u; offset < span.count; ++offset) {
+            const auto triangle = mesh.triangleAt(static_cast<std::size_t>(span.first_ordinal) + offset);
+            ASSERT_TRUE(triangle.has_value());
+            const vn::math::Vec3f& a = positions[(*triangle)[0]];
+            const vn::math::Vec3f& b = positions[(*triangle)[1]];
+            const vn::math::Vec3f& c = positions[(*triangle)[2]];
+            face_segments.emplace_back(a, b);
+            face_segments.emplace_back(b, c);
+            face_segments.emplace_back(c, a);
+        }
+    }
+
+    std::size_t checked_segments   = 0u;
+    std::size_t mismatched_segments = 0u;
+    for (std::uint32_t edge = 0u; edge < map.edgeCount(); ++edge) {
+        const vn::brep::ElementRecord& record = map.edge(edge);
+        ASSERT_TRUE(record.span.has_value());
+        const vn::brep::ElementSpan& span = *record.span;
+        const vn::models::LineMesh&  line = lineMeshOf(model.meshes()[span.entry]);
+        const std::span<const vn::math::Vec3f> positions = line.positions();
+        for (std::uint32_t offset = 0u; offset < span.count; ++offset) {
+            const auto segment = line.segmentAt(static_cast<std::size_t>(span.first_ordinal) + offset);
+            ASSERT_TRUE(segment.has_value());
+            const vn::math::Vec3f& first  = positions[(*segment)[0]];
+            const vn::math::Vec3f& second = positions[(*segment)[1]];
+            ++checked_segments;
+            const bool lies_on_face_boundary = std::any_of(
+              face_segments.begin(), face_segments.end(), [&](const auto& face_segment) {
+                  return (same_point(first, face_segment.first) && same_point(second, face_segment.second)) ||
+                         (same_point(first, face_segment.second) && same_point(second, face_segment.first));
+              });
+            if (!lies_on_face_boundary) {
+                ++mismatched_segments;
+            }
+        }
+    }
+
+    EXPECT_GT(checked_segments, static_cast<std::size_t>(map.edgeCount()))
+      << "the cylinder's curved edges must be discretized into multiple segments";
+    EXPECT_EQ(mismatched_segments, 0u)
+      << "each rendered edge segment must coincide with an edge of the tessellated face mesh";
 }
 
 TEST(TopologyMapTest, MatchesSpanRangesAgainstThePairedModel)

@@ -19,9 +19,11 @@ VN_MODELS_NS_BEGIN
  *   selections; it never copies geometry until `build()` creates the derived model.
  * - Node inclusion is closed over ancestors: including a node keeps the path from the root so local transforms and
  *   names remain exact. `includeSubtree()` includes a node and every reachable descendant.
- * - Entry inclusion is intersected with the entries referenced by included nodes. When no entry is named, every
- *   entry referenced by an included node is kept; when entries are named, only those are kept. Per-node entries are
- *   additive to the global entry filter and override the global triangle filter for that node and entry.
+ * - Entry inclusion is intersected with the entries referenced by included nodes. A node keeps no entries until an
+ *   entry is named for it (globally with `includeAllEntries()`/`includeEntry()`/`includeTriangle()` or per node with
+ *   `includeNodeEntry()`/`includeNodeTriangle()`); when entries are named, only those referenced by the node are kept.
+ *   Per-node entries are additive to the global entry filter and override the global triangle filter for that node
+ *   and entry.
  * - Triangle inclusion is per entry: an entry with no triangle selection keeps its whole mesh (sharing the source
  *   mesh pointer); an entry with triangle selections keeps only those triangles in a new compacted `TriangleMesh`.
  *   Two nodes that request the same source entry with the same triangle set share one derived entry.
@@ -85,7 +87,8 @@ class VN_MODELS_API ModelSubset {
      *   mesh.
      *
      * @param entry    Entry index in the source model; out-of-range indices are ignored.
-     * @param triangle Triangle ordinal inside the entry's mesh; out-of-range ordinals are ignored by `build()`.
+     * @param triangle Triangle ordinal inside the entry's mesh; out-of-range ordinals are ignored by `build()`, and an
+     *                 entry whose requested triangles are all out of range is omitted from the derived model.
      */
     void includeTriangle(std::uint32_t entry, std::uint32_t triangle);
 
@@ -111,7 +114,8 @@ class VN_MODELS_API ModelSubset {
      *
      * @param node     Node index in the source model; out-of-range indices are ignored.
      * @param entry    Entry index in the source model; out-of-range indices are ignored.
-     * @param triangle Triangle ordinal inside the entry's mesh; out-of-range ordinals are ignored by `build()`.
+     * @param triangle Triangle ordinal inside the entry's mesh; out-of-range ordinals are ignored by `build()`, and an
+     *                 entry whose requested triangles are all out of range is omitted from that node's derived model.
      */
     void includeNodeTriangle(std::uint32_t node, std::uint32_t entry, std::uint32_t triangle);
 

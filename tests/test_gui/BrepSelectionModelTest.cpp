@@ -6,8 +6,11 @@
 #include <utility>
 #include <vector>
 
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
 #include <vine/brep/Edit.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Part.hpp>
+#include <vine/brep/Topology.hpp>
 
 #include "BrepElements.hpp"
 

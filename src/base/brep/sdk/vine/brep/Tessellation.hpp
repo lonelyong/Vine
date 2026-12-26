@@ -15,8 +15,10 @@
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
+#include "Assembly.hpp"
 #include "Backend.hpp"
-#include "Source.hpp"
+#include "Body.hpp"
+#include "Part.hpp"
 #include "TopologyMap.hpp"
 
 VN_BREP_NS_BEGIN
@@ -38,7 +40,8 @@ struct TessellationOptions {
     /// Whether faces are triangulated into face chunk entries of the model.
     bool faces{ true };
 
-    /// Whether edges are discretized into line chunk entries of the model using the generic line-mesh family.
+    /// Whether edges are emitted into line chunk entries using the generic line-mesh family; when faces are
+    /// tessellated, each edge polyline reuses the boundary polygon of an adjacent face triangulation.
     bool edges{ false };
 };
 
@@ -335,7 +338,9 @@ tessellateToAssembly(const Assembly& assembly, const TessellationOptions& option
  *   span when it does not; records never store coordinates or duplicate index ranges.
  * - Edges use independent line segments (`LineMesh`, equivalent to `graphics::Topology::Lines` pairs), never a line
  *   strip, because consecutive edges must not connect across their shared endpoints and the engine has no primitive
- *   restart.
+ *   restart. When faces are tessellated, each edge's polyline is copied from the boundary polygon of an adjacent face
+ *   triangulation, so edge segments coincide with the face mesh; free edges and edge-only requests discretize the
+ *   curve with `deflection`.
  * - A face the mesher could not triangulate, or whose triangulation holds no triangle, contributes no face geometry
  *   and keeps its record without a span. An edge that discretizes to fewer than two points or produces no segment is
  *   handled the same way.

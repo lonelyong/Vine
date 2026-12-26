@@ -10,8 +10,11 @@
 
 #include <vine/Colorf.hpp>
 #include <vine/Ptr.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
+#include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brep/Topology.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>

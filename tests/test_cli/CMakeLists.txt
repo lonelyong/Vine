@@ -25,9 +25,11 @@ target_compile_definitions(${TEST_NAME} PRIVATE
 add_dependencies(${TEST_NAME}
     VnTestCli
     MeshStudioCli
+    BrepStudioCli
     vn_plugin_app_shell
     vn_plugin_demo_plugin
     vn_plugin_meshstudio
+    vn_plugin_brepstudio
     vn_plugin_gfx_backend_vk
     vn_plugin_test_plugin)
 
@@ -128,3 +130,36 @@ add_test(NAME meshstudio_cli_convert_chain
         -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_chain_in.obj
         -DOUT_STL=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_chain_out.stl
         -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioConvertChain.cmake)
+
+# The brepstudio product's console front end: the same host contract, a third product. Its command list must include
+# the headless `convert` command the product plugin registers.
+add_test(NAME brepstudio_cli_version COMMAND $<TARGET_FILE:BrepStudioCli> version)
+set_tests_properties(brepstudio_cli_version PROPERTIES
+    PASS_REGULAR_EXPRESSION "Vine BRep Studio CLI [0-9]+\\.[0-9]+\\.[0-9]+")
+
+add_test(NAME brepstudio_cli_list_commands COMMAND $<TARGET_FILE:BrepStudioCli> list-commands)
+set_tests_properties(brepstudio_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "convert")
+
+add_test(NAME brepstudio_cli_convert_usage COMMAND $<TARGET_FILE:BrepStudioCli> exec convert --help)
+set_tests_properties(brepstudio_cli_convert_usage PROPERTIES PASS_REGULAR_EXPRESSION "--format")
+
+if(VN_HAS_OCCT)
+    # A STEP fixture written by the same construction/exporter path the product reads with; the conversion test
+    # drives the real CLI and plugin command against it.
+    add_executable(BrepStepFixture brep_fixture/BrepStepFixture.cpp)
+    vn_compile_options(BrepStepFixture)
+    set_target_properties(BrepStepFixture PROPERTIES FOLDER test)
+    target_link_libraries(BrepStepFixture PRIVATE vn::Brep vn::BrepIO)
+    add_dependencies(${TEST_NAME} BrepStepFixture)
+
+    add_test(NAME brepstudio_cli_convert
+        COMMAND ${CMAKE_COMMAND}
+            -DCLI=$<TARGET_FILE:BrepStudioCli>
+            -DFIXTURE=$<TARGET_FILE:BrepStepFixture>
+            -DIN_STEP=${CMAKE_CURRENT_BINARY_DIR}/brepstudio_convert_in.step
+            -DOUT_STL=${CMAKE_CURRENT_BINARY_DIR}/brepstudio_convert_out.stl
+            -DOUT_OBJ=${CMAKE_CURRENT_BINARY_DIR}/brepstudio_convert_out.meshdata
+            -DREFUSED_TEXT=${CMAKE_CURRENT_BINARY_DIR}/brepstudio_convert_refused_text.meshdata
+            -DREFUSED_FORMAT=${CMAKE_CURRENT_BINARY_DIR}/brepstudio_convert_refused_format.meshdata
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/BrepStudioConvert.cmake)
+endif()

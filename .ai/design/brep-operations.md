@@ -222,7 +222,10 @@ flowchart LR
   `Entry::material`. A chunk budget stops a chunk before its triangle or segment budget would be exceeded; one element
   larger than the budget occupies a chunk of its own and is never split. `TessellationOptions::faces` selects face
   chunks and `TessellationOptions::edges` selects edge chunks; edge chunks use independent line-segment pairs
-  (`graphics::Topology::Lines` form), never a line strip.
+  (`graphics::Topology::Lines` form), never a line strip. When faces are tessellated, each edge polyline is taken from
+  the mesher's boundary polygon of an adjacent face triangulation, so the edge overlay lies exactly on the rendered
+  face boundary; a free edge without a face polygon, or an edge-only request with `faces == false`, falls back to
+  curve discretization.
 - The topology map lists every face and every edge of the solid in its own order, whether or not the options asked
   for that element family. Each element record optionally carries an `ElementSpan { entry, first_ordinal, count,
   bounds }`: `entry` indexes the paired model, `first_ordinal` is the first triangle (face) or segment (edge) ordinal
@@ -257,9 +260,11 @@ flowchart LR
   records in solid order with optional entry-local `ElementSpan`s. Face chunks are `TriangleMesh` blocks with
   per-face positions/indices/normals preserved (unwelded seams, face winding); edge chunks are `LineMesh` blocks of
   independent vertex-index pairs. `deflection` is the maximum distance from a face/edge to its polyline/triangles,
-  `angle` the maximum angle between normals of adjacent triangles on one surface. `options.faces` / `options.edges`
-  select which families produce chunk geometry; the other family's records remain without spans. `tessellateToMesh`
-  merges the face blocks back to back into one `TriangleMesh`.
+  `angle` the maximum angle between normals of adjacent triangles on one surface. When both families are requested,
+  edge polylines copy the mesher's face-boundary polygons instead of discretizing curves independently, so an edge
+  segment never drifts from the face triangulation it bounds. `options.faces` / `options.edges` select which families
+  produce chunk geometry; the other family's records remain without spans. `tessellateToMesh` merges the face blocks
+  back to back into one `TriangleMesh`.
 - **Constraint** (C1): the result is in the solid's own space, with no placement, scaling or transform applied.
 - **Constraint** (C2): vertices are not welded across a face seam - the two faces meeting on an edge each hold their
   own copy, because their normals differ; indices are wound by each face's own orientation.
@@ -272,6 +277,9 @@ flowchart LR
   requested geometry all yield a null result.
 - **Requirement** (R8): `edges` produces `LineMesh` chunk entries with `Lines` pairs and attaches edge
   `ElementSpan`s; multi-edge chunks never use `LineStrip`. Without `edges`, edge records still exist without spans.
+- **Requirement** (R10): When faces are tessellated, each edge polyline is the boundary polygon of an adjacent face
+  triangulation, so every drawn edge segment coincides with a face-mesh edge; free edges and edge-only requests fall
+  back to curve discretization.
 - **Acceptance** (T1): `TessellationTest` covers "capability false + null result" in a build without the backend.
 - **Acceptance** (T8): a box becomes one solid node with bounded face chunk entry/entries; `topology_map` lists six
   face and twelve edge records, face records carry spans partitioning the face triangle stream, and edge records
@@ -281,6 +289,9 @@ flowchart LR
   OpenCASCADE parameters are not exposed.
 - **Caveat** (N6): a face or edge that produced no geometry keeps its topology-map record without a span; ordinals do
   not renumber because of tessellation success or options.
+- **Caveat** (N7): An edge-only request (`faces == false`) has no face mesh to copy and discretizes the curve directly,
+  so the same edge may carry a different vertex count than in a face+edge request; when both families are requested,
+  the face mesh boundary is authoritative.
 
 ### 3.2 F2 Solid from a primitive
 
@@ -335,6 +346,8 @@ The complete contract is in the header comments; this page records ownership and
   attaches edge spans; without it, edge topology records exist without geometry.
 - **R9**: `tessellateToModel()`'s face chunk entries and `tessellateToMesh()`'s single mesh hold the same triangles per
   face: both run the one face triangulation pass (`detail::tessellateFaces`).
+- **R10**: With faces tessellated, each edge polyline is copied from an adjacent face triangulation's boundary polygon,
+  so every edge segment coincides with a face-mesh edge; free edges and edge-only requests use curve discretization.
 - **N1**: A null tessellation result is not an "error value" but a result with no output; do not use it in place of
   `hasBackend()`.
 - **N2**: `deflection` is in model units and is tied to the model's scale.
@@ -346,6 +359,8 @@ The complete contract is in the header comments; this page records ownership and
   about whether the input is valid.
 - **N6**: Topology-map face and edge ordinals follow the solid's own element order and are unaffected by which
   elements produced geometry or by `faces` / `edges`; a failed element keeps a record whose span is empty.
+- **N7**: An edge-only request discretizes curves directly, so it may have a different edge vertex count than a request
+  that tessellates faces; when faces are present, edge geometry is the face mesh boundary.
 
 ## 6. Caveats and Traps
 
@@ -427,6 +442,7 @@ The complete contract is in the header comments; this page records ownership and
 | T6 | an invalid size or an unknown type → an empty handle; `name()` is inherited | `tests/test_brep/ConstructionTest.cpp` |
 | T7 | both the tessellation and the construction cases branch on the capability, so builds with and without the backend both pass (`P6`) | `tests/test_brep` |
 | T8 | a box becomes one solid node over bounded face chunk entries paired with a topology map listing six face and twelve edge records; face spans partition the face triangle stream; edge spans exist only when `edges` is true; `compute_normals == false` leaves no normals; edge-only output yields line chunks | `Tessellation.aBoxBecomesOneSolidNodeWithFaceChunksAndATopologyMap`, `Tessellation.theOptionsReachEveryFaceChunk`, `Tessellation.withoutFacesAndEdgesNothingIsProduced`, `Tessellation.anEdgeRequestProducesLineChunksAndEdgeSpans`, `Tessellation.anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords`; no-backend and empty-shape cases are `Tessellation.aBuildWithoutABackendProducesNoModel` and `Tessellation.aSolidWithoutAShapeProducesNoModel` |
+| T9 | with faces and edges requested, every rendered edge segment coincides with an edge of the tessellated face mesh on a curved solid | `Tessellation.edgesCoincideWithTessellatedFaceBoundaries` |
 
 ## 9. Status and Evolution
 

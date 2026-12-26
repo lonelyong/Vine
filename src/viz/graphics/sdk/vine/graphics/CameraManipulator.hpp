@@ -41,19 +41,20 @@ class VN_GRAPHICS_API CameraManipulator {
      * @details
      * - The metaphors are distinct voyages of the viewpoint, so a mode is a fact about the view, not about a gesture:
      *   a drag pans in every one of them, and which button a drag uses belongs to `DragAction`.
-     * - `Orbit` is the CAD TURNTABLE: the eye travels on the orbit sphere in the world's frame, so the horizon
-     *   stays level and the elevation is clamped at the poles.
+     * - `Orbit` is the CAD TURNTABLE: the rig turns in the world's frame about the pointer anchor (or the orbit centre
+     *   for the programmatic verb), so the horizon stays level and the elevation is clamped at the poles.
      * - `FirstPerson` looks about the eye and travels with the keyboard (a walkthrough); the eye does not orbit.
-     * - `Trackball` is the FREE TUMBLE: the eye still travels on the orbit sphere, but about the PICTURE's own axes,
-     *   so the up is carried with the rotation - the picture may roll, and repeated steps may pass over the pole.
+     * - `Trackball` is the FREE TUMBLE: the rig turns about the PICTURE's own axes about the pointer anchor (or the
+     *   orbit centre for the programmatic verb), so the up is carried with the rotation - the picture may roll, and
+     *   repeated steps may pass over the pole.
      * - THE VALUES ARE PLUGIN ABI: they are spelled out, never renumbered, and a new metaphor takes the next value
      *   (`Trackball` was appended after the first two shipped).
      */
     enum class Mode : std::uint8_t
     {
-        Orbit       = 0, // Turn about the orbit centre in the world's frame (a CAD turntable: level horizon, clamped poles).
+        Orbit       = 0, // Turn in the world's frame (a CAD turntable: level horizon, clamped poles).
         FirstPerson = 1, // Look about the eye; WASD travels (a walkthrough).
-        Trackball   = 2, // Tumble about the orbit centre in the picture's frame (free: rolls, may cross the poles).
+        Trackball   = 2, // Tumble in the picture's frame (free: rolls, may cross the poles).
     };
 
     // THE VALUES ARE PLUGIN ABI: a build fails here before a moved value can reach a stored preference or a plugin.

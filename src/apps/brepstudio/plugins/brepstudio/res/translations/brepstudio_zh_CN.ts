@@ -287,5 +287,25 @@
         <source>export_mesh needs an output path</source>
         <translation>export_mesh 需要输出路径</translation>
     </message>
+    <message>
+        <source>Convert a B-rep file to a mesh file</source>
+        <translation>将 B-Rep 文件转换为网格文件</translation>
+    </message>
+    <message>
+        <source>Input B-rep file</source>
+        <translation>输入 B-Rep 文件</translation>
+    </message>
+    <message>
+        <source>Output format (defaults to the output file's extension)</source>
+        <translation>输出格式（默认由输出文件扩展名决定）</translation>
+    </message>
+    <message>
+        <source>No output format: the output path names none; pass --format</source>
+        <translation>没有输出格式：输出路径未指定格式；请传入 --format</translation>
+    </message>
+    <message>
+        <source>This format has no text variant</source>
+        <translation>该格式没有文本变体</translation>
+    </message>
 </context>
 </TS>

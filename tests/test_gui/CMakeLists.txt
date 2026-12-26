@@ -117,6 +117,7 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/UndoEditCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/RedoEditCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/ExportMeshCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/BrepConvertCommand.cpp
             # The product's Backstage contribution: the Export page binds `export_mesh` and withdraws by provider.
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepStudioBackstage.cpp
             # Its icons, addressed by resource path (see AUTORCC above).

@@ -113,17 +113,27 @@ vn::String validateAssembly(const Assembly& assembly)
                 return vn::format(u8"assembly definition {} holds occurrence {} more than once",
                                   definition->id().value(), occurrence.id.value());
             }
-            if (occurrence.part.has_value() == occurrence.assembly.has_value()) {
-                return vn::format(u8"assembly definition {} occurrence {} must target exactly one part or definition",
-                                  definition->id().value(), occurrence.id.value());
+            if (occurrence.placesPart()) {
+                const PartId target = *occurrence.part();
+                if (!target.isValid()) {
+                    return vn::format(u8"assembly definition {} occurrence {} has an invalid part target",
+                                      definition->id().value(), occurrence.id.value());
+                }
+                if (assembly.part(target) == nullptr) {
+                    return vn::format(u8"assembly definition {} occurrence {} references missing part {}",
+                                      definition->id().value(), occurrence.id.value(), target.value());
+                }
             }
-            if (occurrence.part.has_value() && assembly.part(*occurrence.part) == nullptr) {
-                return vn::format(u8"assembly definition {} occurrence {} references missing part {}",
-                                  definition->id().value(), occurrence.id.value(), occurrence.part->value());
-            }
-            if (occurrence.assembly.has_value() && assembly.definition(*occurrence.assembly) == nullptr) {
-                return vn::format(u8"assembly definition {} occurrence {} references missing definition {}",
-                                  definition->id().value(), occurrence.id.value(), occurrence.assembly->value());
+            else {
+                const AssemblyId target = *occurrence.assembly();
+                if (!target.isValid()) {
+                    return vn::format(u8"assembly definition {} occurrence {} has an invalid definition target",
+                                      definition->id().value(), occurrence.id.value());
+                }
+                if (assembly.definition(target) == nullptr) {
+                    return vn::format(u8"assembly definition {} occurrence {} references missing definition {}",
+                                      definition->id().value(), occurrence.id.value(), target.value());
+                }
             }
         }
     }
@@ -138,10 +148,10 @@ vn::String validateAssembly(const Assembly& assembly)
         }
         visit_state[definition_index] = 1u;
         for (const Occurrence& occurrence : assembly.definitions()[definition_index]->occurrences()) {
-            if (!occurrence.assembly.has_value()) {
+            if (!occurrence.placesAssembly()) {
                 continue;
             }
-            const std::optional<std::uint32_t> target = assembly.definitionIndex(*occurrence.assembly);
+            const std::optional<std::uint32_t> target = assembly.definitionIndex(*occurrence.assembly());
             if (!target.has_value() || !self(self, *target)) {
                 return false;
             }

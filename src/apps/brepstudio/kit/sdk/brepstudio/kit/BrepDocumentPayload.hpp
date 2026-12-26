@@ -5,7 +5,7 @@
 #include <vine/Object.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
 #include <vine/brep/Tessellation.hpp>
 
 namespace brepstudio::kit

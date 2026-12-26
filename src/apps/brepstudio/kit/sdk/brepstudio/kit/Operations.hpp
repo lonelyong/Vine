@@ -2,12 +2,14 @@
 
 #include <brepstudio/kit/kit_global.hpp>
 
+#include <cstddef>
 #include <filesystem>
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/meshio/MeshFormat.hpp>
 #include <vine/progress/ProgressRange.hpp>
 
 namespace brepstudio::kit
@@ -66,5 +68,86 @@ struct BREPSTUDIO_KIT_API BrepFileReadResult {
 [[nodiscard]] BREPSTUDIO_KIT_API BrepFileReadResult readBrepFile(const std::filesystem::path& file_path,
                                                                  const vn::brep::TessellationOptions& options = {},
                                                                  vn::progress::ProgressRange progress = {});
+
+/**
+ * @brief Options for the headless one-shot B-rep to mesh conversion (the `convert` command).
+ *
+ * @details
+ * - `input` is a STEP, IGES or BREP file read through the product's assembly reader; `output` is the mesh file to
+ *   create or overwrite.
+ * - `format` names the target mesh format. `MeshFormat::Unknown` lets the output file extension choose (`resolveMeshFormat()`
+ *   is the one implementation of that rule).
+ * - `text` selects the text variant for a format that offers both; a format without one has a single encoding.
+ */
+struct BREPSTUDIO_KIT_API ConvertOptions {
+    /// Input B-rep file; its extension selects the reader.
+    std::filesystem::path input;
+
+    /// Output mesh file (created or overwritten).
+    std::filesystem::path output;
+
+    /// Target mesh format; `Unknown` lets @ref output's extension decide.
+    vn::meshio::MeshFormat format{ vn::meshio::MeshFormat::Unknown };
+
+    /// Whether to use a format's text variant.
+    bool text{ false };
+};
+
+/**
+ * @brief What one headless B-rep to mesh conversion produced.
+ *
+ * @details
+ * - On success `ok` is true and `reason` is empty; on refusal `ok` is false and `reason` names the failure or the stop
+ *   in English diagnostic text.
+ * - `nodes` and `triangles` are the derived export's counts (a shared entry counts once per placement).
+ */
+struct BREPSTUDIO_KIT_API ConvertResult {
+    /// Whether the input was converted and the output file was written.
+    bool ok{ false };
+
+    /// Why the conversion was refused or cancelled; empty on success.
+    vn::String reason;
+
+    /// Number of nodes in the derived export model.
+    std::size_t nodes{ 0 };
+
+    /// Number of placed triangles written (a shared entry counts once per placement).
+    std::size_t triangles{ 0 };
+};
+
+/**
+ * @brief Resolves the mesh format a conversion writes.
+ *
+ * @details
+ * - An explicit `options.format` wins over the output extension; `MeshFormat::Unknown` asks the extension. This is
+ *   the ONE implementation of that rule, called by `convertBrepFile()` and by the command that reports the format.
+ *
+ * @param options Conversion options; only @p format and @p output are read.
+ * @return The format to write, or `MeshFormat::Unknown` when neither names a writable format.
+ */
+[[nodiscard]] BREPSTUDIO_KIT_API vn::meshio::MeshFormat resolveMeshFormat(const ConvertOptions& options);
+
+/**
+ * @brief Reads a B-rep file and writes its derived triangle geometry as a mesh file.
+ *
+ * @details
+ * - This is the `convert` command's body: it composes `readBrepFile()` with `exportMesh()` and the default all-scope
+ *   export. The file is read through the product's assembly reader and projected with the default tessellation
+ *   options (edges are not requested because mesh formats carry triangles); the derived export model is temporary and
+ *   never installed into a document.
+ * - Conversion is a derived mesh artifact, not a round-trip save: STEP/IGES/BREP structure, names, shared definitions
+ *   and edits are not written back to a B-rep format.
+ * - Progress is one scale with two bands: the read owns `[0, 0.9)` and the export owns the rest; a stop is observed
+ *   before the read, through the read's own range and before the write, and a stopped run writes no file. A stop
+ *   answers `ok == false` with the cancellation diagnostic.
+ * - Missing paths, an unresolved format, a read failure or a write failure answer `ok == false` with the reason and
+ *   leave no partial value in the result.
+ *
+ * @param options  Input, output, format, encoding.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return Success with written counts, or a refusal with a reason.
+ */
+[[nodiscard]] BREPSTUDIO_KIT_API ConvertResult convertBrepFile(const ConvertOptions& options,
+                                                               vn::progress::ProgressRange progress = {});
 
 } // namespace brepstudio::kit

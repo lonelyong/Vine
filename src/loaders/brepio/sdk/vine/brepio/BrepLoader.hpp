@@ -8,7 +8,8 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Part.hpp>
 #include <vine/crypto/ByteSequenceFingerprint.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/io/IoError.hpp>

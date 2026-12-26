@@ -193,8 +193,10 @@ face is not a node, a B-rep element needs its own address and its own displaying
   needed for hierarchy. The chunk budget is measured against draw count and rebuild cost; it is not the mesh
   format's vertex count and it does not split an element record. Vertices are not welded across face seams
   (`brep-operations.md` `C2`); each face's triangle count and winding are unchanged (`R6`). `options.edges`
-  discretizes edges into `LineMesh` chunks of independent `Lines` pairs; without it, the topology map's edge table
-  still lists every edge with no `ElementSpan`.
+  produces `LineMesh` chunks of independent `Lines` pairs; when faces are tessellated, each edge's polyline is the
+  boundary polygon of an adjacent face triangulation, so the edge overlay lies exactly on the rendered face boundary
+  instead of a second curve discretization (`brep-operations.md` `R10`). Without `options.edges`, the topology map's
+  edge table still lists every edge with no `ElementSpan`.
 
 ### 2.5 A placement is the draw unit of a chunk entry
 
@@ -469,7 +471,8 @@ face is not a node, a B-rep element needs its own address and its own displaying
   policy are the same as `tessellateToMesh()` produces today. Edge chunks use `models::LineMesh` with
   `graphics::Topology::Lines` segment pairs (indexed when one edge's nodes are shared by its segments); a chunk
   containing several edges never uses `LineStrip`, because it would connect across edges and the engine has no
-  primitive restart.
+  primitive restart. When faces are tessellated, each edge's polyline comes from the same face-mesh boundary polygon,
+  so the line overlay cannot drift from the rendered faces.
 - **Constraints** (C4, C8): chunks are entries with contiguous buffers; extraction does not create per-face nodes
   or per-face meshes; edge chunks use the generic line-mesh family.
 - **Requirements** (R6, R8): the surface triangles per face match the direct tessellation; edge output is produced
@@ -818,7 +821,7 @@ triangle BVH build. Thresholds are recorded with that benchmark, not invented in
 | --- | --- | --- |
 | T1 | Generic `Model` stays topology-free; existing topology-less loaders/exporters/`SceneBuild` tests unchanged; product part count does not count chunks | `tests/test_meshio`, `tests/test_graphics/SceneBuildTest.cpp`, `tests/test_gui/MeshStudioStepTest.cpp` (`AReadStepModelCarriesChunksAndATopologyMap`) |
 | T2 | Topology map covers all face/edge ordinals and pairs with one document slot; tessellated records resolve to expected `ElementSpan`s; untessellated records have no span; a map that does not fit the paired model is discarded at the document door | `tests/test_brep/TessellationTest.cpp` (`TopologyMapTest.MatchesSpanRangesAgainstThePairedModel`), `tests/test_gui/BrepSelectionTest.cpp` (`AStructuralMismatchDiscardsTheTopologyMapAtTheDocumentDoor`) |
-| T3 | B-rep tessellation emits one solid node and bounded chunk entries; no per-face node/mesh; per-face triangle counts match direct mesh; edge chunks use `Lines` pairs | `tests/test_brep/TessellationTest.cpp` |
+| T3 | B-rep tessellation emits one solid node and bounded chunk entries; no per-face node/mesh; per-face triangle counts match direct mesh; edge chunks use `Lines` pairs and coincide with face-mesh boundaries when both families are tessellated | `tests/test_brep/TessellationTest.cpp` (`Tessellation.edgesCoincideWithTessellatedFaceBoundaries`) |
 | T4 | Large fixture has geometry leaves bounded by chunk placements and draw count bounded; a hit resolves to the owning face; shared entry placements map to one element and two placement highlight states; 200,000 faces + 200,000 edges select and plan by placement | `tests/test_gui/BrepSelectionTest.cpp`, `tests/test_gui/ModelElementsTest.cpp` (`TwoHundredThousandFacesAndEdgesSelectAndPlanByPlacement`); 200k draw-count benchmark remains open |
 | T5 | Partial face/edge selection with one active selection domain and mixed retained bitsets; a topology-backed model opens in Face while losing the map returns to Part; selection-domain chords and the structure-panel combo switch domains and update the selection readout; selecting an element and a selected part are mutually exclusive; `Ctrl+A` selects active domain's visible elements; hiding an element's last visible placement removes it from selection; selection survives a `Preserve` edit/scene rebuild while the topology map is valid and clears when the map is replaced or invalidated | `tests/test_gui/BrepSelectionTest.cpp` (`ATopologyBackedModelOpensInFaceAndLosingTheMapReturnsToPart`, `SelectionDomainChordsSwitchTheActiveDomainAndKeepFaceAndEdgeSetsTogether`, `TheStructurePanelShowsAndSwitchesTheSelectionDomainAndReadout`, `SelectingAnElementAndASelectedPartAreMutuallyExclusive`, `ARevisionPreservingEditKeepsSelectionWhileInvalidationDropsIt`), `tests/test_gui/ModelSelectionTest.cpp`, `tests/test_gui/ModelElementsTest.cpp` |
 | T6 | `Ctrl+A` over faces and edges adds no overlay and recolours all visible placements by material switch; one-face selection adds one partial overlay; near-full partial selection coalesces contiguous spans; culling/alpha are inherited from the base material; split face/edge scenes carry the face depth offset and edge `LessEqual` non-writing depth state | `tests/test_gui/BrepSelectionTest.cpp` (`VisibleEdgesDrawOverFacesWhileHiddenEdgesStayOccluded`), `tests/test_gui/ModelElementsTest.cpp` (`SelectionAndHighlightPlanKeepSharedPlacementsIndependent`, `TwoHundredThousandFacesAndEdgesSelectAndPlanByPlacement`) |

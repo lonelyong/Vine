@@ -10,10 +10,13 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/brep/Address.hpp>
-#include <vine/brep/Edit.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
 #include <vine/brep/Construction.hpp>
+#include <vine/brep/Edit.hpp>
+#include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brep/Topology.hpp>
 #include <vine/brep/TopologyMap.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
@@ -82,12 +85,12 @@ vn::sptr<const Assembly> twoInstanceAssembly(const vn::sptr<const Body>& body)
     }
     const auto                      part = oneBodyPart(body);
     std::vector<Occurrence>         occurrences(2u);
-    occurrences[0].id    = OccurrenceId(1u);
-    occurrences[0].name  = vn::String::fromUtf8("first");
-    occurrences[0].part  = part->id();
-    occurrences[1].id    = OccurrenceId(2u);
-    occurrences[1].name  = vn::String::fromUtf8("second");
-    occurrences[1].part  = part->id();
+    occurrences[0].id     = OccurrenceId(1u);
+    occurrences[0].name   = vn::String::fromUtf8("first");
+    occurrences[0].target = part->id();
+    occurrences[1].id     = OccurrenceId(2u);
+    occurrences[1].name   = vn::String::fromUtf8("second");
+    occurrences[1].target = part->id();
     occurrences[1].transform.element(0, 3) = 10.0;
 
     const auto root = vn::make_shared<AssemblyDefinition>(
@@ -105,9 +108,9 @@ vn::sptr<const Assembly> singleBodyAssembly(const vn::sptr<const Body>& body, co
     }
     const auto part = oneBodyPart(body, part_id);
     std::vector<Occurrence> occurrences(1u);
-    occurrences[0].id   = OccurrenceId(1u);
-    occurrences[0].name = vn::String::fromUtf8("instance");
-    occurrences[0].part = part_id;
+    occurrences[0].id     = OccurrenceId(1u);
+    occurrences[0].name   = vn::String::fromUtf8("instance");
+    occurrences[0].target = part_id;
     const auto root = vn::make_shared<AssemblyDefinition>(
       AssemblyId(1u), vn::String::fromUtf8("root"), std::move(occurrences));
     std::vector<vn::sptr<const Part>> parts{ part };
@@ -783,19 +786,19 @@ TEST(BrepSourceTest, TessellateAssemblyExpandsSharedSubassemblyDefinitionsWithUn
     const auto part = oneBodyPart(body);
 
     std::vector<Occurrence> sub_occurrences(1u);
-    sub_occurrences[0].id   = OccurrenceId(4u);
-    sub_occurrences[0].name = vn::String::fromUtf8("component");
-    sub_occurrences[0].part = part->id();
+    sub_occurrences[0].id     = OccurrenceId(4u);
+    sub_occurrences[0].name   = vn::String::fromUtf8("component");
+    sub_occurrences[0].target = part->id();
     const auto sub = vn::make_shared<AssemblyDefinition>(
       AssemblyId(2u), vn::String::fromUtf8("sub"), std::move(sub_occurrences));
 
     std::vector<Occurrence> root_occurrences(2u);
     root_occurrences[0].id       = OccurrenceId(1u);
     root_occurrences[0].name     = vn::String::fromUtf8("left");
-    root_occurrences[0].assembly = sub->id();
+    root_occurrences[0].target   = sub->id();
     root_occurrences[1].id       = OccurrenceId(2u);
     root_occurrences[1].name     = vn::String::fromUtf8("right");
-    root_occurrences[1].assembly = sub->id();
+    root_occurrences[1].target   = sub->id();
     root_occurrences[1].transform.element(0, 3) = 10.0;
     const auto root = vn::make_shared<AssemblyDefinition>(
       AssemblyId(1u), vn::String::fromUtf8("root"), std::move(root_occurrences));
@@ -847,21 +850,20 @@ TEST(BrepSourceTest, TessellateAssemblyRejectsMalformedGraphs)
       AssemblyId(2u), std::vector<vn::sptr<const AssemblyDefinition>>{}, std::vector<vn::sptr<const Part>>{ part });
     EXPECT_EQ(tessellateToAssembly(*no_root), nullptr);
 
-    // An occurrence with both targets set is invalid.
-    Occurrence both;
-    both.id       = OccurrenceId(1u);
-    both.part     = part->id();
-    both.assembly = AssemblyId(2u);
-    const auto both_def = vn::make_shared<AssemblyDefinition>(
-      AssemblyId(2u), vn::String(), std::vector<Occurrence>{ both });
-    const auto both_assembly = vn::make_shared<Assembly>(
-      both_def->id(), std::vector<vn::sptr<const AssemblyDefinition>>{ both_def }, std::vector<vn::sptr<const Part>>{ part });
-    EXPECT_EQ(tessellateToAssembly(*both_assembly), nullptr);
+    // A default-constructed target holds an invalid PartId and is refused; an occurrence can never set both kinds.
+    Occurrence invalid_target;
+    invalid_target.id = OccurrenceId(1u);
+    const auto invalid_def = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(2u), vn::String(), std::vector<Occurrence>{ invalid_target });
+    const auto invalid_assembly = vn::make_shared<Assembly>(
+      invalid_def->id(), std::vector<vn::sptr<const AssemblyDefinition>>{ invalid_def },
+      std::vector<vn::sptr<const Part>>{ part });
+    EXPECT_EQ(tessellateToAssembly(*invalid_assembly), nullptr);
 
     // A missing referenced part is refused.
     Occurrence missing_part;
-    missing_part.id   = OccurrenceId(1u);
-    missing_part.part = PartId(99u);
+    missing_part.id     = OccurrenceId(1u);
+    missing_part.target = PartId(99u);
     const auto missing_def = vn::make_shared<AssemblyDefinition>(
       AssemblyId(2u), vn::String(), std::vector<Occurrence>{ missing_part });
     const auto missing_assembly = vn::make_shared<Assembly>(
@@ -871,11 +873,11 @@ TEST(BrepSourceTest, TessellateAssemblyRejectsMalformedGraphs)
 
     // A cycle in the product definition graph is refused.
     std::vector<Occurrence> a_occurrences(1u);
-    a_occurrences[0].id       = OccurrenceId(1u);
-    a_occurrences[0].assembly = AssemblyId(2u);
+    a_occurrences[0].id     = OccurrenceId(1u);
+    a_occurrences[0].target = AssemblyId(2u);
     std::vector<Occurrence> b_occurrences(1u);
-    b_occurrences[0].id       = OccurrenceId(1u);
-    b_occurrences[0].assembly = AssemblyId(1u);
+    b_occurrences[0].id     = OccurrenceId(1u);
+    b_occurrences[0].target = AssemblyId(1u);
     const auto cycle_a = vn::make_shared<AssemblyDefinition>(AssemblyId(1u), vn::String(), std::move(a_occurrences));
     const auto cycle_b = vn::make_shared<AssemblyDefinition>(AssemblyId(2u), vn::String(), std::move(b_occurrences));
     const auto cyclic = vn::make_shared<Assembly>(
@@ -903,10 +905,10 @@ TEST(BrepSourceTest, AssemblyEditReplacesMultipleBodiesInOneSnapshot)
       PartId(2u), vn::String::fromUtf8("other"), std::vector<vn::sptr<const Body>>{ other });
 
     std::vector<Occurrence> root_occurrences(2u);
-    root_occurrences[0].id   = OccurrenceId(1u);
-    root_occurrences[0].part = PartId(1u);
-    root_occurrences[1].id   = OccurrenceId(2u);
-    root_occurrences[1].part = PartId(2u);
+    root_occurrences[0].id     = OccurrenceId(1u);
+    root_occurrences[0].target = PartId(1u);
+    root_occurrences[1].id     = OccurrenceId(2u);
+    root_occurrences[1].target = PartId(2u);
     const auto root = vn::make_shared<AssemblyDefinition>(
       AssemblyId(1u), vn::String::fromUtf8("root"), std::move(root_occurrences));
     const Assembly base(root->id(), std::vector<vn::sptr<const AssemblyDefinition>>{ root },
@@ -955,9 +957,9 @@ TEST(BrepSourceTest, AssemblyEditStagesPartAndDefinitionStructureChanges)
     const auto part_one = oneBodyPart(body, PartId(1u));
 
     std::vector<Occurrence> root_occurrences(1u);
-    root_occurrences[0].id   = OccurrenceId(1u);
-    root_occurrences[0].name = vn::String::fromUtf8("one");
-    root_occurrences[0].part = part_one->id();
+    root_occurrences[0].id     = OccurrenceId(1u);
+    root_occurrences[0].name   = vn::String::fromUtf8("one");
+    root_occurrences[0].target = part_one->id();
     const auto root = vn::make_shared<AssemblyDefinition>(
       AssemblyId(1u), vn::String::fromUtf8("root"), std::move(root_occurrences));
     const Assembly base(root->id(), std::vector<vn::sptr<const AssemblyDefinition>>{ root },
@@ -971,12 +973,12 @@ TEST(BrepSourceTest, AssemblyEditStagesPartAndDefinitionStructureChanges)
       PartId(2u), vn::String::fromUtf8("two"), std::vector<vn::sptr<const Body>>{ body_two });
 
     std::vector<Occurrence> expanded_occurrences(2u);
-    expanded_occurrences[0].id   = OccurrenceId(1u);
-    expanded_occurrences[0].name = vn::String::fromUtf8("one");
-    expanded_occurrences[0].part = PartId(1u);
-    expanded_occurrences[1].id   = OccurrenceId(2u);
-    expanded_occurrences[1].name = vn::String::fromUtf8("two");
-    expanded_occurrences[1].part = PartId(2u);
+    expanded_occurrences[0].id     = OccurrenceId(1u);
+    expanded_occurrences[0].name   = vn::String::fromUtf8("one");
+    expanded_occurrences[0].target = PartId(1u);
+    expanded_occurrences[1].id     = OccurrenceId(2u);
+    expanded_occurrences[1].name   = vn::String::fromUtf8("two");
+    expanded_occurrences[1].target = PartId(2u);
     const auto expanded_root = vn::make_shared<AssemblyDefinition>(
       AssemblyId(1u), vn::String::fromUtf8("expanded"), std::move(expanded_occurrences));
 
@@ -1000,9 +1002,9 @@ TEST(BrepSourceTest, AssemblyEditStagesPartAndDefinitionStructureChanges)
     EXPECT_EQ(base.definition(AssemblyId(1u)), root.get());
 
     std::vector<Occurrence> sub_occurrences(1u);
-    sub_occurrences[0].id   = OccurrenceId(1u);
-    sub_occurrences[0].name = vn::String::fromUtf8("only");
-    sub_occurrences[0].part = part_two->id();
+    sub_occurrences[0].id     = OccurrenceId(1u);
+    sub_occurrences[0].name   = vn::String::fromUtf8("only");
+    sub_occurrences[0].target = part_two->id();
     const auto sub = vn::make_shared<AssemblyDefinition>(
       AssemblyId(2u), vn::String::fromUtf8("sub"), std::move(sub_occurrences));
 
@@ -1123,11 +1125,11 @@ TEST(BrepSourceTest, AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation)
     }
     {
         std::vector<Occurrence> second_occurrences(1u);
-        second_occurrences[0].id       = OccurrenceId(1u);
-        second_occurrences[0].assembly = AssemblyId(3u);
+        second_occurrences[0].id     = OccurrenceId(1u);
+        second_occurrences[0].target = AssemblyId(3u);
         std::vector<Occurrence> third_occurrences(1u);
-        third_occurrences[0].id       = OccurrenceId(1u);
-        third_occurrences[0].assembly = AssemblyId(2u);
+        third_occurrences[0].id     = OccurrenceId(1u);
+        third_occurrences[0].target = AssemblyId(2u);
         const auto second = vn::make_shared<AssemblyDefinition>(
           AssemblyId(2u), vn::String::fromUtf8("second"), std::move(second_occurrences));
         const auto third = vn::make_shared<AssemblyDefinition>(

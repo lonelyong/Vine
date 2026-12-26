@@ -13,9 +13,12 @@
 #include <vine/String.hpp>
 #include <vine/appfw/ContentDocument.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
 #include <vine/brep/Edit.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brep/Topology.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/models/Model.hpp>
 
@@ -444,11 +447,11 @@ class BrepDocument : public vn::appfw::ContentDocument {
                 }
                 std::size_t total = 0u;
                 for (const vn::brep::Occurrence& occurrence : definition->occurrences()) {
-                    if (occurrence.part.has_value()) {
+                    if (occurrence.placesPart()) {
                         ++total;
                     }
-                    else if (occurrence.assembly.has_value()) {
-                        total += self(self, *occurrence.assembly);
+                    else if (occurrence.placesAssembly()) {
+                        total += self(self, *occurrence.assembly());
                     }
                 }
                 definition_occurrences.emplace(id.value(), total);

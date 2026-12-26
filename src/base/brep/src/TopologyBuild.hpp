@@ -7,7 +7,7 @@
 
 #include <vine/String.hpp>
 #include <vine/brep/Edit.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Topology.hpp>
 
 #if defined(VN_BREP_HAS_OCCT)
 #    include <NCollection_DataMap.hxx>

@@ -619,7 +619,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 
 - The former `model-viewer` product is now `meshstudio` (display name `Vine Mesh Studio`); its product plugin and C++ namespace are `meshstudio`.
 - The MeshStudio plugin keeps its UUID. `AppConfig::name` remains `Vine`; only the product-scoped plugin root and disable preference use the new ID.
-- `robotstudio` and `brepstudio` are product roots only; neither has a front end or plugin yet.
+- `brepstudio` now has GUI and console (`brepstudio-cli`) front ends, a kit and its product plugin; `robotstudio` has its GUI front end, kit and product plugin.
 
 
 ## Display request: recipe and style (2026-12-03, decided)

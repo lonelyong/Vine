@@ -25,12 +25,16 @@
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
-#include <vine/brep/Edit.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
 #include <vine/brep/Construction.hpp>
+#include <vine/brep/Edit.hpp>
+#include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brep/Topology.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
+#include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Scene.hpp>
@@ -49,6 +53,7 @@
 #include "BrepStructurePanel.hpp"
 #include "commands/DeleteFaceCommand.hpp"
 #include "commands/BrepFrameSelectionCommand.hpp"
+#include "commands/BrepConvertCommand.hpp"
 #include "commands/ExportMeshCommand.hpp"
 #include "commands/RedoEditCommand.hpp"
 #include "commands/BrepReloadDocumentCommand.hpp"
@@ -83,9 +88,9 @@ BoxScene makeBoxScene(const int instance_count, const double spacing = 4.0)
     occurrences.reserve(static_cast<std::size_t>(instance_count));
     for (int index = 0; index < instance_count; ++index) {
         vn::brep::Occurrence occurrence;
-        occurrence.id   = vn::brep::OccurrenceId(static_cast<std::uint64_t>(index + 1));
-        occurrence.name = vn::String::fromUtf8(index == 0 ? "first" : "second");
-        occurrence.part = part->id();
+        occurrence.id     = vn::brep::OccurrenceId(static_cast<std::uint64_t>(index + 1));
+        occurrence.name   = vn::String::fromUtf8(index == 0 ? "first" : "second");
+        occurrence.target = part->id();
         if (instance_count > 1) {
             occurrence.transform.element(0, 3) =
               (static_cast<double>(index) - (static_cast<double>(instance_count) - 1.0) / 2.0) * spacing;
@@ -120,20 +125,20 @@ BoxScene makeSharedSubassemblyScene()
                                                           std::vector<vn::sptr<const vn::brep::Body>>{ body });
 
     vn::brep::Occurrence leaf;
-    leaf.id   = vn::brep::OccurrenceId(4u);
-    leaf.name = vn::String::fromUtf8("leaf");
-    leaf.part = part->id();
+    leaf.id     = vn::brep::OccurrenceId(4u);
+    leaf.name   = vn::String::fromUtf8("leaf");
+    leaf.target = part->id();
     const auto sub = vn::make_shared<vn::brep::AssemblyDefinition>(
       vn::brep::AssemblyId(2u), vn::String::fromUtf8("subassembly"), std::vector<vn::brep::Occurrence>{ leaf });
 
     std::vector<vn::brep::Occurrence> root_occurrences(2u);
     root_occurrences[0].id       = vn::brep::OccurrenceId(1u);
     root_occurrences[0].name     = vn::String::fromUtf8("left");
-    root_occurrences[0].assembly = sub->id();
+    root_occurrences[0].target   = sub->id();
     root_occurrences[0].transform.element(0, 3) = -2.0;
     root_occurrences[1].id       = vn::brep::OccurrenceId(2u);
     root_occurrences[1].name     = vn::String::fromUtf8("right");
-    root_occurrences[1].assembly = sub->id();
+    root_occurrences[1].target   = sub->id();
     root_occurrences[1].transform.element(0, 3) = 2.0;
     const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
       vn::brep::AssemblyId(1u), vn::String::fromUtf8("assembly"), std::move(root_occurrences));
@@ -202,6 +207,22 @@ class BrepStudioFixture {
           documents_.openFormat(vn::String(BrepDocument::kTypeId), vn::String(format), vn::appfw::fileSource(path)));
         attachView();
         return document_;
+    }
+
+    static std::pair<double, double> projectToPixels(const vn::graphics::Camera& camera, const vn::math::Vec3d& point,
+                                                     const double width, const double height)
+    {
+        const vn::math::Vec3d eye      = camera.eye();
+        const vn::math::Vec3d fwd      = (camera.target() - eye).normalized();
+        const vn::math::Vec3d right    = fwd.cross(camera.up()).normalized();
+        const vn::math::Vec3d up       = right.cross(fwd).normalized();
+        const vn::math::Vec3d d        = point - eye;
+        const double          depth    = d.dot(fwd);
+        const double          tan_half = std::tan(*camera.fieldOfView() * vn::math::DEG_TO_RAD * 0.5);
+        const double          aspect   = camera.aspect();
+        const double          ndc_x    = d.dot(right) / (depth * tan_half * aspect);
+        const double          ndc_y    = d.dot(up) / (depth * tan_half);
+        return { (ndc_x * 0.5 + 0.5) * width, (0.5 - ndc_y * 0.5) * height };
     }
 
     static void click(BrepRenderView& view, const double x, const double y,
@@ -357,6 +378,49 @@ TEST(BrepStudioTest, AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight
     EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), document->faceCount());
     EXPECT_EQ(BrepStudioFixture::geometryCount(*scene), 1u) << "Ctrl+A creates no per-element overlay";
     EXPECT_EQ(BrepStudioFixture::warmGeometries(*scene), 1) << "the all-selected placement switches material";
+}
+
+TEST(BrepStudioTest, LeftDragRotatesAboutThePickedPoint)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    ASSERT_NE(fixture.scene_view_, nullptr);
+    const auto camera = fixture.scene_view_->camera();
+    ASSERT_NE(camera, nullptr);
+    auto* manipulator = dynamic_cast<vn::graphics::OrbitCameraManipulator*>(fixture.scene_view_->manipulator());
+    ASSERT_NE(manipulator, nullptr);
+
+    const std::optional<vn::math::Vec3d> hit = manipulator->pickAt(200.0, 200.0);
+    ASSERT_TRUE(hit.has_value()) << "the box face must cover the centre pixel";
+    const vn::math::Vec3d anchor = *hit;
+    const auto            before = BrepStudioFixture::projectToPixels(*camera, anchor, 400.0, 400.0);
+    const vn::math::Vec3d eye0   = camera->eye();
+
+    vn::windowing::MouseEvent press;
+    press.button  = vn::windowing::MouseButton::Left;
+    press.x       = 200.0;
+    press.y       = 200.0;
+    press.pressed = true;
+    fixture.scene_view_->pushEvent(press);
+
+    vn::windowing::MouseEvent move;
+    move.x = 260.0;
+    move.y = 170.0;
+    fixture.scene_view_->pushEvent(move);
+
+    vn::windowing::MouseEvent release = press;
+    release.x       = 260.0;
+    release.y       = 170.0;
+    release.pressed = false;
+    fixture.scene_view_->pushEvent(release);
+
+    const auto after = BrepStudioFixture::projectToPixels(*camera, anchor, 400.0, 400.0);
+    EXPECT_NEAR(after.first, before.first, 1e-5) << "the grabbed face point stays under the cursor";
+    EXPECT_NEAR(after.second, before.second, 1e-5) << "the grabbed face point stays under the cursor";
+    EXPECT_GT((camera->eye() - eye0).length(), 0.1) << "the drag rotates the view";
+    EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 0u) << "a drag is navigation, not a click";
 }
 
 TEST(BrepStudioTest, HiddenPlacementsAreNotPickableAndBecomePickableWhenShown)
@@ -994,4 +1058,65 @@ TEST(BrepStudioTest, ExportMeshCommandExportsSelectedOccurrenceBodyAndFace)
     std::filesystem::remove(occurrence_path, ignored);
     std::filesystem::remove(body_path, ignored);
     std::filesystem::remove(face_path, ignored);
+}
+
+
+TEST(BrepStudioTest, ConvertCommandConvertsStepToRequestedMeshFormatAndRefusesInvalidEncoding)
+{
+    const vn::sptr<vn::models::BrepShape> shape = vn::brep::makeBrep(vn::models::Box(2.0f, 2.0f, 2.0f));
+    if (shape == nullptr) {
+        GTEST_SKIP() << "a B-rep conversion needs the backend";
+    }
+
+    const std::filesystem::path step_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_command.step";
+    const std::filesystem::path stl_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_command.stl";
+    const std::filesystem::path obj_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_command.meshdata";
+    const std::filesystem::path refused_path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_command_refused.meshdata";
+    std::error_code ignored;
+    std::filesystem::remove(step_path, ignored);
+    std::filesystem::remove(stl_path, ignored);
+    std::filesystem::remove(obj_path, ignored);
+    std::filesystem::remove(refused_path, ignored);
+
+    vn::brepio::BrepExporter exporter;
+    ASSERT_EQ(exporter.exportAs(*shape, vn::brepio::BrepFormat::Step, step_path), vn::io::IoError::Ok);
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<BrepConvertCommand>(vn::String(u8"convert")));
+    const vn::appfw::CommandTarget target;
+    const auto run = [&](const std::filesystem::path& output, const vn::String& extra) {
+        const vn::String line = vn::String(step_path.u8string()) + vn::String(u8" ") +
+                                vn::String(output.u8string()) + extra;
+        return commands.executeCommandAndWait(vn::String(u8"convert"),
+                                              vn::appfw::CommandArguments(vn::appfw::tokenizeCommandLine(line)), target);
+    };
+
+    const auto stl_result = run(stl_path, vn::String(u8" --encoding text"));
+    EXPECT_EQ(stl_result.status(), vn::appfw::CommandStatus::Success) << stl_result.message().as_std_str();
+    ASSERT_TRUE(std::filesystem::exists(stl_path));
+    {
+        vn::meshio::MeshLoader::Options options;
+        options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
+        vn::meshio::MeshLoader loader(options);
+        auto                   loaded = loader.loadMerged(stl_path);
+        ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
+        EXPECT_EQ(loaded.value()->triangleCount(), 12u) << "a box has six faces, two triangles each";
+    }
+
+    const auto obj_result = run(obj_path, vn::String(u8" --format obj"));
+    EXPECT_EQ(obj_result.status(), vn::appfw::CommandStatus::Success);
+    EXPECT_TRUE(std::filesystem::exists(obj_path)) << "the explicit format overrides the unknown extension";
+
+    const auto refused_result = run(refused_path, vn::String(u8" --format obj --encoding text"));
+    EXPECT_EQ(refused_result.status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_FALSE(std::filesystem::exists(refused_path)) << "a refused encoding writes nothing";
+
+    std::filesystem::remove(step_path, ignored);
+    std::filesystem::remove(stl_path, ignored);
+    std::filesystem::remove(obj_path, ignored);
+    std::filesystem::remove(refused_path, ignored);
 }

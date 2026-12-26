@@ -1,0 +1,23 @@
+#include <vine/String.hpp>
+
+#include <vine/apps/BuildProductId.hpp>
+#include <vine/apps/ProductIdentity.hpp>
+#include <vine/apps/ProductRun.hpp>
+
+namespace apps = vn::apps;
+
+int main(int argc, char** argv)
+{
+    // BRep Studio's console front end: the same product as the GUI front end (the id comes from the product root one
+    // directory up), so a product plugin installed once serves both. The shared identity and the standard console boot
+    // - pre-boot --version / --help, crash identity, host, log level, exit codes - live in the app-support unit; this
+    // translation unit states only what THIS front end is.
+    return apps::runCliFrontEnd(
+        apps::productConfig(apps::ProductIdentity{
+            .display_name = u8"Vine BRep Studio CLI",
+            .product_id   = vn::String::fromUtf8(apps::kProductId),
+            .description  = u8"Vine B-rep conversion",
+        }),
+        argc,
+        argv);
+}

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
 #include <unordered_set>
@@ -154,7 +155,22 @@ MeshExportModelResult buildMeshExportModel(const vn::brep::Assembly& assembly,
         break;
     }
     case MeshExportScope::Selected: {
-        bool has_selection = false;
+        struct FaceSelection {
+            std::uint32_t node{ 0 };
+            std::uint32_t entry{ 0 };
+            std::uint32_t first_triangle{ 0 };
+            std::uint32_t triangle_count{ 0 };
+        };
+        struct BodySelection {
+            std::uint32_t              node{ 0 };
+            std::vector<std::uint32_t> entries;
+        };
+
+        std::vector<FaceSelection> faces;
+        std::vector<BodySelection> bodies;
+        std::vector<std::uint32_t> occurrence_nodes;
+        bool                       has_selection = false;
+
         for (const vn::brep::ElementAddress& face : options.selection.faces) {
             if (face.kind != vn::brep::ElementKind::Face) {
                 result.reason = vn::String::fromUtf8("only face elements can be exported as a mesh");
@@ -192,11 +208,7 @@ MeshExportModelResult buildMeshExportModel(const vn::brep::Assembly& assembly,
                 result.reason = vn::String::fromUtf8("the selected face span does not fit the display model");
                 return result;
             }
-            subset.includeNode(node);
-            subset.includeNodeEntry(node, span.entry);
-            for (std::uint32_t offset = 0u; offset < span.count; ++offset) {
-                subset.includeNodeTriangle(node, span.entry, span.first_ordinal + offset);
-            }
+            faces.push_back(FaceSelection{ node, span.entry, span.first_ordinal, span.count });
             has_selection = true;
         }
 
@@ -206,12 +218,14 @@ MeshExportModelResult buildMeshExportModel(const vn::brep::Assembly& assembly,
             if (!resolveBodyOwner(assembly, topology, owner, node, body_record, result.reason)) {
                 return result;
             }
-            subset.includeNode(node);
+            BodySelection selection;
+            selection.node = node;
             for (const std::uint32_t entry : body_record->entries) {
                 if (entry < model.meshes().size() && isFaceEntry(model.meshes()[entry])) {
-                    subset.includeNodeEntry(node, entry);
+                    selection.entries.push_back(entry);
                 }
             }
+            bodies.push_back(std::move(selection));
             has_selection = true;
         }
 
@@ -221,15 +235,65 @@ MeshExportModelResult buildMeshExportModel(const vn::brep::Assembly& assembly,
                 result.reason = vn::String::fromUtf8("the selected occurrence is not in the current projection");
                 return result;
             }
-            subset.includeSubtree(*node);
+            occurrence_nodes.push_back(*node);
             has_selection = true;
         }
         if (!has_selection) {
             result.reason = vn::String::fromUtf8("nothing is selected");
             return result;
         }
-        if (!options.selection.occurrences.empty()) {
-            includeAllFaceEntries(subset, model);
+
+        // A selected occurrence includes its whole subtree, so its nodes take no per-node body/face filter: an
+        // additive selection of an occurrence and one of its faces/bodies must keep the whole occurrence, not narrow
+        // it to the narrower item. Likewise a selected body keeps whole body entries, so faces on that body are
+        // already covered. Only the narrowest uncovered selection becomes a per-node filter.
+        std::vector<bool>                          whole_nodes(model.nodes().size(), false);
+        std::map<std::uint32_t, std::vector<std::uint32_t>> body_entries;
+        for (const std::uint32_t root_node : occurrence_nodes) {
+            subset.includeSubtree(root_node);
+            std::vector<std::uint32_t> stack{ root_node };
+            while (!stack.empty()) {
+                const std::uint32_t node = stack.back();
+                stack.pop_back();
+                if (node >= model.nodes().size() || whole_nodes[node]) {
+                    continue;
+                }
+                whole_nodes[node] = true;
+                for (const std::uint32_t entry : model.nodes()[node].meshes) {
+                    if (entry < model.meshes().size() && isFaceEntry(model.meshes()[entry])) {
+                        subset.includeNodeEntry(node, entry);
+                    }
+                }
+                for (const std::uint32_t child : model.nodes()[node].children) {
+                    if (child < model.nodes().size()) {
+                        stack.push_back(child);
+                    }
+                }
+            }
+        }
+        for (const BodySelection& selection : bodies) {
+            subset.includeNode(selection.node);
+            if (selection.node >= whole_nodes.size() || whole_nodes[selection.node]) {
+                continue;
+            }
+            std::vector<std::uint32_t>& covered = body_entries[selection.node];
+            for (const std::uint32_t entry : selection.entries) {
+                subset.includeNodeEntry(selection.node, entry);
+                covered.push_back(entry);
+            }
+        }
+        for (const FaceSelection& selection : faces) {
+            subset.includeNode(selection.node);
+            if (selection.node < whole_nodes.size() && whole_nodes[selection.node]) {
+                continue;
+            }
+            if (const auto found = body_entries.find(selection.node); found != body_entries.end() &&
+                std::find(found->second.begin(), found->second.end(), selection.entry) != found->second.end()) {
+                continue;
+            }
+            for (std::uint32_t offset = 0u; offset < selection.triangle_count; ++offset) {
+                subset.includeNodeTriangle(selection.node, selection.entry, selection.first_triangle + offset);
+            }
         }
         break;
     }

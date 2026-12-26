@@ -1,5 +1,8 @@
 #include <vine/brep/Tessellation.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
+#include <vine/brep/Part.hpp>
+#include <vine/brep/Topology.hpp>
 
 #include <algorithm>
 #include <array>
@@ -25,6 +28,7 @@
 #    include <Geom_Surface.hxx>
 #    include <IMeshTools_Parameters.hxx>
 #    include <Poly_Connect.hxx>
+#    include <Poly_PolygonOnTriangulation.hxx>
 #    include <Poly_Triangulation.hxx>
 #    include <Poly_Triangle.hxx>
 #    include <Precision.hxx>
@@ -338,21 +342,71 @@ struct EdgePolyline {
 };
 
 /**
- * @brief Discretizes one edge into points with the options' linear deflection.
+ * @brief Copies one edge's polyline from the triangulation of an adjacent face.
  *
  * @details
- * - A degenerate edge has no drawable geometry and yields an empty polyline. The curve adaptor applies the edge's
- *   location, so points are already in the solid's coordinate space.
+ * - The mesher stores each edge's boundary polygon as node indices into one adjacent face's triangulation
+ *   (`Poly_PolygonOnTriangulation`); resolving those nodes through the same triangulation and location gives the
+ *   exact polyline the rendered face boundary uses, so edge overlay geometry cannot drift from the face mesh.
+ * - Returns no value when the edge has no polygon on a triangulation (for example a free edge), letting the caller
+ *   fall back to curve discretization.
  *
- * @param edge      Edge to discretize.
- * @param deflection Maximum distance between the curve and its polyline.
+ * @param edge Edge whose mesh-boundary polyline is requested.
+ * @param out  Receives the polyline on success.
+ * @return true when a mesh-boundary polyline with at least two points was extracted.
+ */
+[[nodiscard]] bool extractEdgePolylineFromFaceMesh(const TopoDS_Edge& edge, EdgePolyline& out)
+{
+    Handle(Poly_PolygonOnTriangulation) polygon;
+    Handle(Poly_Triangulation)          triangulation;
+    TopLoc_Location                     location;
+    BRep_Tool::PolygonOnTriangulation(edge, polygon, triangulation, location);
+    if (polygon.IsNull() || triangulation.IsNull() || polygon->NbNodes() < 2) {
+        return false;
+    }
+
+    out.points.clear();
+    out.points.reserve(static_cast<std::size_t>(polygon->NbNodes()));
+    for (int node_index = 1; node_index <= polygon->NbNodes(); ++node_index) {
+        gp_Pnt point = triangulation->Node(polygon->Node(node_index));
+        point.Transform(location.Transformation());
+        out.points.emplace_back(static_cast<float>(point.X()), static_cast<float>(point.Y()),
+                                static_cast<float>(point.Z()));
+    }
+    return true;
+}
+
+/**
+ * @brief Discretizes one edge into points, preferring the face mesh boundary when faces were tessellated.
+ *
+ * @details
+ * - A degenerate edge has no drawable geometry and yields an empty polyline. When @p use_face_mesh is true, the
+ *   edge's polygon on an adjacent face triangulation is copied directly, so the line overlay lies on the same
+ *   boundary as the rendered face. Otherwise, and for a free edge without a face polygon, the curve is sampled with
+ *   the options' linear deflection; the curve adaptor applies the edge's location, so points are in the solid's
+ *   coordinate space in both paths.
+ *
+ * @param edge          Edge to discretize.
+ * @param deflection    Maximum distance between the curve and its polyline for the curve fallback.
+ * @param use_face_mesh Whether the current tessellation run meshed faces whose triangulations hold edge polygons.
  * @return The polyline points; fewer than two points means no segment.
  */
-[[nodiscard]] EdgePolyline extractEdgePolyline(const TopoDS_Edge& edge, double deflection)
+[[nodiscard]] EdgePolyline extractEdgePolyline(const TopoDS_Edge& edge, double deflection, bool use_face_mesh)
 {
     EdgePolyline polyline;
     if (BRep_Tool::Degenerated(edge)) {
         return polyline;
+    }
+
+    if (use_face_mesh) {
+        try {
+            if (extractEdgePolylineFromFaceMesh(edge, polyline)) {
+                return polyline;
+            }
+        }
+        catch (const Standard_Failure&) {
+            polyline.points.clear();
+        }
     }
 
     try {
@@ -376,11 +430,14 @@ struct EdgePolyline {
 /**
  * @brief Discretizes every edge concurrently in bounded ranges.
  *
- * @param edges   Edges of the shape, in edge order.
- * @param options Deflection and normal options.
+ * @param edges         Edges of the shape, in edge order.
+ * @param options       Deflection and normal options.
+ * @param use_face_mesh Whether the current tessellation run meshed faces whose triangulations hold edge polygons.
  * @return One polyline per edge, in edge order.
  */
-std::vector<EdgePolyline> extractEdgePolylines(const std::vector<TopoDS_Edge>& edges, const TessellationOptions& options)
+std::vector<EdgePolyline> extractEdgePolylines(const std::vector<TopoDS_Edge>& edges,
+                                               const TessellationOptions&      options,
+                                               bool                            use_face_mesh)
 {
     std::vector<EdgePolyline> polylines(edges.size());
     const std::size_t task_count = (edges.size() + kExtractionElementsPerTask - 1u) / kExtractionElementsPerTask;
@@ -388,7 +445,7 @@ std::vector<EdgePolyline> extractEdgePolylines(const std::vector<TopoDS_Edge>& e
         const std::size_t begin = task_index * kExtractionElementsPerTask;
         const std::size_t end   = std::min(begin + kExtractionElementsPerTask, edges.size());
         for (std::size_t edge_index = begin; edge_index < end; ++edge_index) {
-            polylines[edge_index] = extractEdgePolyline(edges[edge_index], options.deflection);
+            polylines[edge_index] = extractEdgePolyline(edges[edge_index], options.deflection, use_face_mesh);
         }
     });
     return polylines;
@@ -538,8 +595,10 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
         std::vector<vn::models::Model::Entry> entries;
 
         // Face path: query counts, plan bounded chunks, then fill chunk buffers with range tasks.
+        bool face_mesh_ran = false;
         if (options.faces && !faces.empty()) {
             runMesher(solid, options);
+            face_mesh_ran = true;
 
             struct FaceCounts {
                 std::uint32_t nodes{ 0 };
@@ -663,9 +722,10 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
             }
         }
 
-        // Edge path: discretize edges concurrently, then pack bounded line-pair chunks.
+        // Edge path: copy face-mesh boundary polygons when faces were meshed, else discretize curves; then pack
+        // bounded line-pair chunks.
         if (options.edges && !edges.empty()) {
-            const std::vector<EdgePolyline> polylines = extractEdgePolylines(edges, options);
+            const std::vector<EdgePolyline> polylines = extractEdgePolylines(edges, options, face_mesh_ran);
             const auto face_chunk_count = static_cast<std::uint32_t>(entries.size());
 
             struct EdgeChunk {
@@ -1200,9 +1260,10 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
 
                 AssemblyNodeRecord node_record;
                 node_record.path = child_path;
-                if (occurrence.part.has_value()) {
-                    node_record.part = *occurrence.part;
-                    const auto found = part_entries_by_id.find(occurrence.part->value());
+                if (occurrence.placesPart()) {
+                    const PartId part_id = *occurrence.part();
+                    node_record.part      = part_id;
+                    const auto found      = part_entries_by_id.find(part_id.value());
                     if (found == part_entries_by_id.end()) {
                         return false;
                     }
@@ -1210,8 +1271,8 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                 }
                 node_records.push_back(std::move(node_record));
 
-                if (occurrence.assembly.has_value()) {
-                    if (!self(self, *occurrence.assembly, child_path, child_model_node)) {
+                if (occurrence.placesAssembly()) {
+                    if (!self(self, *occurrence.assembly(), child_path, child_model_node)) {
                         return false;
                     }
                 }

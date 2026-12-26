@@ -176,14 +176,15 @@ flowchart LR
     parts: vector<sptr<const Part>>                        // sorted by PartId
   AssemblyDefinition { AssemblyId id; name; vector<Occurrence> occurrences }
   Occurrence { OccurrenceId id; name; Mat4d transform;
-               optional<PartId> part | optional<AssemblyId> assembly }
+               variant<PartId, AssemblyId> target } // exactly one target kind
   Part { PartId id; name; vector<sptr<const Body>> bodies } // sorted by BodyId
   Body { BodyId id; name; sptr<const models::BrepShape> shape; Topology topology }
   ```
 
   An **assembly definition** is a reusable subtree; an **occurrence** places either a shared `Part` or another shared
-  `AssemblyDefinition` with a local transform. One definition can be referenced by many occurrences without copying
-  its contents, so both leaf parts and subassemblies are shared. `PartId`, `BodyId`, `AssemblyId` and `OccurrenceId`
+  `AssemblyDefinition` with a local transform; the target variant makes the "exactly one target" invariant structural
+  instead of two optional fields that could name both or neither. One definition can be referenced by many occurrences
+  without copying its contents, so both leaf parts and subassemblies are shared. `PartId`, `BodyId`, `AssemblyId` and `OccurrenceId`
   are stable source identities; vector positions, display node indices and ordinals are dense storage/projection
   details and never identities across snapshots. An `OccurrencePath` - the occurrence ids from the root - names one
   expanded placement; the empty path names the root assembly node. The root is an `AssemblyDefinition`: a single free
@@ -416,8 +417,9 @@ flowchart LR
 | `graphics` | generic scene, geometry, picking, material bindings | B-rep types, topology, assembly semantics | none |
 
 - **What**: the table is the ownership rule for this design. `brepstudio` is a product root (`src/apps/brepstudio/`)
-  that will add front ends, a product kit and a content plugin following `apps-product-template.md`; its `BrepDocument`
-  is plugin-private and owns the source + display pair. `meshstudio` stays a read-only consumer of the single-body
+  with GUI and console (`brepstudio-cli`) front ends, a product kit (`brepstudio::Kit`) and a content plugin following
+  `apps-product-template.md`; its `BrepDocument` is plugin-private and owns the source + display pair. `meshstudio`
+  stays a read-only consumer of the single-body
   path and may consume an assembly projection later without becoming an editor. `brep` remains backend-private like
   `brep-operations.md` 2.1: no OCCT header or link is inherited by a consumer.
 - **Why**: `G2`, `G5` - the source/edit facts live in `brep`; file parsing in `brepio`; product behavior in the
@@ -936,11 +938,18 @@ whole-definition operations `setPart`/`setDefinition`. The source address types 
 `brep::ElementOwner`/`ElementAddress` (`Address.hpp`); the BrepStudio plugin aliases `vn::brep::ElementKind` and
 those address types instead of carrying duplicates. `makeBody()` replaces the redundant `makeBrepBody` spelling.
 `TessellationCache` now has a bounded LRU capacity (default `kDefaultCapacity` = 64, configurable via
-`setCapacity()`), closing the unbounded-retention gap without changing projection answers. MeshStudio continues to consume the single-shape read path; adopting
-`TessellatedAssembly` for multi-part files is a later migration, not a prerequisite. No existing
-`models`/`graphics` public API changes; the new source types live in `brep` and the product document in
-`brepstudio`. The 2026-12-25 topology-sidecar decision remains in force; this page extends it to the editable source
-and assembly layer rather than replacing it.
+`setCapacity()`), closing the unbounded-retention gap without changing projection answers. The source types are
+grouped into concept headers: `Topology.hpp` carries `ElementKind`, `ElementId`, `Orientation`, `EdgeEndpoints`,
+`Coedge`, `Wire`, `ShellFace` and `Topology`; `Body.hpp` carries `BodyId`, `Body` and `makeBody()`; `Part.hpp`
+carries `PartId` and `Part`; `Assembly.hpp` carries `AssemblyId`, `OccurrenceId`, `OccurrencePath`,
+`OccurrencePathHash`, `Occurrence`, `AssemblyDefinition` and `Assembly`; `Address.hpp` and `Edit.hpp` stay separate
+topics. `Occurrence` stores its target as `std::variant<PartId, AssemblyId>` (`OccurrenceTarget`), so an occurrence
+cannot name both a part and an assembly; validation refuses an invalid target id. The former aggregate `Source.hpp` is <!-- drift-ok -->
+removed and consumers include the topic header they use.
+MeshStudio continues to consume the single-shape read path; adopting `TessellatedAssembly` for multi-part files is a
+later migration, not a prerequisite. The new source types live in `brep` and the product document in `brepstudio`;
+no existing `models`/`graphics` layout or contract is changed by them. The 2026-12-25 topology-sidecar decision remains
+in force; this page extends it to the editable source and assembly layer rather than replacing it.
 
 ## 10. References
 
@@ -953,13 +962,14 @@ and assembly layer rather than replacing it.
   three-argument `tessellateToAssembly` overload).
 - Current file loader and its XCAF assembly read: `src/loaders/brepio/sdk/vine/brepio/BrepLoader.hpp`,
   `src/loaders/brepio/src/BrepLoader.cpp`.
-- New source and edit units: `src/base/brep/sdk/vine/brep/Source.hpp`,
-  `src/base/brep/sdk/vine/brep/Address.hpp`, `src/base/brep/sdk/vine/brep/Edit.hpp`,
-  `src/base/brep/src/Source.cpp`, `src/base/brep/src/Edit.cpp`,
-  `src/base/brep/src/SourceValidation.hpp`, `src/base/brep/src/SourceValidation.cpp`,
-  `src/base/brep/src/TopologyOrder.hpp`, `src/base/brep/src/TopologyOrder.cpp`,
-  `src/base/brep/src/TopologyBuild.hpp`, `src/base/brep/src/TopologyBuild.cpp`, and tests
-  `tests/test_brep/BrepSourceTest.cpp`, `tests/test_brepio/AssemblyLoadTest.cpp`.
+- New source and edit units: concept headers under `src/base/brep/sdk/vine/brep/` - `Topology.hpp`
+  (`ElementKind`, `ElementId`, `Orientation`, `EdgeEndpoints`, `Coedge`, `Wire`, `ShellFace`, `Topology`), <!-- drift-ok -->
+  `Body.hpp` (`BodyId`, `Body`, `makeBody()`), `Part.hpp` (`PartId`, `Part`), `Assembly.hpp` (`AssemblyId`,
+  `OccurrenceId`, `OccurrencePath`, `OccurrencePathHash`, `Occurrence`, `AssemblyDefinition`, `Assembly`),
+  `Address.hpp` and `Edit.hpp` - with matching implementation units (`Topology.cpp`, `Body.cpp`, `Part.cpp`,
+  `Assembly.cpp`, `Edit.cpp`), `SourceValidation.hpp`, `SourceValidation.cpp`, `TopologyOrder.hpp`,
+  `TopologyOrder.cpp`, `TopologyBuild.hpp`, `TopologyBuild.cpp`, and tests `tests/test_brep/BrepSourceTest.cpp`,
+  `tests/test_brepio/AssemblyLoadTest.cpp`.
 - Existing display/selection contract: `src/apps/meshstudio/plugins/meshstudio/src/ModelSelection.hpp`,
   `ModelDocument.hpp`, `ModelRead.hpp`.
 

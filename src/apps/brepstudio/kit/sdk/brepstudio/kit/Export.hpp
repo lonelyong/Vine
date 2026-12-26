@@ -10,7 +10,9 @@
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
 #include <vine/brep/Address.hpp>
-#include <vine/brep/Source.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
+#include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/models/Model.hpp>
