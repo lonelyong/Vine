@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -53,13 +54,14 @@ class BrepDocument : public vn::appfw::ContentDocument {
      * @brief The explicit element transition of the most recent linear edit.
      *
      * @details
-     * - `part`/`body` name the edited definition/body and `elements` maps old to new `ElementId`s. Only a successful
-     *   edit sets it; undo, redo and reload clear it because those transitions are not represented by that map.
+     * - `part`/`body` are the stable ids of the edited definition/body and `elements` maps old to new `ElementId`s.
+     *   Only a successful edit sets it; undo, redo and reload clear it because those transitions are not represented
+     *   by that map.
      */
     struct ElementTransition {
-        std::uint32_t                  part{ 0 }; ///< Edited part definition index in the current revision.
-        std::uint32_t                  body{ 0 }; ///< Edited body index inside that definition.
-        vn::brep::ElementMap       elements;  ///< Old-to-new element id map of the edit.
+        vn::brep::PartId    part;      ///< Stable edited part definition id in the current revision.
+        vn::brep::BodyId    body;      ///< Stable edited body definition id inside that part.
+        vn::brep::ElementMap elements; ///< Old-to-new element id map of the edit.
     };
 
   public:
@@ -184,7 +186,7 @@ class BrepDocument : public vn::appfw::ContentDocument {
         return tessellation_options_;
     }
 
-    /// @return Number of part-instance nodes in the source product tree.
+    /// @return Number of expanded part-instance occurrences across the source definition graph.
     std::size_t partCount() const noexcept
     {
         return parts_;
@@ -263,14 +265,14 @@ class BrepDocument : public vn::appfw::ContentDocument {
      *   revision, dirty flag and history untouched.
      * - On success the new source and paired projection are installed under one revision, the previous snapshot is
      *   pushed on the undo stack, the redo stack is cleared, the element transition is recorded and one `changed`
-     *   signal is fired. Editing a shared part definition affects every instance node referencing it.
+     *   signal is fired. Editing a shared part definition affects every occurrence path reaching it.
      *
-     * @param part     Part definition index to edit.
-     * @param body     Body index inside that definition.
+     * @param part     Stable part definition id to edit.
+     * @param body     Stable body definition id inside that definition.
      * @param face_ids Face element ids to delete.
      * @return The kit edit result, including `elements` on success or `reason` on refusal.
      */
-    kit::AssemblyEditResult deleteFaces(const std::uint32_t part, const std::uint32_t body,
+    kit::AssemblyEditResult deleteFaces(const vn::brep::PartId part, const vn::brep::BodyId body,
                                             const std::span<const vn::brep::ElementId> face_ids)
     {
         if (assembly_ == nullptr) {
@@ -428,11 +430,31 @@ class BrepDocument : public vn::appfw::ContentDocument {
         edges_     = 0u;
         triangles_ = 0u;
         if (assembly_ != nullptr) {
-            for (const vn::brep::Node& node : assembly_->nodes()) {
-                if (node.part.has_value()) {
-                    ++parts_;
+            std::unordered_map<std::uint64_t, std::size_t> definition_occurrences;
+            const auto count_definition = [&](auto&& self, vn::brep::AssemblyId id) -> std::size_t {
+                if (!id.isValid()) {
+                    return 0u;
                 }
-            }
+                if (const auto found = definition_occurrences.find(id.value()); found != definition_occurrences.end()) {
+                    return found->second;
+                }
+                const vn::rptr<const vn::brep::AssemblyDefinition> definition = assembly_->definition(id);
+                if (definition == nullptr) {
+                    return 0u;
+                }
+                std::size_t total = 0u;
+                for (const vn::brep::Occurrence& occurrence : definition->occurrences()) {
+                    if (occurrence.part.has_value()) {
+                        ++total;
+                    }
+                    else if (occurrence.assembly.has_value()) {
+                        total += self(self, *occurrence.assembly);
+                    }
+                }
+                definition_occurrences.emplace(id.value(), total);
+                return total;
+            };
+            parts_ = count_definition(count_definition, assembly_->root());
             for (const vn::sptr<const vn::brep::Part>& part : assembly_->parts()) {
                 if (part == nullptr) {
                     continue;

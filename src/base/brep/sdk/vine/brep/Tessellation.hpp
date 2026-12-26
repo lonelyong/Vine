@@ -5,7 +5,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 #include <vine/Ptr.hpp>
@@ -14,11 +16,10 @@
 #include <vine/models/TriangleMesh.hpp>
 
 #include "Backend.hpp"
+#include "Source.hpp"
 #include "TopologyMap.hpp"
 
 VN_BREP_NS_BEGIN
-
-class Assembly;
 
 /**
  * @brief Options that trade triangle count against how closely the mesh follows a curved face, and select which
@@ -58,29 +59,44 @@ struct TessellatedModel {
 };
 
 /**
- * @brief One body's derived placement inside an `AssemblyTopology`.
+ * @brief One expanded source placement in the paired generic model's node table.
  *
  * @details
- * - `part` indexes the source `Assembly`'s shared part definitions and `body` indexes that part's body list.
+ * - `path` names the occurrence path from the assembly snapshot root to this model node; the empty path names the
+ *   root assembly node. A shared assembly definition expands into one model subtree per placement, and each
+ *   placement keeps a distinct path even when occurrence ids inside the shared definition repeat.
+ * - `part` names the referenced part definition for a part-instance node and is invalid for an assembly node.
+ */
+struct AssemblyNodeRecord {
+    OccurrencePath path;  ///< Occurrence path from the snapshot root; empty for the root node.
+    PartId         part;  ///< Referenced part definition for a part node; invalid for an assembly node.
+};
+
+/**
+ * @brief One body definition's derived projection inside an `AssemblyTopology`.
+ *
+ * @details
+ * - `part` and `body` are stable source definition ids, so the record stays addressable across snapshots while the
+ *   derived projection itself is paired with one model revision.
  * - `topology_map` maps the body's revision-local face/edge ordinals to spans in the paired generic model; its
- *   `ElementSpan::entry` values are indices into the assembly model's entries, shared by every instance of the part.
+ *   `ElementSpan::entry` values are indices into the assembly model's entries, shared by every placement of the part.
  * - `entries` lists the generic model entries that hold this body's chunks; empty when the body produced no geometry.
  */
 struct AssemblyBodyRecord {
-    std::uint32_t               part{ 0 };  ///< Index into the source assembly's part definitions.
-    std::uint32_t               body{ 0 };  ///< Index into that part definition's body list.
-    vn::sptr<const TopologyMap> topology_map; ///< Topology map for the body revision; never null in a filled result.
-    std::vector<std::uint32_t>  entries;    ///< Generic model entry indices holding this body's chunks.
+    PartId                      part;           ///< Stable source part definition id.
+    BodyId                      body;           ///< Stable source body definition id.
+    vn::sptr<const TopologyMap> topology_map;   ///< Topology map for the body revision; never null in a filled result.
+    std::vector<std::uint32_t>  entries;        ///< Generic model entry indices holding this body's chunks.
 };
 
 /**
  * @brief The B-rep sidecar paired with a tessellated assembly's generic model.
  *
  * @details
- * - One record per source body names its `TopologyMap`; `node_parts` mirrors the generic model's node table and
- *   names the part definition an instance node places (-1 for an assembly node). The mapping from a display node and
- *   entry to a body resolves through both tables, so one shared part definition is tessellated once and every
- *   instance keeps its own selection context.
+ * - One record per source body carries its stable part/body ids and `TopologyMap`; one node record per generic model
+ *   node carries its source occurrence path and part definition id. The mapping from a display node and entry to a
+ *   body resolves through both tables, so one shared part definition is tessellated once and every placement keeps
+ *   its own source path.
  * - The sidecar is derived metadata paired with one model revision; it stores no coordinates or vertex/index buffers.
  */
 class VN_BREP_API AssemblyTopology {
@@ -93,24 +109,41 @@ class VN_BREP_API AssemblyTopology {
     /**
      * @brief Constructs an assembly topology sidecar.
      *
-     * @param bodies Per-body topology records in part/body order.
-     * @param node_parts Part index per generic model node, or -1 for an assembly node.
+     * @param bodies Per-body topology records in ascending part/body id order.
+     * @param nodes  Per-model-node source placement records in model node order.
      */
-    AssemblyTopology(std::vector<AssemblyBodyRecord> bodies, std::vector<std::int32_t> node_parts);
+    AssemblyTopology(std::vector<AssemblyBodyRecord> bodies, std::vector<AssemblyNodeRecord> nodes);
 
     /**
      * @brief Returns the per-body records.
      *
-     * @return Body records in part/body order.
+     * @return Body records in part/body id order.
      */
     std::span<const AssemblyBodyRecord> bodies() const noexcept;
 
     /**
-     * @brief Returns the part index aligned with the paired model's node table.
+     * @brief Returns the source placement record for each paired model node.
      *
-     * @return One entry per model node; -1 for an assembly node.
+     * @return One record per model node, in model node order.
      */
-    std::span<const std::int32_t> nodeParts() const noexcept;
+    std::span<const AssemblyNodeRecord> nodeRecords() const noexcept;
+
+    /**
+     * @brief Finds the generic model node index for one occurrence path.
+     *
+     * @param path Occurrence path from the snapshot root.
+     * @return Model node index, or no value when this projection has no such placement.
+     */
+    std::optional<std::uint32_t> nodeIndex(const OccurrencePath& path) const noexcept;
+
+    /**
+     * @brief Resolves a source body definition to its body record.
+     *
+     * @param part Stable part definition id.
+     * @param body Stable body definition id inside that part.
+     * @return Borrowed body record, or null when this body has no record.
+     */
+    vn::rptr<const AssemblyBodyRecord> body(PartId part, BodyId body) const noexcept;
 
     /**
      * @brief Resolves a display node/entry pair to its body record.
@@ -125,8 +158,8 @@ class VN_BREP_API AssemblyTopology {
      * @brief Reports whether this sidecar fits @p model structurally.
      *
      * @details
-     * - `nodeParts()` must have one entry per model node; every body topology map must fit the model's entries
-     *   (`TopologyMap::matchesModel()`), every body entry must exist, and every node part index must name a part
+     * - `nodeRecords()` must have one entry per model node; every body topology map must fit the model's entries
+     *   (`TopologyMap::matchesModel()`), every body entry must exist, and every part-instance node must name a part
      *   that has a record in this sidecar.
      *
      * @param model Model to test against; borrowed.
@@ -136,7 +169,8 @@ class VN_BREP_API AssemblyTopology {
 
   private:
     std::vector<AssemblyBodyRecord> bodies_;
-    std::vector<std::int32_t>       node_parts_;
+    std::vector<AssemblyNodeRecord> nodes_;
+    std::unordered_map<OccurrencePath, std::uint32_t, OccurrencePathHash> node_by_path_;
 };
 
 class TessellationCacheAccess;
@@ -200,9 +234,9 @@ class VN_BREP_API TessellationCache {
  * @brief The materialised projection of a B-rep assembly.
  *
  * @details
- * - `model` is a generic `models::Model` whose node tree mirrors the source product tree and whose entries are the
- *   shared per-body face/edge chunk entries; `topology` is the per-body `AssemblyTopology` sidecar. Both describe
- *   the same source revision and are owned as one pair by the product document.
+ * - `model` is a generic `models::Model` whose node tree is the expanded product structure and whose entries are the
+ *   shared per-body face/edge chunk entries; `topology` is the per-body/node `AssemblyTopology` sidecar. Both
+ *   describe the same source revision and are owned as one pair by the product document.
  */
 struct TessellatedAssembly {
     /// Generic display model mirroring the product tree.
@@ -215,13 +249,15 @@ struct TessellatedAssembly {
  * @brief Tessellates a B-rep assembly into a generic model plus its assembly topology sidecar.
  *
  * @details
- * - Each shared part definition is tessellated once; repeated instance nodes reference the same chunk entries and
- *   carry their local transforms in the model node tree. Assembly nodes keep their names/children and no entries.
- * - The model node count equals the source node count and the entry count is bounded by chunk budgets across bodies;
- *   no face or edge becomes a model node. `AssemblyTopology` pairs every body record with the source part/body and
- *   with its `TopologyMap`, whose spans name entries in the assembly model.
- * - The returned value is null when the source graph is structurally invalid, has no nodes, or no requested
- *   element family produced any geometry. A body with no geometry keeps its record and an all-empty topology map.
+ * - Each shared part definition is tessellated once; shared assembly definitions are expanded into model subtrees
+ *   per occurrence path, where repeated placements of a part reference the same chunk entries. Assembly nodes keep
+ *   their names/children and no entries; each occurrence path is unique in the projected model.
+ * - The model node table reflects expanded placements while entries stay bounded by chunk budgets across source
+ *   bodies; no face or edge becomes a model node. `AssemblyTopology` pairs every body record with stable part/body
+ *   ids and its `TopologyMap`, and every model node with its occurrence path and part id.
+ * - The returned value is null when the source graph is structurally invalid (missing ids, cycles, malformed
+ *   occurrences), produces no nodes, or no requested element family produced any geometry. A body with no geometry
+ *   keeps its record and an all-empty topology map.
  * - The OpenCASCADE body is compiled only when the backend is found (`VN_BREP_HAS_OCCT`); a build without it
  *   returns null and reports `hasBackend() == false`.
  *

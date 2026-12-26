@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <QComboBox>
@@ -37,13 +38,13 @@ namespace brepstudio
  * @brief Structure panel: the current `brep` document's product tree, visibility, pick kind and selection readout.
  *
  * @details
- * - Rows read the generic model's node tree from the document's display projection; assembly/part kinds and body
- *   leaves come from the paired source nodes/part definitions. Each part-instance row lists its shared definition's
- *   bodies as non-checkable child rows; no second hierarchy is built or cached.
- * - Row selection and visibility are view state; the panel forwards them to `BrepRenderView` and never mutates the
- *   document. Body-row clicks select their owning part-instance node; node visibility is per placement, not per
- *   shared body definition. The pick combo follows the view's active kind (Part/Face/Edge) and the selection readout
- *   shows the selected node name or selected/total face/edge counts across instance placements.
+ * - Rows read the generic model's expanded node tree from the document's display projection; assembly/part kinds and
+ *   body leaves come from the paired source snapshot through `AssemblyTopology` records. Each part-instance row lists
+ *   its shared definition's bodies as non-checkable child rows; no second hierarchy is built or cached.
+ * - Row selection and visibility are view state; the panel forwards occurrence paths to `BrepRenderView` and never
+ *   mutates the document. Body-row clicks select their owning part-instance occurrence; node visibility is per
+ *   occurrence path, not per shared body definition. The pick combo follows the view's active kind (Part/Face/Edge)
+ *   and the selection readout shows the selected node name or selected/total face/edge counts across occurrences.
  */
 class BrepStructurePanel : public vn::appfw::gui::Control {
   private:
@@ -53,9 +54,16 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         Part     = 1,
         Body     = 2,
     };
-    static constexpr int kNodeRole    = Qt::UserRole;
-    static constexpr int kRowKindRole = Qt::UserRole + 1;
-    static constexpr int kBodyRole    = Qt::UserRole + 2;
+
+    struct RowInfo {
+        QTreeWidgetItem*          item{ nullptr };
+        RowKind                   kind{ RowKind::Assembly };
+        std::uint32_t             model_node{ 0 };
+        vn::brep::OccurrencePath  path;
+        vn::brep::PartId          part;
+        vn::brep::BodyId          body;
+    };
+    static constexpr int kRowRole = Qt::UserRole;
 
   public:
     /**
@@ -173,7 +181,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
      * @brief Returns whether one row's check box is checked.
      *
      * @param row Row index.
-     * @return true when checked; false out of range.
+     * @return true when checked; false out of range or for a body row without a checkbox.
      */
     bool rowChecked(int row) const
     {
@@ -249,7 +257,20 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         if (row < 0 || row >= static_cast<int>(rows_.size())) {
             return nullptr;
         }
-        return rows_[static_cast<std::size_t>(row)];
+        return rows_[static_cast<std::size_t>(row)].item;
+    }
+
+    const RowInfo* rowInfoForItem(const QTreeWidgetItem* item) const
+    {
+        if (item == nullptr) {
+            return nullptr;
+        }
+        const int index = item->data(0, kRowRole).toInt();
+        if (index < 0 || index >= static_cast<int>(rows_.size())) {
+            return nullptr;
+        }
+        const RowInfo& row = rows_[static_cast<std::size_t>(index)];
+        return row.item == item ? &row : nullptr;
     }
 
     BrepRenderView* currentView() const
@@ -291,9 +312,11 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         const auto* brep_document = dynamic_cast<const BrepDocument*>(document_);
         const vn::brep::Assembly* assembly =
           brep_document != nullptr && brep_document->assembly() != nullptr ? brep_document->assembly() : nullptr;
-        std::vector<bool>        on_path(model.nodes().size(), false);
+        const vn::brep::AssemblyTopology* topology =
+          document->display() != nullptr ? document->display()->topology.get() : nullptr;
+        std::vector<bool> on_path(model.nodes().size(), false);
         if (!model.nodes().empty() && model.root() < model.nodes().size()) {
-            addNodeRow(nullptr, model, model.root(), on_path, view, assembly);
+            addNodeRow(nullptr, model, topology, model.root(), on_path, view, assembly);
         }
         if (view != nullptr) {
             selection_connection_ = view->selectionChanged.connect([this](BrepRenderView&) { syncSelection(); });
@@ -305,9 +328,9 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         syncSelection();
     }
 
-    void addNodeRow(QTreeWidgetItem* parent, const vn::models::Model& model, std::uint32_t index,
-                    std::vector<bool>& on_path, const BrepRenderView* view,
-                    const vn::brep::Assembly* assembly)
+    void addNodeRow(QTreeWidgetItem* parent, const vn::models::Model& model,
+                    const vn::brep::AssemblyTopology* topology, std::uint32_t index, std::vector<bool>& on_path,
+                    const BrepRenderView* view, const vn::brep::Assembly* assembly)
     {
         if (index >= model.nodes().size() || on_path[index]) {
             return;
@@ -317,40 +340,55 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         const vn::models::Model::Node& node = model.nodes()[index];
         auto*                          item = parent != nullptr ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(tree_);
         item->setText(0, node.name.empty() ? unnamedText() : textOf(node.name));
-        const vn::brep::Node* source_node =
-          assembly != nullptr && index < assembly->nodes().size() ? &assembly->nodes()[index] : nullptr;
-        const bool is_part = source_node != nullptr && source_node->part.has_value();
-        item->setText(1, is_part ? partText() : assemblyText());
-        item->setData(0, kNodeRole, static_cast<uint>(index));
-        item->setData(0, kRowKindRole, static_cast<int>(is_part ? RowKind::Part : RowKind::Assembly));
-        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        item->setCheckState(0, view == nullptr || view->isNodeVisible(index) ? Qt::Checked : Qt::Unchecked);
-        rows_.push_back(item);
 
-        if (is_part && assembly != nullptr && *source_node->part < assembly->parts().size()) {
-            const vn::sptr<const vn::brep::Part>& part = assembly->parts()[*source_node->part];
+        RowInfo row;
+        row.kind       = RowKind::Assembly;
+        row.model_node = index;
+        if (topology != nullptr && index < topology->nodeRecords().size()) {
+            const vn::brep::AssemblyNodeRecord& record = topology->nodeRecords()[index];
+            row.path = record.path;
+            row.part = record.part;
+            if (record.part.isValid()) {
+                row.kind = RowKind::Part;
+            }
+        }
+        item->setText(1, row.kind == RowKind::Part ? partText() : assemblyText());
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(0, view == nullptr || view->isNodeVisible(row.path) ? Qt::Checked : Qt::Unchecked);
+        item->setData(0, kRowRole, static_cast<int>(rows_.size()));
+        rows_.push_back(row);
+        rows_.back().item = item;
+
+        if (row.kind == RowKind::Part && assembly != nullptr) {
+            const vn::rptr<const vn::brep::Part> part = assembly->part(row.part);
             if (part != nullptr) {
-                for (std::size_t body_index = 0u; body_index < part->bodies().size(); ++body_index) {
-                    addBodyRow(item, index, static_cast<std::uint32_t>(body_index), part->bodies()[body_index]);
+                for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
+                    addBodyRow(item, index, row.path, row.part, body);
                 }
             }
         }
         for (const std::uint32_t child : node.children) {
-            addNodeRow(item, model, child, on_path, view, assembly);
+            addNodeRow(item, model, topology, child, on_path, view, assembly);
         }
         on_path[index] = false;
     }
 
-    void addBodyRow(QTreeWidgetItem* parent, std::uint32_t node_index, std::uint32_t body_index,
-                    const vn::sptr<const vn::brep::Body>& body)
+    void addBodyRow(QTreeWidgetItem* parent, std::uint32_t model_node, const vn::brep::OccurrencePath& path,
+                    vn::brep::PartId part, const vn::sptr<const vn::brep::Body>& body)
     {
         auto* item = new QTreeWidgetItem(parent);
         item->setText(0, body == nullptr || body->name().empty() ? unnamedText() : textOf(body->name()));
         item->setText(1, bodyText());
-        item->setData(0, kNodeRole, static_cast<uint>(node_index));
-        item->setData(0, kRowKindRole, static_cast<int>(RowKind::Body));
-        item->setData(0, kBodyRole, static_cast<uint>(body_index));
-        rows_.push_back(item);
+        item->setData(0, kRowRole, static_cast<int>(rows_.size()));
+
+        RowInfo row;
+        row.item       = item;
+        row.kind       = RowKind::Body;
+        row.model_node = model_node;
+        row.path       = path;
+        row.part       = part;
+        row.body       = body != nullptr ? body->id() : vn::brep::BodyId{};
+        rows_.push_back(std::move(row));
     }
 
     vn::String selectionText() const
@@ -361,12 +399,16 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         }
         switch (view->activePickKind()) {
         case PickKind::Part: {
-            const std::optional<std::uint32_t> node = view->selectedNode();
+            const auto& node = view->selectedNode();
             const auto* document = document_ != nullptr ? dynamic_cast<const BrepDocument*>(document_) : nullptr;
-            if (node.has_value() && document != nullptr && document->model() != nullptr &&
-                *node < document->model()->nodes().size()) {
-                const vn::String& name = document->model()->nodes()[*node].name;
-                return name.empty() ? vn::String::fromUtf8(unnamedText().toUtf8().constData()) : name;
+            if (node.has_value() && document != nullptr && document->display() != nullptr &&
+                document->display()->topology != nullptr && document->model() != nullptr) {
+                const std::optional<std::uint32_t> model_node =
+                  document->display()->topology->nodeIndex(*node);
+                if (model_node.has_value() && *model_node < document->model()->nodes().size()) {
+                    const vn::String& name = document->model()->nodes()[*model_node].name;
+                    return name.empty() ? vn::String::fromUtf8(unnamedText().toUtf8().constData()) : name;
+                }
             }
             return nothingSelectedText();
         }
@@ -389,16 +431,18 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
     std::size_t totalElements(ElementKind kind) const
     {
         const auto* document = document_ != nullptr ? dynamic_cast<const BrepDocument*>(document_) : nullptr;
-        if (document == nullptr || document->assembly() == nullptr) {
+        if (document == nullptr || document->assembly() == nullptr || document->display() == nullptr ||
+            document->display()->topology == nullptr) {
             return 0u;
         }
+        const vn::brep::Assembly&         assembly = *document->assembly();
+        const vn::brep::AssemblyTopology& topology = *document->display()->topology;
         std::size_t total = 0u;
-        const vn::brep::Assembly& assembly = *document->assembly();
-        for (const vn::brep::Node& node : assembly.nodes()) {
-            if (!node.part.has_value() || *node.part >= assembly.parts().size()) {
+        for (const vn::brep::AssemblyNodeRecord& node : topology.nodeRecords()) {
+            if (!node.part.isValid()) {
                 continue;
             }
-            const vn::sptr<const vn::brep::Part>& part = assembly.parts()[*node.part];
+            const vn::rptr<const vn::brep::Part> part = assembly.part(node.part);
             if (part == nullptr) {
                 continue;
             }
@@ -431,8 +475,8 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
     void syncSelection()
     {
         const auto* view = currentView();
-        const auto  node = view != nullptr ? view->selectedNode() : std::nullopt;
-        rebuilding_      = true;
+        const std::optional<vn::brep::OccurrencePath> selected = view != nullptr ? view->selectedNode() : std::nullopt;
+        rebuilding_ = true;
         pick_kind_->setEnabled(view != nullptr);
         if (view != nullptr) {
             const int index = pick_kind_->findData(static_cast<int>(view->activePickKind()));
@@ -443,9 +487,8 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         else if (pick_kind_->currentIndex() != 0) {
             pick_kind_->setCurrentIndex(0);
         }
-        for (QTreeWidgetItem* item : rows_) {
-            item->setSelected(rowKindOf(item) != RowKind::Body && node.has_value() &&
-                              item->data(0, kNodeRole).toUInt() == *node);
+        for (const RowInfo& row : rows_) {
+            row.item->setSelected(row.kind != RowKind::Body && selected.has_value() && row.path == *selected);
         }
         rebuilding_ = false;
         selected_label_->setText(textOf(selectionText()));
@@ -469,8 +512,12 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         if (rebuilding_ || item == nullptr) {
             return;
         }
+        const RowInfo* row = rowInfoForItem(item);
+        if (row == nullptr) {
+            return;
+        }
         if (auto* view = currentView()) {
-            view->selectNode(item->data(0, kNodeRole).toUInt());
+            view->selectNode(row->path);
             // A body row names a shared definition body, not a separate selection domain: move the tree selection
             // to the owning part-instance row even when that node was already selected.
             syncSelection();
@@ -479,11 +526,15 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
 
     void onItemChanged(QTreeWidgetItem* item)
     {
-        if (rebuilding_ || item == nullptr || rowKindOf(item) == RowKind::Body) {
+        if (rebuilding_ || item == nullptr) {
+            return;
+        }
+        const RowInfo* row = rowInfoForItem(item);
+        if (row == nullptr || row->kind == RowKind::Body) {
             return;
         }
         if (auto* view = currentView()) {
-            view->setNodeVisible(item->data(0, kNodeRole).toUInt(), item->checkState(0) == Qt::Checked);
+            view->setNodeVisible(row->path, item->checkState(0) == Qt::Checked);
         }
     }
 
@@ -501,11 +552,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
     static QString textOf(const vn::String& text)
     {
         return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
-    }
-
-    static RowKind rowKindOf(const QTreeWidgetItem* item)
-    {
-        return static_cast<RowKind>(item->data(0, kRowKindRole).toInt());
     }
 
     static QString unnamedText()
@@ -549,7 +595,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
     QLabel*                         selected_label_ = nullptr;
     vn::appfw::Document*            document_ = nullptr;
     vn::appfw::gui::MainWindow*     window_ = nullptr;
-    std::vector<QTreeWidgetItem*>   rows_;
+    std::vector<RowInfo>            rows_;
     std::vector<vn::Connection>     connections_;
     vn::Connection                  model_connection_;
     vn::Connection                  selection_connection_;

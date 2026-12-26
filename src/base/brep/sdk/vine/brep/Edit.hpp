@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <utility>
@@ -119,5 +120,150 @@ struct EditResult {
  * @return The edit result; `ok && changed` when a new revision was produced.
  */
 [[nodiscard]] VN_BREP_API EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids);
+
+/**
+ * @brief Atomic staged changes to an immutable `Assembly` snapshot.
+ *
+ * @details
+ * - An edit holds a copy of the base snapshot (sharing its definitions, parts and bodies) plus an ordered list of
+ *   staged operations. Staging never mutates the base or validates partially; `commit()` applies the operations in
+ *   staging order to a draft graph, validates the complete result through the same source invariants tessellation
+ *   uses, and returns either one new immutable `Assembly` snapshot or a refusal. Every unchanged definition, part
+ *   and body is shared with the base snapshot.
+ * - Body-level replacements are grouped per part, so several body edits in one transaction produce one new `Part`
+ *   definition and leave all other bodies shared. Whole-definition operations (`putPart`, `removePart`,
+ *   `putDefinition`, `removeDefinition`, `setRoot`) cover product-structure changes; a later operation for the same
+ *   identity replaces the earlier staged state.
+ * - A transaction is directional editing, not a live document: it owns no undo, selection or display. Its owner
+ *   installs the committed snapshot and paired projection together, or discards the result on refusal.
+ */
+class VN_BREP_API AssemblyEdit {
+  public:
+    /**
+     * @brief The outcome of one `commit()` call.
+     *
+     * @details
+     * - `ok && changed` is the only result carrying a new snapshot. A refusal leaves `assembly` null and states why
+     *   in `reason`; a transaction with no staged operation succeeds with `changed == false` and a null snapshot.
+     */
+    struct CommitResult {
+        bool                     ok{ false };      ///< Whether the staged operations formed a valid snapshot.
+        bool                     changed{ false }; ///< Whether at least one operation produced a new snapshot.
+        vn::String               reason;           ///< Refusal message when ok is false; empty otherwise.
+        vn::sptr<const Assembly> assembly;         ///< New immutable snapshot when ok && changed; null otherwise.
+    };
+
+  public:
+    /**
+     * @brief Starts a transaction over @p base.
+     *
+     * @param base Base snapshot copied by value (definitions, parts and bodies remain shared); not modified.
+     */
+    explicit AssemblyEdit(const Assembly& base);
+
+    ~AssemblyEdit();
+
+    AssemblyEdit(const AssemblyEdit&)            = delete;
+    AssemblyEdit& operator=(const AssemblyEdit&) = delete;
+
+    /**
+     * @brief Moves a staged transaction, leaving @p other without a base; assign or destroy it before reuse.
+     *
+     * @param other Transaction to move from.
+     */
+    AssemblyEdit(AssemblyEdit&& other) noexcept;
+
+    /// Moves a transaction into this one, replacing its staged state.
+    AssemblyEdit& operator=(AssemblyEdit&& other) noexcept;
+
+  public:
+    /**
+     * @brief Stages a replacement revision for one existing body definition inside a part.
+     *
+     * @details
+     * - The operation replaces only the named `BodyId` within the part definition it finds when the operation is
+     *   applied during commit; every other body of that part stays shared. The revision must be non-null and carry
+     *   the same `BodyId` as @p body. Multiple replacements of different bodies in one part produce one new `Part`.
+     *
+     * @param part     Stable id of the part definition to edit.
+     * @param body     Stable id of the body definition inside @p part.
+     * @param revision Replacement immutable body revision; borrowed by value as an owning handle only on commit.
+     */
+    void replaceBody(PartId part, BodyId body, vn::sptr<const Body> revision);
+
+    /**
+     * @brief Stages adding or replacing one whole part definition by its stable `PartId`.
+     *
+     * @details
+     * - Staging a whole part discards any earlier body replacements staged for that part id; operations staged later
+     *   apply to the new definition. The part definition must be non-null with a valid id when committed.
+     *
+     * @param part Part definition to install; borrowed by value as an owning handle only on commit.
+     */
+    void putPart(vn::sptr<const Part> part);
+
+    /**
+     * @brief Stages removal of one part definition by stable id.
+     *
+     * @details
+     * - The id must name a part in the draft when the operation is applied; final validation refuses the commit
+     *   while any occurrence still references it.
+     *
+     * @param part Stable part definition id to remove.
+     */
+    void removePart(PartId part);
+
+    /**
+     * @brief Stages adding or replacing one whole shared assembly definition by its stable `AssemblyId`.
+     *
+     * @details
+     * - Replacing a definition replaces its occurrences as one value; definitions that reference it by id observe the
+     *   new definition without copying it. The definition must be non-null with a valid id when committed.
+     *
+     * @param definition Assembly definition to install; borrowed by value as an owning handle only on commit.
+     */
+    void putDefinition(vn::sptr<const AssemblyDefinition> definition);
+
+    /**
+     * @brief Stages removal of one assembly definition by stable id.
+     *
+     * @details
+     * - The id must name a definition in the draft when the operation is applied; final validation refuses removal
+     *   of the root or of a definition still referenced by another occurrence.
+     *
+     * @param definition Stable assembly definition id to remove.
+     */
+    void removeDefinition(AssemblyId definition);
+
+    /**
+     * @brief Stages the root assembly definition id of the committed snapshot.
+     *
+     * @details
+     * - The id must be valid and name a definition present after all staged operations; final validation refuses
+     *   otherwise.
+     *
+     * @param root Stable root assembly definition id.
+     */
+    void setRoot(AssemblyId root);
+
+    /**
+     * @brief Validates and materialises the staged snapshot without consuming the transaction.
+     *
+     * @details
+     * - Operations apply in staging order to a draft copy of the base graph. A body replacement patches the part
+     *   definition current at that point; a whole-part replacement replaces any pending body patches for that id.
+     *   The final snapshot is checked for valid stable ids, unique definitions/parts/bodies/elements, occurrence
+     *   targets and acyclic definition references before it is returned.
+     * - The base snapshot is validated as well; a malformed base refuses even an empty transaction. Calling `commit()`
+     *   multiple times returns equal snapshots sharing unchanged definition/part/body objects.
+     *
+     * @return The commit result; `ok && changed` carries the one new snapshot, a refusal carries no snapshot.
+     */
+    [[nodiscard]] CommitResult commit() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 VN_BREP_NS_END

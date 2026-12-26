@@ -45,8 +45,14 @@ using brepstudio::kit::BrepFileReadResult;
 using brepstudio::kit::deleteFacesInAssembly;
 using brepstudio::kit::readBrepFile;
 using vn::brep::Assembly;
+using vn::brep::AssemblyDefinition;
+using vn::brep::AssemblyId;
 using vn::brep::Body;
+using vn::brep::BodyId;
+using vn::brep::Occurrence;
+using vn::brep::OccurrenceId;
 using vn::brep::Part;
+using vn::brep::PartId;
 using vn::brep::TessellatedAssembly;
 using vn::brep::TessellationCache;
 using vn::brep::TessellationOptions;
@@ -66,7 +72,7 @@ bool hasBackend()
 }
 
 /// One body made from a box primitive, or null without a backend.
-vn::sptr<const Body> boxBody(const float sx, const float sy, const float sz, const char8_t* name)
+vn::sptr<const Body> boxBody(BodyId id, const float sx, const float sy, const float sz, const char8_t* name)
 {
     vn::models::Box box(sx, sy, sz);
     box.setName(vn::String(name));
@@ -74,26 +80,27 @@ vn::sptr<const Body> boxBody(const float sx, const float sy, const float sz, con
     if (shape == nullptr) {
         return {};
     }
-    return makeBrepBody(shape);
+    return makeBrepBody(id, shape);
 }
 
-/// One part definition with two box bodies under one root node.
+/// One part definition with two box bodies under one root assembly occurrence.
 vn::sptr<const Assembly> twoBodyAssembly(const vn::sptr<const Body>& first,
                                              const vn::sptr<const Body>& second)
 {
     if (first == nullptr || second == nullptr) {
         return {};
     }
-    const auto part = vn::make_shared<Part>(vn::String::fromUtf8("part"),
+    const auto part = vn::make_shared<Part>(PartId(1u), vn::String::fromUtf8("part"),
                                                 std::vector<vn::sptr<const Body>>{ first, second });
-    vn::brep::Node root;
-    root.name     = vn::String::fromUtf8("assembly");
-    root.children = { 1u };
-    vn::brep::Node instance;
+    Occurrence instance;
+    instance.id   = OccurrenceId(1u);
     instance.name = vn::String::fromUtf8("instance");
-    instance.part = 0u;
+    instance.part = part->id();
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String::fromUtf8("assembly"), std::vector<Occurrence>{ instance });
     std::vector<vn::sptr<const Part>> parts{ part };
-    return vn::make_shared<Assembly>(0u, std::vector<vn::brep::Node>{ root, instance }, std::move(parts));
+    std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
+    return vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
 }
 
 #if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
@@ -189,15 +196,21 @@ TEST(BrepStudioKitTest, ReadBrepFileReturnsSourceAndProjectedHierarchy)
     ASSERT_NE(display.topology.get(), nullptr);
     EXPECT_TRUE(display.topology->matchesModel(*display.model));
     ASSERT_GE(display.model->nodes().size(), 3u);
-    EXPECT_EQ(display.topology->nodeParts().size(), display.model->nodes().size());
+    EXPECT_EQ(display.topology->nodeRecords().size(), display.model->nodes().size());
     EXPECT_EQ(display.topology->bodies().size(), 1u);
+    EXPECT_EQ(display.topology->bodies()[0].part, result.assembly->parts()[0]->id());
+    EXPECT_EQ(display.topology->bodies()[0].body, result.assembly->parts()[0]->bodies()[0]->id());
     EXPECT_EQ(display.topology->bodies()[0].topology_map->faceCount(), 6u);
 
     std::size_t instance_count = 0u;
-    for (const std::int32_t part : display.topology->nodeParts()) {
-        if (part >= 0) {
+    for (const vn::brep::AssemblyNodeRecord& node : display.topology->nodeRecords()) {
+        if (node.part.isValid()) {
             ++instance_count;
-            EXPECT_EQ(part, 0);
+            EXPECT_EQ(node.part, result.assembly->parts()[0]->id());
+            EXPECT_FALSE(node.path.empty());
+        }
+        else {
+            EXPECT_TRUE(node.path.empty());
         }
     }
     EXPECT_EQ(instance_count, 2u);
@@ -225,8 +238,8 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedPr
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid edit needs the backend";
     }
-    const vn::sptr<const Body> first  = boxBody(2.0f, 2.0f, 2.0f, u8"first body");
-    const vn::sptr<const Body> second = boxBody(4.0f, 2.0f, 2.0f, u8"second body");
+    const vn::sptr<const Body> first  = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"first body");
+    const vn::sptr<const Body> second = boxBody(BodyId(2u), 4.0f, 2.0f, 2.0f, u8"second body");
     const vn::sptr<const Assembly> assembly = twoBodyAssembly(first, second);
     ASSERT_NE(assembly.get(), nullptr);
 
@@ -240,11 +253,11 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedPr
     const vn::brep::ElementId removed = first->topology().face(0u);
     const vn::brep::ElementId kept    = first->topology().face(1u);
     const AssemblyEditResult result =
-      deleteFacesInAssembly(*assembly, 0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u), options, &cache);
+      deleteFacesInAssembly(*assembly, PartId(1u), BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u), options, &cache);
     ASSERT_TRUE(result.ok) << result.reason.as_std_str();
     ASSERT_TRUE(result.changed);
-    ASSERT_EQ(result.part, 0u);
-    ASSERT_EQ(result.body, 0u);
+    ASSERT_EQ(result.part, PartId(1u));
+    ASSERT_EQ(result.body, BodyId(1u));
     ASSERT_NE(result.assembly.get(), nullptr);
     ASSERT_NE(result.display.get(), nullptr);
     EXPECT_TRUE(result.display->topology->matchesModel(*result.display->model));
@@ -252,9 +265,12 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedPr
     EXPECT_NE(result.assembly.get(), assembly.get());
     ASSERT_EQ(result.assembly->parts().size(), 1u);
     ASSERT_NE(result.assembly->parts()[0].get(), assembly->parts()[0].get());
+    EXPECT_EQ(result.assembly->parts()[0]->id(), PartId(1u));
     ASSERT_EQ(result.assembly->parts()[0]->bodies().size(), 2u);
     EXPECT_NE(result.assembly->parts()[0]->bodies()[0].get(), first.get());
+    EXPECT_EQ(result.assembly->parts()[0]->bodies()[0]->id(), BodyId(1u));
     EXPECT_EQ(result.assembly->parts()[0]->bodies()[1].get(), second.get()) << "the untouched body is shared";
+    EXPECT_EQ(result.assembly->definitions()[0].get(), assembly->definitions()[0].get()) << "definitions stay shared";
     EXPECT_EQ(first->topology().faceCount(), 6u) << "the input body revision must not change";
     EXPECT_EQ(result.assembly->parts()[0]->bodies()[0]->topology().faceCount(), 5u);
     EXPECT_EQ(result.assembly->parts()[0]->bodies()[1]->topology().faceCount(), 6u);
@@ -301,8 +317,8 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatin
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid edit needs the backend";
     }
-    const vn::sptr<const Body> first  = boxBody(2.0f, 2.0f, 2.0f, u8"first body");
-    const vn::sptr<const Body> second = boxBody(4.0f, 2.0f, 2.0f, u8"second body");
+    const vn::sptr<const Body> first  = boxBody(BodyId(1u), 2.0f, 2.0f, 2.0f, u8"first body");
+    const vn::sptr<const Body> second = boxBody(BodyId(2u), 4.0f, 2.0f, 2.0f, u8"second body");
     const vn::sptr<const Assembly> assembly = twoBodyAssembly(first, second);
     ASSERT_NE(assembly.get(), nullptr);
 
@@ -312,7 +328,7 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatin
 
     const vn::brep::ElementId face = first->topology().face(0u);
     const AssemblyEditResult bad_part =
-      deleteFacesInAssembly(*assembly, 9u, 0u, std::span<const vn::brep::ElementId>(&face, 1u), options, &cache);
+      deleteFacesInAssembly(*assembly, PartId(9u), BodyId(1u), std::span<const vn::brep::ElementId>(&face, 1u), options, &cache);
     EXPECT_FALSE(bad_part.ok);
     EXPECT_FALSE(bad_part.changed);
     EXPECT_EQ(bad_part.assembly, nullptr);
@@ -320,13 +336,13 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatin
     EXPECT_FALSE(bad_part.reason.empty());
 
     const AssemblyEditResult bad_body =
-      deleteFacesInAssembly(*assembly, 0u, 9u, std::span<const vn::brep::ElementId>(&face, 1u), options, &cache);
+      deleteFacesInAssembly(*assembly, PartId(1u), BodyId(9u), std::span<const vn::brep::ElementId>(&face, 1u), options, &cache);
     EXPECT_FALSE(bad_body.ok);
     EXPECT_EQ(bad_body.assembly, nullptr);
 
     const vn::brep::ElementId unknown(99999u);
     const AssemblyEditResult stale =
-      deleteFacesInAssembly(*assembly, 0u, 0u, std::span<const vn::brep::ElementId>(&unknown, 1u), options, &cache);
+      deleteFacesInAssembly(*assembly, PartId(1u), BodyId(1u), std::span<const vn::brep::ElementId>(&unknown, 1u), options, &cache);
     EXPECT_FALSE(stale.ok);
     EXPECT_FALSE(stale.changed);
     EXPECT_EQ(stale.assembly, nullptr);
@@ -336,7 +352,7 @@ TEST(BrepStudioKitTest, DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatin
         all_faces.push_back(id);
     }
     const AssemblyEditResult all =
-      deleteFacesInAssembly(*assembly, 0u, 0u, all_faces, options, &cache);
+      deleteFacesInAssembly(*assembly, PartId(1u), BodyId(1u), all_faces, options, &cache);
     EXPECT_FALSE(all.ok);
     EXPECT_EQ(first->topology().faceCount(), 6u);
     EXPECT_EQ(cache.size(), 0u);

@@ -67,27 +67,75 @@ BoxScene makeBoxScene(const int instance_count, const double spacing = 4.0)
     if (shape == nullptr) {
         return {};
     }
-    const vn::sptr<const vn::brep::Body> body = vn::brep::makeBrepBody(shape);
+    const vn::sptr<const vn::brep::Body> body = vn::brep::makeBrepBody(vn::brep::BodyId(1u), shape);
     if (body == nullptr) {
         return {};
     }
-    const auto part = vn::make_shared<vn::brep::Part>(vn::String::fromUtf8("part"),
+    const auto part = vn::make_shared<vn::brep::Part>(vn::brep::PartId(1u), vn::String::fromUtf8("part"),
                                                           std::vector<vn::sptr<const vn::brep::Body>>{ body });
 
-    std::vector<vn::brep::Node> nodes(static_cast<std::size_t>(instance_count) + 1u);
-    nodes[0].name = vn::String::fromUtf8("assembly");
+    std::vector<vn::brep::Occurrence> occurrences;
+    occurrences.reserve(static_cast<std::size_t>(instance_count));
     for (int index = 0; index < instance_count; ++index) {
-        nodes[0].children.push_back(static_cast<std::uint32_t>(index + 1));
-        vn::brep::Node& node = nodes[static_cast<std::size_t>(index + 1)];
-        node.name                = vn::String::fromUtf8(index == 0 ? "first" : "second");
-        node.part                = 0u;
+        vn::brep::Occurrence occurrence;
+        occurrence.id   = vn::brep::OccurrenceId(static_cast<std::uint64_t>(index + 1));
+        occurrence.name = vn::String::fromUtf8(index == 0 ? "first" : "second");
+        occurrence.part = part->id();
         if (instance_count > 1) {
-            node.transform.element(0, 3) = (static_cast<double>(index) - (static_cast<double>(instance_count) - 1.0) / 2.0) * spacing;
+            occurrence.transform.element(0, 3) =
+              (static_cast<double>(index) - (static_cast<double>(instance_count) - 1.0) / 2.0) * spacing;
         }
+        occurrences.push_back(std::move(occurrence));
     }
+    const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
+      vn::brep::AssemblyId(1u), vn::String::fromUtf8("assembly"), std::move(occurrences));
     std::vector<vn::sptr<const vn::brep::Part>> parts{ part };
-    auto assembly = vn::make_shared<vn::brep::Assembly>(0u, std::move(nodes), std::move(parts));
+    std::vector<vn::sptr<const vn::brep::AssemblyDefinition>> definitions{ root };
+    auto assembly = vn::make_shared<vn::brep::Assembly>(root->id(), std::move(definitions), std::move(parts));
 
+    vn::brep::TessellationOptions options;
+    options.edges = true;
+    auto display = vn::brep::tessellateToAssembly(*assembly, options);
+    return BoxScene{ std::move(assembly), std::move(display) };
+}
+
+BoxScene makeSharedSubassemblyScene()
+{
+    vn::models::Box box(2.0f, 2.0f, 2.0f);
+    box.setName(vn::String::fromUtf8("leaf body"));
+    const vn::sptr<vn::models::BrepShape> shape = vn::brep::makeBrep(box);
+    if (shape == nullptr) {
+        return {};
+    }
+    const vn::sptr<const vn::brep::Body> body = vn::brep::makeBrepBody(vn::brep::BodyId(1u), shape);
+    if (body == nullptr) {
+        return {};
+    }
+    const auto part = vn::make_shared<vn::brep::Part>(vn::brep::PartId(1u), vn::String::fromUtf8("leaf part"),
+                                                          std::vector<vn::sptr<const vn::brep::Body>>{ body });
+
+    vn::brep::Occurrence leaf;
+    leaf.id   = vn::brep::OccurrenceId(4u);
+    leaf.name = vn::String::fromUtf8("leaf");
+    leaf.part = part->id();
+    const auto sub = vn::make_shared<vn::brep::AssemblyDefinition>(
+      vn::brep::AssemblyId(2u), vn::String::fromUtf8("subassembly"), std::vector<vn::brep::Occurrence>{ leaf });
+
+    std::vector<vn::brep::Occurrence> root_occurrences(2u);
+    root_occurrences[0].id       = vn::brep::OccurrenceId(1u);
+    root_occurrences[0].name     = vn::String::fromUtf8("left");
+    root_occurrences[0].assembly = sub->id();
+    root_occurrences[0].transform.element(0, 3) = -2.0;
+    root_occurrences[1].id       = vn::brep::OccurrenceId(2u);
+    root_occurrences[1].name     = vn::String::fromUtf8("right");
+    root_occurrences[1].assembly = sub->id();
+    root_occurrences[1].transform.element(0, 3) = 2.0;
+    const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
+      vn::brep::AssemblyId(1u), vn::String::fromUtf8("assembly"), std::move(root_occurrences));
+
+    std::vector<vn::sptr<const vn::brep::Part>> parts{ part };
+    std::vector<vn::sptr<const vn::brep::AssemblyDefinition>> definitions{ sub, root };
+    auto assembly = vn::make_shared<vn::brep::Assembly>(root->id(), std::move(definitions), std::move(parts));
     vn::brep::TessellationOptions options;
     options.edges = true;
     auto display = vn::brep::tessellateToAssembly(*assembly, options);
@@ -228,6 +276,11 @@ class BrepStudioFixture {
         return geometries.size();
     }
 
+    static vn::brep::OccurrencePath nodePath(const std::uint32_t occurrence)
+    {
+        return vn::brep::OccurrencePath({ vn::brep::OccurrenceId(occurrence) });
+    }
+
     static std::optional<BrepElementAddress> firstAddress(const BrepRenderView& view, ElementKind kind,
                                                           std::uint32_t node)
     {
@@ -305,13 +358,13 @@ TEST(BrepStudioTest, HiddenPlacementsAreNotPickableAndBecomePickableWhenShown)
     ASSERT_NE(document, nullptr);
     ASSERT_NE(fixture.view_, nullptr);
 
-    fixture.view_->setNodeVisible(1u, false);
+    fixture.view_->setNodeVisible(BrepStudioFixture::nodePath(1u), false);
     BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
     EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 0u)
       << "a hidden placement must not be pickable through the scene picker";
     EXPECT_FALSE(fixture.view_->selectedNode().has_value());
 
-    fixture.view_->setNodeVisible(1u, true);
+    fixture.view_->setNodeVisible(BrepStudioFixture::nodePath(1u), true);
     BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
     EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
 }
@@ -350,6 +403,45 @@ TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDoma
     EXPECT_EQ(fixture.view_->activePickKind(), PickKind::Edge) << "clearSelection keeps the active pick kind";
 }
 
+TEST(BrepStudioTest, SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeSharedSubassemblyScene());
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    EXPECT_EQ(document->partCount(), 2u) << "two expanded part occurrences through one shared subassembly definition";
+    EXPECT_EQ(document->bodyCount(), 1u);
+    EXPECT_EQ(document->faceCount(), 6u);
+
+    const vn::rptr<const vn::brep::Part> part = document->assembly()->part(vn::brep::PartId(1u));
+    ASSERT_NE(part, nullptr);
+    const vn::rptr<const vn::brep::Body> body = part->body(vn::brep::BodyId(1u));
+    ASSERT_NE(body, nullptr);
+    const vn::brep::ElementId face_id = body->topology().face(0u);
+    const auto left = BrepStudioFixture::addressOf(*fixture.view_, ElementKind::Face, 2u, face_id);
+    const auto right = BrepStudioFixture::addressOf(*fixture.view_, ElementKind::Face, 4u, face_id);
+    ASSERT_TRUE(left.has_value());
+    ASSERT_TRUE(right.has_value());
+    EXPECT_EQ(left->occurrence,
+              vn::brep::OccurrencePath({ vn::brep::OccurrenceId(1u), vn::brep::OccurrenceId(4u) }));
+    EXPECT_EQ(right->occurrence,
+              vn::brep::OccurrencePath({ vn::brep::OccurrenceId(2u), vn::brep::OccurrenceId(4u) }));
+    EXPECT_EQ(left->part, right->part);
+    EXPECT_EQ(left->body, right->body);
+
+    fixture.view_->setActivePickKind(PickKind::Face);
+    fixture.view_->selectElement(*left, false);
+    fixture.view_->selectElement(*right, true);
+    ASSERT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 2u);
+
+    fixture.view_->setNodeVisible(vn::brep::OccurrencePath({ vn::brep::OccurrenceId(1u) }), false);
+    EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u)
+      << "hiding the left subassembly occurrence drops only its nested placement selection";
+    const auto remaining = fixture.view_->elementSelection().selectedElements(ElementKind::Face);
+    ASSERT_EQ(remaining.size(), 1u);
+    EXPECT_EQ(remaining.front().occurrence, right->occurrence);
+}
+
 TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
 {
     BrepStudioFixture fixture;
@@ -363,8 +455,8 @@ TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
     const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
     const vn::brep::ElementId removed = body->topology().face(0u);
     const vn::brep::ElementId kept    = body->topology().face(1u);
-    const kit::AssemblyEditResult edited =
-      document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u));
+    const kit::AssemblyEditResult edited = document->deleteFaces(
+      vn::brep::PartId(1u), vn::brep::BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u));
     ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
     ASSERT_TRUE(edited.changed);
     EXPECT_EQ(document->revision(), 1u);
@@ -379,8 +471,8 @@ TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
     EXPECT_EQ(document->display()->topology->bodies()[0].topology_map->faceCount(), 5u);
 
     // A stale id and an all-face request are refused without touching revision, history or dirty state.
-    const kit::AssemblyEditResult stale =
-      document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u));
+    const kit::AssemblyEditResult stale = document->deleteFaces(
+      vn::brep::PartId(1u), vn::brep::BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u));
     EXPECT_FALSE(stale.ok);
     EXPECT_EQ(document->revision(), 1u);
     EXPECT_EQ(document->undoDepth(), 1u);
@@ -391,7 +483,8 @@ TEST(BrepStudioTest, DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent)
     for (const vn::brep::ElementId id : new_body->topology().faces()) {
         all_faces.push_back(id);
     }
-    const kit::AssemblyEditResult all = document->deleteFaces(0u, 0u, all_faces);
+    const kit::AssemblyEditResult all =
+      document->deleteFaces(vn::brep::PartId(1u), vn::brep::BodyId(1u), all_faces);
     EXPECT_FALSE(all.ok);
     EXPECT_EQ(document->faceCount(), 5u);
     EXPECT_EQ(document->revision(), 1u);
@@ -442,15 +535,15 @@ TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelect
     ASSERT_TRUE(removed_node2.has_value());
     EXPECT_EQ(kept_node1->part, removed_node2->part);
     EXPECT_EQ(kept_node1->body, removed_node2->body);
-    EXPECT_NE(kept_node1->node, removed_node2->node);
+    EXPECT_NE(kept_node1->occurrence, removed_node2->occurrence);
 
     fixture.view_->setActivePickKind(PickKind::Face);
     fixture.view_->selectElement(*kept_node1, false);
     fixture.view_->selectElement(*removed_node2, true);
     ASSERT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 2u);
 
-    const kit::AssemblyEditResult edited =
-      document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u));
+    const kit::AssemblyEditResult edited = document->deleteFaces(
+      vn::brep::PartId(1u), vn::brep::BodyId(1u), std::span<const vn::brep::ElementId>(&removed, 1u));
     ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
     EXPECT_EQ(document->faceCount(), 5u);
     EXPECT_EQ(document->bodyCount(), 1u);
@@ -464,7 +557,7 @@ TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelect
     EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 1u);
     const auto remaining = fixture.view_->elementSelection().selectedElements(ElementKind::Face);
     ASSERT_EQ(remaining.size(), 1u);
-    EXPECT_EQ(remaining.front().node, 1u);
+    EXPECT_EQ(remaining.front().occurrence, BrepStudioFixture::nodePath(1u));
     EXPECT_EQ(remaining.front().element, kept);
 
     EXPECT_TRUE(document->undo());
@@ -522,7 +615,7 @@ TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
     EXPECT_EQ(document->faceCount(), 5u);
     EXPECT_TRUE(document->isDirty());
 
-    fixture.view_->selectNode(1u);
+    fixture.view_->selectNode(BrepStudioFixture::nodePath(1u));
     const auto framed = commands.executeCommandAndWait(vn::String(u8"frame_selection"), target);
     EXPECT_EQ(framed.status(), vn::appfw::CommandStatus::Success);
 }
@@ -557,7 +650,8 @@ TEST(BrepStudioTest, StructurePanelShowsTreePickKindReadoutAndHidesElements)
 
     panel.clickRow(2);
     ASSERT_TRUE(fixture.view_->selectedNode().has_value());
-    EXPECT_EQ(*fixture.view_->selectedNode(), 1u) << "a body row selects its owning part-instance node";
+    EXPECT_EQ(*fixture.view_->selectedNode(), BrepStudioFixture::nodePath(1u))
+      << "a body row selects its owning part-instance node";
     EXPECT_TRUE(panel.rowSelected(1));
     EXPECT_FALSE(panel.rowSelected(2));
     panel.setPickKind(PickKind::Face);
@@ -572,7 +666,7 @@ TEST(BrepStudioTest, StructurePanelShowsTreePickKindReadoutAndHidesElements)
     EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("12 / 12 faces selected"))) << panel.selectedText().toStdString();
 
     panel.toggleRow(1, false);
-    EXPECT_FALSE(fixture.view_->isNodeVisible(1u));
+    EXPECT_FALSE(fixture.view_->isNodeVisible(BrepStudioFixture::nodePath(1u)));
     EXPECT_EQ(fixture.view_->elementSelection().count(ElementKind::Face), 6u)
       << "hiding an instance drops its hidden face addresses";
     EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("6 / 12 faces selected"))) << panel.selectedText().toStdString();
@@ -625,7 +719,9 @@ TEST(BrepStudioTest, ReloadDocumentReplacesContentOrLeavesItUnchanged)
 
     const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
     const vn::brep::ElementId removed = body->topology().face(0u);
-    ASSERT_TRUE(document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&removed, 1u)).ok);
+    ASSERT_TRUE(document->deleteFaces(vn::brep::PartId(1u), vn::brep::BodyId(1u),
+                                      std::span<const vn::brep::ElementId>(&removed, 1u))
+                  .ok);
     ASSERT_EQ(document->faceCount(), 5u);
     ASSERT_TRUE(document->isDirty());
 
@@ -642,7 +738,9 @@ TEST(BrepStudioTest, ReloadDocumentReplacesContentOrLeavesItUnchanged)
 
     const vn::sptr<const vn::brep::Body> reloaded_body = document->assembly()->parts()[0]->bodies()[0];
     const vn::brep::ElementId reloaded_removed = reloaded_body->topology().face(0u);
-    ASSERT_TRUE(document->deleteFaces(0u, 0u, std::span<const vn::brep::ElementId>(&reloaded_removed, 1u)).ok);
+    ASSERT_TRUE(document->deleteFaces(vn::brep::PartId(1u), vn::brep::BodyId(1u),
+                                      std::span<const vn::brep::ElementId>(&reloaded_removed, 1u))
+                  .ok);
     const std::uint64_t revision_before_failed_reload = document->revision();
     std::filesystem::remove(path, ignored);
 

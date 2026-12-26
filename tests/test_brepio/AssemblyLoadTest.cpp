@@ -35,8 +35,12 @@
 #endif
 
 using vn::brep::Assembly;
+using vn::brep::AssemblyDefinition;
+using vn::brep::AssemblyId;
 using vn::brep::Body;
+using vn::brep::BodyId;
 using vn::brep::Part;
+using vn::brep::PartId;
 using vn::brepio::BrepExporter;
 using vn::brepio::BrepFormat;
 using vn::brepio::BrepLoader;
@@ -90,6 +94,47 @@ std::string makeSharedPartAssemblyStep()
     return stream.str();
 }
 
+/// Builds a STEP document with one shared subassembly instanced twice under a root assembly.
+std::string makeSharedSubassemblyStep()
+{
+    const auto application = XCAFApp_Application::GetApplication();
+    occ::handle<TDocStd_Document> document;
+    application->NewDocument("MDTV-XCAF", document);
+    const auto shape_tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+
+    const TopoDS_Shape part_shape = BRepPrimAPI_MakeBox(2.0, 2.0, 2.0).Shape();
+    const TDF_Label     part_label = shape_tool->AddShape(part_shape, false);
+    TDataStd_Name::Set(part_label, "leaf_part");
+
+    TopoDS_Compound sub_compound;
+    BRep_Builder    builder;
+    builder.MakeCompound(sub_compound);
+    const TDF_Label sub_label = shape_tool->AddShape(sub_compound, true);
+    TDataStd_Name::Set(sub_label, "subassembly");
+    const TDF_Label sub_part = shape_tool->AddComponent(sub_label, part_label, TopLoc_Location());
+    TDataStd_Name::Set(sub_part, "leaf");
+
+    TopoDS_Compound root_compound;
+    builder.MakeCompound(root_compound);
+    const TDF_Label root_label = shape_tool->AddShape(root_compound, true);
+    TDataStd_Name::Set(root_label, "root");
+    gp_Trsf right;
+    right.SetTranslation(gp_Vec(10.0, 0.0, 0.0));
+    const TDF_Label left_instance = shape_tool->AddComponent(root_label, sub_label, TopLoc_Location());
+    TDataStd_Name::Set(left_instance, "left");
+    const TDF_Label right_instance = shape_tool->AddComponent(root_label, sub_label, TopLoc_Location(right));
+    TDataStd_Name::Set(right_instance, "right");
+    shape_tool->UpdateAssemblies();
+
+    STEPCAFControl_Writer writer;
+    writer.SetNameMode(true);
+    EXPECT_TRUE(writer.Transfer(document, STEPControl_AsIs));
+    std::ostringstream stream;
+    EXPECT_EQ(writer.WriteStream(stream), IFSelect_RetDone);
+    application->Close(document);
+    return stream.str();
+}
+
 #endif
 
 } // namespace
@@ -114,11 +159,14 @@ TEST(AssemblyLoadTest, SingleShapeStepRoundTripsIntoOneBody)
     ASSERT_TRUE(result) << "an exported box should read back as a product";
     const vn::sptr<const Assembly> assembly = *result;
     ASSERT_NE(assembly.get(), nullptr);
-    ASSERT_FALSE(assembly->nodes().empty());
+    ASSERT_TRUE(assembly->root().isValid());
+    ASSERT_NE(assembly->definition(assembly->root()), nullptr);
     ASSERT_EQ(assembly->parts().size(), 1u);
     ASSERT_NE(assembly->parts()[0].get(), nullptr);
+    EXPECT_EQ(assembly->parts()[0]->id(), PartId(1u));
     ASSERT_EQ(assembly->parts()[0]->bodies().size(), 1u);
     ASSERT_NE(assembly->parts()[0]->bodies()[0].get(), nullptr);
+    EXPECT_EQ(assembly->parts()[0]->bodies()[0]->id(), BodyId(1u));
     EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().faceCount(), 6u);
     EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().edgeCount(), 12u);
 }
@@ -139,33 +187,31 @@ TEST(AssemblyLoadTest, StepAssemblyPreservesSharedDefinitionsInstancesAndNames)
     const vn::sptr<const Assembly> assembly = *result;
     ASSERT_NE(assembly.get(), nullptr);
 
-    // One shared part definition, referenced by two instance nodes under an assembly root.
+    // One shared part definition, referenced by two occurrences under one shared root assembly definition.
     ASSERT_EQ(assembly->parts().size(), 1u);
     ASSERT_NE(assembly->parts()[0].get(), nullptr);
     ASSERT_EQ(assembly->parts()[0]->bodies().size(), 1u);
     EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().faceCount(), 6u);
     EXPECT_EQ(assembly->parts()[0]->bodies()[0]->topology().edgeCount(), 12u);
 
-    const auto& nodes = assembly->nodes();
-    ASSERT_GE(nodes.size(), 3u);
-    ASSERT_LT(assembly->root(), nodes.size());
-    EXPECT_EQ(nodes[assembly->root()].part, std::nullopt);
-    EXPECT_EQ(nodes[assembly->root()].children.size(), 2u);
+    const vn::rptr<const AssemblyDefinition> root = assembly->definition(assembly->root());
+    ASSERT_NE(root, nullptr);
+    ASSERT_EQ(root->occurrences().size(), 2u);
 
     std::size_t instance_count = 0u;
     bool        saw_first_name = false;
     bool        saw_second_name = false;
     bool        saw_ten = false;
     bool        saw_twenty = false;
-    for (const auto& node : nodes) {
-        if (node.part.has_value()) {
-            ++instance_count;
-            EXPECT_EQ(*node.part, 0u);
-            saw_first_name = saw_first_name || node.name.as_std_str() == "first";
-            saw_second_name = saw_second_name || node.name.as_std_str() == "second";
-            saw_ten = saw_ten || node.transform.element(0, 3) == 10.0;
-            saw_twenty = saw_twenty || node.transform.element(0, 3) == 20.0;
-        }
+    for (const auto& occurrence : root->occurrences()) {
+        ASSERT_TRUE(occurrence.part.has_value());
+        ASSERT_FALSE(occurrence.assembly.has_value());
+        ++instance_count;
+        EXPECT_EQ(*occurrence.part, assembly->parts()[0]->id());
+        saw_first_name = saw_first_name || occurrence.name.as_std_str() == "first";
+        saw_second_name = saw_second_name || occurrence.name.as_std_str() == "second";
+        saw_ten = saw_ten || occurrence.transform.element(0, 3) == 10.0;
+        saw_twenty = saw_twenty || occurrence.transform.element(0, 3) == 20.0;
     }
     EXPECT_EQ(instance_count, 2u);
     EXPECT_TRUE(saw_first_name);
@@ -178,6 +224,42 @@ TEST(AssemblyLoadTest, StepAssemblyPreservesSharedDefinitionsInstancesAndNames)
 #endif
 }
 
+TEST(AssemblyLoadTest, StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a STEP read needs the backend";
+    }
+#if defined(VN_BREPIO_HAS_OCCT)
+    const std::string step = makeSharedSubassemblyStep();
+    ASSERT_FALSE(step.empty());
+
+    BrepLoader         loader;
+    std::istringstream input(step);
+    const auto         result = loader.loadAssembly(input, BrepFormat::Step);
+    ASSERT_TRUE(result) << "the shared-subassembly STEP assembly should read";
+    const vn::sptr<const Assembly> assembly = *result;
+    ASSERT_NE(assembly.get(), nullptr);
+
+    EXPECT_EQ(assembly->parts().size(), 1u);
+    ASSERT_EQ(assembly->definitions().size(), 2u) << "root and one shared subassembly definition, not two copies";
+    const vn::rptr<const AssemblyDefinition> root = assembly->definition(assembly->root());
+    ASSERT_NE(root, nullptr);
+    ASSERT_EQ(root->occurrences().size(), 2u);
+
+    const vn::rptr<const AssemblyDefinition> sub = assembly->definition(root->occurrences()[0].assembly.value_or(AssemblyId{}));
+    ASSERT_NE(sub, nullptr);
+    EXPECT_EQ(root->occurrences()[1].assembly, sub->id());
+    EXPECT_EQ(root->occurrences()[0].name.as_std_str(), std::string("left"));
+    EXPECT_EQ(root->occurrences()[1].name.as_std_str(), std::string("right"));
+    EXPECT_DOUBLE_EQ(root->occurrences()[1].transform.element(0, 3), 10.0);
+    ASSERT_EQ(sub->occurrences().size(), 1u);
+    ASSERT_TRUE(sub->occurrences()[0].part.has_value());
+    EXPECT_EQ(*sub->occurrences()[0].part, assembly->parts()[0]->id());
+    EXPECT_EQ(assembly->parts()[0]->name().as_std_str(), std::string("leaf_part"));
+#else
+    GTEST_SKIP() << "the fixture writes STEP through XCAF";
+#endif
+}
 
 TEST(AssemblyLoadTest, FileEntryReadsAndCachesImmutableAssembly)
 {
@@ -216,7 +298,6 @@ TEST(AssemblyLoadTest, FileEntryReadsAndCachesImmutableAssembly)
 }
 
 TEST(AssemblyLoadTest, LoadAssemblyRefusesMissingOrUnknownSources)
-
 {
     BrepLoader loader;
     auto unknown = loader.loadAssembly("part.txt");

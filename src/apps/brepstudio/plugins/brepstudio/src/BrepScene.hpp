@@ -34,7 +34,7 @@ namespace brepstudio
  *   entries go to the forward-only transparent edge scene, both converted by `graphics::sceneFromModel()` from
  *   filtered model values that share the source node table transforms and entry mesh buffers.
  * - Placements record `(node, entry, kind)` per built geometry leaf and feed `BrepDisplayMap`, which adds the source
- *   element addresses (node/part/body/kind/`ElementId`) through the assembly topology sidecar.
+ *   element addresses (occurrence path, `PartId`/`BodyId`, kind, `ElementId`) through the assembly topology sidecar.
  * - The class owns scene roots, node tables, placements and the display map only; installing roots into the view,
  *   lighting, selection/highlight and document state stay with `BrepRenderView`.
  */

@@ -11,8 +11,8 @@ namespace brepstudio
  * @brief Frames the selected part/body context in the view (`frame_selection`).
  *
  * @details
- * - Reads view selection: a selected model node is framed directly; with an element selection the containing
- *   instance node is framed. Commands only move the camera and change no document content.
+ * - Reads view selection: a selected occurrence path is framed directly; with an element selection the containing
+ *   part occurrence is framed. Commands only move the camera and change no document content.
  */
 class FrameSelectionCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;

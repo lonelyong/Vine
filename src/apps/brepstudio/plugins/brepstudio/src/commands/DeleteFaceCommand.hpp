@@ -11,11 +11,12 @@ namespace brepstudio
  * @brief Deletes the selected faces from their active body (`delete_face`).
  *
  * @details
- * - The selection is view state addressed by node/part/body/source `ElementId`; the command declares `needs_view`,
- *   collects the active face selection and requires every selected address to name one part/body definition.
+ * - The selection is view state addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`; the command
+ *   declares `needs_view`, collects the active face selection and requires every selected address to name one
+ *   part/body definition.
  * - `BrepDocument::deleteFaces()` calls the kit edit operation, installs the new source + paired projection under one
  *   revision, records undo history and announces one change. Shared part definitions are edited as definitions, so
- *   every instance node updates; the view reconciles selection after the change.
+ *   every occurrence path reaching that definition updates; the view reconciles selection after the change.
  */
 class DeleteFaceCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;

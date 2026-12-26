@@ -54,8 +54,8 @@ vn::async::Task<vn::appfw::CommandResult> DeleteFaceCommand::execute(vn::appfw::
                                            vn::appfw::translate("brepstudio", "No face is selected"));
     }
 
-    const std::uint32_t part = selected.front().part;
-    const std::uint32_t body = selected.front().body;
+    const vn::brep::PartId part = selected.front().part;
+    const vn::brep::BodyId body = selected.front().body;
     if (std::any_of(selected.begin(), selected.end(), [part, body](const BrepElementAddress& address) {
             return address.part != part || address.body != body;
         })) {

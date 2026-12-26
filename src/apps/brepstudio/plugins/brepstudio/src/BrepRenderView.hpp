@@ -46,15 +46,16 @@ namespace brepstudio
  * @details
  * - One document has one view with its own `RenderControl`/`SceneView`. `BrepScene` builds the split opaque-face and
  *   transparent-edge scene from the document's paired projection; `BrepSelection` owns the active pick kind,
- *   selected node and node-qualified source element addresses; `BrepHighlight` applies material switches/overlays.
- * - Picking resolves through `BrepDisplayMap` to `BrepElementAddress { node, part, body, kind, ElementId }`. The same
- *   shared part definition under two instance nodes therefore selects independently, while an edit of one definition
- *   affects both placements.
+ *   selected occurrence path and occurrence-qualified source element addresses; `BrepHighlight` applies material
+ *   switches/overlays.
+ * - Picking resolves through `BrepDisplayMap` to
+ *   `BrepElementAddress { occurrence, part, body, kind, ElementId }`. The same shared part definition under two
+ *   occurrence paths therefore selects independently, while an edit of one definition affects both placements.
  * - After a document edit the view applies the document's `lastElementTransition()` (`ElementMap`) and then drops
  *   addresses no longer present/visible in the new source revision; undo/redo/reload reconcile by `ElementId` alone.
  *   Selection and visibility stay view state and never enter the document.
- * - Active pick kind: Part selects model nodes; Face/Edge pick through the generic triangle/line queries on the main
- *   and edge scenes. Keys 1/2/3 switch kinds and Ctrl+A selects every visible element of the active element kind.
+ * - Active pick kind: Part selects source occurrence paths; Face/Edge pick through the generic triangle/line queries
+ *   on the main and edge scenes. Keys 1/2/3 switch kinds and Ctrl+A selects every visible element of the active kind.
  */
 class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
   public:
@@ -143,8 +144,8 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     }
 
   public:
-    /// @return Selected model node index, or no value when no node is selected.
-    std::optional<std::uint32_t> selectedNode() const
+    /// @return Selected source occurrence path, or no value when no node is selected.
+    const std::optional<vn::brep::OccurrencePath>& selectedNode() const
     {
         return selection_.selectedNode();
     }
@@ -217,14 +218,22 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     vn::Signal<BrepRenderView&> elementSelectionChanged;
 
     /**
-     * @brief Selects one model node and highlights every leaf under it.
+     * @brief Selects one source occurrence and highlights every leaf under its projected node.
      *
-     * @param index Model node index; an out-of-range index clears the selection.
+     * @param path Occurrence path from the source root; a path absent from the current projection clears the selection.
      */
-    void selectNode(std::uint32_t index)
+    void selectNode(const vn::brep::OccurrencePath& path)
     {
-        applySelectionChange(selection_.selectNode(scene_.hasNode(index) ? std::optional<std::uint32_t>(index)
-                                                                         : std::nullopt));
+        const std::optional<std::uint32_t> node = projectedNodeIndex(path);
+        applySelectionChange(selection_.selectNode(node.has_value() && scene_.hasNode(*node)
+                                                     ? std::optional<vn::brep::OccurrencePath>(path)
+                                                     : std::nullopt));
+    }
+
+    /// Clears the selected source occurrence; element selection is untouched.
+    void clearNodeSelection()
+    {
+        applySelectionChange(selection_.clearNodeSelection());
     }
 
     /// Clears every selection domain (node and elements); the active pick kind is kept.
@@ -240,34 +249,35 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     }
 
     /**
-     * @brief Reports whether a model node's own visibility flag is set.
+     * @brief Reports whether one source occurrence's own visibility flag is set.
      *
-     * @param index Model node index.
-     * @return true when no own hidden flag hides the node; ancestors are not considered here.
+     * @param path Occurrence path from the source root.
+     * @return true when no own hidden flag hides the occurrence; ancestors are not considered here.
      */
-    bool isNodeVisible(std::uint32_t index) const
+    bool isNodeVisible(const vn::brep::OccurrencePath& path) const
     {
-        return !hidden_.contains(index);
+        return !hidden_.contains(path);
     }
 
     /**
-     * @brief Hides or shows one model node's scene subtree.
+     * @brief Hides or shows one source occurrence's projected scene subtree.
      *
-     * @param index   Model node index.
-     * @param visible false hides the node and everything under it.
+     * @param path    Occurrence path from the source root.
+     * @param visible false hides the occurrence and everything under it.
      */
-    void setNodeVisible(std::uint32_t index, bool visible)
+    void setNodeVisible(const vn::brep::OccurrencePath& path, bool visible)
     {
-        if (!scene_.hasNode(index)) {
+        const std::optional<std::uint32_t> node = projectedNodeIndex(path);
+        if (!node.has_value() || !scene_.hasNode(*node)) {
             return;
         }
         if (visible) {
-            hidden_.erase(index);
+            hidden_.erase(path);
         }
         else {
-            hidden_.insert(index);
+            hidden_.insert(path);
         }
-        scene_.setNodeVisible(index, visible);
+        scene_.setNodeVisible(*node, visible);
         const SelectionChange change =
           selection_.pruneHidden(scene_.displayMap(),
                                  [this](const std::uint32_t placement) { return placementIsVisible(placement); });
@@ -281,17 +291,21 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     }
 
     /**
-     * @brief Frames one model node's world bounding box in the camera.
+     * @brief Frames one source occurrence's projected world bounding box in the camera.
      *
-     * @param index Model node index.
-     * @return true when the node has a scene node and the camera accepted its box.
+     * @param path Occurrence path from the source root.
+     * @return true when the occurrence has a projected scene node and the camera accepted its box.
      */
-    bool frameNode(std::uint32_t index)
+    bool frameNode(const vn::brep::OccurrencePath& path)
     {
         if (view_ == nullptr) {
             return false;
         }
-        const vn::sptr<vn::graphics::Node> node = scene_.nodeForFrame(index);
+        const std::optional<std::uint32_t> index = projectedNodeIndex(path);
+        if (!index.has_value()) {
+            return false;
+        }
+        const vn::sptr<vn::graphics::Node> node = scene_.nodeForFrame(*index);
         if (node == nullptr) {
             return false;
         }
@@ -309,6 +323,14 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     vn::Signal<BrepRenderView&> selectionChanged;
 
   private:
+    std::optional<std::uint32_t> projectedNodeIndex(const vn::brep::OccurrencePath& path) const
+    {
+        if (document_ == nullptr || document_->display() == nullptr || document_->display()->topology == nullptr) {
+            return std::nullopt;
+        }
+        return document_->display()->topology->nodeIndex(path);
+    }
+
     bool placementIsVisible(std::uint32_t placement_index) const
     {
         const std::span<const BrepDisplayPlacement> placements = scene_.displayMap().placements();
@@ -340,18 +362,16 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         if (assembly == nullptr || display == nullptr || display->model == nullptr || display->topology == nullptr) {
             return false;
         }
-        if (address.node >= display->topology->nodeParts().size() ||
-            display->topology->nodeParts()[address.node] != static_cast<std::int32_t>(address.part)) {
+        const std::optional<std::uint32_t> node = display->topology->nodeIndex(address.occurrence);
+        if (!node.has_value() || *node >= display->topology->nodeRecords().size() ||
+            display->topology->nodeRecords()[*node].part != address.part) {
             return false;
         }
-        if (address.part >= assembly->parts().size()) {
+        const vn::rptr<const vn::brep::Part> part = assembly->part(address.part);
+        if (part == nullptr) {
             return false;
         }
-        const vn::sptr<const vn::brep::Part>& part = assembly->parts()[address.part];
-        if (part == nullptr || address.body >= part->bodies().size()) {
-            return false;
-        }
-        const vn::sptr<const vn::brep::Body>& body = part->bodies()[address.body];
+        const vn::rptr<const vn::brep::Body> body = part->body(address.body);
         if (body == nullptr) {
             return false;
         }
@@ -403,6 +423,9 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         context.face_nodes        = scene_.faceNodes();
         context.edge_nodes        = scene_.edgeNodes();
         context.model_nodes       = &scene_.modelNodes();
+        if (selection_.selectedNode().has_value()) {
+            context.selected_node_index = projectedNodeIndex(*selection_.selectedNode());
+        }
         context.edge_scene_active = scene_.splitEdgeScene();
         context.placement_visible = [this](const std::uint32_t placement) { return placementIsVisible(placement); };
         highlight_.apply(context);
@@ -470,9 +493,10 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
             edge_scene_->clear();
         }
 
-        for (const std::uint32_t index : hidden_) {
-            if (scene_.hasNode(index)) {
-                scene_.setNodeVisible(index, false);
+        for (const vn::brep::OccurrencePath& path : hidden_) {
+            const std::optional<std::uint32_t> index = projectedNodeIndex(path);
+            if (index.has_value() && scene_.hasNode(*index)) {
+                scene_.setNodeVisible(*index, false);
             }
         }
 
@@ -485,8 +509,8 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         }
 
         const vn::brep::ElementMap* transition_map = nullptr;
-        std::uint32_t transition_part = 0u;
-        std::uint32_t transition_body = 0u;
+        vn::brep::PartId           transition_part;
+        vn::brep::BodyId           transition_body;
         if (document_ != nullptr && document_->lastElementTransition().has_value()) {
             const BrepDocument::ElementTransition& transition = *document_->lastElementTransition();
             transition_map  = &transition.elements;
@@ -495,8 +519,11 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         }
         pending |= selection_.retarget(transition_map, transition_part, transition_body,
                                        [this](const BrepElementAddress& address) { return addressAlive(address); });
-        if (const auto node = selection_.selectedNode(); node.has_value() && !scene_.hasNode(*node)) {
-            pending |= selection_.clearNodeSelection();
+        if (selection_.selectedNode().has_value()) {
+            const std::optional<std::uint32_t> selected_index = projectedNodeIndex(*selection_.selectedNode());
+            if (!selected_index.has_value() || !scene_.hasNode(*selected_index)) {
+                pending |= selection_.clearNodeSelection();
+            }
         }
 
         vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
@@ -585,11 +612,18 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
             return;
         }
         const BrepDisplayPlacement* const placement = scene_.displayMap().placementOf(hit.geometry.get());
-        if (placement == nullptr) {
+        if (placement == nullptr || document_ == nullptr || document_->display() == nullptr ||
+            document_->display()->topology == nullptr) {
             applySelectionChange(selection_.selectNode(std::nullopt));
             return;
         }
-        applySelectionChange(selection_.selectNode(placement->node));
+        const std::span<const vn::brep::AssemblyNodeRecord> node_records =
+          document_->display()->topology->nodeRecords();
+        if (placement->node >= node_records.size()) {
+            applySelectionChange(selection_.selectNode(std::nullopt));
+            return;
+        }
+        applySelectionChange(selection_.selectNode(node_records[placement->node].path));
     }
 
     bool handleKey(const vn::windowing::KeyEvent& event)
@@ -632,7 +666,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     BrepScene                                                  scene_;
     BrepSelection                                              selection_;
     BrepHighlight                                              highlight_;
-    std::unordered_set<std::uint32_t>                          hidden_;
+    std::unordered_set<vn::brep::OccurrencePath, vn::brep::OccurrencePathHash> hidden_;
     bool                                                       fitted_{ false };
     bool                                                       opening_kind_applied_{ false };
 };

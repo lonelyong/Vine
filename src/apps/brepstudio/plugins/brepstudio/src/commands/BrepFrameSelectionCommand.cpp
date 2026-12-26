@@ -41,18 +41,18 @@ vn::async::Task<vn::appfw::CommandResult> FrameSelectionCommand::execute(vn::app
           vn::appfw::translate("brepstudio", "No 3D view to frame the selection in"));
     }
 
-    std::optional<std::uint32_t> node = view->selectedNode();
+    std::optional<vn::brep::OccurrencePath> node = view->selectedNode();
     if (!node.has_value()) {
         const std::vector<BrepElementAddress> faces =
           view->elementSelection().selectedElements(ElementKind::Face);
         if (!faces.empty()) {
-            node = faces.front().node;
+            node = faces.front().occurrence;
         }
         else {
             const std::vector<BrepElementAddress> edges =
               view->elementSelection().selectedElements(ElementKind::Edge);
             if (!edges.empty()) {
-                node = edges.front().node;
+                node = edges.front().occurrence;
             }
         }
     }

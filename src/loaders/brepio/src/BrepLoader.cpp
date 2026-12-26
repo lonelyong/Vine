@@ -542,60 +542,68 @@ void collectBodyShapes(const TopoDS_Shape& shape, std::vector<TopoDS_Shape>& out
 /**
  * @brief Wraps one backend body shape as an indexed immutable body revision.
  *
+ * @param id    Stable body definition id assigned by the source builder.
  * @param shape Body shape to index; borrowed into a copied shared handle.
  * @return The body revision, or null when the shape has no elements or the backend is absent.
  */
-vn::sptr<const vn::brep::Body> bodyFromShape(const TopoDS_Shape& shape)
+vn::sptr<const vn::brep::Body> bodyFromShape(vn::brep::BodyId id, const TopoDS_Shape& shape)
 {
     if (shape.IsNull()) {
         return {};
     }
     auto brep_shape = vn::make_shared<vn::models::BrepShape>();
     brep_shape->setShape(std::make_shared<const TopoDS_Shape>(shape));
-    return vn::brep::makeBrepBody(vn::sptr<const vn::models::BrepShape>(brep_shape));
+    return vn::brep::makeBrepBody(id, vn::sptr<const vn::models::BrepShape>(brep_shape));
 }
 
 /**
  * @brief Builds a synthetic one-part assembly around a shape with no XCAF product structure.
  *
  * @param shape Shape to wrap; borrowed.
- * @return An assembly with a synthetic root, one part-instance node and shared part definition.
+ * @return An assembly with a synthetic root assembly definition, one part occurrence and one shared part definition.
  */
 vn::sptr<const vn::brep::Assembly> assemblyFromShape(const TopoDS_Shape& shape)
 {
     std::vector<TopoDS_Shape> body_shapes;
     collectBodyShapes(shape, body_shapes);
     std::vector<vn::sptr<const vn::brep::Body>> bodies;
+    vn::brep::BodyId next_body(1u);
     for (const TopoDS_Shape& body_shape : body_shapes) {
-        if (auto body = bodyFromShape(body_shape); body != nullptr) {
+        if (auto body = bodyFromShape(next_body, body_shape); body != nullptr) {
             bodies.push_back(std::move(body));
+            next_body = vn::brep::BodyId(next_body.value() + 1u);
         }
     }
     if (bodies.empty()) {
         return {};
     }
 
-    auto part = vn::make_shared<vn::brep::Part>(vn::String(), std::move(bodies));
-    vn::brep::Node root;
-    root.children = { 1u };
-    vn::brep::Node instance;
-    instance.part = 0u;
-    std::vector<vn::sptr<const vn::brep::Part>> parts{ std::move(part) };
-    return vn::make_shared<vn::brep::Assembly>(0u, std::vector<vn::brep::Node>{ std::move(root), std::move(instance) },
-                                                    std::move(parts));
+    const vn::brep::PartId                    part_id(1u);
+    const vn::brep::AssemblyId                root_id(1u);
+    const auto                                part =
+      vn::make_shared<vn::brep::Part>(part_id, vn::String(), std::move(bodies));
+    vn::brep::Occurrence                      instance;
+    instance.id       = vn::brep::OccurrenceId(1u);
+    instance.part     = part_id;
+    instance.assembly = std::nullopt;
+    const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
+      root_id, vn::String(), std::vector<vn::brep::Occurrence>{ std::move(instance) });
+    std::vector<vn::sptr<const vn::brep::Part>>              parts{ part };
+    std::vector<vn::sptr<const vn::brep::AssemblyDefinition>> definitions{ root };
+    return vn::make_shared<vn::brep::Assembly>(root_id, std::move(definitions), std::move(parts));
 }
 
 /**
- * @brief Converts one XCAF document's product-label tree into an immutable B-rep assembly source.
+ * @brief Converts one XCAF document's product-label graph into an immutable B-rep assembly source.
  *
  * @details
- * - Free shape/assembly labels become top-level product nodes; an assembly label maps to an assembly node whose
- *   children are its component labels; a component label maps to an instance node referencing its referred shape's
- *   shared part definition and carrying the component location as its local transform. A shape definition with a
- *   compound splits its top-level solids/shells into bodies of the one part. Product/instance names are read from
- *   `TDataStd_Name`, falling back from an unnamed component to its referred label; absent names remain empty.
- * - A shared subassembly definition is expanded per instance (the source model is a tree of shared part definitions,
- *   not a shared-subassembly graph); a cycle in the label graph refuses the conversion.
+ * - Free shape/assembly labels become free products under an assembly snapshot root: a single free assembly label
+ *   can be the root definition directly, while multiple free products or a single free part shape share a synthetic
+ *   root definition. An assembly label maps to one shared `AssemblyDefinition` whose occurrences reference either a
+ *   shared `Part` or another shared `AssemblyDefinition` by stable id. Repeated references therefore reuse the same
+ *   definition without expanding its contents; occurrence paths distinguish each placement. Cycles in the label
+ *   graph are refused. Names are read from `TDataStd_Name`, falling back from an unnamed component to the referred
+ *   definition; absent names remain empty.
  */
 class XcafAssemblyBuilder {
   public:
@@ -620,29 +628,54 @@ class XcafAssemblyBuilder {
             return {};
         }
 
-        std::uint32_t root = 0u;
-        if (free_labels.Length() > 1) {
-            nodes_.push_back(vn::brep::Node{});
-            for (int index = 1; index <= free_labels.Length(); ++index) {
-                const std::optional<std::uint32_t> child = buildNode(free_labels.Value(index));
-                if (!child.has_value()) {
+        vn::brep::AssemblyId root_id;
+        if (free_labels.Length() == 1) {
+            const TDF_Label&           free_label = free_labels.Value(1);
+            const TDF_Label            definition = definitionLabel(free_label);
+            if (!XCAFDoc_ShapeTool::IsReference(free_label) && XCAFDoc_ShapeTool::IsAssembly(definition)) {
+                const std::optional<vn::brep::AssemblyId> built = assemblyForLabel(definition);
+                if (!built.has_value()) {
                     return {};
                 }
-                nodes_[0].children.push_back(*child);
+                root_id = *built;
             }
-        }
-        else {
-            const std::optional<std::uint32_t> single = buildNode(free_labels.Value(1));
-            if (!single.has_value()) {
-                return {};
-            }
-            root = *single;
         }
 
-        if (nodes_.empty()) {
+        if (!root_id.isValid()) {
+            root_id = next_assembly_id();
+            std::vector<vn::brep::Occurrence> occurrences;
+            occurrences.reserve(static_cast<std::size_t>(free_labels.Length()));
+            for (int index = 1; index <= free_labels.Length(); ++index) {
+                const TDF_Label          free_label = free_labels.Value(index);
+                const TDF_Label          definition = definitionLabel(free_label);
+                vn::brep::Occurrence     occurrence;
+                occurrence.id        = next_occurrence_id();
+                occurrence.name      = nodeName(free_label, definition);
+                occurrence.transform = matrixFromLocation(XCAFDoc_ShapeTool::GetLocation(free_label));
+                if (XCAFDoc_ShapeTool::IsAssembly(definition)) {
+                    const std::optional<vn::brep::AssemblyId> built = assemblyForLabel(definition);
+                    if (!built.has_value()) {
+                        return {};
+                    }
+                    occurrence.assembly = *built;
+                }
+                else {
+                    const std::optional<vn::brep::PartId> built = partForLabel(definition);
+                    if (!built.has_value()) {
+                        return {};
+                    }
+                    occurrence.part = *built;
+                }
+                occurrences.push_back(std::move(occurrence));
+            }
+            definitions_.push_back(vn::make_shared<vn::brep::AssemblyDefinition>(
+              root_id, vn::String(), std::move(occurrences)));
+        }
+
+        if (definitions_.empty() || parts_.empty()) {
             return {};
         }
-        return vn::make_shared<vn::brep::Assembly>(root, std::move(nodes_), std::move(parts_));
+        return vn::make_shared<vn::brep::Assembly>(root_id, std::move(definitions_), std::move(parts_));
     }
 
   private:
@@ -658,7 +691,7 @@ class XcafAssemblyBuilder {
         return label;
     }
 
-    /// Returns the node name from the instance label, falling back to the referred definition label.
+    /// Returns the occurrence name from the instance label, falling back to the referred definition label.
     vn::String nodeName(const TDF_Label& label, const TDF_Label& definition) const
     {
         vn::String name = nameOfLabel(label);
@@ -668,15 +701,39 @@ class XcafAssemblyBuilder {
         return name;
     }
 
-    /// Returns the shared part definition index for a shape label, creating it once.
-    std::optional<std::uint32_t> partForLabel(const TDF_Label& label)
+    /// Allocates the next stable part definition id.
+    vn::brep::PartId next_part_id()
     {
-        const std::string key = labelKey(label);
+        return vn::brep::PartId(next_part_++);
+    }
+
+    /// Allocates the next stable body definition id.
+    vn::brep::BodyId next_body_id()
+    {
+        return vn::brep::BodyId(next_body_++);
+    }
+
+    /// Allocates the next stable assembly definition id.
+    vn::brep::AssemblyId next_assembly_id()
+    {
+        return vn::brep::AssemblyId(next_assembly_++);
+    }
+
+    /// Allocates the next stable occurrence id.
+    vn::brep::OccurrenceId next_occurrence_id()
+    {
+        return vn::brep::OccurrenceId(next_occurrence_++);
+    }
+
+    /// Returns the shared part definition id for a shape label, creating it once.
+    std::optional<vn::brep::PartId> partForLabel(const TDF_Label& definition)
+    {
+        const std::string key = labelKey(definition);
         if (const auto found = part_by_label_.find(key); found != part_by_label_.end()) {
             return found->second;
         }
 
-        TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(label);
+        TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(definition);
         if (shape.IsNull()) {
             return std::nullopt;
         }
@@ -686,7 +743,7 @@ class XcafAssemblyBuilder {
         collectBodyShapes(shape, body_shapes);
         std::vector<vn::sptr<const vn::brep::Body>> bodies;
         for (const TopoDS_Shape& body_shape : body_shapes) {
-            if (auto body = bodyFromShape(body_shape); body != nullptr) {
+            if (auto body = bodyFromShape(next_body_id(), body_shape); body != nullptr) {
                 bodies.push_back(std::move(body));
             }
         }
@@ -694,65 +751,76 @@ class XcafAssemblyBuilder {
             return std::nullopt;
         }
 
-        const std::uint32_t part_index = static_cast<std::uint32_t>(parts_.size());
-        parts_.push_back(vn::make_shared<vn::brep::Part>(nameOfLabel(label), std::move(bodies)));
-        part_by_label_.emplace(key, part_index);
-        return part_index;
+        const vn::brep::PartId part_id = next_part_id();
+        parts_.push_back(vn::make_shared<vn::brep::Part>(part_id, nameOfLabel(definition), std::move(bodies)));
+        part_by_label_.emplace(key, part_id);
+        return part_id;
     }
 
-    /// Builds one product node (recursively for an assembly definition).
-    std::optional<std::uint32_t> buildNode(const TDF_Label& label)
+    /// Builds one shared assembly definition recursively; cycles refuse the conversion.
+    std::optional<vn::brep::AssemblyId> assemblyForLabel(const TDF_Label& definition)
     {
-        if (label.IsNull()) {
-            return std::nullopt;
-        }
-        const TDF_Label definition = definitionLabel(label);
         const std::string key = labelKey(definition);
+        if (const auto found = assembly_by_label_.find(key); found != assembly_by_label_.end()) {
+            return found->second;
+        }
         if (active_labels_.contains(key)) {
             return std::nullopt; // product-structure cycle
         }
         active_labels_.insert(key);
 
-        vn::brep::Node node;
-        node.name      = nodeName(label, definition);
-        node.transform = matrixFromLocation(XCAFDoc_ShapeTool::GetLocation(label));
+        NCollection_Sequence<TDF_Label> components;
+        if (!XCAFDoc_ShapeTool::GetComponents(definition, components, false)) {
+            active_labels_.erase(key);
+            return std::nullopt;
+        }
 
-        const std::uint32_t node_index = static_cast<std::uint32_t>(nodes_.size());
-        nodes_.push_back(std::move(node));
-
-        if (XCAFDoc_ShapeTool::IsAssembly(definition)) {
-            NCollection_Sequence<TDF_Label> components;
-            if (!XCAFDoc_ShapeTool::GetComponents(definition, components, false)) {
-                active_labels_.erase(key);
-                return std::nullopt;
-            }
-            for (int index = 1; index <= components.Length(); ++index) {
-                const std::optional<std::uint32_t> child = buildNode(components.Value(index));
-                if (!child.has_value()) {
+        std::vector<vn::brep::Occurrence> occurrences;
+        occurrences.reserve(static_cast<std::size_t>(components.Length()));
+        for (int index = 1; index <= components.Length(); ++index) {
+            const TDF_Label       component = components.Value(index);
+            const TDF_Label       referred  = definitionLabel(component);
+            vn::brep::Occurrence  occurrence;
+            occurrence.id        = next_occurrence_id();
+            occurrence.name      = nodeName(component, referred);
+            occurrence.transform = matrixFromLocation(XCAFDoc_ShapeTool::GetLocation(component));
+            if (XCAFDoc_ShapeTool::IsAssembly(referred)) {
+                const std::optional<vn::brep::AssemblyId> built = assemblyForLabel(referred);
+                if (!built.has_value()) {
                     active_labels_.erase(key);
                     return std::nullopt;
                 }
-                nodes_[node_index].children.push_back(*child);
+                occurrence.assembly = *built;
             }
-        }
-        else {
-            const std::optional<std::uint32_t> part_index = partForLabel(definition);
-            if (!part_index.has_value()) {
-                active_labels_.erase(key);
-                return std::nullopt;
+            else {
+                const std::optional<vn::brep::PartId> built = partForLabel(referred);
+                if (!built.has_value()) {
+                    active_labels_.erase(key);
+                    return std::nullopt;
+                }
+                occurrence.part = *built;
             }
-            nodes_[node_index].part = *part_index;
+            occurrences.push_back(std::move(occurrence));
         }
 
+        const vn::brep::AssemblyId assembly_id = next_assembly_id();
+        definitions_.push_back(vn::make_shared<vn::brep::AssemblyDefinition>(
+          assembly_id, nameOfLabel(definition), std::move(occurrences)));
+        assembly_by_label_.emplace(key, assembly_id);
         active_labels_.erase(key);
-        return node_index;
+        return assembly_id;
     }
 
-    occ::handle<XCAFDoc_ShapeTool>                        shape_tool_;
-    std::vector<vn::brep::Node>                       nodes_;
-    std::vector<vn::sptr<const vn::brep::Part>>       parts_;
-    std::unordered_map<std::string, std::uint32_t>        part_by_label_;
-    std::unordered_set<std::string>                       active_labels_;
+    occ::handle<XCAFDoc_ShapeTool> shape_tool_;
+    std::unordered_map<std::string, vn::brep::PartId>        part_by_label_;
+    std::unordered_map<std::string, vn::brep::AssemblyId>    assembly_by_label_;
+    std::vector<vn::sptr<const vn::brep::Part>>              parts_;
+    std::vector<vn::sptr<const vn::brep::AssemblyDefinition>> definitions_;
+    std::unordered_set<std::string>                          active_labels_;
+    std::uint64_t                                            next_part_{ 1u };
+    std::uint64_t                                            next_body_{ 1u };
+    std::uint64_t                                            next_assembly_{ 1u };
+    std::uint64_t                                            next_occurrence_{ 1u };
 };
 
 /// Closes an XCAF document when the read finishes, including on an early refusal.

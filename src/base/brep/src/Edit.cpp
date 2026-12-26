@@ -4,10 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <map>
 #include <memory>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include <vine/Format.hpp>
 
 #if defined(VN_BREP_HAS_OCCT)
 #    include <BRepTools_ReShape.hxx>
@@ -18,6 +21,8 @@
 
 #    include "TopologyOrder.hpp"
 #endif
+
+#include "SourceValidation.hpp"
 
 VN_BREP_NS_BEGIN
 
@@ -210,8 +215,7 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
         edited_shape_handle->setShape(std::make_shared<const TopoDS_Shape>(std::move(edited_shape)));
 
         result.body = vn::make_shared<Body>(
-          body.name(),
-          vn::sptr<const vn::models::BrepShape>(edited_shape_handle),
+          body.id(), body.name(), vn::sptr<const vn::models::BrepShape>(edited_shape_handle),
           Topology(std::move(new_face_ids), std::move(new_edge_ids)));
         result.elements = ElementMap(std::move(kept), std::move(deleted), std::move(created));
         result.ok       = true;
@@ -227,6 +231,248 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
         return result;
     }
 #endif
+}
+
+struct AssemblyEdit::Impl {
+    enum class Kind {
+        ReplaceBody,
+        PutPart,
+        RemovePart,
+        PutDefinition,
+        RemoveDefinition,
+        SetRoot,
+    };
+
+    struct Operation {
+        Kind                               kind{ Kind::SetRoot };
+        PartId                             part;
+        BodyId                             body;
+        AssemblyId                         assembly;
+        vn::sptr<const Body>               body_revision;
+        vn::sptr<const Part>               part_definition;
+        vn::sptr<const AssemblyDefinition> definition;
+    };
+
+    Assembly              base;
+    std::vector<Operation> operations;
+};
+
+AssemblyEdit::AssemblyEdit(const Assembly& base)
+  : impl_(std::make_unique<Impl>())
+{
+    impl_->base = base;
+}
+
+AssemblyEdit::~AssemblyEdit() = default;
+
+AssemblyEdit::AssemblyEdit(AssemblyEdit&& other) noexcept = default;
+
+AssemblyEdit& AssemblyEdit::operator=(AssemblyEdit&& other) noexcept = default;
+
+void AssemblyEdit::replaceBody(PartId part, BodyId body, vn::sptr<const Body> revision)
+{
+    Impl::Operation operation;
+    operation.kind          = Impl::Kind::ReplaceBody;
+    operation.part          = part;
+    operation.body          = body;
+    operation.body_revision = std::move(revision);
+    impl_->operations.push_back(std::move(operation));
+}
+
+void AssemblyEdit::putPart(vn::sptr<const Part> part)
+{
+    Impl::Operation operation;
+    operation.kind            = Impl::Kind::PutPart;
+    operation.part_definition = std::move(part);
+    impl_->operations.push_back(std::move(operation));
+}
+
+void AssemblyEdit::removePart(PartId part)
+{
+    Impl::Operation operation;
+    operation.kind = Impl::Kind::RemovePart;
+    operation.part = part;
+    impl_->operations.push_back(std::move(operation));
+}
+
+void AssemblyEdit::putDefinition(vn::sptr<const AssemblyDefinition> definition)
+{
+    Impl::Operation operation;
+    operation.kind       = Impl::Kind::PutDefinition;
+    operation.definition = std::move(definition);
+    impl_->operations.push_back(std::move(operation));
+}
+
+void AssemblyEdit::removeDefinition(AssemblyId definition)
+{
+    Impl::Operation operation;
+    operation.kind     = Impl::Kind::RemoveDefinition;
+    operation.assembly = definition;
+    impl_->operations.push_back(std::move(operation));
+}
+
+void AssemblyEdit::setRoot(AssemblyId root)
+{
+    Impl::Operation operation;
+    operation.kind     = Impl::Kind::SetRoot;
+    operation.assembly = root;
+    impl_->operations.push_back(std::move(operation));
+}
+
+AssemblyEdit::CommitResult AssemblyEdit::commit() const
+{
+    CommitResult result;
+    if (impl_ == nullptr) {
+        result.reason = vn::String::fromUtf8("the assembly edit has no state");
+        return result;
+    }
+
+    if (const vn::String problem = detail::validateAssembly(impl_->base); !problem.empty()) {
+        result.reason = vn::format(u8"the base assembly is invalid: {}", problem);
+        return result;
+    }
+    if (impl_->operations.empty()) {
+        result.ok      = true;
+        result.changed = false;
+        return result;
+    }
+
+    struct PartDraft {
+        vn::sptr<const Part>                  definition;
+        std::map<BodyId, vn::sptr<const Body>> replacements;
+        bool                                  removed{ false };
+    };
+
+    std::map<PartId, PartDraft> parts;
+    for (const vn::sptr<const Part>& part : impl_->base.parts()) {
+        parts.emplace(part->id(), PartDraft{ part, {}, false });
+    }
+    std::map<AssemblyId, vn::sptr<const AssemblyDefinition>> definitions;
+    for (const vn::sptr<const AssemblyDefinition>& definition : impl_->base.definitions()) {
+        definitions.emplace(definition->id(), definition);
+    }
+    AssemblyId root = impl_->base.root();
+
+    for (const Impl::Operation& operation : impl_->operations) {
+        switch (operation.kind) {
+        case Impl::Kind::ReplaceBody: {
+            const auto found = parts.find(operation.part);
+            if (found == parts.end() || found->second.removed || found->second.definition == nullptr) {
+                result.reason = vn::String::fromUtf8("the part definition is not in this assembly");
+                return result;
+            }
+            if (operation.body_revision == nullptr) {
+                result.reason = vn::String::fromUtf8("the replacement body revision is null");
+                return result;
+            }
+            if (!operation.body_revision->id().isValid() || operation.body_revision->id() != operation.body) {
+                result.reason = vn::String::fromUtf8("the replacement body revision does not carry the edited body id");
+                return result;
+            }
+            if (found->second.definition->body(operation.body) == nullptr) {
+                result.reason = vn::String::fromUtf8("the body is not in this part definition");
+                return result;
+            }
+            found->second.replacements[operation.body] = operation.body_revision;
+            break;
+        }
+        case Impl::Kind::PutPart: {
+            if (operation.part_definition == nullptr) {
+                result.reason = vn::String::fromUtf8("the part definition is null");
+                return result;
+            }
+            if (!operation.part_definition->id().isValid()) {
+                result.reason = vn::String::fromUtf8("the part definition has an invalid id");
+                return result;
+            }
+            PartDraft draft;
+            draft.definition = operation.part_definition;
+            parts.insert_or_assign(operation.part_definition->id(), std::move(draft));
+            break;
+        }
+        case Impl::Kind::RemovePart: {
+            const auto found = parts.find(operation.part);
+            if (found == parts.end() || found->second.removed) {
+                result.reason = vn::String::fromUtf8("the part definition is not in this assembly");
+                return result;
+            }
+            found->second.removed = true;
+            found->second.replacements.clear();
+            break;
+        }
+        case Impl::Kind::PutDefinition: {
+            if (operation.definition == nullptr) {
+                result.reason = vn::String::fromUtf8("the assembly definition is null");
+                return result;
+            }
+            if (!operation.definition->id().isValid()) {
+                result.reason = vn::String::fromUtf8("the assembly definition has an invalid id");
+                return result;
+            }
+            definitions.insert_or_assign(operation.definition->id(), operation.definition);
+            break;
+        }
+        case Impl::Kind::RemoveDefinition: {
+            const auto found = definitions.find(operation.assembly);
+            if (found == definitions.end()) {
+                result.reason = vn::String::fromUtf8("the assembly definition is not in this assembly");
+                return result;
+            }
+            definitions.erase(found);
+            break;
+        }
+        case Impl::Kind::SetRoot: {
+            if (!operation.assembly.isValid()) {
+                result.reason = vn::String::fromUtf8("the root assembly definition id is invalid");
+                return result;
+            }
+            root = operation.assembly;
+            break;
+        }
+        }
+    }
+
+    std::vector<vn::sptr<const Part>> edited_parts;
+    edited_parts.reserve(parts.size());
+    for (const auto& entry : parts) {
+        const PartDraft& draft = entry.second;
+        if (draft.removed) {
+            continue;
+        }
+        if (draft.replacements.empty()) {
+            edited_parts.push_back(draft.definition);
+            continue;
+        }
+        std::vector<vn::sptr<const Body>> bodies(draft.definition->bodies().begin(), draft.definition->bodies().end());
+        for (const auto& [body_id, revision] : draft.replacements) {
+            const auto found = std::find_if(bodies.begin(), bodies.end(), [body_id](const vn::sptr<const Body>& body) {
+                return body != nullptr && body->id() == body_id;
+            });
+            if (found == bodies.end()) {
+                result.reason = vn::String::fromUtf8("the body is not in this part definition");
+                return result;
+            }
+            *found = revision;
+        }
+        edited_parts.push_back(vn::make_shared<Part>(draft.definition->id(), draft.definition->name(), std::move(bodies)));
+    }
+
+    std::vector<vn::sptr<const AssemblyDefinition>> edited_definitions;
+    edited_definitions.reserve(definitions.size());
+    for (const auto& entry : definitions) {
+        edited_definitions.push_back(entry.second);
+    }
+
+    auto edited = vn::make_shared<Assembly>(root, std::move(edited_definitions), std::move(edited_parts));
+    if (const vn::String problem = detail::validateAssembly(*edited); !problem.empty()) {
+        result.reason = vn::format(u8"the edited assembly is invalid: {}", problem);
+        return result;
+    }
+
+    result.ok       = true;
+    result.changed  = true;
+    result.assembly = std::move(edited);
+    return result;
 }
 
 VN_BREP_NS_END

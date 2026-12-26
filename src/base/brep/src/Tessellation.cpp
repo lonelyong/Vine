@@ -47,6 +47,7 @@
 #include <vine/models/TriangleMesh.hpp>
 
 #include "FaceTessellation.hpp"
+#include "SourceValidation.hpp"
 #include "TopologyOrder.hpp"
 
 VN_BREP_NS_BEGIN
@@ -944,32 +945,51 @@ tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions&
 
 AssemblyTopology::AssemblyTopology() = default;
 
-AssemblyTopology::AssemblyTopology(std::vector<AssemblyBodyRecord> bodies, std::vector<std::int32_t> node_parts)
+AssemblyTopology::AssemblyTopology(std::vector<AssemblyBodyRecord> bodies, std::vector<AssemblyNodeRecord> nodes)
   : bodies_(std::move(bodies))
-  , node_parts_(std::move(node_parts))
-{}
+  , nodes_(std::move(nodes))
+{
+    node_by_path_.reserve(nodes_.size());
+    for (std::uint32_t index = 0u; index < nodes_.size(); ++index) {
+        node_by_path_.emplace(nodes_[index].path, index);
+    }
+}
 
 std::span<const AssemblyBodyRecord> AssemblyTopology::bodies() const noexcept
 {
     return bodies_;
 }
 
-std::span<const std::int32_t> AssemblyTopology::nodeParts() const noexcept
+std::span<const AssemblyNodeRecord> AssemblyTopology::nodeRecords() const noexcept
 {
-    return node_parts_;
+    return nodes_;
+}
+
+std::optional<std::uint32_t> AssemblyTopology::nodeIndex(const OccurrencePath& path) const noexcept
+{
+    const auto found = node_by_path_.find(path);
+    return found != node_by_path_.end() ? std::optional<std::uint32_t>(found->second) : std::nullopt;
+}
+
+vn::rptr<const AssemblyBodyRecord> AssemblyTopology::body(PartId part, BodyId body) const noexcept
+{
+    if (!part.isValid() || !body.isValid()) {
+        return nullptr;
+    }
+    const auto found = std::find_if(bodies_.begin(), bodies_.end(), [part, body](const AssemblyBodyRecord& record) {
+        return record.part == part && record.body == body;
+    });
+    return found != bodies_.end() ? &*found : nullptr;
 }
 
 vn::rptr<const AssemblyBodyRecord> AssemblyTopology::bodyForNodeEntry(std::uint32_t node, std::uint32_t entry) const noexcept
 {
-    if (node >= node_parts_.size()) {
+    if (node >= nodes_.size() || !nodes_[node].part.isValid()) {
         return nullptr;
     }
-    const std::int32_t part = node_parts_[node];
-    if (part < 0) {
-        return nullptr;
-    }
+    const PartId part = nodes_[node].part;
     for (const AssemblyBodyRecord& body : bodies_) {
-        if (body.part != static_cast<std::uint32_t>(part)) {
+        if (body.part != part) {
             continue;
         }
         if (std::find(body.entries.begin(), body.entries.end(), entry) != body.entries.end()) {
@@ -981,12 +1001,13 @@ vn::rptr<const AssemblyBodyRecord> AssemblyTopology::bodyForNodeEntry(std::uint3
 
 bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
 {
-    if (node_parts_.size() != model.nodes().size()) {
+    if (nodes_.size() != model.nodes().size()) {
         return false;
     }
     const std::span<const vn::models::Model::Entry> entries = model.meshes();
     for (const AssemblyBodyRecord& body : bodies_) {
-        if (body.topology_map == nullptr || !body.topology_map->matchesModel(model)) {
+        if (!body.part.isValid() || !body.body.isValid() || body.topology_map == nullptr ||
+            !body.topology_map->matchesModel(model)) {
             return false;
         }
         for (const std::uint32_t entry : body.entries) {
@@ -995,18 +1016,16 @@ bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
             }
         }
     }
-    for (std::size_t node_index = 0u; node_index < node_parts_.size(); ++node_index) {
-        const std::int32_t part = node_parts_[node_index];
-        if (part < -1) {
-            return false;
+    for (std::size_t node_index = 0u; node_index < nodes_.size(); ++node_index) {
+        const AssemblyNodeRecord& node = nodes_[node_index];
+        if (!node.part.isValid()) {
+            continue;
         }
-        if (part >= 0) {
-            const bool has_body = std::any_of(bodies_.begin(), bodies_.end(), [part](const AssemblyBodyRecord& body) {
-                return body.part == static_cast<std::uint32_t>(part);
-            });
-            if (!has_body) {
-                return false;
-            }
+        const bool has_body = std::any_of(bodies_.begin(), bodies_.end(), [&node](const AssemblyBodyRecord& body) {
+            return body.part == node.part;
+        });
+        if (!has_body) {
+            return false;
         }
     }
     return true;
@@ -1021,71 +1040,23 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                                                    TessellationCache* cache)
 {
 #if defined(VN_BREP_HAS_OCCT)
-    const std::vector<Node>& nodes = assembly.nodes();
-    const std::vector<vn::sptr<const Part>>& parts = assembly.parts();
-    if (nodes.empty() || assembly.root() >= nodes.size() || (!options.faces && !options.edges)) {
+    if ((!options.faces && !options.edges) || !detail::validateAssembly(assembly).empty()) {
         return {};
     }
-
-    for (const vn::sptr<const Part>& part : parts) {
-        if (part == nullptr || part->bodies().empty()) {
-            return {};
-        }
-        for (const vn::sptr<const Body>& body : part->bodies()) {
-            if (body == nullptr) {
-                return {};
-            }
-        }
-    }
-
-    std::vector<std::uint8_t> visit_state(nodes.size(), 0u);
-    const auto visit = [&](auto&& self, std::uint32_t node_index) -> bool {
-        if (node_index >= nodes.size()) {
-            return false;
-        }
-        if (visit_state[node_index] == 1u) {
-            return false; // cycle in the product tree
-        }
-        if (visit_state[node_index] == 2u) {
-            return true;
-        }
-        visit_state[node_index] = 1u;
-        const Node& node = nodes[node_index];
-        if (node.part.has_value() && *node.part >= parts.size()) {
-            return false;
-        }
-        if (node.part.has_value()) {
-            const vn::sptr<const Part>& part = parts[*node.part];
-            if (part == nullptr || part->bodies().empty()) {
-                return false;
-            }
-            for (const vn::sptr<const Body>& body : part->bodies()) {
-                if (body == nullptr) {
-                    return false;
-                }
-            }
-        }
-        for (const std::uint32_t child : node.children) {
-            if (!self(self, child)) {
-                return false;
-            }
-        }
-        visit_state[node_index] = 2u;
-        return true;
-    };
-    if (!visit(visit, assembly.root()) || std::any_of(visit_state.begin(), visit_state.end(), [](std::uint8_t state) { return state != 2u; })) {
-        return {};
-    }
+    const std::span<const vn::sptr<const AssemblyDefinition>> definitions = assembly.definitions();
+    const std::span<const vn::sptr<const Part>>               parts       = assembly.parts();
+    const vn::rptr<const AssemblyDefinition>                   root_definition = assembly.definition(assembly.root());
 
     try {
         std::vector<vn::models::Model::Entry> entries;
         std::vector<AssemblyBodyRecord>       body_records;
-        std::vector<std::vector<std::uint32_t>> part_entries(parts.size());
+        std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> part_entries_by_id;
 
-        for (std::size_t part_index = 0u; part_index < parts.size(); ++part_index) {
-            const Part& part = *parts[part_index];
-            for (std::size_t body_index = 0u; body_index < part.bodies().size(); ++body_index) {
-                const Body& body = *part.bodies()[body_index];
+        for (const vn::sptr<const Part>& part_pointer : parts) {
+            const Part&                    part = *part_pointer;
+            std::vector<std::uint32_t>     part_entries;
+            for (const vn::sptr<const Body>& body_pointer : part.bodies()) {
+                const Body& body = *body_pointer;
                 const vn::rptr<const vn::models::BrepShape> shape = body.shape();
                 if (shape == nullptr || !shape->isValid() || shape->shape() == nullptr || shape->shape()->IsNull()) {
                     return {};
@@ -1105,7 +1076,7 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                         return {}; // the source topology table does not describe this shape revision
                     }
                     if (cache != nullptr) {
-                        TessellationCacheAccess::store(*cache, part.bodies()[body_index], options, body_tessellation);
+                        TessellationCacheAccess::store(*cache, body_pointer, options, body_tessellation);
                     }
                 }
 
@@ -1126,45 +1097,75 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                 }
 
                 AssemblyBodyRecord body_record;
-                body_record.part         = static_cast<std::uint32_t>(part_index);
-                body_record.body         = static_cast<std::uint32_t>(body_index);
+                body_record.part         = part.id();
+                body_record.body         = body.id();
                 body_record.topology_map = vn::make_shared<TopologyMap>(
                   std::move(body_tessellation.face_records), std::move(body_tessellation.edge_records));
                 body_record.entries.reserve(body_entry_count);
                 for (std::uint32_t offset = 0u; offset < body_entry_count; ++offset) {
                     const std::uint32_t entry_index = base_entry + offset;
                     body_record.entries.push_back(entry_index);
-                    part_entries[part_index].push_back(entry_index);
+                    part_entries.push_back(entry_index);
                 }
                 body_records.push_back(std::move(body_record));
             }
+            part_entries_by_id.emplace(part.id().value(), std::move(part_entries));
         }
 
         if (entries.empty()) {
             return {};
         }
 
-        std::vector<vn::models::Model::Node> model_nodes(nodes.size());
-        std::vector<std::int32_t>            node_parts(nodes.size(), -1);
-        for (std::size_t node_index = 0u; node_index < nodes.size(); ++node_index) {
-            const Node& source_node = nodes[node_index];
-            vn::models::Model::Node& node = model_nodes[node_index];
-            node.name      = source_node.name;
-            node.transform = source_node.transform;
-            node.children  = source_node.children;
-            if (source_node.part.has_value()) {
-                const std::uint32_t part_index = *source_node.part;
-                node.meshes = part_entries[part_index];
-                node_parts[node_index] = static_cast<std::int32_t>(part_index);
+        std::vector<vn::models::Model::Node> model_nodes;
+        std::vector<AssemblyNodeRecord>      node_records;
+        model_nodes.push_back(vn::models::Model::Node{});
+        model_nodes.front().name = root_definition->name();
+        node_records.push_back(AssemblyNodeRecord{ OccurrencePath{}, PartId{} });
+
+        const auto expand = [&](auto&& self, AssemblyId definition_id, const OccurrencePath& parent_path,
+                                std::uint32_t parent_model_node) -> bool {
+            const vn::rptr<const AssemblyDefinition> definition = assembly.definition(definition_id);
+            if (definition == nullptr) {
+                return false;
             }
+            for (const Occurrence& occurrence : definition->occurrences()) {
+                const OccurrencePath child_path = parent_path.appended(occurrence.id);
+                const std::uint32_t child_model_node = static_cast<std::uint32_t>(model_nodes.size());
+                model_nodes.push_back(vn::models::Model::Node{});
+                model_nodes[child_model_node].name      = occurrence.name;
+                model_nodes[child_model_node].transform = occurrence.transform;
+                model_nodes[parent_model_node].children.push_back(child_model_node);
+
+                AssemblyNodeRecord node_record;
+                node_record.path = child_path;
+                if (occurrence.part.has_value()) {
+                    node_record.part = *occurrence.part;
+                    const auto found = part_entries_by_id.find(occurrence.part->value());
+                    if (found == part_entries_by_id.end()) {
+                        return false;
+                    }
+                    model_nodes[child_model_node].meshes = found->second;
+                }
+                node_records.push_back(std::move(node_record));
+
+                if (occurrence.assembly.has_value()) {
+                    if (!self(self, *occurrence.assembly, child_path, child_model_node)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+        if (!expand(expand, assembly.root(), OccurrencePath{}, 0u)) {
+            return {};
         }
 
         auto model = vn::make_shared<vn::models::Model>();
-        model->setRoot(assembly.root());
+        model->setRoot(0u);
         model->setNodes(std::move(model_nodes));
         model->setMeshes(std::move(entries));
 
-        auto topology = vn::make_shared<AssemblyTopology>(std::move(body_records), std::move(node_parts));
+        auto topology = vn::make_shared<AssemblyTopology>(std::move(body_records), std::move(node_records));
         auto result   = vn::make_shared<TessellatedAssembly>();
         result->model = std::move(model);
         result->topology = std::move(topology);

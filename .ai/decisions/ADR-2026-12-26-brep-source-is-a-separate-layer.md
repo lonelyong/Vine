@@ -1,10 +1,11 @@
 # ADR-2026-12-26: B-rep source and assembly structure stay outside the generic model
 
-- Status: accepted (source/edit/assembly projection, XCAF loader and per-body tessellation cache implemented; BrepStudio product/edit/undo/selection/reload round landed; modify/replace, save writer and close question not started)
+- Status: accepted (source/edit/assembly projection, stable-id definition/occurrence DAG, atomic `AssemblyEdit` transaction with shared source validation, XCAF loader and per-body tessellation cache implemented; BrepStudio product/edit/undo/selection/reload round landed; modify/replace, save writer and close question not started)
 - Date: 2026-12-26
 - Related: `../design/brep-source.md`, `../design/brepstudio.md`, `../design/brep-display.md` 2.2, 2.3, 2.9,
   `../design/brep-operations.md` 2.12, `../backlog/brepstudio.md`,
-  `ADR-2026-12-25-brep-topology-is-a-model-sidecar.md`
+  `ADR-2026-12-25-brep-topology-is-a-model-sidecar.md`,
+  `ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md`
 
 ## Background
 
@@ -49,9 +50,10 @@ Choose **E**:
    assembly, face/edge or topology-map field enters `models::Model`, `Model::Entry`, `models::Mesh` or
    `graphics::Geometry`.
 2. **The editable B-rep source is owned by `brep` and by the B-rep document.** `brep::Assembly` is an immutable
-   product tree of named assembly/instance nodes referencing shared `brep::Part` definitions; a part owns
-   immutable `brep::Body` revisions, each holding one `models::BrepShape` handle and one `brep::Topology`
-   ordered face/edge table with stable `ElementId`s. A product node/part is not inferred from `TopoDS_Compound`.
+   definition/occurrence graph of stable-id shared `brep::AssemblyDefinition`s and `brep::Part`s (refined by
+   `ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md`); a part owns immutable `brep::Body`
+   revisions with stable `BodyId`s, each holding one `models::BrepShape` handle and one `brep::Topology` ordered
+   face/edge table with stable `ElementId`s. A product occurrence/part is not inferred from `TopoDS_Compound`.
 3. **Assembly hierarchy is product structure, not topology.** Product nodes/instances/transforms live in
    `Assembly` and are mirrored into the display `models::Model` node tree as ordinary names/transforms/children.
    Faces/edges are not model nodes. The whole assembly is never merged or flattened into one shape/topology table.

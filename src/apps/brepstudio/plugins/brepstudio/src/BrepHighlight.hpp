@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -39,6 +40,7 @@ struct BrepHighlightContext {
     std::span<const vn::sptr<vn::graphics::Node>> face_nodes;
     std::span<const vn::sptr<vn::graphics::Node>> edge_nodes;
     const std::unordered_set<const vn::graphics::Node*>* model_nodes{ nullptr };
+    std::optional<std::uint32_t>           selected_node_index;
     bool                                   edge_scene_active{ false };
     std::function<bool(std::uint32_t)>     placement_visible;
 };
@@ -138,8 +140,8 @@ inline void BrepHighlight::apply(const BrepHighlightContext& context)
         }
         appendElementOverlays(context, plan);
     }
-    if (const auto node = context.selection->selectedNode(); node.has_value()) {
-        applyNodeHighlight(context, *node);
+    if (context.selected_node_index.has_value()) {
+        applyNodeHighlight(context, *context.selected_node_index);
     }
 }
 

@@ -17,5 +17,6 @@
  * - Bumped by a change a compiler cannot absorb from the header alone: a signature, a struct layout or an enum
  *   width. Adding a function does not bump it.
  * - Revision 1u is the initial skeleton: the B-rep file read result and the `brep` document payload.
+ * - Revision 2u addresses source definitions by stable `PartId`/`BodyId` instead of dense indices.
  */
-#define BREPSTUDIO_KIT_ABI_VERSION 1u
+#define BREPSTUDIO_KIT_ABI_VERSION 2u

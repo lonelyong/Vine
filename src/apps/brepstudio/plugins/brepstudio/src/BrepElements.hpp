@@ -59,20 +59,21 @@ constexpr std::optional<ElementKind> elementKindOf(PickKind kind) noexcept
 }
 
 /**
- * @brief One selected element address: product context plus stable source element identity.
+ * @brief One selected element address: stable product occurrence plus stable source element identity.
  *
  * @details
- * - `node` is the model node (part-instance placement) whose context the selection belongs to; `part`/`body` name
- *   the shared definition/body it displays and `element` is the stable source `ElementId` inside that body.
- * - The address never stores a display ordinal: ordinal-to-element resolution belongs to `BrepDisplayMap` and is
- *   revision-local, while `ElementId` survives body edits and lets selection remap through `ElementMap`.
+ * - `occurrence` is the source occurrence path from the assembly snapshot root to the placed part instance;
+ *   `part`/`body` are stable definition ids and `element` is the stable source `ElementId` inside that body.
+ * - The address never stores a display ordinal or model-node index: ordinal-to-element resolution belongs to
+ *   `BrepDisplayMap` and is revision-local, while occurrence paths and source ids survive edits and projection
+ *   rebuilds.
  */
 struct BrepElementAddress {
-    std::uint32_t          node{ 0 };                      ///< Model node index of the instance context.
-    std::uint32_t          part{ 0 };                      ///< Part definition index.
-    std::uint32_t          body{ 0 };                      ///< Body index inside the part definition.
-    ElementKind            kind{ ElementKind::Face };      ///< Face or edge table.
-    vn::brep::ElementId    element{};                      ///< Stable source element id inside the body.
+    vn::brep::OccurrencePath occurrence;                 ///< Occurrence path of the placed part instance.
+    vn::brep::PartId         part;                       ///< Stable source part definition id.
+    vn::brep::BodyId         body;                       ///< Stable source body definition id inside @ref part.
+    ElementKind              kind{ ElementKind::Face };  ///< Face or edge table.
+    vn::brep::ElementId      element;                    ///< Stable source element id inside the body.
 
     friend bool operator==(const BrepElementAddress&, const BrepElementAddress&) = default;
 };
@@ -87,11 +88,11 @@ struct BrepElementAddressHash {
      */
     std::size_t operator()(const BrepElementAddress& address) const noexcept
     {
-        std::size_t hash = std::hash<std::uint64_t>{}(address.element.value());
-        hash ^= static_cast<std::size_t>(address.node) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
-        hash ^= static_cast<std::size_t>(address.part) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
-        hash ^= static_cast<std::size_t>(address.body) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
+        std::size_t hash = vn::brep::OccurrencePathHash{}(address.occurrence);
+        hash ^= static_cast<std::size_t>(address.part.value()) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
+        hash ^= static_cast<std::size_t>(address.body.value()) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
         hash ^= static_cast<std::size_t>(address.kind) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
+        hash ^= static_cast<std::size_t>(address.element.value()) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
         return hash;
     }
 };
@@ -122,10 +123,10 @@ struct BrepDisplayRange {
  *
  * @details
  * - Built from the current source assembly, its `AssemblyTopology`, and the scene placements; derived, never stored
- *   in the model, topology map or geometry. It maps `(geometry, primitive, triangle/segment ordinal)` to a
- *   node-qualified `BrepElementAddress` and answers which placements display an address.
- * - A shared part definition reused by two nodes has two placements with different `node` values; their element
- *   addresses therefore remain distinct even though both draw the same shared chunk entry and mesh buffer.
+ *   in the model, topology map or geometry. It maps `(geometry, primitive, triangle/segment ordinal)` to an
+ *   occurrence-path-qualified `BrepElementAddress` and answers which placements display an address.
+ * - A shared part definition reused by two occurrence paths has two placements with different source paths; their
+ *   element addresses therefore remain distinct even though both draw the same shared chunk entry and mesh buffer.
  * - Chunk entries carry primitive 0 only. An element record without an `ElementSpan` has no placement and never maps.
  */
 class BrepDisplayMap {
@@ -254,7 +255,7 @@ inline SelectionChange operator|(SelectionChange lhs, const SelectionChange& rhs
  * @brief Headless selection state for a B-rep document view: active kind, selected node and source element addresses.
  *
  * @details
- * - The complete view selection lives here: a node selection (part placement context) and a set of node-qualified
+ * - The complete view selection lives here: a node selection (source occurrence path) and a set of occurrence-qualified
  *   source element addresses. Point and element domains are exclusive; switching Face<->Edge keeps the other kind's
  *   selected addresses, while selecting a node clears element selection and makes Part active. `clearAll()` clears
  *   both domains and keeps the active pick kind.
@@ -271,8 +272,8 @@ class BrepSelection {
         return active_kind_;
     }
 
-    /// @return Selected model node index, or no value when no node is selected.
-    [[nodiscard]] std::optional<std::uint32_t> selectedNode() const noexcept
+    /// @return Selected source occurrence path, or no value when no node is selected.
+    [[nodiscard]] const std::optional<vn::brep::OccurrencePath>& selectedNode() const noexcept
     {
         return selected_node_;
     }
@@ -323,16 +324,16 @@ class BrepSelection {
     SelectionChange setActiveKind(PickKind kind);
 
     /**
-     * @brief Selects one model node, or clears node selection with an empty optional.
+     * @brief Selects one source occurrence, or clears node selection with an empty optional.
      *
      * @details
      * - Selecting a node clears element selection and makes Part the active kind; clearing the node selection keeps
-     *   the active kind.
+     *   the active kind. The empty path names the root assembly node; `std::nullopt` clears the selection.
      *
-     * @param index Model node index, or no value to clear.
+     * @param path Occurrence path, or no value to clear.
      * @return What changed.
      */
-    SelectionChange selectNode(std::optional<std::uint32_t> index);
+    SelectionChange selectNode(std::optional<vn::brep::OccurrencePath> path);
 
     /**
      * @brief Clears the selected model node only.
@@ -405,18 +406,18 @@ class BrepSelection {
      *   and scene visibility. A null @p map reconciles by source id alone (undo/redo/reload).
      *
      * @param map     Element transition of the edit, or null when reconciling without one.
-     * @param part    Edited part index the map belongs to.
-     * @param body    Edited body index the map belongs to.
+     * @param part    Stable id of the edited part definition the map belongs to.
+     * @param body    Stable id of the edited body definition the map belongs to.
      * @param alive   Predicate answering whether the resulting address exists and is selectable.
      * @return What changed.
      */
-    SelectionChange retarget(const vn::brep::ElementMap* map, std::uint32_t part, std::uint32_t body,
+    SelectionChange retarget(const vn::brep::ElementMap* map, vn::brep::PartId part, vn::brep::BodyId body,
                              const std::function<bool(const BrepElementAddress&)>& alive);
 
   private:
-    PickKind                                                          active_kind_{ PickKind::Part };
-    std::optional<std::uint32_t>                                      selected_node_;
-    std::unordered_set<BrepElementAddress, BrepElementAddressHash>    elements_;
+    PickKind                                                       active_kind_{ PickKind::Part };
+    std::optional<vn::brep::OccurrencePath>                        selected_node_;
+    std::unordered_set<BrepElementAddress, BrepElementAddressHash> elements_;
 };
 
 /// Three-state highlight decision for one visible placement.
@@ -538,19 +539,24 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
         if (assembly_ == nullptr || topology_ == nullptr) {
             continue;
         }
+        const std::span<const vn::brep::AssemblyNodeRecord> node_records = topology_->nodeRecords();
+        if (placement.node >= node_records.size()) {
+            continue;
+        }
+        const vn::brep::AssemblyNodeRecord& node_record = node_records[placement.node];
+        if (!node_record.part.isValid()) {
+            continue;
+        }
         const vn::rptr<const vn::brep::AssemblyBodyRecord> body_record =
           topology_->bodyForNodeEntry(placement.node, placement.entry);
         if (body_record == nullptr || body_record->topology_map == nullptr) {
             continue;
         }
-        if (body_record->part >= assembly_->parts().size()) {
+        const vn::rptr<const vn::brep::Part> part = assembly_->part(body_record->part);
+        if (part == nullptr) {
             continue;
         }
-        const vn::sptr<const vn::brep::Part>& part = assembly_->parts()[body_record->part];
-        if (part == nullptr || body_record->body >= part->bodies().size()) {
-            continue;
-        }
-        const vn::sptr<const vn::brep::Body>& body = part->bodies()[body_record->body];
+        const vn::rptr<const vn::brep::Body> body = part->body(body_record->body);
         if (body == nullptr) {
             continue;
         }
@@ -569,9 +575,9 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
                 BrepDisplayRange range;
                 range.first_ordinal = record.span->first_ordinal;
                 range.count         = record.span->count;
-                range.address       = BrepElementAddress{ placement.node, body_record->part, body_record->body,
-                                                          ElementKind::Face,
-                                                          source_topology.face(static_cast<std::uint32_t>(ordinal)) };
+                range.address = BrepElementAddress{ node_record.path, body_record->part, body_record->body,
+                                                    ElementKind::Face,
+                                                    source_topology.face(static_cast<std::uint32_t>(ordinal)) };
                 ranges.push_back(range);
             }
         }
@@ -586,9 +592,9 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
                 BrepDisplayRange range;
                 range.first_ordinal = record.span->first_ordinal;
                 range.count         = record.span->count;
-                range.address       = BrepElementAddress{ placement.node, body_record->part, body_record->body,
-                                                          ElementKind::Edge,
-                                                          source_topology.edge(static_cast<std::uint32_t>(ordinal)) };
+                range.address = BrepElementAddress{ node_record.path, body_record->part, body_record->body,
+                                                    ElementKind::Edge,
+                                                    source_topology.edge(static_cast<std::uint32_t>(ordinal)) };
                 ranges.push_back(range);
             }
         }
@@ -639,14 +645,14 @@ inline std::optional<BrepElementAddress> BrepDisplayMap::resolve(const vn::graph
 inline std::vector<std::uint32_t> BrepDisplayMap::placementsOf(const BrepElementAddress& address) const
 {
     std::vector<std::uint32_t> result;
-    if (assembly_ == nullptr || topology_ == nullptr || address.part >= assembly_->parts().size()) {
+    if (assembly_ == nullptr || topology_ == nullptr) {
         return result;
     }
-    const vn::sptr<const vn::brep::Part>& part = assembly_->parts()[address.part];
-    if (part == nullptr || address.body >= part->bodies().size()) {
+    const vn::rptr<const vn::brep::Part> part = assembly_->part(address.part);
+    if (part == nullptr) {
         return result;
     }
-    const vn::sptr<const vn::brep::Body>& body = part->bodies()[address.body];
+    const vn::rptr<const vn::brep::Body> body = part->body(address.body);
     if (body == nullptr) {
         return result;
     }
@@ -656,29 +662,35 @@ inline std::vector<std::uint32_t> BrepDisplayMap::placementsOf(const BrepElement
     if (!ordinal.has_value()) {
         return result;
     }
+    const vn::rptr<const vn::brep::AssemblyBodyRecord> record = topology_->body(address.part, address.body);
+    if (record == nullptr || record->topology_map == nullptr) {
+        return result;
+    }
     std::uint32_t entry = 0xFFFFFFFFu;
-    for (const vn::brep::AssemblyBodyRecord& record : topology_->bodies()) {
-        if (record.part != address.part || record.body != address.body || record.topology_map == nullptr) {
-            continue;
-        }
-        const vn::brep::ElementRecord* element = nullptr;
-        if (address.kind == ElementKind::Face && *ordinal < record.topology_map->faceCount()) {
-            element = &record.topology_map->face(*ordinal);
-        }
-        else if (address.kind == ElementKind::Edge && *ordinal < record.topology_map->edgeCount()) {
-            element = &record.topology_map->edge(*ordinal);
-        }
-        if (element != nullptr && element->span.has_value() && element->span->count > 0u) {
-            entry = element->span->entry;
-        }
-        break;
+    const vn::brep::ElementRecord* element = nullptr;
+    if (address.kind == ElementKind::Face && *ordinal < record->topology_map->faceCount()) {
+        element = &record->topology_map->face(*ordinal);
+    }
+    else if (address.kind == ElementKind::Edge && *ordinal < record->topology_map->edgeCount()) {
+        element = &record->topology_map->edge(*ordinal);
+    }
+    if (element != nullptr && element->span.has_value() && element->span->count > 0u) {
+        entry = element->span->entry;
     }
     if (entry == 0xFFFFFFFFu) {
         return result;
     }
+    const std::optional<std::uint32_t> node_index = topology_->nodeIndex(address.occurrence);
+    if (!node_index.has_value()) {
+        return result;
+    }
+    const std::span<const vn::brep::AssemblyNodeRecord> node_records = topology_->nodeRecords();
+    if (*node_index >= node_records.size() || node_records[*node_index].part != address.part) {
+        return result;
+    }
     for (std::uint32_t placement = 0u; placement < placements_.size(); ++placement) {
         const BrepDisplayPlacement& row = placements_[placement];
-        if (row.node == address.node && row.kind == address.kind && row.entry == entry) {
+        if (row.node == *node_index && row.kind == address.kind && row.entry == entry) {
             result.push_back(placement);
         }
     }
@@ -725,19 +737,19 @@ inline SelectionChange BrepSelection::setActiveKind(PickKind kind)
     return change;
 }
 
-inline SelectionChange BrepSelection::selectNode(std::optional<std::uint32_t> index)
+inline SelectionChange BrepSelection::selectNode(std::optional<vn::brep::OccurrencePath> path)
 {
     SelectionChange change;
     if (!elements_.empty()) {
         elements_.clear();
         change.elements = true;
     }
-    if (index.has_value() && active_kind_ != PickKind::Part) {
+    if (path.has_value() && active_kind_ != PickKind::Part) {
         active_kind_      = PickKind::Part;
         change.active_kind = true;
     }
-    if (selected_node_ != index) {
-        selected_node_ = index;
+    if (selected_node_ != path) {
+        selected_node_ = std::move(path);
         change.node    = true;
     }
     return change;
@@ -855,8 +867,8 @@ inline SelectionChange BrepSelection::pruneHidden(const BrepDisplayMap& map,
     return change;
 }
 
-inline SelectionChange BrepSelection::retarget(const vn::brep::ElementMap* map, const std::uint32_t part,
-                                               const std::uint32_t body,
+inline SelectionChange BrepSelection::retarget(const vn::brep::ElementMap* map, const vn::brep::PartId part,
+                                               const vn::brep::BodyId body,
                                                const std::function<bool(const BrepElementAddress&)>& alive)
 {
     SelectionChange change;
