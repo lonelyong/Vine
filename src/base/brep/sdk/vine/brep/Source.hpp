@@ -23,7 +23,8 @@ VN_BREP_NS_BEGIN
  *
  * @details
  * - The value selects which ordered table of `brep::Topology` holds the element: vertices, edges, faces or shells.
- *   Coedges, loops and wires are incidence structure rather than independently indexed elements in this round.
+ *   Coedges, loops and wires are boundary incidence structure of one revision, not independently indexed elements:
+ *   they carry no `ElementKind` and no stable identity across edits.
  * - The underlying type is fixed because an `ElementKind` travels in public selection and edit values.
  */
 enum class ElementKind : std::uint8_t
@@ -356,32 +357,122 @@ struct OccurrencePathHash {
 };
 
 /**
- * @brief The ordered element tables of one B-rep body revision.
+ * @brief Direction of one boundary use of an edge or face.
  *
  * @details
- * - One table exists per `ElementKind` (vertices, edges, faces and shells). Table positions are revision-local
- *   ordinals; values are stable `ElementId`s. One traversal helper builds the source tables and tessellation's
- *   face/edge `TopologyMap` from the same shape order, so a face or edge ordinal and its display record always name
- *   the same source element.
- * - Ids are unique across all element tables of a body. The class is an immutable value after construction.
+ * - `Forward` traverses an edge from its canonical start vertex to its end vertex (or uses a face in its canonical
+ *   orientation); `Reversed` traverses from end to start (or uses the face opposite to its canonical orientation).
+ * - The underlying type is fixed because the value travels in public topology records.
+ */
+enum class Orientation : std::uint8_t
+{
+    Forward  = 0,
+    Reversed = 1,
+};
+
+/**
+ * @brief Returns the opposite boundary orientation.
+ *
+ * @param orientation Orientation to invert.
+ * @return `Reversed` for `Forward`, `Forward` for `Reversed`.
+ */
+constexpr Orientation flipped(Orientation orientation) noexcept
+{
+    return orientation == Orientation::Forward ? Orientation::Reversed : Orientation::Forward;
+}
+
+/**
+ * @brief The two endpoint vertices of one edge relative to its canonical direction.
+ *
+ * @details
+ * - `start` is the vertex at increasing curve parameter and `end` the vertex at decreasing parameter, both stored
+ *   as stable `ElementId`s of the owning body. A closed edge has `start == end`; an edge without a vertex at one end
+ *   stores an invalid id there. The relation describes incidence, not geometry or orientation.
+ */
+struct EdgeEndpoints {
+    ElementId start; ///< Vertex at the canonical start; invalid when the edge has none.
+    ElementId end;   ///< Vertex at the canonical end; invalid when the edge has none.
+
+    friend bool operator==(const EdgeEndpoints&, const EdgeEndpoints&) = default;
+};
+
+/**
+ * @brief One oriented edge use inside a face boundary wire.
+ *
+ * @details
+ * - A coedge belongs to one wire (and through it one face) of one body revision. Its `edge` is a stable edge id;
+ *   its orientation says whether the wire traverses that edge forward (start -> end) or reversed (end -> start).
+ *   Coedge positions are revision-local incidence indices and are not stable element identities.
+ */
+struct Coedge {
+    ElementId   edge;                                  ///< Stable id of the used edge.
+    Orientation orientation{ Orientation::Forward }; ///< Traversal sense relative to the edge's canonical direction.
+
+    friend bool operator==(const Coedge&, const Coedge&) = default;
+};
+
+/**
+ * @brief One closed boundary loop of a face in one body revision.
+ *
+ * @details
+ * - A wire is stored as a contiguous range of coedges in the topology's coedge stream. Its position and coedge range
+ *   are revision-local incidence indices: a face edit renumbers/recreates wires and coedges, while the face and edge
+ *   ids they reference remain stable. `outer` marks the face's outer boundary; inner (hole) wires have it false.
+ */
+struct Wire {
+    std::uint32_t first_coedge{ 0 }; ///< Offset of the first coedge in the topology's coedge stream.
+    std::uint32_t coedge_count{ 0 }; ///< Number of coedges in the loop.
+    bool          outer{ false };    ///< Whether this is the outer boundary wire of its face.
+
+    friend bool operator==(const Wire&, const Wire&) = default;
+};
+
+/**
+ * @brief One oriented face use inside a shell.
+ *
+ * @details
+ * - `face` is a stable face id and `orientation` is the face's cumulative orientation relative to the body shape
+ *   (including any shell orientation), so it is directly usable for outward-normal or winding decisions. A face can
+ *   appear in more than one shell of a non-manifold body; each occurrence is a separate use.
+ */
+struct ShellFace {
+    ElementId   face;                                  ///< Stable id of the used face.
+    Orientation orientation{ Orientation::Forward };  ///< Face orientation relative to the body shape.
+
+    friend bool operator==(const ShellFace&, const ShellFace&) = default;
+};
+
+namespace detail
+{
+struct TopologyData;
+class TopologyAccess;
+} // namespace detail
+
+/**
+ * @brief The complete ordered boundary topology of one B-rep body revision.
+ *
+ * @details
+ * - Element tables: one table exists per `ElementKind` (vertices, edges, faces and shells). Table positions are
+ *   revision-local ordinals; values are stable `ElementId`s. One traversal helper builds the source tables and
+ *   tessellation's face/edge `TopologyMap` from the same shape order, so a face or edge ordinal and its display
+ *   record always name the same source element. Ids are unique across all element tables of a body.
+ * - Boundary incidence: every edge records its endpoint vertices; every face records ordered wires of oriented
+ *   coedges (one loop per boundary contour); every shell records ordered oriented face uses. Wires, coedges and
+ *   loops are incidence structure of one revision, not indexed element kinds and not stable identities across edits;
+ *   they are rebuilt from the backend shape with the element tables on every revision.
+ * - Reverse adjacency (`vertexEdges`, `edgeFaces`, `faceShells`) and id lookup are indexed at construction, so
+ *   edit/modeling code can ask which faces share an edge or a shell without traversing the backend shape or scanning
+ *   element tables. All queries are read-only; the class is an immutable value after construction.
+ * - Non-manifold or partial shapes are represented without invented relationships: edges may have no face, faces may
+ *   have no shell, and a shell may list several faces. Missing references are simply absent from the corresponding
+ *   adjacency query.
  */
 class VN_BREP_API Topology {
   public:
     /**
-     * @brief Constructs an empty set of element tables.
+     * @brief Constructs an empty topology (no element tables and no incidence).
      */
     Topology();
-
-    /**
-     * @brief Constructs the element tables from ordered ids.
-     *
-     * @param vertices Vertex ids in vertex order.
-     * @param edges    Edge ids in edge order.
-     * @param faces    Face ids in face order.
-     * @param shells   Shell ids in shell order.
-     */
-    Topology(std::vector<ElementId> vertices, std::vector<ElementId> edges,
-             std::vector<ElementId> faces, std::vector<ElementId> shells);
 
     /**
      * @brief Returns the number of elements of one kind.
@@ -411,14 +502,114 @@ class VN_BREP_API Topology {
     /**
      * @brief Finds an element id's ordinal inside its kind table.
      *
+     * @details
+     * - Uses the topology's id index, so the lookup is logarithmic in the table size rather than a linear scan.
+     *
      * @param kind Element kind whose table is searched.
      * @param id   Element id to look up.
      * @return The ordinal, or no value when @p id is not in the @p kind table of this revision.
      */
     std::optional<std::uint32_t> ordinalOf(ElementKind kind, ElementId id) const noexcept;
 
+    /**
+     * @brief Returns every edge's endpoint vertices in edge table order.
+     *
+     * @return Endpoint records; position is the edge ordinal.
+     */
+    std::span<const EdgeEndpoints> edgeEndpoints() const noexcept;
+
+    /**
+     * @brief Resolves one edge's endpoint vertices by stable id.
+     *
+     * @param edge Stable edge id.
+     * @return The endpoints, or no value when @p edge is not an edge of this revision.
+     */
+    std::optional<EdgeEndpoints> edgeEndpoints(ElementId edge) const noexcept;
+
+    /**
+     * @brief Returns the boundary wires of one face in face-local order.
+     *
+     * @param face Stable face id.
+     * @return Borrowed wires; empty when @p face is unknown or has no wire.
+     */
+    std::span<const Wire> wiresOfFace(ElementId face) const noexcept;
+
+    /**
+     * @brief Returns the coedges of one wire in loop traversal order.
+     *
+     * @param wire Wire borrowed from this topology (`wiresOfFace()`); it must refer to this topology's stream.
+     * @return Borrowed coedges of @p wire; empty for a wire with no coedge.
+     */
+    std::span<const Coedge> coedgesOfWire(const Wire& wire) const noexcept;
+
+    /**
+     * @brief Returns the oriented face uses of one shell in shell order.
+     *
+     * @param shell Stable shell id.
+     * @return Borrowed face uses; empty when @p shell is unknown or has no face use.
+     */
+    std::span<const ShellFace> facesOfShell(ElementId shell) const noexcept;
+
+    /**
+     * @brief Returns the edges incident to one vertex in ascending `ElementId` order.
+     *
+     * @param vertex Stable vertex id.
+     * @return Borrowed edge ids, each listed once; empty when @p vertex is unknown or unused by an edge.
+     */
+    std::span<const ElementId> vertexEdges(ElementId vertex) const noexcept;
+
+    /**
+     * @brief Returns the faces incident to one edge in ascending `ElementId` order.
+     *
+     * @details
+     * - Derived from face boundary coedges; a face that uses @p edge more than once is listed once. An edge with no
+     *   face use returns an empty span.
+     *
+     * @param edge Stable edge id.
+     * @return Borrowed face ids; empty when @p edge is unknown or belongs to no face.
+     */
+    std::span<const ElementId> edgeFaces(ElementId edge) const noexcept;
+
+    /**
+     * @brief Returns the shells containing one face in ascending `ElementId` order.
+     *
+     * @param face Stable face id.
+     * @return Borrowed shell ids, each listed once; empty when @p face is unknown or belongs to no shell.
+     */
+    std::span<const ElementId> faceShells(ElementId face) const noexcept;
+
   private:
+    struct IdOrdinal {
+        ElementId     id;
+        std::uint32_t ordinal{ 0 };
+    };
+
+    /**
+     * @brief Builds the complete topology from tables, boundary records and lookup data.
+     *
+     * @param data Complete immutable records; moved into the new topology.
+     */
+    explicit Topology(detail::TopologyData&& data);
+
+    /// Builds id lookup tables and reverse adjacency indexes from the element and incidence records.
+    void buildIndexes();
+
     std::array<std::vector<ElementId>, kElementKinds.size()> tables_;
+    std::array<std::vector<IdOrdinal>, kElementKinds.size()> id_index_;
+    std::vector<EdgeEndpoints>                              edge_endpoints_;
+    std::vector<Wire>                                       wires_;
+    std::vector<std::uint32_t>                              face_wire_offsets_;
+    std::vector<Coedge>                                     coedges_;
+    std::vector<ShellFace>                                  shell_face_uses_;
+    std::vector<std::uint32_t>                              shell_face_offsets_;
+    std::vector<std::uint32_t>                              vertex_edge_offsets_;
+    std::vector<ElementId>                                  vertex_edges_;
+    std::vector<std::uint32_t>                              edge_face_offsets_;
+    std::vector<ElementId>                                  edge_faces_;
+    std::vector<std::uint32_t>                              face_shell_offsets_;
+    std::vector<ElementId>                                  face_shells_;
+
+    friend class detail::TopologyAccess;
 };
 
 /**
@@ -700,7 +891,7 @@ class VN_BREP_API Assembly {
  * @param shape Shape handle to index; borrowed by value as an owning handle for the new body.
  * @return The body revision, or null when this build has no backend, the shape is empty, or it has no elements.
  */
-[[nodiscard]] VN_BREP_API vn::sptr<const Body> makeBrepBody(BodyId id,
-                                                           vn::sptr<const vn::models::BrepShape> shape);
+[[nodiscard]] VN_BREP_API vn::sptr<const Body> makeBody(BodyId id,
+                                                        vn::sptr<const vn::models::BrepShape> shape);
 
 VN_BREP_NS_END

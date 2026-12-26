@@ -79,14 +79,19 @@ vn::String validateAssembly(const Assembly& assembly)
             }
 #endif
 
+            const Topology& topology = body->topology();
+            if (topology.elementCount(ElementKind::Face) + topology.elementCount(ElementKind::Edge) == 0u) {
+                return vn::format(u8"part {} body {} has no topology elements", part->id().value(),
+                                  body->id().value());
+            }
             std::size_t total_elements = 0u;
             for (const ElementKind kind : kElementKinds) {
-                total_elements += body->topology().elementCount(kind);
+                total_elements += topology.elementCount(kind);
             }
             std::unordered_set<std::uint64_t> element_ids;
             element_ids.reserve(total_elements);
             for (const ElementKind kind : kElementKinds) {
-                for (const ElementId id : body->topology().elements(kind)) {
+                for (const ElementId id : topology.elements(kind)) {
                     if (!id.isValid() || !element_ids.insert(id.value()).second) {
                         return vn::format(u8"part {} body {} has an invalid or duplicate element id",
                                           part->id().value(), body->id().value());

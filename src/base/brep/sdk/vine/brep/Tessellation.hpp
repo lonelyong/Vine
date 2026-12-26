@@ -186,15 +186,28 @@ class TessellationCacheAccess;
  * - An entry is reused only for the exact `TessellationOptions` it was produced with; a different option set
  *   recomputes and replaces it. The cache never changes a source body, never owns a projected model and may be
  *   cleared or dropped at any time without changing projection answers.
- * - It is not thread-safe; an owner uses it from one thread (typically the document's application thread). Entries
- *   are bounded only by the caller clearing or dropping the cache (`BS5`).
+ * - The cache holds at most `capacity()` body revisions. When a store would exceed it, the least recently used
+ *   revision (lookup or store refreshes recency) is evicted; eviction only drops a derived entry, so a later
+ *   projection recomputes it and answers identically. A capacity of zero stores nothing.
+ * - It is not thread-safe; an owner uses it from one thread (typically the document's application thread).
  */
 class VN_BREP_API TessellationCache {
   public:
+    /// Default maximum number of cached body revisions; a conservative fixed bound, not a measured tuning value.
+    static constexpr std::size_t kDefaultCapacity = 64u;
+
+  public:
     /**
-     * @brief Constructs an empty cache.
+     * @brief Constructs an empty cache with `kDefaultCapacity` entries.
      */
     TessellationCache();
+
+    /**
+     * @brief Constructs an empty cache with an explicit maximum entry count.
+     *
+     * @param capacity Maximum number of cached body revisions; zero stores nothing.
+     */
+    explicit TessellationCache(std::size_t capacity);
 
     ~TessellationCache();
 
@@ -218,9 +231,27 @@ class VN_BREP_API TessellationCache {
     void clear() noexcept;
 
     /**
+     * @brief Returns the maximum number of cached body revisions.
+     *
+     * @return Configured capacity; zero means the cache stores nothing.
+     */
+    std::size_t capacity() const noexcept;
+
+    /**
+     * @brief Sets the maximum number of cached body revisions and evicts overflow in least-recently-used order.
+     *
+     * @details
+     * - Lowering the capacity immediately drops the least recently used entries until `size() <= capacity()`.
+     *   Raising it keeps the current entries; a later store evicts only when the new bound is exceeded.
+     *
+     * @param capacity New maximum entry count; zero empties the cache and disables storage.
+     */
+    void setCapacity(std::size_t capacity);
+
+    /**
      * @brief Returns the number of cached body revisions.
      *
-     * @return Entry count.
+     * @return Entry count; never above `capacity()`.
      */
     std::size_t size() const noexcept;
 

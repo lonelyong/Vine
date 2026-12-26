@@ -167,9 +167,9 @@ face is not a node, a B-rep element needs its own address and its own displaying
   missing triangle block never renumbers the faces after it, and an edge table exists before the edge display
   family does.
 - **Boundary**: the map is not a second copy of geometry; it holds face/edge identity, optional `ElementSpan`s and
-  derived bounds only. Source `brep::Topology` owns all source element tables (vertices, edges, faces, shells;
-  `brep-source.md` 2.4); `TopologyMap` deliberately remains the face/edge display projection and stores no
-  vertex/shell records or geometry. The model entry owns the vertices and indices (`models::Mesh`); deriving an index
+  derived bounds only. Source `brep::Topology` owns all source element tables (vertices, edges, faces, shells) and
+  boundary incidence (wires/coedges, edge endpoints, shell face uses; `brep-source.md` 2.4); `TopologyMap`
+  deliberately remains the face/edge display projection and stores no vertex/shell records, incidence or geometry. The model entry owns the vertices and indices (`models::Mesh`); deriving an index
   span uses the mesh's own rule, not a second range stored in the record. Loading, reloading and editing pair a model
   with its topology map through the document slot (`2.9`); a map without its matching revision is refused or
   discarded, never silently resolved (`2.9`, `R5`).

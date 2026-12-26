@@ -553,7 +553,7 @@ vn::sptr<const vn::brep::Body> bodyFromShape(vn::brep::BodyId id, const TopoDS_S
     }
     auto brep_shape = vn::make_shared<vn::models::BrepShape>();
     brep_shape->setShape(std::make_shared<const TopoDS_Shape>(shape));
-    return vn::brep::makeBrepBody(id, vn::sptr<const vn::models::BrepShape>(brep_shape));
+    return vn::brep::makeBody(id, vn::sptr<const vn::models::BrepShape>(brep_shape));
 }
 
 /**

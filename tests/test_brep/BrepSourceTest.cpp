@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include <vine/Ptr.hpp>
+#include <vine/brep/Address.hpp>
 #include <vine/brep/Edit.hpp>
 #include <vine/brep/Source.hpp>
 #include <vine/brep/Construction.hpp>
@@ -14,6 +17,10 @@
 #include <vine/brep/TopologyMap.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
+#include <vine/models/Cone.hpp>
+#include <vine/models/Cylinder.hpp>
+#include <vine/models/Ellipsoid.hpp>
+#include <vine/models/Sphere.hpp>
 #include <vine/models/Model.hpp>
 
 using vn::brep::Assembly;
@@ -22,21 +29,29 @@ using vn::brep::AssemblyEdit;
 using vn::brep::AssemblyId;
 using vn::brep::Body;
 using vn::brep::BodyId;
+using vn::brep::Coedge;
+using vn::brep::EdgeEndpoints;
 using vn::brep::EditResult;
+using vn::brep::ElementAddress;
+using vn::brep::ElementOwner;
 using vn::brep::ElementKind;
 using vn::brep::ElementMap;
 using vn::brep::Occurrence;
 using vn::brep::OccurrenceId;
+using vn::brep::Orientation;
 using vn::brep::OccurrencePath;
 using vn::brep::Part;
 using vn::brep::PartId;
+using vn::brep::ShellFace;
 using vn::brep::Topology;
+using vn::brep::Wire;
 using vn::brep::ElementId;
 using vn::brep::deleteFaces;
 using vn::brep::hasBackend;
 using vn::brep::makeBrep;
-using vn::brep::makeBrepBody;
+using vn::brep::makeBody;
 using vn::brep::tessellateToAssembly;
+using vn::brep::TessellationCache;
 
 namespace
 {
@@ -50,7 +65,7 @@ vn::sptr<const Body> boxBody(BodyId id = BodyId(1u))
     if (shape == nullptr) {
         return {};
     }
-    return makeBrepBody(id, shape);
+    return makeBody(id, shape);
 }
 
 /// A shared part definition with one body.
@@ -82,9 +97,274 @@ vn::sptr<const Assembly> twoInstanceAssembly(const vn::sptr<const Body>& body)
     return vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
 }
 
+/// An assembly with one root occurrence placing one part definition with one body.
+vn::sptr<const Assembly> singleBodyAssembly(const vn::sptr<const Body>& body, const PartId part_id)
+{
+    if (body == nullptr) {
+        return {};
+    }
+    const auto part = oneBodyPart(body, part_id);
+    std::vector<Occurrence> occurrences(1u);
+    occurrences[0].id   = OccurrenceId(1u);
+    occurrences[0].name = vn::String::fromUtf8("instance");
+    occurrences[0].part = part_id;
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String::fromUtf8("root"), std::move(occurrences));
+    std::vector<vn::sptr<const Part>> parts{ part };
+    std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
+    return vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
+}
+
+/// Returns the single mesh entry of a one-body projection, or null when the projection is empty.
+const vn::models::Mesh* onlyMesh(const vn::sptr<vn::brep::TessellatedAssembly>& projection)
+{
+    if (projection == nullptr || projection->model == nullptr || projection->model->meshes().empty()) {
+        return nullptr;
+    }
+    return projection->model->meshes().front().mesh.get();
+}
+
+bool containsId(const std::span<const ElementId> ids, const ElementId wanted)
+{
+    return std::find(ids.begin(), ids.end(), wanted) != ids.end();
+}
+
+/**
+ * @brief Checks the structural invariants every built topology must satisfy.
+ *
+ * @param topology Topology to verify; borrowed.
+ */
+void expectConsistentIncidence(const Topology& topology)
+{
+    const std::size_t vertex_count = topology.elementCount(ElementKind::Vertex);
+    const std::size_t edge_count   = topology.elementCount(ElementKind::Edge);
+    const std::size_t face_count   = topology.elementCount(ElementKind::Face);
+    const std::size_t shell_count  = topology.elementCount(ElementKind::Shell);
+
+    EXPECT_EQ(topology.edgeEndpoints().size(), edge_count);
+    for (std::size_t edge_index = 0u; edge_index < edge_count; ++edge_index) {
+        const ElementId      edge_id   = topology.element(ElementKind::Edge, static_cast<std::uint32_t>(edge_index));
+        const EdgeEndpoints& endpoints = topology.edgeEndpoints()[edge_index];
+        const std::optional<EdgeEndpoints> resolved = topology.edgeEndpoints(edge_id);
+        ASSERT_TRUE(resolved.has_value());
+        EXPECT_EQ(*resolved, endpoints);
+        if (endpoints.start.isValid()) {
+            EXPECT_TRUE(topology.ordinalOf(ElementKind::Vertex, endpoints.start).has_value());
+            EXPECT_TRUE(containsId(topology.vertexEdges(endpoints.start), edge_id));
+        }
+        if (endpoints.end.isValid()) {
+            EXPECT_TRUE(topology.ordinalOf(ElementKind::Vertex, endpoints.end).has_value());
+            EXPECT_TRUE(containsId(topology.vertexEdges(endpoints.end), edge_id));
+        }
+
+        const std::span<const ElementId> incident_faces = topology.edgeFaces(edge_id);
+        EXPECT_TRUE(std::is_sorted(incident_faces.begin(), incident_faces.end()))
+          << "edge faces are listed in ascending element id order";
+        EXPECT_EQ(std::adjacent_find(incident_faces.begin(), incident_faces.end()), incident_faces.end())
+          << "an edge lists each incident face once";
+        for (const ElementId face_id : incident_faces) {
+            EXPECT_TRUE(topology.ordinalOf(ElementKind::Face, face_id).has_value());
+            bool referenced = false;
+            for (const Wire& wire : topology.wiresOfFace(face_id)) {
+                for (const Coedge& coedge : topology.coedgesOfWire(wire)) {
+                    referenced = referenced || coedge.edge == edge_id;
+                }
+            }
+            EXPECT_TRUE(referenced) << "edge->face adjacency must be derived from face coedges";
+        }
+    }
+
+    for (std::size_t vertex_index = 0u; vertex_index < vertex_count; ++vertex_index) {
+        const ElementId vertex_id = topology.element(ElementKind::Vertex, static_cast<std::uint32_t>(vertex_index));
+        const std::span<const ElementId> incident_edges = topology.vertexEdges(vertex_id);
+        EXPECT_TRUE(std::is_sorted(incident_edges.begin(), incident_edges.end()))
+          << "vertex edges are listed in ascending element id order";
+        for (const ElementId edge_id : incident_edges) {
+            const std::optional<EdgeEndpoints> endpoints = topology.edgeEndpoints(edge_id);
+            ASSERT_TRUE(endpoints.has_value());
+            EXPECT_TRUE(endpoints->start == vertex_id || endpoints->end == vertex_id);
+        }
+    }
+
+    for (std::size_t face_index = 0u; face_index < face_count; ++face_index) {
+        const ElementId face_id = topology.element(ElementKind::Face, static_cast<std::uint32_t>(face_index));
+        const std::span<const Wire> wires = topology.wiresOfFace(face_id);
+        std::size_t outer_count = 0u;
+        for (const Wire& wire : wires) {
+            if (wire.outer) {
+                ++outer_count;
+            }
+            const std::span<const Coedge> coedges = topology.coedgesOfWire(wire);
+            std::optional<ElementId> first;
+            std::optional<ElementId> current;
+            for (const Coedge& coedge : coedges) {
+                EXPECT_TRUE(topology.ordinalOf(ElementKind::Edge, coedge.edge).has_value());
+                const std::optional<EdgeEndpoints> endpoints = topology.edgeEndpoints(coedge.edge);
+                ASSERT_TRUE(endpoints.has_value());
+                EXPECT_TRUE(containsId(topology.edgeFaces(coedge.edge), face_id));
+                const ElementId from = coedge.orientation == Orientation::Forward ? endpoints->start : endpoints->end;
+                const ElementId to   = coedge.orientation == Orientation::Forward ? endpoints->end : endpoints->start;
+                if (!from.isValid() || !to.isValid()) {
+                    continue;
+                }
+                if (!first.has_value()) {
+                    first   = from;
+                    current = to;
+                }
+                else {
+                    EXPECT_EQ(current, from) << "consecutive coedges must connect at their shared vertex";
+                    current = to;
+                }
+            }
+            if (first.has_value()) {
+                EXPECT_EQ(current, first) << "a face boundary wire must be closed";
+            }
+        }
+        if (!wires.empty()) {
+            EXPECT_EQ(outer_count, 1u) << "a non-empty face has one outer wire and zero or more inner wires";
+        }
+        const std::span<const ElementId> shells = topology.faceShells(face_id);
+        EXPECT_TRUE(std::is_sorted(shells.begin(), shells.end()))
+          << "face shells are listed in ascending element id order";
+        for (const ElementId shell_id : shells) {
+            EXPECT_TRUE(topology.ordinalOf(ElementKind::Shell, shell_id).has_value());
+            bool referenced = false;
+            for (const ShellFace& use : topology.facesOfShell(shell_id)) {
+                referenced = referenced || use.face == face_id;
+            }
+            EXPECT_TRUE(referenced) << "face->shell adjacency must be derived from shell face uses";
+        }
+    }
+
+    for (std::size_t shell_index = 0u; shell_index < shell_count; ++shell_index) {
+        const ElementId shell_id = topology.element(ElementKind::Shell, static_cast<std::uint32_t>(shell_index));
+        for (const ShellFace& use : topology.facesOfShell(shell_id)) {
+            EXPECT_TRUE(topology.ordinalOf(ElementKind::Face, use.face).has_value());
+            EXPECT_TRUE(containsId(topology.faceShells(use.face), shell_id));
+        }
+    }
+}
+
 } // namespace
 
-TEST(BrepSourceTest, MakeBrepBodyIndexesShapeAndAssignsUniqueIds)
+TEST(BrepSourceTest, ElementAddressCarriesOccurrencePartBodyAndElementIdentity)
+{
+    const OccurrencePath first_path({ OccurrenceId(1u) });
+    const OccurrencePath second_path({ OccurrenceId(2u) });
+    const ElementOwner first_owner{ first_path, PartId(1u), BodyId(2u) };
+    const ElementOwner second_owner{ second_path, PartId(1u), BodyId(2u) };
+    const ElementOwner expected_owner{ first_path, PartId(1u), BodyId(2u) };
+    EXPECT_EQ(first_owner, expected_owner);
+    EXPECT_NE(first_owner, second_owner);
+    EXPECT_LT(first_owner, second_owner);
+
+    const ElementAddress first_face{ first_owner, ElementKind::Face, ElementId(7u) };
+    const ElementAddress second_face{ first_owner, ElementKind::Face, ElementId(8u) };
+    const ElementAddress first_edge{ first_owner, ElementKind::Edge, ElementId(1u) };
+    const ElementAddress other_occurrence{ second_owner, ElementKind::Face, ElementId(7u) };
+    const ElementAddress expected_face{ first_owner, ElementKind::Face, ElementId(7u) };
+    EXPECT_EQ(first_face, expected_face);
+    EXPECT_LT(first_face, second_face);
+    EXPECT_LT(first_edge, first_face);
+    EXPECT_LT(second_face, other_occurrence);
+}
+
+TEST(BrepSourceTest, TessellationCacheTracksCapacityWithoutRequiringABackend)
+{
+    TessellationCache default_cache;
+    EXPECT_EQ(default_cache.capacity(), TessellationCache::kDefaultCapacity);
+    EXPECT_EQ(default_cache.size(), 0u);
+
+    TessellationCache cache(3u);
+    EXPECT_EQ(cache.capacity(), 3u);
+    EXPECT_EQ(cache.size(), 0u);
+    cache.setCapacity(0u);
+    EXPECT_EQ(cache.capacity(), 0u);
+    EXPECT_EQ(cache.size(), 0u);
+
+    cache.clear();
+    EXPECT_EQ(cache.size(), 0u);
+
+    TessellationCache moved(std::move(cache));
+    EXPECT_EQ(moved.capacity(), 0u);
+    EXPECT_EQ(moved.size(), 0u);
+    moved.setCapacity(5u);
+    EXPECT_EQ(moved.capacity(), 5u);
+}
+
+TEST(BrepSourceTest, TessellationCacheIsBoundedAndEvictsLeastRecentlyUsed)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a cache hit needs tessellated bodies";
+    }
+
+    const auto body_a = boxBody(BodyId(1u));
+    const auto body_b = boxBody(BodyId(2u));
+    const auto body_c = boxBody(BodyId(3u));
+    ASSERT_NE(body_a.get(), nullptr);
+    ASSERT_NE(body_b.get(), nullptr);
+    ASSERT_NE(body_c.get(), nullptr);
+    const auto part_a  = singleBodyAssembly(body_a, PartId(1u));
+    const auto part_b  = singleBodyAssembly(body_b, PartId(2u));
+    const auto part_c  = singleBodyAssembly(body_c, PartId(3u));
+    ASSERT_NE(part_a.get(), nullptr);
+    ASSERT_NE(part_b.get(), nullptr);
+    ASSERT_NE(part_c.get(), nullptr);
+
+    TessellationCache cache(2u);
+    EXPECT_EQ(cache.capacity(), 2u);
+    const vn::brep::TessellationOptions options;
+
+    const auto first_a = tessellateToAssembly(*part_a, options, &cache);
+    ASSERT_NE(first_a.get(), nullptr);
+    EXPECT_EQ(cache.size(), 1u);
+    const vn::models::Mesh* const mesh_a = onlyMesh(first_a);
+    ASSERT_NE(mesh_a, nullptr);
+
+    const auto first_b = tessellateToAssembly(*part_b, options, &cache);
+    ASSERT_NE(first_b.get(), nullptr);
+    EXPECT_EQ(cache.size(), 2u);
+    const vn::models::Mesh* const mesh_b = onlyMesh(first_b);
+    ASSERT_NE(mesh_b, nullptr);
+
+    const auto hit_a = tessellateToAssembly(*part_a, options, &cache);
+    ASSERT_NE(hit_a.get(), nullptr);
+    EXPECT_EQ(onlyMesh(hit_a), mesh_a) << "a hit reuses the cached chunk mesh";
+    EXPECT_EQ(cache.size(), 2u);
+
+    const auto second_c = tessellateToAssembly(*part_c, options, &cache);
+    ASSERT_NE(second_c.get(), nullptr);
+    EXPECT_EQ(cache.size(), 2u) << "storing a third body must evict the least recently used one";
+    const vn::models::Mesh* const mesh_c = onlyMesh(second_c);
+    ASSERT_NE(mesh_c, nullptr);
+
+    const auto kept_a = tessellateToAssembly(*part_a, options, &cache);
+    ASSERT_NE(kept_a.get(), nullptr);
+    EXPECT_EQ(onlyMesh(kept_a), mesh_a) << "the recently used body must survive the eviction";
+
+    const auto evicted_b = tessellateToAssembly(*part_b, options, &cache);
+    ASSERT_NE(evicted_b.get(), nullptr);
+    EXPECT_NE(onlyMesh(evicted_b), mesh_b) << "the evicted body is recomputed on its next projection";
+    EXPECT_EQ(cache.size(), 2u);
+
+    cache.setCapacity(1u);
+    EXPECT_EQ(cache.size(), 1u) << "lowering capacity evicts least-recently-used entries immediately";
+    const auto kept_b = tessellateToAssembly(*part_b, options, &cache);
+    ASSERT_NE(kept_b.get(), nullptr);
+    EXPECT_EQ(onlyMesh(kept_b), onlyMesh(evicted_b)) << "the most recently stored body stays cached";
+    const auto evicted_a = tessellateToAssembly(*part_a, options, &cache);
+    ASSERT_NE(evicted_a.get(), nullptr);
+    EXPECT_NE(onlyMesh(evicted_a), mesh_a);
+
+    cache.setCapacity(0u);
+    EXPECT_EQ(cache.size(), 0u);
+    const auto uncached = tessellateToAssembly(*part_c, options, &cache);
+    ASSERT_NE(uncached.get(), nullptr);
+    EXPECT_EQ(cache.size(), 0u) << "a zero-capacity cache stores nothing";
+    EXPECT_NE(onlyMesh(uncached), mesh_c) << "dropping cached entries changes no projection answer";
+}
+
+TEST(BrepSourceTest, MakeBodyIndexesShapeAndAssignsUniqueIds)
 {
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid needs the backend to exist";
@@ -118,7 +398,133 @@ TEST(BrepSourceTest, MakeBrepBodyIndexesShapeAndAssignsUniqueIds)
         }
     }
     EXPECT_FALSE(topology.ordinalOf(ElementKind::Face, ElementId(9999u)).has_value());
-    EXPECT_EQ(makeBrepBody(BodyId{}, body->shape() == nullptr ? nullptr : vn::sptr<const vn::models::BrepShape>{}), nullptr);
+    EXPECT_EQ(makeBody(BodyId{}, body->shape() == nullptr ? nullptr : vn::sptr<const vn::models::BrepShape>{}), nullptr);
+}
+
+TEST(BrepSourceTest, BoxTopologyExposesCompleteBoundaryIncidence)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    const auto body = boxBody(BodyId(11u));
+    ASSERT_NE(body.get(), nullptr);
+    const Topology& topology = body->topology();
+    expectConsistentIncidence(topology);
+
+    EXPECT_EQ(topology.elementCount(ElementKind::Vertex), 8u);
+    EXPECT_EQ(topology.elementCount(ElementKind::Edge), 12u);
+    EXPECT_EQ(topology.elementCount(ElementKind::Face), 6u);
+    EXPECT_EQ(topology.elementCount(ElementKind::Shell), 1u);
+
+    for (const ElementId edge_id : topology.elements(ElementKind::Edge)) {
+        const std::optional<EdgeEndpoints> endpoints = topology.edgeEndpoints(edge_id);
+        ASSERT_TRUE(endpoints.has_value());
+        EXPECT_TRUE(endpoints->start.isValid());
+        EXPECT_TRUE(endpoints->end.isValid());
+        EXPECT_NE(endpoints->start, endpoints->end) << "box edges are open segments";
+        EXPECT_EQ(topology.edgeFaces(edge_id).size(), 2u) << "a closed box edge is shared by two faces";
+        ASSERT_EQ(topology.vertexEdges(endpoints->start).size(), 3u);
+        EXPECT_EQ(topology.faceShells(*topology.edgeFaces(edge_id).begin()).size(), 1u);
+    }
+
+    for (const ElementId vertex_id : topology.elements(ElementKind::Vertex)) {
+        EXPECT_EQ(topology.vertexEdges(vertex_id).size(), 3u);
+    }
+
+    const auto shell_id = topology.element(ElementKind::Shell, 0u);
+    const std::span<const ShellFace> shell_faces = topology.facesOfShell(shell_id);
+    ASSERT_EQ(shell_faces.size(), 6u);
+    std::size_t forward_faces  = 0u;
+    std::size_t reversed_faces = 0u;
+    for (const ShellFace& use : shell_faces) {
+        EXPECT_EQ(topology.faceShells(use.face).size(), 1u);
+        const std::span<const Wire> wires = topology.wiresOfFace(use.face);
+        ASSERT_EQ(wires.size(), 1u);
+        EXPECT_TRUE(wires.front().outer);
+        EXPECT_EQ(topology.coedgesOfWire(wires.front()).size(), 4u);
+        if (use.orientation == Orientation::Forward) {
+            ++forward_faces;
+        }
+        else {
+            ++reversed_faces;
+        }
+    }
+    EXPECT_GT(forward_faces, 0u);
+    EXPECT_GT(reversed_faces, 0u);
+    EXPECT_EQ(forward_faces + reversed_faces, 6u);
+}
+
+TEST(BrepSourceTest, CurvedPrimitiveTopologiesMaintainBoundaryLoopsAndAdjacency)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    const auto build = [](const vn::models::Primitive& primitive, BodyId id) {
+        const vn::sptr<vn::models::BrepShape> shape = makeBrep(primitive);
+        if (shape == nullptr) {
+            return vn::sptr<const Body>{};
+        }
+        return makeBody(id, shape);
+    };
+
+    const vn::sptr<const Body> sphere = build(vn::models::Sphere(2.0f), BodyId(1u));
+    const vn::sptr<const Body> cylinder = build(vn::models::Cylinder(1.0f, 4.0f), BodyId(2u));
+    const vn::sptr<const Body> cone = build(vn::models::Cone(1.0f, 4.0f), BodyId(3u));
+    const vn::sptr<const Body> ellipsoid = build(vn::models::Ellipsoid(1.0f, 2.0f, 3.0f), BodyId(4u));
+    ASSERT_NE(sphere.get(), nullptr);
+    ASSERT_NE(cylinder.get(), nullptr);
+    ASSERT_NE(cone.get(), nullptr);
+    ASSERT_NE(ellipsoid.get(), nullptr);
+
+    for (const vn::sptr<const Body>& body : { sphere, cylinder, cone, ellipsoid }) {
+        const Topology& topology = body->topology();
+        expectConsistentIncidence(topology);
+        EXPECT_GT(topology.elementCount(ElementKind::Face), 0u);
+        EXPECT_GT(topology.elementCount(ElementKind::Edge), 0u);
+        EXPECT_GT(topology.elementCount(ElementKind::Vertex), 0u);
+        EXPECT_EQ(topology.elementCount(ElementKind::Shell), 1u);
+        for (const ElementId vertex_id : topology.elements(ElementKind::Vertex)) {
+            EXPECT_FALSE(topology.vertexEdges(vertex_id).empty());
+        }
+        for (const ElementId edge_id : topology.elements(ElementKind::Edge)) {
+            const std::optional<EdgeEndpoints> endpoints = topology.edgeEndpoints(edge_id);
+            ASSERT_TRUE(endpoints.has_value());
+            EXPECT_TRUE(endpoints->start.isValid());
+            EXPECT_TRUE(endpoints->end.isValid());
+            EXPECT_FALSE(topology.edgeFaces(edge_id).empty());
+        }
+        const ElementId shell_id = topology.element(ElementKind::Shell, 0u);
+        EXPECT_EQ(topology.facesOfShell(shell_id).size(), topology.elementCount(ElementKind::Face));
+    }
+}
+
+TEST(BrepSourceTest, TopologyIncidenceQueriesRejectUnknownElements)
+{
+    const Topology empty;
+    EXPECT_TRUE(empty.edgeEndpoints().empty());
+    EXPECT_FALSE(empty.edgeEndpoints(ElementId(1u)).has_value());
+    EXPECT_TRUE(empty.wiresOfFace(ElementId(1u)).empty());
+    EXPECT_TRUE(empty.coedgesOfWire(Wire{}).empty());
+    EXPECT_TRUE(empty.facesOfShell(ElementId(1u)).empty());
+    EXPECT_TRUE(empty.vertexEdges(ElementId(1u)).empty());
+    EXPECT_TRUE(empty.edgeFaces(ElementId(1u)).empty());
+    EXPECT_TRUE(empty.faceShells(ElementId(1u)).empty());
+
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid is needed for non-empty unknown-id queries";
+    }
+    const auto body = boxBody();
+    ASSERT_NE(body.get(), nullptr);
+    const Topology& topology = body->topology();
+    const ElementId unknown(999999u);
+    EXPECT_FALSE(topology.edgeEndpoints(unknown).has_value());
+    EXPECT_TRUE(topology.wiresOfFace(unknown).empty());
+    EXPECT_TRUE(topology.facesOfShell(unknown).empty());
+    EXPECT_TRUE(topology.vertexEdges(unknown).empty());
+    EXPECT_TRUE(topology.edgeFaces(unknown).empty());
+    EXPECT_TRUE(topology.faceShells(unknown).empty());
 }
 
 TEST(BrepSourceTest, DeleteFaceKeepsSurvivingIdentityAndReportsMap)
@@ -175,6 +581,71 @@ TEST(BrepSourceTest, DeleteFaceKeepsSurvivingIdentityAndReportsMap)
                 EXPECT_TRUE(result.elements.wasDeleted(old_id));
             }
         }
+    }
+}
+
+TEST(BrepSourceTest, DeleteFaceRebuildsBoundaryIncidenceAndPreservesIdentity)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    const auto body = boxBody(BodyId(4u));
+    ASSERT_NE(body.get(), nullptr);
+    const Topology& before = body->topology();
+    const ElementId removed_face = before.element(ElementKind::Face, 0u);
+    const std::size_t removed_wires_before = 1u;
+
+    const EditResult edited = deleteFaces(*body, std::span<const ElementId>(&removed_face, 1u));
+    ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+    ASSERT_TRUE(edited.changed);
+    ASSERT_NE(edited.body.get(), nullptr);
+    const Topology& after = edited.body->topology();
+    expectConsistentIncidence(after);
+
+    EXPECT_EQ(after.elementCount(ElementKind::Face), 5u);
+    EXPECT_EQ(after.elementCount(ElementKind::Shell), 1u);
+    EXPECT_FALSE(after.ordinalOf(ElementKind::Face, removed_face).has_value());
+    EXPECT_EQ(before.elementCount(ElementKind::Face), 6u);
+    EXPECT_EQ(before.wiresOfFace(removed_face).size(), removed_wires_before);
+    EXPECT_EQ(after.facesOfShell(after.element(ElementKind::Shell, 0u)).size(), 5u);
+    std::size_t one_face_edges = 0u;
+    for (const ElementId face_id : after.elements(ElementKind::Face)) {
+        EXPECT_TRUE(after.wiresOfFace(face_id).size() >= 1u);
+        EXPECT_EQ(after.faceShells(face_id).size(), 1u);
+    }
+    for (const ElementId edge_id : after.elements(ElementKind::Edge)) {
+        if (after.edgeFaces(edge_id).size() == 1u) {
+            ++one_face_edges;
+        }
+    }
+    EXPECT_EQ(one_face_edges, 4u) << "deleting one box face leaves four boundary edges with one adjacent face";
+    for (const ElementId edge_id : after.elements(ElementKind::Edge)) {
+        const std::optional<EdgeEndpoints> endpoints = after.edgeEndpoints(edge_id);
+        ASSERT_TRUE(endpoints.has_value());
+        EXPECT_TRUE(endpoints->start.isValid());
+        EXPECT_TRUE(endpoints->end.isValid());
+    }
+
+    for (const ElementKind kind : vn::brep::kElementKinds) {
+        for (const ElementId old_id : before.elements(kind)) {
+            const std::optional<ElementId> mapped = edited.elements.mapped(old_id);
+            if (mapped.has_value()) {
+                EXPECT_EQ(*mapped, old_id);
+                EXPECT_TRUE(after.ordinalOf(kind, *mapped).has_value());
+            }
+            else {
+                EXPECT_TRUE(edited.elements.wasDeleted(old_id));
+                EXPECT_FALSE(after.ordinalOf(kind, old_id).has_value());
+            }
+        }
+    }
+    for (const ElementId created : edited.elements.created()) {
+        bool present = false;
+        for (const ElementKind kind : vn::brep::kElementKinds) {
+            present = present || after.ordinalOf(kind, created).has_value();
+        }
+        EXPECT_TRUE(present);
     }
 }
 

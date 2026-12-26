@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <exception>
 #include <future>
+#include <list>
 #include <memory>
 #include <optional>
 #include <span>
@@ -804,19 +805,47 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
 } // namespace detail
 
 struct TessellationCache::Impl {
+    std::size_t capacity{ TessellationCache::kDefaultCapacity };
+
 #if defined(VN_BREP_HAS_OCCT)
     struct Entry {
         vn::sptr<const Body> body;
         TessellationOptions       options;
         BodyTessellation          data;
     };
-    std::unordered_map<const Body*, Entry> entries;
+
+    struct StoredEntry {
+        Entry                             entry;
+        std::list<const Body*>::iterator order_it;
+    };
+
+    std::unordered_map<const Body*, StoredEntry> entries;
+    std::list<const Body*>                       lru; ///< Front is most recently used; back is evicted first.
 #endif
+
+    /// Drops least-recently-used entries until the capacity bound holds.
+    void evictOverflow()
+    {
+#if defined(VN_BREP_HAS_OCCT)
+        while (entries.size() > capacity && !lru.empty()) {
+            const Body* victim = lru.back();
+            lru.pop_back();
+            entries.erase(victim);
+        }
+#endif
+    }
 };
 
 TessellationCache::TessellationCache()
-  : impl_(std::make_unique<Impl>())
+  : TessellationCache(kDefaultCapacity)
 {}
+
+TessellationCache::TessellationCache(const std::size_t capacity)
+  : impl_(std::make_unique<Impl>())
+{
+    impl_->capacity = capacity;
+    impl_->evictOverflow();
+}
 
 TessellationCache::~TessellationCache() = default;
 
@@ -829,8 +858,23 @@ void TessellationCache::clear() noexcept
 #if defined(VN_BREP_HAS_OCCT)
     if (impl_ != nullptr) {
         impl_->entries.clear();
+        impl_->lru.clear();
     }
 #endif
+}
+
+std::size_t TessellationCache::capacity() const noexcept
+{
+    return impl_ != nullptr ? impl_->capacity : 0u;
+}
+
+void TessellationCache::setCapacity(const std::size_t capacity)
+{
+    if (impl_ == nullptr) {
+        return;
+    }
+    impl_->capacity = capacity;
+    impl_->evictOverflow();
 }
 
 std::size_t TessellationCache::size() const noexcept
@@ -875,11 +919,13 @@ class TessellationCacheAccess {
         if (cache.impl_ == nullptr) {
             return false;
         }
-        const auto found = cache.impl_->entries.find(&body);
-        if (found == cache.impl_->entries.end() || !sameOptions(found->second.options, options)) {
+        auto&      impl  = *cache.impl_;
+        const auto found = impl.entries.find(&body);
+        if (found == impl.entries.end() || !sameOptions(found->second.entry.options, options)) {
             return false;
         }
-        out = found->second.data;
+        impl.lru.splice(impl.lru.begin(), impl.lru, found->second.order_it);
+        out = found->second.entry.data;
         return true;
     }
 
@@ -899,7 +945,21 @@ class TessellationCacheAccess {
         if (cache.impl_ == nullptr || body == nullptr) {
             return;
         }
-        cache.impl_->entries[body.get()] = TessellationCache::Impl::Entry{ body, options, data };
+        auto& impl = *cache.impl_;
+        if (impl.capacity == 0u) {
+            return;
+        }
+        const Body* const key   = body.get();
+        const auto        found = impl.entries.find(key);
+        if (found != impl.entries.end()) {
+            found->second.entry = TessellationCache::Impl::Entry{ body, options, data };
+            impl.lru.splice(impl.lru.begin(), impl.lru, found->second.order_it);
+            return;
+        }
+        impl.lru.push_front(key);
+        impl.entries.emplace(key, TessellationCache::Impl::StoredEntry{
+                                   TessellationCache::Impl::Entry{ body, options, data }, impl.lru.begin() });
+        impl.evictOverflow();
     }
 };
 

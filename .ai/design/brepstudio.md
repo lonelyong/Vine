@@ -147,12 +147,13 @@ flowchart LR
 
 - **What**: an editing command (`delete_face`) resolves the selected occurrence-path-qualified source element
   addresses, checks they name one stable `PartId`/`BodyId` definition, and asks `BrepDocument::deleteFaces()`. The
-  document calls `brepstudio::Kit::deleteFacesInAssembly()`, which calls `brep::deleteFaces()` on the immutable body,
-  commits a `brep::AssemblyEdit` transaction that replaces only that body/part definition by stable id while sharing
-  every unchanged definition/body/occurrence, and projects the new snapshot with
-  `tessellateToAssembly(assembly, options, &cache)` using the
-  document-owned `TessellationCache`: unchanged body revisions hit the cache while the new body revision misses
-  (`brep-source.md` `F6`). The kit returns one result carrying the new source + paired projection + `ElementMap` and
+  document calls `brepstudio::Kit::deleteFacesInAssembly()`, which calls `brep::deleteFaces()` on the immutable body
+  (rebuilding the complete source topology incidence through the shared shape-to-topology builder, with surviving
+  element ids preserved and fresh ids mapped), commits a `brep::AssemblyEdit` transaction that replaces only that
+  body/part definition by stable id while sharing every unchanged definition/body/occurrence, and projects the new
+  snapshot with `tessellateToAssembly(assembly, options, &cache)` using the document-owned `TessellationCache`:
+  unchanged body revisions hit the cache while the new body revision misses (`brep-source.md` `F6`). The cache is
+  bounded by capacity with LRU eviction, so repeated edits cannot retain every old body revision forever. The kit returns one result carrying the new source + paired projection + `ElementMap` and
   stable ids, or a refusal with no partial handles. `BrepDocument` validates the pair, pushes the prior
   source+projection snapshot on undo, installs the new pair under one revision, records the element transition,
   advances the revision and fires one `changed`. The view applies the transition map and drops addresses gone from the
@@ -178,13 +179,19 @@ flowchart LR
     panel clicks share the mode mapping and `Shift` extends an occurrence range from the last plain-click anchor
     (`Ctrl+Shift` removes the range).
   - **Selection sets**: the occurrence set is a sorted `OccurrencePath` vector (multiple occurrences can be selected);
-    each element domain has its own occurrence-qualified address set
-    `BrepElementAddress {occurrence path, PartId, BodyId, ElementKind, ElementId}`. Element storage groups by owner
-    context (`occurrence`, `part`, `body`) and keeps sorted `ElementId`s per kind: counts are O(1), enumeration is
-    deterministic (owner order, then ascending id), repeated owner context is stored once, and no selection operation
-    uses an ordinal or display node index as identity. `BrepDisplayMap` indexes displayed address ranges sorted by
-    address so `placementsOf()`/`anyPlacement()` are logarithmic in displayed ranges and allocation-free for
-    visibility checks.
+    each element domain has its own address set
+    `BrepElementAddress { owner: BrepElementOwner {occurrence, part, body}, ElementKind, ElementId }`.
+    `BrepElementAddress`/`BrepElementOwner` are product-local aliases of the source-owned
+    `brep::ElementAddress`/`brep::ElementOwner` values (`brep-source.md` 2.4, `C11`), not product-defined structs;
+    element storage groups by owner and keeps sorted `ElementId`s per kind, so
+    counts are O(1), enumeration is deterministic (owner order, then ascending id), repeated owner context is stored
+    once, and no selection operation uses an ordinal or display node index as identity. `BrepDisplayMap` stores the
+    resolved owner context once per placement (`BrepDisplayPlacement::owner`), while each `BrepDisplayRange` stores
+    only `ElementId`, `first_ordinal` and `count`; `addressAt()` builds an address on demand and the range index is
+    ordered by owner/kind/element so `placementsOf()`/`anyPlacement()` stay logarithmic and visibility checks are
+    allocation-free. No occurrence path is repeated per displayed element. Large consumers iterate selections through
+    `forEachSelectedElement()`/`forEachSelectedOwner()` (owner reference + element id) rather than materialising every
+    `BrepElementAddress`; `selectedElements(kind)` remains the value-returning convenience for smaller callers.
   - **Domain exclusivity**: occurrence and element domains are mutually exclusive. Selecting an occurrence clears all
     element sets and makes `Occurrence` active; selecting an element clears occurrence selection and makes its kind's
     domain active. Switching between two element domains (`Face` <-> `Edge`) keeps both element sets; switching
@@ -281,8 +288,8 @@ flowchart LR
 - **What**: `brepstudio::Kit` (headless product library, no `vn::Appfw`/`vn::Graphics`, installed as the product's
   package with its ABI constant, currently 2u) holds the product-level operations: `readBrepFile()` (file -> source +
   paired projection) and `deleteFacesInAssembly()` (`Editing.hpp`: immutable body edit by stable `PartId`/`BodyId` ->
-  new assembly snapshot + paired projection + `ElementMap`, using a caller-owned `TessellationCache`). Algorithms and
-  backend operations stay in `brep`/`brepio`; the plugin holds `BrepDocument`, view, panels, commands, format
+  new assembly snapshot + paired projection + `ElementMap`, using a caller-owned bounded `TessellationCache`).
+  Algorithms and backend operations stay in `brep`/`brepio`; the plugin holds `BrepDocument`, view, panels, commands, format
   registration and resource/translation wiring. `BrepDocument` remains plugin-private like MeshStudio's
   `ModelDocument`.
 - **Why**: `G2`, `G5` - the kit is linkable by suites without Qt or a window; the plugin is the registration image
@@ -410,6 +417,7 @@ flowchart LR
   `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`,
   `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`,
   `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`,
+  `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`,
   `BrepSelectionModelTest.OccurrenceSelectionAppliesModesAndClearsElementDomain`,
   `BrepSelectionModelTest.ElementSelectionModesRetainOtherKindsAndDomainRules`,
   `BrepSelectionModelTest.ElementStorageIsDeterministicAndRetargetsOnlyEditedBody`,
@@ -436,7 +444,8 @@ flowchart LR
   `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`,
   `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` (kit edit/cache, refusal, undo/redo,
   selection retarget and command wiring; open-shell result is the body edit's legal result).
-- **Caveats** (N5, N6): deleting face can open shell; editing shared definition changes all instances.
+- **Caveats** (N5, N6): deleting a face can open the shell and rebuilds the body's wires/coedges/adjacency; editing a
+  shared definition changes all instances.
 
 ### 3.7 F6 Modify/replace face edit
 
@@ -482,7 +491,8 @@ Full signatures live in the owning headers when implemented; this table records 
 | `brepstudio::kit::AssemblyEditResult` | ok/changed/reason + new source snapshot + paired display + `ElementMap` + `PartId`/`BodyId` | implemented in `Editing.hpp`; refusal carries null handles |
 | `BrepDocument` | plugin-private document: source + paired projection + revision + undo/redo/baseline dirty + `DocumentSource` + `lastElementTransition()` | implemented; type id `brep` |
 | `SelectionDomain` / `SelectionMode` | domain (`Occurrence`/element kind) and action mode (`Replace`/`Add`/`Remove`/`Toggle`) | implemented in `BrepElements.hpp`; product view vocabulary |
-| `BrepSelection` / `BrepElementAddress` | view state: active domain, sorted occurrence set, per-kind owner-grouped `PartId`/`BodyId`/`ElementId` element sets | implemented; deterministic enumeration, O(1) counts; no selection type in graphics/models |
+| `ElementOwner` / `ElementAddress` (plugin aliases `BrepElementOwner` / `BrepElementAddress`) | source-owned owner context `{occurrence, PartId, BodyId}` plus `{ElementKind, ElementId}`; display placement stores owner once and range stores element id only | implemented in `brep` SDK (`Address.hpp`); product aliases them, address built on demand, no per-element occurrence-path copy |
+| `BrepSelection` | view state: active domain, sorted occurrence set, per-kind owner-grouped element sets, `forEachSelected*` visitor enumeration | implemented; deterministic enumeration, O(1) counts; no selection type in graphics/models |
 | `delete_face` | command: delete selected faces through `brep::deleteFaces` by stable ids, one atomic document install | implemented; requires one `PartId`/`BodyId` face selection/view |
 | `undo_edit` / `redo_edit` | document commands: restore previous/next paired snapshot | implemented; `NotApplicable` when no history |
 | `modify_face` / `replace_face` | command: modify/replace selected faces on the same edit contract | planned; after F5 <!-- drift-ok --> |
@@ -638,7 +648,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T1 | Product skeleton builds one executable, one kit and one plugin; kit links no Appfw/Graphics; headless suite runs | `brepstudio_product_layout` CTest, `tests/test_brepstudio` |
 | T2 | `BrepDocument` installs source+projection atomically; undo/redo and failed edits/reloads leave coherent state | `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged` |
 | T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
-| T4 | Picking/selection resolves occurrence path + stable part/body/element ids; explicit domain/mode rules, multi-occurrence selection/range/Ctrl+A/readout/highlight work without per-element draws and shared subassembly placements select/hide independently | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepSelectionModelTest.*` |
+| T4 | Picking/selection resolves occurrence path + stable part/body/element ids; explicit domain/mode rules, multi-occurrence selection/range/Ctrl+A/readout/highlight work without per-element draws and shared subassembly placements select/hide independently; display map stores owner context once per placement and stable element id per range | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepSelectionModelTest.*` |
 | T5 | Delete face on a box yields five faces with map; stale id/refusal unchanged; undo restores six; selection remaps by occurrence path + stable ids | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T6 | Modify/replace face uses the same revision/map/install path and preserves unaffected ids | planned - not started (kit edit suite) |
 | T7 | Reload failed/success semantics and truthful save/export format surface | `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`; save format waits for `BS1` |
@@ -652,8 +662,9 @@ The product and its first editing round are landed: `src/apps/brepstudio/` build
 `brepstudio::Kit` and the `brepstudio` content plugin. The kit reads a file into `{assembly, display}`
 (`readBrepFile()`) and performs atomic assembly face edits (`deleteFacesInAssembly()`, `Editing.hpp`) through
 `brep::AssemblyEdit` and a caller-owned `brep::TessellationCache` so unchanged bodies reuse their projected meshes.
-`BrepDocument` owns paired source+projection snapshots, undo/redo, baseline dirty state, reload adoption and the last edit's element transition;
-its `deleteFaces()` validates the pair and installs one revision per edit. The plugin registers the `brep` type and
+`BrepDocument` owns paired source+projection snapshots, undo/redo, baseline dirty state, reload adoption and the last
+edit's element transition; its `deleteFaces()` validates the pair and installs one revision per edit. The
+document-owned `TessellationCache` is bounded with configurable LRU capacity (`brep-source.md` F6). The plugin registers the `brep` type and
 read-only `step`/`iges`/`brep` formats, the split face/edge assembly view with face/edge picking, domain/mode-driven
 occurrence and element selection (`Occurrence`/`Vertex`/`Edge`/`Face`/`Shell`, Replace/Add/Remove/Toggle),
 multi-occurrence selection and range/select-all, occurrence-path `PartId`/`BodyId`/`ElementId` reconciliation,
@@ -663,16 +674,16 @@ information panel and B-Rep ribbon. The source keeps shared subassembly definiti
 the XCAF reader preserves them without expansion; projection expands occurrence paths for display. Commands `delete_face`, `undo_edit`,
 `redo_edit`, `reload_document` and `frame_selection` are registered (module queue) and covered by GUI tests; kit
 tests cover cache reuse and edit refusals. MeshStudio remains on its single-shape path until the follow-up removes its
-STEP support. Modify/replace-face, save/close question and cache eviction remain pending.
+STEP support. Modify/replace-face, save/close question and projection progress/cancellation remain pending.
 
 ### 9.2 Known Gaps and Backlog
 
 - Remaining gaps: F6 `modify_face`/`replace_face` (and `replaceFaces` in `brep`), F7 write formats/save and a close
-  question for dirty documents (`BS1`), bounded cache eviction/progress (`BS5`). The cache currently keeps old body
-  revisions until clear.
+  question for dirty documents (`BS1`), projection progress/cancellation (`BS5`). The cache is already bounded by
+  capacity with LRU eviction.
 - Trigger-gated follow-ups are in `../backlog/brepstudio.md`: STEP assembly writer/save (`BS1`), shared product
-  viewer assessment/extraction (`BS2`), per-instance unique copy (`BS3`), boolean/body merge (`BS4`), projection cache
-  eviction/progress (`BS5`), XCAF colors/materials (`BS6`).
+  viewer assessment/extraction (`BS2`), per-instance unique copy (`BS3`), boolean/body merge (`BS4`), projection
+  progress/cancellation (`BS5`), XCAF colors/materials (`BS6`).
 - Existing `brep.md` backlog remains the home for booleans/sewing and vertex elements.
 
 ### 9.3 Compatibility and Migration
@@ -681,8 +692,11 @@ MeshStudio keeps its `ModelDocument`, view and generic model contracts; BrepStud
 view without a dependency between the two product plugins. BrepStudio's selection vocabulary is pre-release: the old
 `PickKind`/single `selectedNode`/`additive` boolean APIs are replaced by `SelectionDomain`, `SelectionMode`, multiple
 occurrence paths (`selectedOccurrences()`), `BrepSelection::selection()` and one `selectionChanged` signal; element
-storage remains addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`. The `brep` source/tessellation/cache additions are
-additive (`brep-source.md` 9.3); the kit commits source edits through `brep::AssemblyEdit`, and
+storage remains addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`, and the owner/address structs are
+now aliases of `brep::ElementOwner`/`ElementAddress` (`brep-source.md` 9.3) instead of product-local definitions. The
+bounded `TessellationCache` keeps the same projection answers with a default capacity of 64 body revisions. The `brep`
+source/tessellation/cache additions are additive (`brep-source.md` 9.3); the kit commits source edits through
+`brep::AssemblyEdit`, and
 `BREPSTUDIO_KIT_ABI_VERSION` is 2u because `AssemblyEditResult` and
 `deleteFacesInAssembly()` moved from dense part/body indices to stable `PartId`/`BodyId` ids. MeshStudio
 STP/IGES/B-rep format support remains until a later follow-up removes it once BrepStudio owns the full editing flow; no

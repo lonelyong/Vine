@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <vine/Ptr.hpp>
+#include <vine/brep/Address.hpp>
 #include <vine/brep/Edit.hpp>
 #include <vine/brep/Source.hpp>
 #include <vine/brep/Tessellation.hpp>
@@ -27,6 +28,12 @@ namespace brepstudio
 
 /// Source topology element domain shared with `vn::brep`; display addresses use its Face and Edge tables.
 using vn::brep::ElementKind;
+
+/// Source element owner context shared with `vn::brep`; the plugin keeps its product-local alias name.
+using BrepElementOwner = vn::brep::ElementOwner;
+
+/// Source element address shared with `vn::brep`; the plugin keeps its product-local alias name.
+using BrepElementAddress = vn::brep::ElementAddress;
 
 /// Which selection set a click or selection action targets: a product occurrence or a source element kind.
 enum class SelectionDomain : std::uint8_t
@@ -86,76 +93,6 @@ constexpr SelectionDomain selectionDomainOf(ElementKind kind) noexcept
     }
     return SelectionDomain::Occurrence;
 }
-
-/**
- * @brief Owner context of one source element: placed occurrence plus stable part/body definition ids.
- *
- * @details
- * - The occurrence path distinguishes placements of a shared definition; `part`/`body` identify the source
- *   definition/body the element belongs to. The context is one value: a display placement or a selected owner group
- *   stores it once and reuses it for all its elements instead of repeating the occurrence path per element.
- */
-struct BrepElementOwner {
-    vn::brep::OccurrencePath occurrence; ///< Occurrence path from the assembly root to the placed part instance.
-    vn::brep::PartId         part;       ///< Stable source part definition id.
-    vn::brep::BodyId         body;       ///< Stable source body definition id inside @ref part.
-
-    friend bool operator==(const BrepElementOwner&, const BrepElementOwner&) = default;
-
-    friend auto operator<=>(const BrepElementOwner&, const BrepElementOwner&) = default;
-};
-
-/// Hash of `BrepElementOwner` for owner-keyed lookup tables.
-struct BrepElementOwnerHash {
-    /**
-     * @brief Hashes one owner context.
-     *
-     * @param owner Owner context to hash.
-     * @return Combined hash value.
-     */
-    std::size_t operator()(const BrepElementOwner& owner) const noexcept
-    {
-        std::size_t hash = vn::brep::OccurrencePathHash{}(owner.occurrence);
-        hash ^= static_cast<std::size_t>(owner.part.value()) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
-        hash ^= static_cast<std::size_t>(owner.body.value()) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
-        return hash;
-    }
-};
-
-/**
- * @brief One source element address: owner context plus element kind and stable source element id.
- *
- * @details
- * - The address never stores a display ordinal or model-node index: ordinal-to-element resolution belongs to
- *   `BrepDisplayMap` and is revision-local, while occurrence paths and source ids survive edits and projection
- *   rebuilds.
- */
-struct BrepElementAddress {
-    BrepElementOwner          owner;                    ///< Occurrence/part/body context of the element.
-    ElementKind               kind{ ElementKind::Face }; ///< Source element kind; display addresses use Face/Edge.
-    vn::brep::ElementId       element;                  ///< Stable source element id inside @ref owner.
-
-    friend bool operator==(const BrepElementAddress&, const BrepElementAddress&) = default;
-
-    friend auto operator<=>(const BrepElementAddress&, const BrepElementAddress&) = default;
-};
-
-/// Hash of `BrepElementAddress` for selection and lookup tables.
-struct BrepElementAddressHash {
-    /**
-     * @brief Hashes one address.
-     *
-     * @param address Address to hash.
-     * @return Combined hash value.
-     */
-    std::size_t operator()(const BrepElementAddress& address) const noexcept
-    {
-        std::size_t hash = BrepElementOwnerHash{}(address.owner);
-        hash ^= static_cast<std::size_t>(address.kind) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
-        hash ^= static_cast<std::size_t>(address.element.value()) + 0x9e3779b97f4a7c15ULL + (hash << 6u) + (hash >> 2u);
-        return hash;
-    }
-};
 
 /**
  * @brief One displayed geometry leaf and the model reference it draws.
@@ -487,6 +424,44 @@ class BrepSelection {
     [[nodiscard]] std::vector<BrepElementAddress> selectedElements(ElementKind kind) const;
 
     /**
+     * @brief Visits every selected element of @p kind grouped by owner context.
+     *
+     * @details
+     * - The callback receives the stored owner reference, kind and element id without constructing or copying an
+     *   address per element. Order is deterministic: owner order, then ascending element id.
+     *
+     * @tparam Visitor Callable accepting `(const BrepElementOwner&, ElementKind, vn::brep::ElementId)`.
+     * @param kind    Element table to visit.
+     * @param visitor Callback invoked once per selected element.
+     */
+    template <typename Visitor>
+    void forEachSelectedElement(const ElementKind kind, Visitor&& visitor) const
+    {
+        const std::size_t index = kindIndex(kind);
+        for (const auto& entry : elements_) {
+            for (const vn::brep::ElementId id : entry.second.elements[index]) {
+                visitor(entry.first, kind, id);
+            }
+        }
+    }
+
+    /**
+     * @brief Visits each owner context that has at least one selected element.
+     *
+     * @tparam Visitor Callable accepting `const BrepElementOwner&`.
+     * @param visitor Callback invoked once per non-empty owner group in deterministic owner order.
+     */
+    template <typename Visitor>
+    void forEachSelectedOwner(Visitor&& visitor) const
+    {
+        for (const auto& entry : elements_) {
+            if (!ownerEmpty(entry.second)) {
+                visitor(entry.first);
+            }
+        }
+    }
+
+    /**
      * @brief Switches the active selection domain and applies domain-exclusivity rules.
      *
      * @details
@@ -636,14 +611,18 @@ class BrepSelection {
                          vn::brep::BodyId left_body, std::span<const vn::brep::OccurrenceId> right_occurrence,
                          vn::brep::PartId right_part, vn::brep::BodyId right_body) noexcept
         {
+            if (std::lexicographical_compare(left_occurrence.begin(), left_occurrence.end(),
+                                             right_occurrence.begin(), right_occurrence.end())) {
+                return true;
+            }
+            if (std::lexicographical_compare(right_occurrence.begin(), right_occurrence.end(),
+                                             left_occurrence.begin(), left_occurrence.end())) {
+                return false;
+            }
             if (left_part != right_part) {
                 return left_part < right_part;
             }
-            if (left_body != right_body) {
-                return left_body < right_body;
-            }
-            return std::lexicographical_compare(left_occurrence.begin(), left_occurrence.end(),
-                                                right_occurrence.begin(), right_occurrence.end());
+            return left_body < right_body;
         }
 
         bool operator()(const BrepElementOwner& left, const BrepElementOwner& right) const noexcept

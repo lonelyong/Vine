@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -67,7 +68,7 @@ BoxScene makeBoxScene(const int instance_count, const double spacing = 4.0)
     if (shape == nullptr) {
         return {};
     }
-    const vn::sptr<const vn::brep::Body> body = vn::brep::makeBrepBody(vn::brep::BodyId(1u), shape);
+    const vn::sptr<const vn::brep::Body> body = vn::brep::makeBody(vn::brep::BodyId(1u), shape);
     if (body == nullptr) {
         return {};
     }
@@ -107,7 +108,7 @@ BoxScene makeSharedSubassemblyScene()
     if (shape == nullptr) {
         return {};
     }
-    const vn::sptr<const vn::brep::Body> body = vn::brep::makeBrepBody(vn::brep::BodyId(1u), shape);
+    const vn::sptr<const vn::brep::Body> body = vn::brep::makeBody(vn::brep::BodyId(1u), shape);
     if (body == nullptr) {
         return {};
     }
@@ -404,6 +405,48 @@ TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDoma
     EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Edge);
     fixture.view_->clearSelection();
     EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Edge) << "clearSelection keeps the active selection domain";
+}
+
+TEST(BrepStudioTest, DisplayMapStoresOwnerPerPlacementAndStableElementPerRange)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    const BrepDisplayMap& map = fixture.view_->displayMap();
+    ASSERT_FALSE(map.empty());
+    std::size_t face_ranges = 0u;
+    std::size_t edge_ranges = 0u;
+    for (std::uint32_t placement = 0u; placement < map.placements().size(); ++placement) {
+        const BrepDisplayPlacement& row = map.placements()[placement];
+        ASSERT_TRUE(row.owner.part.isValid());
+        ASSERT_TRUE(row.owner.body.isValid());
+        EXPECT_EQ(row.owner.occurrence, BrepStudioFixture::nodePath(1u));
+        EXPECT_EQ(row.owner.part, vn::brep::PartId(1u));
+        EXPECT_EQ(row.owner.body, vn::brep::BodyId(1u));
+        const std::span<const BrepDisplayRange> ranges = map.placementRanges(placement);
+        ASSERT_FALSE(ranges.empty());
+        for (std::uint32_t range = 0u; range < ranges.size(); ++range) {
+            EXPECT_TRUE(ranges[range].element.isValid());
+            const std::optional<BrepElementAddress> address = map.addressAt(placement, range);
+            ASSERT_TRUE(address.has_value());
+            EXPECT_EQ(address->owner, row.owner);
+            EXPECT_EQ(address->kind, row.kind);
+            EXPECT_EQ(address->element, ranges[range].element);
+            const std::vector<std::uint32_t> placements = map.placementsOf(*address);
+            EXPECT_NE(std::find(placements.begin(), placements.end(), placement), placements.end());
+            EXPECT_TRUE(map.anyPlacement(*address, [](std::uint32_t) { return true; }));
+        }
+        if (row.kind == ElementKind::Face) {
+            face_ranges += ranges.size();
+        }
+        else if (row.kind == ElementKind::Edge) {
+            edge_ranges += ranges.size();
+        }
+    }
+    EXPECT_EQ(face_ranges, 6u);
+    EXPECT_EQ(edge_ranges, 12u);
 }
 
 TEST(BrepStudioTest, SelectionModesAndModifiersApplyReplaceAddToggleRemove)

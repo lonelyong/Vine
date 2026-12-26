@@ -44,11 +44,9 @@ vn::async::Task<vn::appfw::CommandResult> FrameSelectionCommand::execute(vn::app
     std::vector<vn::brep::OccurrencePath> occurrences;
     const std::span<const vn::brep::OccurrencePath> selected_occurrences = view->selection().selectedOccurrences();
     occurrences.assign(selected_occurrences.begin(), selected_occurrences.end());
-    for (const vn::brep::ElementKind kind : vn::brep::kElementKinds) {
-        for (const BrepElementAddress& address : view->selection().selectedElements(kind)) {
-            occurrences.push_back(address.owner.occurrence);
-        }
-    }
+    view->selection().forEachSelectedOwner([&](const BrepElementOwner& owner) {
+        occurrences.push_back(owner.occurrence);
+    });
     std::sort(occurrences.begin(), occurrences.end());
     occurrences.erase(std::unique(occurrences.begin(), occurrences.end()), occurrences.end());
     if (occurrences.empty()) {

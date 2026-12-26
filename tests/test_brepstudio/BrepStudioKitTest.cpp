@@ -57,7 +57,7 @@ using vn::brep::TessellatedAssembly;
 using vn::brep::TessellationCache;
 using vn::brep::TessellationOptions;
 using vn::brep::makeBrep;
-using vn::brep::makeBrepBody;
+using vn::brep::makeBody;
 using vn::brep::tessellateToAssembly;
 using vn::brepio::BrepExporter;
 using vn::brepio::BrepFormat;
@@ -80,7 +80,7 @@ vn::sptr<const Body> boxBody(BodyId id, const float sx, const float sy, const fl
     if (shape == nullptr) {
         return {};
     }
-    return makeBrepBody(id, shape);
+    return makeBody(id, shape);
 }
 
 /// One part definition with two box bodies under one root assembly occurrence.
