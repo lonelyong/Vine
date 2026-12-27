@@ -62,8 +62,8 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
 {
     auto* bar = wnd->ribbonBar();
 
-    // THE RENDER PAGE: how the picture is made - the `Pipeline` and `Features` groups below. It is titled Render and
-    // not View because the page holds rendering only: the camera metaphor it once carried was withdrawn
+    // THE RENDER PAGE: how the picture is made - the `Pipeline`, `Shading` and `Effects` groups below. It is titled
+    // Render and not View because the page holds rendering only: the camera metaphor it once carried was withdrawn
     // (`graphics-navigation.md` D8 - a preference is not a ribbon state), and the window's own arrangement (which docks
     // are open) is a PRODUCT's View page, so the two pages do not share a name. The ID says what the page IS - `vine.tab.render`,
     // which other products anchor to - while the role stays `RibbonTabRole::View`: the role is the conventional
@@ -72,15 +72,17 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
     // A shading mode is a base capability of any presentation with a 3D area (gui::View3D), not a document type's
     // feature: the commands live in this shared plugin, and a target without an area refuses at dispatch (with no
     // view shown, NeedsView greys the buttons out).
-    // TWO DIMENSIONS, two groups. The pipeline is structural (Forward / Deferred); everything in Features is a
-    // property of a pipeline. The five shading modes are features of the FORWARD pipeline, so the manager greys them
-    // while the requested path is Deferred (DisplayCommand::availability); anti-aliasing is a forward feature too and
-    // greys itself the same way, while shadows are a photo of the content and stay available on both paths.
+    // THREE GROUPS BY WHAT THE READER IS CHOOSING, NOT BY COST. `Pipeline` is the render path (Forward / Deferred).
+    // `Shading` is how the surface is shown: the five mutually exclusive shading MODES (the forward picture is the only
+    // path with geometry to shade, so the manager greys them while the requested path is Deferred), then a divider and
+    // the independent Backface culling switch (which faces are drawn). The divider stays because it separates an
+    // exclusive choice from an on/off switch, not two costs. `Effects` is the picture-quality pair: Shadows and
+    // Anti-aliasing. Anti-aliasing is a forward feature and greys itself on Deferred, while shadows are a photo of the
+    // content and stay available on both paths. The style / recipe command families and their rebuild costs live on the
+    // commands, not on the groups: a switch's tooltip states its cost, and each button reads as what it chooses.
     // EVERY SWITCH carries a checked provider read from the dispatch target (isCurrentShadingMode /
     // isCurrentRenderPath / isBackfaceCullingEnabled / isShadowsEnabled / isAntiAliasingEnabled), so switching
     // documents or running a command moves the highlight instead of the button remembering a stale state.
-    // Backface culling sits on the STYLE side of the divider: it is a viewing switch over the picture's geometry,
-    // one declaration diff and never a rebuild (ToggleBackfaceCullingCommand is a StyleCommand).
     auto* pipeline_group = vn::appfw::gui::buildCommandGroup(
         u8"render.pipeline",
         vn::appfw::translate("app_shell", "Pipeline"),
@@ -92,9 +94,9 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
         },
         policy);
 
-    auto* feature_group = vn::appfw::gui::buildCommandGroup(
-        u8"render.features",
-        vn::appfw::translate("app_shell", "Features"),
+    auto* shading_group = vn::appfw::gui::buildCommandGroup(
+        u8"render.shading",
+        vn::appfw::translate("app_shell", "Shading"),
         {
             { vn::appfw::translate("app_shell", "Lit"), u8":/icons/shading_lit.svg", kShadingModeLitCommand,
               [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Lit); } },
@@ -106,10 +108,18 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
               [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Normals); } },
             { vn::appfw::translate("app_shell", "Wireframe"), u8":/icons/shading_wireframe.svg", kShadingModeWireframeCommand,
               [] { return isCurrentShadingMode(vn::graphics::ShadingMode::Wireframe); } },
+            // Backface culling answers "which faces are drawn", so it sits with how the surface is shown; the divider
+            // keeps the exclusive mode choice apart from the independent switch.
+            vn::appfw::gui::divider(),
             { vn::appfw::translate("app_shell", "Backface culling"), u8":/icons/backface_culling.svg", kBackfaceCullingCommand,
               [] { return isBackfaceCullingEnabled(); } },
-            // The recipe switches sit apart from the style switches, so the separator is also the honest split.
-            vn::appfw::gui::divider(),
+        },
+        policy);
+
+    auto* effects_group = vn::appfw::gui::buildCommandGroup(
+        u8"render.effects",
+        vn::appfw::translate("app_shell", "Effects"),
+        {
             { vn::appfw::translate("app_shell", "Shadows"), u8":/icons/shadows.svg", kShadowsCommand,
               [] { return isShadowsEnabled(); } },
             { vn::appfw::translate("app_shell", "Anti-aliasing"), u8":/icons/anti_aliasing.svg", kAntiAliasingCommand,
@@ -121,7 +131,7 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
     // (`CameraManipulator::preferredMode()`, stated as `general.behavior.navigation_mode` in the configuration window):
     // it is not a ribbon state, it needs no document, and a page built only from commands is a page the product's
     // policy may take away - which is exactly what "every group here is a command" should mean.
-    if (pipeline_group != nullptr || feature_group != nullptr) {
+    if (pipeline_group != nullptr || shading_group != nullptr || effects_group != nullptr) {
         auto* render_tab = new vn::appfw::gui::RibbonTab();
         render_tab->setId(u8"vine.tab.render");
         render_tab->setRole(vn::appfw::gui::RibbonTabRole::View);
@@ -129,8 +139,11 @@ void buildAppShellRibbon(vn::appfw::gui::MainWindow* wnd, const vn::appfw::Comma
         if (pipeline_group != nullptr) {
             render_tab->addGroup(pipeline_group);
         }
-        if (feature_group != nullptr) {
-            render_tab->addGroup(feature_group);
+        if (shading_group != nullptr) {
+            render_tab->addGroup(shading_group);
+        }
+        if (effects_group != nullptr) {
+            render_tab->addGroup(effects_group);
         }
         bar->addTab(render_tab);
     }

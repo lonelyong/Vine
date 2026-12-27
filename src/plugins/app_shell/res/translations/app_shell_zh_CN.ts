@@ -76,8 +76,12 @@
         <translation>管线</translation>
     </message>
     <message>
-        <source>Features</source>
-        <translation>特性</translation>
+        <source>Shading</source>
+        <translation>着色</translation>
+    </message>
+    <message>
+        <source>Effects</source>
+        <translation>效果</translation>
     </message>
     <message>
         <source>Shadows</source>

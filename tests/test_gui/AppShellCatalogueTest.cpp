@@ -57,12 +57,15 @@ TEST(AppShellCatalogueTest, HiddenAndExcludedCommandsGetNoButton)
     auto* render_tab = bar->findTab(u8"vine.tab.render");
     ASSERT_NE(render_tab, nullptr);
     auto* pipeline_group = render_tab->findGroup(u8"render.pipeline");
-    auto* feature_group  = render_tab->findGroup(u8"render.features");
+    auto* shading_group  = render_tab->findGroup(u8"render.shading");
+    auto* effects_group  = render_tab->findGroup(u8"render.effects");
     ASSERT_NE(pipeline_group, nullptr);
-    ASSERT_NE(feature_group, nullptr);
+    ASSERT_NE(shading_group, nullptr);
+    ASSERT_NE(effects_group, nullptr);
 
     EXPECT_EQ(buttonCount(*pipeline_group), 2);
-    EXPECT_EQ(buttonCount(*feature_group), 6) << "the eight entries minus the hidden Wireframe and the excluded Shadows";
+    EXPECT_EQ(buttonCount(*shading_group), 5) << "the five modes plus Backface culling, minus the hidden Wireframe";
+    EXPECT_EQ(buttonCount(*effects_group), 1) << "Shadows is excluded, Anti-aliasing stays";
 }
 
 TEST(AppShellCatalogueTest, AGroupWithNothingShownIsNotAdded)
@@ -77,9 +80,10 @@ TEST(AppShellCatalogueTest, AGroupWithNothingShownIsNotAdded)
     vn::app_shell::buildAppShellRibbon(wnd.get(), policy);
 
     auto* render_tab = bar->findTab(u8"vine.tab.render");
-    ASSERT_NE(render_tab, nullptr) << "the features group still has entries";
+    ASSERT_NE(render_tab, nullptr) << "the shading and effects groups still have entries";
     EXPECT_EQ(render_tab->findGroup(u8"render.pipeline"), nullptr) << "a group left with no entry is not added";
-    EXPECT_NE(render_tab->findGroup(u8"render.features"), nullptr);
+    EXPECT_NE(render_tab->findGroup(u8"render.shading"), nullptr);
+    EXPECT_NE(render_tab->findGroup(u8"render.effects"), nullptr);
 }
 
 TEST(AppShellCatalogueTest, ATabWithNothingShownIsNotAdded)
