@@ -491,7 +491,9 @@ flowchart LR
   tree with assembly/part/body rows and names (display fallback only for empty names); row selection drives
   occurrence-path view selection and the view's selection mirrors back into row selection only (it does not expand or
   collapse the tree, and the pane's extent stays dock-layout state: `appfw-dock-panels.md` 2.10); per-occurrence
-  visibility toggles view/projection placement visibility without editing source.
+  visibility toggles view/projection placement visibility without editing source. The name column takes the
+  remaining tree width while the Type column sizes to its content (the last section is not stretched, so the short
+  kind labels never absorb half the panel).
 - **Constraints** (C1, C6): hierarchy from source product tree; no flattening; names optional; panel owns no document
   copy.
 - **Requirements** (R1, R7): open preserves the definition/occurrence graph, transforms and shared subassembly/part
@@ -500,8 +502,9 @@ flowchart LR
   STEP hierarchy and paired projection; `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`
   covers tree rows including body leaves, kinds, visibility, row selection mirror and the view's selection summary;
   `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` covers expanded occurrence
-  paths through a shared subassembly definition; `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane`
-  covers the selection mirror leaving expansion and dock extent unchanged.
+  paths through a shared subassembly definition; `BrepStudioTest.StructurePanelTypeColumnFitsItsContent` covers the
+  compact Type column; `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane` covers the
+  selection mirror leaving expansion and dock extent unchanged.
 - **Caveats** (N3): names are not unique ids; a compound is not an assembly.
 
 ### 3.5 F4 3D view and element selection
@@ -856,7 +859,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | --- | --- | --- |
 | T1 | Product skeleton builds one executable, one kit and one plugin; kit links no Appfw/Graphics; headless suite runs | `brepstudio_product_layout` CTest, `tests/test_brepstudio` |
 | T2 | `BrepDocument` installs a validated source+projection pair atomically and refuses mismatched pairs; place-based counts (including the Information panel's Edges row) agree with the structure/status summary; undo/redo and failed edits/reloads leave coherent state; saved baseline advancement and dirty close/quit behavior are truthful | `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`, `BrepStudioTest.StepFormatIsWritableAndSaveAdvancesTheCleanBaseline`, `BrepStudioTest.DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides` |
-| T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
+| T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable; the Type column fits its short values while the name column takes the remaining width | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.StructurePanelTypeColumnFitsItsContent`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
 | T4 | Picking/selection resolves occurrence path + stable part/body/element ids through `PlacedBody`/`ElementAddress`; explicit domain/mode rules, multi-occurrence/body selection/range/Ctrl+A/summary/highlight work without per-element draws and shared subassembly placements select/hide independently; display map stores placed-body context once per placement and stable element id per range | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepSelectionModelTest.*` |
 | T5 | Delete face on a box yields five faces with map; stale id/refusal unchanged; undo restores six; selection remaps by occurrence path + stable ids | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T6 | Modify face (planar normal offset) uses the same worker/commit revision/map/install path, moves the selected face by the signed distance, refuses non-planar/invalid/cancelled requests, and remaps selection/undo/dirty correctly; arbitrary replace-face is backlog `BS8` | `BrepStudioKitTest.OffsetFaceInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.OffsetFaceInAssemblyRefusesNonPlanarAndInvalidRequests`, `BrepStudioTest.DocumentModifyFaceUndoRedoAndCommandKeepStateCoherent` |

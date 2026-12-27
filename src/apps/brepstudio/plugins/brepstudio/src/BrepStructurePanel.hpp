@@ -90,8 +90,10 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         tree_->setRootIsDecorated(true);
         tree_->setUniformRowHeights(true);
         tree_->setSelectionMode(QAbstractItemView::ExtendedSelection);
-        tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-        tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        auto* header = tree_->header();
+        header->setStretchLastSection(false); // the last column is a compact fact column, not spare working width
+        header->setSectionResizeMode(0, QHeaderView::Stretch);
+        header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         layout->addWidget(tree_, 1);
         root->addLayout(layout);
 

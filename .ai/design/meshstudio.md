@@ -693,11 +693,13 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   and a checkbox stating that node's own visibility. One readout sits under the tree: the model's box size in the
   source's units (three numbers, or `— (empty)`). Selection domain and selected-item state are not shown here; they
   live in the view's `SelectionDomains`/`SelectionSummary` abilities and the shared status bar mode button/summary
-  (`appfw-selection.md` 2.11). `follow()` binds it to the document manager's current document; a content change
-  rebuilds the rows and the size readout, and the view's selection change updates row selection mirror.
+  (`appfw-selection.md` 2.11). The node-name column takes the remaining tree width while the Triangles column sizes to
+  its content (the last section is not stretched). `follow()` binds it to the document manager's current document; a
+  content change rebuilds the rows and the size readout, and the view's selection change updates row selection mirror.
 - **Constraints**: `C12`, `C13`.
 - **Requirements**: `R14`, `R15`.
-- **Acceptance**: `T17`, `T18`, `MeshSelectionTest.*`, `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`.
+- **Acceptance**: `T17`, `T18`, `MeshSelectionTest.*`, `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`,
+  `MeshStudioStructureTest.ThePanelTrianglesColumnFitsItsContent`.
 
 ### 3.11 F11 Frame the selection
 
@@ -1186,7 +1188,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T14 | `convert` refuses processing switches; `simplify` and `generate-normals` are separate actions that write their output | `meshstudio_cli_convert` (refusal cases), `meshstudio_cli_process_actions` |
 | T15 | Each action's usage/help names its own options: `convert` has format/encoding only, `simplify` adds ratio, `generate-normals` adds mode | `meshstudio_cli_convert_usage`, `meshstudio_cli_simplify_usage`, `meshstudio_cli_generate_normals_usage` |
 | T16 | The Edit tab exists after the View tab with `Document` and `Mesh` groups; the camera preference is the application's, not a group this product contributes; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the mesh type's readable formats with a file suffix | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
-| T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and mirrors the view selection; the view's selection summary carries the selected-item state for the status bar | `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection` |
+| T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and mirrors the view selection; the Triangles column fits its content while the node column takes the remaining width; the view's selection summary carries the selected-item state for the status bar | `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`, `MeshStudioStructureTest.ThePanelTrianglesColumnFitsItsContent` |
 | T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`, `MeshStudioTest.HidingANodeIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
 | T19 | A selection survives a content rebuild and is cleared when its node disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
 | T20 | `frame_selection` refuses without a selection and aims the camera at the part's box with one | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioTest.FramingANodeAimsTheCameraAtItsBox`, `CameraManipulatorTest.FittingABoxFramesThatBoxNotTheScene` |

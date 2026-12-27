@@ -11,7 +11,11 @@
 #include <optional>
 #include <vector>
 
+#include <QCoreApplication>
+#include <QHeaderView>
 #include <QString>
+#include <QTreeWidget>
+#include <QWidget>
 
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
@@ -131,6 +135,38 @@ vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents)
 }
 
 } // namespace
+
+TEST(MeshStudioStructureTest, ThePanelTrianglesColumnFitsItsContent)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+
+    meshstudio::MeshStructurePanel panel;
+    panel.follow(documents, window);
+    ASSERT_NE(openModel(documents), nullptr);
+    ASSERT_EQ(panel.rowCount(), 3);
+
+    QTreeWidget* tree = panel.impl<QWidget>()->findChild<QTreeWidget*>();
+    ASSERT_NE(tree, nullptr);
+    QHeaderView* header = tree->header();
+    ASSERT_NE(header, nullptr);
+    EXPECT_FALSE(header->stretchLastSection())
+      << "the Triangles column must fit its short counts, not absorb half the panel";
+    EXPECT_EQ(header->sectionResizeMode(0), QHeaderView::Stretch);
+    EXPECT_EQ(header->sectionResizeMode(1), QHeaderView::ResizeToContents);
+
+    panel.impl<QWidget>()->resize(280, 320);
+    panel.impl<QWidget>()->show();
+    QCoreApplication::processEvents();
+    EXPECT_GT(tree->columnWidth(0), tree->columnWidth(1))
+      << "the node-name column takes the remaining width; the Triangles column stays compact";
+}
 
 TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndMirrorsSelection)
 {

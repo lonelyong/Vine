@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <QCoreApplication>
+#include <QHeaderView>
 #include <QLabel>
 #include <QString>
 #include <QTreeWidget>
@@ -644,6 +645,32 @@ TEST(BrepStudioTest, MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSe
       << "hiding an ancestor occurrence prunes selected descendants";
     EXPECT_FALSE(panel.rowSelected(1));
     EXPECT_FALSE(panel.rowSelected(3));
+}
+
+TEST(BrepStudioTest, StructurePanelTypeColumnFitsItsContent)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+
+    BrepStructurePanel panel;
+    panel.follow(fixture.documents_, fixture.window_);
+    ASSERT_EQ(panel.rowCount(), 5);
+
+    QTreeWidget* tree = panel.impl<QWidget>()->findChild<QTreeWidget*>();
+    ASSERT_NE(tree, nullptr);
+    QHeaderView* header = tree->header();
+    ASSERT_NE(header, nullptr);
+    EXPECT_FALSE(header->stretchLastSection())
+      << "the Type column must fit its short values, not absorb half the panel";
+    EXPECT_EQ(header->sectionResizeMode(0), QHeaderView::Stretch);
+    EXPECT_EQ(header->sectionResizeMode(1), QHeaderView::ResizeToContents);
+
+    panel.impl<QWidget>()->resize(280, 320);
+    panel.impl<QWidget>()->show();
+    QCoreApplication::processEvents();
+    EXPECT_GT(tree->columnWidth(0), tree->columnWidth(1))
+      << "the name column takes the remaining width; the Type column stays compact";
 }
 
 TEST(BrepStudioTest, StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane)
