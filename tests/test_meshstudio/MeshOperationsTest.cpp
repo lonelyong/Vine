@@ -28,12 +28,13 @@
 #include <meshstudio/kit/GenerateNormalsOperation.hpp>
 #include <meshstudio/kit/MergeOperation.hpp>
 #include <meshstudio/kit/Operations.hpp>
-#include "OperationDetail.hpp"
 #include <meshstudio/kit/SimplifyOperation.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
 #include <vine/models/TriangleMesh.hpp>
+
+#include "OperationDetail.hpp"
 
 namespace
 {

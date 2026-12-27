@@ -22,8 +22,8 @@ namespace meshstudio::kit
  *   writable format.
  * - The kit stays appfw-free: this is a plain `vn::Object` value; the open and format registration is appfw on the
  *   application thread. It is not a registry: no extension, no format id, no reader or writer.
- * - Its own metadata (`VN_OBJECT_META_DECL` here, `VN_OBJECT_META_IMPL` in one kit translation unit) is the key the
- *   opener is registered under (`bindDocumentType` / the payload's own `Type`).
+ * - Its own metadata (`VN_OBJECT_META_DECL` here, `VN_OBJECT_META_IMPL` in one kit translation unit) supplies the
+ *   payload `Type` that `DocumentManager::registerOpener<MeshDocumentPayload>()` keys the opener on.
  */
 struct MESHSTUDIO_KIT_API MeshDocumentPayload : public vn::Object {
     VN_OBJECT_META_DECL;

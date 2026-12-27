@@ -943,7 +943,10 @@ TEST(MeshStudioTest, ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor)
         EXPECT_EQ(loaded_mesh->normals().size(), loaded_mesh->positions().size()) << "the smooth stage reads location 1";
     }
 
-    // 一个没有三角面的模型（点云、纯 b-rep 的形状）没有东西可画：门口拒绝，原因进日志。
+    // 空载荷和没有三角面的模型（点云、纯 b-rep 的形状）都没有东西可画：门口拒绝，原因进日志。
+    meshstudio::kit::MeshDocumentPayload null_payload;
+    EXPECT_EQ(meshstudio::openMeshDocumentPayload(null_payload), nullptr);
+
     meshstudio::kit::MeshDocumentPayload empty;
     empty.model = vn::make_shared<vn::models::Model>();
     EXPECT_EQ(meshstudio::openMeshDocumentPayload(empty), nullptr);

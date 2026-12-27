@@ -23,7 +23,6 @@
 namespace meshstudio::kit::detail
 {
 
-
 /// The coarsest clustering grid; fewer cells collapse a whole model to a handful of triangles.
 inline constexpr std::size_t kMinClusterResolution = 2u;
 

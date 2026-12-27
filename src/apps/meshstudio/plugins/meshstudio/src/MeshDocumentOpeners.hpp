@@ -57,7 +57,7 @@ inline std::unique_ptr<vn::appfw::Document> rejectMeshModel(const vn::String& re
 inline std::unique_ptr<vn::appfw::Document> openMeshDocument(vn::String display_name, vn::sptr<vn::models::Model> model)
 {
     if (model == nullptr) {
-        return nullptr;
+        return detail::rejectMeshModel(vn::String(u8"no model was provided"));
     }
     if (const auto rejection = prepareModelForViewer(*model)) {
         return detail::rejectMeshModel(vn::String(u8"the loaded model ") + *rejection);
