@@ -13,7 +13,7 @@ namespace brepstudio
 {
 
 /**
- * @brief Installs BrepStudio's B-Rep ribbon tab: document history/reload and B-rep editing entries.
+ * @brief Installs BrepStudio's Edit ribbon tab: document history/reload and B-rep editing entries.
  *
  * @details
  * - Every button binds a command name through `buildCommandGroup()`, so enabled state, tooltip and click follow the

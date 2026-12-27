@@ -92,6 +92,10 @@
         <translation>文档</translation>
     </message>
     <message>
+        <source>Edit</source>
+        <translation>编辑</translation>
+    </message>
+    <message>
         <source>Edge</source>
         <translation>边</translation>
     </message>

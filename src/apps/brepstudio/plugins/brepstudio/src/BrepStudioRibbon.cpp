@@ -40,7 +40,7 @@ void installBrepStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
     auto tab = std::make_unique<vn::appfw::gui::RibbonTab>();
     tab->setId(u8"brepstudio.tab.brep");
     tab->setRole(vn::appfw::gui::RibbonTabRole::Tools);
-    tab->setTitle(vn::appfw::translate("brepstudio", "B-Rep"));
+    tab->setTitle(vn::appfw::translate("brepstudio", "Edit"));
     if (document_group != nullptr) {
         tab->addGroup(document_group);
     }

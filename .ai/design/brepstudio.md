@@ -6,7 +6,7 @@
 > with occurrence/body/face/edge selection/highlight/readout, delete/modify-face/undo/redo/reload/frame/export_mesh
 > commands with progress/cancellation and the standalone CLI convert action, structure/information panels with
 > assembly/part/body rows, stable-id shared-subassembly product structure, derived mesh export with
-> all/visible/selected scopes and the Export Backstage page, the B-Rep ribbon, the `brepstudio-cli` console front end,
+> all/visible/selected scopes and the Export Backstage page, the Edit ribbon, the `brepstudio-cli` console front end,
 > STEP source save/save-as through the registered `step` format, truthful dirty baseline and the product close/quit
 > question; arbitrary replace-face remains backlog `BS8`)
 > **Last verified**: 2026-12-27
@@ -32,7 +32,7 @@
 
 `src/apps/brepstudio/` now holds a GUI front end, a `brepstudio::Kit` read/edit/projection library, a content
 plugin, the `brep` document type with STEP/IGES/BREP formats, a product-owned split face/edge view with element
-selection/highlight, information/structure panels and a B-Rep ribbon. The product exists because MeshStudio is a
+selection/highlight, information/structure panels and an Edit ribbon. The product exists because MeshStudio is a
 mesh inspection/processing viewer: it has no editable B-rep source and no way to change the solid, and is mesh-only
 (`meshstudio.md` 2.21, `ADR-2026-12-27-meshstudio-is-mesh-only.md`). A user of a B-rep editor needs to open a multi-part STEP
 assembly, see its shared-subassembly product structure, select a face and delete or offset it, keep selection and
@@ -315,7 +315,7 @@ flowchart LR
   is not registered in `CommandManager`, and `exec convert` is an unknown command.
 
   Open/save/close are the shell's document flow and registered formats, not product-owned duplicate commands. The
-  B-Rep ribbon tab binds these names and the structure panel shows the expanded assembly/occurrence/body rows with
+  Edit ribbon tab binds these names and the structure panel shows the expanded assembly/occurrence/body rows with
   occurrence-path visibility, the active selection domain and selection readout; it selects rows/ranges through the
   view and never mutates the document directly. The body rows are non-checkable leaves under each part occurrence
   (visibility belongs to the occurrence path) and a body-row click selects that placed body (`occurrence`, `PartId`,
@@ -876,7 +876,7 @@ Replace/Add/Remove/Toggle), multi-occurrence/body selection and range/select-all
 `PartId`/`BodyId`/`ElementId` reconciliation,
 one `selectionChanged` signal, material/overlay highlight and hidden-occurrence/ancestor pruning, the structure panel
 (expanded assembly/part/body tree, occurrence-path visibility, selection domain, range selection, readout),
-information panel, B-Rep ribbon and Export Backstage page. The source keeps shared subassembly definitions as a
+information panel, Edit ribbon and Export Backstage page. The source keeps shared subassembly definitions as a
 definition/occurrence DAG and the XCAF reader preserves them without expansion; projection expands occurrence paths
 for display. Commands `delete_face`, `modify_face`, `undo_edit`, `redo_edit`, `reload_document`, `frame_selection` and
 `export_mesh` are registered (module queue) and covered by GUI tests; `brepstudio-cli` exposes `convert` as an
