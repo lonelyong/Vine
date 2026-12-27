@@ -538,8 +538,9 @@ struct CommandManager::Chain {
      */
     Chain(Document* target_document, bool background, bool declares_document)
       : target_document(target_document)
-      , background(background)
       , declares_document(declares_document)
+      , background(background)
+      , runs(1) // the admitted root frame owns this run from admission until its ChainGuard pops
     {}
 
     /**
@@ -563,8 +564,10 @@ struct CommandManager::Chain {
      *
      * @param command           Command that starts running.
      * @param declares_document true when this frame's command declared a document target.
+     * @param count_new_run     true for a nested child, which adds its own run; false for the
+     *                          admitted root, whose run was counted when the chain was created.
      */
-    void enter(Command* command, bool declares_document);
+    void enter(Command* command, bool declares_document, bool count_new_run);
 
     /**
      * @brief Unregisters a command that finished from the chain's stack.
@@ -639,12 +642,17 @@ struct CommandManager::Chain {
     /// Never smaller than commands.size(): the stack entry is popped and the run
     /// is accounted for only after the frame's progress host is gone, so zero here
     /// means the whole frame has been torn down and an Exclusive command waiting
-    /// for the chain to unwind never observes a half-dead chain.
+    /// for the chain to unwind never observes a half-dead chain. Starts at 1
+    /// because admission creates the chain for one root frame that is about to
+    /// enter; the live registry therefore never publishes an admitted chain as
+    /// idle before its root starts (a drain or takeover that snapshots it waits for
+    /// it instead of considering the snapshot drained). A nested child adds its run
+    /// in enter().
     ///
     /// Atomic because the admission gate asks "is any chain running" from inside its own critical section, at a
     /// moment when the chain it asks about may be ending on another thread: the answer is a liveness hint, and the
     /// two mutexes are never nested (see Impl::mutex).
-    std::atomic<int> runs{ 0 };
+    std::atomic<int> runs{ 1 };
 
     /// Cancellation source of the whole chain; stopped, never replaced.
     std::stop_source stop_source;
@@ -653,14 +661,16 @@ struct CommandManager::Chain {
     mutable std::mutex mutex;
 };
 
-void CommandManager::Chain::enter(Command* command, bool declares_document)
+void CommandManager::Chain::enter(Command* command, bool declares_document, bool count_new_run)
 {
     std::lock_guard<std::mutex> lock(mutex);
     if (declares_document) {
         this->declares_document.store(true, std::memory_order_release);
     }
     commands.push_back(command);
-    ++runs;
+    if (count_new_run) {
+        ++runs;
+    }
 }
 
 void CommandManager::Chain::leaveStack(Command* command)
@@ -1974,6 +1984,14 @@ vn::async::Task<CommandResult>
 CommandManager::executeRegisteredCommand(String name, CommandArguments args, std::shared_ptr<Chain> chain, ChainScope scope, CommandTarget target, bool prompt_missing,
                                         std::optional<progress::ProgressRange> portion, ProgressHost* progress_owner)
 {
+    // Refuse a top-level run before validation, prompting or the factory runs:
+    // a call delivered by the drain's pump must not open an input read or create
+    // a command object for work the drain already refused. Nested children of an
+    // already-running chain share that chain and remain allowed.
+    if (scope == ChainScope::TopLevel && d->isDraining()) {
+        VN_LOGI("Command '{}' refused: the application is shutting down", toUtf8View(name));
+        co_return shuttingDownResult();
+    }
     const std::optional<RegisteredCommandSnapshot> registered = lookupRegisteredCommand(name);
     if (!registered.has_value()) {
         // An unknown name is a malformed CALL, not a command that ran and failed: the process entry maps it to the
@@ -2249,7 +2267,7 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
         }
     } after_frame_guard{ &after_frame };
 
-    chain->enter(command, declares_document);
+    chain->enter(command, declares_document, /*count_new_run=*/!top_level);
 
     // Declared before the progress host below, so it is destroyed after it: the chain is reported
     // drained only once this frame's host and stack entry are gone, which keeps an Exclusive command

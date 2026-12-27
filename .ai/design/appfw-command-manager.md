@@ -339,9 +339,11 @@ The system in one table - the four questions a command name can answer, and who 
   application thread the wait pumps every call posted to that thread (`QEvent::MetaCall`, through
   `MainThreadDispatcher::runToCompletion()`), so a cancelled chain parked on `resumeOnMainThread()` finishes instead of
   waiting for an event loop that shutdown already stopped; timers, paint and input are not delivered, and off the
-  application thread the pump is a no-op. For the duration of the call, new top-level chains are refused with
-  `NotApplicable` (the drain gate above), so a pumped callback cannot start a chain the snapshot missed; the refusal
-  ends when the call returns.
+  application thread the pump is a no-op. For the duration of the call, new top-level runs are refused with
+  `NotApplicable` at entry, before validation, prompting or factory construction (the drain gate above), so a pumped
+  callback cannot start a chain the snapshot missed or open input/factory work during teardown; the refusal ends when
+  the call returns. A chain counts its root run from admission, so a drain that snapshots it before its root enters
+  waits for it instead of seeing `liveRuns() == 0`.
 - **Constraints** (C4): a chain's `runs` reaches zero only after the stack is popped and the host destroyed; the wait polls in 5 ms steps instead of using an `AsyncManualResetEvent` and bounds the wait with the caller's timeout.
 - **Requirements** (R4, R13): `Application::shutdown()` calls `UserIO::cancelPendingInput()` before `cancelAllAndWait()`;
   the drain wait delivers application-thread posted calls on that thread, refuses new top-level chains while it runs,
@@ -349,7 +351,8 @@ The system in one table - the four questions a command name can answer, and who 
 - **Acceptance** (T4): `ExclusiveStopsEveryLiveChain`, `CancelAllAbortsWaitingTakeOver`,
   `HeadlessBootTest.ShutdownDrainsACommandWaitingToResumeOnTheApplicationThread`,
   `HeadlessBootTest.ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall`,
-  `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread`.
+  `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread`,
+  `HeadlessBootTest.DrainDoesNotConsiderAnAdmittedChainDrainedBeforeItsRootEnters`.
 - **Caveat** (N4): a command must not call `cancelAllAndWait()` inside itself; to stop the application use `Application::exit()`.
 
 ### 3.1.5 F5 History
@@ -619,7 +622,7 @@ The system in one table - the four questions a command name can answer, and who 
 | T1 | top-level execution / exception containment | `CommandManager_*` |
 | T2 | nested / instance sub-commands | `CommandManager_ExecuteChildRunsACallerSuppliedInstance` |
 | T3 | the three `NotApplicable` paths | `DetachedNotApplicableIsExplained...`, `NotApplicableTypedInTheConsole...` |
-| T4 | exclusion / cancellation / drain | `ExclusiveStopsEveryLiveChain`, `CancelAllAbortsWaitingTakeOver`, `HeadlessBootTest.ShutdownDrainsACommandWaitingToResumeOnTheApplicationThread`, `HeadlessBootTest.ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall`, `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread` |
+| T4 | exclusion / cancellation / drain | `ExclusiveStopsEveryLiveChain`, `CancelAllAbortsWaitingTakeOver`, `HeadlessBootTest.ShutdownDrainsACommandWaitingToResumeOnTheApplicationThread`, `HeadlessBootTest.ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall`, `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread`, `HeadlessBootTest.DrainDoesNotConsiderAnAdmittedChainDrainedBeforeItsRootEnters` |
 | T5 | disabling / persistence / the instance entry | `DisableIsAFlagAndIsPersisted`, `DisableBlocksCallerSuppliedInstance` |
 | T6 | the dialog | `CommandManagerDialogTest.*` |
 | T8 | aliases / the owning instance entry / the owner tag | `CommandManager_RejectsAnAliasThatShadowsOrLoops`, `CommandManager_OwningInstanceEntryOutlivesTheCaller`, `CommandManager_RegistrationTagLivesOnTheApplication` |

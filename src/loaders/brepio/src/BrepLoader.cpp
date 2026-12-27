@@ -62,9 +62,10 @@ namespace
  * @brief Share of a read's scale the parse owns; the translation takes the rest.
  *
  * @details
- * - A STEP parse fills this share by the bytes its scanner pulls through `CountingStreamBuf`, so it reports while it
- *   runs; an IGES parse reports the share as one step when the read returns. On a 112 MB assembly the parse took
- *   7.7 s against 48.3 s of translation, which is why the parse owns the smaller part.
+ * - When the document length is known, a STEP parse fills this share by the bytes its scanner pulls through
+ *   `CountingStreamBuf`, so it reports while it runs; a STEP parse of unknown length and an IGES parse report the
+ *   share as one step when the read returns. On a 112 MB assembly the parse took 7.7 s against 48.3 s of
+ *   translation, which is why the parse owns the smaller part.
  */
 constexpr double kParseShare = 0.15;
 

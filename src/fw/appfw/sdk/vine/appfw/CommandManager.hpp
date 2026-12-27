@@ -590,12 +590,14 @@ class VN_APPFW_API CommandManager {
      * a chain that needs the application thread to serve its posted call still
      * depends on that thread doing so.
      *
-     * While this call runs, new top-level command chains are refused with
+     * While this call runs, new top-level command runs and chains are refused with
      * `CommandStatus::NotApplicable` (the answer `commandAvailability()` reports is
-     * the same): a call delivered by the pump cannot start a chain the drain's
-     * snapshot missed. Nested children of an already-running chain stay part of that
-     * chain. The refusal ends when this call returns; a caller tearing down the
-     * manager still destroys it only after the drain.
+     * the same), before validation, prompting or factory construction: a call
+     * delivered by the pump cannot start a chain the drain's snapshot missed, open
+     * an input read or build a command object for work already refused. Nested
+     * children of an already-running chain stay part of that chain. The refusal ends
+     * when this call returns; a caller tearing down the manager still destroys it
+     * only after the drain.
      *
      * A bounded wait is the only guarantee the manager can give: a command that
      * ignores its cancellation token keeps running, and this then returns false

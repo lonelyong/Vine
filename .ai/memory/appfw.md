@@ -154,7 +154,10 @@
   taken with the chain snapshot under `Impl::mutex`; nested children stay part of their chain and the count clears when
   the call returns. Off the application thread the pump is a no-op. `HeadlessBootTest.ShutdownDrainsACommandWaitingToResumeOnTheApplicationThread`,
   `HeadlessBootTest.ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall` and
-  `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread` cover it.
+  `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread` cover it. The refusal is at the top
+  of `executeRegisteredCommand` (before lookup/prompt/factory) as well as in `executeCommandAsyncImpl` and `admit()`;
+  a `Chain` starts with `runs == 1` so an admitted root is never visible as idle before `enter()`
+  (`HeadlessBootTest.DrainDoesNotConsiderAnAdmittedChainDrainedBeforeItsRootEnters`).
 - The user's plugin preference has **two scopes**, both recording disabled names: `plugins.disabled` (every
   product) and `plugins.disabled.<product_id>`; the decision step unions them, so a product narrows and never
   widens. `setPluginEnabledForProduct()` writes the narrow key for `PluginManager::productId()` and answers

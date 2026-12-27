@@ -303,6 +303,78 @@ class StopIgnoringSleepCommand : public vn::appfw::Command {
 VN_OBJECT_META_IMPL(StopIgnoringSleepCommand, vn::appfw::Command)
 
 /**
+ * @brief A command whose factory can be observed, proving a drain refusal happens before instantiation.
+ */
+class FactoryProbeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static std::atomic<int> s_constructions{ 0 };
+
+    FactoryProbeCommand()
+    {
+        s_constructions.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    vn::String name() const override
+    {
+        return u8"factory_probe";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(FactoryProbeCommand, vn::appfw::Command)
+
+/**
+ * @brief A LongRunning command whose gate announcement is held open, exposing the admitted-but-not-entered window.
+ */
+class GateHeldLongRunningCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static std::atomic<bool> s_ran{ false };
+
+    vn::String name() const override
+    {
+        return u8"gate_held_long_running";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::LongRunning;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        s_ran.store(true, std::memory_order_release);
+        co_return vn::appfw::CommandResult(context != nullptr && context->isCancelled()
+                                              ? vn::appfw::CommandStatus::Cancelled
+                                              : vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(GateHeldLongRunningCommand, vn::appfw::Command)
+
+/**
  * @brief 记录第三拍与失败呈现（`startupFailed()`）的无头宿主。
  *
  * `startupFailed()` 是宿主可覆写的呈现钩子：默认什么也不做（失败已经记进日志）；`GuiApplication` 用它弹错误框。
@@ -1121,6 +1193,8 @@ TEST(HeadlessBootTest, ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall)
     auto* commands = app->commandManager();
     ASSERT_NE(commands, nullptr);
     ASSERT_TRUE(commands->registerCommand<WorkerHopResumeCommand>(u8"worker_hop_resume"));
+    ASSERT_TRUE(commands->registerCommand<FactoryProbeCommand>(u8"factory_probe"));
+    FactoryProbeCommand::s_constructions.store(0, std::memory_order_relaxed);
     commands->clearHistory();
     WorkerHopResumeCommand::s_worker_done.store(false, std::memory_order_release);
     WorkerHopResumeCommand::s_resumed_on_main.store(false, std::memory_order_release);
@@ -1135,10 +1209,12 @@ TEST(HeadlessBootTest, ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall)
 
     std::atomic<bool>                posted_ran{ false };
     vn::appfw::CommandResult         posted_result;
+    vn::appfw::CommandResult         posted_probe_result;
     vn::appfw::CommandAvailability   posted_availability;
     ASSERT_TRUE(vn::appfw::MainThreadDispatcher::postToMainThread([&] {
-        posted_availability = commands->commandAvailability(u8"worker_hop_resume", vn::appfw::CommandAvailabilityContext{});
-        posted_result       = commands->executeCommandAndWait(u8"worker_hop_resume");
+        posted_availability  = commands->commandAvailability(u8"worker_hop_resume", vn::appfw::CommandAvailabilityContext{});
+        posted_result        = commands->executeCommandAndWait(u8"worker_hop_resume");
+        posted_probe_result  = commands->executeCommandAndWait(u8"factory_probe");
         posted_ran.store(true, std::memory_order_release);
     }));
 
@@ -1148,11 +1224,15 @@ TEST(HeadlessBootTest, ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall)
     ASSERT_TRUE(posted_ran.load(std::memory_order_acquire)) << "the posted call must run while the drain pumps";
     EXPECT_EQ(posted_availability.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
     EXPECT_EQ(posted_result.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_EQ(posted_probe_result.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_EQ(FactoryProbeCommand::s_constructions.load(std::memory_order_relaxed), 0)
+      << "the drain refusal must happen before the command factory runs";
     EXPECT_NE(posted_result.message().as_std_str().find("shutting down"), std::string::npos) << posted_result.message().as_std_str();
     EXPECT_TRUE(WorkerHopResumeCommand::s_resumed_on_main.load(std::memory_order_acquire));
     EXPECT_EQ(commands->historyCount(), 1u) << "the refused run must not add a history entry";
 
     commands->unregisterCommand(u8"worker_hop_resume");
+    commands->unregisterCommand(u8"factory_probe");
     app.reset();
 
     EXPECT_FALSE(warnings.contains("did not stop within the drain bound"));
@@ -1200,6 +1280,70 @@ TEST(HeadlessBootTest, CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThr
     }
     EXPECT_EQ(commands->runningCount(), 0u);
     commands->unregisterCommand(u8"stop_ignoring_sleep");
+    app.reset();
+}
+
+/**
+ * @brief 已准入但尚未进入命令体的链不能被排空当成已完成：准入即计一次运行，排空必须等它收尾。
+ *
+ * The root run is counted when admission creates the chain, so a concurrent drain cannot snapshot it while
+ * `liveRuns() == 0`, return true, and let the command start after the drain. The availability gate announcement is
+ * held open to widen that admitted-but-not-entered window deterministically.
+ */
+TEST(HeadlessBootTest, DrainDoesNotConsiderAnAdmittedChainDrainedBeforeItsRootEnters)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw_admitted_not_entered";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
+
+    auto app = std::make_unique<WorkingHostApplication>(config, 1, argv);
+    ASSERT_NE(app, nullptr);
+    auto* commands = app->commandManager();
+    ASSERT_NE(commands, nullptr);
+    ASSERT_TRUE(commands->registerCommand<GateHeldLongRunningCommand>(u8"gate_held_long_running"));
+    commands->clearHistory();
+    GateHeldLongRunningCommand::s_ran.store(false, std::memory_order_release);
+
+    std::atomic<bool> gate_announced{ false };
+    std::atomic<bool> release_announcement{ false };
+    auto              connection = commands->availability_changed.connect([&](vn::appfw::CommandManager&, vn::EventArgs&) {
+        if (!gate_announced.exchange(true, std::memory_order_acq_rel)) {
+            while (!release_announcement.load(std::memory_order_acquire)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        }
+    });
+
+    vn::appfw::CommandResult worker_result;
+    std::thread              worker([&] { worker_result = commands->executeCommandAndWait(u8"gate_held_long_running"); });
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!gate_announced.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(gate_announced.load(std::memory_order_acquire)) << "the chain must announce its claimed slot before entering";
+
+    const auto started = std::chrono::steady_clock::now();
+    const bool drained = commands->cancelAllAndWait(std::chrono::milliseconds(120));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    EXPECT_FALSE(drained) << "the admitted root has not entered yet; the drain must wait for it, not report it drained";
+    EXPECT_GE(elapsed, 80) << "the drain has to wait out its bound for the admitted chain";
+    EXPECT_LT(elapsed, 1000) << "the drain still stays bounded";
+
+    release_announcement.store(true, std::memory_order_release);
+    worker.join();
+    connection.disconnect();
+
+    EXPECT_TRUE(GateHeldLongRunningCommand::s_ran.load(std::memory_order_acquire));
+    EXPECT_EQ(worker_result.status(), vn::appfw::CommandStatus::Cancelled);
+    EXPECT_EQ(commands->runningCount(), 0u);
+    commands->unregisterCommand(u8"gate_held_long_running");
     app.reset();
 }
 
