@@ -25,9 +25,10 @@ namespace brepstudio
  * @brief The BrepStudio content plugin: the `brep` document type, formats, view, panels, commands and shell entries.
  *
  * @details
- * - Every host gets the `brep` document surface, readable STEP/IGES/BREP formats and product commands
- *   (`delete_face`, undo/redo, reload, frame, export_mesh, convert). A host with `Widgets`/`Render` also gets the
- *   3D view, structure/information panels, B-Rep ribbon tab and Export Backstage page.
+ * - Every host gets the `brep` document surface, readable STEP/IGES/BREP formats (STEP also writable), product
+ *   commands (`delete_face`, undo/redo, reload, frame, export_mesh) and the standalone CLI `convert` action. A host
+ *   with `Widgets`/`Render` also gets the 3D view, structure/information panels, B-Rep ribbon tab, Export Backstage
+ *   page, and the dirty-document close/quit question.
  * - The document, view and panels are plugin-private; the editable source/projection rules live in
  *   `brepstudio::Kit` and the B-rep modules. Opening files is the shell's registered format flow.
  */
@@ -47,11 +48,30 @@ class BrepStudioPlugin : public vn::appfw::Plugin {
 
   private:
     /**
-     * @brief Registers the `brep` type, its payload opener and its readable formats.
+     * @brief Registers the `brep` type, its content payload, opener and readable/writable formats.
      *
      * @param app Host application.
      */
     void registerDocumentSurface(vn::appfw::Application& app);
+
+    /**
+     * @brief Installs the product's question asked when a dirty document refuses to close.
+     *
+     * @details
+     * - Installed only where `Widgets` exists; the framework asks it only after the close gate reported work still
+     *   acting on the document and the document's own `canClose()` refused.
+     *
+     * @param app Host application.
+     */
+    void installCloseQuestion(vn::appfw::Application& app);
+
+    /**
+     * @brief Installs the window's close gate: the same question asked before the process ends.
+     *
+     * @param app    Host application.
+     * @param window Current main window.
+     */
+    void installQuitQuestion(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /**
      * @brief Registers the product view for the `brep` document type (GUI hosts only).

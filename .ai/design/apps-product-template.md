@@ -435,6 +435,7 @@ src/apps/<id>/
 | `buildFacts` | Qt, compiler and build kind rows | a product may append rows |
 | `runGuiFrontEnd` | config + argc/argv -> exit code | crash, host, file log, boot probe, loop |
 | `runCliFrontEnd` | config + argc/argv -> exit code | pre-boot queries, crash, host, console log, exit codes |
+| `KeepChangesAnswer` / `CloseQuestion` / `CloseQuestionTexts` / `makeCloseQuestion` / `askToQuit` | shared product-session dirty close/quit policy: product-owned wording, Qt save/discard/cancel dialog, save-in-place/save-as through `DocumentManager`, repeated-pass quit walk over the open set | `ProductSession` static library; wording stays in each product's translation catalog |
 
 ### 4.2 Build contract (`cmake/`)
 
@@ -655,6 +656,8 @@ is the second consumer that keeps the shared unit honest.
 - `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the shared identity,
   build facts and about defaults.
 - `src/apps/common/vine/apps/ProductRun.hpp`, `src/apps/common/src/ProductRun.cpp`: the standard GUI and console boot.
+- `src/apps/common/vine/apps/CloseQuestion.hpp`, `src/apps/common/src/CloseQuestion.cpp`: the shared dirty-close/quit
+  policy over product-owned wording (`ProductSession`).
 - `src/apps/meshstudio/gui/main.cpp`, `src/apps/meshstudio/cli/main.cpp`: the reference declarations.
 - `src/apps/meshstudio/kit/`, `src/apps/meshstudio/plugins/meshstudio/`: the reference library and content plugin.
 - `src/apps/vntest/`: the second consumer of the shared unit.

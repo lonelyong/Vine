@@ -52,4 +52,28 @@ inline std::unique_ptr<vn::appfw::Document> openBrepDocumentPayload(const brepst
     return openBrepDocument(payload.display_name, {}, payload.assembly, payload.display);
 }
 
+/**
+ * @brief Turns a `brep` document into its content payload for a format writer.
+ *
+ * @details
+ * - This is the inverse of the payload opener: the document's paired source and display handles are shared into one
+ *   payload, so the document stays private to the plugin while the registered format can write the source. A
+ *   document that is not a `brep` document or has no complete pair produces null (the framework refuses the save).
+ *
+ * @param document Document to pack; borrowed.
+ * @return The content payload, or null when @p document is empty or not a B-rep document.
+ */
+inline std::unique_ptr<vn::Object> brepDocumentPayload(const vn::appfw::Document& document)
+{
+    const auto* brep_document = dynamic_cast<const BrepDocument*>(&document);
+    if (brep_document == nullptr || brep_document->assembly() == nullptr || brep_document->display() == nullptr) {
+        return nullptr;
+    }
+    auto payload          = std::make_unique<brepstudio::kit::BrepDocumentPayload>();
+    payload->display_name = document.title();
+    payload->assembly     = brep_document->sharedAssembly();
+    payload->display      = brep_document->sharedDisplay();
+    return payload;
+}
+
 } // namespace brepstudio

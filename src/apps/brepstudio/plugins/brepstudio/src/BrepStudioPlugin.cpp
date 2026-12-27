@@ -5,6 +5,7 @@
 
 #include <brepstudio/kit/BrepDocumentPayload.hpp>
 #include <vine/appfw/Application.hpp>
+#include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/PluginLoadContext.hpp>
 #include <vine/appfw/StartupProgress.hpp>
@@ -18,6 +19,7 @@
 #include <vine/brepio/BrepLoader.hpp>
 #include <vine/logging/Log.hpp>
 
+#include "BrepCloseQuestion.hpp"
 #include "BrepDocument.hpp"
 #include "BrepDocumentOpeners.hpp"
 #include "BrepInfoPanel.hpp"
@@ -55,6 +57,7 @@ vn::async::Task<void> BrepStudioPlugin::load(vn::appfw::PluginLoadContext* conte
     }
 
     if (app->hasCapability(vn::appfw::HostCapability::Widgets)) {
+        installCloseQuestion(*app);
         if (app->hasCapability(vn::appfw::HostCapability::Render)) {
             registerView(*app);
         }
@@ -68,7 +71,13 @@ vn::async::Task<void> BrepStudioPlugin::load(vn::appfw::PluginLoadContext* conte
 void BrepStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
 {
     static_cast<void>(context);
+    if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+        if (auto* documents = app->documentManager(); documents != nullptr) {
+            documents->setCloseQuestion({});
+        }
+    }
     if (auto* window = vn::appfw::gui::MainWindow::current(); window != nullptr) {
+        window->setCloseGate({});
         removeBrepStudioBackstage(*window, backstage_pages_);
     }
     else {
@@ -88,6 +97,9 @@ void BrepStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     registration.type_id      = BrepDocument::kTypeId;
     registration.display_name = vn::appfw::translate("brepstudio", "BRep");
     registration.description  = vn::appfw::translate("brepstudio", "BRep document: an assembly source with a tessellated display");
+    // The type's content payload: a format's write receives this (never the BrepDocument), and it is the same
+    // payload the opener accepts; the source snapshot is the part a writer needs.
+    registration.content      = brepDocumentPayload;
     // No create factory: the skeleton opens B-rep files only.
     if (!documents->registerType(registration)) {
         VN_LOGW("brepstudio: the 'brep' document type was not registered");
@@ -109,6 +121,25 @@ void BrepStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     }
 }
 
+void BrepStudioPlugin::installCloseQuestion(vn::appfw::Application& app)
+{
+    auto* documents = app.documentManager();
+    if (documents == nullptr) {
+        return;
+    }
+    documents->setCloseQuestion([](vn::appfw::Document& document) { return closeQuestion().resolve(document); });
+}
+
+void BrepStudioPlugin::installQuitQuestion(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+{
+    auto* documents = app.documentManager();
+    auto* commands  = app.commandManager();
+    if (documents == nullptr || commands == nullptr) {
+        return;
+    }
+    window.setCloseGate([documents, commands] { return askToQuit(*documents, *commands); });
+}
+
 void BrepStudioPlugin::registerView(vn::appfw::Application& app)
 {
     auto* gui_app = dynamic_cast<vn::appfw::gui::GuiApplication*>(&app);
@@ -126,6 +157,8 @@ void BrepStudioPlugin::registerView(vn::appfw::Application& app)
 
 void BrepStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
+    installQuitQuestion(app, window);
+
     auto* docks = window.dockPanelManager();
     auto* documents = app.documentManager();
     if (docks == nullptr || documents == nullptr) {

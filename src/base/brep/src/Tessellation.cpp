@@ -52,7 +52,6 @@
 #include <vine/models/TriangleMesh.hpp>
 
 #include "FaceTessellation.hpp"
-#include "SourceValidation.hpp"
 #include "TopologyOrder.hpp"
 
 VN_BREP_NS_BEGIN
@@ -1227,7 +1226,7 @@ bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
 
 bool AssemblyTopology::matchesAssembly(const Assembly& assembly) const
 {
-    if (!detail::validateAssembly(assembly).empty() || node_by_path_.size() != nodes_.size()) {
+    if (!validateAssembly(assembly).empty() || node_by_path_.size() != nodes_.size()) {
         return false;
     }
 
@@ -1351,7 +1350,7 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                                                    TessellationCache* cache)
 {
 #if defined(VN_BREP_HAS_OCCT)
-    if ((!options.faces && !options.edges) || !detail::validateAssembly(assembly).empty()) {
+    if ((!options.faces && !options.edges) || !validateAssembly(assembly).empty()) {
         return {};
     }
     const std::span<const vn::sptr<const AssemblyDefinition>> definitions = assembly.definitions();

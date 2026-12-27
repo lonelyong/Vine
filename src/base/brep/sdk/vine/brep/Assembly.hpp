@@ -393,4 +393,19 @@ class VN_BREP_API Assembly {
     std::vector<vn::sptr<const Part>>                  parts_;
 };
 
+/**
+ * @brief Validates one immutable assembly snapshot against the source graph invariants.
+ *
+ * @details
+ * - The check is the one shared by `AssemblyEdit::commit()` and tessellation: it verifies the root definition, stable
+ *   id validity and uniqueness for definitions, parts, bodies and element tables, non-empty valid body shapes and
+ *   topology, occurrence targets and ids, and acyclicity of the definition graph.
+ * - The check is read-only and backend-independent at the API level; with the OpenCASCADE backend compiled in it also
+ *   rejects a body whose opaque shape holds a null `TopoDS_Shape`.
+ *
+ * @param assembly Snapshot to validate; borrowed.
+ * @return An empty string when the snapshot is valid, or an English diagnostic naming the first violated invariant.
+ */
+[[nodiscard]] VN_BREP_API vn::String validateAssembly(const Assembly& assembly);
+
 VN_BREP_NS_END

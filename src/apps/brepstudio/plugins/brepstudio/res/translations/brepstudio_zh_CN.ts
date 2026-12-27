@@ -287,5 +287,53 @@
         <source>export_mesh needs an output path</source>
         <translation>export_mesh 需要输出路径</translation>
     </message>
+    <message>
+        <source>&quot;%1&quot; could not be saved, so it stays open.</source>
+        <translation>“%1”无法保存，因此保持打开。</translation>
+    </message>
+    <message>
+        <source>This document cannot be saved to a file.</source>
+        <translation>此文档无法保存到文件。</translation>
+    </message>
+    <message>
+        <source>No writable format for the chosen file name (writable: </source>
+        <translation>所选文件名没有可写入的格式（可写入：</translation>
+    </message>
+    <message>
+        <source>Save the document as</source>
+        <translation>将文档另存为</translation>
+    </message>
+    <message>
+        <source>Unsaved changes</source>
+        <translation>未保存的修改</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; has unsaved changes.</source>
+        <translation>“%1”有未保存的修改。</translation>
+    </message>
+    <message>
+        <source>Do you want to save them before closing?</source>
+        <translation>关闭前要保存这些修改吗？</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>放弃</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>A command is still running; wait for it to finish before quitting.</source>
+        <translation>仍有命令在执行；请等它完成后再退出。</translation>
+    </message>
+    <message>
+        <source>&quot;%1&quot; is still running; wait for it to finish before quitting.</source>
+        <translation>“%1”仍在执行；请等它完成后再退出。</translation>
+    </message>
 </context>
 </TS>

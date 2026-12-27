@@ -4,10 +4,10 @@
 > (element tables with stable ids plus edge endpoints, face wires/coedges, shell face uses and indexed adjacency),
 > source-owned occurrence-qualified element addresses, the shared shape-to-topology builder with stable-id
 > preservation, atomic `AssemblyEdit` transaction with shared source validation, source/edit/assembly projection,
-> bounded per-body tessellation cache and XCAF assembly reader are implemented in `brep` and `brepio`; BrepStudio's
-> document/edit commands consume them (`brepstudio.md`); `replaceFaces` and an assembly writer remain future work;
-> the existing MeshStudio read-only path remains `brep-operations.md` + `brep-display.md`)
-> **Last verified**: 2026-12-26
+> bounded per-body tessellation cache, XCAF assembly reader and STEP assembly writer are implemented in `brep` and
+> `brepio`; BrepStudio's document/edit/save commands consume them (`brepstudio.md`); `replaceFaces` remains future
+> work; the existing MeshStudio read-only path remains `brep-operations.md` + `brep-display.md`)
+> **Last verified**: 2026-12-27
 > **Scope**: the editable B-rep source model a future editing product (`brepstudio.md`) owns: assembly/part/body
 > ownership, immutable body revisions, stable element identity, product structure read from STEP, edits that produce
 > new revisions, and the derived tessellation projection into a generic `models::Model` plus sidecars. It excludes
@@ -16,6 +16,7 @@
 > **Sources**: `src/base/models/sdk/vine/models/Model.hpp`, `src/base/models/sdk/vine/models/BrepShape.hpp`,
 > `src/base/brep/sdk/vine/brep/TopologyMap.hpp`, `src/base/brep/sdk/vine/brep/Tessellation.hpp`,
 > `src/loaders/brepio/sdk/vine/brepio/BrepLoader.hpp`,
+> `src/loaders/brepio/sdk/vine/brepio/BrepExporter.hpp`,
 > `.ai/decisions/ADR-2026-12-25-brep-topology-is-a-model-sidecar.md`,
 > `.ai/decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md`,
 > `.ai/decisions/ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md`.
@@ -72,6 +73,8 @@ display projection without weakening either boundary.
   per-body `brep::TopologyMap`s describe element spans, and no face or edge becomes a model node.
 - State the edit contract for deleting (and later modifying/replacing) B-rep faces without prescribing every
   OpenCASCADE algorithm in the design page.
+- Serialize a validated `Assembly` source graph back to a STEP product structure so an edited assembly can be saved
+  without flattening its shared definitions, occurrences, names or transforms.
 - State why merging is a derivative/export or explicit edit, not the representation of an assembly.
 
 ### 1.3 Non-goals
@@ -80,8 +83,8 @@ display projection without weakening either boundary.
   operations on it; a feature model would be a later layer that evaluates into `Assembly`.
 - No boolean/sewing implementation in this round (`../backlog/brep.md` item 1); a face deletion is a topological edit,
   not a boolean union.
-- No STEP/IGES/BREP writer for assemblies in this round. The source model can be saved/exported only when a writer
-  owns the format contract (`../backlog/brepstudio.md` `BS1`).
+- No product-structure writer for IGES or BREP, and no persistence of in-memory stable ids/element ids in STEP. STEP
+  product-structure writing is the one assembly save format (2.11); IGES/BREP keep their single-shape export only.
 - No B-rep fields or B-rep editing in `models::Model`, `graphics::Geometry` or MeshStudio.
 - No per-instance override/unique-copy UI rule in the first round: editing a shared part definition affects its
   instances, and making one instance independent is an explicit future operation (`BS3`).
@@ -390,7 +393,8 @@ flowchart LR
   undo or tessellation cache. `brepio` may cache source snapshots by content fingerprint like `BrepLoader` does for
   shapes, but a document edit creates a new snapshot and never mutates a cached one. Colors/materials/visibility are
   carried only when a consumer exists (`BS6`); the first source contract fixes structure, ids, names, transforms,
-  bodies and element identity. A STEP writer that can save an edited assembly graph is a separate capability (`BS1`).
+  bodies and element identity. STEP writing that saves an edited assembly graph is the separate product-structure
+  capability in 2.11.
 
 ### 2.8 Merging and flattening are not representation operations (G1, G10, G13)
 
@@ -465,6 +469,36 @@ flowchart LR
   existing consumers continue to see the old read-only contracts. Backend failure detection uses the same capability
   query pattern as `brep` (`hasBackend`) and returns failure values rather than throwing.
 
+### 2.11 STEP assembly writing serializes the source graph, not display or identity (G1, G4, G12)
+
+- **What**: `brepio::BrepExporter` gains `exportAssembly(const Assembly&, BrepFormat, path|ostream)`. It accepts
+  `BrepFormat::Step` only: `Iges`, `Brep` and `Unknown` answer `Unsupported` here (they keep the single-shape
+  `exportAs(shape, ...)` writer), as does a build without the OpenCASCADE backend. The snapshot is validated through
+  the public `brep::validateAssembly()` first (the same source validator used by `AssemblyEdit::commit()` and
+  tessellation); a malformed snapshot, an empty assembly or an occurrence transform that is not a finite affine
+  placement answers `InvalidData`. The file path entry builds the document in memory and creates parent directories /
+  writes the file only after the transfer succeeded, so a refused or cancelled write leaves no partial file.
+- **What it writes**: each reachable `AssemblyDefinition` becomes one XCAF assembly label (shared by every occurrence
+  that references its `AssemblyId`), each reachable `Part` becomes one shared XCAF shape label holding its body shapes
+  as a compound when the part has more than one body, and each occurrence becomes a component of its owner's label
+  carrying its local transform (`Mat4d` -> `TopLoc_Location`) and occurrence name. Definition/part names and
+  occurrence names are written when non-empty; the root definition is the one free product label. The graph is
+  traversed from the root, so definitions/parts unreachable from the root are not written. Stable `PartId`/`BodyId`/
+  `AssemblyId`/`OccurrenceId`/`ElementId` values, body names, derived display/selection state and element maps are
+  in-memory source metadata and are not stored by STEP; a reload assigns fresh source ids. The writer does not
+  mutate the snapshot or touch the display projection.
+- **Why**: `G1`, `G4`, `G12` - the source snapshot is the truth to save, and STEP product structure already has one
+  carrier in this module (XCAF, 2.7). Writing the same definition/occurrence graph as shared product labels preserves
+  hierarchy, shared definitions, names and transforms instead of flattening the assembly; validating with the same
+  source rule means a snapshot that projection or editing refused can never be written as if it were valid.
+  Separating in-memory identities from the file representation keeps stable ids a source contract rather than an
+  accident of STEP naming.
+- **Boundary**: writing lives in `brepio`; `brep` owns validation and the source types, and OCCT/XCAF stays private to
+  `brepio`/`brep`. The single-shape `BrepExporter::exportAs` path, `BrepLoader::load()` and `tessellateToModel()` keep
+  their existing contracts. `brepstudio` registers only STEP as writable and maps the shell's save/save-as flow to
+  this entry (`brepstudio.md` 2.9); `export_mesh` and `brepstudio-cli convert` remain derived mesh artifacts, never
+  STEP saves. XCAF colors/materials/visibility, body-name persistence and IGES/BREP product writers are out of scope.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -478,6 +512,7 @@ flowchart LR
 | F5 | XCAF STEP/BREP assembly reader | `brepio` reads product definitions/occurrences, names, transforms, shared subassemblies and bodies into `Assembly` | in place |
 | F6 | Derived tessellation cache by body revision | document/product caches derived body projection by immutable body revision with bounded LRU capacity | in place (bounded LRU capacity; progress/cancellation `BS5`) |
 | F7 | Atomic assembly edit transaction | `brep::AssemblyEdit` stages body/part/definition/root changes in stable ids, commits one validated snapshot or a refusal, and shares unchanged definitions/parts/bodies | in place |
+| F8 | Assembly STEP writer | `brepio::BrepExporter::exportAssembly()` validates an assembly snapshot and writes its reachable shared definition/occurrence graph, names, transforms and body shapes as a STEP product structure | in place |
 
 ### 3.2 F1 Editable B-rep source graph
 
@@ -521,7 +556,8 @@ flowchart LR
   `BrepSourceTest.TopologyIncidenceQueriesRejectUnknownElements`,
   `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`,
   `BrepSourceTest.DeleteFaceRebuildsBoundaryIncidenceAndPreservesIdentity`,
-  `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated`.
+  `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated`,
+  `BrepSourceTest.ValidateAssemblyAcceptsAValidSnapshotAndRefusesACycle`.
 - **Caveats** (N1, N2, N8, N13, N14, N15): ordinals/wires/coedges renumber on every edit; shared shape handles include
   location/orientation; model and map revision must move together; `TopologyMap` is the face/edge display subset, not
   the whole source topology; wire/coedge indices are per-revision incidence, not stable identities.
@@ -620,6 +656,25 @@ flowchart LR
   state for that identity, and a whole-part set discards pending body patches for that part. The transaction is a
   source-graph change set, not a document history or projection owner.
 
+### 3.9 F8 Assembly STEP writer
+
+- **Behaviour**: `BrepExporter::exportAssembly()` validates the source snapshot through `brep::validateAssembly()`,
+  builds one XCAF document with shared assembly/part labels, occurrence components (names and transforms) and part
+  body shapes, then transfers it through `STEPCAFControl_Writer` to a stream or to a file path. Path exports build
+  the bytes in memory and write the file only on success. Only `BrepFormat::Step` is accepted; `Iges`/`Brep`/`Unknown`
+  and backend-less builds answer `Unsupported`; an invalid snapshot, non-affine occurrence transform or refused
+  transfer answers `InvalidData`; an XCAF/stream/file failure answers `IoFailure`.
+- **Constraints** (C1, C2, C3, C8, C12): write source truth, not display state; validate through the shared source
+  validator; keep XCAF private to `brepio`; do not mutate source or flatten the graph.
+- **Requirements** (R1, R8, R10, R15): shared definitions stay shared, names/transforms/bodies round-trip, refusal
+  leaves no partial object/file, single-shape writer unchanged.
+- **Acceptance** (T10): `AssemblyLoadTest.StepAssemblyExportPreservesSharedPartDefinitionsNamesAndTransforms`,
+  `AssemblyLoadTest.StepAssemblyExportPreservesSharedSubassembliesAndMultipleBodies`,
+  `AssemblyLoadTest.ExportedEditedAssemblyReloadsTheEditedBody`,
+  `AssemblyLoadTest.AssemblyExportRefusesInvalidInputsAndNonProductFormats`.
+- **Caveats** (N4, N9, N17): stable ids/body names are not STEP facts and reload assigns fresh ids; unreachable
+  definitions/parts are not written; STEP is the only product-structure save format.
+
 ## 4. Public Interface
 
 ### 4.1 Existing contracts this design builds on
@@ -653,7 +708,9 @@ signatures and documentation become the contract when they land.
 | `ElementMap` | kept/deleted/created ids across all element kinds for one revision transition | implemented; explicit, never ordinal-guessed |
 | `EditResult` | ok/changed/reason + new body + element map | implemented in `brep` SDK |
 | `deleteFaces` | immutable body edit over selected face ids | implemented; open shells legal, stale/all-face requests refused, all-kind element map |
+| `validateAssembly` | validates one `Assembly` snapshot against the shared source invariants (root, ids, bodies/topology, occurrence targets, acyclicity) | implemented in `brep` SDK (`Assembly.hpp`); shared by edits, tessellation and the STEP writer |
 | `AssemblyEdit` / `CommitResult` | staged atomic assembly transaction: body replacements, whole part/definition changes, root change, validated commit | implemented in `brep` SDK; operations in staging order, unchanged objects shared, refusal carries no snapshot |
+| `BrepExporter::exportAssembly` | writes a validated `Assembly` source graph to a STEP product structure (stream or file); shared definitions, names, occurrence transforms and body shapes; stable ids/display state not written | implemented in `brepio` SDK (`BrepExporter.hpp`); STEP only, no partial file on refusal |
 | `replaceFaces` | same edit contract for face replacement/modification | planned; not in tree yet <!-- drift-ok --> |
 | `TessellatedAssembly` / `AssemblyTopology` | generic expanded `models::Model` + per-body topology maps and per-node occurrence/part records; `matchesModel()`, `matchesAssembly()` and `TessellatedAssembly::matches()` validate the source/model pair | implemented; derived projection |
 | `tessellateToAssembly` | projection of `Assembly` into `TessellatedAssembly`, optional `TessellationCache*` | implemented; one-body path remains special case |
@@ -692,6 +749,9 @@ signatures and documentation become the contract when they land.
   `brep`-owned `ElementAddress { PlacedBody, ElementKind, ElementId }` value; products import or reuse them instead
   of defining parallel body/address structs, and no display ordinal, model-node index or table position enters an
   address.
+- `C12` STEP assembly save validates the source snapshot through the shared `brep::validateAssembly()` and writes the
+  reachable definition/occurrence graph as shared XCAF product labels; it is not a display projection export, never
+  flattens the graph, and never treats in-memory stable ids or display state as file facts.
 
 ### 5.2 Requirements (R#)
 
@@ -729,6 +789,10 @@ signatures and documentation become the contract when they land.
 - `R14` A `TessellationCache` never holds more entries than its capacity, evicts least-recently-used body revisions on
   overflow, and never changes a projection answer; lowering capacity evicts immediately and zero capacity stores
   nothing.
+- `R15` A STEP assembly write preserves reachable shared assembly/part definitions, part bodies, definition/part
+  names, occurrence names and affine occurrence transforms through a read round-trip; an invalid snapshot/transform,
+  non-STEP format or backend-less build refuses without writing a partial stream/file; existing single-shape
+  `BrepExporter::exportAs` behavior stays unchanged.
 
 ### 5.3 Invariants (N#)
 
@@ -768,6 +832,9 @@ signatures and documentation become the contract when they land.
   a wire index or ordinal across revisions is invalid.
 - `N16` `TessellationCache` capacity bounds entry count, not bytes; `kDefaultCapacity` (64) is a conservative fixed
   default, not a measurement-derived value, and an owner may tune it with `setCapacity()`.
+- `N17` STEP stores product structure, names and shapes, not in-memory identities: stable definition/occurrence/body/
+  element ids, body names, element maps and derived display/selection state are not written, so a reload assigns fresh
+  ids; definitions/parts unreachable from the root are not written. IGES and BREP remain single-shape export formats.
 
 ## 6. Caveats and Traps
 
@@ -888,7 +955,7 @@ signatures and documentation become the contract when they land.
 | # | Criterion | Test case / command |
 | --- | --- | --- |
 | T1 | A multi-part STEP reads into a stable-id definition/occurrence graph with shared subassembly/part definitions, occurrence names/transforms and body counts | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `BrepSourceTest.AssemblyResolvesStableDefinitionIdsAndSortsById` |
-| T2 | `Topology` indexes vertices/edges/faces/shells by `ElementKind` with body-unique ids and complete boundary incidence (edge endpoints, ordered closed face wires of oriented coedges, oriented shell face uses, indexed reverse adjacency sorted ascending by `ElementId`); source element addresses carry a `PlacedBody` context plus kind and id; `ElementMap` preserves surviving ids and reports deleted/created elements across all kinds without ordinal guessing | `BrepSourceTest.MakeBodyIndexesShapeAndAssignsUniqueIds`, `BrepSourceTest.BoxTopologyExposesCompleteBoundaryIncidence`, `BrepSourceTest.CurvedPrimitiveTopologiesMaintainBoundaryLoopsAndAdjacency`, `BrepSourceTest.TopologyIncidenceQueriesRejectUnknownElements`, `BrepSourceTest.ElementAddressCarriesOccurrencePartBodyAndElementIdentity`, `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated` |
+| T2 | `Topology` indexes vertices/edges/faces/shells by `ElementKind` with body-unique ids and complete boundary incidence (edge endpoints, ordered closed face wires of oriented coedges, oriented shell face uses, indexed reverse adjacency sorted ascending by `ElementId`); source element addresses carry a `PlacedBody` context plus kind and id; `ElementMap` preserves surviving ids and reports deleted/created elements across all kinds without ordinal guessing | `BrepSourceTest.MakeBodyIndexesShapeAndAssignsUniqueIds`, `BrepSourceTest.BoxTopologyExposesCompleteBoundaryIncidence`, `BrepSourceTest.CurvedPrimitiveTopologiesMaintainBoundaryLoopsAndAdjacency`, `BrepSourceTest.TopologyIncidenceQueriesRejectUnknownElements`, `BrepSourceTest.ElementAddressCarriesOccurrencePartBodyAndElementIdentity`, `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated`, `BrepSourceTest.ValidateAssemblyAcceptsAValidSnapshotAndRefusesACycle` |
 | T3 | Assembly tessellation expands shared subassembly occurrences into unique paths, shares part entries across occurrences, pairs node/body records and creates no per-face nodes; pair validation rejects a projection of a structurally different, renamed or moved source snapshot | `BrepSourceTest.TessellateAssemblySharesPartEntriesAndPairsMaps`, `BrepSourceTest.TessellateAssemblyExpandsSharedSubassemblyDefinitionsWithUniquePaths`, `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs`, `BrepSourceTest.TessellatedAssemblyMatchesOnlyItsSourceAndNodePathsAreUnique`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
 | T4 | Deleting a face on a box yields a five-face open body with an all-kind element map (surviving vertices/edges/faces keep ids, reshaped shell gets a fresh id) and rebuilt boundary incidence/adjacency (boundary edges lose the removed face, open-shell edge uses update); stale ids/refusals leave input unchanged | `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.DeleteFaceRebuildsBoundaryIncidenceAndPreservesIdentity`, `BrepSourceTest.DeleteRefusesStaleUnknownAndAllFacesWithoutMutation` |
 | T5 | XCAF reader maps free shapes, assembly/part definitions, occurrences, names and transforms without expanding shared subassemblies; absent backend returns a failure value; file cache returns one immutable snapshot per content | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `AssemblyLoadTest.FileEntryReadsAndCachesImmutableAssembly`, `AssemblyLoadTest.LoadAssemblyRefusesMissingOrUnknownSources` |
@@ -896,6 +963,7 @@ signatures and documentation become the contract when they land.
 | T7 | Merely displaying or tessellating an assembly leaves source bodies and ids unchanged | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (input body revision/ids unchanged) and existing `BrepSourceTest` projection cases |
 | T8 | Existing single-shape `BrepLoader`/tessellation tests remain unchanged until explicit migration | existing `test_brep`, `test_brepio` suites continue to pass |
 | T9 | Staged assembly transactions commit multi-body/structural changes atomically, share unchanged definitions/parts/bodies and refuse invalid graphs without mutation | `BrepSourceTest.AssemblyEditReplacesMultipleBodiesInOneSnapshot`, `BrepSourceTest.AssemblyEditStagesPartAndDefinitionStructureChanges`, `BrepSourceTest.AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation` |
+| T10 | STEP assembly writing preserves reachable shared part/subassembly definitions, names, occurrence transforms and bodies; an edited body saves its edited faces; non-STEP/invalid/non-affine inputs refuse without bytes | `AssemblyLoadTest.StepAssemblyExportPreservesSharedPartDefinitionsNamesAndTransforms`, `AssemblyLoadTest.StepAssemblyExportPreservesSharedSubassembliesAndMultipleBodies`, `AssemblyLoadTest.ExportedEditedAssemblyReloadsTheEditedBody`, `AssemblyLoadTest.AssemblyExportRefusesInvalidInputsAndNonProductFormats` |
 
 ## 9. Status and Evolution
 
@@ -913,7 +981,8 @@ wrapping for BREP (`tests/test_brep`, `tests/test_brepio`). BrepStudio now consu
 shared-definition projection. The `TessellationCache` is bounded with configurable LRU capacity, `PlacedBody` and
 `ElementAddress` live in `brep` (imported by BrepStudio), `TessellatedAssembly::matches()` is the one source/display
 pair check, and `Topology` reverse adjacency rows are sorted by `ElementId`. The design's remaining gaps are `replaceFaces` (F4 second half),
-projection progress/cancellation (`BS5`), per-instance unique copy (`BS3`) and an assembly writer (`BS1`). MeshStudio continues to use
+projection progress/cancellation (`BS5`) and per-instance unique copy (`BS3`). The STEP assembly writer and
+BrepStudio's save/close flow are landed (`brepstudio.md` 2.9). MeshStudio continues to use
 the single-shape read path; the source/topology types are new pre-release APIs, while the existing single-shape
 `BrepLoader`/tessellation contracts remain unchanged (`brep-source.md` 9.3).
 
@@ -922,15 +991,14 @@ the single-shape read path; the source/topology types are new pre-release APIs, 
 - Remaining implementation: `replaceFaces` (same contract as `deleteFaces`), projection progress/cancellation
   (`BS5`), and tests for unknown-backend paths optimized for assembly reads. BrepStudio's document/edit pipeline is in
   `brepstudio.md` (F5/F7 partial; modify/replace and save remain gaps there).
-- Trigger-gated follow-ups: STEP assembly writer/save (`BS1`), shared product viewer extraction (`BS2`), per-instance
-  unique copy (`BS3`), boolean/body merge (`BS4`), projection progress/cancellation (`BS5`), XCAF colors/materials
-  (`BS6`) - see `../backlog/brepstudio.md`.
+- Trigger-gated follow-ups: shared product viewer extraction (`BS2`), per-instance unique copy (`BS3`), boolean/body
+  merge (`BS4`), projection progress/cancellation (`BS5`), XCAF colors/materials (`BS6`) - see
+  `../backlog/brepstudio.md`.
 - Booleans/sewing and vertex display records remain in `../backlog/brep.md` item 1 and item 2 until their consumers
   ask; source `Topology` already indexes vertices, edges, faces, shells and their boundary incidence (wires, coedges,
   shell uses, reverse adjacency), while display records for vertex/shell geometry remain future layers.
-- No assembly writer means this design does not claim an edited assembly graph can be rounded back to STEP; saving
-  stays a separate capability with its own contract and must preserve the definition/occurrence graph and stable ids
-  where the format allows.
+- The STEP writer preserves the definition/occurrence graph, names, transforms and bodies but not in-memory stable
+  ids or body names; an editor must not promise that ids survive a save/reload cycle (2.11, `N17`).
 
 ### 9.3 Compatibility and Migration
 
@@ -971,14 +1039,15 @@ in force; this page extends it to the editable source and assembly layer rather 
 - Current B-rep operations and topology map: `src/base/brep/sdk/vine/brep/TopologyMap.hpp`,
   `src/base/brep/sdk/vine/brep/Tessellation.hpp`, `src/base/brep/src/Tessellation.cpp` (`TessellationCache` and the
   three-argument `tessellateToAssembly` overload).
-- Current file loader and its XCAF assembly read: `src/loaders/brepio/sdk/vine/brepio/BrepLoader.hpp`,
-  `src/loaders/brepio/src/BrepLoader.cpp`.
+- Current file loader and its XCAF assembly read/write: `src/loaders/brepio/sdk/vine/brepio/BrepLoader.hpp`,
+  `src/loaders/brepio/sdk/vine/brepio/BrepExporter.hpp`, `src/loaders/brepio/src/BrepLoader.cpp`,
+  `src/loaders/brepio/src/BrepExporter.cpp`.
 - New source and edit units: concept headers under `src/base/brep/sdk/vine/brep/` - `Topology.hpp`
   (`ElementKind`, `ElementId`, `Orientation`, `EdgeEndpoints`, `Coedge`, `Wire`, `ShellFace`, `Topology`), <!-- drift-ok -->
   `Body.hpp` (`BodyId`, `Body`, `makeBody()`), `Part.hpp` (`PartId`, `Part`), `Assembly.hpp` (`AssemblyId`,
   `OccurrenceId`, `OccurrencePath`, `OccurrencePathHash`, `Occurrence`, `AssemblyDefinition`, `Assembly`),
   `Address.hpp` and `Edit.hpp` - with matching implementation units (`Topology.cpp`, `Body.cpp`, `Part.cpp`,
-  `Assembly.cpp`, `Edit.cpp`), `SourceValidation.hpp`, `SourceValidation.cpp`, `TopologyOrder.hpp`,
+  `Assembly.cpp`, `Edit.cpp`), `SourceValidation.cpp` (`validateAssembly` declared in `Assembly.hpp`), `TopologyOrder.hpp`,
   `TopologyOrder.cpp`, `TopologyBuild.hpp`, `TopologyBuild.cpp`, and tests `tests/test_brep/BrepSourceTest.cpp`,
   `tests/test_brepio/AssemblyLoadTest.cpp`.
 - Existing display/selection contract: `src/apps/meshstudio/plugins/meshstudio/src/ModelSelection.hpp`,

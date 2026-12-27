@@ -123,13 +123,6 @@ class BrepDocument : public vn::appfw::ContentDocument {
         return name_;
     }
 
-    bool canClose() const override
-    {
-        // The product has no save format or close question yet: edits are in-memory and undoable, and refusing close
-        // without a question seam would trap the user. Revisit when the STEP writer/close question lands (BS1).
-        return true;
-    }
-
   public:
     /**
      * @brief Returns the immutable source assembly.
@@ -392,6 +385,20 @@ class BrepDocument : public vn::appfw::ContentDocument {
         ++revision_;
         adoptContent();
         return true;
+    }
+
+  protected:
+    /**
+     * @brief Records the current snapshot as the new clean baseline after a successful save.
+     *
+     * @details
+     * - Dirty state follows the content a save would write. Advancing the baseline means an undo away from the
+     *   saved revision is dirty again, while redo back to it is clean; the base clears the flag without announcing.
+     */
+    void markSaved() override
+    {
+        baseline_ = currentSnapshot();
+        vn::appfw::ContentDocument::markSaved();
     }
 
   private:

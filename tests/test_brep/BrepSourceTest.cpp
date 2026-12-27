@@ -55,6 +55,7 @@ using vn::brep::makeBrep;
 using vn::brep::makeBody;
 using vn::brep::tessellateToAssembly;
 using vn::brep::TessellationCache;
+using vn::brep::validateAssembly;
 
 namespace
 {
@@ -1220,4 +1221,31 @@ TEST(BrepSourceTest, ElementMapResolvesKeptDeletedAndCreated)
     EXPECT_EQ(map.kept()[0].first, ElementId(1u));
     EXPECT_EQ(map.created().size(), 1u);
     EXPECT_EQ(map.created()[0], ElementId(6u));
+}
+
+TEST(BrepSourceTest, ValidateAssemblyAcceptsAValidSnapshotAndRefusesACycle)
+{
+    const vn::sptr<const Body> body = boxBody();
+    if (body == nullptr) {
+        GTEST_SKIP() << "a box body needs the backend";
+    }
+    const vn::sptr<const Assembly> valid = twoInstanceAssembly(body);
+    ASSERT_NE(valid.get(), nullptr);
+    EXPECT_TRUE(validateAssembly(*valid).empty());
+
+    const auto part = oneBodyPart(body);
+    Occurrence to_sub;
+    to_sub.id     = OccurrenceId(1u);
+    to_sub.target = AssemblyId(2u);
+    Occurrence to_root;
+    to_root.id     = OccurrenceId(2u);
+    to_root.target = AssemblyId(1u);
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String(u8"root"), std::vector<Occurrence>{ to_sub });
+    const auto sub = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(2u), vn::String(u8"sub"), std::vector<Occurrence>{ to_root });
+    std::vector<vn::sptr<const Part>> parts{ part };
+    std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root, sub };
+    const auto cycle = vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
+    EXPECT_FALSE(validateAssembly(*cycle).empty()) << "a definition cycle is not a valid source snapshot";
 }

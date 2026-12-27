@@ -22,6 +22,7 @@ target_include_directories(${BREPSTUDIO_TARGET} PRIVATE
 
 target_link_libraries(${BREPSTUDIO_TARGET} PRIVATE
     brepstudio::Kit
+    ProductSession
     vn::Appfw
     vn::Brep
     vn::BrepIO
