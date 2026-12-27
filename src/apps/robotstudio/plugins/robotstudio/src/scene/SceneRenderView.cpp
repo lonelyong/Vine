@@ -86,13 +86,14 @@ SceneRenderView::SceneRenderView(RoboticsDocument& document)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(control_->impl<QWidget>());
 
-    // THE PICTURE HAS ITS HUD READOUTS: the corner orientation gizmo and the frame rate are RECIPE facts
-    // (`gizmo_overlay` / `stats_overlay` - whether the area HAS them), and the style's defaults (`show_gizmo` /
-    // `show_stats`) are what shows them. Stated here - construction gives a host the window before the first attach
-    // (see RenderControl) - so the first frame is already drawn with both.
+    // THE PICTURE HAS ITS HUD READOUTS: the corner orientation gizmo, the interactive ViewCube and the frame rate are
+    // RECIPE facts (`gizmo_overlay` / `view_cube_overlay` / `stats_overlay` - whether the area HAS them), and the
+    // style's defaults (`show_gizmo` / `show_view_cube` / `show_stats`) are what shows them. Stated here - construction
+    // gives a host the window before the first attach (see RenderControl) - so the first frame is already drawn with all.
     vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
     recipe.gizmo_overlay                  = true;
     recipe.stats_overlay                  = true;
+    recipe.view_cube_overlay              = true;
     (void)control_->setRecipe(recipe);
 
     // A content change invalidates the whole build: the subtree, the address tables and every pointer in them.

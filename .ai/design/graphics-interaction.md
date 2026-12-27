@@ -108,26 +108,27 @@ it for scene picks - a request its console backend cannot answer.
 
 ### 2.3 **The press decides the owner, per button, and the router owns the capture** (`G1` `G4` `G10` `G12`)
 
-- What: a press is offered to the active tool first; `onPress` answers with a `Claim`, which includes the BUTTON
+- What: a press inside a view input region's area is offered to that transient region first, otherwise to the
+  active tool; `onPress` answers with a `Claim`, which includes the BUTTON
   - a tool that claims a press of a button it does not handle takes a drag away from navigation. The claim decides
   the owner OF THAT BUTTON for the whole press:
-  - `Claim::OnPress`: the button is captured. The tool receives every move, the release, and the wheel while it
-    is captured; navigation receives nothing until the gesture ends (a tool that ignores the wheel means no zoom
-    mid-gesture - the gesture has one owner).
-  - `Claim::OnRelease`: the button is provisional. A release within the slop is the tool's click; the first move
+  - `Claim::OnPress`: the button is captured. The handler (tool or region) receives every move and the release while
+    it is captured, and a captured tool also gets the wheel; navigation receives nothing until the gesture ends
+    (a tool that ignores the wheel means no zoom mid-gesture - the gesture has one owner).
+  - `Claim::OnRelease`: the button is provisional. A release within the slop is the handler's click; the first move
     beyond the slop cancels the pending gesture (`onCancel(Abandoned)`) and hands the drag to navigation,
     replayed from the press pixel.
   - `Claim::None`: the button is navigation's immediately - `Nobody`'s when no manipulator is installed, because
     a held button is a drag either way.
 - **OWNERSHIP IS PER BUTTON, NOT PER ROUTER**: the router records, for every held button, who was told about its
-  press (`Up` / `Nobody` / `Navigation` / `ToolPending` / `ToolCaptured`), and a release returns to that owner.
-  A navigation drag on one button and a tool gesture on another therefore run at the same time without either
+  press (`Up` / `Nobody` / `Navigation` / `GesturePending` / `GestureCaptured`), and a release returns to that owner.
+  A navigation drag on one button and a tool/region gesture on another therefore run at the same time without either
   swallowing the other's release - the defect that made a right-drag orbit keep steering after it was let go
-  because a left click was armed meanwhile. A press of another button while the tool holds a gesture belongs to
-  `Nobody` (the tool holds one gesture; navigation is not owed a drag nobody asked for), and a held button is
-  never hover. At most one button is the tool's.
-- `cancelGesture(reason)` is the one door that ends BOTH kinds of drag: the tool's gesture (with the reason) and
-  every navigation drag (synthetic release at the last pointer position). A host that lost the pointer does not
+  because a left click was armed meanwhile. A press of another button while a tool or region holds a gesture belongs
+  to `Nobody` (one gesture at a time across tool and region; navigation is not owed a drag nobody asked for), and a
+  held button is never hover. At most one button is the gesture's.
+- `cancelGesture(reason)` is the one door that ends every drag: the active tool or region gesture (with the reason)
+  and every navigation drag (synthetic release at the last pointer position). A host that lost the pointer does not
   leave one half steering.
 - Why: "a drag is not a click" is a routing rule, not a business rule, and it is the same rule for every
   click-like tool. `OrbitCameraManipulator` reads absolute positions (`event.x - last_x_`), so replaying the

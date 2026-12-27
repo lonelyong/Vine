@@ -99,6 +99,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         layout->addWidget(control_->impl<QWidget>());
 
         vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
+        recipe.gizmo_overlay                  = true;
         recipe.stats_overlay                  = true;
         recipe.view_cube_overlay              = true;
         (void)control_->setRecipe(recipe);
@@ -755,6 +756,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         pending |= pruneSelectionVisibility();
 
         vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
+        recipe.gizmo_overlay                  = true;
         recipe.stats_overlay                  = true;
         recipe.view_cube_overlay              = true;
         recipe.transparent =

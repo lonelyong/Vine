@@ -20,6 +20,8 @@ second input route and a second DPI/layout model.
 ### 1.2 Goals
 
 - One owner for the viewpoint: the source camera/manipulator, never the cube. The cube only mirrors and requests.
+- A clean parallel-presentation readout: an orthographic square framing camera and a segmented cube (face fills, dark
+  border frame, 3x3 cell grid and stroke axis letters) whose drawn cell boundaries are the clickable ones.
 - One table for the 26 cells (6 faces, 12 edges, 8 corners) shared by geometry, hit testing and navigation targets.
 - HUD presentation, input participation and navigation chrome as distinct roles: a passive overlay is not input
   chrome; a `ViewInputRegion` knows only input; `ViewNavigationChrome` adds view attachment and navigation commands;
@@ -40,31 +42,35 @@ second input route and a second DPI/layout model.
 
 ### 1.4 One-paragraph Conclusion
 
-`ViewCube` is one `Object` with two roles: HUD content with its own scene, framing camera and top-right box, and
-view navigation chrome (`ViewNavigationChrome`, which is a `ViewInputRegion`). `ViewInputRegion` is the input-only
-participant the router sees; `ViewNavigationChrome` adds attachment and the `ViewNavigation` command surface.
-`onFrame()` mirrors the source camera orientation (roll included); `cellAt()` maps the pointer through the same
-framing camera and the same 26-cell table that the cube draws; clicking sends a `ViewOrientation` through the
-view-owned navigation surface bound by `SceneView` to the current manipulator's `orientTo()`, which preserves
-centre/distance/projection and derives the pole azimuth from the target up. `SceneView` owns attachment of the one
+`ViewCube` is one `Object` with two roles: HUD content with its own scene, orthographic framing camera and top-right
+box, and view navigation chrome (`ViewNavigationChrome`, which is a `ViewInputRegion`). `ViewInputRegion` is the
+input-only participant the router sees; `ViewNavigationChrome` adds attachment and the `ViewNavigation` command
+surface. `onFrame()` mirrors the source camera orientation (roll included); `cellAt()` maps the pointer through the
+same orthographic framing camera and the same 26-cell table that the cube draws; clicking sends a `ViewOrientation`
+through the view-owned navigation surface bound by `SceneView` to the current manipulator's `orientTo()`, which
+preserves centre/distance/projection and derives the pole azimuth from the target up. `SceneView` owns attachment of the one
 `ViewNavigationChrome` and offers only its `ViewInputRegion` half to `InputRouter` as the transient candidate of each
 mouse event; the router keeps no registry and no navigation dependency, checks the candidate's rectangle before the
 active tool and turns a release-claimed drag into navigation, so product tools need no ViewCube code. `Viewer` owns
-one cube per view, passes it to `BuiltinPipeline` as overlay content, and attaches its chrome only while the live chain
-declares and enables the leaf pass.
+at most one cube per view (created when a recipe first declares it), passes it to `BuiltinPipeline` as overlay content,
+and attaches its chrome only while the live chain declares and enables the leaf pass.
 
 ## 2. Design Points
 
 ### 2.1 The source camera is the only orientation owner
 
-- What it is: `ViewCube` holds a weak `source_camera_` and a private framing camera. `onFrame()` mirrors the source
-  forward and up (including roll) onto the framing camera through the shared `applyCameraMirror(MirrorMode::Orientation)`
-  rule and points the key light from the eye toward the cube.
+- What it is: `ViewCube` holds a weak `source_camera_` and a private ORTHOGRAPHIC square framing camera whose window
+  is wider than the cube's half diagonal (`sqrt(3)`) so every orientation fits without clipping. `onFrame()` mirrors
+  the source forward and up (including roll) onto the framing camera through the shared
+  `applyCameraMirror(MirrorMode::Orientation)` rule and points the key light from the eye toward the cube.
 - Why: one orientation fact cannot drift between the scene picture and the cube when the cube has no second state.
-  External camera edits, trackball roll, fits and home changes all appear automatically.
+  External camera edits, trackball roll, fits and home changes all appear automatically. The parallel projection
+  keeps opposite faces to scale and free of perspective distortion, so the cube reads as a clean orientation
+  diagram at any rotation.
 - Boundary: the cube never writes the main camera. A click asks `ViewNavigation::orientTo()`; the hosting view
-  forwards it to the current manipulator. The framing distance and projection are the cube's own and are never copied
-  from the scene camera. (`G1`, `G14`; pays for a per-frame read of the source camera.)
+  forwards it to the current manipulator. The framing distance, square orthographic window and projection are the
+  cube's own and are never copied from the scene camera. (`G1`, `G14`; pays for a per-frame read of the source camera
+  and a projection-independent hit ray.)
 
 ### 2.2 One sign-triple table names every cell and its view
 
@@ -136,9 +142,10 @@ declares and enables the leaf pass.
 
 - What it is: `BuiltinPipelineDesc::view_cube.cube` carries an existing `ViewCube`; `BuiltinPipelineBuilder` only
   registers its overlay pass (role `view_cube`, HUD order 20 by default, terminal depth-only clear). `Viewer` creates
-  one cube per view, reuses it on every rebuild, and calls `SceneView::setNavigationChrome()` only while the viewer owns the
-  picture, the recipe declares the overlay, and the live chain's leaf pass is enabled. Setting a new chain withdraws
-  the current chrome; a composer re-attaches it after adopting its chain.
+  one cube lazily when a recipe first declares the overlay, reuses it on every rebuild, and calls
+  `SceneView::setNavigationChrome()` only while the viewer owns the picture, the recipe declares the overlay, and the
+  live chain's leaf pass is enabled. Setting a new chain withdraws the current chrome; a composer re-attaches it after
+  adopting its chain.
 - Why: an overlay rebuilt with its chain (the passive `AxisGizmo` pattern) would lose the chrome's identity on a
   recipe change. A hidden cube or a host-taken picture must not leave an invisible rectangle intercepting input.
 - Boundary: low-level hosts own the cube, bind its source camera, pass it in `BuiltinPipelineDesc` and attach the
@@ -159,8 +166,8 @@ declares and enables the leaf pass.
 
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
-| F1 | HUD cube and source mirror | top-right square box, six coloured axis faces with axis letters, own lights, source orientation mirrored every frame including roll | landed |
-| F2 | 26-cell hit test and hover highlight | face/edge/corner classification from one cell table and the drawing camera; one visible highlight patch for the hovered cell | landed |
+| F1 | HUD cube and source mirror | top-right square box, orthographic square framing camera, six coloured axis faces with frame/grid/letters, own lights, source orientation mirrored every frame including roll | landed |
+| F2 | 26-cell hit test and hover highlight | face/edge/corner classification from one cell table and the drawing camera; one visible highlight patch built from the hovered cell's blocks on its adjacent faces | landed |
 | F3 | View-chrome input | view-attached chrome owns hover and left click inside cells; drag falls to navigation; outside area unchanged | landed |
 | F4 | Exact orientation target | `ViewOrientation` + `OrbitCameraManipulator::orientTo` preserve centre/distance/projection, canonical pole up, invalid refused | landed |
 | F5 | Viewer composition and lifecycle | one cube per viewer across rebuilds; chrome attachment follows live recipe/style/pass and is withdrawn on hide/release/destroy | landed |
@@ -168,27 +175,32 @@ declares and enables the leaf pass.
 
 ### 3.1.1 F1 HUD cube and source mirror
 
-- **Behaviour**: `ViewCube` owns a scene with a six-face vertex-coloured body (axis letter labels in the face plane) and
-  a light rig (ambient + camera-following directional key). `onFrame()` mirrors the source camera's forward and up
-  including roll onto its framing camera and publishes the scene.
-- **Constraints** (C1, C2): the cube never owns the scene camera or its projection; the framing camera stays square and
-  fixed-distance.
-- **Requirements** (R1): a source rotation or roll appears on the framing camera by the next frame.
-- **Acceptance** (T1, T10): `ViewCubePipelineTest.TheBuilderRegistersTheSuppliedCubeAsATerminalHudOverlay` (the scene and
-  framing camera are the own content/camera of the overlay row),
-  `ViewCubeTest.FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera` (forward and roll reach the framing camera).
+- **Behaviour**: `ViewCube` owns a scene with an orthographic square framing camera and a vertex-coloured unit-cube body:
+  six face fills, a dark outer border frame, a 3x3 cell grid drawn at the hit band, and three-stroke axis letters,
+  plus a light rig (ambient + camera-following directional key). `onFrame()` mirrors the source camera's forward and
+  up including roll onto its framing camera and publishes the scene.
+- **Constraints** (C1, C2): the cube never owns the scene camera or its projection; the framing camera stays square,
+  fixed-target-distance and orthographic with a window wider than the cube's half diagonal.
+- **Requirements** (R1, R12): a source rotation or roll appears on the framing camera by the next frame; the cube is
+  drawn in parallel projection with visible frame, grid and axis letters.
+- **Acceptance** (T1, T10, T11): `ViewCubePipelineTest.TheBuilderRegistersTheSuppliedCubeAsATerminalHudOverlay` (the scene
+  and framing camera are the own content/camera of the overlay row),
+  `ViewCubeTest.FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera` (forward and roll reach the framing camera and
+  mirroring preserves its orthographic window),
+  `ViewCubeTest.FramingCameraIsAParallelProjectionThatContainsEveryCubeOrientation` (orthographic/fov/window checks).
 - **Caveats**: N4.
 
 ### 3.1.2 F2 26-cell hit test and hover highlight
 
 - **Behaviour**: `cellAt(x, y)` returns no cell outside the box or off the cube, otherwise classifies the nearest
-  cube-surface point by an edge/corner band (`0.78` of the half extent) into a face, edge or corner sign triple.
-  An input move sets the hovered cell and shows exactly its highlight geometry, hiding the others; `onHoverLeave()`
-  clears it.
+  cube-surface point by an edge/corner band (`0.78` of the half extent, the same boundary as the drawn 3x3 grid)
+  into a face, edge or corner sign triple. An input move sets the hovered cell and shows exactly its highlight
+  geometry - the cell's block on every adjacent face it touches (one for a face, two for an edge, three for a
+  corner), hiding the other patches; `onHoverLeave()` clears it.
 - **Constraints** (C3, C4): hit testing and drawing use the same framing camera and the same device box; pointer units
   convert once through the pixel ratio; a cell's feature count is 1, 2 or 3.
 - **Requirements** (R2, R3): all 26 cells have distinct valid orientations; face/edge/corner pointer positions resolve
-  to the expected cell at DPR 1 and 1.5.
+  to the expected cell at DPR 1 and 1.5; the hover highlight matches the hit cell's face blocks.
 - **Acceptance** (T2, T3): `ViewCubeTest.TheCellTableCoversSixFacesTwelveEdgesAndEightCorners`,
   `ViewCubeTest.HitTestMapsTheVisibleFaceEdgeAndCornerToOneCell`,
   `ViewCubeTest.HitTestUsesTheSameNormalizedBoxAtAHigherPixelRatio`.
@@ -235,9 +247,10 @@ declares and enables the leaf pass.
 ### 3.1.5 F5 Viewer composition and lifecycle
 
 - **Behaviour**: `ViewerOptions`/`PipelineRecipe::view_cube_overlay` states existence; `ViewStyle::show_view_cube`
-  states visibility. `Viewer` creates one `ViewCube` per view, passes it into the built chain, and syncs its
-  `SceneView` chrome attachment from `ownsPicture()`, recipe, stored style and the live chain's enabled `view_cube`
-  pass. `release(view)` and the viewer destructor withdraw the chrome if it is the viewer's.
+  states visibility. `Viewer` creates one `ViewCube` lazily on the first recipe that declares the overlay, keeps it
+  across rebuilds, passes it into the built chain, and syncs its `SceneView` chrome attachment from `ownsPicture()`,
+  the recipe and the live chain's enabled `view_cube` pass. `release(view)` and the viewer destructor withdraw the
+  chrome if it is the viewer's.
 - **Constraints** (C11, C12): chain rebuild reuses the same cube object; hidden/declined/host-owned pictures expose no
   chrome attachment; `ViewCube` outlives neither its chain borrow nor an active attachment.
 - **Requirements** (R8, R9): hiding the cube withdraws its chrome and showing re-attaches the same one; a recipe
@@ -263,8 +276,8 @@ declares and enables the leaf pass.
 
 | Interface | Contract | Note |
 |---|---|---|
-| `ViewCube` | `Object` + `FrameUpdate` + `ViewNavigationChrome`: own content, framing camera, top-right box, cell hit test and hover highlight | per-view instance; owner withdraws chrome before destruction |
-| `ViewCube::cellAt` / `hoveredCell` | pointer in input unit -> cell; hover is set only by input moves and toggles only the matching patch | zero box or miss answers no cell |
+| `ViewCube` | `Object` + `FrameUpdate` + `ViewNavigationChrome`: own content, orthographic framing camera, top-right box, cell hit test and hover highlight | per-view instance; owner withdraws chrome before destruction |
+| `ViewCube::cellAt` / `hoveredCell` | pointer in input unit -> cell; hover is set only by input moves and toggles only the matching patch | cell band equals drawn grid band; zero box or miss answers no cell |
 | `ViewCube::boxViewport` / `onSurfaceResized` | device-pixel pass rectangle; logical surface size in, margin/DPR applied once | same numbers used by hits |
 | `viewCubeCells` / `viewCubeOrientation` | 26-cell table and canonical orientation mapping | pure value helpers |
 | `ViewCubeCell` | sign triple with `isValid`, `featureCount`, `direction` | one value for geometry, hit and target |
@@ -299,7 +312,7 @@ declares and enables the leaf pass.
 | # | Constraint |
 |---|---|
 | C1 | The cube never stores or writes the scene camera; orientation reaches it only by mirroring the source camera. |
-| C2 | The cube's framing camera stays its own square, fixed-distance camera; scene projection/zoom are never copied. |
+| C2 | The cube's framing camera stays its own square, fixed-target-distance orthographic camera with a window wider than the cube half diagonal; scene projection/zoom are never copied. |
 | C3 | Hit testing and drawing use the same framing camera and the same device-pixel box. |
 | C4 | Pointer units convert to device pixels once through `pixel_ratio_`; a zero box has no hits. |
 | C5 | The view's `ViewInputRegion` is offered a press/hover only as the current transient candidate when its `contains()` is true; outside the route is unchanged. |
@@ -328,6 +341,7 @@ declares and enables the leaf pass.
 | R9 | Hiding/withdrawing/releasing removes the chrome; showing again restores the same chrome object. |
 | R10 | The HUD pass declares the cube's own camera/content, overlays at the HUD order and tracks the cube's resized box. |
 | R11 | Attaching/detaching calls `ViewNavigationChrome::onAttach`/`onDetach` exactly once; `InputRouter` sees only `ViewInputRegion`, drops region hover/gesture state before detach, holds no `ViewOrientation` dependency, and chain replacement withdraws the attached chrome. |
+| R12 | The HUD cube uses a parallel (orthographic) projection and its faces show a dark border frame, a 3x3 grid at the hit band and axis letters; the visible cell grid is the clickable cell boundary. |
 
 ### 5.3 Invariants (N#)
 
@@ -423,7 +437,8 @@ declares and enables the leaf pass.
 | T7 | `orientTo` preserves centre/distance/projection/orthographic window, levels pole/roll correctly, refuses invalid input | `OrbitCameraManipulatorTest.OrientToPreservesCentreDistanceAndProjection`, `OrbitCameraManipulatorTest.OrientToHandlesPolesRollAndOrthographicWindows` |
 | T8 | Viewer keeps one cube over rebuilds and gates its chrome attachment by live recipe/style/pass and picture ownership | `RenderControlTest.TheViewerKeepsOneViewCubeAndGatesItsControlByLiveVisibility` |
 | T9 | Box anchors top-right, fits or clears on a tiny surface | `ViewCubeTest.BoxAnchorsTopRightAndHidesWhenTheAreaIsTooSmall` |
-| T10 | The cube framing camera mirrors the source forward and roll on the next frame | `ViewCubeTest.FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera` |
+| T10 | The cube framing camera mirrors the source forward and roll on the next frame and preserves its orthographic window | `ViewCubeTest.FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera` |
+| T11 | The framing camera is orthographic with a square window containing every cube orientation; body geometry includes the frame/grid strips | `ViewCubeTest.FramingCameraIsAParallelProjectionThatContainsEveryCubeOrientation`, `ViewCubeTest.HitTestMapsTheVisibleFaceEdgeAndCornerToOneCell` |
 
 ## 9. Status and Evolution
 
@@ -433,8 +448,10 @@ Landed 2026-12-27: `ViewOrientation`, `CameraManipulator::orientTo` (orbit imple
 chrome model (`ViewInputRegion` for input routing; `ViewNavigationChrome` + `ViewNavigation` for view attachment and
 navigation commands), `SceneView` attaching navigation chrome and offering only the region half transiently to
 `InputRouter` (which unifies tool/region gestures, keeps hover/gesture state only, and has no navigation dependency),
-`ViewCube` HUD content with 26-cell hit testing and axis labels, `BuiltinPipeline` overlay declaration, and `Viewer`
-per-view ownership/visibility/chrome sync. `AxisGizmo` is unchanged.
+`ViewCube` HUD content in orthographic framing with frame/grid/axis-letter face painting, 26-cell hit testing and
+face-block hover highlights, `BuiltinPipeline` overlay declaration, and `Viewer` per-view ownership/visibility/chrome
+sync. `AxisGizmo` is unchanged; MeshStudio, BrepStudio and RobotStudio declare both the axis-gizmo and ViewCube
+overlays (and the frame-rate readout).
 
 ### 9.2 Known Gaps and Backlog
 

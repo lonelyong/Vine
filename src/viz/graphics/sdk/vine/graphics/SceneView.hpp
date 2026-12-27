@@ -244,6 +244,38 @@ class VN_GRAPHICS_API SceneView {
     /** @brief Restores the view captured as home by the manipulator. */
     void home();
 
+    /**
+     * @brief Attaches the view's navigation chrome (for example a ViewCube), or withdraws it with null.
+     *
+     * @details
+     * - The view is the owner of the attachment: it binds a borrowed `ViewNavigation` that forwards `orientTo()` to
+     *   the current manipulator (so replacing the manipulator after attachment still reaches the new one), offers
+     *   the chrome's `ViewInputRegion` half to the input router as the transient candidate of each pointer event,
+     *   and detaches it on withdrawal. `InputRouter` holds no registration, context or navigation semantics.
+     * - Withdrawing calls `InputRouter::withdrawRegion()` first - cancelling a running region gesture (`Deactivated`)
+     *   and clearing hover while the navigation surface is still valid - and then `ViewNavigationChrome::onDetach()`.
+     *   The chrome is BORROWED: the owner withdraws it before either the chrome or the view is destroyed. Replacing
+     *   the adopted chain also withdraws it (navigation chrome belongs to the picture that declared its overlay); a
+     *   composer that rebuilds a chain re-attaches its chrome after `setChain()`.
+     *
+     * @param chrome Navigation chrome to attach, or null to withdraw the current one.
+     */
+    void setNavigationChrome(rptr<ViewNavigationChrome> chrome);
+
+    /**
+     * @brief Gets the attached navigation chrome, or null.
+     *
+     * @return The borrowed navigation chrome, or null.
+     */
+    rptr<ViewNavigationChrome> navigationChrome() const noexcept;
+
+    /**
+     * @brief Gets whether this view currently has navigation chrome attached.
+     *
+     * @return true when navigation chrome is attached.
+     */
+    bool hasNavigationChrome() const noexcept;
+
   public:
     /** @brief Refreshes this view's geometry for a new surface size and device pixel ratio.
      *
@@ -349,25 +381,25 @@ class VN_GRAPHICS_API SceneView {
     double surfacePixelRatio() const noexcept;
 
   public:
-    /** @brief Pushes a mouse event to this view's input router (the active tool first, then the manipulator).
+    /** @brief Pushes a mouse event to this view's input router (navigation chrome, active tool, then manipulator).
      *
      * @param event Mouse event to forward.
      */
     void pushEvent(const vn::windowing::MouseEvent& event);
 
-    /** @brief Pushes a scroll (wheel) event to this view's input router (the active tool first, then the manipulator).
+    /** @brief Pushes a scroll (wheel) event to this view's input router (active tool, then manipulator).
      *
      * @param event Scroll event to forward.
      */
     void pushEvent(const vn::windowing::ScrollEvent& event);
 
-    /** @brief Pushes a keyboard event to this view's input router (the active tool first, then the manipulator).
+    /** @brief Pushes a keyboard event to this view's input router (active tool, then manipulator).
      *
      * @param event Key event to forward.
      */
     void pushEvent(const vn::windowing::KeyEvent& event);
 
-    /** @brief Gets the router that turns window input into the active tool's and the manipulator's calls.
+    /** @brief Gets the router that turns window input into the navigation-chrome, active-tool and manipulator calls.
      *
      * @details
      * - The view keeps the router fed with its manipulator (including the default orbit one it creates lazily) and
@@ -378,7 +410,7 @@ class VN_GRAPHICS_API SceneView {
     InputRouter& inputRouter() noexcept;
 
     /**
-     * @brief Gets the router that turns window input into the active tool's and the manipulator's calls (const).
+     * @brief Gets the router that turns window input into the navigation-chrome, active-tool and manipulator calls (const).
      *
      * @return The router that turns window input into the active tool's and the manipulator's calls.
      */
@@ -415,44 +447,12 @@ class VN_GRAPHICS_API SceneView {
      * @details
      * - The host states focus loss here, because there is no focus event in `vn::windowing`: a surface that lost the
      *   pointer would otherwise leave the tool waiting for a release that never arrives.
-     * - It ends BOTH kinds of drag: the tool's gesture (with @p reason) and any navigation drag (a synthetic release
-     *   at the last pointer position), because a host that lost the pointer knows neither.
+     * - It ends every drag: the active tool or region gesture (with @p reason) and any navigation drag (a synthetic
+     *   release at the last pointer position), because a host that lost the pointer knows none of them.
      *
      * @param reason Why the gesture ended; `FocusLost` is the host's default.
      */
     void cancelGesture(Tool::CancelReason reason = Tool::CancelReason::FocusLost);
-
-    /**
-     * @brief Attaches the view's navigation chrome (a ViewCube), or withdraws it with null.
-     *
-     * @details
-     * - The view is the owner of the attachment: it binds a borrowed `ViewNavigation` that forwards `orientTo()` to
-     *   the current manipulator (so replacing the manipulator after attachment still reaches the new one), offers
-     *   the chrome's `ViewInputRegion` half to the input router as the transient candidate of each pointer event,
-     *   and detaches it on withdrawal. `InputRouter` holds no registration, context or navigation semantics.
-     * - Withdrawing calls `InputRouter::withdrawRegion()` first - cancelling a running region gesture (`Deactivated`)
-     *   and clearing hover while the navigation surface is still valid - and then `ViewNavigationChrome::onDetach()`.
-     *   The chrome is BORROWED: the owner withdraws it before either the chrome or the view is destroyed. Replacing
-     *   the adopted chain also withdraws it (navigation chrome belongs to the picture that declared its overlay); a
-     *   composer that rebuilds a chain re-attaches its chrome after `setChain()`.
-     *
-     * @param chrome Navigation chrome to attach, or null to withdraw the current one.
-     */
-    void setNavigationChrome(rptr<ViewNavigationChrome> chrome);
-
-    /**
-     * @brief Gets the attached navigation chrome, or null.
-     *
-     * @return The borrowed navigation chrome, or null.
-     */
-    rptr<ViewNavigationChrome> navigationChrome() const noexcept;
-
-    /**
-     * @brief Gets whether this view currently has navigation chrome attached.
-     *
-     * @return true when navigation chrome is attached.
-     */
-    bool hasNavigationChrome() const noexcept;
 
   public:
     /** @brief Binds the engine this view renders through (borrowed through a weak handle; null detaches).

@@ -21,25 +21,26 @@ class ViewInputRegion;
  *
  * @details
  * - FOUR FACTS, FOUR OWNERS (`G1` `G2`): `base/window` states the events; this router decides ROUTING (which handler
- *   a press belongs to, and therefore which one receives the rest of the gesture); a `Tool` says what a gesture
- *   MEANS; `Picker` answers what is under a pixel. The view owns the result and any selection. Those change for
- *   different reasons, and only the last two are the product's business.
+ *   a press belongs to, and therefore which one receives the rest of the gesture); a `Tool` or `ViewInputRegion` says
+ *   what a gesture MEANS; `Picker` answers what is under a pixel. The view owns the result and any selection. Those
+ *   change for different reasons, and only the last two are the product's business.
  * - OWNERSHIP IS PER BUTTON (`G1` `G3` `G12`): every press is handed to exactly one handler, and that button's
  *   release - with the motion of the gesture it belongs to - returns to the same handler. A press inside the view's
  *   transient view input-region candidate (`pushEvent(event, region)`) is offered to that region first; otherwise the active
  *   tool is offered it. Its `Tool::Claim` decides the owner, and the router then applies the same rule for every
  *   click-like handler instead of each one copying a distance test:
- *   - `Claim::OnPress`: the button is captured. The tool receives every move, the release and the wheel; navigation
- *     receives nothing until that gesture ends (one gesture, one owner).
- *   - `Claim::OnRelease`: the button is provisional. A release within #kClickSlopPixels of it is the tool's click; the
- *     first move beyond that distance cancels the pending gesture (`Tool::CancelReason::Abandoned`) and hands the
+ *   - `Claim::OnPress`: the button is captured. The handler (tool or region) receives every move and the release, and
+ *     navigation receives nothing until that gesture ends (one gesture, one owner); a captured tool also gets the
+ *     wheel.
+ *   - `Claim::OnRelease`: the button is provisional. A release within #kClickSlopPixels of it is the handler's click;
+ *     the first move beyond that distance cancels the pending gesture (`Tool::CancelReason::Abandoned`) and hands the
  *     drag to navigation, replayed from the press pixel - so the gesture the user made is exactly the one navigation
  *     sees (`OrbitCameraManipulator` reads absolute positions).
  *   - `Claim::None`: the button is navigation's immediately - and `Nobody`'s when there is no manipulator, because a
  *     held button is a drag either way.
  * - A PRESS AND ITS RELEASE NEVER CROSS OWNERS (`G4`): the owner is recorded PER BUTTON, so a navigation drag on one
- *   button and a tool gesture on another can be in flight together, and each release goes back to the handler that was
- *   told about its press - neither swallows the other's release. A press nobody accepted is still a held button, so it
+ *   button and a tool/region gesture on another can be in flight together, and each release goes back to the handler
+ *   that was told about its press - neither swallows the other's release. A press nobody accepted is still a held button, so it
  *   is never offered to the tool as hover. `cancelGesture()` is the one door that ends both kinds of drag.
  * - THE SLOP LIVES HERE (`G1`): "a drag is not a click" is a routing rule every click-like tool shares, so it is one
  *   constant beside the arbitration instead of a number copied into each tool.
@@ -66,8 +67,9 @@ class ViewInputRegion;
  *   region it saw, so destroying the router - or the view that embeds it - calls no handler method. An owner with an
  *   activation or region attachment to end deactivates the tool or withdraws the region itself, while every
  *   participant is still whole.
- * - A TOOL'S CALLBACK MUST NOT CALL BACK INTO THIS ROUTER: a gesture ends by RETURNING from the call it was given,
- *   not by re-entering (a re-entered press would be arbitrated against a gesture that is still being ended).
+ * - A HANDLER'S CALLBACK (TOOL OR REGION) MUST NOT CALL BACK INTO THIS ROUTER: a gesture ends by RETURNING from the
+ *   call it was given, not by re-entering (a re-entered press would be arbitrated against a gesture that is still
+ *   being ended).
  *
  * @note
  * - A PICK IS NOT HERE: a tool asks `ToolContext::picker()`, so this type carries no camera and no scene.
@@ -156,9 +158,9 @@ class VN_GRAPHICS_API InputRouter {
      * @details
      * - This is the door a HOST uses for causes the event vocabulary cannot state: a surface that lost focus
      *   (`FocusLost`), a document whose content was replaced (`ContentChanged`). Nothing is committed.
-     * - The tool's gesture gets `Tool::onCancel(reason)`. When no tool gesture is running, a navigation drag in
-     *   flight is ended instead by handing the manipulator the release it will never receive - which is what keeps it
-     *   from steering the camera on later hover moves.
+     * - The active tool or region gesture gets its one `onCancel(reason)`, and every navigation drag in flight is ended
+     *   by handing the manipulator the release it will never receive - which is what keeps it from steering the camera
+     *   on later hover moves.
      * - A cancel also FORGETS the pointer state: the host is saying it no longer knows which buttons are down, and a
      *   hover switched off forever waiting for a release that may never arrive would be the worse answer.
      *
@@ -237,7 +239,7 @@ class VN_GRAPHICS_API InputRouter {
      *   together on different buttons without one swallowing the other's release.
      * - `Up` is "no press outstanding", so a held button always has an owner - `Nobody` included, because a press
      *   neither the tool nor navigation was told about is still a drag, never a hover (`C10`).
-     * - At most ONE button is a `ToolPending` / `ToolCaptured`: the tool holds one gesture at a time.
+     * - At most ONE button is `GesturePending` / `GestureCaptured`: tool and region share one gesture at a time.
      */
     enum class ButtonOwner : std::uint8_t
     {
@@ -283,6 +285,12 @@ class VN_GRAPHICS_API InputRouter {
     /** @brief Ends the in-flight tool gesture (if the tool owns it) with @p reason; region and navigation are untouched. */
     void endToolGesture(Tool::CancelReason reason);
 
+    /** @brief Records a press that armed a captured or release-claimed tool/region gesture. */
+    void startGesture(GestureKind kind, rptr<ViewInputRegion> region, const vn::windowing::MouseEvent& event, ButtonOwner owner);
+
+    /** @brief Delivers a release to the active gesture handler (the captured or click-terminating path). */
+    void deliverGestureRelease(const vn::windowing::MouseEvent& event);
+
     /** @brief Ends the in-flight gesture (tool or region) with @p reason; navigation is untouched. */
     void endGesture(Tool::CancelReason reason);
 
@@ -298,7 +306,7 @@ class VN_GRAPHICS_API InputRouter {
     /** @brief Clears the in-flight gesture kind and its region pointer. */
     void clearGesture() noexcept;
 
-    /** @brief Gets whether (@p x, @p y) lies beyond #kClickSlopPixels from the press that armed the tool's gesture. */
+    /** @brief Gets whether (@p x, @p y) lies beyond #kClickSlopPixels from the press that armed the gesture. */
     bool beyondSlop(double x, double y) const noexcept;
 
     /// The manipulator navigation's presses go to; borrowed, and it may be null (see N3).
@@ -315,7 +323,7 @@ class VN_GRAPHICS_API InputRouter {
     rptr<ViewInputRegion> hovered_region_ = nullptr;
     /// Who owns each held button, one slot per button: the whole routing state (see ButtonOwner).
     std::array<ButtonOwner, kButtonSlots> buttons_{};
-    /// The press that armed the tool's gesture: its pixel is what an abandoned click is replayed from.
+    /// The press that armed the gesture: its pixel is what an abandoned click is replayed from.
     vn::windowing::MouseEvent press_{};
     /// The last pointer position, so a lost surface can hand navigation the release it will never receive.
     double last_x_ = 0.0;

@@ -64,6 +64,31 @@ void InputRouter::cancelGestureHandler(Tool::CancelReason reason)
     }
 }
 
+void InputRouter::startGesture(GestureKind kind, rptr<ViewInputRegion> region, const vn::windowing::MouseEvent& event, ButtonOwner owner)
+{
+    gesture_kind_   = kind;
+    gesture_region_ = region;
+    setOwner(event.button, owner);
+    press_ = event;
+}
+
+void InputRouter::deliverGestureRelease(const vn::windowing::MouseEvent& event)
+{
+    switch (gesture_kind_) {
+    case GestureKind::Tool:
+        if (tool_ != nullptr) {
+            tool_->onRelease(event); // the commit, and the only terminal of this gesture
+        }
+        break;
+    case GestureKind::Region:
+        if (gesture_region_ != nullptr) {
+            gesture_region_->onRelease(event);
+        }
+        break;
+    case GestureKind::None: break;
+    }
+}
+
 void InputRouter::endGesture(Tool::CancelReason reason)
 {
     const vn::windowing::MouseButton button = gestureButton();
@@ -250,17 +275,20 @@ void InputRouter::onMove(const vn::windowing::MouseEvent& event, rptr<ViewInputR
         return;
     }
 
-    if (hovered_region_ != nullptr) {
-        const bool still_over = region != nullptr && region == hovered_region_ && region->contains(event.x, event.y);
-        if (!still_over) {
-            hovered_region_->onHoverLeave();
-            hovered_region_ = nullptr;
+    const bool over_region = region != nullptr && region->contains(event.x, event.y);
+    if (over_region) {
+        if (hovered_region_ != region) {
+            if (hovered_region_ != nullptr) {
+                hovered_region_->onHoverLeave();
+            }
+            hovered_region_ = region;
         }
-    }
-    if (region != nullptr && region->contains(event.x, event.y)) {
-        hovered_region_ = region;
         region->onMove(event);
         return; // pointer is over view region: the scene tool does not receive this hover
+    }
+    if (hovered_region_ != nullptr) {
+        hovered_region_->onHoverLeave();
+        hovered_region_ = nullptr;
     }
 
     if (tool_ != nullptr) {
@@ -288,16 +316,10 @@ void InputRouter::onPress(const vn::windowing::MouseEvent& event, rptr<ViewInput
     if (region != nullptr && region->contains(event.x, event.y)) {
         switch (region->onPress(event)) {
         case Tool::Claim::OnPress:
-            gesture_kind_   = GestureKind::Region;
-            gesture_region_ = region;
-            setOwner(event.button, ButtonOwner::GestureCaptured);
-            press_ = event;
+            startGesture(GestureKind::Region, region, event, ButtonOwner::GestureCaptured);
             return;
         case Tool::Claim::OnRelease:
-            gesture_kind_   = GestureKind::Region;
-            gesture_region_ = region;
-            setOwner(event.button, ButtonOwner::GesturePending);
-            press_ = event;
+            startGesture(GestureKind::Region, region, event, ButtonOwner::GesturePending);
             return;
         case Tool::Claim::None: break;
         }
@@ -306,16 +328,10 @@ void InputRouter::onPress(const vn::windowing::MouseEvent& event, rptr<ViewInput
     if (tool_ != nullptr && context_ != nullptr) {
         switch (tool_->onPress(event)) {
         case Tool::Claim::OnPress:
-            gesture_kind_   = GestureKind::Tool;
-            gesture_region_ = nullptr;
-            setOwner(event.button, ButtonOwner::GestureCaptured);
-            press_ = event;
+            startGesture(GestureKind::Tool, nullptr, event, ButtonOwner::GestureCaptured);
             return;
         case Tool::Claim::OnRelease:
-            gesture_kind_   = GestureKind::Tool;
-            gesture_region_ = nullptr;
-            setOwner(event.button, ButtonOwner::GesturePending);
-            press_ = event;
+            startGesture(GestureKind::Tool, nullptr, event, ButtonOwner::GesturePending);
             return;
         case Tool::Claim::None: break;
         }
@@ -339,19 +355,7 @@ void InputRouter::onRelease(const vn::windowing::MouseEvent& event)
     // drag ends when its own button is let go even if a gesture is armed or captured meanwhile.
     switch (held_by) {
     case ButtonOwner::GestureCaptured:
-        switch (gesture_kind_) {
-        case GestureKind::Tool:
-            if (tool_ != nullptr) {
-                tool_->onRelease(event); // the commit, and the only terminal of this gesture
-            }
-            break;
-        case GestureKind::Region:
-            if (gesture_region_ != nullptr) {
-                gesture_region_->onRelease(event);
-            }
-            break;
-        case GestureKind::None: break;
-        }
+        deliverGestureRelease(event);
         clearGesture();
         return;
     case ButtonOwner::GesturePending:
@@ -367,19 +371,7 @@ void InputRouter::onRelease(const vn::windowing::MouseEvent& event)
             }
             return;
         }
-        switch (gesture_kind_) {
-        case GestureKind::Tool:
-            if (tool_ != nullptr) {
-                tool_->onRelease(event); // the click the gesture armed
-            }
-            break;
-        case GestureKind::Region:
-            if (gesture_region_ != nullptr) {
-                gesture_region_->onRelease(event);
-            }
-            break;
-        case GestureKind::None: break;
-        }
+        deliverGestureRelease(event);
         clearGesture();
         return;
     case ButtonOwner::Navigation:

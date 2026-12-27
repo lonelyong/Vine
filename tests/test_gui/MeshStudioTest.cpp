@@ -733,6 +733,10 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
     ASSERT_NE(pipeline, nullptr) << "上屏之后查看器该给视图一条链";
     // 预设说的是"这条链有没有读数"（结构决定），读数在不在是链上的 pass 说了算。
     EXPECT_TRUE(control->viewerOptions().recipe.stats_overlay) << "查看器的 recipe 要带这个 HUD 档";
+    EXPECT_TRUE(control->viewerOptions().recipe.gizmo_overlay) << "左下角坐标轴与右上角方块并存";
+    EXPECT_TRUE(control->viewerOptions().recipe.view_cube_overlay) << "右上角 ViewCube 要声明";
+    EXPECT_TRUE(control->viewerOptions().style.show_gizmo);
+    EXPECT_TRUE(control->viewerOptions().style.show_view_cube);
 
     // 读数（内容对象）与画它的 pass 是两件事：可见性问 pass（enabled 是声明状态），内容归对象。两者都按配方公开的
     // 角色常量寻址（`vn::graphics::BuiltinPipeline::kStatsRole`），链上不再有按 overlay 命名的专用访问器。
@@ -764,19 +768,20 @@ TEST(MeshStudioTest, TheSceneCarriesItsOwnFrameRateReadout)
     EXPECT_TRUE(pipeline->setPassEnabled(stats_role, true).applied());
     EXPECT_TRUE(readout_pass->isEnabled());
 
-    // 关掉之后**重建**（预设加一个坐标轴 ⇒ 一条新链）不该把它偷偷点亮：重建读的是活着那条链的运行期选择。
+    // 关掉之后**重建**（配方换一个结构字段 ⇒ 一条新链）不该把它偷偷点亮：重建读的是活着那条链的运行期选择。
     vn::sptr<vn::graphics::PassChain> old_pipeline(pipeline); // 拿住它：地址会因为回收而被重用，比对象才作数
     // 关读数走 STYLE（记忆在 ViewStyle 里）：重建重放的是整份 style，不是"活链上碰巧关着的那个开关"。
     vn::appfw::gui::ViewStyle style = control->viewerOptions().style;
     style.show_stats                = false;
     ASSERT_TRUE(control->setStyle(style));
-    auto options          = control->viewerOptions().recipe;
-    options.gizmo_overlay = true;
+    auto options    = control->viewerOptions().recipe;
+    options.shadows = !options.shadows;
     ASSERT_TRUE(control->setRecipe(options)) << "结构变化 = 一次建链";
     auto rebuilt = scene_view->chain();
     ASSERT_NE(rebuilt, nullptr);
     ASSERT_NE(rebuilt, old_pipeline.get()) << "结构变了，链是新的";
-    EXPECT_TRUE(rebuilt->isPassEnabled(gizmo_role)) << "新要的坐标轴亮着";
+    EXPECT_TRUE(rebuilt->isPassEnabled(gizmo_role)) << "坐标轴仍然亮着";
+    EXPECT_TRUE(rebuilt->isPassEnabled(vn::String(vn::graphics::BuiltinPipeline::kViewCubeRole))) << "ViewCube 也仍然亮着";
     EXPECT_FALSE(rebuilt->isPassEnabled(stats_role)) << "使用者关掉的读数不许跟着重建回来";
     EXPECT_TRUE(rebuilt->setPassEnabled(stats_role, true).applied());
 

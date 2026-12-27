@@ -27,8 +27,8 @@ struct Viewer::Impl {
     /// THE CHAIN THIS VIEWER BUILT. Holding it is what answers "is the picture still mine" - a host chain adopted on
     /// the same view is a different object, so the recipe verbs refuse (2.7 / `N11`).
     sptr<vn::graphics::PassChain> chain;
-    /// The per-view interactive cube, created once and kept across chain rebuilds; its overlay and control are
-    /// registered only while this viewer owns a picture that declares and shows it.
+    /// The per-view interactive cube, created lazily when a recipe first declares it and kept across chain rebuilds;
+    /// its overlay and control are registered only while this viewer owns a picture that declares and shows it.
     sptr<vn::graphics::ViewCube> view_cube;
 
     mutable bool foreign_view_reported  = false;
@@ -210,14 +210,12 @@ struct Viewer::Impl {
         desc.gizmo.pixel_ratio                 = ratio;
         desc.fps.enabled                       = recipe.stats_overlay;
         desc.fps.pixel_ratio                   = ratio;
-        if (view_cube != nullptr) {
-            view_cube->setSourceCamera(view->camera());
-        }
         if (recipe.view_cube_overlay) {
+            if (view_cube == nullptr) {
+                view_cube = vn::make_shared<vn::graphics::ViewCube>();
+            }
+            view_cube->setSourceCamera(view->camera());
             desc.view_cube.cube = view_cube;
-        }
-        else {
-            desc.view_cube.cube = nullptr;
         }
         desc.camera                            = view->camera();
         desc.content                           = view->scene();
@@ -248,15 +246,7 @@ struct Viewer::Impl {
         return true;
     }
 
-    /**
-     * @brief Keeps the ViewCube navigation chrome attached exactly while this viewer's picture declares and shows its overlay.
-     *
-     * @details
-     * - The navigation chrome belongs to the cube this viewer owns and is attached through `SceneView`: it exists only while this
-     *   viewer owns the picture, the recipe declares the overlay, and the LIVE chain's leaf pass is enabled. A style
-     *   request that was refused, a rebuilt chain without the cube, or a host takeover therefore cannot leave
-     *   invisible chrome intercepting input.
-     */
+    /** @brief Withdraws this viewer's cube from the view when it is the attached navigation chrome. */
     void withdrawViewCubeChrome()
     {
         if (view != nullptr && view_cube != nullptr && view->navigationChrome() == view_cube.get()) {
@@ -264,13 +254,22 @@ struct Viewer::Impl {
         }
     }
 
+    /**
+     * @brief Keeps the ViewCube navigation chrome attached exactly while this viewer's picture declares and shows its overlay.
+     *
+     * @details
+     * - The navigation chrome belongs to the cube this viewer owns and is attached through `SceneView`: it exists only
+     *   while this viewer owns the picture, the recipe declares the overlay, and the LIVE chain's leaf pass is enabled.
+     *   A refused style change, a rebuilt chain without the cube, or a host takeover therefore cannot leave invisible
+     *   chrome intercepting input.
+     */
     void syncViewCubeChrome()
     {
         if (view == nullptr) {
             return;
         }
-        const bool active = view_cube != nullptr && recipe.view_cube_overlay && style.show_view_cube && ownsPicture() &&
-                            chain != nullptr && view->chain() == chain.get() &&
+        const bool active = view_cube != nullptr && recipe.view_cube_overlay && ownsPicture() && chain != nullptr &&
+                            view->chain() == chain.get() &&
                             chain->isPassEnabled(String(vn::graphics::BuiltinPipeline::kViewCubeRole));
         if (!active) {
             withdrawViewCubeChrome();
@@ -296,9 +295,7 @@ Viewer::Viewer(const sptr<vn::graphics::RenderEngine>& engine,
         // The area's view: registered from the start, but with no chain and no declaration - the first attach is
         // where the request becomes a picture (see takeArea), so a host that never touches the viewer pays no build
         // until there is an area to draw into.
-        d->view      = std::move(view);
-        d->view_cube = vn::make_shared<vn::graphics::ViewCube>();
-        d->view_cube->setSourceCamera(d->view->camera());
+        d->view = std::move(view);
     }
 }
 

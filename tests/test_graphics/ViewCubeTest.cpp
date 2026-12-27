@@ -12,6 +12,7 @@
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/FrameContext.hpp>
+#include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/InputRouter.hpp>
 #include <vine/graphics/OrbitCameraManipulator.hpp>
@@ -82,6 +83,19 @@ vn::sptr<vn::graphics::Camera> topViewSource()
     auto camera = vn::make_shared<vn::graphics::Camera>();
     camera->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
     return camera;
+}
+
+/// Maps a world point on the +Z face to pointer coordinates through the cube's own orthographic framing camera.
+std::pair<double, double> topViewPoint(const vn::graphics::ViewCube& cube, double world_x, double world_y)
+{
+    const auto   box    = cube.boxViewport();
+    const auto   window = cube.camera()->orthographicWindow();
+    const double half   = window.has_value() ? window->height() * 0.5 : 0.0;
+    if (!(half > 0.0)) {
+        return { 0.0, 0.0 };
+    }
+    return { static_cast<double>(box.x) + (world_x / half + 1.0) * 0.5 * static_cast<double>(box.width),
+             static_cast<double>(box.y) + (1.0 - world_y / half) * 0.5 * static_cast<double>(box.height) };
 }
 
 /// A recording manipulator for router tests (no camera is touched).
@@ -203,10 +217,10 @@ class RecordingViewRegion final : public vn::graphics::ViewInputRegion {
     vn::graphics::Tool::Claim onPress(const MouseEvent& event) override
     {
         presses.emplace_back(event.x, event.y);
-        if (event.button != MouseButton::Left) {
+        if (event.button != MouseButton::Left || !contains(event.x, event.y)) {
             return vn::graphics::Tool::Claim::None;
         }
-        return contains(event.x, event.y) ? vn::graphics::Tool::Claim::OnRelease : vn::graphics::Tool::Claim::None;
+        return capture_press ? vn::graphics::Tool::Claim::OnPress : vn::graphics::Tool::Claim::OnRelease;
     }
 
     void onMove(const MouseEvent& event) override
@@ -234,7 +248,8 @@ class RecordingViewRegion final : public vn::graphics::ViewInputRegion {
     std::vector<std::pair<double, double>>        moves;
     std::vector<std::pair<double, double>>        releases;
     std::vector<vn::graphics::Tool::CancelReason> cancels;
-    int                                           leaves = 0;
+    int                                           leaves        = 0;
+    bool                                          capture_press = false;
 };
 
 /// A navigation chrome wrapper that records attachment and delegates the input-region half to RecordingViewRegion.
@@ -457,6 +472,19 @@ TEST(OrbitCameraManipulatorTest, OrientToHandlesPolesRollAndOrthographicWindows)
     EXPECT_DOUBLE_EQ(window_after->top, window_before->top);
 }
 
+TEST(ViewCubeTest, FramingCameraIsAParallelProjectionThatContainsEveryCubeOrientation)
+{
+    auto cube = vn::make_shared<vn::graphics::ViewCube>();
+    EXPECT_EQ(cube->camera()->projectionType(), vn::graphics::Camera::ProjectionType::Orthographic);
+    EXPECT_FALSE(cube->camera()->fieldOfView().has_value()) << "a parallel projection has no perspective field of view";
+    const auto window = cube->camera()->orthographicWindow();
+    ASSERT_TRUE(window.has_value());
+    EXPECT_DOUBLE_EQ(window->width(), window->height());
+    EXPECT_DOUBLE_EQ(window->left, -window->right);
+    EXPECT_DOUBLE_EQ(window->bottom, -window->top);
+    EXPECT_GT(window->width() * 0.5, std::sqrt(3.0)) << "the square window contains the unit cube at every orientation";
+}
+
 TEST(ViewCubeTest, FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera)
 {
     auto cube   = vn::make_shared<vn::graphics::ViewCube>();
@@ -473,12 +501,21 @@ TEST(ViewCubeTest, FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera)
     EXPECT_NEAR(cube->camera()->up().x, 0.0, 1.0e-9);
     EXPECT_NEAR(cube->camera()->up().y, 0.6, 1.0e-9);
     EXPECT_NEAR(cube->camera()->up().z, 0.8, 1.0e-9);
+    EXPECT_EQ(cube->camera()->projectionType(), vn::graphics::Camera::ProjectionType::Orthographic);
+    const auto window_before = cube->camera()->orthographicWindow();
+    ASSERT_TRUE(window_before.has_value());
 
     // Changing the source camera's roll shows up on the next frame, not on the main camera.
     source->lookAt(Vec3d(3.0, 0.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, -0.8, 0.6));
     cube->onFrame(vn::graphics::FrameContext{});
     EXPECT_NEAR(cube->camera()->up().y, -0.8, 1.0e-9);
     EXPECT_NEAR(cube->camera()->up().z, 0.6, 1.0e-9);
+    const auto window_after = cube->camera()->orthographicWindow();
+    ASSERT_TRUE(window_after.has_value());
+    EXPECT_DOUBLE_EQ(window_after->left, window_before->left) << "mirroring preserves the cube's parallel framing window";
+    EXPECT_DOUBLE_EQ(window_after->right, window_before->right);
+    EXPECT_DOUBLE_EQ(window_after->bottom, window_before->bottom);
+    EXPECT_DOUBLE_EQ(window_after->top, window_before->top);
 }
 
 TEST(ViewCubeTest, BoxAnchorsTopRightAndHidesWhenTheAreaIsTooSmall)
@@ -490,7 +527,6 @@ TEST(ViewCubeTest, BoxAnchorsTopRightAndHidesWhenTheAreaIsTooSmall)
     EXPECT_EQ(box.height, vn::graphics::kViewCubeBoxSize);
     EXPECT_EQ(box.x, 800 - 16 - vn::graphics::kViewCubeBoxSize);
     EXPECT_EQ(box.y, 16);
-    EXPECT_DOUBLE_EQ(cube->camera()->aspect(), 1.0);
 
     cube->onSurfaceResized(100, 30);
     EXPECT_EQ(cube->boxViewport().width, 0);
@@ -511,39 +547,50 @@ TEST(ViewCubeTest, HitTestMapsTheVisibleFaceEdgeAndCornerToOneCell)
     cube->setBoxSize(vn::graphics::kViewCubeBoxSize);
     cube->onSurfaceResized(400, 300);
     cube->onFrame(vn::graphics::FrameContext{});
+    ASSERT_TRUE(cube->camera()->orthographicWindow().has_value());
 
-    // Top view of a 128 px box anchored at (256, 16): centre = (320, 80).
-    const auto centre = cube->cellAt(320.0, 80.0);
+    // Top view through the orthographic framing camera; world points map directly into the device-pixel box.
+    const auto centre_point = topViewPoint(*cube, 0.0, 0.0);
+    const auto centre       = cube->cellAt(centre_point.first, centre_point.second);
     ASSERT_TRUE(centre.has_value());
     EXPECT_EQ(*centre, (vn::graphics::ViewCubeCell{ 0, 0, 1 }));
 
-    // Off the centre but outside the edge band -> the +Z face.
-    const auto face = cube->cellAt(345.0, 80.0);
+    // Inside the central grid block -> the +Z face.
+    const auto face_point = topViewPoint(*cube, 0.5, 0.5);
+    const auto face       = cube->cellAt(face_point.first, face_point.second);
     ASSERT_TRUE(face.has_value());
     EXPECT_EQ(*face, (vn::graphics::ViewCubeCell{ 0, 0, 1 }));
 
-    // Near the right side -> the +X/+Z edge.
-    const auto edge = cube->cellAt(357.0, 80.0);
+    // In the right edge strip -> the +X/+Z edge.
+    const auto edge_point = topViewPoint(*cube, 0.9, 0.0);
+    const auto edge       = cube->cellAt(edge_point.first, edge_point.second);
     ASSERT_TRUE(edge.has_value());
     EXPECT_EQ(*edge, (vn::graphics::ViewCubeCell{ 1, 0, 1 }));
 
-    // Near the upper-right corner -> the +X/+Y/+Z corner.
-    const auto corner = cube->cellAt(357.0, 43.0);
+    // In the upper-right corner block -> the +X/+Y/+Z corner.
+    const auto corner_point = topViewPoint(*cube, 0.9, 0.9);
+    const auto corner       = cube->cellAt(corner_point.first, corner_point.second);
     ASSERT_TRUE(corner.has_value());
     EXPECT_EQ(*corner, (vn::graphics::ViewCubeCell{ 1, 1, 1 }));
 
     // Outside the box, or in the box corner where no cube ray hits -> no cell.
+    const auto box = cube->boxViewport();
     EXPECT_FALSE(cube->cellAt(0.0, 0.0).has_value());
-    EXPECT_FALSE(cube->cellAt(258.0, 18.0).has_value());
-    EXPECT_TRUE(cube->contains(345.0, 80.0));
+    EXPECT_FALSE(cube->cellAt(static_cast<double>(box.x) + 2.0, static_cast<double>(box.y) + 2.0).has_value());
+    EXPECT_TRUE(cube->contains(face_point.first, face_point.second));
     EXPECT_FALSE(cube->contains(0.0, 0.0));
 
     // Hover highlight is the same cell the hit test reports; leaving clears every patch.
-    cube->onMove(moveTo(345.0, 80.0));
+    cube->onMove(moveTo(face_point.first, face_point.second));
     EXPECT_EQ(cube->hoveredCell(), face);
     const auto* root = dynamic_cast<const vn::graphics::Group*>(cube->content()->root().get());
     ASSERT_NE(root, nullptr);
     ASSERT_EQ(root->children().size(), 1u + vn::graphics::kViewCubeCellCount);
+    const auto* body = dynamic_cast<const vn::graphics::Geometry*>(root->children().front().get());
+    ASSERT_NE(body, nullptr);
+    EXPECT_TRUE(body->hasBuffer(vn::graphics::Geometry::kColorLocation)) << "the coloured faces must upload their vertex colours";
+    EXPECT_GT(body->colorCount(), 0u);
+    EXPECT_GT(body->positionCount(), 6u * (4u + 8u * 4u)) << "every face carries a border frame and 3x3 grid strips above its fill";
     int visible_patches = 0;
     for (std::size_t i = 1; i < root->children().size(); ++i) {
         if (root->children()[i]->isVisible()) {
@@ -590,15 +637,18 @@ TEST(ViewCubeTest, ClickSubmitsTheReleaseCellAndPressDoesNotApplyAnything)
     cube->onFrame(vn::graphics::FrameContext{});
     RecordingViewNavigation navigation;
     cube->onAttach(navigation);
+    ASSERT_TRUE(cube->camera()->orthographicWindow().has_value());
+    const auto centre_point = topViewPoint(*cube, 0.0, 0.0);
+    const auto edge_point   = topViewPoint(*cube, 0.9, 0.0);
 
-    EXPECT_EQ(cube->onPress(pressAt(320.0, 80.0)), vn::graphics::Tool::Claim::OnRelease);
+    EXPECT_EQ(cube->onPress(pressAt(centre_point.first, centre_point.second)), vn::graphics::Tool::Claim::OnRelease);
     EXPECT_TRUE(navigation.orientations.empty()) << "press never changes the view";
-    EXPECT_EQ(cube->onPress(pressAt(320.0, 80.0, MouseButton::Right)), vn::graphics::Tool::Claim::None);
+    EXPECT_EQ(cube->onPress(pressAt(centre_point.first, centre_point.second, MouseButton::Right)), vn::graphics::Tool::Claim::None);
 
-    cube->onMove(moveTo(357.0, 80.0));
+    cube->onMove(moveTo(edge_point.first, edge_point.second));
     ASSERT_TRUE(cube->hoveredCell().has_value());
     EXPECT_EQ(*cube->hoveredCell(), (vn::graphics::ViewCubeCell{ 1, 0, 1 }));
-    cube->onRelease(releaseAt(357.0, 80.0));
+    cube->onRelease(releaseAt(edge_point.first, edge_point.second));
     ASSERT_EQ(navigation.orientations.size(), 1u);
     const auto expected = vn::graphics::viewCubeOrientation(vn::graphics::ViewCubeCell{ 1, 0, 1 });
     ASSERT_TRUE(expected.has_value());
@@ -606,7 +656,7 @@ TEST(ViewCubeTest, ClickSubmitsTheReleaseCellAndPressDoesNotApplyAnything)
     EXPECT_FALSE(cube->hoveredCell().has_value());
 
     // Cancellation clears hover without committing.
-    cube->onMove(moveTo(320.0, 80.0));
+    cube->onMove(moveTo(centre_point.first, centre_point.second));
     ASSERT_TRUE(cube->hoveredCell().has_value());
     cube->onCancel(vn::graphics::Tool::CancelReason::Escape);
     EXPECT_FALSE(cube->hoveredCell().has_value());
@@ -709,6 +759,32 @@ TEST(InputRouterViewRegionTest, WithdrawingRegionClearsHoverAndCancelsItsGesture
     EXPECT_TRUE(control.releases.empty()) << "the withdrawn chrome receives no release";
 }
 
+TEST(InputRouterViewRegionTest, CapturedRegionReceivesMovesAndRelease)
+{
+    RecordingManipulator      manipulator;
+    RecordingTool             tool;
+    NullToolContext           tool_context;
+    RecordingViewRegion       region;
+    vn::graphics::InputRouter router(&manipulator);
+    region.capture_press = true;
+    ASSERT_TRUE(router.activateTool(&tool, &tool_context));
+
+    router.pushEvent(moveTo(150.0, 50.0), &region);
+    ASSERT_EQ(region.moves.size(), 1u);
+    router.pushEvent(pressAt(150.0, 50.0), &region);
+    ASSERT_EQ(region.leaves, 1);
+    ASSERT_TRUE(router.isRegionGestureRunning());
+    router.pushEvent(moveTo(260.0, 50.0), &region);
+    router.pushEvent(releaseAt(260.0, 50.0), &region);
+    EXPECT_EQ(region.moves.size(), 2u);
+    EXPECT_EQ(region.releases.size(), 1u);
+    EXPECT_TRUE(region.cancels.empty());
+    EXPECT_FALSE(router.isRegionGestureRunning());
+    EXPECT_TRUE(tool.moves.empty());
+    EXPECT_TRUE(tool.releases.empty());
+    EXPECT_TRUE(manipulator.presses.empty());
+}
+
 TEST(ViewNavigationChromeSceneTest, SceneViewOwnsAttachmentAndChainReplacementWithdrawsChrome)
 {
     auto                      view = vn::make_shared<vn::graphics::SceneView>();
@@ -725,6 +801,13 @@ TEST(ViewNavigationChromeSceneTest, SceneViewOwnsAttachmentAndChainReplacementWi
     view->pushEvent(moveTo(150.0, 50.0));
     EXPECT_EQ(chrome.region.moves.size(), 1u);
 
+    // Replacing the chrome detaches the old one once and attaches the new one once.
+    RecordingNavigationChrome replacement;
+    view->setNavigationChrome(&replacement);
+    EXPECT_EQ(view->navigationChrome(), &replacement);
+    EXPECT_EQ(chrome.detaches, 1);
+    EXPECT_EQ(replacement.attaches, 1);
+
     // Replacing the adopted chain withdraws the chrome while it is still attached, once.
     auto engine = vn::make_shared<vn::graphics::RenderEngine>();
     view->setEngine(engine);
@@ -736,11 +819,13 @@ TEST(ViewNavigationChromeSceneTest, SceneViewOwnsAttachmentAndChainReplacementWi
     view->setChain(chain);
     EXPECT_EQ(view->navigationChrome(), nullptr);
     EXPECT_FALSE(view->hasNavigationChrome());
+    EXPECT_EQ(replacement.detaches, 1);
     EXPECT_EQ(chrome.detaches, 1);
 
     // A chrome the view no longer holds is not offered after a chain replacement.
     view->pushEvent(moveTo(150.0, 50.0));
     EXPECT_EQ(chrome.region.moves.size(), 1u);
+    EXPECT_EQ(replacement.region.moves.size(), 0u);
 }
 
 TEST(ViewCubeSceneTest, ClickThroughSceneViewOrientsTheCurrentManipulator)

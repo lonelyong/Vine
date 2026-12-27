@@ -607,7 +607,9 @@ TEST(RobotStudioTest, ThePictureCarriesTheCornerAxisGizmo)
     ASSERT_NE(nullptr, view);
     const vn::appfw::gui::ViewerOptions options = view->renderControl()->viewerOptions();
     EXPECT_TRUE(options.recipe.gizmo_overlay) << "the recipe declares the corner axis HUD";
-    EXPECT_TRUE(options.style.show_gizmo) << "the declared overlay is shown, not merely present";
+    EXPECT_TRUE(options.style.show_gizmo) << "the declared axis overlay is shown, not merely present";
+    EXPECT_TRUE(options.recipe.view_cube_overlay) << "the recipe also declares the top-right ViewCube";
+    EXPECT_TRUE(options.style.show_view_cube) << "both orientation HUDs are shown";
 }
 
 TEST(RobotStudioTest, ThePictureCarriesAFrameRateReadout)

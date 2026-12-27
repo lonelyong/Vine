@@ -125,11 +125,11 @@ are business logic.
 ### 2.11 The ViewCube is one per viewer, not one per recipe build (`G14`, `G4`)
 
 - What: `PipelineRecipe::view_cube_overlay` states whether the picture HAS the interactive cube;
-  `ViewStyle::show_view_cube` states whether it SHOWS. `Viewer` creates one `ViewCube` per view, keeps it across chain
-  rebuilds, passes it to `BuiltinPipelineDesc::view_cube` (the builder only declares its overlay), and syncs
-  `SceneView::setNavigationChrome()` after every build/style/release. The chrome is attached only while this viewer owns
-  the picture, the recipe declares the cube, and the LIVE chain's `view_cube` leaf pass is enabled; `Viewer` calls
-  `syncViewCubeChrome()` which attaches or withdraws through `SceneView`.
+  `ViewStyle::show_view_cube` states whether it SHOWS. `Viewer` creates one `ViewCube` lazily when a recipe first
+  declares the overlay, keeps it across chain rebuilds, passes it to `BuiltinPipelineDesc::view_cube` (the builder only
+  declares its overlay), and syncs `SceneView::setNavigationChrome()` after every build/style/release. The chrome is
+  attached only while this viewer owns the picture, the recipe declares the cube, and the LIVE chain's `view_cube` leaf
+  pass is enabled; `Viewer` calls `syncViewCubeChrome()` which attaches or withdraws through `SceneView`.
 - Why: the cube's chrome identity must survive a recipe rebuild; an overlay recreated with its chain (the passive
   `AxisGizmo` pattern) would leave the view attached to an old object or lose the attachment. Gating on the live pass,
   not the requested style, keeps a refused style change from leaving an invisible chrome intercepting input.

@@ -93,6 +93,34 @@ void sphericalFromDirection(const Vec3d& dir, double& yaw, double& pitch)
 }
 
 /**
+ * @brief Returns the azimuth that places the level up along @p up at a world-up pole.
+ *
+ * @param eye_direction Unit direction from the orbit centre towards the eye.
+ * @param up            Camera up at that pole.
+ * @return The pole azimuth in radians.
+ */
+double poleAzimuthYaw(const Vec3d& eye_direction, const Vec3d& up) noexcept
+{
+    return eye_direction.z >= 0.0 ? std::atan2(-up.x, -up.y) : std::atan2(up.x, up.y);
+}
+
+/**
+ * @brief Returns the roll about the view axis that turns the level up into @p up.
+ *
+ * @param eye_direction Unit direction from the orbit centre towards the eye.
+ * @param yaw           Yaw matching @p eye_direction.
+ * @param pitch         Pitch matching @p eye_direction.
+ * @param up            Unit camera up.
+ * @return The signed roll in radians.
+ */
+double rollTowardUp(const Vec3d& eye_direction, double yaw, double pitch, const Vec3d& up) noexcept
+{
+    const Vec3d level_up = viewUp(yaw, pitch);
+    const Vec3d view_fwd = -eye_direction;
+    return std::atan2(level_up.cross(up).dot(view_fwd), level_up.dot(up));
+}
+
+/**
  * @brief Returns the camera up direction perpendicular to @p forward.
  *
  * @details
@@ -564,28 +592,19 @@ bool OrbitCameraManipulator::orientTo(const ViewOrientation& orientation)
         return false;
     }
 
-    const Vec3d  direction = orientation.eye_direction;
-    const double pitch     = std::asin(std::clamp(direction.z, -1.0, 1.0));
+    const Vec3d& direction = orientation.eye_direction;
     double       yaw       = 0.0;
-    if (std::hypot(direction.x, direction.y) > 1e-6) {
-        yaw = std::atan2(direction.x, direction.y);
+    double       pitch     = 0.0;
+    sphericalFromDirection(direction, yaw, pitch);
+    if (std::hypot(direction.x, direction.y) <= 1e-6) {
+        // At a world-up pole the azimuth comes from the requested up, keeping a top/bottom click from twisting the
+        // picture by 180 degrees.
+        yaw = poleAzimuthYaw(direction, orientation.up);
     }
-    else {
-        // At a world-up pole the azimuth is read from the requested up, using the same convention as
-        // syncFromCamera(): the level up at the pole is (-sin yaw, -cos yaw) for the top and the opposite for the
-        // bottom. This is what keeps a top/bottom click from twisting the picture by 180 degrees.
-        const Vec3d& pole_up = orientation.up;
-        yaw = direction.z >= 0.0 ? std::atan2(-pole_up.x, -pole_up.y) : std::atan2(pole_up.x, pole_up.y);
-    }
-
-    const Vec3d  view_forward = -direction;
-    const Vec3d  level_up     = viewUp(yaw, pitch);
-    const Vec3d  target_up    = orientation.up;
-    const double roll         = std::atan2(level_up.cross(target_up).dot(view_forward), level_up.dot(target_up));
 
     yaw_   = yaw;
     pitch_ = pitch;
-    roll_  = roll;
+    roll_  = rollTowardUp(direction, yaw, pitch, orientation.up);
     apply();
     return true;
 }
@@ -922,28 +941,19 @@ void OrbitCameraManipulator::syncFromCamera()
     if (d > 1e-9) {
         distance_       = d;
         const Vec3d dir = offset / d;
-        pitch_          = std::asin(std::clamp(dir.z, -1.0, 1.0));
-        // Near a pole the azimuth is ill defined, but the picture's up still
-        // carries it: the level up at the pole is (-sin yaw, -cos yaw) for the
-        // top and (sin yaw, cos yaw) for the bottom. Reading the yaw from the
-        // up keeps a top view's orientation (the default camera looks straight
-        // down with up +Y) instead of imposing the yaw=0 frame and turning the
-        // picture 180 degrees.
+        double      yaw = 0.0;
+        sphericalFromDirection(dir, yaw, pitch_);
+        // Near a pole the azimuth is ill defined, but the picture's up still carries it: reading the yaw from the up
+        // keeps a top view's orientation (the default camera looks straight down with up +Y) instead of imposing the
+        // yaw=0 frame and turning the picture 180 degrees.
+        const Vec3d cam_up = cam->up().normalized();
         if (std::hypot(dir.x, dir.y) > 1e-4) {
-            yaw_ = std::atan2(dir.x, dir.y);
+            yaw_ = yaw;
         }
-        else {
-            const Vec3d cam_up = cam->up().normalized();
-            if (std::hypot(cam_up.x, cam_up.y) > 1e-9) {
-                yaw_ = dir.z >= 0.0 ? std::atan2(-cam_up.x, -cam_up.y) : std::atan2(cam_up.x, cam_up.y);
-            }
+        else if (std::hypot(cam_up.x, cam_up.y) > 1e-9) {
+            yaw_ = poleAzimuthYaw(dir, cam_up);
         }
-        // Roll: the signed rotation about the forward (eye -> centre) axis
-        // that takes the level no-roll up (viewUp) to the camera's actual up.
-        const Vec3d view_fwd = -dir;
-        const Vec3d level_up = viewUp(yaw_, pitch_);
-        const Vec3d cam_up   = cam->up().normalized();
-        roll_                = std::atan2(level_up.cross(cam_up).dot(view_fwd), level_up.dot(cam_up));
+        roll_ = rollTowardUp(dir, yaw_, pitch_, cam_up);
     }
 }
 

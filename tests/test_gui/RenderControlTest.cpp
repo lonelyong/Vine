@@ -1086,6 +1086,9 @@ TEST(RenderControlTest, TheViewerKeepsOneViewCubeAndGatesItsControlByLiveVisibil
     ASSERT_NE(viewer, nullptr);
     ASSERT_NE(view, nullptr);
     EXPECT_FALSE(view->hasNavigationChrome());
+    ASSERT_NE(view->chain(), nullptr);
+    EXPECT_EQ(view->chain()->overlayContent(vn::graphics::BuiltinPipeline::kViewCubeRole), nullptr)
+      << "the default recipe declares no ViewCube";
 
     vn::appfw::gui::PipelineRecipe wanted;
     wanted.view_cube_overlay = true;

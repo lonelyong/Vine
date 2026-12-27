@@ -684,8 +684,9 @@ inline void MeshRenderView::buildScene()
         pending |= selection_.clearNodeSelection();
     }
 
-    // Frame-rate readout and the interactive ViewCube stay recipe fields.
+    // Frame-rate readout, axis gizmo and the interactive ViewCube stay recipe fields.
     vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
+    recipe.gizmo_overlay                  = true;
     recipe.stats_overlay                  = true;
     recipe.view_cube_overlay              = true;
     control_->setRecipe(recipe);

@@ -471,6 +471,20 @@ TEST(BrepStudioTest, HiddenPlacementsAreNotPickableAndBecomePickableWhenShown)
     EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
 }
 
+TEST(BrepStudioTest, ThePictureCarriesTheAxisGizmoViewCubeAndReadout)
+{
+    BrepStudioFixture fixture;
+    ASSERT_NE(fixture.open(makeBoxScene(1)), nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    const auto options = fixture.view_->renderControl()->viewerOptions();
+    EXPECT_TRUE(options.recipe.gizmo_overlay) << "the bottom-left axis gizmo stays declared";
+    EXPECT_TRUE(options.recipe.view_cube_overlay) << "the top-right ViewCube is declared too";
+    EXPECT_TRUE(options.recipe.stats_overlay);
+    EXPECT_TRUE(options.style.show_gizmo);
+    EXPECT_TRUE(options.style.show_view_cube);
+    EXPECT_TRUE(options.style.show_stats);
+}
+
 TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains)
 {
     BrepStudioFixture fixture;

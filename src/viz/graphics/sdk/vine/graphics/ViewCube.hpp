@@ -106,6 +106,10 @@ VN_GRAPHICS_API std::optional<ViewOrientation> viewCubeOrientation(ViewCubeCell 
  *   `ViewOrientation` through the `ViewNavigation` bound at `onAttach()` and forwards it to
  *   `CameraManipulator::orientTo()`. The cube stores no second camera orientation and never writes the main camera
  *   itself.
+ * - PARALLEL PRESENTATION: the private framing camera is an ORTHOGRAPHIC square camera whose window contains the
+ *   unit cube at every orientation, so the cube reads as a clean parallel-projection diagram rather than a
+ *   perspective-distorted solid. Its six faces carry a dark border frame, a 3x3 cell grid at the hit band and a
+ *   stroke axis letter; each cell's hover highlight paints its block on the adjacent faces it touches.
  * - HIT TEST AND HIGHLIGHT ARE ONE ANSWER: `cellAt()` uses the framing camera that draws the cube and returns the
  *   cell under a pointer position; `onMove` highlights exactly that cell, and `onRelease` submits the cell under the
  *   release point. Pressing does not change anything.
@@ -181,6 +185,10 @@ class VN_GRAPHICS_API ViewCube : public Object, public FrameUpdate, public ViewN
     /**
      * @brief Gets the private framing camera that draws the cube (shared ownership with the cube).
      *
+     * @details
+     * - The camera is ORTHOGRAPHIC and framed by a square window wide enough to contain the unit cube at every
+     *   orientation; the HUD pass states it as its camera and the hit test casts through it.
+     *
      * @return The framing camera; the HUD pass states it as its camera.
      */
     sptr<Camera> camera() const;
@@ -219,9 +227,10 @@ class VN_GRAPHICS_API ViewCube : public Object, public FrameUpdate, public ViewN
      * @brief Resolves the cell under a pointer position in the input unit (logical surface pixels).
      *
      * @details
-     * - The ray is built from the cube's framing camera - the same orientation the HUD pass draws - at the
-     *   normalised position inside `boxViewport()`. The cube is the unit cube `[-1, 1]³`; the nearest surface hit
-     *   is classified by how close its coordinates are to the cube edges/corners (a screen-space click band).
+     * - The ray is built from the cube's framing camera - the same orthographic projection the HUD pass draws - at
+     *   the normalised position inside `boxViewport()`. The cube is the unit cube `[-1, 1]³`; the nearest surface hit
+     *   is classified by how close its coordinates are to the cube edges/corners, at the same band the drawn 3x3
+     *   cell grid marks.
      * - A pointer outside the box, an empty box, or a missing hit answers `std::nullopt`.
      *
      * @param x Pointer x in the host input unit (the unit of onSurfaceResized and pointer events).
@@ -260,8 +269,12 @@ class VN_GRAPHICS_API ViewCube : public Object, public FrameUpdate, public ViewN
     /**
      * @brief Declines non-left buttons and arms a release-claimed click for the left button.
      *
+     * @details
+     * - The router offers a press only when `contains()` is true, so every press that reaches this callback starts
+     *   inside the interactive rectangle.
+     *
      * @param event The press event.
-     * @return `Claim::OnRelease` for a left press on a cell, otherwise `Claim::None`.
+     * @return `Claim::OnRelease` for the left button, otherwise `Claim::None`.
      */
     Tool::Claim onPress(const vn::windowing::MouseEvent& event) override;
 
@@ -310,12 +323,10 @@ class VN_GRAPHICS_API ViewCube : public Object, public FrameUpdate, public ViewN
     /// Rebuilds and shows only the highlight patch for @p cell (or hides every patch for no cell).
     void applyHoverVisual();
 
-    /// Owned framing camera (shared with the HUD pass declaration).
+    /// Owned orthographic framing camera (shared with the HUD pass declaration).
     sptr<Camera> camera_;
     /// Owned HUD content scene.
     sptr<Scene> content_;
-    /// The cube body geometry (six coloured faces).
-    sptr<Geometry> body_;
     /// The 26 highlight patches, in `viewCubeCells()` order.
     std::array<sptr<Geometry>, kViewCubeCellCount> highlights_{};
     /// The light rig shading the cube; the key light follows the camera so the visible faces stay readable.
