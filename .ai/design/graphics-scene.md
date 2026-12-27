@@ -1,7 +1,7 @@
 # graphics scene graph: nodes, state, collection, layers, picking
 
 > **Status**: current (the relation between collection and snapshots is in `graphics-threading.md` §2.2; the backface-culling pass override, §2.13 / §4.2, is specified 2026-12-21 and landed with `T119`)
-> **Last verified**: 2026-12-21
+> **Last verified**: 2026-12-27
 > **Scope**: strict tree, state folding, collection memo, layers and picking.
 > **Sources**: `Node.hpp` / `Group.hpp` / `StateNode.hpp` / `RenderState.hpp` / `StateResolution.hpp` /
 > `Scene.hpp` / `Camera.hpp` / `RayIntersection.hpp`; the derived half lives in `src/viz/graphics/src/ScenePublisher.hpp`.
@@ -186,7 +186,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 
 | # | Feature | Notes |
 |---|---|---|
-| F24 | Ray | One answer, one implementation: `CameraSnapshot::screenRay` unprojects both ends of the pixel at the projection's own two clip ends, so an orthographic ray starts on the NEAR plane and reaches what the picture shows (and a perspective one starts at the eye). `Camera::screenToWorldRay` is the live camera's convenience for the same call (`CameraSnapshot::of(*this).screenRay`), so the two cannot give a pixel two different origins. A pointer names a PIXEL, so a pick goes through its centre (`index + 0.5`). |
+| F24 | Ray | One answer, one implementation: `CameraSnapshot::screenRay` unprojects both ends of the pixel at the projection's own two clip ends, so an orthographic ray starts on the NEAR plane and reaches what the picture shows (and a perspective one starts at the eye). `Camera::screenToWorldRay` is the live camera's convenience for the same call (`CameraSnapshot::of(*this).screenRay`), so the two cannot give a pixel two different origins. A pointer names a PIXEL, so a pick goes through its centre (`index + 0.5`). The ray is unprojected in VIEW SPACE through `projection` and placed in the world by the affine inverse of `view` - never by inverting `projection * view` as one matrix (N12, §6.3). |
 | F25 | Scene query | `RayIntersection::intersectScene` / `intersectSceneAll` for triangles and `intersectSceneLine` for generic line segments; a hidden scene (`Scene::isVisible`) and a hidden or fully faded subtree are not picked - the same gates collection applies. |
 | F26 | Hit identity | `geometry + primitiveIndex + instanceIndex`; triangle topologies only (list / strip / fan, `isTriangleTopology`). |
 | F27 | Mask | The same layer rule as collection; containers are not culled by the mask. |
@@ -280,6 +280,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | N9 | The root must still be a root: `setRoot` detaches a node that is already under another Group; once the root is adopted by `Group::addChild`, that scene's collection and bounding box are empty, and the memo from before the adoption is not reused. |
 | N10 | Transparent order is an object-level approximation: the order key takes the quantised camera-space depth of the **world box centre** (without a box it falls back to the matrix origin), and does not handle per-fragment / self-intersection / several layers at one centre; before relying on it confirm the content does not overlap, otherwise use `drawOrder` or split geometry. |
 | N11 | The layer-union cache uses a **process-level** epoch (`detail::g_layer_epoch`): a layer / structure edit in any scene makes every scene recompute its own layer union once at its next walk. Layer edits are authoring-time operations, the recompute happens only at the next walk, and a stale cache is never used to cull wrongly; if the walk cost becomes visible while several documents are edited at once, switch to a per-root-subtree epoch (record the measurement first, `G10`). |
+| N12 | A pixel ray is unprojected in view space through `projection` (clip -> view) and mapped to the world by the affine inverse of `view` (direction through its linear part, perspective origin `eye`, orthographic origin the near-plane point); it never inverts `projection * view` or subtracts world points to get a direction (§6.3). |
 
 ## 6. Caveats and Traps
 
@@ -294,6 +295,12 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 - How it fails: platform differences are written into the engine/application layer, and every platform change forks everywhere.
 - How to detect it: an "if Windows/X11 then …" branch appears.
 - How to prevent it: platform facts stay in the backend, the engine consumes only compiled frame values.
+
+### 6.3 A pixel ray is unprojected in two spaces
+
+- How it fails: inverting `projection * view` as one 4x4 puts the camera's world translation in the projective matrix's last column; with a CAD model far from the origin (`brepstudio` crash: camera at ~1e18) that column quantizes the projection's depth term away in the product and makes the matrix library's Hadamard test refuse it, so `screenRay` answers nullopt and `Camera::screenToWorldRay` throws `bad_optional_access` out of a scroll handler.
+- How to detect it: any code that composes `projection * view` (a projection with an affine world transform) before inverting, or subtracts two ~1e18 world points to obtain a direction.
+- How to prevent it: unproject the pixel through `projection` alone in view space, choose the near/far ends and direction there, then map the direction and origin with the affine inverse of `view`; never invert the product and never derive a direction from world points.
 
 ## 7. Rejected Options
 
@@ -318,6 +325,7 @@ such accessor" was the defect that recorded this (review 18 `Y12`).
 | T6 | Transparent order: two transparent objects whose local coordinates are far from the origin have a command order consistent with their bounding boxes' distance (the current gap is `../bugs/graphics-transparent-sort-uses-origin.md`). |
 | T7 | Face orientation under a placement: a mirrored draw is the AUTHORED front to both readers — `VkContentDrawTest.TheFragmentStageSeesTheSdksFrontFace` (front, authored back, both cull directions, each with and without a mirror) and `VkContentDrawTest.AMirroredPlacementIsLitAsItsUnmirroredTwin` (a lit mirror image, against an unlit control). The derivation is device-free: `DrawItemTest.AMirroredPlacementReversesTheAuthoredWinding`, `VkStateMappingTest.TheFrontFaceStatesTheSdksCounterClockwiseRule`. |
 | T8 | The pass culling override folds at the override end of the priority table (beats content and the default; unset leaves the content's word) | `PassStateTest.ThePassCullOverrideBeatsContentAndTheDefaultAndUnsetLeavesContent`, `PassChainTest.AModeAndTheRowsBesideItAreOneStatement`, `VkContentDrawTest.ABackfaceCullingPassOverrideBeatsTheContentAuthoredCullMode` |
+| T9 | A pixel ray keeps its direction at machine precision when the camera sits far from the world origin: a perspective camera at ~1e18 answers the same directions as its origin twin, and the wheel over it zooms without throwing | `CameraSnapshotTest.AFarFromOriginPerspectiveStillAnswersItsRay`, `CameraManipulatorTest.TheWheelStillZoomsWhenTheContentSitsFarFromTheOrigin` |
 
 ## 9. Status and Evolution
 

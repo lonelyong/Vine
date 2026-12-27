@@ -2015,6 +2015,30 @@ TEST(CameraManipulatorTest, WheelZoomsByARatioAndNotByALength)
     EXPECT_NEAR(twenty.travel, 2.0 * ten.travel, 1e-9) << "and the world step is proportional to the scale";
 }
 
+TEST(CameraManipulatorTest, TheWheelStillZoomsWhenTheContentSitsFarFromTheOrigin)
+{
+    // THE REPORTED CRASH: the wheel resolves its anchor through Camera::screenToWorldRay, and with the camera at
+    // ~1e18 world coordinates the ray came back empty and `.value()` threw out of the scroll handler.
+    auto        cam = vn::make_shared<Camera>();
+    const Vec3d centre(1.0e18, 0.0, 0.0);
+    cam->setPerspective(45.0, 1.0, 10000.0);
+    cam->setAspect(1.5);
+    cam->lookAt(centre + Vec3d(0.0, 0.0, 100.0), centre, Vec3d(0.0, 1.0, 0.0));
+
+    Scene                  scene;
+    OrbitCameraManipulator manip(cam.get(), &scene);
+    manip.onResize(vn::windowing::ResizeEvent{ 800, 600 });
+    const double before = manip.orbitDistance();
+
+    vn::windowing::ScrollEvent scroll;
+    scroll.deltaY = 1.0; // one notch toward the user: zoom in
+    scroll.x      = 400.0;
+    scroll.y      = 300.0;
+    EXPECT_NO_THROW(manip.onScroll(scroll));
+    EXPECT_LT(manip.orbitDistance(), before);
+    EXPECT_NEAR((cam->eye() - cam->target()).length(), manip.orbitDistance(), 1e-9);
+}
+
 TEST(CameraManipulatorTest, WheelKeepsThePickedPointWhereItWasUnlessDollyToCursorIsOff)
 {
     // The pointer names a pixel whose ray meets the model OFF the view axis, so "the picked point keeps its screen
@@ -15389,6 +15413,54 @@ TEST(CameraSnapshotTest, TheSnapshotsRayIsTheCamerasOwnRay)
     EXPECT_FALSE(CameraSnapshot{}.screenRay(Vec2d(0.5, 0.5)).has_value());
 }
 
+TEST(CameraSnapshotTest, AFarFromOriginPerspectiveStillAnswersItsRay)
+{
+    // A VALID CAMERA FAR FROM THE ORIGIN STILL ANSWERS ITS PIXEL: a CAD part can bake world coordinates that place
+    // the camera ~1e18 from the origin. The pixel ray is unprojected through the projection in view space and only
+    // then mapped to the world by the view's inverse; inverting projection * view failed the Hadamard test (and lost
+    // the projection's depth term to the translation's rounding), so screenRay() answered nullopt and
+    // screenToWorldRay() threw bad_optional_access on a wheel.
+    auto        camera = vn::make_shared<Camera>();
+    const Vec3d centre(1.0e18, 0.0, 0.0);
+    camera->setPerspective(45.0, 1.0, 10000.0);
+    camera->setAspect(1.5);
+    camera->lookAt(centre + Vec3d(0.0, 0.0, 100.0), centre, Vec3d(0.0, 1.0, 0.0));
+
+    const CameraSnapshot picture = CameraSnapshot::of(*camera);
+    const std::optional<vn::geom::spatial::Rayd> ray = picture.screenRay(Vec2d(0.5, 0.5));
+    ASSERT_TRUE(ray.has_value()) << "a valid perspective camera far from the origin still gives its pixel ray";
+    const Vec3d expected = (camera->target() - camera->eye()).normalized();
+    EXPECT_NEAR(ray->direction.x, expected.x, 1e-12);
+    EXPECT_NEAR(ray->direction.y, expected.y, 1e-12);
+    EXPECT_NEAR(ray->direction.z, expected.z, 1e-12);
+    EXPECT_DOUBLE_EQ(ray->origin.x, camera->eye().x) << "a perspective ray starts at the eye";
+    EXPECT_DOUBLE_EQ(ray->origin.y, camera->eye().y);
+    EXPECT_DOUBLE_EQ(ray->origin.z, camera->eye().z);
+
+    // The live camera's convenience call is that same ray and must not throw.
+    const vn::geom::spatial::Rayd own = camera->screenToWorldRay(Vec2d(0.5, 0.5));
+    EXPECT_DOUBLE_EQ(own.direction.x, ray->direction.x);
+    EXPECT_DOUBLE_EQ(own.direction.y, ray->direction.y);
+    EXPECT_DOUBLE_EQ(own.direction.z, ray->direction.z);
+
+    // The same camera at the origin: a pixel's DIRECTION is a fact of the camera's orientation, not of where the world
+    // origin sits, so both cameras must answer the same direction to machine precision (a world-point subtraction at
+    // 1e18 loses about 1e-4 of it). Off-centre pixels exercise the view-space direction, not only the centre axis.
+    auto twin = vn::make_shared<Camera>();
+    twin->setPerspective(45.0, 1.0, 10000.0);
+    twin->setAspect(1.5);
+    twin->lookAt(Vec3d(0.0, 0.0, 100.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
+    const CameraSnapshot twin_picture = CameraSnapshot::of(*twin);
+    for (const Vec2d screen01 : { Vec2d(0.5, 0.5), Vec2d(0.9, 0.1), Vec2d(0.1, 0.9) }) {
+        const std::optional<vn::geom::spatial::Rayd> far_ray  = picture.screenRay(screen01);
+        const std::optional<vn::geom::spatial::Rayd> twin_ray = twin_picture.screenRay(screen01);
+        ASSERT_TRUE(far_ray.has_value());
+        ASSERT_TRUE(twin_ray.has_value());
+        EXPECT_NEAR(far_ray->direction.x, twin_ray->direction.x, 1e-12);
+        EXPECT_NEAR(far_ray->direction.y, twin_ray->direction.y, 1e-12);
+        EXPECT_NEAR(far_ray->direction.z, twin_ray->direction.z, 1e-12);
+    }
+}
 TEST(CameraSnapshotTest, AnOrthographicPicturePicksWhatItShows)
 {
     // a pick ray from the PRESENTED picture must reach the geometry the picture shows. The defect this

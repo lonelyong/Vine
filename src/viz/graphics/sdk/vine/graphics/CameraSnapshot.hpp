@@ -64,12 +64,15 @@ struct VN_GRAPHICS_API CameraSnapshot {
      *   orthographic one has no eye on it, so it starts where the pixel crosses the NEAR plane, which is why a pick
      *   through it reaches geometry at any depth the picture shows. No device clip convention (reverse-Z, near at 1)
      *   is read here: a snapshot never carries one.
+     * - Unprojection runs in view space: the projection maps clip <-> view and the view's affine inverse maps the
+     *   view-space direction and origin to the world. `projection * view` is never inverted as one matrix - its
+     *   translation column would make a camera far from the world origin numerically rank-deficient.
      *
      * @param screen01 The point in NORMALISED picture coordinates - 0..1 across it, x right and y DOWN, which is the
      *                 convention a window pointer arrives in (not OpenGL's y-up clip space).
      * @return The world-space ray (origin and unit direction), or nullopt when this snapshot holds no camera
-     *         (see @ref present), or when its projection collapses the picture to a point (a degenerate shape:
-     *         there is no ray to give).
+     *         (see @ref present), or when its view or projection cannot be inverted or the unprojected pixel
+     *         collapses to a point (a degenerate shape: there is no ray to give).
      */
     std::optional<vn::geom::spatial::Rayd> screenRay(const vn::math::Vec2d& screen01) const;
 };

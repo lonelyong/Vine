@@ -113,6 +113,18 @@
 - **Pointer queries are answered against "the frame the user saw"** (N17): `RenderEngine::presentedCamera()` publishes the camera snapshot of the frame that was answered,
   `SceneView::setPresentedCamera` hands it to the manipulator, and `OrbitCameraManipulator::makeScreenRay` prefers it; with no published value it falls back to
   the current camera (static picture / inline). One pixel → a world ray is `CameraSnapshot::screenRay` (back-project both ends; perspective and orthographic use the same path).
+- **A pixel ray is unprojected in view space, never through the inverse of `projection * view` (2026-12-27).**
+  `CameraSnapshot::screenRay` used `(projection * view).inverted()`; the last column of `projection * view` is the
+  camera's world translation, so with a model far from the world origin (`brepstudio` crash dump: target ~1e18,
+  distance ~1e3) that column both quantizes the projection's depth term away in the product and drives the Hadamard
+  ratio to `6.1e-17` (floor `16 epsilon = 3.55e-15`), so `invert()` refuses, `inverted()` returns the product
+  unchanged, `screenRay` answers nullopt and `Camera::screenToWorldRay` throws `bad_optional_access` out of
+  `OrbitCameraManipulator::onScroll`. It now unprojects the two clip ends through `projection`'s inverse into VIEW
+  space, builds the unit direction there, and maps only that direction (linear part of the view inverse) and the
+  origin (`eye` for perspective, the inverse-view near point for orthographic) to the world - no world-point
+  subtraction, so the direction is accurate to machine precision at 1e18. Guarded by
+  `CameraSnapshotTest.AFarFromOriginPerspectiveStillAnswersItsRay` (direction matches an origin twin) and
+  `CameraManipulatorTest.TheWheelStillZoomsWhenTheContentSitsFarFromTheOrigin`.
 - The present outcome is a value: `PresentOutcome{Presented, Skipped, Lost, Refused, Failed}` + `RenderEngine::presentRecord()` (frame number + outcome, one atomic word).
   `publishAnswer` stores that word under the answer lock AFTER `FrameResult` and the costs and BEFORE `completed_`, so a poller that sees frame N's word then reads `frameResult()` / `presentedCamera()` sees N's answer.
   `Refused` means “the device did not record this frame at all”: the calling thread is already inside a frame (next bullet); it is neither `Skipped` (nothing to present) nor `Lost` (there is a surface but the picture did not arrive).
