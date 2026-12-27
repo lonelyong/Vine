@@ -14,7 +14,7 @@
 > documents/undo, and commands.
 > **Sources**: `src/fw/appfw/sdk/vine/appfw/Selection.hpp`,
 > `src/fw/appfw/sdk/vine/appfw/gui/SelectionSummary.hpp`,
-> `src/apps/brepstudio/plugins/brepstudio/src/BrepElements.hpp`,
+> `src/apps/brepstudio/plugins/brepstudio/src/BrepSelection.hpp`,
 > `src/apps/brepstudio/plugins/brepstudio/src/BrepRenderView.hpp`,
 > `src/apps/brepstudio/plugins/brepstudio/src/BrepStructurePanel.hpp`,
 > `src/apps/meshstudio/plugins/meshstudio/src/MeshSelection.hpp`,
@@ -405,7 +405,7 @@ flowchart LR
 | F2 | Domain layouts and state machine | `SelectionDomainLayout`, `SelectionDomainState` implement active-domain switching, retention groups and `Remove` purity | in place (`Selection.hpp`, `SelectionTest`) |
 | F3 | Deterministic selection sets | `SelectionSet<Key>` sparse sorted-unique and `OrdinalSelectionSet` dense bitset both apply the mode algebra and report actual changes | in place (`Selection.hpp`, `SelectionTest`) |
 | F4 | Generic change delta | `SelectionChange<Domain, DomainCount>` with exact active + per-domain bits, mapped by each view to its signals | in place (`Selection.hpp`, product views) |
-| F5 | BrepStudio selection migration | `BrepSelection` uses `SelectionMode`, `SelectionSet<OccurrencePath>`, `SelectionSet<PlacedBody>`, `SelectionDomainState`, `SelectionChange`; occurrence, body and element groups; Remove no longer clears/switches | in place (`BrepElements.hpp`, `BrepSelectionModelTest`) |
+| F5 | BrepStudio selection migration | `BrepSelection` uses `SelectionMode`, `SelectionSet<OccurrencePath>`, `SelectionSet<PlacedBody>`, `SelectionDomainState`, `SelectionChange`; occurrence, body and element groups; Remove no longer clears/switches | in place (`BrepSelection.hpp`, `BrepSelectionModelTest`) |
 | F6 | MeshStudio selection migration | `MeshSelection` uses `SelectionDomain` (`Node`/`Triangle`), `SelectionMode`, `SelectionSet<TriangleRef>`, `SelectionDomainState`, `SelectionChange`; explicit triangle chord; view/panel renamed | in place (`MeshSelection.hpp`, `MeshRenderView.hpp`, `MeshStructurePanel.hpp`, `MeshSelectionTest`) |
 | F7 | Shared modifier mapping | Both products' views/panels use `selectionModeFor`; duplicated static helpers removed | in place |
 | F8 | Selection-domain view ability | `SelectionDomains` offers ordered options by stable id/label, reads and sets the active id and emits one change event; products implement it with one option table | landed |
@@ -564,7 +564,7 @@ flowchart LR
 | `SelectionDomainState<Domain, Group, DomainCount>` | active domain + `activate`/`prepareSelection` with clear callback | framework transition rule; storage stays product |
 | `SelectionSet<Key, Compare>` | sorted unique keys; `apply(mode,key)`, `insert/erase/assign/clear/contains/values` | sparse deterministic container |
 | `OrdinalSelectionSet` | dense bitset; `resize/clear/set/toggle/apply/test/setAll/count/forEachSet` | dense deterministic container; tail bits clear |
-| BrepStudio aliases | `SelectionMode = appfw::SelectionMode`, `SelectionChange = appfw::SelectionChange<SelectionDomain,6>`, domain layout, `occurrenceSelectionChanged`/`bodySelectionChanged`/`elementSelectionChanged` | `BrepElements.hpp` |
+| BrepStudio aliases | `SelectionMode = appfw::SelectionMode`, `SelectionChange = appfw::SelectionChange<SelectionDomain,6>`, domain layout, `occurrenceSelectionChanged`/`bodySelectionChanged`/`elementSelectionChanged` | `BrepSelection.hpp` |
 | MeshStudio aliases | `SelectionMode = appfw::SelectionMode`, `SelectionChange = appfw::SelectionChange<SelectionDomain,2>`, `hasNodeSelectionChange`/`hasTriangleSelectionChange` | `MeshSelection.hpp`; domains are `Node` and `Triangle` (mesh-only product) |
 | `MeshRenderView` selection API | `activeDomain()` / `setActiveDomain(SelectionDomain)`, `selectNode()`, `selectTriangle(entry, triangle, SelectionMode)`, `selectTriangleChord()`, signals `selectionChanged`, `triangleSelectionChanged`; the `SelectionDomains` ability supplies `selectionDomains()` / `activeSelectionDomain()` / `setActiveSelectionDomain(const String&)` / `activeSelectionDomainChanged` | product view adapter over `MeshSelection`; the former product `activeSelectionDomainChanged` signal is retired and the typed accessors use `Domain` to leave the ability's string-id names free |
 | `MeshStructurePanel` / `BrepStructurePanel` | tree/visibility view (and Mesh `sizeText()`), no selection-domain or selected-item readout | state presentation lives in the view abilities and the shared status presenter |
@@ -877,7 +877,7 @@ ability owns the string-id `activeSelectionDomain()` / `setActiveSelectionDomain
   `src/fw/appfw/sdk/vine/appfw/gui/SelectionSummary.hpp`,
   `src/plugins/app_shell/src/SelectionStatusPresenter.hpp`, `src/plugins/app_shell/src/SelectionStatusPresenter.cpp`,
   `tests/test_gui/SelectionStatusPresenterTest.cpp`.
-- BrepStudio selection: `src/apps/brepstudio/plugins/brepstudio/src/BrepElements.hpp`,
+- BrepStudio selection: `src/apps/brepstudio/plugins/brepstudio/src/BrepSelection.hpp`,
   `BrepRenderView.hpp`, `BrepStructurePanel.hpp`; tests `tests/test_gui/BrepSelectionModelTest.cpp`,
   `tests/test_gui/BrepStudioTest.cpp`.
 - MeshStudio selection: `src/apps/meshstudio/plugins/meshstudio/src/MeshSelection.hpp`,

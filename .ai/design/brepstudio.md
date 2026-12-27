@@ -247,7 +247,7 @@ flowchart LR
   - **Selection sets**: the occurrence set is `appfw::SelectionSet<OccurrencePath>` and the body set is
     `appfw::SelectionSet<PlacedBody>` (both sorted unique, deterministic batch assign/apply); each element domain has
     its own element address set addressed by `brep::ElementAddress { owner: PlacedBody { occurrence, part, body },
-    ElementKind, ElementId }`. `BrepElements.hpp` imports the source-owned `ElementKind`, `PlacedBody` and
+    ElementKind, ElementId }`. `BrepDisplayMap.hpp` imports the source-owned `ElementKind`, `PlacedBody` and
     `ElementAddress` names directly (`brep-source.md` 2.4, `C11`) instead of defining product-local structs or
     prefixed aliases; element storage groups by placed-body owner and keeps sorted `ElementId`s per kind, so counts
     are O(1), enumeration is deterministic (owner order, then ascending id), repeated placed-body context is stored
@@ -308,7 +308,7 @@ flowchart LR
   generic pieces that are genuinely shared (topology map, chunked entries, lazy BVH, line picking, framework
   selection mechanics) already live in their owning modules.
 - **Boundary**: reusable facts stay in the existing SDKs; BrepStudio's assembly-aware view modules (`BrepScene`,
-  `BrepElements`, `BrepSelection`, `BrepHighlight`, `BrepPickTool`) are plugin-private product code over
+  `BrepDisplayMap`, `BrepSelection`, `BrepHighlight`, `BrepPickTool`) are plugin-private product code over
   `occurrence path + PartId/BodyId + kind + ElementId` and per-body topology maps. MeshStudio's private modules cover
   only its mesh model (`MeshScene`, `MeshSelection`, `MeshHighlight`, `MeshPickTool`); no product-to-product
   include or shared B-rep viewer module exists.
@@ -565,7 +565,7 @@ flowchart LR
   occurrences/ancestors and placements gate visibility, selection pruning and pickability; frame_selection frames the
   union of selected occurrence boxes.
 - **Constraints** (C3, C7): selection view state only; no selection state in graphics/models (framework mechanics in `appfw`); no per-element draw
-  storm; product-private view code under `BrepElements.hpp` / `BrepScene.hpp` (MeshStudio is mesh-only).
+  storm; product-private view code under `BrepDisplayMap.hpp` / `BrepSelection.hpp` / `BrepScene.hpp` / `BrepHighlight.hpp` (MeshStudio is mesh-only).
 - **Requirements** (R3, R6): element resolution includes occurrence path + stable part/body ids; same definition
   under two occurrence paths (including through a shared subassembly) selects/hides independently; no clicks select
   hidden elements.
@@ -577,6 +577,7 @@ flowchart LR
   `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`,
   `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`,
   `BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`,
+  `BrepStudioTest.HighlightPlanMarksACompleteOwnerAllWithoutTouchingOtherOccurrences`,
   `BrepSelectionModelTest.OccurrenceSelectionAppliesModesAndClearsElementDomain`,
   `BrepSelectionModelTest.ElementSelectionModesRetainOtherKindsAndDomainRules`,
   `BrepSelectionModelTest.ElementStorageIsDeterministicAndRetargetsOnlyEditedBody`,
@@ -737,7 +738,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | `read_parameters` / `read_defaults` format declarations | `step`/`iges`/`brep` format registrations declare optional `deflection`/`angle` `Double` parameters, constraints and product labels; defaults provider reads `brepstudio.display.deflection`/`brepstudio.display.angle` | implemented in `BrepRead.hpp`; framework mechanism `appfw-format-read-parameters.md` | <!-- drift-ok -->
 | `step` writer registration | writable `step` format over `brepio::BrepExporter::exportAssembly()`; `iges`/`brep` readable-only | implemented in `BrepRead.hpp`; selected by the shell save/save-as flow |
 | `CloseQuestion` / `closeQuestion()` / `askToQuit()` | product wording over the shared `ProductSession` save/discard/cancel policy for document close and window quit | plugin-private (`BrepCloseQuestion.hpp`); wording in `brepstudio` catalog, policy in `src/apps/common` |
-| `SelectionDomain` / `SelectionMode` | product domain (`Occurrence`/`Body`/element kind) and framework action mode (`Replace`/`Add`/`Remove`/`Toggle`) | `SelectionDomain` in `BrepElements.hpp`; `SelectionMode` aliases `appfw::SelectionMode`; group layout/state/change use `appfw-selection.md` |
+| `SelectionDomain` / `SelectionMode` | product domain (`Occurrence`/`Body`/element kind) and framework action mode (`Replace`/`Add`/`Remove`/`Toggle`) | `SelectionDomain` in `BrepSelection.hpp`; `SelectionMode` aliases `appfw::SelectionMode`; group layout/state/change use `appfw-selection.md` |
 | `PlacedBody` / `ElementAddress` | source-owned placed body `{occurrence, PartId, BodyId}` used for body selection/export and as element owner context, plus `{PlacedBody, ElementKind, ElementId}`; display placement stores the placed body once and range stores element id only | implemented in `brep` SDK (`Address.hpp`); BrepStudio imports the names directly, address built on demand, no per-element occurrence-path copy |
 | `BrepSelection` | view state: active domain (`appfw::SelectionDomainState`), `SelectionSet<OccurrencePath>`, `SelectionSet<PlacedBody>`, per-kind placed-body-grouped element sets, `SelectionChange`, `forEachSelected*` viewer and per-owner count/visit | implemented; deterministic enumeration, O(1) counts, batched select-all; `Remove` pure; no selection state in graphics/models |
 | `brepstudio::kit::MeshExportOptions` / `MeshExportSelection` / `MeshExportScope` | derived mesh export scope (`All`/`Visible`/`Selected`) and explicit occurrence/body/face/hidden selection | implemented in `Export.hpp`; product maps view selection to it |
@@ -1064,7 +1065,8 @@ support was removed on 2026-12-27 (`ADR-2026-12-27-meshstudio-is-mesh-only.md`);
   `src/apps/brepstudio/plugins/brepstudio/src/BrepCloseQuestion.hpp/.cpp`,
   `src/apps/brepstudio/plugins/brepstudio/src/BrepStudioBackstage.hpp`,
   `src/apps/brepstudio/plugins/brepstudio/src/commands/ExportMeshCommand.hpp`,
-  `BrepDocumentOpeners.hpp`, `BrepDisplayOptions.hpp`, `BrepRead.hpp`, `BrepElements.hpp`, `BrepScene.hpp`,
+  `BrepDocumentOpeners.hpp`, `BrepDisplayOptions.hpp`, `BrepRead.hpp`, `BrepDisplayMap.hpp`, `BrepSelection.hpp`,
+  `BrepScene.hpp`,
   `BrepHighlight.hpp`, `BrepPickTool.hpp`, `BrepRenderView.hpp`, `BrepInfoPanel.hpp`, `BrepStructurePanel.hpp`,
   `BrepStudioRibbon.hpp/.cpp`, `BrepStudioPlugin.hpp`, `BrepStudioPlugin.cpp`, and `src/commands/` (`DeleteFaceCommand`,
   `BrepReloadDocumentCommand`, `BrepFrameSelectionCommand`, `UndoEditCommand`, `RedoEditCommand`, `BrepCommandSupport`).
@@ -1074,7 +1076,7 @@ support was removed on 2026-12-27 (`ADR-2026-12-27-meshstudio-is-mesh-only.md`);
   `tests/test_cli/BrepStudioConvert.cmake`, `tests/test_cli/brep_fixture/BrepStepFixture.cpp`.
 - Reference product composition and kit pattern: `src/apps/meshstudio/`, `src/apps/robotstudio/`.
 - B-rep source and display edge points: `src/base/brep/sdk/vine/brep/`, `src/loaders/brepio/`, and BrepStudio's own
-  `BrepElements.hpp`/`BrepScene.hpp`/`BrepHighlight.hpp`/`BrepPickTool.hpp`.
+  `BrepDisplayMap.hpp`/`BrepSelection.hpp`/`BrepScene.hpp`/`BrepHighlight.hpp`/`BrepPickTool.hpp`.
 
 ### 10.2 Documents and ADRs
 

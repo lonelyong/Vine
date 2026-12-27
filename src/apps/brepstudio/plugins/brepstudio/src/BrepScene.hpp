@@ -19,11 +19,12 @@
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/MaterialBinding.hpp>
 #include <vine/graphics/Node.hpp>
+#include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneBuild.hpp>
 #include <vine/graphics/StateNode.hpp>
 #include <vine/models/Model.hpp>
 
-#include "BrepElements.hpp"
+#include "BrepDisplayMap.hpp"
 
 namespace brepstudio
 {
@@ -327,6 +328,32 @@ inline vn::sptr<vn::graphics::Node> BrepScene::nodeForFrame(const std::uint32_t 
         return edge_nodes_[index];
     }
     return {};
+}
+
+/**
+ * @brief Reports whether @p leaf is effectively visible in @p scene.
+ *
+ * @param leaf  Geometry leaf.
+ * @param scene Scene the leaf is drawn in.
+ * @return true when the scene's root paths and visibility gates let the leaf draw and pick.
+ */
+[[nodiscard]] inline bool brepPlacementVisible(const vn::graphics::Geometry* leaf, const vn::graphics::Scene& scene)
+{
+    if (leaf == nullptr || !scene.isVisible() || scene.root() == nullptr) {
+        return false;
+    }
+    const vn::graphics::Node* root    = scene.root().get();
+    const vn::graphics::Node* current = leaf;
+    while (current != nullptr) {
+        if (!current->isVisible()) {
+            return false;
+        }
+        if (current == root) {
+            return true;
+        }
+        current = current->parent();
+    }
+    return false;
 }
 
 } // namespace brepstudio

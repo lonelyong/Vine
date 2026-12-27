@@ -14,7 +14,8 @@
 > `src/base/brep/sdk/vine/brep/Tessellation.hpp`, `TopologyMap.hpp`, `src/base/brep/src/Tessellation.cpp`,
 > `TopologyMap.cpp`; `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `Primitive.hpp`, `SceneBuild.hpp`,
 > `src/viz/graphics/src/SceneBuild.cpp`, `src/viz/graphics/src/RayIntersection.cpp`;
-> `src/apps/brepstudio/plugins/brepstudio/src/BrepScene.hpp`, `BrepElements.hpp`, `BrepRenderView.hpp`,
+> `src/apps/brepstudio/plugins/brepstudio/src/BrepScene.hpp`, `BrepDisplayMap.hpp`, `BrepSelection.hpp`,
+> `BrepHighlight.hpp`, `BrepRenderView.hpp`,
 > `BrepStructurePanel.hpp`, `src/apps/brepstudio/kit/`; `src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp`,
 > `MeshHighlight.hpp`.
 > **Backlog**: `../backlog/brep.md`, `../backlog/brepstudio.md`, `../backlog/graphics.md` (`T121`).
@@ -222,7 +223,8 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 ### 2.11 Product display structures are product-private code
 
-- **What**: BrepStudio's `BrepScene`, `BrepDisplayMap` (`BrepElements.hpp`), `BrepSelection`, `BrepHighlight` and
+- **What**: BrepStudio's `BrepScene`, `BrepDisplayMap` (`BrepDisplayMap.hpp`), `BrepSelection`
+  (`BrepSelection.hpp`), `BrepHighlight` and
   `BrepPickTool` are plugin-private headers over `brep`/`graphics`/`appfw` contracts. MeshStudio's former
   `ModelDisplay`/`ModelElements` and face/edge selection modules were deleted with its B-rep path; its
   `MeshScene`/`MeshSelection`/`MeshHighlight` cover only its mesh model.
@@ -525,7 +527,7 @@ must not include a triangle BVH build.
 | T1 | Generic `Model` stays topology-free; mesh loaders/exporters/`SceneBuild` tests unchanged; MeshStudio is mesh-only with no B-rep dependency | `tests/test_meshio`, `tests/test_graphics/SceneBuildTest.cpp`, `tests/test_meshstudio` (`MeshOperationsTest.DoesNotClaimBrepFileExtensions`), `tests/test_gui/MeshSceneTest.cpp` |
 | T2 | Topology map covers all face/edge ordinals, `matchesModel()` checks span ranges against the paired model, and untessellated records carry no span | `tests/test_brep/TessellationTest.cpp` (`TopologyMapTest.MatchesSpanRangesAgainstThePairedModel`) |
 | T3 | B-rep tessellation emits one solid node and bounded chunk entries; no per-face node/mesh; per-face triangle counts match the direct mesh; spatial packing groups far-apart clusters into localized chunks; edge chunks use `Lines` pairs and coincide with face boundaries when both families are tessellated | `tests/test_brep/TessellationTest.cpp` (`Tessellation.edgesCoincideWithTessellatedFaceBoundaries`), `tests/test_brepstudio/BrepStudioKitTest.cpp` (`BrepStudioKitTest.TessellationPacksFaceChunksBySpatialLocality`) |
-| T4 | Filtered `SceneBuild` reuses the model tree without copying; chunk placements map leaves to model entries and element records; BrepStudio's `BrepDisplayMap` shares per-body-entry range tables across occurrences, resolves hits to occurrence/part/body/element addresses and back to placements; per-body topology maps come from the assembly projection | `tests/test_graphics/SceneBuildTest.cpp` (`SceneBuildTest.FilteredBuildKeepsTheTreeAndAllocatesOnlyIncludedEntries`), `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`), `tests/test_brepstudio/BrepStudioKitTest.cpp` |
+| T4 | Filtered `SceneBuild` reuses the model tree without copying; chunk placements map leaves to model entries and element records; BrepStudio's `BrepDisplayMap` shares per-body-entry range tables across occurrences, resolves hits to occurrence/part/body/element addresses and back to placements; per-body topology maps come from the assembly projection | `tests/test_graphics/SceneBuildTest.cpp` (`SceneBuildTest.FilteredBuildKeepsTheTreeAndAllocatesOnlyIncludedEntries`), `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp` (`BrepStudioTest.DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences`, `BrepStudioTest.HighlightPlanMarksACompleteOwnerAllWithoutTouchingOtherOccurrences`), `tests/test_brepstudio/BrepStudioKitTest.cpp` |
 | T5 | BrepStudio selection uses stable owner/address identity, placement/body/element groups, pure Remove, visibility pruning and edit retargeting; shared framework mechanics drive the state machine | `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`, `tests/test_appfw/SelectionTest.cpp` |
 | T6 | Product highlight switches material for all-selected placements, creates at most one overlay for partial placements with coalesced spans, preserves base culling/alpha, and hides/restores without touching shared mesh bytes | `tests/test_gui/BrepStudioTest.cpp`, `tests/test_gui/MeshStudioTest.cpp` |
 | T7 | Picking uses lazy per-draw triangle BVHs, finds known elements through the product display map, excludes hidden placements and overlay layers, and edge picking uses the generic line query through conformal, non-uniform and singular placements | `tests/test_graphics/PickerTest.cpp` (`PickerTest.ALinePickHonorsConformalAndNonUniformPlacements`), `tests/test_gui/BrepStudioTest.cpp`, `tests/test_gui/MeshStudioTest.cpp` (`ALargeMeshBuildsItsPickTreeLazilyOnTheFirstPick`) |
@@ -594,7 +596,8 @@ framework's existing public API change rule; `meshstudio::Kit` consumers rebuild
 - Graphics geometry, scene build and picking: `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`,
   `Primitive.hpp`, `SceneBuild.hpp`, `RayIntersection.hpp`, `src/viz/graphics/src/SceneBuild.cpp`,
   `src/viz/graphics/src/RayIntersection.cpp`.
-- BrepStudio product display: `src/apps/brepstudio/plugins/brepstudio/src/BrepElements.hpp`, `BrepScene.hpp`,
+- BrepStudio product display: `src/apps/brepstudio/plugins/brepstudio/src/BrepDisplayMap.hpp`,
+  `BrepSelection.hpp`, `BrepScene.hpp`,
   `BrepHighlight.hpp`, `BrepPickTool.hpp`, `BrepRenderView.hpp`, `BrepStructurePanel.hpp`,
   `src/apps/brepstudio/kit/src/`.
 - MeshStudio mesh-only display/selection: `src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp`,

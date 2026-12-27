@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -22,10 +23,159 @@
 #include <vine/graphics/Node.hpp>
 #include <vine/graphics/StateNode.hpp>
 
-#include "BrepElements.hpp"
+#include "BrepDisplayMap.hpp"
+#include "BrepSelection.hpp"
 
 namespace brepstudio
 {
+
+/// Three-state highlight decision for one visible placement.
+enum class HighlightState : std::uint8_t
+{
+    None,
+    All,
+    Partial,
+};
+
+/// One selected element's triangle/segment span inside a placement's entry stream.
+struct HighlightSpan {
+    std::uint32_t first_ordinal{ 0 };
+    std::uint32_t count{ 0 };
+};
+
+/// Highlight plan for one visible placement.
+struct PlacementHighlight {
+    std::uint32_t              placement{ 0 };
+    HighlightState             state{ HighlightState::None };
+    std::vector<HighlightSpan> spans; ///< Selected spans, filled only for Partial.
+};
+
+/**
+ * @brief Plans per-placement three-state highlight from the current element selection.
+ *
+ * @details
+ * - The walk starts from selected bodies/owners/elements and visits only their placements. A complete owner/kind
+ *   selection is detected from its count and marks all its placements `All` without walking the elements.
+ *
+ * @note
+ * - The count shortcut relies on the product invariant that every address held by @p selection names an element
+ *   displayed by @p map; the view enforces that when it admits selection mutations. A free-form selection assembled
+ *   against another map must be pruned against this one first.
+ *
+ * @param selection Current element selection.
+ * @param map       Display map of the current scene.
+ * @param visible   Predicate answering whether a placement id is visible.
+ * @return One plan entry per affected visible placement, in placement order.
+ */
+[[nodiscard]] inline std::vector<PlacementHighlight>
+planBrepPlacementHighlights(const BrepSelection& selection, const BrepDisplayMap& map,
+                            const std::function<bool(std::uint32_t)>& visible)
+{
+    struct Entry {
+        PlacementHighlight highlight;
+        std::size_t        selected_ranges{ 0 };
+    };
+
+    std::vector<Entry>                                 entries;
+    std::unordered_map<std::uint32_t, std::size_t>     by_placement;
+    const auto entry_for = [&](const std::uint32_t placement) -> Entry& {
+        const auto found = by_placement.find(placement);
+        if (found != by_placement.end()) {
+            return entries[found->second];
+        }
+        Entry entry;
+        entry.highlight.placement = placement;
+        const std::size_t index = entries.size();
+        entries.push_back(std::move(entry));
+        by_placement.emplace(placement, index);
+        return entries.back();
+    };
+    const auto mark_all = [&](const std::uint32_t placement) {
+        if (!visible(placement) || map.placementRanges(placement).empty()) {
+            return;
+        }
+        Entry& entry = entry_for(placement);
+        entry.highlight.state = HighlightState::All;
+        entry.highlight.spans.clear();
+    };
+
+    for (const PlacedBody& body : selection.selectedBodies()) {
+        for (const ElementKind kind : { ElementKind::Face, ElementKind::Edge }) {
+            map.forEachBodyPlacement(body, kind, [&](const std::uint32_t placement, const BrepDisplayPlacement&) {
+                mark_all(placement);
+            });
+        }
+    }
+
+    selection.forEachSelectedOwner([&](const PlacedBody& owner) {
+        for (const ElementKind kind : { ElementKind::Face, ElementKind::Edge }) {
+            const std::size_t selected_count = selection.count(owner, kind);
+            if (selected_count == 0u) {
+                continue;
+            }
+            if (selected_count == map.displayedElementCount(owner, kind)) {
+                map.forEachBodyPlacement(owner, kind, [&](const std::uint32_t placement, const BrepDisplayPlacement&) {
+                    mark_all(placement);
+                });
+                continue;
+            }
+            selection.forEachSelectedElement(owner, kind, [&](const vn::brep::ElementId element) {
+                map.forEachElementPlacement(owner, kind, element, [&](const std::uint32_t placement,
+                                                                       const BrepDisplayRange& range) {
+                    if (!visible(placement) || map.placementRanges(placement).empty()) {
+                        return;
+                    }
+                    Entry& entry = entry_for(placement);
+                    if (entry.highlight.state == HighlightState::All) {
+                        return;
+                    }
+                    entry.highlight.state = HighlightState::Partial;
+                    entry.highlight.spans.push_back(HighlightSpan{ range.first_ordinal, range.count });
+                    ++entry.selected_ranges;
+                });
+            });
+        }
+    });
+
+    std::vector<PlacementHighlight> plan;
+    plan.reserve(entries.size());
+    for (Entry& entry : entries) {
+        if (entry.highlight.state != HighlightState::All) {
+            const std::span<const BrepDisplayRange> ranges = map.placementRanges(entry.highlight.placement);
+            if (entry.selected_ranges == 0u) {
+                continue;
+            }
+            if (entry.selected_ranges >= ranges.size()) {
+                entry.highlight.state = HighlightState::All;
+                entry.highlight.spans.clear();
+            }
+            else {
+                std::vector<HighlightSpan>& spans = entry.highlight.spans;
+                std::sort(spans.begin(), spans.end(), [](const HighlightSpan& left, const HighlightSpan& right) {
+                    return left.first_ordinal < right.first_ordinal;
+                });
+                std::size_t write = 0u;
+                for (const HighlightSpan span : spans) {
+                    if (write > 0u &&
+                        spans[write - 1u].first_ordinal + spans[write - 1u].count == span.first_ordinal) {
+                        spans[write - 1u].count += span.count;
+                    }
+                    else {
+                        spans[write++] = span;
+                    }
+                }
+                spans.resize(write);
+                entry.highlight.state = HighlightState::Partial;
+            }
+        }
+        plan.push_back(std::move(entry.highlight));
+    }
+    std::sort(plan.begin(), plan.end(), [](const PlacementHighlight& left, const PlacementHighlight& right) {
+        return left.placement < right.placement;
+    });
+    return plan;
+}
+
 
 /**
  * @brief Everything the highlight pass reads: current selection, scene tables, display map and placement visibility.
@@ -353,18 +503,19 @@ inline void BrepHighlight::appendElementOverlays(const BrepHighlightContext& con
         std::vector<std::uint32_t> indices;
         indices.reserve(selected_count);
         for (const HighlightSpan& span : highlight.spans) {
-            for (std::uint32_t element = 0u; element < span.count; ++element) {
-                const std::size_t ordinal = static_cast<std::size_t>(span.first_ordinal) + element;
-                for (std::size_t corner = 0u; corner < stride; ++corner) {
-                    const std::size_t slot = ordinal * stride + corner;
-                    if (indexed) {
-                        if (slot < source_indices.size()) {
-                            indices.push_back(source_indices[slot]);
-                        }
-                    }
-                    else if (slot < leaf->vertexCount()) {
-                        indices.push_back(static_cast<std::uint32_t>(slot));
-                    }
+            const std::size_t begin = static_cast<std::size_t>(span.first_ordinal) * stride;
+            const std::size_t count = static_cast<std::size_t>(span.count) * stride;
+            if (indexed) {
+                const std::size_t end = std::min(source_indices.size(), begin + count);
+                if (begin < end) {
+                    indices.insert(indices.end(), source_indices.begin() + static_cast<std::ptrdiff_t>(begin),
+                                   source_indices.begin() + static_cast<std::ptrdiff_t>(end));
+                }
+            }
+            else {
+                const std::size_t end = std::min(leaf->vertexCount(), begin + count);
+                for (std::size_t slot = begin; slot < end; ++slot) {
+                    indices.push_back(static_cast<std::uint32_t>(slot));
                 }
             }
         }

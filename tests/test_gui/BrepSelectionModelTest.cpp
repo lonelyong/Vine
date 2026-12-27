@@ -12,7 +12,7 @@
 #include <vine/brep/Part.hpp>
 #include <vine/brep/Topology.hpp>
 
-#include "BrepElements.hpp"
+#include "BrepSelection.hpp"
 
 namespace
 {

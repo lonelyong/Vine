@@ -57,9 +57,11 @@
 #include <vine/windowing/InputEvent.hpp>
 
 #include "BrepCloseQuestion.hpp"
+#include "BrepDisplayMap.hpp"
 #include "BrepDocument.hpp"
 #include "BrepDocumentOpeners.hpp"
-#include "BrepElements.hpp"
+#include "BrepHighlight.hpp"
+#include "BrepSelection.hpp"
 #include "BrepInfoPanel.hpp"
 #include "BrepRead.hpp"
 #include "BrepRenderView.hpp"
@@ -601,6 +603,58 @@ TEST(BrepStudioTest, DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences)
       << "an occurrence-qualified address names only that occurrence's placement";
     EXPECT_EQ(address->owner, face_row.owner);
     EXPECT_NE(face_row.owner.occurrence, vn::brep::OccurrencePath{});
+}
+
+TEST(BrepStudioTest, HighlightPlanMarksACompleteOwnerAllWithoutTouchingOtherOccurrences)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    const BrepDisplayMap& map = fixture.view_->displayMap();
+    BrepSelection          selection;
+    std::vector<std::uint32_t> first_face_placements;
+    for (std::uint32_t placement = 0u; placement < map.placements().size(); ++placement) {
+        const BrepDisplayPlacement& row = map.placements()[placement];
+        if (row.kind != ElementKind::Face) {
+            continue;
+        }
+        if (row.owner.occurrence == BrepStudioFixture::nodePath(1u)) {
+            first_face_placements.push_back(placement);
+            for (std::uint32_t range = 0u; range < map.placementRanges(placement).size(); ++range) {
+                const std::optional<ElementAddress> address = map.addressAt(placement, range);
+                ASSERT_TRUE(address.has_value());
+                selection.selectElement(*address, SelectionMode::Add);
+            }
+        }
+    }
+    ASSERT_FALSE(first_face_placements.empty());
+    ASSERT_EQ(selection.count(ElementKind::Face), 6u);
+    EXPECT_EQ(map.displayedElementCount(PlacedBody{ BrepStudioFixture::nodePath(1u), vn::brep::PartId(1u),
+                                                   vn::brep::BodyId(1u) },
+                                         ElementKind::Face),
+              6u);
+
+    const std::vector<PlacementHighlight> plan =
+      planBrepPlacementHighlights(selection, map, [](std::uint32_t) { return true; });
+    std::map<std::uint32_t, HighlightState> states;
+    for (const PlacementHighlight& highlight : plan) {
+        states.emplace(highlight.placement, highlight.state);
+    }
+    for (const std::uint32_t placement : first_face_placements) {
+        const auto found = states.find(placement);
+        ASSERT_NE(found, states.end());
+        EXPECT_EQ(found->second, HighlightState::All);
+    }
+    for (const PlacementHighlight& highlight : plan) {
+        if (std::find(first_face_placements.begin(), first_face_placements.end(), highlight.placement) ==
+            first_face_placements.end()) {
+            EXPECT_NE(map.placements()[highlight.placement].owner.occurrence,
+                      BrepStudioFixture::nodePath(1u))
+              << "only the selected occurrence is highlighted";
+        }
+    }
 }
 
 TEST(BrepStudioTest, SelectionModesAndModifiersApplyReplaceAddToggleRemove)

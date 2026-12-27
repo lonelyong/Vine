@@ -577,20 +577,6 @@ double closestRaySegment(const vn::geom::spatial::Rayd& ray,
 }
 
 /**
- * @brief Applies only the linear part of @p m to @p v (a direction, not a point).
- *
- * @param m Affine transform matrix.
- * @param v Direction vector.
- * @return Rotated/scaled direction in the matrix's target space.
- */
-Vec3d transformDirection(const Mat4d& m, const Vec3d& v)
-{
-    return Vec3d(m.element(0, 0) * v.x + m.element(0, 1) * v.y + m.element(0, 2) * v.z,
-                 m.element(1, 0) * v.x + m.element(1, 1) * v.y + m.element(1, 2) * v.z,
-                 m.element(2, 0) * v.x + m.element(2, 1) * v.y + m.element(2, 2) * v.z);
-}
-
-/**
  * @brief Describes whether an affine placement is conformal (rotation/reflection plus uniform scale).
  *
  * @details

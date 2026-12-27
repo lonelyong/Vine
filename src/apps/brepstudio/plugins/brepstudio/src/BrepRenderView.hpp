@@ -38,10 +38,10 @@
 #include <vine/brep/Edit.hpp>
 
 #include "BrepDocument.hpp"
-#include "BrepElements.hpp"
 #include "BrepHighlight.hpp"
 #include "BrepPickTool.hpp"
 #include "BrepScene.hpp"
+#include "BrepSelection.hpp"
 
 namespace brepstudio
 {

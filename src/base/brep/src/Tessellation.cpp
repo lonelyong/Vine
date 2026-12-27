@@ -435,7 +435,8 @@ std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoD
  * @brief One edge's discretized polyline in the solid's own space.
  */
 struct EdgePolyline {
-    std::vector<vn::math::Vec3f> points;
+    std::vector<vn::math::Vec3f>  points;
+    vn::geom::spatial::Aabbf      bounds{ vn::geom::spatial::Aabbf::empty() };
 };
 
 /**
@@ -463,12 +464,15 @@ struct EdgePolyline {
     }
 
     out.points.clear();
+    out.bounds = vn::geom::spatial::Aabbf::empty();
     out.points.reserve(static_cast<std::size_t>(polygon->NbNodes()));
     for (int node_index = 1; node_index <= polygon->NbNodes(); ++node_index) {
         gp_Pnt point = triangulation->Node(polygon->Node(node_index));
         point.Transform(location.Transformation());
-        out.points.emplace_back(static_cast<float>(point.X()), static_cast<float>(point.Y()),
-                                static_cast<float>(point.Z()));
+        const vn::math::Vec3f placed(static_cast<float>(point.X()), static_cast<float>(point.Y()),
+                                     static_cast<float>(point.Z()));
+        out.points.push_back(placed);
+        out.bounds.expandBy(placed);
     }
     return true;
 }
@@ -502,7 +506,7 @@ struct EdgePolyline {
             }
         }
         catch (const Standard_Failure&) {
-            polyline.points.clear();
+            polyline = EdgePolyline{};
         }
     }
 
@@ -514,12 +518,15 @@ struct EdgePolyline {
         }
         polyline.points.reserve(static_cast<std::size_t>(distribution.NbPoints()));
         for (int point_index = 1; point_index <= distribution.NbPoints(); ++point_index) {
-            const gp_Pnt point = distribution.Value(point_index);
-            polyline.points.emplace_back(static_cast<float>(point.X()), static_cast<float>(point.Y()), static_cast<float>(point.Z()));
+            const gp_Pnt          point = distribution.Value(point_index);
+            const vn::math::Vec3f placed(static_cast<float>(point.X()), static_cast<float>(point.Y()),
+                                         static_cast<float>(point.Z()));
+            polyline.points.push_back(placed);
+            polyline.bounds.expandBy(placed);
         }
     }
     catch (const Standard_Failure&) {
-        polyline.points.clear();
+        polyline = EdgePolyline{};
     }
     return polyline;
 }
@@ -1037,11 +1044,7 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 if (polyline.points.size() < 2u) {
                     continue;
                 }
-                vn::geom::spatial::Aabbf bounds = vn::geom::spatial::Aabbf::empty();
-                for (const vn::math::Vec3f& point : polyline.points) {
-                    bounds.expandBy(point);
-                }
-                edge_bounds[edge_index] = bounds;
+                edge_bounds[edge_index] = polyline.bounds;
                 edge_candidates.push_back(static_cast<std::uint32_t>(edge_index));
             }
             const std::vector<std::uint32_t> edge_order = spatialElementOrder(edge_candidates, edge_bounds);

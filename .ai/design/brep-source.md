@@ -1184,7 +1184,8 @@ layer rather than replacing it.
   `Assembly.cpp`, `Edit.cpp`), `SourceValidation.cpp` (`validateAssembly` declared in `Assembly.hpp`), `TopologyOrder.hpp`,
   `TopologyOrder.cpp`, `TopologyBuild.hpp`, `TopologyBuild.cpp`, and tests `tests/test_brep/BrepSourceTest.cpp`,
   `tests/test_brepio/AssemblyLoadTest.cpp`.
-- B-rep display/selection consumer: `src/apps/brepstudio/plugins/brepstudio/src/BrepElements.hpp`, `BrepScene.hpp`,
+- B-rep display/selection consumer: `src/apps/brepstudio/plugins/brepstudio/src/BrepDisplayMap.hpp`,
+  `BrepSelection.hpp`, `BrepScene.hpp`,
   `BrepSelection`/`BrepHighlight` modules; MeshStudio is mesh-only (`src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp`,
   `MeshSelection.hpp`).
 
