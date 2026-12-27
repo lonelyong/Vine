@@ -39,8 +39,9 @@ progress cluster and a regression test, but not for a shared tool surface:
 - A plugin that contributes more than one item cannot withdraw them as a group on unload; it must remember each
   controller wrapper.
 - Hiding an item is only the widget's own visibility, with no bar-level state to restore it or report it.
-- The first real shared consumer is the selection-domain switcher on the right side (`appfw-selection.md` 2.11), and
-  AutoCAD-style status bars carry several independent tools; a flat list of raw `Control*` + side cannot carry that.
+- The first real shared consumer is the selection status (`appfw-selection.md` 2.11): the left-side summary readout
+  and the right-side mode button from one presenter, and AutoCAD-style status bars carry several independent tools; a
+  flat list of raw `Control*` + side cannot carry that.
 
 The ribbon and Backstage already solved the same class of problem with an explicit registration model: stable id,
 semantic role, placement relative to siblings, status-bearing resolution, provider-based withdrawal and visibility
@@ -212,8 +213,8 @@ registered left-side item.**
   and registers it with `append()`. `GuiApplication::progressPresenter()` keeps returning the borrowed presenter for
   the shell's `tasksRequested` connection. `GuiApplication` owns the item and presenter wrappers and releases them
   after the bar no longer holds the item (`2.10`). The item's own layout stays the presenter's (`2.9`, F3): slim
-  progress track, fixed-width percentage readout, close-glyph cancel control, task-glyph background badge, elided
-  stage label; its content and timing remain `appfw-progress.md` 2.6.
+  square-cornered progress track, fixed-width percentage readout, close-glyph cancel control, task-glyph background
+  badge, elided stage label; its content and timing remain `appfw-progress.md` 2.6.
 - **Why**: `G1` - the framework uses the same registration road as any contributor and names its own cluster in the
   same vocabulary. `G7` - the progress cluster's presentation stays inside its presenter; the status bar only
   places and owns its container.
@@ -242,8 +243,9 @@ registered left-side item.**
   resizes the bar or moves the central area below it. Each `StatusBarItem` container keeps 6 px horizontal padding
   with no vertical inset and centres its content vertically (`Qt::AlignVCenter`); an item's content stays about one
   row tall and a larger surface belongs in a dock panel or dialog. The progress cluster's order is slim progress
-  track (108 x 10 px, rounded palette-highlight chunk), fixed-width percentage readout beside it, flat close-glyph
-  cancel control (18 x 18 px), compact task-glyph plus count background badge (18 px pill), and stage label last
+  track (108 x 10 px, square-cornered palette-highlight chunk, no border radius), fixed-width percentage readout beside
+  it, flat close-glyph cancel control (18 x 18 px), compact task-glyph plus count background badge (18 px pill), and
+  stage label last
   (elided to 260 px, full text in the tooltip). The percentage cell is right-aligned and reserved at a fixed width
   even while the track is indeterminate (empty), so the controls after it never move when progress starts, stops or
   changes value; only the stage label changes width. The track hides its own text and shows no percentage over the
@@ -309,9 +311,10 @@ registered left-side item.**
 
 ### 3.4 F3 The cluster's reading order and look
 
-- **Behaviour**: slim progress track (108 x 10 px, no text painted on the chunk), fixed-width percentage readout
-  beside it (blank but space-reserved while indeterminate), flat painted close-glyph cancel control, compact
-  task-glyph plus count background badge, elided stage label last; no size grip; fixed stable row height from font
+- **Behaviour**: slim square-cornered progress track (108 x 10 px, no border radius, no text painted on the chunk),
+  fixed-width percentage readout beside it (blank but space-reserved while indeterminate), flat painted close-glyph
+  cancel control, compact task-glyph plus count background badge, elided stage label last; no size grip; fixed stable
+  row height from font
   metrics; hairline top separator; bar, percentage and message appear/disappear together and a cluster kept for only
   the badge or the hide delay shows none of them (`appfw-progress.md` 2.6).
 - **Constraints**: `C8`.
@@ -418,9 +421,9 @@ includes both, so including it alone suffices.
 - `C7` Logical order is left block followed by right block, each in resolved order; visible native widgets mirror it
   and hidden items stay in the registered list.
 - `C8` Progress cluster order is slim track, percentage readout, cancel control, background badge, stage label; the
-  track paints no text, the percentage readout keeps a fixed width (blank while indeterminate), the cancel control
-  is a fixed-size palette-painted glyph button, the badge is an icon plus count pill, and only the stage label
-  resizes (elided to 260 px).
+  track paints no text and has square corners (no border radius on track or chunk), the percentage readout keeps a
+  fixed width (blank while indeterminate), the cancel control is a fixed-size palette-painted glyph button, the badge
+  is an icon plus count pill, and only the stage label resizes (elided to 260 px).
 - `C9` `StatusBarItem` metadata (`id`, `role`, `side`, `provider`) is read when the item is added; changing it after
   add has no effect on the running entry; the side is fixed until remove/add.
 - `C10` Container/content ownership follows `BackstagePage`'s body rule: the item reparents the content widget, clears
@@ -486,9 +489,9 @@ includes both, so including it alone suffices.
   sitting beside them.
 - **How to detect it**: call `showMessage()` while a foreground operation runs; the cluster disappears until the
   message times out.
-- **How to prevent it**: keep transient messages short (`showMessage()` with a timeout) and put persistent readouts
-  that must outlast a message on the right (`StatusBarSide::Right`); the progress cluster sits on the left because
-  its own bar, badge and cancel already say what is running.
+- **How to prevent it**: keep transient messages short (`showMessage()` with a timeout); a persistent readout that
+  must outlast a message belongs on the right (`StatusBarSide::Right`) like the selection mode button, while the
+  selection summary deliberately shares the left zone with the progress cluster and yields to a transient message.
 
 ### 6.3 P3 A product item that fixes its own height
 
@@ -580,8 +583,8 @@ bar are destroyed. The old raw `Control*` item API is gone; the header comments 
   `../backlog/appfw-status-bar.md` and `../backlog/appfw-selection.md`.
 - No layout persistence: the bar has no user-reorderable items, so there is nothing to persist yet.
 - No context-dependent item binding on the bar itself: an item's content decides its own visibility/enablement from
-  its state owner (for example the selection presenter hides itself when the current view has no selection-domain
-  ability).
+  its state owner (for example the selection presenter hides each of its items when that item's ability supplies no
+  content).
 
 ### 9.3 Compatibility and migration
 

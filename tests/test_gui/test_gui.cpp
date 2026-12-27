@@ -6334,6 +6334,17 @@ TEST(ProgressPresenterTest, PutsTheStageAfterTheBar)
     EXPECT_LE(bar->width(), 120) << "进度条不该那么长";
     EXPECT_LE(bar->height(), 12) << "进度条是细轨道，不把百分比画在块上";
     EXPECT_FALSE(bar->isTextVisible());
+    const QString style = root->styleSheet();
+    const auto has_square_rule = [&style](const QString& selector) {
+        const int start = style.indexOf(selector);
+        if (start < 0) {
+            return false;
+        }
+        const int end = style.indexOf(QLatin1Char('}'), start);
+        return end > start && style.mid(start, end - start).contains(QStringLiteral("border-radius: 0px"));
+    };
+    EXPECT_TRUE(has_square_rule(QStringLiteral("QProgressBar#progressBar {"))) << "进度条轨道不要圆角";
+    EXPECT_TRUE(has_square_rule(QStringLiteral("QProgressBar#progressBar::chunk {"))) << "进度块不要圆角";
     EXPECT_EQ(bar->maximum(), 0) << "未上报进度时为不确定态";
     EXPECT_TRUE(percent->text().isEmpty()) << "不确定态保留固定宽度的百分比格，不显示数字";
     const int percent_width = percent->width();

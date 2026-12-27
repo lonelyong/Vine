@@ -223,7 +223,7 @@ TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchNodeAndTriangleDomains)
     EXPECT_EQ(summaryText(*view), QString());
 
     view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
-    EXPECT_TRUE(summaryText(*view).contains(QStringLiteral("1 / 2 triangles selected"))) << summaryText(*view).toStdString();
+    EXPECT_TRUE(summaryText(*view).contains(QStringLiteral("1 triangle"))) << summaryText(*view).toStdString();
 
     EXPECT_TRUE(view->setActiveSelectionDomain(u8"node"));
     EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Node);

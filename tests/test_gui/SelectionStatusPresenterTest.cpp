@@ -266,21 +266,40 @@ struct PresenterScene {
     }
 };
 
-StatusBarItem* selectionItem(StatusBar& bar)
+StatusBarItem* selectionModeItem(StatusBar& bar)
 {
-    return bar.findItem(u8"app_shell.statusbar.selection");
+    return bar.findItem(u8"app_shell.statusbar.selection_mode");
+}
+
+StatusBarItem* selectionSummaryItem(StatusBar& bar)
+{
+    return bar.findItem(u8"app_shell.statusbar.selection_summary");
 }
 
 QToolButton* modeButtonOf(StatusBarItem* item)
 {
     auto* widget = item != nullptr && item->content() != nullptr ? item->content()->impl<QWidget>() : nullptr;
-    return widget != nullptr ? widget->findChild<QToolButton*>(QStringLiteral("selectionModeButton")) : nullptr;
+    if (widget == nullptr) {
+        return nullptr;
+    }
+    if (auto* button = qobject_cast<QToolButton*>(widget); button != nullptr &&
+                                                       button->objectName() == QStringLiteral("selectionModeButton")) {
+        return button;
+    }
+    return widget->findChild<QToolButton*>(QStringLiteral("selectionModeButton"));
 }
 
 QLabel* summaryLabelOf(StatusBarItem* item)
 {
     auto* widget = item != nullptr && item->content() != nullptr ? item->content()->impl<QWidget>() : nullptr;
-    return widget != nullptr ? widget->findChild<QLabel*>(QStringLiteral("selectionSummary")) : nullptr;
+    if (widget == nullptr) {
+        return nullptr;
+    }
+    if (auto* label = qobject_cast<QLabel*>(widget); label != nullptr &&
+                                                   label->objectName() == QStringLiteral("selectionSummary")) {
+        return label;
+    }
+    return widget->findChild<QLabel*>(QStringLiteral("selectionSummary"));
 }
 
 QMenu* modeMenuOf(StatusBarItem* item)
@@ -326,22 +345,33 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
 
     auto presenter = std::make_unique<app_shell::SelectionStatusPresenter>(scene.window, &scene.host);
 
-    auto* item = selectionItem(*bar);
-    ASSERT_NE(item, nullptr);
-    EXPECT_EQ(item->role(), StatusBarItemRole::Document);
-    EXPECT_EQ(item->side(), StatusBarSide::Right);
-    EXPECT_EQ(item->provider(), vn::String(u8"app_shell"));
-    EXPECT_FALSE(bar->isItemVisible(item)) << "no current view yet: registered but hidden";
+    auto* mode_item    = selectionModeItem(*bar);
+    auto* summary_item = selectionSummaryItem(*bar);
+    ASSERT_NE(mode_item, nullptr);
+    ASSERT_NE(summary_item, nullptr);
+    EXPECT_EQ(mode_item->role(), StatusBarItemRole::Document);
+    EXPECT_EQ(mode_item->side(), StatusBarSide::Right);
+    EXPECT_EQ(mode_item->provider(), vn::String(u8"app_shell"));
+    EXPECT_EQ(summary_item->role(), StatusBarItemRole::Document);
+    EXPECT_EQ(summary_item->side(), StatusBarSide::Left);
+    EXPECT_EQ(summary_item->provider(), vn::String(u8"app_shell"));
+    EXPECT_FALSE(bar->isItemVisible(mode_item)) << "no current view yet: registered but hidden";
+    EXPECT_FALSE(bar->isItemVisible(summary_item)) << "no current view yet: registered but hidden";
 
-    auto* content = item->content() != nullptr ? item->content()->impl<QWidget>() : nullptr;
-    ASSERT_NE(content, nullptr);
-    EXPECT_EQ(content->findChild<QComboBox*>(), nullptr) << "the mode switcher is a popup button, not a combo box";
-    auto* mode    = modeButtonOf(item);
-    auto* summary = summaryLabelOf(item);
-    auto* menu    = modeMenuOf(item);
+    auto* mode_content = mode_item->content() != nullptr ? mode_item->content()->impl<QWidget>() : nullptr;
+    ASSERT_NE(mode_content, nullptr);
+    EXPECT_EQ(mode_content->findChild<QComboBox*>(), nullptr) << "the mode switcher is a popup button, not a combo box";
+    auto* mode    = modeButtonOf(mode_item);
+    auto* summary = summaryLabelOf(summary_item);
+    auto* menu    = modeMenuOf(mode_item);
     ASSERT_NE(mode, nullptr);
     ASSERT_NE(summary, nullptr);
     ASSERT_NE(menu, nullptr);
+    EXPECT_TRUE(mode->styleSheet().contains(QStringLiteral("::menu-indicator")))
+      << "the icon-only mode button hides the dropdown indicator so its glyph stays centered";
+    EXPECT_TRUE(mode->styleSheet().contains(QStringLiteral("image: none")));
+    EXPECT_TRUE(mode->styleSheet().contains(QStringLiteral("::menu-button { border: none; width: 0px; }")))
+      << "the menu-button area reserves no width beside the centred glyph";
     EXPECT_FALSE(mode->icon().isNull()) << "fallback selection icon before any view";
     EXPECT_EQ(menu->actions().size(), 0);
     EXPECT_TRUE(summary->isHidden());
@@ -354,10 +384,12 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
     // Opening a document does not select it, so nothing changes until setCurrent();
     Document* ability_doc = openDocument(scene.documents, kAbilityType, u8"ability");
     ASSERT_NE(ability_doc, nullptr);
-    EXPECT_FALSE(bar->isItemVisible(item));
+    EXPECT_FALSE(bar->isItemVisible(mode_item));
+    EXPECT_FALSE(bar->isItemVisible(summary_item));
 
     ASSERT_TRUE(scene.documents.setCurrent(ability_doc));
-    EXPECT_TRUE(bar->isItemVisible(item));
+    EXPECT_TRUE(bar->isItemVisible(mode_item));
+    EXPECT_FALSE(bar->isItemVisible(summary_item)) << "nothing selected yet: the summary readout stays hidden";
     ASSERT_EQ(menu->actions().size(), 3);
     QAction* one   = actionFor(menu, u8"one");
     QAction* two   = actionFor(menu, u8"two");
@@ -403,27 +435,34 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
       << "a refused setter must not leave the button/menu showing the refused choice";
     view->refuseNextSet(vn::String());
 
-    // Selection summary follows the view's SelectionSummary ability and hides on empty.
-    view->setSummary(u8"2 faces selected");
+    // Selection summary follows the view's SelectionSummary ability and hides on empty; the two items show
+    // independently while staying registered.
+    view->setSummary(u8"2 faces");
+    EXPECT_TRUE(bar->isItemVisible(summary_item));
     EXPECT_FALSE(summary->isHidden());
-    EXPECT_EQ(summary->text(), QStringLiteral("2 faces selected"));
+    EXPECT_EQ(summary->text(), QStringLiteral("2 faces"));
     view->setSummary(vn::String());
+    EXPECT_FALSE(bar->isItemVisible(summary_item));
     EXPECT_TRUE(summary->isHidden());
     EXPECT_TRUE(summary->text().isEmpty());
+    EXPECT_TRUE(bar->isItemVisible(mode_item)) << "clearing the summary leaves the mode button visible";
 
-    // A view without the ability hides the registered item and clears the menu/summary.
+    // A view without the ability hides both registered items and clears the menu/summary.
     Document* plain_doc = openDocument(scene.documents, kPlainType, u8"plain");
     ASSERT_NE(plain_doc, nullptr);
     ASSERT_TRUE(scene.documents.setCurrent(plain_doc));
-    EXPECT_FALSE(bar->isItemVisible(item));
-    EXPECT_EQ(item, selectionItem(*bar)) << "the item stays registered while hidden";
+    EXPECT_FALSE(bar->isItemVisible(mode_item));
+    EXPECT_FALSE(bar->isItemVisible(summary_item));
+    EXPECT_EQ(mode_item, selectionModeItem(*bar)) << "the item stays registered while hidden";
+    EXPECT_EQ(summary_item, selectionSummaryItem(*bar)) << "the item stays registered while hidden";
     EXPECT_EQ(menu->actions().size(), 0);
     EXPECT_TRUE(summary->isHidden());
     EXPECT_FALSE(mode->icon().isNull());
 
     // Switching back preserves the per-view active domain and repopulates the menu.
     ASSERT_TRUE(scene.documents.setCurrent(ability_doc));
-    EXPECT_TRUE(bar->isItemVisible(item));
+    EXPECT_TRUE(bar->isItemVisible(mode_item));
+    EXPECT_FALSE(bar->isItemVisible(summary_item));
     ASSERT_EQ(menu->actions().size(), 3);
     EXPECT_EQ(activeAction(menu)->text(), QStringLiteral("Three"));
 
@@ -431,23 +470,25 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
     Document* empty_doc = openDocument(scene.documents, kEmptyType, u8"empty");
     ASSERT_NE(empty_doc, nullptr);
     ASSERT_TRUE(scene.documents.setCurrent(empty_doc));
-    EXPECT_FALSE(bar->isItemVisible(item));
+    EXPECT_FALSE(bar->isItemVisible(mode_item));
+    EXPECT_FALSE(bar->isItemVisible(summary_item));
     EXPECT_EQ(menu->actions().size(), 0);
 
     ASSERT_TRUE(scene.documents.setCurrent(ability_doc));
-    EXPECT_TRUE(bar->isItemVisible(item));
+    EXPECT_TRUE(bar->isItemVisible(mode_item));
 
-    // Floating/docking keeps the same current view, so the item stays shown with the same state.
+    // Floating/docking keeps the same current view, so the items stay shown with the same state.
     scene.host.setFloating(*ability_doc, true);
     ASSERT_TRUE(scene.host.isFloating(*ability_doc));
-    EXPECT_TRUE(bar->isItemVisible(item));
+    EXPECT_TRUE(bar->isItemVisible(mode_item));
     EXPECT_EQ(activeAction(menu)->text(), QStringLiteral("Three"));
     scene.host.setFloating(*ability_doc, false);
-    EXPECT_TRUE(bar->isItemVisible(item));
+    EXPECT_TRUE(bar->isItemVisible(mode_item));
 
     // Closing the current view announces null before destroying it; the presenter releases it and hides.
     ASSERT_TRUE(scene.documents.close(ability_doc).isClosed());
-    EXPECT_FALSE(bar->isItemVisible(item));
+    EXPECT_FALSE(bar->isItemVisible(mode_item));
+    EXPECT_FALSE(bar->isItemVisible(summary_item));
     EXPECT_EQ(menu->actions().size(), 0);
     EXPECT_EQ(scene.documents.current(), plain_doc);
 
@@ -455,14 +496,15 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
     Document* second_ability = openDocument(scene.documents, kAbilityType, u8"second");
     ASSERT_NE(second_ability, nullptr);
     ASSERT_TRUE(scene.documents.setCurrent(second_ability));
-    EXPECT_TRUE(bar->isItemVisible(item));
+    EXPECT_TRUE(bar->isItemVisible(mode_item));
     ASSERT_EQ(menu->actions().size(), 3);
     EXPECT_EQ(activeAction(menu)->text(), QStringLiteral("One"));
     EXPECT_FALSE(second_ability->isDirty());
 
     // Unload path: the shell withdraws by provider before deleting the presenter wrappers.
-    EXPECT_EQ(bar->removeItems(u8"app_shell"), 1);
-    EXPECT_EQ(selectionItem(*bar), nullptr);
+    EXPECT_EQ(bar->removeItems(u8"app_shell"), 2);
+    EXPECT_EQ(selectionModeItem(*bar), nullptr);
+    EXPECT_EQ(selectionSummaryItem(*bar), nullptr);
     presenter.reset();
     EXPECT_EQ(bar->numItems(), 0);
 }
@@ -484,11 +526,14 @@ TEST(SelectionStatusPresenterTest, BindsAnAlreadyCurrentViewThroughTheInitialRea
     auto presenter = std::make_unique<app_shell::SelectionStatusPresenter>(scene.window, &scene.host);
     auto* bar      = scene.window.statusBar();
     ASSERT_NE(bar, nullptr);
-    auto* item = selectionItem(*bar);
-    ASSERT_NE(item, nullptr);
-    EXPECT_TRUE(bar->isItemVisible(item));
-    auto* menu    = modeMenuOf(item);
-    auto* summary = summaryLabelOf(item);
+    auto* mode_item    = selectionModeItem(*bar);
+    auto* summary_item = selectionSummaryItem(*bar);
+    ASSERT_NE(mode_item, nullptr);
+    ASSERT_NE(summary_item, nullptr);
+    EXPECT_TRUE(bar->isItemVisible(mode_item));
+    EXPECT_TRUE(bar->isItemVisible(summary_item));
+    auto* menu    = modeMenuOf(mode_item);
+    auto* summary = summaryLabelOf(summary_item);
     ASSERT_NE(menu, nullptr);
     ASSERT_NE(summary, nullptr);
     ASSERT_EQ(menu->actions().size(), 3);
@@ -517,29 +562,35 @@ TEST(SelectionStatusPresenterTest, SummaryOnlyViewShowsSelectionStatusWithoutAMo
     view->setSummary(u8"left");
 
     auto presenter = std::make_unique<app_shell::SelectionStatusPresenter>(scene.window, &scene.host);
-    auto* item     = selectionItem(*bar);
-    ASSERT_NE(item, nullptr);
-    EXPECT_TRUE(bar->isItemVisible(item)) << "a summary-only view still contributes selection status";
-    auto* mode    = modeButtonOf(item);
-    auto* summary = summaryLabelOf(item);
+    auto* mode_item    = selectionModeItem(*bar);
+    auto* summary_item = selectionSummaryItem(*bar);
+    ASSERT_NE(mode_item, nullptr);
+    ASSERT_NE(summary_item, nullptr);
+    EXPECT_FALSE(bar->isItemVisible(mode_item)) << "no domain options: the mode contribution stays hidden";
+    EXPECT_TRUE(bar->isItemVisible(summary_item)) << "a summary-only view still contributes selection status";
+    auto* mode    = modeButtonOf(mode_item);
+    auto* summary = summaryLabelOf(summary_item);
     ASSERT_NE(mode, nullptr);
     ASSERT_NE(summary, nullptr);
     EXPECT_TRUE(mode->isHidden()) << "no domain options: the mode button is absent";
-    EXPECT_EQ(modeMenuOf(item)->actions().size(), 0);
+    EXPECT_EQ(modeMenuOf(mode_item)->actions().size(), 0);
     EXPECT_FALSE(summary->isHidden());
     EXPECT_EQ(summary->text(), QStringLiteral("left"));
 
-    // An empty summary hides the item; the next change brings it back without re-registering.
+    // An empty summary hides the summary item; the next change brings it back without re-registering.
     view->setSummary(vn::String());
     EXPECT_TRUE(summary->isHidden());
-    EXPECT_FALSE(bar->isItemVisible(item));
+    EXPECT_FALSE(bar->isItemVisible(summary_item));
+    EXPECT_FALSE(bar->isItemVisible(mode_item));
     view->setSummary(u8"right");
     EXPECT_FALSE(summary->isHidden());
     EXPECT_EQ(summary->text(), QStringLiteral("right"));
-    EXPECT_TRUE(bar->isItemVisible(item));
+    EXPECT_TRUE(bar->isItemVisible(summary_item));
+    EXPECT_FALSE(bar->isItemVisible(mode_item));
 
-    EXPECT_EQ(bar->removeItems(u8"app_shell"), 1);
-    EXPECT_EQ(selectionItem(*bar), nullptr);
+    EXPECT_EQ(bar->removeItems(u8"app_shell"), 2);
+    EXPECT_EQ(selectionModeItem(*bar), nullptr);
+    EXPECT_EQ(selectionSummaryItem(*bar), nullptr);
     presenter.reset();
 }
 
@@ -553,8 +604,10 @@ TEST(SelectionStatusPresenterTest, OutlivesItsWindowWithoutTouchingTheDeadStatus
         ASSERT_TRUE(scene.documents.setCurrent(document));
 
         presenter = std::make_unique<app_shell::SelectionStatusPresenter>(scene.window, &scene.host);
-        ASSERT_NE(selectionItem(*scene.window.statusBar()), nullptr);
-        scene.window.statusBar()->setItemVisible(selectionItem(*scene.window.statusBar()), true);
+        ASSERT_NE(selectionModeItem(*scene.window.statusBar()), nullptr);
+        ASSERT_NE(selectionSummaryItem(*scene.window.statusBar()), nullptr);
+        scene.window.statusBar()->setItemVisible(selectionModeItem(*scene.window.statusBar()), true);
+        scene.window.statusBar()->setItemVisible(selectionSummaryItem(*scene.window.statusBar()), true);
     }
 
     // The host, view and window are gone (a host may tear its window down before unloading the plugin). The
@@ -574,8 +627,9 @@ TEST(SelectionStatusPresenterTest, DestroyingTheWindowAfterExternalRemovalIsSafe
         presenter = std::make_unique<app_shell::SelectionStatusPresenter>(scene.window, &scene.host);
         auto* bar = scene.window.statusBar();
         ASSERT_NE(bar, nullptr);
-        ASSERT_EQ(bar->removeItems(u8"app_shell"), 1);
-        EXPECT_EQ(selectionItem(*bar), nullptr);
+        ASSERT_EQ(bar->removeItems(u8"app_shell"), 2);
+        EXPECT_EQ(selectionModeItem(*bar), nullptr);
+        EXPECT_EQ(selectionSummaryItem(*bar), nullptr);
 
         // The item wrapper still owns its unparented container, while the window and status bar wrapper then die;
         // presenter teardown must not dereference the borrowed status bar.

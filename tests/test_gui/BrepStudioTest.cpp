@@ -600,7 +600,7 @@ TEST(BrepStudioTest, MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSe
     EXPECT_TRUE(panel.rowSelected(1));
     EXPECT_FALSE(panel.rowSelected(2)) << "body rows are not independent occurrence selections";
     EXPECT_TRUE(panel.rowSelected(3));
-    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("2 / 2 parts selected")))
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("2 parts")))
       << summaryText(*fixture.view_).toStdString();
     EXPECT_TRUE(fixture.view_->frameOccurrences(fixture.view_->selectedOccurrences()));
 
@@ -634,7 +634,7 @@ TEST(BrepStudioTest, MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSe
     BrepStudioFixture::selectAll(*fixture.view_);
     ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 2u)
       << "Ctrl+A in Occurrence domain selects every visible part instance";
-    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("2 / 2 parts selected")))
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("2 parts")))
       << summaryText(*fixture.view_).toStdString();
     EXPECT_EQ(BrepStudioFixture::warmGeometries(*fixture.scene_view_->scene()), 2)
       << "every selected occurrence highlights its projected leaves";
@@ -1088,7 +1088,7 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionAndHidesElements)
     EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Body);
     EXPECT_FALSE(panel.rowSelected(1));
     EXPECT_TRUE(panel.rowSelected(2));
-    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("1 / 2 bodies selected")))
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("1 body")))
       << summaryText(*fixture.view_).toStdString();
     fixture.view_->setActiveDomain(SelectionDomain::Face);
     EXPECT_EQ(summaryText(*fixture.view_), QString()) << "switching exclusive groups clears body selection";
@@ -1099,13 +1099,13 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionAndHidesElements)
     auto summary_connection = fixture.view_->selectionSummaryChanged.connect(
       [&summary_events](vn::appfw::gui::SelectionSummary&, vn::EventArgs&) { ++summary_events; });
     fixture.view_->selectElement(*face, SelectionMode::Replace);
-    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("1 / 12 faces selected")))
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("1 face")))
       << summaryText(*fixture.view_).toStdString();
     EXPECT_EQ(summary_events, 1) << "a displayed summary change raises one event";
 
     BrepStudioFixture::selectAll(*fixture.view_);
     EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 12u);
-    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("12 / 12 faces selected")))
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("12 faces")))
       << summaryText(*fixture.view_).toStdString();
     EXPECT_EQ(summary_events, 2);
 
@@ -1113,7 +1113,7 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionAndHidesElements)
     EXPECT_FALSE(fixture.view_->isNodeVisible(BrepStudioFixture::nodePath(1u)));
     EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 6u)
       << "hiding an instance drops its hidden face addresses";
-    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("6 / 12 faces selected")))
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("6 faces")))
       << summaryText(*fixture.view_).toStdString();
     EXPECT_EQ(summary_events, 3) << "content pruning updates the summary once";
 }

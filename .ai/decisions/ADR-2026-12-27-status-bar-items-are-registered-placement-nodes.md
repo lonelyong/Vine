@@ -91,3 +91,8 @@ Choose **B**:
 - Precedent: `../design/appfw-ribbon.md` 2.1-2.6, `../design/appfw-backstage.md` visibility/provider/body rules.
 - Consumer: `../design/appfw-selection.md` 2.11 (one right-side selection-domain item following the current view).
 - Acceptance: `GuiTest.StatusBar_*` item cases (`appfw-status-bar.md` T1-T7).
+
+> **Correction (2026-12-27, presentation)**: the first shared consumer is two registered items from one `app_shell`
+> presenter: the left-side selection-summary readout (`app_shell.statusbar.selection_summary`) and the right-side
+> mode button (`app_shell.statusbar.selection_mode`); the placement/ownership model above is unchanged
+> (`../design/appfw-selection.md` 2.11).

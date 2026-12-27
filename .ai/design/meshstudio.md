@@ -283,13 +283,14 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   MeshStudio domain. `MeshSelection` uses the framework domain layout with two exclusive groups: `Node` and
   `Triangle`. `Replace`/`Add`/`Toggle` clear the other group and activate their domain, `Remove` only deletes from its
   domain, and the explicit `selectTriangleChord()` keeps `Node` active for Control-click; the domain is switchable by
-  keys `1`-`2`, the shared right-side status mode button/menu (`appfw-selection.md` 2.11), or the `SelectionDomains`
+  keys `1`-`2`, the shared status mode button/menu (`appfw-selection.md` 2.11), or the `SelectionDomains`
   ability's `setActiveSelectionDomain(id)`. `MeshRenderView` derives `SelectionDomains` with one ordered option
   table `node`/`triangle` (labels `Node`, `Triangle` and product picker icons from
-  `:/meshstudio/icons/select_*.svg`) and `SelectionSummary` for the status bar's selection summary (node name or
-  selected/total triangle count); keys read that table, and the typed state uses `activeDomain()` /
+  `:/meshstudio/icons/select_*.svg`) and `SelectionSummary` for the status bar's left-side selection summary (node
+  name or a short count-and-noun triangle phrase such as `2 triangles` / `2三角形` with no total, from a
+  singular/plural `%1` translation template); keys read that table, and the typed state uses `activeDomain()` /
   `setActiveDomain(SelectionDomain)`. The structure panel's combo and readouts are retired and the shared
-  `app_shell` status item mirrors the current view's active id and summary across document open/switch/close. The
+  `app_shell` status items mirror the current view's active id and summary across document open/switch/close. The
   typed state and selection remain `MeshSelection`/`MeshRenderView` product state.
 
 ### 2.13 The structure panel reads the model's own node tree

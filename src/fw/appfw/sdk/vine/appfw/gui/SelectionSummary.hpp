@@ -14,7 +14,7 @@ VN_APPFWGUI_NS_BEGIN
  * - A view that has selectable content derives this ability beside `SelectionDomains`; a status presenter casts to it
  *   with `dynamic_cast` and shows the returned text in the status bar (`SelectionStatusPresenter`).
  * - `selectionSummary()` returns a product-translated, already-formatted summary (for example a selected item's name
- *   or `1 / 6 faces selected`), or an empty string when nothing is selected. Callers display it verbatim and never
+ *   or `3 faces`), or an empty string when nothing is selected. Callers display it verbatim and never
  *   parse it; selection sets, keys, element identities and counts remain product state (G13).
  * - The interface's key function (`~SelectionSummary()`) is compiled in appfw's gui library, so a cross-plugin
  *   `dynamic_cast` from a plugin to the shared type lands on the same type information.

@@ -227,7 +227,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
      *
      * @details
      * - A single selected occurrence reads as its model-node name; multi-item and element sets read as
-     *   `selected / total <noun> selected`.
+     *   `<count> <noun>` (for example `3 faces`), with the count-and-noun wording owned by the translation template.
      * - Empty when nothing is selected in the active domain, the active domain is an unoffered internal domain, or
      *   no document is attached.
      *
@@ -257,23 +257,20 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
                 }
                 return {};
             }
-            return selectionCountText(occurrences.size(), vn::appfw::translate("brepstudio", "part selected"),
-                                      vn::appfw::translate("brepstudio", "parts selected"),
-                                      document_ != nullptr ? document_->partCount() : 0u);
+            return selectionCountText(occurrences.size(), vn::appfw::translate("brepstudio", "%1 part"),
+                                      vn::appfw::translate("brepstudio", "%1 parts"));
         }
         case SelectionDomain::Body:
-            return selectionCountText(selection_.bodyCount(), vn::appfw::translate("brepstudio", "body selected"),
-                                      vn::appfw::translate("brepstudio", "bodies selected"), totalBodies());
+            return selectionCountText(selection_.bodyCount(), vn::appfw::translate("brepstudio", "%1 body"),
+                                      vn::appfw::translate("brepstudio", "%1 bodies"));
         case SelectionDomain::Face:
             return selectionCountText(selection_.count(ElementKind::Face),
-                                      vn::appfw::translate("brepstudio", "face selected"),
-                                      vn::appfw::translate("brepstudio", "faces selected"),
-                                      totalElements(ElementKind::Face));
+                                      vn::appfw::translate("brepstudio", "%1 face"),
+                                      vn::appfw::translate("brepstudio", "%1 faces"));
         case SelectionDomain::Edge:
             return selectionCountText(selection_.count(ElementKind::Edge),
-                                      vn::appfw::translate("brepstudio", "edge selected"),
-                                      vn::appfw::translate("brepstudio", "edges selected"),
-                                      totalElements(ElementKind::Edge));
+                                      vn::appfw::translate("brepstudio", "%1 edge"),
+                                      vn::appfw::translate("brepstudio", "%1 edges"));
         case SelectionDomain::Vertex:
         case SelectionDomain::Shell:
             return {};
@@ -593,73 +590,16 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         }
     }
 
-    std::size_t totalElements(ElementKind kind) const
-    {
-        const auto* document = document_;
-        if (document == nullptr || document->assembly() == nullptr || document->display() == nullptr ||
-            document->display()->topology == nullptr) {
-            return 0u;
-        }
-        const vn::brep::Assembly&         assembly = *document->assembly();
-        const vn::brep::AssemblyTopology& topology = *document->display()->topology;
-        std::size_t total = 0u;
-        for (const vn::brep::AssemblyNodeRecord& node : topology.nodeRecords()) {
-            if (!node.part.isValid()) {
-                continue;
-            }
-            const vn::rptr<const vn::brep::Part> part = assembly.part(node.part);
-            if (part == nullptr) {
-                continue;
-            }
-            for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
-                if (body == nullptr) {
-                    continue;
-                }
-                total += body->topology().elementCount(kind);
-            }
-        }
-        return total;
-    }
-
-    std::size_t totalBodies() const
-    {
-        const auto* document = document_;
-        if (document == nullptr || document->assembly() == nullptr || document->display() == nullptr ||
-            document->display()->topology == nullptr) {
-            return 0u;
-        }
-        const vn::brep::Assembly&         assembly = *document->assembly();
-        const vn::brep::AssemblyTopology& topology = *document->display()->topology;
-        std::size_t total = 0u;
-        for (const vn::brep::AssemblyNodeRecord& node : topology.nodeRecords()) {
-            if (!node.part.isValid()) {
-                continue;
-            }
-            const vn::rptr<const vn::brep::Part> part = assembly.part(node.part);
-            if (part != nullptr) {
-                total += part->bodies().size();
-            }
-        }
-        return total;
-    }
-
-    static vn::String selectionCountText(std::size_t selected, const vn::String& singular,
-                                         const vn::String& plural, std::size_t total)
+    static vn::String selectionCountText(std::size_t selected, const vn::String& singular_template,
+                                         const vn::String& plural_template)
     {
         if (selected == 0u) {
             return {};
         }
-        const std::size_t noun_count = total > 0u ? total : selected;
-        const QString     singular_text = QString::fromUtf8(reinterpret_cast<const char*>(singular.data()),
-                                                            static_cast<int>(singular.size()));
-        const QString     plural_text   = QString::fromUtf8(reinterpret_cast<const char*>(plural.data()),
-                                                            static_cast<int>(plural.size()));
-        const QString     label         = noun_count == 1u ? singular_text : plural_text;
-        QString           text          = QString::number(static_cast<qulonglong>(selected));
-        if (total > 0u) {
-            text += QStringLiteral(" / ") + QString::number(static_cast<qulonglong>(total));
-        }
-        text += QStringLiteral(" ") + label;
+        const vn::String& pattern = selected == 1u ? singular_template : plural_template;
+        const QString     text =
+          QString::fromUtf8(reinterpret_cast<const char*>(pattern.data()), static_cast<int>(pattern.size()))
+            .arg(static_cast<qulonglong>(selected));
         return vn::String::fromUtf8(text.toUtf8().constData());
     }
 

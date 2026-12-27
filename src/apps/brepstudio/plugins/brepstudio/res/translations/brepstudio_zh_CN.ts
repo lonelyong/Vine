@@ -200,28 +200,28 @@
         <translation>撤销上一次 B-Rep 编辑</translation>
     </message>
     <message>
-        <source>face selected</source>
-        <translation>个面已选</translation>
+        <source>%1 face</source>
+        <translation>%1面</translation>
     </message>
     <message>
-        <source>faces selected</source>
-        <translation>个面已选</translation>
+        <source>%1 faces</source>
+        <translation>%1面</translation>
     </message>
     <message>
-        <source>edge selected</source>
-        <translation>条边已选</translation>
+        <source>%1 edge</source>
+        <translation>%1边</translation>
     </message>
     <message>
-        <source>edges selected</source>
-        <translation>条边已选</translation>
+        <source>%1 edges</source>
+        <translation>%1边</translation>
     </message>
     <message>
-        <source>part selected</source>
-        <translation>个部件已选</translation>
+        <source>%1 part</source>
+        <translation>%1部件</translation>
     </message>
     <message>
-        <source>parts selected</source>
-        <translation>个部件已选</translation>
+        <source>%1 parts</source>
+        <translation>%1部件</translation>
     </message>
     <message>
         <source>Binary or text output</source>
@@ -268,12 +268,12 @@
         <translation>未知的输出格式</translation>
     </message>
     <message>
-        <source>bodies selected</source>
-        <translation>个实体已选</translation>
+        <source>%1 bodies</source>
+        <translation>%1实体</translation>
     </message>
     <message>
-        <source>body selected</source>
-        <translation>个实体已选</translation>
+        <source>%1 body</source>
+        <translation>%1实体</translation>
     </message>
     <message>
         <source>export_mesh needs an output path</source>

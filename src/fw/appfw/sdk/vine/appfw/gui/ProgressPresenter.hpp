@@ -26,7 +26,7 @@ VN_APPFWGUI_NS_BEGIN
  * notification may arrive on any thread, because operations report from wherever they run, and is
  * marshalled to the application thread before a widget is touched.
  *
- * The cluster reads as one line of the status bar: a slim progress track with a fixed-width percentage readout beside
+ * The cluster reads as one line of the status bar: a slim square-cornered progress track with a fixed-width percentage readout beside
  * it, a flat close-glyph cancel control, a compact icon-and-count background badge, and the stage message last (the
  * breadcrumb while a nested chain is deeper than one). The percentage cell is reserved even while indeterminate, so
  * only the stage message changes width and no control moves under the pointer when a stage name changes. A host that

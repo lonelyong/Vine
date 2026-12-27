@@ -126,3 +126,9 @@ Choose **B**:
 > `gui::SelectionSummary` (`../design/appfw-selection.md` 2.10-2.11/4.2). The structure panels drop their selection
 > and domain readouts; selection state lives in the view abilities and the status bar. The new cross-plugin ability
 > and event bump the plugin ABI to 55u; `SelectionDomains` and product ownership are unchanged.
+
+> **Correction (2026-12-27, presentation)**: the selection status is now two registered items from the one presenter:
+> the left-side selection-summary readout and the right-side icon-only mode button. The mode button suppresses the
+> style's menu-indicator arrow so its icon stays centred, and the summary uses a product-owned singular/plural `%1`
+> template that omits the total count (for example `3 faces` / `3面`)
+> (`../design/appfw-selection.md` 2.10-2.11). Presentation only; no ABI change.

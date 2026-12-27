@@ -226,12 +226,13 @@ flowchart LR
     from `:/brepstudio/icons/select_*.svg`; internal `Vertex`/`Shell` stay unoffered and report an empty active id
     when active), and its typed state uses `activeDomain()` /
     `setActiveDomain(SelectionDomain)`. The view's `1`-`4` shortcuts read that same table. The view also derives
-    `SelectionSummary`: the active domain's translated selection summary (single occurrence name or
-    `selected / total <noun> selected`, empty when nothing selected) is computed in the view and shown in the shared
-    right-side `app_shell` status item, whose icon-only mode button opens a popup list of the offered options; the
-    structure panel keeps only the tree, visibility and row-selection mirror with no mode/selection readout, and the
-    status item follows the current view across document open/switch/close (the selection state and typed APIs remain
-    product-owned).
+    `SelectionSummary`: the active domain's translated selection summary (single occurrence name, or a short
+    count-and-noun form such as `3 faces` / `3面` from a singular/plural `%1` translation template with no total,
+    empty when nothing selected) is computed in the view and shown in the shared `app_shell` left-side
+    selection-summary readout, while the shared right-side icon-only mode button opens a popup list of the offered
+    options; the structure panel keeps only the tree, visibility and row-selection mirror with no mode/selection
+    readout, and the status items follow the current view across document open/switch/close (the selection state and
+    typed APIs remain product-owned).
   - **Selection mode** (`SelectionMode`, framework `appfw::SelectionMode`): `Replace`, `Add`, `Remove`, `Toggle`.
     Every mutation takes one explicit mode and returns `appfw::SelectionChange<SelectionDomain, 6>` with exact
     active-domain and per-domain content bits describing what actually changed. The shared
@@ -513,7 +514,7 @@ flowchart LR
   mapped from modifiers (plain/Shift/Ctrl/Ctrl+Shift), empty clicks clear only on Replace, Ctrl+A selects every
   visible item of the active domain and Escape clears all selection while keeping the domain; multiple occurrences
   and placed bodies can be selected and structure-panel Shift ranges extend/remove occurrence selection; the view's
-  `SelectionSummary` feeds the status bar with a single name or selected/total counts; highlight uses material switch for all-selected
+  `SelectionSummary` feeds the left status readout with a single name or a simple count-and-noun phrase (no total); highlight uses material switch for all-selected
   placements/selected occurrences/selected bodies and overlay for partial element selection; hidden
   occurrences/ancestors and placements gate visibility, selection pruning and pickability; frame_selection frames the
   union of selected occurrence boxes.

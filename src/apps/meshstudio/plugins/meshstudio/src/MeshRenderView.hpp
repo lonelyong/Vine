@@ -193,8 +193,8 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
      *
      * @details
      * - In `Node` mode a selected node reads as its model-node name; a Node-mode triangle chord (no selected node)
-     *   reads as the triangle count. In `Triangle` mode it reads as the selected/total triangle count. Empty when
-     *   nothing is selected.
+     *   reads as the selected triangle count. In `Triangle` mode it reads as the selected triangle count. Empty
+     *   when nothing is selected.
      *
      * @return Translated display summary, or an empty string.
      */
@@ -213,15 +213,13 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
                 return name.empty() ? vn::appfw::translate("meshstudio", "(unnamed node)") : name;
             }
             return selectionCountText(selection_.selectedTriangles().size(),
-                                      vn::appfw::translate("meshstudio", "triangle selected"),
-                                      vn::appfw::translate("meshstudio", "triangles selected"),
-                                      mesh_document != nullptr ? mesh_document->triangleCount() : 0u);
+                                      vn::appfw::translate("meshstudio", "%1 triangle"),
+                                      vn::appfw::translate("meshstudio", "%1 triangles"));
         }
         case SelectionDomain::Triangle:
             return selectionCountText(selection_.selectedTriangles().size(),
-                                      vn::appfw::translate("meshstudio", "triangle selected"),
-                                      vn::appfw::translate("meshstudio", "triangles selected"),
-                                      mesh_document != nullptr ? mesh_document->triangleCount() : 0u);
+                                      vn::appfw::translate("meshstudio", "%1 triangle"),
+                                      vn::appfw::translate("meshstudio", "%1 triangles"));
         }
         return {};
     }
@@ -312,9 +310,9 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     }
 
   private:
-    /// Formats a selected/total count with a singular/plural label; empty when nothing is selected.
-    static vn::String selectionCountText(std::size_t selected, const vn::String& singular,
-                                         const vn::String& plural, std::size_t total);
+    /// Formats a selected count through a singular/plural template carrying `%1`; empty when nothing is selected.
+    static vn::String selectionCountText(std::size_t selected, const vn::String& singular_template,
+                                         const vn::String& plural_template);
 
     /// Recomputes `selectionSummary()` and fires `selectionSummaryChanged` only when the text changed.
     void updateSelectionSummary();
@@ -415,23 +413,16 @@ inline void MeshRenderView::addLighting(vn::graphics::Scene& scene)
     scene.addLighting(vn::graphics::LightRig::studio().castShadow());
 }
 
-inline vn::String MeshRenderView::selectionCountText(std::size_t selected, const vn::String& singular,
-                                                     const vn::String& plural, std::size_t total)
+inline vn::String MeshRenderView::selectionCountText(std::size_t selected, const vn::String& singular_template,
+                                                     const vn::String& plural_template)
 {
     if (selected == 0u) {
         return {};
     }
-    const std::size_t noun_count = total > 0u ? total : selected;
-    const QString     singular_text = QString::fromUtf8(reinterpret_cast<const char*>(singular.data()),
-                                                        static_cast<int>(singular.size()));
-    const QString     plural_text   = QString::fromUtf8(reinterpret_cast<const char*>(plural.data()),
-                                                        static_cast<int>(plural.size()));
-    const QString     label         = noun_count == 1u ? singular_text : plural_text;
-    QString           text          = QString::number(static_cast<qulonglong>(selected));
-    if (total > 0u) {
-        text += QStringLiteral(" / ") + QString::number(static_cast<qulonglong>(total));
-    }
-    text += QStringLiteral(" ") + label;
+    const vn::String& pattern = selected == 1u ? singular_template : plural_template;
+    const QString     text =
+      QString::fromUtf8(reinterpret_cast<const char*>(pattern.data()), static_cast<int>(pattern.size()))
+        .arg(static_cast<qulonglong>(selected));
     return vn::String::fromUtf8(text.toUtf8().constData());
 }
 

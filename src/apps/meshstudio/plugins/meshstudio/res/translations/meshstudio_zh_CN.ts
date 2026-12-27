@@ -204,12 +204,12 @@
         <translation>节点</translation>
     </message>
     <message>
-        <source>triangle selected</source>
-        <translation>个三角形已选</translation>
+        <source>%1 triangle</source>
+        <translation>%1三角形</translation>
     </message>
     <message>
-        <source>triangles selected</source>
-        <translation>个三角形已选</translation>
+        <source>%1 triangles</source>
+        <translation>%1三角形</translation>
     </message>
     <message>
         <source>(unnamed node)</source>

@@ -258,13 +258,13 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
 
-    // Palette-driven flat chrome: a slim track with a rounded highlight chunk, a fixed-width percentage beside it,
-    // borderless icon buttons and a compact background badge. Neutral translucent greys read on light and dark.
+    // Palette-driven flat chrome: a slim square-cornered track and highlight chunk, a fixed-width percentage beside
+    // it, borderless icon buttons and a compact background badge. Neutral translucent greys read on light and dark.
     root->setStyleSheet(
       QStringLiteral(
-        "QProgressBar#progressBar { border: 1px solid rgba(127, 127, 127, 70); border-radius: 5px;"
+        "QProgressBar#progressBar { border: 1px solid rgba(127, 127, 127, 70); border-radius: 0px;"
         " background-color: rgba(127, 127, 127, 28); }"
-        "QProgressBar#progressBar::chunk { border-radius: 4px; background-color: palette(highlight); }"
+        "QProgressBar#progressBar::chunk { border-radius: 0px; background-color: palette(highlight); }"
         "QLabel#progressPercent, QLabel#progressLabel { color: palette(window-text); }"
         "QPushButton#progressCancel { border: none; border-radius: 4px; padding: 0; background-color: transparent; }"
         "QPushButton#progressCancel:hover { background-color: rgba(127, 127, 127, 40); }"
@@ -278,7 +278,7 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     // THE CONTROLS COME FIRST AND THE MESSAGE LAST: bar, percent, cancel and badge are fixed-width, so the only
     // element whose size changes - the stage text - sits after all of them and nothing moves when it does. The
     // percentage is a separate fixed-width readout beside the slim track: painting text over a partially filled
-    // rounded chunk makes it unreadable, and an indeterminate bar has no percentage to show (the readout stays in
+    // chunk makes it unreadable, and an indeterminate bar has no percentage to show (the readout stays in
     // the layout as a blank fixed-width cell so the controls after it never shift).
     data->bar = new QProgressBar(root);
     data->bar->setObjectName(QStringLiteral("progressBar"));

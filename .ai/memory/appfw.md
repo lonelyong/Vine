@@ -502,11 +502,12 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   are destroyed. The bar's row height is fixed from its font metrics (`font height + 14 px`), so adding/hiding/removing
   items never resizes the bar or moves the central area; each `StatusBarItem` container keeps 6 px horizontal padding,
   zero vertical inset and vertically centres its content. Do not derive bar height from the tallest item.
-  The progress cluster is the first left-side item and reads slim track (108 x 10 px, no text painted on the chunk),
-  fixed-width percentage readout (right-aligned, blank but space-reserved while indeterminate), close-glyph cancel
-  control (18 x 18 px palette-painted glyph with translated tooltip), task-glyph + count background badge (tooltip
-  `Background %1`), and message last (elided at 260 px with tooltip); only the message changes width and no control
-  moves when the stage, percentage or indeterminate/determinate state changes. The glyphs are painted from
+  The progress cluster is the first left-side item and reads slim square-cornered track (108 x 10 px, no border
+  radius on track or chunk, no text painted on the chunk), fixed-width percentage readout (right-aligned, blank but
+  space-reserved while indeterminate), close-glyph cancel control (18 x 18 px palette-painted glyph with translated
+  tooltip), task-glyph + count background badge (tooltip `Background %1`), and message last (elided at 260 px with
+  tooltip); only the message changes width and no control moves when the stage, percentage or
+  indeterminate/determinate state changes. The glyphs are painted from
   palette text/disabled colours and re-tint on `PaletteChange`. The track, percentage and message follow the show gate
   TOGETHER (400 ms in, gone when the host leaves); a cluster kept up for the badge or the hide delay shows NO track,
   percentage or message. A presenter takes ONE `ProgressHost::currentView()` per refresh (chain + active from one
@@ -524,24 +525,26 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `setActiveSelectionDomain(const String&)` (`false` on empty/unknown, `true` including same-value no-op) and the one
   `Event<SelectionDomains, EventArgs> activeSelectionDomainChanged` fired after state update. `gui::SelectionSummary`
   (`SelectionSummary.hpp`) is the second view ability: `selectionSummary()` returns a product-translated summary
-  (single item name or `selected / total <noun> selected`, empty when nothing selected), `selectionSummaryChanged`
-  fires when the displayed text changes; only presentation text crosses (no sets/keys/ids). Product views compute and
-  cache the summary; typed APIs use `activeDomain()` / `setActiveDomain(SelectionDomain)` to avoid the getter-name
-  collision. BrepStudio supplies `:/brepstudio/icons/select_{part,face,edge,body}.svg`, MeshStudio
-  `:/meshstudio/icons/select_{node,triangle}.svg`; MeshStudio's old `activeSelectionDomainChanged` signal and both
-  structure-panel combos AND selection/domain readouts are gone (panels keep tree/visibility; Mesh keeps size).
-  `CentralDocumentHost::currentViewChanged` carries `CurrentViewEventArgs::view()` and is not replayed (read
-  `currentView()` once after connecting); closing the current document announces null before `closed` destroys the
-  view. `app_shell`'s `SelectionStatusPresenter` owns one right-side `StatusBarItem`
-  (`app_shell.statusbar.selection`, role `Document`, provider `app_shell`) with a composite content: an icon-only
-  `QToolButton` (`selectionModeButton`, InstantPopup) opening a `QMenu` of option icon+label checkable actions (NO
-  combobox), and a `QLabel` (`selectionSummary`) beside it. The button mirrors the active option icon/tooltip (fallback
-  `:/icons/select_mode.svg`), the menu checks the active id, user picks call the ability, external changes mirror
-  silently, refused picks re-mirror; summary changes update the label (hidden when empty, elided at 280 px). The
-  presenter probes both abilities independently: the mode button is hidden without domain options, the summary label
-  when empty, and the item shows when either has content (so a summary-only view contributes status without a mode
-  button); implementation sits behind a Qt-free Pimpl. The item is registered hidden until content exists; unload
-  withdraws via `StatusBar::removeItems("app_shell")` before deleting wrappers. Teardown guards the native bar with `QPointer<QWidget>` (window destroyed first or item removed
+  (single item name, or a short count-and-noun phrase from a singular/plural `%1` template such as `3 faces` / `3面`
+  with NO total count, empty when nothing selected), `selectionSummaryChanged` fires when the displayed text changes;
+  only presentation text crosses (no sets/keys/ids). Product views compute and cache the summary; typed APIs use
+  `activeDomain()` / `setActiveDomain(SelectionDomain)` to avoid the getter-name collision. BrepStudio supplies
+  `:/brepstudio/icons/select_{part,face,edge,body}.svg`, MeshStudio `:/meshstudio/icons/select_{node,triangle}.svg`;
+  MeshStudio's old `activeSelectionDomainChanged` signal and both structure-panel combos AND selection/domain
+  readouts are gone (panels keep tree/visibility; Mesh keeps size). `CentralDocumentHost::currentViewChanged`
+  carries `CurrentViewEventArgs::view()` and is not replayed (read `currentView()` once after connecting); closing the
+  current document announces null before `closed` destroys the view. `app_shell`'s `SelectionStatusPresenter` owns
+  two `StatusBarItem`s (both role `Document`, provider `app_shell`, Qt-free Pimpl): the left-side
+  `app_shell.statusbar.selection_summary` (`QLabel` `selectionSummary`, hidden when empty, elided at 280 px) and the
+  right-side `app_shell.statusbar.selection_mode` (icon-only `QToolButton` `selectionModeButton`, 22 x 22,
+  InstantPopup, `::menu-indicator` suppressed to `image: none`/0 width so no arrow and the icon stays centred) opening
+  a `QMenu` of option icon+label checkable actions (NO combobox). The button mirrors the active option icon/tooltip
+  (fallback `:/icons/select_mode.svg`), the menu checks the active id, user picks call the ability, external changes
+  mirror silently, refused picks re-mirror; summary changes update the left label. The presenter probes both
+  abilities independently: the mode item is hidden without domain options, the summary item when empty (each item
+  shows only for its own content, so a summary-only view contributes status without a mode button). Both items are
+  registered hidden until content exists; unload withdraws via `StatusBar::removeItems("app_shell")` before deleting
+  wrappers. Teardown guards the native bar with `QPointer<QWidget>` (window destroyed first or an item removed
   externally then window destroyed) before dereferencing the borrowed `StatusBar*`.
 
 ## Dock panels
