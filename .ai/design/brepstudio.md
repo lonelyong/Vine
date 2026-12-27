@@ -22,7 +22,8 @@
 > `tests/test_cli` (BrepStudio CLI cases),
 > `.ai/decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md`,
 > `.ai/decisions/ADR-2026-12-27-brep-face-offset-is-a-normal-offset-edit.md`,
-> `.ai/decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md`.
+> `.ai/decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md`,
+> `.ai/decisions/ADR-2026-12-27-meshstudio-is-mesh-only.md`.
 > **Backlog**: `../backlog/brepstudio.md`
 
 ## 1. Overview
@@ -32,8 +33,8 @@
 `src/apps/brepstudio/` now holds a GUI front end, a `brepstudio::Kit` read/edit/projection library, a content
 plugin, the `brep` document type with STEP/IGES/BREP formats, a product-owned split face/edge view with element
 selection/highlight, information/structure panels and a B-Rep ribbon. The product exists because MeshStudio is a
-mesh inspection/processing viewer: it has no editable B-rep source and no way to change the solid
-(`brep-display.md` 2.2, 2.3; `meshstudio.md` 2.22). A user of a B-rep editor needs to open a multi-part STEP
+mesh inspection/processing viewer: it has no editable B-rep source and no way to change the solid, and is mesh-only
+(`meshstudio.md` 2.21, `ADR-2026-12-27-meshstudio-is-mesh-only.md`). A user of a B-rep editor needs to open a multi-part STEP
 assembly, see its shared-subassembly product structure, select a face and delete or offset it, keep selection and
 undo coherent, see only the changed part re-tessellated with progress/cancel, and save the edited source back to
 STEP. This round establishes the stable-id source graph, read/edit/undo/occurrence-path selection pipeline,
@@ -282,23 +283,19 @@ flowchart LR
 ### 2.5 Reuse the generic display, not MeshStudio's private plugin (G2, G5, G8, G12)
 
 - **What**: the generic layers remain the only shared display path: `models::Model`, `brep::TopologyMap` /
-  `AssemblyTopology`, `graphics::SceneBuild`/scene/picker/material roots. MeshStudio's headless display and
-  selection modules (`ModelDisplay`, `ModelElements`, `ModelSelection`, `ModelHighlight`, `ModelPickTool`) are
-  plugin-private product code (`meshstudio.md` 2.22, `brep-display.md` 2.11); BrepStudio must not include MeshStudio
-  plugin headers. The first BrepStudio view may mirror that headless pattern in its own product module over
-  `TessellatedAssembly`; when both products carry the same display map/element-selection rules, extracting a shared
-  product-level B-rep viewer module is a deliberate second-consumer action (`BS2`), not a framework change.
-- **Why**: `G2`, `G5` - product roots do not depend on each other, and `graphics`/`models` stay free of B-rep and
-  selection vocabulary. `G8` - the extraction waits until the duplicate consumer exists and its shape is known;
-  copying two plugins first would be worse than one measured shared module later, and a speculative framework
-  partition now has no second owner.
-- **Boundary**: reusable facts stay in the existing SDKs; product-private selection state may be duplicated while
-  the product is small, but algorithms (ray picking, BVH, material bindings, topology map pairing) stay in the
-  shared layers. BrepStudio now carries its own assembly-aware view modules (`BrepScene`, `BrepElements`,
-  `BrepSelection`, `BrepHighlight`, `BrepPickTool`) without any MeshStudio include. Their address model differs from
-  MeshStudio's (`occurrence path + PartId/BodyId + kind + ElementId` with per-body topology maps versus one flat ordinal table), so a shared
-  extraction is not a mechanical file move; `BS2` remains the place to assess a common product-viewer abstraction
-  once the two products' rules settle. `BS2` records the trigger and target.
+  `AssemblyTopology`, `graphics::SceneBuild`/scene/picker/material roots. MeshStudio is mesh-only and no longer
+  carries B-rep display or element-selection modules (`meshstudio.md` 2.21-2.22,
+  `ADR-2026-12-27-meshstudio-is-mesh-only.md`); BrepStudio must not include MeshStudio plugin headers and has no
+  second B-rep product viewer to converge with.
+- **Why**: `G2`, `G5`, `G8` - product roots do not depend on each other, `graphics`/`models` stay free of B-rep and
+  selection vocabulary, and no shared product B-rep viewer abstraction is invented without a second consumer. The
+  generic pieces that are genuinely shared (topology map, chunked entries, lazy BVH, line picking, framework
+  selection mechanics) already live in their owning modules.
+- **Boundary**: reusable facts stay in the existing SDKs; BrepStudio's assembly-aware view modules (`BrepScene`,
+  `BrepElements`, `BrepSelection`, `BrepHighlight`, `BrepPickTool`) are plugin-private product code over
+  `occurrence path + PartId/BodyId + kind + ElementId` and per-body topology maps. MeshStudio's private modules cover
+  only its mesh model (`ModelScene`, `ModelSelection`, `ModelHighlight`, `ModelPickTool`); no product-to-product
+  include or shared B-rep viewer module exists.
 
 ### 2.6 Commands are the vocabulary; surfaces bind names (G4, G12)
 
@@ -508,7 +505,7 @@ flowchart LR
   occurrences/ancestors and placements gate visibility, selection pruning and pickability; frame_selection frames the
   union of selected occurrence boxes.
 - **Constraints** (C3, C7): selection view state only; no selection state in graphics/models (framework mechanics in `appfw`); no per-element draw
-  storm; product-private view code until `BS2`.
+  storm; product-private view code under `BrepElements.hpp` / `BrepScene.hpp` (MeshStudio is mesh-only).
 - **Requirements** (R3, R6): element resolution includes occurrence path + stable part/body ids; same definition
   under two occurrence paths (including through a shared subassembly) selects/hides independently; no clicks select
   hidden elements.
@@ -633,7 +630,8 @@ BrepStudio uses existing framework contracts rather than defining parallel ones:
 `DocumentManager`, `DocumentFormatRegistration`, `Command`, `CommandRequirements`, `CommandParameterSet`,
 `CommandExecutionContext`, `AppConfig`, the shared shell and `vn::Graphics` scene/render view. The B-rep source and
 edit contracts are defined in `brep-source.md` 4.2; the generic model is `models::Model` and the current display
-projection is `brep::TopologyMap` / `brep::TessellatedModel` (`brep-operations.md` 2.12, `brep-display.md` 2.3).
+projection is `brep::TessellatedAssembly` with `AssemblyTopology`/per-body `TopologyMap`
+(`brep-operations.md` 2.12, `brep-display.md` 2.3).
 Full signatures live in the owning headers when implemented; this table records the product's planned surface.
 
 ### 4.2 Planned product surface
@@ -714,8 +712,8 @@ Full signatures live in the owning headers when implemented; this table records 
   the source graph through `brepio`'s assembly writer, `iges`/`brep` stay readable-only, a successful save advances
   the clean baseline, a failed save changes nothing and a dirty document cannot close silently; `export_mesh` is an
   explicit derived mesh export and never claims round-trip source preservation.
-- `R10` MeshStudio's existing document/view/display behavior and tests are unaffected; BrepStudio does not include
-  MeshStudio plugin-private headers.
+- `R10` MeshStudio remains a working mesh-only document/view product without B-rep modules
+  (`ADR-2026-12-27-meshstudio-is-mesh-only.md`); BrepStudio does not include MeshStudio plugin-private headers.
 - `R11` `brepstudio-cli convert` reads a B-rep file and writes the requested mesh format (explicit `--format` or
   output extension), refuses invalid encoding/unknown format as caller errors without writing, and never claims
   B-rep round-trip save.
@@ -790,8 +788,9 @@ Full signatures live in the owning headers when implemented; this table records 
   shared SDK boundaries; one product's build breaks the other.
 - **How to detect it**: include paths/target dependencies from `brepstudio` to `meshstudio` plugin; duplicate
   `ModelSelection`/display definitions inside a product dependency graph.
-- **How to prevent it**: use generic SDKs and BrepStudio's product-local assembly-aware view modules; a shared
-  extraction stays a `BS2` design decision rather than a product-to-product include (2.5).
+- **How to prevent it**: use generic SDKs and BrepStudio's product-local assembly-aware view modules; MeshStudio is
+  mesh-only and has no B-rep product display to share, so no product-to-product include or shared B-rep viewer module
+  is introduced (2.5, `ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 
 ### 6.6 P6 Names or node rows are used as identity
 
@@ -830,7 +829,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | D3 | Flatten assembly parts into one shape/one node on open | loses part names/instances/shared definitions and per-part visibility/editing; topology ranges duplicate product structure (`G1`, `G13`, `G14`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
 | D4 | Make `brepstudio` a mode of MeshStudio instead of its own product | two document/edit identities and two model semantics in one product; MeshStudio stays a mesh viewer/processor (`G1`, `G5`, `G12`) | `../decisions/ADR-2026-12-01-model-viewer-product-is-meshstudio.md` |
 | D5 | Put the B-rep view/selection logic into `graphics` or a framework selection type | graphics must stay B-rep/selection-free; framework selection has no second consumer and would lock a product policy into the SDK (`G2`, `G8`, `G13`) | `../decisions/ADR-2026-12-25-brep-topology-is-a-model-sidecar.md` |
-| D6 | Copy MeshStudio's plugin-private display/selection modules into BrepStudio now | plugin-to-plugin coupling or divergent product code; wait for the second real consumer and extract a shared product viewer (`BS2`) (`G5`, `G8`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
+| D6 | Copy MeshStudio's plugin-private B-rep display/selection modules into BrepStudio | plugin-to-plugin coupling or divergent product code; MeshStudio's B-rep path was removed as mesh-only, so there is no second B-rep viewer to share (`G5`, `G8`) | `../decisions/ADR-2026-12-27-meshstudio-is-mesh-only.md` |
 | D7 | Use dense source/display node indices as product identity and expand shared subassemblies in the source | Indices break on structural edits and cannot distinguish placements of one shared definition; source expansion loses DAG scale (`G1`, `G4`, `G14`) | `../decisions/ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md` |
 | D8 | Export by flattening the source assembly or mutating the display model | loses assembly structure/identity and makes a derived artifact a second source; `models::ModelSubset` builds a temporary derived model instead (`G1`, `G13`, `G14`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
 | D9 | Run B-rep edits/projections synchronously on the application thread | UI cannot paint progress or receive Cancel during a long backend operation (`G3`, `G10`) | `../decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md` |
@@ -848,7 +847,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T5 | Delete face on a box yields five faces with map; stale id/refusal unchanged; undo restores six; selection remaps by occurrence path + stable ids | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T6 | Modify face (planar normal offset) uses the same worker/commit revision/map/install path, moves the selected face by the signed distance, refuses non-planar/invalid/cancelled requests, and remaps selection/undo/dirty correctly; arbitrary replace-face is backlog `BS8` | `BrepStudioKitTest.OffsetFaceInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.OffsetFaceInAssemblyRefusesNonPlanarAndInvalidRequests`, `BrepStudioTest.DocumentModifyFaceUndoRedoAndCommandKeepStateCoherent` |
 | T7 | Reload failed/success semantics and truthful save/export format surface: writable `step` writes the edited source and reloads, `iges`/`brep` are readable-only, save advances the baseline, dirty close/quit asks save/discard/cancel | `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`, `BrepStudioTest.StepFormatIsWritableAndSaveAdvancesTheCleanBaseline`, `BrepStudioTest.DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides`, `AssemblyLoadTest.StepAssemblyExport*` (`brep-source.md` T10) |
-| T8 | MeshStudio existing gui/B-rep suites remain green; no product-to-product include exists | existing suites continue to pass; no `meshstudio` include/dependency in `brepstudio` sources |
+| T8 | MeshStudio's mesh suites remain green and it owns no B-rep path; no product-to-product include exists | `test_meshstudio`, MeshStudio/ModelScene/ModelSelection GUI suites; no `meshstudio` include/dependency in `brepstudio` sources |
 | T9 | Derived mesh export covers all/visible/selected occurrence/body/face scopes, per-occurrence face selection of a shared part, additive selected scopes, STL writing, command selection mapping and Export Backstage page; edge-only selection and a source/display mismatch are refused | `BrepStudioKitTest.BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries`, `BrepStudioKitTest.BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree`, `BrepStudioKitTest.BuildMeshExportModelSelectedBodyExportsOnlyThatBody`, `BrepStudioKitTest.BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart`, `BrepStudioKitTest.BuildMeshExportModelSelectedScopesCombineAdditively`, `BrepStudioKitTest.BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants`, `BrepStudioKitTest.BuildMeshExportModelRefusesEmptyAndInvalidSelections`, `BrepStudioKitTest.BuildMeshExportModelRefusesMismatchedSourceAndDisplay`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`, `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, `BrepStudioBackstageTest.*` |
 | T10 | Console front end and standalone convert action: version/list session commands, generated action usage/help, STEP->STL by extension, explicit `--format` override, invalid encoding/no-format caller errors write nothing, a stopped kit run writes nothing; convert is not a session command | `brepstudio_cli_version`, `brepstudio_cli_list_commands`, `brepstudio_cli_convert_usage`, `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFileDefaultsFormatToOutputExtensionAndWritesMesh`, `BrepStudioKitTest.ConvertBrepFileHonoursExplicitFormatAndResolvesUnknownExtension`, `BrepStudioKitTest.ConvertBrepFileRefusesMissingPathsUnknownFormatAndUnreadableInput`, `BrepStudioKitTest.ConvertBrepFileRefusesAStoppedRunBeforeWriting` |
 | T11 | A worker edit request commits only against its original revision; a stale result is refused; a cancelled read/edit maps to Cancelled with the document unchanged; projection progress/cancel reaches kit read/edit | `BrepStudioTest.DocumentEditRequestCommitRefusesStaleRevision`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
@@ -883,23 +882,24 @@ for display. Commands `delete_face`, `modify_face`, `undo_edit`, `redo_edit`, `r
 `export_mesh` are registered (module queue) and covered by GUI tests; `brepstudio-cli` exposes `convert` as an
 explicit standalone product action covered by CLI/kit tests; kit tests cover cache reuse, edit refusals, progress and
 cancellation, offset-face edits, mesh export scopes and headless conversion. STEP save/save-as with baseline-aware
-undo/dirty and the dirty close/quit question are covered by GUI tests and `test_brepio` round-trip cases. MeshStudio
-remains on its single-shape path until the follow-up removes its STEP support. Projection progress/cancellation
-(`BS5`) and planar modify-face (F6) are landed; arbitrary replace-face remains backlog `BS8`.
+undo/dirty and the dirty close/quit question are covered by GUI tests and `test_brepio` round-trip cases. MeshStudio's
+single-shape B-rep path was removed on 2026-12-27 (`ADR-2026-12-27-meshstudio-is-mesh-only.md`); B-rep formats,
+source and display are BrepStudio's. Projection progress/cancellation (`BS5`) and planar modify-face (F6) are
+landed; arbitrary replace-face remains backlog `BS8`.
 
 ### 9.2 Known Gaps and Backlog
 
 - Remaining gaps: arbitrary replace-face by a named surface/body (`BS8`); planar modify-face, worker progress/cancel
   and the bounded thread-safe cache are landed. Derived mesh export and STEP save/close are landed.
-- Trigger-gated follow-ups are in `../backlog/brepstudio.md`: shared product viewer assessment/extraction (`BS2`),
-  per-instance unique copy (`BS3`), boolean/body merge (`BS4`), XCAF colors/materials (`BS6`), 3D box
-  selection/hover preselection (`BS7`), replace face (`BS8`).
+- Trigger-gated follow-ups are in `../backlog/brepstudio.md`: per-instance unique copy (`BS3`), boolean/body merge
+  (`BS4`), XCAF colors/materials (`BS6`), 3D box selection/hover preselection (`BS7`), replace face (`BS8`).
 - Existing `brep.md` backlog remains the home for booleans/sewing and vertex elements.
 
 ### 9.3 Compatibility and Migration
 
-MeshStudio keeps its `ModelDocument`, view and generic model contracts; BrepStudio adds its own document type and
-view without a dependency between the two product plugins. BrepStudio's selection vocabulary is pre-release: `SelectionDomain`/`SelectionMode` with framework
+MeshStudio keeps its mesh-only `ModelDocument`, view and generic model contracts (topology-map sidecar and B-rep
+modules removed, `MESHSTUDIO_KIT_ABI_VERSION` 5u; `ADR-2026-12-27-meshstudio-is-mesh-only.md`); BrepStudio adds its
+own document type and view without a dependency between the two product plugins. BrepStudio's selection vocabulary is pre-release: `SelectionDomain`/`SelectionMode` with framework
 `appfw::SelectionDomainState`/`SelectionSet`/`SelectionChange`, multiple occurrence paths (`selectedOccurrences()`),
 `BrepSelection::selection()` and one `selectionChanged` signal; element
 storage remains addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`, and BrepStudio imports
@@ -915,8 +915,9 @@ rebuilding the plugin but change no framework plugin ABI. BrepStudio's `Selectio
 `SelectionChange` grows from 5 to 6 domains; `Body` is its own exclusive group and the structure panel selects
 placed bodies on body rows. `models` gains the additive `ModelSubset` header/source; `graphics` gains the additive
 `OrbitCameraManipulator::orbitAbout()`/`tumbleAbout()` pivot verbs (no existing layout or signature changed) and both
-rotate drags pivot about the pointer anchor (`graphics-navigation.md` 2.11, 9.1). MeshStudio STP/IGES/B-rep format
-support remains until a later follow-up removes it once BrepStudio owns the full editing flow.
+rotate drags pivot about the pointer anchor (`graphics-navigation.md` 2.11, 9.1). MeshStudio's STP/IGES/B-rep format
+support was removed on 2026-12-27 (`ADR-2026-12-27-meshstudio-is-mesh-only.md`); B-rep files open in BrepStudio's
+`brep` document type.
 
 ## 10. References
 
@@ -943,14 +944,13 @@ support remains until a later follow-up removes it once BrepStudio owns the full
 - Tests: `tests/test_brepstudio/BrepStudioKitTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`,
   `tests/test_cli/BrepStudioConvert.cmake`, `tests/test_cli/brep_fixture/BrepStepFixture.cpp`.
 - Reference product composition and kit pattern: `src/apps/meshstudio/`, `src/apps/robotstudio/`.
-- Existing B-rep source edge points: `src/base/brep/sdk/vine/brep/`, `src/loaders/brepio/`.
-- Existing B-rep display/selection product code: `src/apps/meshstudio/plugins/meshstudio/src/ModelSelection.hpp`,
-  `ModelElements.hpp`, `ModelDisplay.hpp`, `ModelHighlight.hpp`, `ModelPickTool.hpp`.
+- B-rep source and display edge points: `src/base/brep/sdk/vine/brep/`, `src/loaders/brepio/`, and BrepStudio's own
+  `BrepElements.hpp`/`BrepScene.hpp`/`BrepHighlight.hpp`/`BrepPickTool.hpp`.
 
 ### 10.2 Documents and ADRs
 
 - `brep-source.md` (editable source model, assembly structure, element identity, edit projection).
-- `brep-display.md` (current read-only display/selection contract).
+- `brep-display.md` (B-rep display foundation and product display boundary).
 - `brep-operations.md` (runtime operations, tessellation, backend capability).
 - `meshio-brepio-design.md` (file format and loader surface).
 - `apps-product-template.md` (product composition, kit/plugin/front-end template).

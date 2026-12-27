@@ -29,6 +29,7 @@
 #include <vine/graphics/Material.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
+#include <vine/windowing/InputEvent.hpp>
 
 #include "ModelDocument.hpp"
 #include "ModelRenderView.hpp"
@@ -183,6 +184,50 @@ TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndReadsTheSelection)
 
     panel.toggleRow(2, true);
     EXPECT_TRUE(view->isNodeVisible(2));
+}
+
+TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchPartAndTriangleDomains)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    meshstudio::ModelStructurePanel panel;
+    panel.follow(documents, window);
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Part"));
+
+    panel.setSelectionDomain(meshstudio::SelectionDomain::Triangle);
+    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Triangle);
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Triangle"));
+
+    view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
+    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 2 triangles selected"))) << panel.selectedText().toStdString();
+
+    panel.setSelectionDomain(meshstudio::SelectionDomain::Part);
+    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Part);
+    EXPECT_TRUE(view->selectedTriangles().empty()) << "switching to the exclusive Part domain clears the triangle set";
+    EXPECT_EQ(panel.selectedText(), QStringLiteral("— (nothing selected)"));
+
+    const auto scene_view = view->renderControl()->view();
+    ASSERT_NE(scene_view, nullptr);
+    vn::windowing::KeyEvent key;
+    key.pressed = true;
+    key.code    = vn::windowing::KeyCode::D2;
+    scene_view->pushEvent(key);
+    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Triangle);
+    key.code = vn::windowing::KeyCode::D1;
+    scene_view->pushEvent(key);
+    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Part);
 }
 
 TEST(MeshStudioStructureTest, TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne)

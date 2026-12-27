@@ -1,131 +1,133 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
 #include <vine/Colorf.hpp>
 #include <vine/Ptr.hpp>
+#include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
+#include <vine/graphics/MaterialBinding.hpp>
 #include <vine/graphics/Node.hpp>
-#include <vine/graphics/StateNode.hpp>
+#include <vine/graphics/SceneBuild.hpp>
 #include <vine/models/Model.hpp>
-
-#include "ModelDisplay.hpp"
-#include "ModelElements.hpp"
 
 namespace meshstudio
 {
 
 /**
- * @brief One model's built display scenes: face/edge roots, model-node tables, placements and display map.
+ * @brief One displayed geometry leaf and the model reference it draws.
  *
  * @details
- * - `build()` partitions the model into face and edge placements (`buildModelDisplay`), applies the view's neutral
- *   face/edge base materials, wraps the split roots with the depth/line state that makes visible edges draw over
- *   coincident faces without exposing hidden edges, and builds the placement/address map.
- * - A model with both face and edge entries is split into two scenes: opaque face root and forward-only edge root.
- *   A face-only or edge-only model puts its single wrapped root in the main scene, keeping the previous draw policy.
- * - `face_nodes`/`edge_nodes` mirror `SceneBuild::nodes` by model node index; `model_nodes` records both so node
- *   highlight/leaf collection stops at another model node. The view reads these tables for selection, visibility and
- *   framing; no scene pointer is stored in the document or selection.
- * - The scene owns only scene construction: installing roots into the render view/scenes and lighting stay with the
- *   view, and the selection/highlight modules read the resulting tables.
+ * - `geometry` is the placement identity; `node`/`entry` name the model node and entry the leaf draws. It is built
+ *   from `graphics::SceneBuild::leaf_entries` in creation order, so picking can turn a geometry hit back into the
+ *   model's own `(node, entry)` address without a scene-pointer selection.
+ */
+struct ModelPlacement {
+    vn::sptr<vn::graphics::Geometry> geometry; ///< Drawn geometry leaf.
+    std::uint32_t                    node{ 0 }; ///< Model node that placed the entry.
+    std::uint32_t                    entry{ 0 }; ///< Model entry index the leaf draws.
+};
+
+/**
+ * @brief One model's built display scene: root, model-node table, placements and leaf-to-placement lookup.
+ *
+ * @details
+ * - `build()` converts the model through `graphics::sceneFromModel()`, applies the view's neutral material to leaves
+ *   that carry none, and records `SceneBuild::nodes` by model node index. MeshStudio is a mesh product: the scene
+ *   has one opaque root, no B-rep face/edge partition and no topology-map sidecar.
+ * - `placements` map every built `Geometry` leaf back to the `(node, entry)` row it draws; the view reads the table
+ *   for triangle selection and node picking. No scene pointer is stored in the document or selection.
+ * - The scene owns only scene construction and node/placement tables; installing the root into the render view,
+ *   lighting and highlight stay with the view.
  */
 class ModelScene {
   public:
-    /// Polygon offset pushing faces away from the viewer (reverse-Z: negative) so B-rep edges win coincident depth.
-    inline static constexpr vn::graphics::PolygonOffset kFaceDepthOffset{ -1.0F, -2.0F };
-    /// Edge depth policy in the split scene: test against faces, never write depth, accept equal depth.
-    inline static constexpr vn::graphics::DepthState kEdgeDepthState{ true, false, vn::graphics::CompareOp::LessEqual };
-    /// Width of the B-rep edge lines in the transparent edge scene, in framebuffer pixels (device-clamped).
-    inline static constexpr float kEdgeLineWidth = 1.5F;
-
     ModelScene() = default;
 
     /**
-     * @brief Builds the scene tables and roots for @p model paired with @p topology.
+     * @brief Builds the scene root, node table and placements for @p model.
      *
      * @details
-     * - Replaces any previous scene tables. When the model produces no drawable root, the display map is still built
-     *   (empty placements) and `hasRoots()` is false.
+     * - Replaces any previous scene tables. When the model produces no drawable root, `hasRoots()` is false and the
+     *   tables are empty.
      *
-     * @param model    Model to convert; borrowed and not modified.
-     * @param topology Topology map paired with the model; may be null.
+     * @param model Model to convert; borrowed and not modified.
      */
-    void build(const vn::models::Model& model, vn::sptr<const vn::brep::TopologyMap> topology);
+    void build(const vn::models::Model& model);
 
-    /// Drops roots, node tables, placements and the display map; base materials are kept for reuse.
+    /// Drops the root, node table and placements; the shared default material is kept for reuse.
     void clear();
 
-    /// @return True when at least one scene root was built.
+    /// @return True when a scene root was built.
     [[nodiscard]] bool hasRoots() const noexcept
     {
-        return main_root_ != nullptr || edge_root_ != nullptr;
+        return root_ != nullptr;
     }
 
-    /// @return True when face and edge entries exist in separate scenes.
-    [[nodiscard]] bool splitEdgeScene() const noexcept
-    {
-        return split_edge_scene_;
-    }
-
-    /// @return Main scene root (wrapped opaque faces, or the only root when a model has one kind).
+    /// @return The scene root installed as the view's main scene.
     [[nodiscard]] const vn::sptr<vn::graphics::Node>& mainRoot() const noexcept
     {
-        return main_root_;
+        return root_;
     }
 
-    /// @return Forward-only edge scene root when @ref splitEdgeScene() is true; otherwise null or the main edge root.
-    [[nodiscard]] const vn::sptr<vn::graphics::Node>& edgeRoot() const noexcept
+    /// @return Model node index -> scene node.
+    [[nodiscard]] std::span<const vn::sptr<vn::graphics::Node>> nodes() const noexcept
     {
-        return edge_root_;
+        return nodes_;
     }
 
-    /// @return Model node index -> face scene node.
-    [[nodiscard]] std::span<const vn::sptr<vn::graphics::Node>> faceNodes() const noexcept
-    {
-        return face_nodes_;
-    }
+    /**
+     * @brief Returns one model node's scene node.
+     *
+     * @param index Model node index.
+     * @return Scene node, or an empty handle when the index is absent or skipped.
+     */
+    [[nodiscard]] const vn::sptr<vn::graphics::Node>& nodeAt(std::uint32_t index) const noexcept;
 
-    /// @return Model node index -> edge scene node.
-    [[nodiscard]] std::span<const vn::sptr<vn::graphics::Node>> edgeNodes() const noexcept
-    {
-        return edge_nodes_;
-    }
-
-    /// @return Scene nodes of every model node (face and edge trees), keyed by raw pointer for leaf ownership tests.
+    /// @return Scene nodes of every model node, keyed by raw pointer for leaf-ownership tests.
     [[nodiscard]] const std::unordered_set<const vn::graphics::Node*>& modelNodes() const noexcept
     {
         return model_nodes_;
     }
 
-    /// @return Derived placement/address map of the current scene.
-    [[nodiscard]] const ElementDisplayMap& displayMap() const noexcept
+    /// @return One placement per built geometry leaf, in creation order.
+    [[nodiscard]] std::span<const ModelPlacement> placements() const noexcept
     {
-        return display_map_;
-    }
-
-    /// @return Number of model node slots in the scene tables.
-    [[nodiscard]] std::size_t nodeCount() const noexcept
-    {
-        return face_nodes_.size();
+        return placements_;
     }
 
     /**
-     * @brief Answers whether @p index has at least one scene node.
+     * @brief Resolves a geometry leaf to its model placement.
+     *
+     * @param geometry Hit geometry leaf; may be null.
+     * @return The placement, or null when @p geometry is not a leaf of this scene.
+     */
+    [[nodiscard]] const ModelPlacement* placementOf(const vn::graphics::Geometry* geometry) const noexcept;
+
+    /// @return Number of model node slots in the scene table.
+    [[nodiscard]] std::size_t nodeCount() const noexcept
+    {
+        return nodes_.size();
+    }
+
+    /**
+     * @brief Answers whether @p index has a scene node.
      *
      * @param index Model node index.
-     * @return true when the node draws faces or edges.
+     * @return true when the node is present and reachable from the root.
      */
     [[nodiscard]] bool hasNode(std::uint32_t index) const noexcept;
 
     /**
-     * @brief Applies one node's visibility to both scene trees that hold it.
+     * @brief Applies one node's visibility to its scene node.
      *
      * @param index   Model node index.
      * @param visible false hides the node's subtree.
@@ -136,38 +138,35 @@ class ModelScene {
      * @brief Returns the scene node the camera should frame for @p index.
      *
      * @param index Model node index.
-     * @return Face scene node when present, else edge scene node, else empty.
+     * @return The scene node, or empty when the node is absent.
      */
     [[nodiscard]] vn::sptr<vn::graphics::Node> nodeForFrame(std::uint32_t index) const;
 
   private:
-    /// Ensures the shared face and edge base materials exist.
-    void ensureMaterials();
+    /// Ensures the shared default material exists.
+    void ensureMaterial();
+
     /// Applies @p shared to every material-less geometry leaf under @p node.
     static void applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared);
 
-    vn::sptr<vn::graphics::Node> main_root_;
-    vn::sptr<vn::graphics::Node> edge_root_;
-    bool                         split_edge_scene_{ false };
-    std::vector<vn::sptr<vn::graphics::Node>> face_nodes_;
-    std::vector<vn::sptr<vn::graphics::Node>> edge_nodes_;
+    /// Collects the geometry leaves under @p node in creation order.
+    static void collectLeaves(const vn::sptr<vn::graphics::Node>& node,
+                              std::vector<vn::sptr<vn::graphics::Geometry>>& out);
+
+    vn::sptr<vn::graphics::Node>                  root_;
+    std::vector<vn::sptr<vn::graphics::Node>>     nodes_;
     std::unordered_set<const vn::graphics::Node*> model_nodes_;
-    ElementDisplayMap            display_map_;
-    vn::sptr<vn::graphics::Material> face_material_;
-    vn::sptr<vn::graphics::Material> edge_material_;
+    std::vector<ModelPlacement>                   placements_;
+    std::unordered_map<const vn::graphics::Geometry*, std::size_t> placement_index_;
+    vn::sptr<vn::graphics::Material>              default_material_;
 };
 
-inline void ModelScene::ensureMaterials()
+inline void ModelScene::ensureMaterial()
 {
-    if (face_material_ == nullptr) {
-        face_material_ = vn::make_shared<vn::graphics::Material>();
-        face_material_->setBaseColor(vn::Colorf(0.72f, 0.74f, 0.78f, 1.0f));
-        face_material_->setRoughness(0.2f);
-    }
-    if (edge_material_ == nullptr) {
-        edge_material_ = vn::make_shared<vn::graphics::Material>();
-        edge_material_->setBaseColor(vn::Colorf(0.10f, 0.11f, 0.13f, 1.0f));
-        edge_material_->setRoughness(0.5f);
+    if (default_material_ == nullptr) {
+        default_material_ = vn::make_shared<vn::graphics::Material>();
+        default_material_->setBaseColor(vn::Colorf(0.72f, 0.74f, 0.78f, 1.0f));
+        default_material_->setRoughness(0.2f);
     }
 }
 
@@ -175,7 +174,7 @@ inline void ModelScene::applyDefaultMaterials(vn::graphics::Node& node, const vn
 {
     if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(&node)) {
         if (geometry->material().empty()) {
-            geometry->setMaterial(shared);
+            geometry->setMaterial(vn::graphics::MaterialBinding(shared));
         }
         return;
     }
@@ -188,112 +187,99 @@ inline void ModelScene::applyDefaultMaterials(vn::graphics::Node& node, const vn
     }
 }
 
-inline void ModelScene::clear()
+inline void ModelScene::collectLeaves(const vn::sptr<vn::graphics::Node>& node,
+                                      std::vector<vn::sptr<vn::graphics::Geometry>>& out)
 {
-    main_root_.reset();
-    edge_root_.reset();
-    split_edge_scene_ = false;
-    face_nodes_.clear();
-    edge_nodes_.clear();
-    model_nodes_.clear();
-    display_map_ = ElementDisplayMap{};
+    if (node == nullptr) {
+        return;
+    }
+    if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(node); geometry != nullptr) {
+        out.push_back(geometry);
+        return;
+    }
+    if (const auto* group = dynamic_cast<const vn::graphics::Group*>(node.get())) {
+        for (const auto& child : group->children()) {
+            if (child != nullptr) {
+                collectLeaves(child, out);
+            }
+        }
+    }
 }
 
-inline void ModelScene::build(const vn::models::Model& model, vn::sptr<const vn::brep::TopologyMap> topology)
+inline void ModelScene::clear()
+{
+    root_.reset();
+    nodes_.clear();
+    model_nodes_.clear();
+    placements_.clear();
+    placement_index_.clear();
+}
+
+inline void ModelScene::build(const vn::models::Model& model)
 {
     clear();
 
-    ModelDisplay display = buildModelDisplay(model);
-    display_map_.build(std::move(topology), std::move(display.placements));
-
-    if (display.faces.root == nullptr && display.edges.root == nullptr) {
+    vn::graphics::SceneBuild build = vn::graphics::sceneFromModel(model);
+    nodes_                          = std::move(build.nodes);
+    for (const auto& node : nodes_) {
+        if (node != nullptr) {
+            model_nodes_.insert(node.get());
+        }
+    }
+    if (build.root == nullptr) {
         return;
     }
 
-    ensureMaterials();
-    if (display.faces.root != nullptr) {
-        applyDefaultMaterials(*display.faces.root, face_material_);
-    }
-    if (display.edges.root != nullptr) {
-        applyDefaultMaterials(*display.edges.root, edge_material_);
-    }
+    ensureMaterial();
+    applyDefaultMaterials(*build.root, default_material_);
 
-    face_nodes_.assign(model.nodes().size(), vn::sptr<vn::graphics::Node>{});
-    for (std::size_t index = 0u; index < display.faces.nodes.size() && index < face_nodes_.size(); ++index) {
-        face_nodes_[index] = display.faces.nodes[index];
+    std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
+    collectLeaves(build.root, leaves);
+    const std::size_t row_count = std::min(leaves.size(), build.leaf_entries.size());
+    placements_.reserve(row_count);
+    placement_index_.reserve(row_count);
+    for (std::size_t row = 0u; row < row_count; ++row) {
+        const vn::graphics::SceneBuild::LeafEntry& leaf = build.leaf_entries[row];
+        ModelPlacement placement;
+        placement.geometry = std::move(leaves[row]);
+        placement.node     = leaf.node;
+        placement.entry    = leaf.entry;
+        placement_index_.emplace(placement.geometry.get(), placements_.size());
+        placements_.push_back(std::move(placement));
     }
-    edge_nodes_.assign(model.nodes().size(), vn::sptr<vn::graphics::Node>{});
-    for (std::size_t index = 0u; index < display.edges.nodes.size() && index < edge_nodes_.size(); ++index) {
-        edge_nodes_[index] = display.edges.nodes[index];
-    }
-    for (const auto& node : face_nodes_) {
-        if (node != nullptr) {
-            model_nodes_.insert(node.get());
-        }
-    }
-    for (const auto& node : edge_nodes_) {
-        if (node != nullptr) {
-            model_nodes_.insert(node.get());
-        }
-    }
-
-    // The opaque face scene is the view's main scene. When both face and edge leaves exist, the edge scene is the
-    // product-owned forward-only transparent scene so edges do not cast shadows; an edge-only model draws its line
-    // leaves in the main scene instead. Faces are pushed back by a small polygon offset (reverse-Z: negative moves
-    // away) while edges test LessEqual without writing depth, so an edge on a face boundary wins the depth test
-    // instead of z-fighting with the coincident face, while an edge genuinely behind a face stays hidden.
-    const bool split = display.faces.root != nullptr && display.edges.root != nullptr;
-    vn::sptr<vn::graphics::Node> edge_root = display.edges.root;
-    if (display.edges.root != nullptr) {
-        auto edge_state = vn::make_shared<vn::graphics::StateNode>();
-        if (split) {
-            edge_state->setDepth(kEdgeDepthState);
-        }
-        edge_state->setLineWidth(kEdgeLineWidth);
-        edge_state->addChild(display.edges.root);
-        edge_root = edge_state;
-    }
-    vn::sptr<vn::graphics::Node> main_root = display.faces.root;
-    if (split) {
-        auto face_state = vn::make_shared<vn::graphics::StateNode>();
-        face_state->setPolygonOffset(kFaceDepthOffset);
-        face_state->addChild(display.faces.root);
-        main_root = face_state;
-    }
-    else if (main_root == nullptr) {
-        main_root = edge_root;
-    }
-
-    split_edge_scene_ = split;
-    edge_root_        = std::move(edge_root);
-    main_root_        = std::move(main_root);
+    root_ = std::move(build.root);
 }
 
-inline bool ModelScene::hasNode(std::uint32_t index) const noexcept
+inline const vn::sptr<vn::graphics::Node>& ModelScene::nodeAt(const std::uint32_t index) const noexcept
 {
-    return (index < face_nodes_.size() && face_nodes_[index] != nullptr) ||
-           (index < edge_nodes_.size() && edge_nodes_[index] != nullptr);
+    static const vn::sptr<vn::graphics::Node> empty;
+    return index < nodes_.size() ? nodes_[index] : empty;
 }
 
-inline void ModelScene::setNodeVisible(std::uint32_t index, bool visible)
+inline const ModelPlacement* ModelScene::placementOf(const vn::graphics::Geometry* geometry) const noexcept
 {
-    if (index < face_nodes_.size() && face_nodes_[index] != nullptr) {
-        face_nodes_[index]->setVisible(visible);
+    if (geometry == nullptr) {
+        return nullptr;
     }
-    if (index < edge_nodes_.size() && edge_nodes_[index] != nullptr) {
-        edge_nodes_[index]->setVisible(visible);
+    const auto found = placement_index_.find(geometry);
+    return found != placement_index_.end() ? &placements_[found->second] : nullptr;
+}
+
+inline bool ModelScene::hasNode(const std::uint32_t index) const noexcept
+{
+    return index < nodes_.size() && nodes_[index] != nullptr;
+}
+
+inline void ModelScene::setNodeVisible(const std::uint32_t index, const bool visible)
+{
+    if (hasNode(index)) {
+        nodes_[index]->setVisible(visible);
     }
 }
 
-inline vn::sptr<vn::graphics::Node> ModelScene::nodeForFrame(std::uint32_t index) const
+inline vn::sptr<vn::graphics::Node> ModelScene::nodeForFrame(const std::uint32_t index) const
 {
-    if (index < face_nodes_.size() && face_nodes_[index] != nullptr) {
-        return face_nodes_[index];
-    }
-    if (index < edge_nodes_.size()) {
-        return edge_nodes_[index];
-    }
-    return {};
+    return hasNode(index) ? nodes_[index] : vn::sptr<vn::graphics::Node>{};
 }
 
 } // namespace meshstudio

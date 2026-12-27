@@ -9,7 +9,10 @@
 #include <vector>
 
 #include <vine/String.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
 #include <vine/brep/Construction.hpp>
+#include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/brep/TopologyMap.hpp>
 #include <vine/models/Box.hpp>
@@ -21,7 +24,6 @@
 
 using vn::brep::hasBackend;
 using vn::brep::tessellateToMesh;
-using vn::brep::tessellateToModel;
 
 namespace
 {
@@ -39,6 +41,46 @@ const vn::models::TriangleMesh& triangleMeshOf(const vn::models::Model::Entry& e
 const vn::models::LineMesh& lineMeshOf(const vn::models::Model::Entry& entry)
 {
     return vn::obj_cast<vn::models::LineMesh>(*entry.mesh);
+}
+
+/// A one-body assembly projection, exposing the generic model and the body's topology map.
+struct SingleBodyProjection {
+    vn::sptr<vn::brep::TessellatedAssembly> value;
+    const vn::models::Model*                model{ nullptr };
+    const vn::brep::TopologyMap*            topology{ nullptr };
+};
+
+/// Projects one BrepShape through the structured assembly path as a one-part, one-body, one-occurrence product.
+SingleBodyProjection projectOneBody(const vn::sptr<vn::models::BrepShape>& shape,
+                                    const vn::brep::TessellationOptions& options = {})
+{
+    SingleBodyProjection result;
+    if (shape == nullptr) {
+        return result;
+    }
+    const auto body = vn::brep::makeBody(vn::brep::BodyId(1u), shape);
+    if (body == nullptr) {
+        return result;
+    }
+    const auto part = vn::make_shared<vn::brep::Part>(vn::brep::PartId(1u), shape->name(),
+                                                       std::vector<vn::sptr<const vn::brep::Body>>{ body });
+    vn::brep::Occurrence occurrence;
+    occurrence.id     = vn::brep::OccurrenceId(1u);
+    occurrence.name   = shape->name();
+    occurrence.target = part->id();
+    const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
+      vn::brep::AssemblyId(1u), vn::String::fromUtf8("root"), std::vector<vn::brep::Occurrence>{ occurrence });
+    std::vector<vn::sptr<const vn::brep::Part>>                  parts{ part };
+    std::vector<vn::sptr<const vn::brep::AssemblyDefinition>>    definitions{ root };
+    const auto assembly = vn::make_shared<vn::brep::Assembly>(root->id(), std::move(definitions), std::move(parts));
+    result.value = vn::brep::tessellateToAssembly(*assembly, options);
+    if (result.value != nullptr) {
+        result.model = result.value->model.get();
+        if (result.value->topology != nullptr && !result.value->topology->bodies().empty()) {
+            result.topology = result.value->topology->bodies().front().topology_map.get();
+        }
+    }
+    return result;
 }
 
 } // namespace
@@ -82,27 +124,7 @@ TEST(Tessellation, aBoxTessellatesIntoTwelveTrianglesWithUnitNormals)
     }
 }
 
-TEST(Tessellation, aBuildWithoutABackendProducesNoModel)
-{
-    if (hasBackend()) {
-        GTEST_SKIP() << "this build has the backend";
-    }
-
-    // The module carries the contract without a backend: the capability query says so, and a call produces nothing.
-    const vn::models::BrepShape shape;
-
-    EXPECT_FALSE(tessellateToModel(shape));
-}
-
-TEST(Tessellation, aSolidWithoutAShapeProducesNoModel)
-{
-    // Holds in every build: an empty BrepShape has nothing to tessellate, backend or not.
-    const vn::models::BrepShape shape;
-
-    EXPECT_FALSE(tessellateToModel(shape));
-}
-
-TEST(Tessellation, aBoxBecomesOneSolidNodeWithFaceChunksAndATopologyMap)
+TEST(Tessellation, aBoxProjectsIntoBoundedFaceChunksAndATopologyMap)
 {
     if (!hasBackend()) {
         GTEST_SKIP() << "a solid needs the backend to exist";
@@ -113,23 +135,26 @@ TEST(Tessellation, aBoxBecomesOneSolidNodeWithFaceChunksAndATopologyMap)
     const auto solid = vn::brep::makeBrep(box);
     ASSERT_NE(solid.get(), nullptr);
 
-    const auto result = tessellateToModel(*solid);
-    ASSERT_TRUE(result);
-    ASSERT_NE(result->model, nullptr);
-    ASSERT_NE(result->topology_map, nullptr);
+    const auto result = projectOneBody(solid);
+    ASSERT_TRUE(result.value);
+    ASSERT_NE(result.model, nullptr);
+    ASSERT_NE(result.topology, nullptr);
 
-    const vn::models::Model&             model = *result->model;
-    const vn::brep::TopologyMap&         map   = *result->topology_map;
+    const vn::models::Model&             model = *result.model;
+    const vn::brep::TopologyMap&         map   = *result.topology;
 
-    // One solid node names the solid and refers to the bounded chunk entries; no face gets its own node.
+    // The root assembly node has one part occurrence; the occurrence refers to the bounded chunk entries.
     ASSERT_EQ(model.root(), 0u);
-    ASSERT_EQ(model.nodes().size(), 1u);
-    const vn::models::Model::Node& solid_node = model.nodes()[0];
-    EXPECT_EQ(solid_node.name.as_std_str(), std::string("part"));
-    EXPECT_TRUE(solid_node.transform.isIdentity());
-    EXPECT_TRUE(solid_node.children.empty());
-    ASSERT_FALSE(solid_node.meshes.empty());
-    EXPECT_LT(solid_node.meshes.size(), 6u) << "a box's six faces share bounded chunk entries";
+    ASSERT_EQ(model.nodes().size(), 2u);
+    EXPECT_TRUE(model.nodes()[0].meshes.empty());
+    ASSERT_EQ(model.nodes()[0].children.size(), 1u);
+    EXPECT_EQ(model.nodes()[0].children[0], 1u);
+    const vn::models::Model::Node& part_node = model.nodes()[1];
+    EXPECT_EQ(part_node.name.as_std_str(), std::string("part"));
+    EXPECT_TRUE(part_node.transform.isIdentity());
+    EXPECT_TRUE(part_node.children.empty());
+    ASSERT_EQ(part_node.meshes.size(), model.meshes().size());
+    EXPECT_LT(part_node.meshes.size(), 6u) << "a box's six faces share bounded chunk entries";
 
     std::size_t total_triangles = 0u;
     for (const vn::models::Model::Entry& entry : model.meshes()) {
@@ -182,18 +207,18 @@ TEST(Tessellation, theOptionsReachEveryFaceChunk)
     ASSERT_TRUE(solid);
 
     const vn::brep::TessellationOptions options{ 0.1, 0.5, false };
-    const auto                          result = tessellateToModel(*solid, options);
-    ASSERT_TRUE(result);
-    ASSERT_NE(result->model, nullptr);
-    ASSERT_NE(result->topology_map, nullptr);
-    ASSERT_FALSE(result->model->meshes().empty());
+    const auto                          result = projectOneBody(solid, options);
+    ASSERT_TRUE(result.value);
+    ASSERT_NE(result.model, nullptr);
+    ASSERT_NE(result.topology, nullptr);
+    ASSERT_FALSE(result.model->meshes().empty());
 
-    for (const vn::models::Model::Entry& entry : result->model->meshes()) {
+    for (const vn::models::Model::Entry& entry : result.model->meshes()) {
         ASSERT_TRUE(entry.mesh);
         const vn::models::TriangleMesh& face = triangleMeshOf(entry);
         EXPECT_TRUE(face.normals().empty());
     }
-    EXPECT_EQ(result->topology_map->faceCount(), 6u);
+    EXPECT_EQ(result.topology->faceCount(), 6u);
 }
 
 TEST(Tessellation, withoutFacesAndEdgesNothingIsProduced)
@@ -209,7 +234,7 @@ TEST(Tessellation, withoutFacesAndEdgesNothingIsProduced)
     options.faces = false;
     options.edges = false;
 
-    EXPECT_FALSE(tessellateToModel(*solid, options)) << "both element families were declined";
+    EXPECT_FALSE(projectOneBody(solid, options).value) << "both element families were declined";
     EXPECT_FALSE(tessellateToMesh(*solid, options));
 }
 
@@ -225,17 +250,17 @@ TEST(Tessellation, anEdgeRequestProducesLineChunksAndEdgeSpans)
     vn::brep::TessellationOptions options;
     options.edges = true;
 
-    const auto result = tessellateToModel(*solid, options);
-    ASSERT_TRUE(result);
-    ASSERT_NE(result->model, nullptr);
-    ASSERT_NE(result->topology_map, nullptr);
-    const vn::models::Model&     model = *result->model;
-    const vn::brep::TopologyMap& map   = *result->topology_map;
+    const auto result = projectOneBody(solid, options);
+    ASSERT_TRUE(result.value);
+    ASSERT_NE(result.model, nullptr);
+    ASSERT_NE(result.topology, nullptr);
+    const vn::models::Model&     model = *result.model;
+    const vn::brep::TopologyMap& map   = *result.topology;
 
     EXPECT_EQ(map.faceCount(), 6u);
     EXPECT_EQ(map.edgeCount(), 12u);
-    EXPECT_EQ(model.nodes().size(), 1u);
-    ASSERT_EQ(model.nodes()[0].meshes.size(), model.meshes().size());
+    EXPECT_EQ(model.nodes().size(), 2u);
+    ASSERT_EQ(model.nodes()[1].meshes.size(), model.meshes().size());
 
     std::size_t box_segments = 0u;
     std::vector<bool> entry_spanned(model.meshes().size(), false);
@@ -285,17 +310,17 @@ TEST(Tessellation, anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecord
     options.faces = false;
     options.edges = true;
 
-    const auto result = tessellateToModel(*solid, options);
-    ASSERT_TRUE(result);
-    ASSERT_NE(result->model, nullptr);
-    ASSERT_NE(result->topology_map, nullptr);
-    EXPECT_EQ(result->topology_map->faceCount(), 6u);
-    EXPECT_EQ(result->topology_map->edgeCount(), 12u);
-    for (std::uint32_t face = 0u; face < result->topology_map->faceCount(); ++face) {
-        EXPECT_FALSE(result->topology_map->face(face).span.has_value());
+    const auto result = projectOneBody(solid, options);
+    ASSERT_TRUE(result.value);
+    ASSERT_NE(result.model, nullptr);
+    ASSERT_NE(result.topology, nullptr);
+    EXPECT_EQ(result.topology->faceCount(), 6u);
+    EXPECT_EQ(result.topology->edgeCount(), 12u);
+    for (std::uint32_t face = 0u; face < result.topology->faceCount(); ++face) {
+        EXPECT_FALSE(result.topology->face(face).span.has_value());
     }
-    ASSERT_FALSE(result->model->meshes().empty());
-    for (const vn::models::Model::Entry& entry : result->model->meshes()) {
+    ASSERT_FALSE(result.model->meshes().empty());
+    for (const vn::models::Model::Entry& entry : result.model->meshes()) {
         ASSERT_TRUE(entry.mesh);
         EXPECT_EQ(entry.mesh->shapeType(), vn::models::ShapeType::LineMesh);
     }
@@ -316,13 +341,13 @@ TEST(Tessellation, edgesCoincideWithTessellatedFaceBoundaries)
     options.angle      = 0.5;
     options.edges      = true;
 
-    const auto result = tessellateToModel(*solid, options);
-    ASSERT_TRUE(result);
-    ASSERT_NE(result->model, nullptr);
-    ASSERT_NE(result->topology_map, nullptr);
+    const auto result = projectOneBody(solid, options);
+    ASSERT_TRUE(result.value);
+    ASSERT_NE(result.model, nullptr);
+    ASSERT_NE(result.topology, nullptr);
 
-    const vn::models::Model&     model = *result->model;
-    const vn::brep::TopologyMap& map   = *result->topology_map;
+    const vn::models::Model&     model = *result.model;
+    const vn::brep::TopologyMap& map   = *result.topology;
 
     const auto same_point = [](const vn::math::Vec3f& left, const vn::math::Vec3f& right) {
         const float dx = left.x - right.x;
@@ -425,25 +450,25 @@ TEST(Tessellation, aCurvedFaceKeepsItsChunkAndTopologySpansAcrossRuns)
     const auto solid = vn::brep::makeBrep(vn::models::Cylinder(2.0f, 5.0f));
     ASSERT_TRUE(solid);
 
-    const auto reference = tessellateToModel(*solid);
-    ASSERT_TRUE(reference);
-    ASSERT_NE(reference->model, nullptr);
-    ASSERT_NE(reference->topology_map, nullptr);
-    ASSERT_FALSE(reference->model->meshes().empty());
-    EXPECT_EQ(reference->topology_map->faceCount(), 3u);
+    const auto reference = projectOneBody(solid);
+    ASSERT_TRUE(reference.value);
+    ASSERT_NE(reference.model, nullptr);
+    ASSERT_NE(reference.topology, nullptr);
+    ASSERT_FALSE(reference.model->meshes().empty());
+    EXPECT_EQ(reference.topology->faceCount(), 3u);
 
     for (int run = 0; run < 8; ++run) {
-        const auto model = tessellateToModel(*solid);
-        ASSERT_TRUE(model);
-        ASSERT_NE(model->model, nullptr);
-        ASSERT_NE(model->topology_map, nullptr);
-        ASSERT_EQ(model->model->meshes().size(), reference->model->meshes().size());
-        EXPECT_EQ(model->topology_map->faceCount(), reference->topology_map->faceCount());
-        EXPECT_EQ(model->topology_map->edgeCount(), reference->topology_map->edgeCount());
+        const auto model = projectOneBody(solid);
+        ASSERT_TRUE(model.value);
+        ASSERT_NE(model.model, nullptr);
+        ASSERT_NE(model.topology, nullptr);
+        ASSERT_EQ(model.model->meshes().size(), reference.model->meshes().size());
+        EXPECT_EQ(model.topology->faceCount(), reference.topology->faceCount());
+        EXPECT_EQ(model.topology->edgeCount(), reference.topology->edgeCount());
 
-        for (std::size_t index = 0u; index < model->model->meshes().size(); ++index) {
-            const vn::models::TriangleMesh& face     = triangleMeshOf(model->model->meshes()[index]);
-            const vn::models::TriangleMesh& expected = triangleMeshOf(reference->model->meshes()[index]);
+        for (std::size_t index = 0u; index < model.model->meshes().size(); ++index) {
+            const vn::models::TriangleMesh& face     = triangleMeshOf(model.model->meshes()[index]);
+            const vn::models::TriangleMesh& expected = triangleMeshOf(reference.model->meshes()[index]);
             ASSERT_EQ(face.vertexCount(), expected.vertexCount());
             ASSERT_EQ(face.triangleCount(), expected.triangleCount());
 
@@ -463,9 +488,9 @@ TEST(Tessellation, aCurvedFaceKeepsItsChunkAndTopologySpansAcrossRuns)
                 EXPECT_EQ(indices[corner], expected_indices[corner]);
             }
         }
-        for (std::uint32_t face = 0u; face < reference->topology_map->faceCount(); ++face) {
-            const auto& got      = model->topology_map->face(face);
-            const auto& expected = reference->topology_map->face(face);
+        for (std::uint32_t face = 0u; face < reference.topology->faceCount(); ++face) {
+            const auto& got      = model.topology->face(face);
+            const auto& expected = reference.topology->face(face);
             ASSERT_EQ(got.span.has_value(), expected.span.has_value());
             if (got.span.has_value()) {
                 EXPECT_EQ(got.span->entry, expected.span->entry);

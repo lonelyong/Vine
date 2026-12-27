@@ -47,22 +47,6 @@ struct TessellationOptions {
 };
 
 /**
- * @brief The materialised tessellation result: a generic model paired with the topology map of the same revision.
- *
- * @details
- * - `model` holds one solid node referring to bounded face and/or edge chunk entries; `topology_map` holds the ordered
- *   face and edge element records of the solid, with an `ElementSpan` on each element whose chunk geometry exists.
- * - Both values describe the same solid and must be kept together by their owner. The topology map is not stored on
- *   the model or on any geometry value; the document slot owns the pair and its revision token.
- */
-struct TessellatedModel {
-    /// Generic model holding the solid node and its bounded chunk entries.
-    vn::sptr<vn::models::Model> model;
-    /// Ordered face/edge element records paired with `model`.
-    vn::sptr<const TopologyMap> topology_map;
-};
-
-/**
  * @brief One expanded source placement in the paired generic model's node table.
  *
  * @details
@@ -211,7 +195,9 @@ class TessellationCacheAccess;
  *   projection recomputes it and answers identically. A capacity of zero stores nothing.
  * - Entry lookup/store/eviction are internally synchronized, so a document may own one cache while a worker
  *   projection borrows it. The lock guards only the derived-map bookkeeping; backend tessellation runs outside it.
- *   Source bodies are immutable, so concurrent projections that share a cache observe the same answers.
+ *   OCCT's mesher writes and cleans triangulations attached to shared `TopoDS_TShape`s, so `brep` serializes the
+ *   OCCT mesh + extraction section across threads; source bodies stay immutable, so concurrent projections that
+ *   share a cache observe the same answers.
  */
 class VN_BREP_API TessellationCache {
   public:
@@ -375,67 +361,12 @@ tessellateToAssembly(const Assembly& assembly, const TessellationOptions& option
   const Assembly& assembly, const TessellationOptions& options, TessellationCache* cache);
 
 /**
- * @brief Tessellates a B-rep solid into one generic model plus its topology-map sidecar.
- *
- * @details
- * - The model holds one solid node (index 0) named after `shape.name()` whose `meshes` list references bounded chunk
- *   entries: face chunks are `TriangleMesh` entries and edge chunks are `LineMesh` entries. A chunk budget stops a
- *   chunk before its triangle or segment budget would be exceeded; one element larger than the budget occupies a chunk
- *   of its own and is never split across chunks. No face or edge gets its own node or mesh, and extraction tasks work
- *   over face/edge ranges rather than creating one task per element.
- * - Every entry's mesh is in the solid's own space - nothing is placed, scaled or transformed - with entry-local vertex
- *   indices and, when `compute_normals` is set, one normal per vertex. `Entry::material` is null because a B-rep
- *   declares no material. Vertices are not welded across a face seam; each face keeps its winding and triangle count.
- * - `topology_map` lists every face and edge of the solid in its own order, whatever the options asked for. A record
- *   carries an `ElementSpan { entry, first_ordinal, count, bounds }` when the element has geometry in the model and no
- *   span when it does not; records never store coordinates or duplicate index ranges.
- * - Edges use independent line segments (`LineMesh`, equivalent to `graphics::Topology::Lines` pairs), never a line
- *   strip, because consecutive edges must not connect across their shared endpoints and the engine has no primitive
- *   restart. When faces are tessellated, each edge's polyline is copied from the boundary polygon of an adjacent face
- *   triangulation, so edge segments coincide with the face mesh; free edges and edge-only requests discretize the
- *   curve with `deflection`.
- * - A face the mesher could not triangulate, or whose triangulation holds no triangle, contributes no face geometry
- *   and keeps its record without a span. An edge that discretizes to fewer than two points or produces no segment is
- *   handled the same way.
- * - `tessellateToMesh()` runs the same face triangulation pass and serializes the per-face blocks directly into one
- *   `TriangleMesh`, for a caller that needs triangles and no structure.
- * - Failure is a null result: this build has no backend (ask `hasBackend()`), the solid holds no shape, or nothing
- *   the options asked for produced geometry (no face triangle or no edge segment, or both options are false).
- *
- * @note
- * - The OpenCASCADE body is compiled only when the backend is found (`VN_BREP_HAS_OCCT`); a build without it
- *   returns null and reports false from `hasBackend()`.
- *
- * @param shape   The solid to tessellate.
- * @param options Deflection, angular tolerance, normal production and which parts of the solid to convert.
- * @return The paired model and topology map, or null when nothing was produced.
- */
-[[nodiscard]] VN_BREP_API vn::sptr<TessellatedModel>
-tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options = {});
-
-/**
- * @brief Tessellates one B-rep solid into a paired model and topology map while reporting progress and observing
- *        cancellation.
- *
- * @details
- * - Same result contract as `tessellateToModel(shape, options)`.
- * - @p progress is consumed by the call; a cancelled request returns null without mutating the solid.
- *
- * @param shape    The solid to tessellate.
- * @param options  Deflection, angular tolerance, normal production and which parts of the solid to convert.
- * @param progress Caller-owned progress portion for this projection; empty = unobserved.
- * @return The paired model and topology map, or null when nothing was produced or the run was cancelled.
- */
-[[nodiscard]] VN_BREP_API vn::sptr<TessellatedModel> tessellateToModel(
-  const vn::models::BrepShape& shape, const TessellationOptions& options, vn::progress::ProgressRange progress);
-
-/**
  * @brief Triangulates a B-rep solid into one triangle mesh: the direct serialization of its tessellation.
  *
  * @details
  * - Every face's block lands back to back in one mesh: each block's vertices land at a fixed base and its
- *   zero-based indices are shifted by that base. A caller that needs per-face identity uses `tessellateToModel()`'s
- *   paired topology map instead.
+ *   zero-based indices are shifted by that base. A caller that needs per-element identity uses the structured
+ *   assembly projection (`tessellateToAssembly()` and its per-body `TopologyMap`).
  * - The mesh stays in the solid's own space: nothing is placed, scaled or transformed here, so a caller applies
  *   its own transform to the result.
  * - Vertices are per face, not welded across a seam: two faces meeting at an edge keep one vertex each, because

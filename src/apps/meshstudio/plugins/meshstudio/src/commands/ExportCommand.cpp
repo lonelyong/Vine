@@ -6,7 +6,6 @@
 #include <span>
 
 #include <vine/appfw/Translation.hpp>
-#include <vine/brep/TopologyMap.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/models/ModelSubset.hpp>
@@ -171,41 +170,6 @@ vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::Comm
             }
             subset.includeAllNodes();
             has_selection = true;
-        }
-        else if (!view->elementSelection().faces().empty()) {
-            const vn::rptr<const vn::brep::TopologyMap> topology = document->topologyMap();
-            if (topology == nullptr) {
-                co_return vn::appfw::CommandResult(
-                  vn::appfw::CommandStatus::NotApplicable,
-                  vn::appfw::translate("meshstudio", "The selected faces have no tessellated geometry"));
-            }
-            bool has_geometry = false;
-            view->elementSelection().faces().forEachSet([&](const std::size_t ordinal) {
-                if (ordinal >= topology->faceCount()) {
-                    return;
-                }
-                const vn::brep::ElementRecord& record = topology->face(static_cast<std::uint32_t>(ordinal));
-                if (!record.span.has_value() || record.span->count == 0u) {
-                    return;
-                }
-                subset.includeEntry(record.span->entry);
-                for (std::uint32_t offset = 0u; offset < record.span->count; ++offset) {
-                    subset.includeTriangle(record.span->entry, record.span->first_ordinal + offset);
-                }
-                has_geometry = true;
-            });
-            if (!has_geometry) {
-                co_return vn::appfw::CommandResult(
-                  vn::appfw::CommandStatus::NotApplicable,
-                  vn::appfw::translate("meshstudio", "The selected faces have no tessellated geometry"));
-            }
-            subset.includeAllNodes();
-            has_selection = true;
-        }
-        else if (!view->elementSelection().edges().empty()) {
-            co_return vn::appfw::CommandResult(
-              vn::appfw::CommandStatus::NotApplicable,
-              vn::appfw::translate("meshstudio", "Edge selection cannot be exported as a mesh; select faces, triangles or a part"));
         }
         if (!has_selection) {
             co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,

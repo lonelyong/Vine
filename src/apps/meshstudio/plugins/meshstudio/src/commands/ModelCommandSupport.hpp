@@ -96,31 +96,11 @@ vn::appfw::CommandResult commitModelEdit(const kit::OperationResult& result, Ann
 }
 
 /**
- * @brief Answers an in-place edit and commits it with an explicit topology-map policy.
- *
- * @details
- * - The announcement is still `ModelDocument::commitChange(update)`: the caller states whether the operation could
- *   preserve element spans (channel-only edits keep the map) instead of hand-writing a lambda around `commitChange`.
- *
- * @param document The document the operation transformed in place.
- * @param result   What the kit operation reported.
- * @param update   How the committed edit treats the paired topology map.
- * @return The command's answer for @p result.
- */
-inline vn::appfw::CommandResult commitModelEdit(ModelDocument& document,
-                                                const kit::OperationResult& result,
-                                                ModelDocument::TopologyUpdate update)
-{
-    return commitModelEdit(result, [&document, update] { document.commitChange(update); });
-}
-
-/**
  * @brief Answers an in-place edit's outcome, announcing a changed model through `ModelDocument::commitChange()`.
  *
  * @details
  * - The document's own verb is the default announcement, so the ordinary command never says how a change is
- *   announced: `commitChange()` recounts, marks dirty and triggers `changed` once (`meshstudio.md` 2.3). The default
- *   policy invalidates the topology map; a channel-only edit names `TopologyUpdate::Preserve` explicitly.
+ *   announced: `commitChange()` recounts, marks dirty and triggers `changed` once (`meshstudio.md` 2.3).
  *
  * @param document The document the operation transformed in place; notified when it changed.
  * @param result   What the kit operation reported.
@@ -128,7 +108,7 @@ inline vn::appfw::CommandResult commitModelEdit(ModelDocument& document,
  */
 inline vn::appfw::CommandResult commitModelEdit(ModelDocument& document, const kit::OperationResult& result)
 {
-    return commitModelEdit(document, result, ModelDocument::TopologyUpdate::Invalidate);
+    return commitModelEdit(result, [&document] { document.commitChange(); });
 }
 
 } // namespace meshstudio

@@ -78,6 +78,22 @@ constexpr std::size_t kExtractionElementsPerTask = 128u;
 namespace {
 
 /**
+ * @brief Serializes OCCT tessellation across threads.
+ *
+ * @details
+ * - `BRepMesh_IncrementalMesh` writes and clears triangulations attached to the shape's `TopoDS_TShape`s (and
+ *   therefore shared faces/edges); extraction reads those triangulations until the body result has been copied out.
+ *   Two concurrent meshes of one source shape, or of shapes sharing subshapes, would race on that hidden mutable
+ *   state, so the OCCT mesh + extraction section is serialized even though the source `Body` is immutable.
+ * - The cache's own mutex deliberately stays outside this lock: it guards only derived-table bookkeeping.
+ */
+std::mutex& occtTessellationMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+/**
  * @brief Bridges OpenCASCADE's progress indicator to a Vine progress scope for the mesher.
  *
  * @details
@@ -649,6 +665,7 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
         return false;
     }
     try {
+        const std::lock_guard<std::mutex> mesh_lock(occtTessellationMutex());
         std::vector<TopoDS_Face> faces = detail::mapFaces(solid);
         std::vector<TopoDS_Edge> edges = detail::mapEdges(solid);
 
@@ -956,6 +973,7 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
         return {};
     }
     try {
+        const std::lock_guard<std::mutex> mesh_lock(occtTessellationMutex());
         vn::progress::ProgressScope mesher_stage(scope.next(0.55), {}, 1.0);
         runMesher(*solid, options, mesher_stage);
         if (mesher_stage.isCancelled()) {
@@ -1162,58 +1180,6 @@ class TessellationCacheAccess {
 };
 
 #endif // defined(VN_BREP_HAS_OCCT)
-
-vn::sptr<TessellatedModel>
-tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options)
-{
-    return tessellateToModel(shape, options, {});
-}
-
-vn::sptr<TessellatedModel>
-tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options,
-                  vn::progress::ProgressRange progress)
-{
-#if defined(VN_BREP_HAS_OCCT)
-    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
-    if (scope.isCancelled()) {
-        return {};
-    }
-    const TopoDS_Shape* const solid = shape.shape();
-    if (solid == nullptr || solid->IsNull() || (!options.faces && !options.edges)) {
-        return {};
-    }
-
-    BodyTessellation body;
-    if (!tessellateShapeBody(*solid, options, body, scope.next(1.0)) || body.entries.empty() ||
-        scope.isCancelled()) {
-        return {};
-    }
-    scope.complete();
-
-    std::vector<vn::models::Model::Node> nodes(1u);
-    nodes.front().name = shape.name();
-    nodes.front().meshes.reserve(body.entries.size());
-    for (std::uint32_t entry_index = 0u; entry_index < body.entries.size(); ++entry_index) {
-        nodes.front().meshes.push_back(entry_index);
-    }
-
-    auto model = vn::make_shared<vn::models::Model>();
-    model->setRoot(0u);
-    model->setNodes(std::move(nodes));
-    model->setMeshes(std::move(body.entries));
-
-    auto result          = vn::make_shared<TessellatedModel>();
-    result->model        = std::move(model);
-    result->topology_map = vn::make_shared<TopologyMap>(
-      std::move(body.face_records), std::move(body.edge_records));
-    return result;
-#else
-    (void)shape;
-    (void)options;
-    (void)progress;
-    return {};
-#endif
-}
 
 AssemblyTopology::AssemblyTopology() = default;
 

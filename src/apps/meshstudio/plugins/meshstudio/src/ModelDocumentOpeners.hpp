@@ -52,13 +52,11 @@ inline std::unique_ptr<vn::appfw::Document> rejectModel(const vn::String& reason
  * @param display_name Document title.
  * @param source       Document source; invalid means the document has no origin.
  * @param model        Model to install; null is refused.
- * @param topology_map Optional topology-map sidecar paired with @p model.
  * @return The new document, or null when the model is missing or refused.
  */
 inline std::unique_ptr<vn::appfw::Document> openModelDocument(vn::String display_name,
                                                               vn::appfw::DocumentSource source,
-                                                              vn::sptr<vn::models::Model> model,
-                                                              vn::sptr<const vn::brep::TopologyMap> topology_map = {})
+                                                              vn::sptr<vn::models::Model> model)
 {
     if (model == nullptr) {
         return nullptr;
@@ -66,8 +64,7 @@ inline std::unique_ptr<vn::appfw::Document> openModelDocument(vn::String display
     if (const auto rejection = prepareModelForViewer(*model)) {
         return detail::rejectModel(vn::String(u8"the loaded model ") + *rejection);
     }
-    return std::make_unique<ModelDocument>(std::move(display_name), std::move(source), std::move(model),
-                                           std::move(topology_map));
+    return std::make_unique<ModelDocument>(std::move(display_name), std::move(source), std::move(model));
 }
 
 /**
@@ -110,7 +107,7 @@ inline std::unique_ptr<vn::appfw::Document> openMeshPayload(const MeshPayload& p
     if (payload.mesh == nullptr) {
         return nullptr;
     }
-    return openModelDocument(payload.name, {}, singleMeshModel(payload.name, payload.mesh), {});
+    return openModelDocument(payload.name, {}, singleMeshModel(payload.name, payload.mesh));
 }
 
 /**
@@ -125,18 +122,18 @@ inline std::unique_ptr<vn::appfw::Document> openMeshFilePayload(const MeshFilePa
     if (read.model == nullptr) {
         return detail::rejectModel(read.reason);
     }
-    return openModelDocument(read.display_name, read.source, read.model, read.topology_map);
+    return openModelDocument(read.display_name, read.source, read.model);
 }
 
 /**
  * @brief Turns an already-read model payload into a document (the application-thread half of a command).
  *
- * @param payload The model, identity and optional topology map; borrowed for the call.
+ * @param payload The model and its identity; borrowed for the call.
  * @return The new document, or null when the model is missing or refused.
  */
 inline std::unique_ptr<vn::appfw::Document> openLoadedModelPayload(const LoadedModelPayload& payload)
 {
-    return openModelDocument(payload.display_name, payload.source, payload.model, payload.topology_map);
+    return openModelDocument(payload.display_name, payload.source, payload.model);
 }
 
 /**
@@ -151,7 +148,7 @@ inline std::unique_ptr<vn::appfw::Document> openLoadedModelPayload(const LoadedM
  */
 inline std::unique_ptr<vn::appfw::Document> openModelDocumentPayload(const kit::ModelDocumentPayload& payload)
 {
-    return openModelDocument(payload.display_name, {}, payload.model, payload.topology_map);
+    return openModelDocument(payload.display_name, {}, payload.model);
 }
 
 } // namespace meshstudio

@@ -40,10 +40,6 @@
         <translation>打开一份测试模型（内存网格），用于查看器与信息面板</translation>
     </message>
     <message>
-        <source>Opening</source>
-        <translation>正在打开</translation>
-    </message>
-    <message>
         <source>Building the scene</source>
         <translation>正在构建场景</translation>
     </message>
@@ -62,10 +58,6 @@
     <message>
         <source>The file could not be read</source>
         <translation>无法读取该文件</translation>
-    </message>
-    <message>
-        <source>The model could not be opened</source>
-        <translation>无法打开该模型</translation>
     </message>
     <message>
         <source>Fraction of triangles to keep</source>
@@ -252,72 +244,20 @@
         <translation>这份文档的来源无法读取</translation>
     </message>
     <message>
-        <source>Mesh Studio</source>
-        <translation>Mesh Studio</translation>
-    </message>
-    <message>
-        <source>Mesh Studio settings</source>
-        <translation>Mesh Studio 设置</translation>
-    </message>
-    <message>
-        <source>STEP</source>
-        <translation>STEP</translation>
-    </message>
-    <message>
-        <source>Tessellation precision used before a STEP model is opened</source>
-        <translation>打开 STEP 模型前使用的细分精度</translation>
-    </message>
-    <message>
-        <source>Linear deflection</source>
-        <translation>线性偏差</translation>
-    </message>
-    <message>
-        <source>Maximum distance between a curved face and its triangles, in model units</source>
-        <translation>曲面与其三角形之间的最大距离，单位为模型单位</translation>
-    </message>
-    <message>
-        <source>Angular deflection</source>
-        <translation>角度偏差</translation>
-    </message>
-    <message>
-        <source>Maximum angle between the normals of adjacent triangles, in radians</source>
-        <translation>相邻三角形法线之间的最大夹角，单位为弧度</translation>
+        <source>This document&apos;s source cannot be read: no readable format for the file name</source>
+        <translation>这份文档的来源无法读取：文件名没有可读格式</translation>
     </message>
     <message>
         <source>Pick</source>
         <translation>取点</translation>
     </message>
     <message>
-        <source>Face</source>
-        <translation>面</translation>
-    </message>
-    <message>
-        <source>Edge</source>
-        <translation>边</translation>
-    </message>
-    <message>
         <source>Triangle</source>
         <translation>三角形</translation>
     </message>
     <message>
-        <source>What a click selects (keys 1-4)</source>
-        <translation>点击选中的对象（按键 1-4）</translation>
-    </message>
-    <message>
-        <source>face selected</source>
-        <translation>个面已选</translation>
-    </message>
-    <message>
-        <source>faces selected</source>
-        <translation>个面已选</translation>
-    </message>
-    <message>
-        <source>edge selected</source>
-        <translation>个边已选</translation>
-    </message>
-    <message>
-        <source>edges selected</source>
-        <translation>个边已选</translation>
+        <source>What a click selects (keys 1-2)</source>
+        <translation>点击选中的对象（按键 1-2）</translation>
     </message>
     <message>
         <source>triangle selected</source>
@@ -336,16 +276,8 @@
         <translation>没有可用于读取选择的 3D 视图</translation>
     </message>
     <message>
-        <source>The selected faces have no tessellated geometry</source>
-        <translation>选中的面没有三角化几何</translation>
-    </message>
-    <message>
         <source>The selection contains no mesh geometry</source>
         <translation>选择中没有网格几何</translation>
-    </message>
-    <message>
-        <source>Edge selection cannot be exported as a mesh; select faces, triangles or a part</source>
-        <translation>边选择不能导出为网格；请选择面、三角形或部件</translation>
     </message>
     <message>
         <source>Unknown export scope</source>

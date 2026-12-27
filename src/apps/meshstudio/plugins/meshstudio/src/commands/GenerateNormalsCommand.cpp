@@ -62,10 +62,7 @@ vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::ap
         options.smooth = mode->as_std_u8str() != u8"flat";
     }
 
-    // The operation rewrites only the normal channel, so the topology map's element spans stay valid across its one
-    // announcement; the other mesh edits keep the conservative invalidation policy.
-    co_return commitModelEdit(*document, kit::generateNormals(*document->model(), options),
-                              ModelDocument::TopologyUpdate::Preserve);
+    co_return commitModelEdit(*document, kit::generateNormals(*document->model(), options));
 }
 
 } // namespace meshstudio

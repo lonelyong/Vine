@@ -22,8 +22,7 @@ model that keeps only part of it:
 - BrepStudio exports the tessellated assembly as a mesh, either whole, visible-only, or only the selected occurrences,
   placed bodies or faces. A selected face is a triangle span inside one body entry, and two occurrences of a shared
   part definition may select different faces of the same source entry.
-- MeshStudio exports the current model, either whole or only the selected node subtree, selected triangles or selected
-  faces.
+- MeshStudio exports the current mesh model, either whole or only the selected node subtree or selected triangles.
 - Display code already filters entries by family (faces vs edges) into a derived model; doing that ad hoc in each
   product duplicates index remapping, entry sharing and triangle slicing.
 
@@ -64,7 +63,7 @@ flowchart LR
     P --> D["derived models::Model<br/>shared whole entries or compacted subsets"]
     D --> E["meshio::MeshExporter<br/>format writer"]
     B["BrepStudio selection<br/>occurrence / body / face"] --> P
-    M["MeshStudio selection<br/>node / triangle / face"] --> P
+    M["MeshStudio selection<br/>node / triangle"] --> P
 ```
 
 ## 2. Design Points
@@ -132,7 +131,7 @@ flowchart LR
 
 - **What**: BrepStudio's kit maps `MeshExportScope`/`MeshExportSelection` (occurrence paths, placed bodies, face
   addresses, hidden paths) to `ModelSubset` calls and writes the derived model through `meshio`; MeshStudio's
-  `export` command maps its view selection (node, triangles, faces) to the same plan. `models` depends on neither
+  `export` command maps its view selection (node or triangles) to the same plan. `models` depends on neither
   product, `brep` nor `meshio`.
 - **Why**: `G2`, `G5`, `G13` - generic model filtering belongs in `models`; B-rep selection/address mapping belongs in
   the BrepStudio kit; product selection state stays in the view; file writing stays in `meshio`.
@@ -194,13 +193,13 @@ flowchart LR
 
 - **Behaviour**: BrepStudio `buildMeshExportModel()`/`exportMesh()` derive a mesh model from `TessellatedAssembly`
   for all/visible/selected scopes (selected occurrences, placed bodies, faces) and write it through `meshio`;
-  MeshStudio `export --scope selected` derives from the view's selected node, triangles or faces.
+  MeshStudio `export --scope selected` derives from the view's selected node subtree or selected triangles.
 - **Constraints** (C5, C6): product selection stays in the view; B-rep topology/address mapping stays in the
   BrepStudio kit; export never mutates the document/source/projection.
 - **Requirements** (R6, R7): edge-only selection is refused for mesh export; per-occurrence face selection is exact.
 - **Acceptance** (T3): `BrepStudioKitTest.BuildMeshExportModel*`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`,
   `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`,
-  `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle`, `BrepSelectionTest.ExportCommandExportsSelectedFaceAndRefusesEdgeSelection`.
+  `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle`.
 
 ## 4. Public Interface
 
@@ -237,8 +236,8 @@ flowchart LR
 - `R5` A refused build leaves the source model unchanged.
 - `R6` BrepStudio mesh export supports all/visible/selected scopes; selected occurrences, bodies and faces are
   additive; edge-only selection is refused.
-- `R7` MeshStudio selected export supports selected node subtree, selected triangles and selected faces; edge-only
-  selection is refused.
+- `R7` MeshStudio selected export supports the selected node subtree and selected triangles; an empty selection is
+  refused, and B-rep faces are BrepStudio's export selection (`R6`).
 
 ### 5.3 Invariants (N#)
 
@@ -304,8 +303,9 @@ flowchart LR
 
 `ModelSubset` is implemented in `models` and covered by `test_meshio`. BrepStudio's kit exposes
 `buildMeshExportModel()`/`exportMesh()` and the `export_mesh` command with `all`/`visible`/`selected` scopes;
-MeshStudio's `export` command accepts `--scope selected` for node/triangle/face selection. BrepStudio's structure
-panel selects placed bodies as an exclusive `Body` domain, so a multi-body part can export one body. The derived model is never installed into a document.
+MeshStudio's `export` command accepts `--scope selected` for node/triangle selection. BrepStudio's structure panel
+selects placed bodies as an exclusive `Body` domain, so a multi-body part can export one body. The derived model is
+never installed into a document.
 
 ### 9.2 Known Gaps and Backlog
 

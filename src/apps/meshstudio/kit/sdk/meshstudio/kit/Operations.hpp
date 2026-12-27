@@ -11,7 +11,6 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/brep/Tessellation.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/math/Vector3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
@@ -184,44 +183,24 @@ MESHSTUDIO_KIT_API std::vector<vn::String> formatNames();
 MESHSTUDIO_KIT_API vn::meshio::MeshFormat formatFromName(const vn::String& name);
 
 /**
- * @brief Reads a model file into an in-memory model, keeping its structure and optional topology map.
+ * @brief Reads a mesh model file into an in-memory `models::Model`, keeping its structure.
  *
  * @details
  * - The one loader the product uses: a mesh format goes through `MeshLoader::load()` with scaling disabled, so a
- *   read never rewrites a coordinate; a B-rep format (STEP, IGES, B-rep) goes through `vn::brepio::BrepLoader` and
- *   `vn::brep::tessellateToModel()`, returning the solid node's bounded chunk entries paired with the topology map of
- *   the same revision. The opened document and the standalone CLI `convert` action both go through here.
- * - The B-rep solid lives for the read only: the loader is local to the call and its cached shape is dropped as soon
- *   as the tessellation result owns the geometry, so the returned pair holds no `BrepShape` (`meshstudio.md` 2.21).
- * - The read's progress is the loader's OWN: `MeshLoader` reports byte-level progress and honours cancellation
- *   through the same `ProgressRange`, so this function passes @p progress straight through and adds nothing - the
- *   first real read progress appears here because the loader now has the seam. A B-rep read reports two bands (the
- *   file read, then the geometry tessellation) and honours cancellation before the read and between the two bands.
+ *   read never rewrites a coordinate and the loaded model is owned by the caller. The opened document and the
+ *   standalone CLI `convert` action both go through here.
+ * - MeshStudio is a mesh product: its format table is `vn::meshio`'s, and B-rep formats (STEP, IGES, BREP) are
+ *   read by BrepStudio through `vn::brepio` and the B-rep source layer (`brep-source.md`). A B-rep suffix is not a
+ *   format this loader claims and answers `IoError::Unsupported` before any file work.
+ * - The read's progress is the loader's own: `MeshLoader` reports byte-level progress and honours cancellation
+ *   through the same `ProgressRange`, so this function passes @p progress straight through and adds nothing.
  *
- * @param input    File to read; its extension selects the format.
+ * @param input    File to read; its extension selects the mesh format.
  * @param progress Where this read reports on the caller's scale, consumed; empty = unobserved.
- * @return The paired model and optional topology map (`brep::TessellatedModel`; `topology_map` is null for a mesh
- *         format), or the failure class (see `MeshLoader::load` / `BrepLoader::load`; `Cancelled` when asked to stop).
+ * @return The loaded model, or the failure class (see `MeshLoader::load`; `Cancelled` when asked to stop,
+ *         `Unsupported` for a non-mesh format).
  */
-MESHSTUDIO_KIT_API vn::io::Result<vn::brep::TessellatedModel> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress = {});
-
-/**
- * @brief Reads a model file with the tessellation precision a B-rep input is meshed with.
- *
- * @details
- * - The same one loader as the range-only overload. A B-rep input (STEP, IGES, B-rep) is tessellated with
- *   @p brep_tessellation, so `deflection` and `angle` trade triangle count against how closely a curved face is
- *   followed and `faces` / `edges` select the chunk families; a mesh format ignores the options.
- * - The solid is released as soon as the conversion returned: the returned pair holds the model and topology map
- *   alone (`meshstudio.md` 2.21).
- *
- * @param input             File to read; its extension selects the format.
- * @param brep_tessellation Deflection, angle, normal production and element selection for a B-rep input; ignored by a
- *                          mesh format.
- * @param progress          Where this read reports on the caller's scale, consumed; empty = unobserved.
- * @return The paired model and optional topology map, or the failure class (see the range-only overload).
- */
-MESHSTUDIO_KIT_API vn::io::Result<vn::brep::TessellatedModel> loadModel(const std::filesystem::path& input, const vn::brep::TessellationOptions& brep_tessellation, vn::progress::ProgressRange progress = {});
+MESHSTUDIO_KIT_API vn::io::Result<vn::sptr<vn::models::Model>> loadModel(const std::filesystem::path& input, vn::progress::ProgressRange progress = {});
 
 /**
  * @brief Writes an in-memory model to a file in the chosen format.

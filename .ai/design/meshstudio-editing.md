@@ -91,21 +91,18 @@ adopt published vertex channels.**
 ### 2.2 Element selection is view state addressed by (entry, triangle)
 
 - **What**: the headless `ModelSelection` owns a deterministic `appfw::SelectionSet<TriangleRef { entry index,
-  triangle ordinal }>` beside the `Part` node singleton, the face/edge `appfw::OrdinalSelectionSet` bitsets and the
-  active `SelectionDomain`; it composes the shared `appfw::SelectionDomainState`/`SelectionMode`/`SelectionChange`
-  mechanics (`appfw-selection.md`). `ModelRenderView` exposes that state through typed APIs/signals and
-  `ModelPickTool` routes clicks/keys to it. A plain click selects the part it hits; a modified click in Part mode
-  is the explicit `selectTriangleChord()` shortcut (clears Part/Face/Edge, edits the triangle set, keeps Part
-  active). Ctrl rather than Alt for the chord: the common Linux desktops bind Alt+left to moving the window, so an
-  Alt chord is not reliably delivered to the application. The pick tool receives the click's `ModifierKey` from the
-  input event (the router interprets no modifier, `graphics-interaction.md` 2.8); the view maps it with the shared
-  `appfw::selectionModeFor()` (none=Replace, Shift=Add, Ctrl=Toggle, Ctrl+Shift=Remove). The domain layout keeps
-  `Face`/`Edge` in one retention group and makes `Part` and `Triangle` each exclusive, so selecting in one group
-  clears the others and `Remove` only deletes from its domain. The view has active domain `SelectionDomain` (Part,
-  Face, Edge, Triangle; `brep-display.md` 2.6; a topology-backed document opens in Face, a topology-less one in
-  Part): in Triangle domain a plain click replaces the triangle set and modified clicks apply the mode; Part domain
-  keeps the explicit triangle chord; selecting B-rep elements clears point groups and selecting a node or triangle
-  clears the element group.
+  triangle ordinal }>` beside the `Part` node singleton and the active `SelectionDomain`; it composes the shared
+  `appfw::SelectionDomainState`/`SelectionMode`/`SelectionChange` mechanics (`appfw-selection.md`). `ModelRenderView`
+  exposes that state through typed APIs/signals and `ModelPickTool` routes clicks/keys to it. A plain click selects
+  the part it hits; a modified click in Part mode is the explicit `selectTriangleChord()` shortcut (clears the node
+  selection, edits the triangle set, keeps Part active). Ctrl rather than Alt for the chord: the common Linux
+  desktops bind Alt+left to moving the window, so an Alt chord is not reliably delivered to the application. The pick
+  tool receives the click's `ModifierKey` from the input event (the router interprets no modifier,
+  `graphics-interaction.md` 2.8); the view maps it with the shared `appfw::selectionModeFor()` (none=Replace, Shift=Add,
+  Ctrl=Toggle, Ctrl+Shift=Remove). The domain layout makes `Part` and `Triangle` two exclusive groups, so selecting in
+  one clears the other and `Remove` only deletes from its domain. The view has active domain `SelectionDomain`
+  (`Part` or `Triangle`, keys `1`-`2`): in Triangle domain a plain click replaces the triangle set and modified clicks
+  apply the mode; Part domain keeps the explicit triangle chord.
 - **Why**: `G13`, `G11` - clicking is "how the model is looked at", not "what the model is"; keeping it in the
   view leaves the document clean and costs no undo entry. `G4` - an entry index plus an ordinal is the model's own
   address, so a command can act on it without a scene pointer; the shared framework mode/domain mechanics give
@@ -115,8 +112,8 @@ adopt published vertex channels.**
   enters `graphics`, `models` or the document. The one identity the view needs is the leaf-to-entry row `SceneBuild`
   reports: one `(node index, entry index)` row per geometry leaf, written where the leaf is created. Reconstructing
   it from child order at the call site would be a second answer to a question the conversion already knows
-  (`G1`). B-rep face/edge element selection extends this view state with `(kind, ordinal)` addresses over a paired
-  `brep::TopologyMap` while keeping `TriangleRef` unchanged; see `brep-display.md` 2.6-2.7.
+  (`G1`). B-rep element selection is not part of MeshStudio (`ADR-2026-12-27-meshstudio-is-mesh-only.md`); BrepStudio
+  owns occurrence/body/element domains over stable source identities (`brepstudio.md` 2.4).
 
 ### 2.3 The highlight is an overlay that shares buffers, on its own layer and depth offset
 
@@ -255,7 +252,7 @@ the names below are the surface this design fixed and the implementation landed.
 | `RayIntersectionResult` | hit geometry, `triangleIndex`, `primitiveIndex` | the pick input |
 | `SceneBuild` | built scene tree plus `nodes` (model node to scene node) | grows `leaf_entries` |
 | `ModelDocument` | `model()`, `commitChange()`, `changed` | the one content broadcaster |
-| `ModelSelection` | node/triangle/element selection state, active `SelectionDomain`, topology pairing; composes `appfw::SelectionDomainState`/`SelectionChange` | the headless owner of selection and domain layout/opening rule |
+| `ModelSelection` | node/triangle selection state and active `SelectionDomain` (`Part`/`Triangle`); composes `appfw::SelectionDomainState`/`SelectionChange` | the headless owner of mesh selection and domain layout; no topology pairing or B-rep domains |
 | `ModelRenderView` | `selectNode()`, `selectedNode()`, `selectionChanged`; triangle/element methods forward to `ModelSelection` | view adapter for render control, picking signals and panel/command state |
 | `ModelHighlight` | applies point/element selection to scene leaves through cached `MaterialInstance` bindings and overlays | owns highlight overlays and base-binding restore; never mutates model buffers |
 

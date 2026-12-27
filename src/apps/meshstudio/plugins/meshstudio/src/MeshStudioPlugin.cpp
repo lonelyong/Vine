@@ -23,7 +23,6 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/async/DetachedTask.hpp>
-#include <vine/brepio/BrepLoader.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/meshio/MeshFormat.hpp>
@@ -36,7 +35,6 @@
 #include "ModelInfoPanel.hpp"
 #include "ModelPayloads.hpp"
 #include "ModelRenderView.hpp"
-#include "ModelStepFormat.hpp"
 #include "ModelStructurePanel.hpp"
 
 namespace meshstudio
@@ -79,14 +77,6 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
     }
 
     registerDocumentSurface(*app);
-
-    // The STEP precision settings are read by the STEP format's reader when an open starts, so they exist before
-    // any document can be opened (`meshstudio.md` 2.21).
-    if (auto* registry = context->configRegistry(); registry != nullptr) {
-        if (!registerStepPrecision(*registry)) {
-            VN_LOGW("meshstudio: the STEP precision settings were not registered (already taken)");
-        }
-    }
 
     if (vn::appfw::StartupProgress* progress = vn::appfw::StartupProgress::current(); progress != nullptr) {
         progress->setLabel(vn::appfw::translate("meshstudio", "Preparing Mesh Studio"));
@@ -185,7 +175,8 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     // 没有 create 工厂是**合法**的：模型只能从载荷打开（can_create == false，面板会如实说"否（只能打开）"）。
     registration.icon         = resourceSvg(QStringLiteral(":/meshstudio/icons/open.svg"));
     // The type's content payload: a format's write receives this (never the ModelDocument). The kit's payload is the
-    // one value both directions share (`meshstudio.md` 2.20).
+    // one value both directions share (`meshstudio.md` 2.20). It carries the generic model alone; MeshStudio's
+    // document is mesh-only.
     registration.content      = [](const vn::appfw::Document& document) -> std::unique_ptr<vn::Object> {
         const auto* model_document = dynamic_cast<const ModelDocument*>(&document);
         if (model_document == nullptr || model_document->model() == nullptr) {
@@ -194,7 +185,6 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
         auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
         payload->display_name = model_document->title();
         payload->model        = model_document->sharedModel();
-        payload->topology_map = model_document->sharedTopologyMap();
         return payload;
     };
     documents->registerType(registration);
@@ -268,16 +258,8 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
         }
     }
 
-    // The B-rep formats: registered only when this build links the OpenCASCADE backend, because a picker must not
-    // offer a file the reader would refuse (brepio's own rule). The reader turns the file into one solid node over
-    // bounded face/edge chunk entries plus a paired topology map through `readModelFile()`, which releases the
-    // BrepShape as soon as the meshes own the geometry (`meshstudio.md` 2.21).
-    if (!vn::brepio::BrepLoader::supportedExtensions().empty()) {
-        vn::appfw::DocumentFormatRegistration step_format = stepFormatRegistration(app.configManager());
-        if (!documents->registerFormat(step_format)) {
-            VN_LOGW("meshstudio: the 'step' format for 'model' was not registered");
-        }
-    }
+    // MeshStudio registers mesh formats only: B-rep files (STEP, IGES, BREP) are BrepStudio's document type and
+    // format table (`brepstudio.md` 2.3, ADR-2026-12-27-meshstudio-is-mesh-only.md).
 }
 
 void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)

@@ -143,8 +143,9 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
   adapter over `Message_ProgressIndicator` that answers OCCT's `UserBreak()` from the range's cancellation. A BREP read
   has no translation phase: `BRepTools::Read` receives the adapter's own range and reports its read through it. A
   stopped read answers `IoError::Cancelled`, produces no solid and caches nothing.
-- **Why**: `G1`, `G6` - one progress vocabulary: the caller (`meshstudio`'s `loadBrepModel`) carves the read band once
-  and the loader decides how its work divides it, as `MeshLoader` reports its read and build shares. `G10` - the
+- **Why**: `G1`, `G6` - one progress vocabulary: the caller (BrepStudio's assembly read/convert path) carves the
+  read band once and the loader decides how its work divides it, as `MeshLoader` reports its read and build shares.
+  `G10` - the
   reader knows where it is (OCCT reports entity-level progress through its own scope, and a STEP parse pulls the
   document through the stream it is handed) while the caller states only how much of its scale the call owns; a parse
   that reported nothing until it returned left the bar indeterminate through the slowest half of the read.
@@ -152,8 +153,8 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
   `XSControl_Reader::ReadFile` / `ReadStream` take no progress range (only `TransferRoots` does), so a parse is
   reported either by the bytes its scanner pulls (STEP, through the stream entry) or as one stated step on return
   (IGES, whose OCCT 8 work library has no stream read); a stop arriving inside the parse is answered after it returns.
-  `BrepExporter` takes no progress parameter (neither does `MeshExporter`; the export band closes after the write
-  returns, `meshstudio.md` 2.16).
+  `BrepExporter` takes no progress parameter (neither does `MeshExporter`; the band closes after the write
+  returns). `MeshStudio` is mesh-only and does not consume `brepio` (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 
 ### 2.8 Comparison with VMR
 
@@ -175,7 +176,7 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 | F3 | `MeshExporter` | `Mesh`/`Model` → path / stream / data source; flat formats flattened by the writer | in place |
 | F4 | `BrepLoader` / `BrepExporter` | STEP / IGES / BREP, path and stream, progress and stop | in place (OCCT optional) |
 | F5 | `BrepShape` ownership | a `shared_ptr` takes over the OCC shape | in place |
-| F6 | File chooser interface | `supportedExtensions()` is the only filter source | already used by `meshstudio` |
+| F6 | File chooser interface | `supportedExtensions()` is the only filter source | already used by `brepstudio` (B-rep formats); MeshStudio is mesh-only |
 
 ### 3.1.1 F1 Format vocabulary and capability table
 
@@ -408,8 +409,8 @@ gap.
 
 The public face is a breaking change: `format` became an enum, the read entries return `Result`, the write entries
 return `IoError`, and `defaultInstance()` / `isSupportedFormat()` plus the four source classes are gone. Every call site
-inside the repository (`meshstudio`, `urdf2vine`, both test suites) has migrated; a caller outside the repository
-follows §4 for the new signatures.
+inside the repository (`brepstudio`, `meshstudio`, `urdf2vine`, both test suites) has migrated; a caller outside the
+repository follows §4 for the new signatures.
 
 ## 10. References
 

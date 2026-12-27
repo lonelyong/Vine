@@ -1,7 +1,5 @@
 #pragma once
 
-#include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -19,6 +17,7 @@
 #include <vine/Ptr.hpp>
 #include <vine/Signal.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/Selection.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/View3D.hpp>
@@ -27,7 +26,6 @@
 #include <vine/graphics/LightRig.hpp>
 #include <vine/graphics/OrbitCameraManipulator.hpp>
 #include <vine/graphics/RayIntersection.hpp>
-#include <vine/graphics/RenderBackend.hpp>
 #include <vine/graphics/Scene.hpp>
 #include <vine/graphics/SceneView.hpp>
 #include <vine/windowing/InputEvent.hpp>
@@ -49,11 +47,11 @@ namespace meshstudio
  *   its scene lazily on first activation, keeps the camera across tab switches, and owns the click/key tool
  *   (`ModelPickTool`) that turns a released click or product chord back into selection.
  * - The view delegates the three non-render concerns to the product modules:
- *   - `ModelScene` builds the face/edge roots, node tables, placement display map and depth/line state;
- *   - `ModelSelection` owns the typed selection sets, active `SelectionDomain` and the shared domain-group rules;
+ *   - `ModelScene` builds the scene root, model node table and leaf placements;
+ *   - `ModelSelection` owns the typed selection sets and active `SelectionDomain`;
  *   - `ModelHighlight` applies the selection to the scene through cached material bindings and overlays.
- *   The view itself holds only what depends on the render control (scenes, recipe, lighting, camera) plus node
- *   visibility, and it translates `SelectionChange` into its public signals and frame requests.
+ *   The view itself holds only what depends on the render control (scene, recipe, lighting, camera) plus node
+ *   visibility, and it translates `SelectionChange` into its public signals.
  * - Selection and visibility are view state addressed by model indices/addresses, never scene pointers: the scene
  *   is rebuilt on every content change and the model index survives. Commands and the structure panel read/write
  *   the same view API.
@@ -123,7 +121,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
         return selection_.selectedNode();
     }
 
-    /// @return Active selection domain (Part, Face, Edge or Triangle).
+    /// @return Active selection domain (Part or Triangle).
     SelectionDomain activeSelectionDomain() const noexcept
     {
         return selection_.activeDomain();
@@ -133,49 +131,15 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @brief Switches the active selection domain and applies the domain-group rules.
      *
      * @details
-     * - `Face` and `Edge` retain each other's bitsets; `Part` and `Triangle` are exclusive groups, so switching to
-     *   or from them clears the other groups through the shared framework rule.
+     * - `Part` and `Triangle` are exclusive groups, so switching to one clears the other through the shared
+     *   framework rule.
      *
      * @param domain New active selection domain.
      */
     void setActiveSelectionDomain(SelectionDomain domain);
 
-    /// @return Headless element selection state (face/edge bitsets).
-    const ElementSelection& elementSelection() const noexcept
-    {
-        return selection_.elements();
-    }
-
-    /// @return Product display map of the current scene; empty for a topology-less model.
-    const ElementDisplayMap& elementDisplayMap() const noexcept
-    {
-        return scene_.displayMap();
-    }
-
-    /**
-     * @brief Applies one selection mode to a B-rep element in its kind's set.
-     *
-     * @details
-     * - The address must be tessellated and have at least one visible placement; otherwise it is ignored. `Replace`,
-     *   `Add` and `Toggle` clear the point groups and make the element domain active; `Remove` only removes the
-     *   address from its kind's bitset.
-     *
-     * @param address Element address.
-     * @param mode    Selection mode; defaults to replacing that kind's set.
-     */
-    void selectElement(ElementAddress address, SelectionMode mode = SelectionMode::Replace);
-
-    /// Clears face and edge element selection (node/triangle selection is untouched).
-    void clearElementSelection();
-
-    /// Ctrl+A: selects every visible element of the active face/edge kind.
-    void selectAllVisibleElements();
-
     /// Fires when the active selection domain changes (API, panel or key chord).
     vn::Signal<ModelRenderView&> activeSelectionDomainChanged;
-
-    /// Fires when element selection or the scene's element mapping changes.
-    vn::Signal<ModelRenderView&> elementSelectionChanged;
 
     /// @return Selected triangles addressed by (entry index, triangle ordinal).
     std::span<const meshstudio::kit::TriangleRef> selectedTriangles() const
@@ -202,7 +166,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @brief Selects one model node and highlights every leaf it draws.
      *
      * @details
-     * - Selecting a node is a point-domain act: it clears element selection, selects Part and clears triangles.
+     * - Selecting a node is a `Part`-domain act: it clears the triangle selection and selects `Part`.
      * - A node with no scene node clears the selection instead; the node selection survives a rebuild by model index
      *   and is dropped only when the part disappears.
      *
@@ -210,7 +174,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      */
     void selectNode(std::uint32_t index);
 
-    /// Clears every selection domain (node, triangles and elements); the active domain is kept.
+    /// Clears every selection fact (node and triangles); the active domain is kept.
     void clearSelection();
 
     /**
@@ -231,7 +195,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
         return !hidden_.contains(index);
     }
 
-    /// @return Number of model node slots in the scene tables.
+    /// @return Number of model node slots in the scene table.
     std::uint32_t nodeCount() const
     {
         return static_cast<std::uint32_t>(scene_.nodeCount());
@@ -251,9 +215,6 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// Sentinel for "no selected node".
     static constexpr std::uint32_t kNoNode = 0xFFFFFFFFu;
 
-    /// Pick radius in pixels for the generic line/segment query used by edge selection.
-    static constexpr double kEdgePickTolerancePixels = 6.0;
-
     /// @return Frame-rate readout pass, or null before the view has a pass chain.
     vn::rptr<vn::graphics::FpsOverlay> fpsOverlay() const
     {
@@ -266,7 +227,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     }
 
   private:
-    /// Builds the scene tables and installs roots, recipe and retained visibility on the render control.
+    /// Builds the scene tables and installs the root, recipe and retained visibility on the render control.
     void buildScene();
 
     /// Document content changed: cancel gestures, drop old highlight state, rebuild and redraw.
@@ -284,8 +245,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @brief Handles product key chords while the view is active.
      *
      * @details
-     * - Ctrl+A selects every visible element of the active face/edge kind.
-     * - Bare 1/2/3/4 (top row or numpad) switch Part/Face/Edge/Triangle; modified digits stay with the host.
+     * - Bare 1/2 (top row or numpad) switch Part/Triangle; modified digits stay with the host.
      *
      * @param event Key event.
      * @return true when consumed.
@@ -301,12 +261,6 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     /// Emits the public signals named by @p change.
     void emitSelectionChange(const SelectionChange& change);
 
-    /// @return true when @p address has at least one visible placement in the current scene.
-    [[nodiscard]] bool elementHasVisiblePlacement(ElementAddress address) const;
-
-    /// @return true when a display-map placement passes its scene's visibility gate.
-    [[nodiscard]] bool placementIsVisible(std::uint32_t placement_index) const;
-
     /// Installs the studio lighting rig on one scene when it has none.
     static void addLighting(vn::graphics::Scene& scene);
 
@@ -317,11 +271,9 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     std::unique_ptr<ModelPickTool> pick_tool_;
     /// Document content subscription; freed with this view.
     vn::Connection model_connection_;
-    /// The control's SceneView (owned by the render control), used to install scenes/tool.
+    /// The control's SceneView (owned by the render control), used to install the scene/tool.
     vn::sptr<vn::graphics::SceneView> view_;
-    /// Product-owned forward-only scene holding edge placements when the model has both faces and edges.
-    vn::sptr<vn::graphics::Scene> edge_scene_;
-    /// Built scene facts: roots, node tables, placements and display map.
+    /// Built scene facts: root, node table and placements.
     ModelScene scene_;
     /// Complete selection state and domain rules.
     ModelSelection selection_;
@@ -352,12 +304,9 @@ inline void ModelRenderView::emitSelectionChange(const SelectionChange& change)
     if (hasTriangleSelectionChange(change)) {
         triangleSelectionChanged.trigger(*this);
     }
-    if (hasElementSelectionChange(change)) {
-        elementSelectionChanged.trigger(*this);
-    }
 }
 
-inline void ModelRenderView::applySelectionChange(const SelectionChange& change, bool render_frame)
+inline void ModelRenderView::applySelectionChange(const SelectionChange& change, const bool render_frame)
 {
     if (!change.any()) {
         return;
@@ -375,14 +324,9 @@ inline void ModelRenderView::applySelectionChange(const SelectionChange& change,
 inline void ModelRenderView::refreshHighlights()
 {
     ModelHighlightContext context;
-    context.model              = model_ != nullptr ? model_->model() : nullptr;
-    context.display_map        = &scene_.displayMap();
-    context.selection          = &selection_;
-    context.face_nodes         = scene_.faceNodes();
-    context.edge_nodes         = scene_.edgeNodes();
-    context.model_nodes        = &scene_.modelNodes();
-    context.edge_scene_active  = scene_.splitEdgeScene();
-    context.placement_visible  = [this](const std::uint32_t placement) { return placementIsVisible(placement); };
+    context.model     = model_ != nullptr ? model_->model() : nullptr;
+    context.scene     = &scene_;
+    context.selection = &selection_;
     highlight_.apply(context);
 }
 
@@ -413,13 +357,7 @@ inline void ModelRenderView::setNodeVisible(std::uint32_t index, bool visible)
         hidden_.insert(index);
     }
     scene_.setNodeVisible(index, visible);
-
-    const SelectionChange change =
-      selection_.pruneHiddenElements(scene_.displayMap(), [this](const std::uint32_t placement) { return placementIsVisible(placement); });
     refreshHighlights();
-    if (hasElementSelectionChange(change)) {
-        elementSelectionChanged.trigger(*this);
-    }
     if (control_ != nullptr) {
         control_->renderFrame();
     }
@@ -444,64 +382,10 @@ inline bool ModelRenderView::frameNode(std::uint32_t index)
     return true;
 }
 
-inline void ModelRenderView::selectElement(ElementAddress address, SelectionMode mode)
-{
-    if (!elementHasVisiblePlacement(address)) {
-        return;
-    }
-    applySelectionChange(selection_.selectElement(address, mode));
-}
-
-inline void ModelRenderView::clearElementSelection()
-{
-    applySelectionChange(selection_.clearElementSelection());
-}
-
-inline bool ModelRenderView::elementHasVisiblePlacement(ElementAddress address) const
-{
-    if (scene_.displayMap().topology() == nullptr) {
-        return false;
-    }
-    const std::span<const std::uint32_t> placement_ids = scene_.displayMap().placementsOf(address);
-    return std::any_of(placement_ids.begin(), placement_ids.end(), [this](const std::uint32_t placement) {
-        return placementIsVisible(placement);
-    });
-}
-
-inline bool ModelRenderView::placementIsVisible(std::uint32_t placement_index) const
-{
-    const std::span<const ElementPlacement> placements = scene_.displayMap().placements();
-    if (placement_index >= placements.size() || placements[placement_index].geometry == nullptr) {
-        return false;
-    }
-    const ElementPlacement& placement = placements[placement_index];
-    const vn::graphics::Scene* scene = placement.kind == ElementKind::Edge && scene_.splitEdgeScene() && edge_scene_ != nullptr
-                                         ? edge_scene_.get()
-                                         : (view_ != nullptr ? view_->scene().get() : nullptr);
-    return scene != nullptr && placementVisible(placement.geometry.get(), *scene);
-}
-
-inline void ModelRenderView::selectAllVisibleElements()
-{
-    const std::optional<ElementKind> element_kind = elementKindOf(selection_.activeDomain());
-    if (!element_kind.has_value() || scene_.displayMap().topology() == nullptr) {
-        return;
-    }
-    const SelectionChange change =
-      selection_.selectAllVisibleElements(*element_kind, scene_.displayMap(), [this](const std::uint32_t placement) {
-          return placementIsVisible(placement);
-      });
-    applySelectionChange(change);
-}
-
 inline bool ModelRenderView::handleKey(const vn::windowing::KeyEvent& event)
 {
     if (!event.pressed || event.repeat) {
         return false;
-    }
-    if (event.code == vn::windowing::KeyCode::A && vn::testFlag(event.modifiers, vn::windowing::ModifierKey::Control)) {
-        selectAllVisibleElements();
-        return true;
     }
     if (event.modifiers != vn::windowing::ModifierKey::None) {
         return false;
@@ -513,14 +397,6 @@ inline bool ModelRenderView::handleKey(const vn::windowing::KeyEvent& event)
         return true;
     case vn::windowing::KeyCode::D2:
     case vn::windowing::KeyCode::Numpad2:
-        setActiveSelectionDomain(SelectionDomain::Face);
-        return true;
-    case vn::windowing::KeyCode::D3:
-    case vn::windowing::KeyCode::Numpad3:
-        setActiveSelectionDomain(SelectionDomain::Edge);
-        return true;
-    case vn::windowing::KeyCode::D4:
-    case vn::windowing::KeyCode::Numpad4:
         setActiveSelectionDomain(SelectionDomain::Triangle);
         return true;
     default: return false;
@@ -537,43 +413,15 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
     const SelectionDomain domain = selection_.activeDomain();
     const std::uint32_t mask = vn::graphics::kAllLayers & ~ModelPickTool::kOverlayLayer;
 
-    if (const std::optional<ElementKind> element_kind = elementKindOf(domain);
-        element_kind.has_value() && scene_.displayMap().topology() != nullptr) {
-        std::optional<ElementAddress> address;
-        if (*element_kind == ElementKind::Face) {
-            const vn::graphics::RayIntersectionResult hit = context.picker().pick(event.x, event.y, mask);
-            if (hit.hit && hit.geometry != nullptr && hit.triangleIndex != std::numeric_limits<std::size_t>::max()) {
-                address = scene_.displayMap().resolve(hit.geometry.get(), hit.primitiveIndex, hit.triangleIndex);
-            }
-        }
-        else if (vn::graphics::Scene* edge_scene =
-                   scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_.get() : view_->scene().get();
-                 edge_scene != nullptr) {
-            const vn::graphics::Picker picker(context.camera(), edge_scene, context.pixelExtent(), context.presentedCamera());
-            const vn::graphics::LineIntersectionResult hit =
-              picker.pickLine(event.x, event.y, kEdgePickTolerancePixels, mask);
-            if (hit.hit && hit.geometry != nullptr) {
-                address = scene_.displayMap().resolve(hit.geometry.get(), hit.primitiveIndex, hit.segmentIndex);
-            }
-        }
-        if (address.has_value() && address->kind == *element_kind) {
-            selectElement(*address, mode);
-        }
-        else if (mode == SelectionMode::Replace) {
-            applySelectionChange(selection_.clearElementSelection(*element_kind));
-        }
-        return;
-    }
-
     const vn::graphics::RayIntersectionResult hit = context.picker().pick(event.x, event.y, mask);
     if (!hit.hit || hit.geometry == nullptr) {
         if (mode == SelectionMode::Replace) {
-            applySelectionChange(selection_.clearPointSelection());
+            applySelectionChange(selection_.clearAll());
         }
         return;
     }
 
-    const ElementPlacement* const placement = scene_.displayMap().placementOf(hit.geometry.get());
+    const ModelPlacement* const placement = scene_.placementOf(hit.geometry.get());
     const bool triangle_target = domain == SelectionDomain::Triangle || mode != SelectionMode::Replace;
     if (triangle_target && placement != nullptr && hit.triangleIndex != std::numeric_limits<std::size_t>::max()) {
         if (domain == SelectionDomain::Triangle) {
@@ -611,21 +459,18 @@ inline void ModelRenderView::clearTriangleSelection()
 
 inline void ModelRenderView::buildScene()
 {
-    const vn::sptr<const vn::brep::TopologyMap> topology =
-      model_ != nullptr ? model_->sharedTopologyMap() : vn::sptr<const vn::brep::TopologyMap>{};
-    SelectionChange pending = selection_.syncTopology(topology);
-
     const vn::models::Model* source = model_ != nullptr ? model_->model() : nullptr;
     if (source == nullptr) {
         scene_.clear();
-        emitSelectionChange(pending);
+        emitSelectionChange(selection_.clearAll());
         return;
     }
 
-    scene_.build(*source, topology);
+    scene_.build(*source);
+    SelectionChange pending;
     if (!scene_.hasRoots()) {
-        // Nothing draws in this model, so no element placement can keep an element selected.
-        pending |= selection_.clearElementSelection();
+        // Nothing draws in this model, so no selection can address something that exists.
+        pending |= selection_.clearAll();
         emitSelectionChange(pending);
         return;
     }
@@ -643,21 +488,7 @@ inline void ModelRenderView::buildScene()
     main_scene->setRoot(scene_.mainRoot());
     addLighting(*main_scene);
 
-    if (scene_.splitEdgeScene()) {
-        if (edge_scene_ == nullptr) {
-            edge_scene_ = vn::make_shared<vn::graphics::Scene>();
-        }
-        edge_scene_->setName(model_ != nullptr ? model_->title() : vn::String());
-        edge_scene_->setRoot(scene_.edgeRoot());
-        if (!edge_scene_->hasLights()) {
-            edge_scene_->addLighting(vn::graphics::LightRig::studio());
-        }
-    }
-    else if (edge_scene_ != nullptr) {
-        edge_scene_->clear();
-    }
-
-    // Retained view state: hidden node indices are re-applied to the new scene tables.
+    // Retained view state: hidden node indices are re-applied to the new scene table.
     for (const std::uint32_t index : hidden_) {
         if (scene_.hasNode(index)) {
             scene_.setNodeVisible(index, false);
@@ -667,11 +498,9 @@ inline void ModelRenderView::buildScene()
         pending |= selection_.clearNodeSelection();
     }
 
-    // Frame-rate readout stays a recipe field; transparent carries the edge scene when it is split out.
+    // Frame-rate readout stays a recipe field.
     vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
     recipe.stats_overlay                  = true;
-    recipe.transparent =
-      scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_ : vn::sptr<vn::graphics::Scene>{};
     control_->setRecipe(recipe);
 
     refreshHighlights();
@@ -694,9 +523,6 @@ inline void ModelRenderView::onModelChanged()
     }
     if (auto scene = view_->scene()) {
         scene->setRoot(vn::sptr<vn::graphics::Node>{});
-    }
-    if (edge_scene_ != nullptr) {
-        edge_scene_->setRoot(vn::sptr<vn::graphics::Node>{});
     }
     scene_.clear();
     buildScene();

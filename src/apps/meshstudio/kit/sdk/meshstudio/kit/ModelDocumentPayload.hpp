@@ -5,7 +5,6 @@
 #include <vine/Object.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
-#include <vine/brep/TopologyMap.hpp>
 #include <vine/models/Model.hpp>
 
 namespace meshstudio::kit
@@ -33,9 +32,6 @@ struct MESHSTUDIO_KIT_API ModelDocumentPayload : public vn::Object {
 
     /// The parsed model; null means "this payload holds no model", and the opener refuses it.
     vn::sptr<vn::models::Model> model;
-
-    /// Optional topology-map sidecar paired with @ref model (B-rep sources only).
-    vn::sptr<const vn::brep::TopologyMap> topology_map;
 };
 
 } // namespace meshstudio::kit

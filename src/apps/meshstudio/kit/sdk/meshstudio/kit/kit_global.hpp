@@ -23,10 +23,11 @@
  * - `Operation`'s vtable is a contract too, because a consumer may derive from it: a virtual added to that class
  *   goes at the END, and a change to the existing order bumps this number. Revision 2 replaced `apply(Model&)` with
  *   `apply(Model&, const OperationContext&)`; revision 3 replaced that context with the standard
- *   `vn::progress::ProgressRange`; revision 4 made `loadModel()` return `brep::TessellatedModel` (model plus optional
- *   topology-map sidecar), so every consumer of the old return layout must be rebuilt.
+ *   `vn::progress::ProgressRange`; revision 4 briefly returned a paired B-rep tessellation result from `loadModel()`;
+ *   revision 5 removes MeshStudio's B-rep path, so `loadModel()` returns the mesh model alone and
+ *   `ModelDocumentPayload` carries no topology-map sidecar.
  * - The package's `MeshStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number is
  *   what states the binary contract a plugin and its host share, the role `VN_APPFW_PLUGIN_ABI_VERSION` plays for a
  *   content plugin.
  */
-#define MESHSTUDIO_KIT_ABI_VERSION 4u
+#define MESHSTUDIO_KIT_ABI_VERSION 5u

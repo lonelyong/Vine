@@ -19,12 +19,6 @@
 
 #include <vine/Object.hpp>
 #include <vine/Ptr.hpp>
-#include <vine/brep/Backend.hpp>
-#include <vine/brep/Construction.hpp>
-#include <vine/brep/Tessellation.hpp>
-#include <vine/brep/TopologyMap.hpp>
-#include <vine/brepio/BrepExporter.hpp>
-#include <vine/brepio/BrepFormat.hpp>
 #include <vine/math/Transform3.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 #include <vine/meshio/MeshLoader.hpp>
@@ -35,12 +29,9 @@
 #include <meshstudio/kit/MergeOperation.hpp>
 #include <meshstudio/kit/Operations.hpp>
 #include <meshstudio/kit/SimplifyOperation.hpp>
-#include <vine/models/BrepShape.hpp>
 #include <vine/models/ColorMaterial.hpp>
-#include <vine/models/LineMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/QuadMesh.hpp>
-#include <vine/models/Sphere.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
 namespace
@@ -136,44 +127,6 @@ class MeshOperationsTest : public ::testing::Test {
 
     std::filesystem::path root_;
 };
-
-/**
- * @brief Writes a sphere as a STEP file, or answers an empty path when this build has no B-rep backend.
- *
- * @param root   Directory the file is written into.
- * @param radius Sphere radius, in model units.
- * @return The written path, or an empty path when there is no backend or the export failed.
- */
-std::filesystem::path writeSphereStep(const std::filesystem::path& root, const float radius = 2.0f)
-{
-    const std::filesystem::path            path  = root / "sphere.step";
-    const vn::sptr<vn::models::BrepShape> solid = vn::brep::makeBrep(vn::models::Sphere(radius));
-    if (solid == nullptr) {
-        return {};
-    }
-    vn::brepio::BrepExporter exporter;
-    if (exporter.exportAs(*solid, vn::brepio::BrepFormat::Step, path) != vn::io::IoError::Ok) {
-        return {};
-    }
-    return path;
-}
-
-/**
- * @brief The triangles every mesh entry of @p model draws together.
- *
- * @param model Model to count; borrowed.
- * @return The summed triangle count over its triangle-mesh entries.
- */
-std::size_t totalTriangles(const vn::models::Model& model)
-{
-    std::size_t triangles = 0;
-    for (const vn::models::Model::Entry& entry : model.meshes()) {
-        if (const auto* mesh = vn::obj_cast<vn::models::TriangleMesh>(entry.mesh.get())) {
-            triangles += mesh->triangleCount();
-        }
-    }
-    return triangles;
-}
 
 TEST_F(MeshOperationsTest, ConvertsObjToAsciiStl)
 {
@@ -1280,15 +1233,14 @@ TEST_F(MeshOperationsTest, ReadingTheSameFileTwiceAnswersTwoModelsTheEditsCannot
 
     auto first = kit::loadModel(input);
     ASSERT_TRUE(first.ok());
-    auto first_loaded = first.take();
-    auto model        = first_loaded.model;
+    auto model = first.take();
     ASSERT_NE(model.get(), nullptr);
     model->setMeshes({}); // the edit a document command performs: it rewrites the document's own arrays
 
     auto second = kit::loadModel(input);
     ASSERT_TRUE(second.ok());
-    EXPECT_NE(second.value().model.get(), model.get()) << "a second read owns a model of its own";
-    ASSERT_FALSE(second.value().model->meshes().empty()) << "the first model's edit cannot reach the second";
+    EXPECT_NE(second.value().get(), model.get()) << "a second read owns a model of its own";
+    ASSERT_FALSE(second.value()->meshes().empty()) << "the first model's edit cannot reach the second";
 }
 
 // A stop requested before the load is answered as Cancelled, not as a broken file and not as a model.
@@ -1342,162 +1294,19 @@ TEST_F(MeshOperationsTest, CancellingALoadDuringTheBuildAnswersCancelledAndRetur
     EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
 }
 
-// A STEP file is a B-rep: the loader reads it through brepio and hands back one solid node over bounded chunk
-// entries paired with the topology-map sidecar; the BrepShape itself is released inside the load.
-TEST_F(MeshOperationsTest, ReadsAStepFileIntoOneSolidNodeWithATopologyMap)
+// MeshStudio is a mesh product: STEP/IGES/BREP are BrepStudio's formats, so the kit does not claim those suffixes
+// and answers Unsupported before touching the file.
+TEST_F(MeshOperationsTest, DoesNotClaimBrepFileExtensions)
 {
-    const std::filesystem::path input = writeSphereStep(root_);
-    if (input.empty()) {
-        GTEST_SKIP() << "this build has no B-rep backend";
+    const std::filesystem::path path = root_ / "part.step";
+    {
+        std::ofstream out(path);
+        out << "ISO-10303-21;\n";
     }
 
-    auto loaded = kit::loadModel(input);
-    ASSERT_TRUE(loaded.ok()) << vn::io::ioErrorName(loaded.error());
-    auto result = loaded.take();
-    ASSERT_NE(result.model.get(), nullptr);
-    ASSERT_NE(result.topology_map, nullptr);
-    const vn::models::Model& model = *result.model;
-    const vn::brep::TopologyMap& topology = *result.topology_map;
-
-    ASSERT_FALSE(model.meshes().empty());
-    ASSERT_EQ(model.nodes().size(), 1u) << "one solid node refers to the bounded chunk entries";
-    const vn::models::Model::Node& solid_node = model.nodes()[model.root()];
-    EXPECT_TRUE(solid_node.children.empty());
-    EXPECT_EQ(solid_node.meshes.size(), model.meshes().size());
-    for (const vn::models::Model::Entry& entry : model.meshes()) {
-        const auto* mesh = vn::obj_cast<vn::models::TriangleMesh>(entry.mesh.get());
-        ASSERT_NE(mesh, nullptr);
-        EXPECT_GT(mesh->triangleCount(), std::size_t{ 0 });
-        EXPECT_EQ(mesh->normals().size(), mesh->positions().size()) << "the default tessellation produces normals";
-        EXPECT_EQ(entry.material, nullptr);
-    }
-    EXPECT_GT(topology.faceCount(), std::size_t{ 0 });
-    EXPECT_GT(topology.edgeCount(), std::size_t{ 0 });
-    for (std::uint32_t face = 0u; face < topology.faceCount(); ++face) {
-        EXPECT_TRUE(topology.face(face).span.has_value());
-    }
-    for (std::uint32_t edge = 0u; edge < topology.edgeCount(); ++edge) {
-        EXPECT_FALSE(topology.edge(edge).span.has_value()) << "the default options do not tessellate edges";
-    }
-    EXPECT_GT(totalTriangles(model), std::size_t{ 0 });
-}
-
-// Requesting edges turns each edge into line-pair segments in bounded line chunks and attaches edge spans while
-// keeping the face chunks and triangle counts unchanged.
-TEST_F(MeshOperationsTest, ReadsAStepFileWithEdgesIntoLineChunks)
-{
-    const std::filesystem::path input = writeSphereStep(root_);
-    if (input.empty()) {
-        GTEST_SKIP() << "this build has no B-rep backend";
-    }
-
-    vn::brep::TessellationOptions options;
-    options.edges = true;
-    auto loaded = kit::loadModel(input, options);
-    ASSERT_TRUE(loaded.ok()) << vn::io::ioErrorName(loaded.error());
-    auto result = loaded.take();
-    ASSERT_NE(result.model.get(), nullptr);
-    ASSERT_NE(result.topology_map, nullptr);
-
-    std::size_t line_entries = 0u;
-    for (const vn::models::Model::Entry& entry : result.model->meshes()) {
-        if (const auto* line = vn::obj_cast<vn::models::LineMesh>(entry.mesh.get())) {
-            ++line_entries;
-            EXPECT_TRUE(line->isValid());
-            EXPECT_TRUE(vn::obj_cast<vn::models::TriangleMesh>(entry.mesh.get()) == nullptr);
-        }
-    }
-    EXPECT_GT(line_entries, 0u);
-    std::size_t spanned_edges = 0u;
-    for (std::uint32_t edge = 0u; edge < result.topology_map->edgeCount(); ++edge) {
-        if (result.topology_map->edge(edge).span.has_value()) {
-            ++spanned_edges;
-        }
-    }
-    EXPECT_GT(spanned_edges, 0u);
-}
-
-// The precision is the caller's: deflection and angle both reach the per-face tessellation, so the configured values
-// set before the open trade triangle count against how closely the curved face is followed.
-TEST_F(MeshOperationsTest, ReadsAStepFileWithThePrecisionItIsGiven)
-{
-    const std::filesystem::path input = writeSphereStep(root_);
-    if (input.empty()) {
-        GTEST_SKIP() << "this build has no B-rep backend";
-    }
-
-    const auto triangles_with = [&](const vn::brep::TessellationOptions& options) {
-        auto loaded = kit::loadModel(input, options);
-        EXPECT_TRUE(loaded.ok()) << vn::io::ioErrorName(loaded.error());
-        return loaded ? totalTriangles(*loaded.value().model) : std::size_t{ 0 };
-    };
-
-    const std::size_t coarse          = triangles_with(vn::brep::TessellationOptions{ 2.0, 2.0, true });
-    const std::size_t fine_deflection = triangles_with(vn::brep::TessellationOptions{ 0.02, 2.0, true });
-    const std::size_t fine_angle      = triangles_with(vn::brep::TessellationOptions{ 2.0, 0.05, true });
-
-    ASSERT_GT(coarse, std::size_t{ 0 });
-    EXPECT_GT(fine_deflection, coarse) << "deflection controls the chord error";
-    EXPECT_GT(fine_angle, coarse) << "angle controls the normal deviation";
-}
-
-// A stop requested before the read starts is answered as Cancelled, the same contract the mesh loader carries.
-TEST_F(MeshOperationsTest, CancellingAStepLoadAnswersCancelled)
-{
-    const std::filesystem::path input = writeSphereStep(root_);
-    if (input.empty()) {
-        GTEST_SKIP() << "this build has no B-rep backend";
-    }
-
-    ProgressTrace trace;
-    trace.source().request_stop();
-
-    auto loaded = kit::loadModel(input, vn::brep::TessellationOptions{}, trace.start());
+    auto loaded = kit::loadModel(path);
     EXPECT_FALSE(loaded.ok());
-    EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
-}
-
-// A stop requested WHILE the STEP translation runs ends the read through OCCT's break check: the stop below lands
-// inside the loader's 0.4 band (the parse owns 0.15 of it), so the range the kit hands BrepLoader carries it.
-TEST_F(MeshOperationsTest, CancellingAStepLoadDuringTheTranslationAnswersCancelled)
-{
-    const std::filesystem::path input = writeSphereStep(root_);
-    if (input.empty()) {
-        GTEST_SKIP() << "this build has no B-rep backend";
-    }
-
-    ProgressTrace trace;
-    trace.stopAt(0.2);
-
-    auto loaded = kit::loadModel(input, vn::brep::TessellationOptions{}, trace.start());
-    EXPECT_FALSE(loaded.ok());
-    EXPECT_EQ(loaded.error(), vn::io::IoError::Cancelled);
-
-    bool stopped_inside_the_load_band = false;
-    for (const double position : trace.positions()) {
-        if (position >= 0.2 && position < 0.4) {
-            stopped_inside_the_load_band = true;
-        }
-    }
-    EXPECT_TRUE(stopped_inside_the_load_band) << "the stop landed inside the read band, not at or after tessellation";
-}
-
-// The headless conversion goes through the same loader, so a STEP input becomes a mesh file with no extra code.
-TEST_F(MeshOperationsTest, ConvertsAStepInputToStl)
-{
-    const std::filesystem::path input = writeSphereStep(root_);
-    if (input.empty()) {
-        GTEST_SKIP() << "this build has no B-rep backend";
-    }
-
-    kit::ConvertOptions options;
-    options.input  = input;
-    options.output = root_ / "sphere.stl";
-
-    const kit::OperationResult result = kit::convert(options);
-    ASSERT_TRUE(result.ok) << result.message.as_std_str();
-    ASSERT_TRUE(std::filesystem::exists(options.output));
-    EXPECT_GT(std::filesystem::file_size(options.output), std::size_t{ 84 }) << "a binary STL larger than its header";
+    EXPECT_EQ(loaded.error(), vn::io::IoError::Unsupported);
 }
 
 } // namespace

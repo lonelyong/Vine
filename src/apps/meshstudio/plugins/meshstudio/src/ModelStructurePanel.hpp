@@ -43,8 +43,8 @@ namespace meshstudio
  *
  * 面板不拥有任何"选择"、"显隐"或"取点模式"的状态：那份状态住在**当前文档的视图**里（`ModelRenderView`）。
  * 面板只是它的一个读者/写入口 —— 点一行就选中那个节点，拨一行的勾就显隐那个节点，下拉框切换
- * Part / Face / Edge / Triangle 选择域并与视图的 `activeSelectionDomain()` 对齐；选择读数按当前模式显示节点名、
- * 三角形数或面/边计数。这也让文档保持干净：这些操作都不碰模型、不标脏。
+ * Part / Triangle 选择域并与视图的 `activeSelectionDomain()` 对齐；选择读数按当前模式显示节点名或
+ * 三角形计数。这也让文档保持干净：这些操作都不碰模型、不标脏。
  *
  * 与 `ModelInfoPanel` 一样是 header-only 的 `Control`（没有元数据、没有信号槽），GUI 用例可以直接 include 它。
  */
@@ -75,10 +75,8 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
 
         selection_domain_ = new QComboBox(impl<QWidget>());
         selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Part")), static_cast<int>(SelectionDomain::Part));
-        selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Face")), static_cast<int>(SelectionDomain::Face));
-        selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Edge")), static_cast<int>(SelectionDomain::Edge));
         selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Triangle")), static_cast<int>(SelectionDomain::Triangle));
-        selection_domain_->setToolTip(textOf(vn::appfw::translate("meshstudio", "What a click selects (keys 1-4)")));
+        selection_domain_->setToolTip(textOf(vn::appfw::translate("meshstudio", "What a click selects (keys 1-2)")));
         QObject::connect(selection_domain_, QOverload<int>::of(&QComboBox::currentIndexChanged), selection_domain_, [this](int index) { onSelectionDomainChanged(index); });
 
         size_label_     = new QLabel(impl<QWidget>());
@@ -323,10 +321,9 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
 
         model_connection_ = model->changed.connect([this](vn::appfw::ContentDocument&) { rebuild(); });
         if (view != nullptr) {
-            selection_connection_        = view->selectionChanged.connect([this](ModelRenderView&) { syncSelection(); });
-            element_selection_connection_ = view->elementSelectionChanged.connect([this](ModelRenderView&) { syncSelection(); });
-            triangle_selection_connection_ = view->triangleSelectionChanged.connect([this](ModelRenderView&) { syncSelection(); });
-            selection_domain_connection_          = view->activeSelectionDomainChanged.connect([this](ModelRenderView&) { syncSelection(); });
+            selection_connection_           = view->selectionChanged.connect([this](ModelRenderView&) { syncSelection(); });
+            triangle_selection_connection_  = view->triangleSelectionChanged.connect([this](ModelRenderView&) { syncSelection(); });
+            selection_domain_connection_    = view->activeSelectionDomainChanged.connect([this](ModelRenderView&) { syncSelection(); });
         }
 
         const vn::models::Model& source = *model->model();
@@ -416,7 +413,7 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
     }
 
     /**
-     * @brief 选择读数：按当前取点模式显示部件名、三角形数或面/边计数，没选中时说明空状态。
+     * @brief 选择读数：按当前取点模式显示部件名或三角形计数，没选中时说明空状态。
      *
      * @param model 当前模型。
      * @return 给标签用的文本。
@@ -436,22 +433,16 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
                 return name.empty() ? vn::String::fromUtf8(unnamedText().toUtf8().constData()) : name;
             }
             // Ctrl+click in Part mode keeps the editing chord's triangle selection; the readout still reports it.
-            return countText(view->selectedTriangles().size(), u8"triangle selected", u8"triangles selected",
+            return countText(view->selectedTriangles().size(),
+                             vn::appfw::translate("meshstudio", "triangle selected"),
+                             vn::appfw::translate("meshstudio", "triangles selected"),
                              model_document != nullptr ? model_document->triangleCount() : 0u);
         }
         case SelectionDomain::Triangle:
-            return countText(view->selectedTriangles().size(), u8"triangle selected", u8"triangles selected",
+            return countText(view->selectedTriangles().size(),
+                             vn::appfw::translate("meshstudio", "triangle selected"),
+                             vn::appfw::translate("meshstudio", "triangles selected"),
                              model_document != nullptr ? model_document->triangleCount() : 0u);
-        case SelectionDomain::Face: {
-            const auto* topology = model_document != nullptr ? model_document->topologyMap() : nullptr;
-            return countText(view->elementSelection().faces().count(), u8"face selected", u8"faces selected",
-                             topology != nullptr ? topology->faceCount() : 0u);
-        }
-        case SelectionDomain::Edge: {
-            const auto* topology = model_document != nullptr ? model_document->topologyMap() : nullptr;
-            return countText(view->elementSelection().edges().count(), u8"edge selected", u8"edges selected",
-                             topology != nullptr ? topology->edgeCount() : 0u);
-        }
         }
         return nothingSelectedText();
     }
@@ -460,18 +451,18 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
      * @brief 选择读数里带数量的文本：`selected / total label`，没有选中时给空状态。
      *
      * @param selected  已选数量。
-     * @param singular  单数标签。
-     * @param plural    复数标签。
+     * @param singular  单数标签（已翻译）。
+     * @param plural    复数标签（已翻译）。
      * @param total     总数量；0 表示不显示总数。
      * @return 给标签用的文本。
      */
-    static vn::String countText(std::size_t selected, const char8_t* singular, const char8_t* plural, std::size_t total)
+    static vn::String countText(std::size_t selected, const vn::String& singular, const vn::String& plural, std::size_t total)
     {
         if (selected == 0u) {
             return nothingSelectedText();
         }
         const std::size_t noun_count = total > 0u ? total : selected;
-        const QString     label = textOf(vn::appfw::translate(u8"meshstudio", noun_count == 1u ? singular : plural));
+        const QString     label = textOf(noun_count == 1u ? singular : plural);
         QString           text  = QString::number(static_cast<qulonglong>(selected));
         if (total > 0u) {
             text += QStringLiteral(" / ") + QString::number(static_cast<qulonglong>(total));
@@ -481,7 +472,7 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
     }
 
     /**
-     * @brief 行的选中态跟着视图走（选择、元素选择、三角形选择、取点模式变化与重建之后）。
+     * @brief 行的选中态跟着视图走（选择、三角形选择、取点模式变化与重建之后）。
      */
     void syncSelection()
     {
@@ -529,7 +520,6 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
     void disconnectViewConnections()
     {
         selection_connection_.disconnect();
-        element_selection_connection_.disconnect();
         triangle_selection_connection_.disconnect();
         selection_domain_connection_.disconnect();
     }
@@ -599,7 +589,6 @@ class ModelStructurePanel : public vn::appfw::gui::Control {
     vn::Connection model_connection_;
     /// 视图状态信号的订阅（换文档/换视图时重绑）。
     vn::Connection selection_connection_;
-    vn::Connection element_selection_connection_;
     vn::Connection triangle_selection_connection_;
     vn::Connection selection_domain_connection_;
     /// 重建期间挡掉 itemChanged / itemClicked：那是面板自己在写控件，不是用户在操作。

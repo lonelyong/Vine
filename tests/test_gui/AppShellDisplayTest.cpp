@@ -30,6 +30,7 @@
 #include <vine/appfw/gui/Viewer.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/PassChain.hpp>
+#include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/SceneView.hpp>
 #include <vine/graphics/ShadingPath.hpp>
 #include <vine/models/TriangleMesh.hpp>

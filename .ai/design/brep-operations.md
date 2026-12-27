@@ -155,8 +155,8 @@ function keeps the backend inside `brep` and `geometry` free of third parties (`
 - **What**: `brep::makeBrep(const geom::spatial::Primitive&) → sptr<BrepShape>`; there is one public entry
   point, and internally it dispatches on `shapeType()` to the per-type constructor (`Box` / `Sphere` / `Cylinder` /
   `Cone` / `Ellipsoid`).
-- **Why**: `G1`, `G2`, `G6` - it is the same kind of "operation on a solid" as `tessellateToModel()`, so it lives in the same
-  module, shares one PRIVATE link and one failure representation; making it a virtual function of `Primitive` or a
+- **Why**: `G1`, `G2`, `G6` - it is the same kind of "operation on a solid" as `tessellateToMesh()`, so it lives in the
+  same module, shares one PRIVATE link and one failure representation; making it a virtual function of `Primitive` or a
   visitor would drag backend vocabulary and implementation into `geometry` (`D5`, the same reason as `D1`).
 - **Boundary**: the dispatch is a closed set. A sixth primitive adds one branch here - that is `G9`'s price, paid to
   keep `geometry` third-party-free; the dispatch table has one home and does not scatter into every consumer (`G7`).
@@ -164,8 +164,9 @@ function keeps the backend inside `brep` and `geometry` free of third parties (`
 ```mermaid
 flowchart LR
     P["geom::spatial::Primitive<br/>Box / Sphere / Cylinder / Cone / Ellipsoid"] -->|"brep::makeBrep()"| B["geom::spatial::BrepShape"]
-    B -->|"brep::tessellateToModel()"| Md["models::Model"]
+    B -->|"brep::tessellateToMesh()"| Tm["models::TriangleMesh"]
     B -->|"brepio::BrepExporter"| F["STEP / IGES"]
+    A["brep::Assembly / Body"] -->|"brep::tessellateToAssembly()"| Md["models::Model + AssemblyTopology"]
 ```
 
 ### 2.8 The result occupies the primitive's local space (a size mapping table)
@@ -218,89 +219,90 @@ flowchart LR
   one does not affect the other; caching costs invalidation and lifetime, and there is no consumer that builds the same
   primitive twice today (`G8`).
 
-### 2.12 Tessellation produces a paired model and topology map; tessellateToMesh is the direct mesh
+### 2.12 Tessellation emits bounded chunk entries; tessellateToAssembly is the structured projection and tessellateToMesh the direct mesh
 
-- **What**: `brep::tessellateToModel(const models::BrepShape&, const TessellationOptions&)` returns a
-  `sptr<TessellatedModel>` pairing `sptr<models::Model> model` with `sptr<const brep::TopologyMap> topology_map`. The
-  model holds one solid node (index 0) named after `shape.name()` whose `meshes` list references bounded chunk entries
-  in the solid's own space: face chunks are `TriangleMesh` entries and edge chunks are `LineMesh` entries, with null
-  `Entry::material`. A chunk budget stops a chunk before its triangle or segment budget would be exceeded; one element
-  larger than the budget occupies a chunk of its own and is never split. `TessellationOptions::faces` selects face
-  chunks and `TessellationOptions::edges` selects edge chunks; edge chunks use independent line-segment pairs
+- **What**: the structured projection is `brep::tessellateToAssembly(assembly, options, cache, progress)` (documented
+  in `brep-source.md` 2.5): its generic model holds expanded occurrence nodes over bounded per-body chunk entries in
+  the source bodies' own space - face chunks are `TriangleMesh` entries and edge chunks are `LineMesh` entries, with
+  null `Entry::material`. A chunk budget stops a chunk before its triangle or segment budget would be exceeded; one
+  element larger than the budget occupies a chunk of its own and is never split. `TessellationOptions::faces` selects
+  face chunks and `TessellationOptions::edges` selects edge chunks; edge chunks use independent line-segment pairs
   (`graphics::Topology::Lines` form), never a line strip. When faces are tessellated, each edge polyline is taken from
   the mesher's boundary polygon of an adjacent face triangulation, so the edge overlay lies exactly on the rendered
   face boundary; a free edge without a face polygon, or an edge-only request with `faces == false`, falls back to
-  curve discretization.
-- The topology map lists every face and every edge of the solid in its own order, whether or not the options asked
-  for that element family. Each element record optionally carries an `ElementSpan { entry, first_ordinal, count,
-  bounds }`: `entry` indexes the paired model, `first_ordinal` is the first triangle (face) or segment (edge) ordinal
-  in that entry's stream, `count` is its length, and `bounds` is entry-local. An untessellated record has no span and
-  stores no coordinates, vertex/index buffers or duplicate index range.
+  curve discretization. The per-body `brep::TopologyMap` in `AssemblyTopology` lists every face and edge of that body
+  in its own order, whether or not the options asked for that element family; each record optionally carries an
+  `ElementSpan { entry, first_ordinal, count, bounds }` (`entry` indexes the projected model, `first_ordinal` is the
+  first triangle (face) or segment (edge) ordinal in that entry's stream, `count` its length, `bounds` entry-local),
+  and an untessellated record has no span and stores no coordinates or buffers.
 - `brep::tessellateToMesh(...) → sptr<TriangleMesh>` runs the same face triangulation pass and serializes the per-face
   blocks directly into one mesh: each block's positions land at a fixed base and its zero-based indices shift by that
-  base. It ignores `edges`, because a line segment has no triangle.
-- **Why**: `G1`, `G13`, `G6`, `G12` - the display path already speaks `models::Model`, and a solid node over bounded
-  chunk entries keeps the model object and draw count bounded while keeping B-rep identity in the `brep` sidecar.
-  `tessellateToMesh()` stays for a consumer that wants triangles and no structure (a bounds round trip, a tool); both
-  run the one face triangulation pass (`detail::tessellateFaces`), so they cannot describe different triangles.
+  base. It ignores `edges`, because a line segment has no triangle. It is not paired with a `TopologyMap` or a
+  product document: a caller needing structured display projection uses `tessellateToAssembly()`.
+- **Why**: `G1`, `G13`, `G6`, `G12` - the display path speaks `models::Model`, and chunk entries keep object/draw
+  counts bounded while B-rep identity stays in the `brep` sidecar. `tessellateToMesh()` stays for a consumer that
+  wants triangles and no structure (a bounds round trip, a tool); the assembly projection and direct mesh run the one
+  face triangulation pass (`detail::tessellateFaces`), so they cannot describe different triangles. The former
+  single-shape `TessellatedModel`/`tessellateToModel()` pair had no product consumer after MeshStudio became mesh-only
+  and was removed (`ADR-2026-12-27-single-shape-tessellation-has-no-paired-model.md`); structured projection has one
+  owner, the assembly/source path.
   Long tessellation entries accept an optional `vn::progress::ProgressRange`: the call opens its own
   `ProgressScope`, reports body/mesher/extraction progress and observes cancellation, returning null on a stop; the
   OCCT mesher adapter is private to `brep`, the same pattern `brepio` uses for file reads. Run-scoped progress/cancel
-  never enters `TessellationOptions` (`G14`; `brep-source.md` 2.5, 5.1 `C13`).
+  never enters `TessellationOptions` (`G14`; `brep-source.md` 2.5, 5.1 `C13`). Because OCCT's
+  `BRepMesh_IncrementalMesh` mutates triangulations attached to shared `TopoDS_TShape`s, concurrent tessellation calls
+  serialize the OCCT mesh + extraction section with one process-local lock; extraction tasks inside one body still run
+  in parallel.
 - **Boundary**: no per-face or per-edge node/mesh/future; a face or edge that produced no geometry keeps its topology
   record with no span and never renumbers later elements. Extraction tasks work over bounded face/edge ranges rather
   than one task per element. Chunk budgets are display-model policy values, not mesh-format constants or public ABI
-  values, and no placement, scaling or material is applied. Failure is a null `TessellatedModel`: no backend, no
-  shape, both element options false, or nothing asked for produced geometry. The editable source, assembly tree,
-  `deleteFaces` and `tessellateToAssembly()` projection are defined in `brep-source.md`; this page keeps the runtime
-  operation contract they share.
+  values, and no placement, scaling or material is applied by the body worker. Failure is a null `TessellatedAssembly`
+  (documented in `brep-source.md`) or a null `TriangleMesh` (no backend, no shape, both element options false, or
+  nothing asked for produced geometry). The editable source, assembly tree, `deleteFaces` and `tessellateToAssembly()`
+  projection are defined in `brep-source.md`; this page keeps the runtime operation contract they share.
 
 ## 3. Features
 
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
-| F1 | Tessellation | `tessellateToModel(shape, options) → sptr<TessellatedModel>` (empty = failure): one solid node over bounded face/edge chunk entries paired with `brep::TopologyMap`; `tessellateToMesh(shape, options) → sptr<TriangleMesh>` (empty = failure): the same face blocks serialized directly into one mesh | in place |
+| F1 | Tessellation | `tessellateToAssembly(assembly, options, cache, progress) → sptr<TessellatedAssembly>` (empty = failure): expanded assembly nodes over bounded face/edge chunk entries with per-body `TopologyMap` (see `brep-source.md` 2.5); `tessellateToMesh(shape, options) → sptr<TriangleMesh>` (empty = failure): the same face blocks serialized directly into one mesh | in place |
 | F2 | Solid from a primitive | `makeBrep(primitive) → BrepShape` (empty = failure): for exporting and booleans | in place |
 
 ### 3.1 F1 Tessellation
 
-- **Behaviour**: `tessellateToModel(shape, options)` returns a `TessellatedModel` whose `model` has one solid node
-  (index 0) named after the solid and referring to bounded chunk entries; `topology_map` lists all face and edge
-  records in solid order with optional entry-local `ElementSpan`s. Face chunks are `TriangleMesh` blocks with
-  per-face positions/indices/normals preserved (unwelded seams, face winding); edge chunks are `LineMesh` blocks of
-  independent vertex-index pairs. `deflection` is the maximum distance from a face/edge to its polyline/triangles,
-  `angle` the maximum angle between normals of adjacent triangles on one surface. When both families are requested,
-  edge polylines copy the mesher's face-boundary polygons instead of discretizing curves independently, so an edge
-  segment never drifts from the face triangulation it bounds. `options.faces` / `options.edges` select which families
-  produce chunk geometry; the other family's records remain without spans. `tessellateToMesh` merges the face blocks
+- **Behaviour**: `tessellateToAssembly(assembly, options, cache, progress)` projects each source body into bounded
+  face/edge chunk entries and pairs the expanded generic model with `AssemblyTopology` and per-body `TopologyMap`
+  records (`brep-source.md` 2.5, 3.4). Within a body, face chunks are `TriangleMesh` blocks with per-face
+  positions/indices/normals preserved (unwelded seams, face winding); edge chunks are `LineMesh` blocks of independent
+  vertex-index pairs. `deflection` is the maximum distance from a face/edge to its polyline/triangles, `angle` the
+  maximum angle between normals of adjacent triangles on one surface. When both families are requested, edge polylines
+  copy the mesher's face-boundary polygons instead of discretizing curves independently, so an edge segment never
+  drifts from the face triangulation it bounds. `options.faces` / `options.edges` select which families produce chunk
+  geometry; the other family's records remain without spans. `tessellateToMesh(shape, options)` merges the face blocks
   back to back into one `TriangleMesh`.
-- **Constraint** (C1): the result is in the solid's own space, with no placement, scaling or transform applied.
+- **Constraint** (C1): the result is in the source body's own space, with no placement, scaling or transform applied.
 - **Constraint** (C2): vertices are not welded across a face seam - the two faces meeting on an edge each hold their
   own copy, because their normals differ; indices are wound by each face's own orientation.
-- **Constraint** (C5): the model holds one solid node over bounded face/edge chunk entries; no face or edge gets its
-  own node or mesh; a chunk owns contiguous buffers and never splits an element.
-- **Requirement** (R1): no backend, a shape with no solid, both element options false, or nothing the options asked
-  for produced geometry -> a null result; to tell the build-level cause from the input-level one, ask `hasBackend()`
-  first.
-- **Requirement** (R7): `tessellateToModel()` throws nothing: a backend failure, an empty shape and a solid with no
-  requested geometry all yield a null result.
+- **Constraint** (C5): the projected model holds one solid/part occurrence node over bounded face/edge chunk entries;
+  no face or edge gets its own node or mesh; a chunk owns contiguous buffers and never splits an element.
+- **Requirement** (R1): no backend, an invalid/empty source graph, both element options false, or nothing the options
+  asked for produced geometry -> a null projection/mesh; to tell the build-level cause from the input-level one, ask
+  `hasBackend()` first.
+- **Requirement** (R7): `tessellateToMesh()` throws nothing: a backend failure, an empty shape and a solid with no
+  requested geometry all yield a null result; `tessellateToAssembly()` rejects malformed source graphs without
+  mutation (`brep-source.md` R5).
 - **Requirement** (R8): `edges` produces `LineMesh` chunk entries with `Lines` pairs and attaches edge
   `ElementSpan`s; multi-edge chunks never use `LineStrip`. Without `edges`, edge records still exist without spans.
 - **Requirement** (R10): When faces are tessellated, each edge polyline is the boundary polygon of an adjacent face
   triangulation, so every drawn edge segment coincides with a face-mesh edge; free edges and edge-only requests fall
   back to curve discretization.
 - **Acceptance** (T1): `TessellationTest` covers "capability false + null result" in a build without the backend.
-- **Acceptance** (T8): a box becomes one solid node with bounded face chunk entry/entries; `topology_map` lists six
-  face and twelve edge records, face records carry spans partitioning the face triangle stream, and edge records
-  carry no span unless `edges` is true; `compute_normals == false` leaves no normal channel; `faces == false` with
-  `edges == true` emits line chunks only.
+- **Acceptance** (T8): a one-body assembly projection has one occurrence node over bounded face chunk entries and a
+  topology map listing six face and twelve edge records; face spans partition the face triangle stream, and edge
+  records carry no span unless `edges` is true; `compute_normals == false` leaves no normal channel; `faces == false`
+  with `edges == true` emits line chunks only.
 - **Caveat** (N2): `deflection` and `angle` are **backend-independent** parts of the contract; the remaining
-  OpenCASCADE parameters are not exposed.
-- **Caveat** (N6): a face or edge that produced no geometry keeps its topology-map record without a span; ordinals do
-  not renumber because of tessellation success or options.
-- **Caveat** (N7): An edge-only request (`faces == false`) has no face mesh to copy and discretizes the curve directly,
-  so the same edge may carry a different vertex count than in a face+edge request; when both families are requested,
-  the face mesh boundary is authoritative.
+  sizes are compared within tolerance where the geometry is approximate.
 
 ### 3.2 F2 Solid from a primitive
 
@@ -322,7 +324,7 @@ flowchart LR
 | Header | Content | Status |
 |---|---|---|
 | `src/base/brep/sdk/vine/brep/Backend.hpp` | `hasBackend()`: the module-level build capability | in place |
-| `src/base/brep/sdk/vine/brep/Tessellation.hpp` | `TessellationOptions{ deflection, angle, compute_normals, faces, edges }`, `TessellatedModel{ model, topology_map }`, `tessellateToModel()` (paired model + map over bounded chunk entries), `tessellateToMesh()` (one merged `TriangleMesh`); trailing `ProgressRange` overloads | in place |
+| `src/base/brep/sdk/vine/brep/Tessellation.hpp` | `TessellationOptions{ deflection, angle, compute_normals, faces, edges }`, `TessellatedAssembly`, `AssemblyTopology`, `tessellateToAssembly()` (structured projection over bounded chunk entries and per-body maps), `tessellateToMesh()` (one merged `TriangleMesh`), `TessellationCache`; trailing `ProgressRange` overloads | in place |
 | `src/base/brep/sdk/vine/brep/TopologyMap.hpp` | `ElementSpan`, `ElementRecord`, `TopologyMap`: ordered face/edge element records with entry-local geometry spans and bounds; `matchesModel()` checks every span against the paired model's triangle/segment counts | in place |
 | `src/base/brep/sdk/vine/brep/Construction.hpp` | `makeBrep(const geom::spatial::Primitive&)` | in place |
 
@@ -337,12 +339,13 @@ The complete contract is in the header comments; this page records ownership and
   conversion (the same position as C1).
 - **C4**: Construction sizes are only promoted `float → double`; size assertions compare within a relative tolerance
   (`P7`).
-- **C5**: A tessellated model holds one solid node referring to bounded face/edge chunk entries; chunk entries own
-  contiguous buffers, an element is never split across chunks, and no face or edge gets its own node or mesh.
-- **R1**: No backend, an empty shape, both element options false, or nothing the options asked for produces geometry
-  -> a null tessellation result; `hasBackend()` reports the build's capability. A cancelled `ProgressRange` stops
-  the operation and returns null without mutating the solid; an observed run reports monotonic progress through the
-  shared range.
+- **C5**: A projected assembly model holds expanded occurrence nodes referring to bounded face/edge chunk entries;
+  chunk entries own contiguous buffers, an element is never split across chunks, and no face or edge gets its own node
+  or mesh.
+- **R1**: No backend, an empty/malformed source, both element options false, or nothing the options asked for
+  produces geometry -> a null projection/mesh; `hasBackend()` reports the build's capability. A cancelled
+  `ProgressRange` stops the operation and returns null without mutating the source; an observed run reports monotonic
+  progress through the shared range.
 - **R2**: The interfaces still compile, link and are testable in a build without the backend.
 - **R3**: The backend dependency is linked PRIVATE and is not inherited by consumers.
 - **R4**: Construction throws nothing: no backend, an invalid primitive, a type outside the five and a backend failure
@@ -351,12 +354,12 @@ The complete contract is in the header comments; this page records ownership and
   shape as R2).
 - **R6**: A construction result inherits the primitive's `name()`; `revision()` starts at 0 and the holder announces a
   change.
-- **R7**: `tessellateToModel()` throws nothing: a backend failure, an empty shape and a solid with no requested
-  geometry all yield a null result.
+- **R7**: `tessellateToMesh()`/`tessellateToAssembly()` throw nothing: a backend failure, an empty shape/assembly
+  and a source with no requested geometry all yield a null result.
 - **R8**: `edges` is the mechanism for edge output: it produces `LineMesh` chunks of independent `Lines` pairs and
   attaches edge spans; without it, edge topology records exist without geometry.
-- **R9**: `tessellateToModel()`'s face chunk entries and `tessellateToMesh()`'s single mesh hold the same triangles per
-  face: both run the one face triangulation pass (`detail::tessellateFaces`).
+- **R9**: `tessellateToAssembly()`'s face chunk entries and `tessellateToMesh()`'s single mesh hold the same
+  triangles per face: both run the one face triangulation pass (`detail::tessellateFaces`).
 - **R10**: With faces tessellated, each edge polyline is copied from an adjacent face triangulation's boundary polygon,
   so every edge segment coincides with a face-mesh edge; free edges and edge-only requests use curve discretization.
 - **N1**: A null tessellation result is not an "error value" but a result with no output; do not use it in place of
@@ -412,6 +415,12 @@ The complete contract is in the header comments; this page records ownership and
   element identity lives in `topology_map->faces()` / `edges()` and `ElementSpan.entry`.
   How to prevent it: read geometry through the root's `meshes` list and element identity through the topology map;
   product part counts count the drawing node, not chunk entries.
+- **P10**: Concurrent tessellation calls share OCCT's mutable triangulation attachment.
+  How it fails: two threads mesh the same source shape (or shapes sharing subshapes) at once and one cleans the other's
+  triangulation; the crash/heap corruption appears intermittent and is not prevented by an immutable `Body`.
+  How to detect it: repeated concurrent projections of one shape (`BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`).
+  How to prevent it: the OCCT mesh + extraction section is serialized by `occtTessellationMutex()` in
+  `Tessellation.cpp`; do not remove that lock without an OCCT API that keeps triangulation per call/projection.
 
 ## 7. Rejected Options
 
@@ -445,14 +454,14 @@ The complete contract is in the header comments; this page records ownership and
 
 | # | Criterion | Case |
 |---|---|---|
-| T1 | build without the backend: the capability query is false and the call returns a null model (`tessellateToMesh()`: a null mesh) | `tests/test_brep/TessellationTest.cpp` |
+| T1 | build without the backend: the capability query is false and the call returns a null mesh/projection | `tests/test_brep/TessellationTest.cpp` |
 | T2 | a box tessellates into 12 triangles with unit-length normals in the direct mesh | `Tessellation.aBoxTessellatesIntoTwelveTrianglesWithUnitNormals` |
-| T3 | a build without the backend answers a null model, a null mesh and a false capability | `tests/test_brep/TessellationTest.cpp`, `tests/test_brep/ConstructionTest.cpp` |
+| T3 | a build without the backend answers a null mesh/projection and a false capability | `tests/test_brep/TessellationTest.cpp`, `tests/test_brep/ConstructionTest.cpp` |
 | T4 | build without the backend: `hasBackend()` is false and `makeBrep()` returns an empty handle | `tests/test_brep/ConstructionTest.cpp` |
 | T5 | for each of the five primitives, "build → tessellate → the bounding box equals the analytic size" (the ellipsoid within a tolerance) | `tests/test_brep/ConstructionTest.cpp` |
 | T6 | an invalid size or an unknown type → an empty handle; `name()` is inherited | `tests/test_brep/ConstructionTest.cpp` |
 | T7 | both the tessellation and the construction cases branch on the capability, so builds with and without the backend both pass (`P6`) | `tests/test_brep` |
-| T8 | a box becomes one solid node over bounded face chunk entries paired with a topology map listing six face and twelve edge records; face spans partition the face triangle stream; edge spans exist only when `edges` is true; `compute_normals == false` leaves no normals; edge-only output yields line chunks | `Tessellation.aBoxBecomesOneSolidNodeWithFaceChunksAndATopologyMap`, `Tessellation.theOptionsReachEveryFaceChunk`, `Tessellation.withoutFacesAndEdgesNothingIsProduced`, `Tessellation.anEdgeRequestProducesLineChunksAndEdgeSpans`, `Tessellation.anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords`; no-backend and empty-shape cases are `Tessellation.aBuildWithoutABackendProducesNoModel` and `Tessellation.aSolidWithoutAShapeProducesNoModel` |
+| T8 | a one-body assembly projection has one occurrence node over bounded face chunk entries paired with a topology map listing six face and twelve edge records; face spans partition the face triangle stream; edge spans exist only when `edges` is true; `compute_normals == false` leaves no normals; edge-only output yields line chunks | `Tessellation.aBoxProjectsIntoBoundedFaceChunksAndATopologyMap`, `Tessellation.theOptionsReachEveryFaceChunk`, `Tessellation.withoutFacesAndEdgesNothingIsProduced`, `Tessellation.anEdgeRequestProducesLineChunksAndEdgeSpans`, `Tessellation.anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords`; malformed-graph cases are `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs` |
 | T9 | with faces and edges requested, every rendered edge segment coincides with an edge of the tessellated face mesh on a curved solid | `Tessellation.edgesCoincideWithTessellatedFaceBoundaries` |
 | T10 | long tessellation reports progress through a borrowed `ProgressRange` and returns null when cancelled | `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `tests/test_brep/TessellationTest.cpp` |
 
@@ -468,15 +477,16 @@ and the mesh round trip.
 Building a solid from a primitive (F2) (`2.7`-`2.11`, `3.2`) shares that same detection and PRIVATE link with
 tessellation; both sides were verified on one machine.
 
-The rendering path is connected: a `BrepShape` is tessellated into a paired `TessellatedModel` by
-`tessellateToModel()`, whose model is one solid node over bounded face/edge chunk entries; the product display builder
-partitions face chunks into the opaque scene and line chunks into the product-owned forward-only scene, each placement
-sharing its chunk mesh's buffers. The editable assembly projection, per-body `TessellationCache` and edit contracts
-built over the same tessellation worker live in `brep-source.md` (`Tessellation.hpp` also carries the cache and the
-progress-aware `tessellateToAssembly()`); the source's direct face offset uses the `FACE_EDIT` private
-OpenCASCADE modules through `vn_link_opencascade` and `brep::offsetFace()`. `graphics::sceneFromModel()` still converts an ordinary model, model entry by entry;
-the graphics image links no `vn::Brep` - element identity lives in the `brep::TopologyMap` sidecar consumed by the
-product.
+The structured rendering path is the assembly projection: `brep::tessellateToAssembly()` produces a generic model
+over bounded face/edge chunk entries paired with `AssemblyTopology` and per-body `TopologyMap` records; BrepStudio's
+display builder partitions face chunks into the opaque scene and line chunks into its forward-only scene, each
+placement sharing its chunk mesh's buffers (`brepstudio.md` 2.4). The editable source/cache/edit contracts built over
+the same tessellation worker live in `brep-source.md`; the source's direct face offset uses the `FACE_EDIT` private
+OpenCASCADE modules through `vn_link_opencascade` and `brep::offsetFace()`. `graphics::sceneFromModel()` still
+converts an ordinary model entry by entry; the graphics image links no `vn::Brep` - element identity lives in the
+`brep` topology sidecar consumed by BrepStudio. The former single-shape paired `TessellatedModel` result and
+`tessellateToModel()` entry were removed once no product consumed them
+(`ADR-2026-12-27-single-shape-tessellation-has-no-paired-model.md`).
 
 `tessellateToMesh()` (F1) (`2.12`, `3.1`) is the same face triangulation pass serialized directly into one
 `TriangleMesh`, for a consumer that wants triangles and no structure (e.g. the construction round trip's bounds).

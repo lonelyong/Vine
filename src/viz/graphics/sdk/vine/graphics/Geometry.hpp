@@ -1260,10 +1260,10 @@ VN_GRAPHICS_API sptr<Buffer<std::uint32_t>> packIndices(std::span<const std::uin
  *   keeps the geometry, not the temporary mesh. An unusable primitive yields null.
  * - A `LineMesh` becomes a `Topology::Lines` primitive sharing its channels; it carries no triangle tree because it
  *   has no surface to index. Shapes beyond meshes and primitives (a B-rep solid, a point cloud, ...) are not
- *   convertible here and yield null; a `BrepShape` is tessellated into a `models::Model` paired with its topology
- *   map by `vn::brep::tessellateToModel()`, whose solid node refers to bounded face/edge chunk entries that
- *   `sceneFromModel()` turns into one ordinary geometry leaf per placed entry. This is the bridge that lets Shape
- *   live purely in the geometry module while Geometry stays vertex-data only.
+ *   convertible here and yield null; a structured B-rep projection (`vn::brep::tessellateToAssembly()`, used by
+ *   BrepStudio) yields a generic `models::Model` whose bounded face/edge chunk entries `sceneFromModel()` turns into
+ *   one ordinary geometry leaf per placed entry. This is the bridge that lets Shape live purely in the geometry
+ *   module while Geometry stays vertex-data only.
  *
  * @note
  * - This is the ONLY Shape -> Geometry conversion: Geometry has no setShape(), because a setter named after

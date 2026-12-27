@@ -13,7 +13,12 @@
 #include <cstdint>
 #include <vector>
 
+#include <vine/Ptr.hpp>
+#include <vine/String.hpp>
+#include <vine/brep/Assembly.hpp>
+#include <vine/brep/Body.hpp>
 #include <vine/brep/Construction.hpp>
+#include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
@@ -487,7 +492,7 @@ TEST(SceneBuildTest, EachLeafCarriesTheModelNodeAndEntryItDraws)
     EXPECT_EQ(twice.leaf_entries[1].entry, 0U);
 }
 
-TEST(SceneBuildTest, ABrepTessellatesIntoOneSolidNodeOverChunkEntries)
+TEST(SceneBuildTest, ABrepProjectionBecomesChunkedOrdinaryGeometryLeaves)
 {
     if (!vn::brep::hasBackend()) {
         GTEST_SKIP() << "a B-rep has no triangles without the OpenCASCADE backend";
@@ -495,33 +500,44 @@ TEST(SceneBuildTest, ABrepTessellatesIntoOneSolidNodeOverChunkEntries)
 
     const auto solid = vn::brep::makeBrep(vn::models::Box(2.0f, 4.0f, 6.0f));
     ASSERT_NE(solid.get(), nullptr);
+    const auto body = vn::brep::makeBody(vn::brep::BodyId(1u), solid);
+    ASSERT_NE(body.get(), nullptr);
+    const auto part = vn::make_shared<vn::brep::Part>(vn::brep::PartId(1u), vn::String::fromUtf8("part"),
+                                                       std::vector<vn::sptr<const vn::brep::Body>>{ body });
+    vn::brep::Occurrence occurrence;
+    occurrence.id     = vn::brep::OccurrenceId(1u);
+    occurrence.name   = vn::String::fromUtf8("part");
+    occurrence.target = part->id();
+    const auto root = vn::make_shared<vn::brep::AssemblyDefinition>(
+      vn::brep::AssemblyId(1u), vn::String::fromUtf8("root"), std::vector<vn::brep::Occurrence>{ occurrence });
+    std::vector<vn::sptr<const vn::brep::Part>>               parts{ part };
+    std::vector<vn::sptr<const vn::brep::AssemblyDefinition>> definitions{ root };
+    const auto assembly = vn::make_shared<vn::brep::Assembly>(root->id(), std::move(definitions), std::move(parts));
 
-    // The tessellation pairs one solid node over bounded face chunk entries with its topology map.
-    const auto result = vn::brep::tessellateToModel(*solid);
-    ASSERT_TRUE(result);
-    ASSERT_NE(result->model, nullptr);
-    ASSERT_NE(result->topology_map, nullptr);
-    const vn::models::Model& model = *result->model;
+    const auto projection = vn::brep::tessellateToAssembly(*assembly);
+    ASSERT_NE(projection.get(), nullptr);
+    ASSERT_NE(projection->model.get(), nullptr);
+    const vn::models::Model& model = *projection->model;
 
     const vn::graphics::SceneBuild scene = sceneFromModel(model);
     ASSERT_NE(scene.root, nullptr);
-    ASSERT_EQ(model.nodes().size(), 1u);
-    EXPECT_EQ(scene.nodes.size(), 1u);
+    ASSERT_EQ(model.nodes().size(), 2u);
+    EXPECT_EQ(scene.nodes.size(), 2u);
     EXPECT_GE(scene.geometries, 1u);
     EXPECT_LT(scene.geometries, 6u) << "faces are chunk placements, not one geometry per face";
     ASSERT_EQ(scene.leaf_entries.size(), scene.geometries);
 
     for (const vn::graphics::SceneBuild::LeafEntry& row : scene.leaf_entries) {
-        EXPECT_EQ(row.node, 0u);
+        EXPECT_EQ(row.node, 1u);
         ASSERT_LT(row.entry, model.meshes().size());
         const vn::models::Model::Entry& entry = model.meshes()[row.entry];
         ASSERT_NE(entry.mesh, nullptr);
 
-        const auto* solid_group = dynamic_cast<const Group*>(scene.nodes[row.node].get());
-        ASSERT_NE(solid_group, nullptr);
-        ASSERT_GE(solid_group->children().size(), scene.geometries);
+        const auto* part_group = dynamic_cast<const Group*>(scene.nodes[row.node].get());
+        ASSERT_NE(part_group, nullptr);
+        ASSERT_GE(part_group->children().size(), scene.geometries);
 
-        const auto* leaf = dynamic_cast<const Geometry*>(solid_group->children()[row.entry].get());
+        const auto* leaf = dynamic_cast<const Geometry*>(part_group->children()[row.entry].get());
         ASSERT_NE(leaf, nullptr);
         EXPECT_EQ(leaf->positionCount(), entry.mesh->vertexCount()) << "the leaf shares the chunk mesh's stream";
 

@@ -17,8 +17,8 @@
 - **Trigger**: a consumer needs B-rep vertices as model data (vertex display, vertex picking or snapping), not only
   faces and edges.
 - **What**: source `brep::Topology` already indexes vertices, edges, faces and shells with stable `ElementId`s
-  (`../design/brep-source.md` 2.4), but `tessellateToModel()`/`tessellateToAssembly()` emit only face and edge chunk
-  entries with a `brep::TopologyMap` over those face/edge records. B-rep vertex display records and point geometry are
+  (`../design/brep-source.md` 2.4), but `tessellateToAssembly()` emits only face and edge chunk entries with
+  per-body `brep::TopologyMap` records. B-rep vertex display records and point geometry are
   not part of `../design/brep-display.md`; a future consumer would add a vertex/shell display path keyed by the
   existing source `ElementId` rather than adding vertices to `Model` or minting a second source identity.
 
@@ -29,6 +29,6 @@
 - **What**: record draw items per frame, open time, memory, cold/warm pick latency (triangle and line picking) and
   hide/rebuild cost for the chunked model/topology-map path; tune the internal face-triangle and edge-segment chunk
   budgets from that measurement, and decide from the line-pick numbers whether a generic lazy line tree is needed.
-  Structural scale work (chunk entries, topology map, lazy triangle BVH, line picking, element selection/highlight,
-  selection-domain switching UI/chords and a headless 200,000-face/edge selection/highlight case) has landed per
-  `../design/brep-display.md` 8/9.1-9.2.
+  Structural scale work (chunk entries, topology map, lazy triangle BVH, line picking and BrepStudio's product
+  display/selection/highlight) has landed per `../design/brep-display.md` 8/9.1-9.2; the fixed-fixture 200,000-face/edge
+  benchmark and a structural-scale product case remain open.

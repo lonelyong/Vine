@@ -13,7 +13,6 @@
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
-#include <vine/brep/Tessellation.hpp>
 #include <vine/io/IoError.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/math/Vector3.hpp>
@@ -66,9 +65,9 @@ inline void ensureSmoothNormals(vn::models::Mesh& mesh)
  * @brief Applies the viewer's acceptance rule to a model: it must draw triangles, and it must carry normals.
  *
  * @details
- * - Two facts make a model viewable, and they live here once: at least one entry draws triangles (a point cloud, a
- *   `LineMesh` edge chunk alone or a b-rep with no tessellated face has nothing the viewer draws), and every mesh
- *   that carries no normal channel gets one (`ensureSmoothNormals`).
+ * - Two facts make a model viewable, and they live here once: at least one entry draws triangles (a point cloud or
+ *   a `LineMesh` alone has nothing the viewer draws), and every mesh that carries no normal channel gets one
+ *   (`ensureSmoothNormals`).
  * - The triangle test asks the mesh's own `triangleCount()`, the same answer the document totals and the row counts
  *   use (`meshTriangleCount()`), so a `QuadMesh` or `MixedMesh` is accepted through the same rule as a
  *   `TriangleMesh` instead of a shape-type list drifting beside the geometry rule (`G1`).
@@ -119,8 +118,6 @@ inline std::optional<vn::String> prepareModelForViewer(vn::models::Model& model)
 struct ModelFileReadResult {
     /// The read model, or null when the read was refused or cancelled.
     vn::sptr<vn::models::Model> model;
-    /// Optional topology-map sidecar paired with @ref model (B-rep sources only).
-    vn::sptr<const vn::brep::TopologyMap> topology_map;
     /// The document's display name; the file name on success.
     vn::String display_name;
     /// The document's source (`file` scheme plus the path); empty when the read did not succeed.
@@ -130,30 +127,25 @@ struct ModelFileReadResult {
 };
 
 /**
- * @brief Reads a model file and applies the viewer's read rules, reporting into @p progress.
+ * @brief Reads a mesh model file and applies the viewer's read rules, reporting into @p progress.
  *
  * @details
  * - One rule, not two: this is `kit::loadModel` (structure kept, scaling disabled) followed by `prepareModelForViewer`,
  *   so a file that becomes a document is accepted and normal-complete whichever door opened it.
- * - @p brep_tessellation is the precision a B-rep input (STEP, IGES, B-rep) is meshed with - read from the
- *   configuration before the open, so the user states it first (`meshstudio.md` 2.21). A mesh file ignores it, and
- *   the BrepShape is released as soon as the face meshes exist (`kit::loadModel`).
  * - The read is one scale in two bands: the loader owns `kLoaderShare` (its own byte-level read and per-mesh build),
  *   validation and normal authoring own the rest. A cancelled run stops at the band boundary the loader reports through
  *   the same range.
  * - A fresh loader per call: its content cache is not thread-safe and a long-lived one would retain every model
  *   it read, while a document-reader read is a click (`G10`).
- * - It knows files and models; it knows no document, view or command. The normal fill is `kit::smoothNormals()` - this
- *   function decides WHEN, never HOW.
+ * - It knows mesh files and models; it knows no document, view or command. B-rep files are not a MeshStudio format:
+ *   the shell's reader resolution does not claim their suffixes, and `kit::loadModel` answers `Unsupported` for one.
+ *   The normal fill is `kit::smoothNormals()` - this function decides WHEN, never HOW.
  *
- * @param path              The file to read.
- * @param brep_tessellation Deflection, angle and normal production for a B-rep input; ignored by a mesh format.
- * @param progress          Portion of the caller's scale this read reports into, consumed by the call; empty = unobserved.
+ * @param path     The file to read.
+ * @param progress Portion of the caller's scale this read reports into, consumed by the call; empty = unobserved.
  * @return The model and its identity, or the sentence that says why there is none.
  */
-inline ModelFileReadResult readModelFile(const std::filesystem::path& path,
-                                         const vn::brep::TessellationOptions& brep_tessellation,
-                                         vn::progress::ProgressRange progress)
+inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
 {
     ModelFileReadResult read;
     if (path.empty()) {
@@ -167,7 +159,7 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path,
         return read;
     }
 
-    auto loaded = kit::loadModel(path, brep_tessellation, scope.next(kLoaderShare));
+    auto loaded = kit::loadModel(path, scope.next(kLoaderShare));
     if (!loaded) {
         if (loaded.error() == vn::io::IoError::Cancelled) {
             read.reason = vn::String(u8"the operation was cancelled");
@@ -177,8 +169,7 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path,
                       vn::String::fromUtf8(vn::io::ioErrorName(loaded.error())) + vn::String(u8")");
         return read;
     }
-    auto loaded_model = loaded.take();
-    auto model        = std::move(loaded_model.model);
+    auto model = loaded.take();
 
     // The viewer's own work (validation and normal authoring) is the remaining band; the plain range reports it when it
     // goes out of scope, so a refusal below still accounts for the phase it entered.
@@ -200,20 +191,7 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path,
     read.display_name = vn::String::fromLocal8Bit(path.filename().string().c_str());
     read.source       = vn::appfw::fileSource(path);
     read.model        = std::move(model);
-    read.topology_map = std::move(loaded_model.topology_map);
     return read;
-}
-
-/**
- * @brief readModelFile() with the default B-rep tessellation options and nothing observing it.
- *
- * @param path     The file to read.
- * @param progress Portion of the caller's scale this read reports into, consumed by the call; empty = unobserved.
- * @return The model and its identity, or the sentence that says why there is none.
- */
-inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
-{
-    return readModelFile(path, vn::brep::TessellationOptions{}, std::move(progress));
 }
 
 /**
@@ -231,19 +209,16 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path)
  * @brief Reads one file-format source and packages the result as the `model` type's kit payload.
  *
  * @details
- * - This is the single format-`read` implementation: both the meshio formats and the STEP format turn a file source
- *   into the kit payload through this call, so "a model file becomes a payload" has one spelling and one log policy
- *   (`meshstudio.md` 2.17, 2.21). The payload carries the paired model/topology-map result; a refusal logs the read
- *   diagnostic and returns null so the shell reports that no format accepted the source.
+ * - This is the single format-`read` implementation: every meshio format turns a file source into the kit payload
+ *   through this call, so "a model file becomes a payload" has one spelling and one log policy (`meshstudio.md` 2.17).
+ *   A refusal logs the read diagnostic and returns null so the shell reports that no format accepted the source.
  * - The source must be a `file` source; another scheme is refused before any reader is resolved.
  *
- * @param source            Document source to read.
- * @param brep_tessellation Precision a B-rep input is meshed with; ignored by mesh formats.
- * @param progress          Portion of the caller's progress scale; consumed by the call.
+ * @param source   Document source to read.
+ * @param progress Portion of the caller's progress scale; consumed by the call.
  * @return The kit payload, or null when the source is unreadable or the read succeeded with no model.
  */
 inline std::unique_ptr<vn::Object> readModelFormatPayload(const vn::appfw::DocumentSource& source,
-                                                          const vn::brep::TessellationOptions& brep_tessellation,
                                                           vn::progress::ProgressRange progress)
 {
     if (!vn::appfw::isFileSource(source)) {
@@ -251,7 +226,7 @@ inline std::unique_ptr<vn::Object> readModelFormatPayload(const vn::appfw::Docum
         return nullptr;
     }
 
-    ModelFileReadResult read = readModelFile(vn::appfw::fileSourcePath(source), brep_tessellation, std::move(progress));
+    ModelFileReadResult read = readModelFile(vn::appfw::fileSourcePath(source), std::move(progress));
     if (read.model == nullptr) {
         VN_LOGW("meshstudio: {}", read.reason.as_std_str());
         return nullptr;
@@ -260,21 +235,7 @@ inline std::unique_ptr<vn::Object> readModelFormatPayload(const vn::appfw::Docum
     auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
     payload->display_name = std::move(read.display_name);
     payload->model        = std::move(read.model);
-    payload->topology_map = std::move(read.topology_map);
     return payload;
-}
-
-/**
- * @brief readModelFormatPayload() with default B-rep tessellation options.
- *
- * @param source   Document source to read.
- * @param progress Portion of the caller's progress scale; consumed by the call.
- * @return The kit payload, or null on refusal.
- */
-inline std::unique_ptr<vn::Object> readModelFormatPayload(const vn::appfw::DocumentSource& source,
-                                                          vn::progress::ProgressRange progress)
-{
-    return readModelFormatPayload(source, vn::brep::TessellationOptions{}, std::move(progress));
 }
 
 } // namespace meshstudio

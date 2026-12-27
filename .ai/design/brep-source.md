@@ -6,8 +6,9 @@
 > preservation, atomic `AssemblyEdit` transaction with shared source validation, source/edit/assembly projection,
 > bounded per-body tessellation cache with progress/cancellation, planar face offset edit, XCAF assembly reader and
 > STEP assembly writer are implemented in `brep` and `brepio`; BrepStudio's document/edit/save commands consume them
-> (`brepstudio.md`); arbitrary surface/body replacement remains backlog `BS8`; the existing MeshStudio read-only path
-> remains `brep-operations.md` + `brep-display.md`)
+> (`brepstudio.md`); arbitrary surface/body replacement remains backlog `BS8`; MeshStudio is mesh-only and no longer
+> consumes the single-shape B-rep path (`ADR-2026-12-27-meshstudio-is-mesh-only.md`), while the single-shape library
+> contract remains in `brep-operations.md` + `brep-display.md`)
 > **Last verified**: 2026-12-27
 > **Scope**: the editable B-rep source model a future editing product (`brepstudio.md`) owns: assembly/part/body
 > ownership, immutable body revisions, stable element identity, product structure read from STEP, edits that produce
@@ -22,18 +23,22 @@
 > `.ai/decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md`,
 > `.ai/decisions/ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md`,
 > `.ai/decisions/ADR-2026-12-27-brep-face-offset-is-a-normal-offset-edit.md`,
-> `.ai/decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md`.
+> `.ai/decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md`,
+> `.ai/decisions/ADR-2026-12-27-meshstudio-is-mesh-only.md`,
+> `.ai/decisions/ADR-2026-12-27-single-shape-tessellation-has-no-paired-model.md`.
 > **Backlog**: `../backlog/brepstudio.md`
 
 ## 1. Overview
 
 ### 1.1 Problem and background
 
-The current B-rep path is deliberately read-only and single-shape: `brepio` reads a STEP, IGES or BREP file into one
-`models::BrepShape`; `brep::tessellateToModel()` turns that shape into one solid node over bounded chunk entries plus
-one `brep::TopologyMap`; MeshStudio displays and selects face/edge ordinals over that pair (`brep-operations.md` 2.12,
-`brep-display.md` 2.2, `brep-display.md` 2.3). The read path releases `BrepShape` after tessellation, and the
-element ordinals are revision-local (`brep-display.md` 2.9).
+The single-shape library path is read-only: `brepio` reads a STEP, IGES or BREP file into one `models::BrepShape`,
+and `brep::tessellateToMesh()` serializes that shape directly into one `models::TriangleMesh`
+(`brep-operations.md` 2.12). Its element ordinals are revision-local (`brep-display.md` 2.9); the former paired
+single-shape display result (`TessellatedModel`/`tessellateToModel()`) was removed once MeshStudio became mesh-only
+(`ADR-2026-12-27-meshstudio-is-mesh-only.md`,
+`ADR-2026-12-27-single-shape-tessellation-has-no-paired-model.md`). The B-rep product display belongs to BrepStudio
+over the source/projection addresses below, with per-body `TopologyMap`s in `AssemblyTopology`.
 
 That works for inspecting a single solid, but it cannot answer the next product's facts:
 
@@ -94,7 +99,8 @@ display projection without weakening either boundary.
   not a boolean union.
 - No product-structure writer for IGES or BREP, and no persistence of in-memory stable ids/element ids in STEP. STEP
   product-structure writing is the one assembly save format (2.11); IGES/BREP keep their single-shape export only.
-- No B-rep fields or B-rep editing in `models::Model`, `graphics::Geometry` or MeshStudio.
+- No B-rep fields or B-rep editing in `models::Model` or `graphics::Geometry`; MeshStudio is mesh-only and links no
+  `brep`/`brepio` module (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 - No per-instance override/unique-copy UI rule in the first round: editing a shared part definition affects its
   instances, and making one instance independent is an explicit future operation (`BS3`).
 - No assembly flattening or topology-encoded hierarchy: the hierarchy is the product tree, not `TopoDS_Compound`
@@ -294,9 +300,9 @@ flowchart LR
   node paths form the model tree and body entries partition and address the model entries; the sidecar's
   `matchesAssembly()` validates source bodies, table counts and expanded occurrence paths/part targets; `matches()`
   also checks every model node's name and local transform against its source occurrence. Pairing therefore rejects a
-  renamed, moved or structurally different snapshot, not only mismatched table counts. The single-shape
-  `brep::tessellateToModel()` path remains the one-body special case with its existing contract and the same face/edge
-  order helper.
+  renamed, moved or structurally different snapshot, not only mismatched table counts. Structured display projection
+  has one entry (`tessellateToAssembly()`); a single body is a one-body/one-part assembly rather than a second paired
+  model type.
 - **Why**: `G1`, `G14` - the display model must remain a generic placement/mesh structure, while the sidecar carries
   `brep` identity; expansion belongs to the derived projection, not the source. `G10` - at 200,000 faces per solid,
   chunk entries keep draw and object count bounded; an assembly adds nodes per expanded occurrence, not per face, and
@@ -319,8 +325,11 @@ flowchart LR
   scope, reports body/mesher/extraction progress and observes `isCancelled()`. Cancellation stops the operation and
   returns a null projection or a refusal, never a partial model or body. `TessellationCache` synchronizes its entry
   map/LRU internally, so a document may keep one cache borrowed by a worker while the application thread owns the
-  document; lookups/stores copy derived data under the lock and never hold it during backend tessellation. Progress
-  and cancel live in the run-scoped range, not in `TessellationOptions` or the source (`G14`).
+  document; lookups/stores copy derived data under the lock and never hold it during backend tessellation. OCCT's
+  mesher writes and cleans triangulations attached to shared `TopoDS_TShape`s, so the OCCT mesh + extraction section
+  is serialized across threads by a process-local `brep` lock; the cache lock sits outside that section and distinct
+  source shapes still follow the same safe contract (`P13`). Progress and cancel live in the run-scoped range, not in
+  `TessellationOptions` or the source (`G14`).
 
 ### 2.6 Editing produces a new body revision and an explicit element map (G4, G11, G12)
 
@@ -410,8 +419,9 @@ flowchart LR
   IGES and BREP have no product structure: they map to one synthetic part with bodies from their top-level shapes
   under a synthetic root definition. Names and colors/visibility that XCAF provides are optional source facts; names
   may be empty or duplicate, and a display label is never used as a source identity. The existing `BrepLoader::load()`
-  single-shape entry stays source-compatible for MeshStudio; `loadAssembly()` is the additive entry for a product
-  graph and does not change the existing single-shape read semantics.
+  single-shape entry stays a library compatibility path; `loadAssembly()` is the additive entry for a product graph
+  and does not change the existing single-shape read semantics. MeshStudio no longer consumes either B-rep entry
+  (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 - **Why**: `G4`, `G5`, `G12` - `STEP` product structure is a separate entity graph (`PRODUCT`, `PRODUCT_DEFINITION`,
   `NEXT_ASSEMBLY_USAGE_OCCURRENCE`, shape representations), not the `TopoDS` shape hierarchy; `OneShape()` loses it.
   XCAF is the already-vendored OCCT facility that reads that graph, names, colors and locations in one pass, and
@@ -429,10 +439,10 @@ flowchart LR
 - **What**: the source never merges parts across an assembly boundary and never flattens the assembly into one shape
   or one topology table. Display performance is solved by chunk entries, shared part entries and node placements
   (2.5), not by merging nodes. `meshstudio::Kit`'s generic `mergeNodes()` remains a generic mesh edit on
-  `models::Model`; on a B-rep-backed document it invalidates the paired topology map by the document's default
-  `Invalidate` rule (`brep-display.md` 2.9), and BrepStudio does not use it as a source edit. A whole-assembly flat
-  mesh is only a derived export artifact and must not be written back as the source; a geometric merge of bodies is
-  an explicit B-rep/boolean edit (`../backlog/brep.md` item 1, `BS4`), not an import normalization.
+  `models::Model`; BrepStudio does not use it as a source edit, and MeshStudio is mesh-only with no topology map to
+  invalidate (`ADR-2026-12-27-meshstudio-is-mesh-only.md`). A whole-assembly flat mesh is only a derived export
+  artifact and must not be written back as the source; a geometric merge of bodies is an explicit B-rep/boolean edit
+  (`../backlog/brep.md` item 1, `BS4`), not an import normalization.
 - **Why**: `G1`, `G10`, `G13` - merging across parts destroys product names, instance identity, shared definitions
   and per-part visibility/edit addresses; boolean/fuse additionally changes face identity and may split faces. A
   display-only performance problem must not rewrite the document, and a topology ordinal table cannot stand in for
@@ -448,18 +458,18 @@ flowchart LR
 | Module | Owns | Does not own | OpenCASCADE |
 | --- | --- | --- | --- |
 | `models` | generic `Model`, `Node`, `Entry`, `Mesh`, `Material`; `BrepShape` handle with identity and revision | product hierarchy, face/edge identity, edit operations | none (only forward declaration) |
-| `brep` | `Assembly`/`AssemblyDefinition`/`Occurrence`/`OccurrencePath`/`Part`/`Body`/`Topology`, stable ids (`PartId`, `BodyId`, `AssemblyId`, `OccurrenceId`, `ElementId`), edit operations, `TessellatedModel`/`TessellatedAssembly` and topology maps, tessellation, construction | files, product documents, Qt, selection/highlight, undo | optional, PRIVATE |
+| `brep` | `Assembly`/`AssemblyDefinition`/`Occurrence`/`OccurrencePath`/`Part`/`Body`/`Topology`, stable ids (`PartId`, `BodyId`, `AssemblyId`, `OccurrenceId`, `ElementId`), edit operations, `TessellatedAssembly`/`AssemblyTopology` and per-body topology maps, tessellation, construction | files, product documents, Qt, selection/highlight, undo | optional, PRIVATE |
 | `brepio` | STEP/IGES/BREP reading and writing, including the XCAF assembly reader | document, source ownership after load, editing | optional, PRIVATE |
 | `brepstudio` | `BrepDocument` (source snapshot + derived display pair + undo), commands, panels, view, selection | OCCT algorithms, generic model/display contracts | through `brep`/`brepio` only |
-| `meshstudio` | its `ModelDocument`, view, selection/highlight and mesh commands | B-rep source editing, assembly product structure | through `brep`/`brepio` only |
+| `meshstudio` | its mesh `ModelDocument`, view, selection/highlight and mesh commands | B-rep source editing, assembly product structure, B-rep formats/display | none (mesh-only) |
 | `graphics` | generic scene, geometry, picking, material bindings | B-rep types, topology, assembly semantics | none |
 
 - **What**: the table is the ownership rule for this design. `brepstudio` is a product root (`src/apps/brepstudio/`)
   with GUI and console (`brepstudio-cli`) front ends, a product kit (`brepstudio::Kit`) and a content plugin following
   `apps-product-template.md`; its `BrepDocument` is plugin-private and owns the source + display pair. `meshstudio`
-  stays a read-only consumer of the single-body
-  path and may consume an assembly projection later without becoming an editor. `brep` remains backend-private like
-  `brep-operations.md` 2.1: no OCCT header or link is inherited by a consumer.
+  is mesh-only and links no `brep`/`brepio` (`ADR-2026-12-27-meshstudio-is-mesh-only.md`); BrepStudio owns B-rep
+  formats/source/display. `brep` remains backend-private like `brep-operations.md` 2.1: no OCCT header or link is
+  inherited by a consumer.
 - **Why**: `G2`, `G5` - the source/edit facts live in `brep`; file parsing in `brepio`; product behavior in the
   product root; generic display in `models`/`graphics`. `G9` - a new format or edit operation extends its owner
   without touching `models` or `graphics`. `G12` - module names state the subject (`Assembly`, `AssemblyDefinition`, `ElementMap`,
@@ -484,17 +494,20 @@ flowchart LR
 - **What**: every source/read/edit failure is a value with a reason, never an exception across the API and never a
   partial install: a failed read does not replace the document source; a refused edit returns unchanged input; a
   stale `ElementId` or body revision refuses; a display projection is accepted only when `TessellatedAssembly::
-  matches(assembly)` holds for the source snapshot, mirroring `ModelDocument`'s paired-slot rule (`brep-display.md`
-  2.9). The document either holds both paired halves or is empty; a mismatched source/projection pair is refused at
+  matches(assembly)` holds for the source snapshot, mirroring the revision-paired sidecar rule (`brep-display.md`
+  2.9); BrepStudio's `BrepDocument` owns that source/projection pair. The document either holds both paired halves or is empty; a mismatched source/projection pair is refused at
   the opener and discarded by the document constructor. Source edits commit through `AssemblyEdit` against the one
   source validator shared with tessellation; a refused transaction or projection returns no new snapshot/pair. A
   cancelled projection/edit returns null/refusal with the input unchanged; the caller maps cancellation to its own
   status rather than receiving a half-built body. The existing single-shape `BrepLoader::load()` and
-  `tessellateToModel()` behavior remains unchanged until an explicit migration; a build without OCCT still compiles
-  and answers capability/failure deterministically (`brep-operations.md` 2.3, 2.4).
+  `tessellateToMesh()` behavior remains unchanged as a library compatibility path; MeshStudio is mesh-only and no
+  longer consumes B-rep I/O (`ADR-2026-12-27-meshstudio-is-mesh-only.md`), and the single-shape paired
+  `TessellatedModel`/`tessellateToModel()` API was removed
+  (`ADR-2026-12-27-single-shape-tessellation-has-no-paired-model.md`). A build without OCCT still compiles and answers
+  capability/failure deterministically (`brep-operations.md` 2.3, 2.4).
 - **Why**: `G4`, `G11` - a user cannot act on "some shape changed"; a stream of partial edits and stale maps is
-  undebuggable. Keeping old entry points intact lets MeshStudio stay green while BrepStudio's source lands
-  incrementally (`G9`).
+  undebuggable. Keeping the library single-shape I/O/direct-mesh entry points intact lets existing library users keep
+  working while BrepStudio's source lands incrementally (`G9`).
 - **Boundary**: this page does not promise ABI stability for planned types before they exist; it does promise that
   existing consumers continue to see the old read-only contracts. Backend failure detection uses the same capability
   query pattern as `brep` (`hasBackend`) and returns failure values rather than throwing.
@@ -524,8 +537,9 @@ flowchart LR
   Separating in-memory identities from the file representation keeps stable ids a source contract rather than an
   accident of STEP naming.
 - **Boundary**: writing lives in `brepio`; `brep` owns validation and the source types, and OCCT/XCAF stays private to
-  `brepio`/`brep`. The single-shape `BrepExporter::exportAs` path, `BrepLoader::load()` and `tessellateToModel()` keep
-  their existing contracts. `brepstudio` registers only STEP as writable and maps the shell's save/save-as flow to
+  `brepio`/`brep`. The single-shape `BrepExporter::exportAs` path, `BrepLoader::load()` and `tessellateToMesh()` keep
+  their existing contracts; the former paired `tessellateToModel()` API is gone. `brepstudio` registers only STEP as
+  writable and maps the shell's save/save-as flow to
   this entry (`brepstudio.md` 2.9); `export_mesh` and `brepstudio-cli convert` remain derived mesh artifacts, never
   STEP saves. XCAF colors/materials/visibility, body-name persistence and IGES/BREP product writers are out of scope.
 
@@ -599,12 +613,13 @@ flowchart LR
   entries, while each shared assembly definition contributes one model subtree per occurrence path. `AssemblyTopology`
   holds one `AssemblyNodeRecord { path, PartId }` per model node and one `AssemblyBodyRecord { PartId, BodyId,
   TopologyMap }` per body definition; `matchesModel()`/`matchesAssembly()` validate it against the model and source,
-  and `TessellatedAssembly::matches()` is the complete pair check including node names/transforms. The single-body
-  `tessellateToModel()` path is the one-body special case and keeps its API.
+  and `TessellatedAssembly::matches()` is the complete pair check including node names/transforms. There is no second
+  paired single-body projection type; a one-body assembly uses this same path.
 - **Constraints** (C1, C2, C7): no face/edge nodes, no merge across parts, no topology fields on `Model` or
   `Geometry`.
 - **Requirements** (R5, R6, R10): projection is pure and pairs model+sidecar revision; two occurrence paths of one
-  part definition share entries but resolve independently by occurrence path; old single-body behavior is unchanged.
+  part definition share entries but resolve independently by occurrence path; single-shape library I/O and direct
+  mesh conversion are unchanged.
 - **Acceptance** (T3): `BrepSourceTest.TessellateAssemblySharesPartEntriesAndPairsMaps`,
   `BrepSourceTest.TessellateAssemblyExpandsSharedSubassemblyDefinitionsWithUniquePaths`,
   `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs`.
@@ -671,11 +686,12 @@ flowchart LR
   kept by the cache entry itself.
 - **Requirements** (R5, R8, R9, R14): project pairing stays valid; edit cost scales with changed body; cache size
   never exceeds capacity; eviction and dropping the cache change no answer.
-- **Progress/cancellation**: `tessellateToAssembly`/`tessellateToModel`/`tessellateToMesh` accept a
+- **Progress/cancellation**: `tessellateToAssembly`/`tessellateToMesh` accept a
   caller-owned `vn::progress::ProgressRange`; the projection reports body and mesher progress, checks cancellation
   through the OCCT mesh progress adapter and extraction phases, and returns null when cancelled. `TessellationCache`
   is internally synchronized so a document can lend it to a worker projection while remaining its owner; cache hits
-  still consume the body's progress step without recomputing.
+  still consume the body's progress step without recomputing. The OCCT mesh + extraction section is serialized across
+  threads because `BRepMesh_IncrementalMesh` mutates triangulations attached to shared `TopoDS_TShape`s (`P13`).
 - **Acceptance** (T6): `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (one body
   edited, the other body's mesh pointers shared across old/new display models; cache hit on reprojection of the new
   snapshot), `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`,
@@ -733,8 +749,8 @@ flowchart LR
 | `models::Model` | generic node/entry/mesh/material tree | stays topology-free (`brep-display.md` 2.2) |
 | `models::BrepShape` | name/revision + owned opaque `TopoDS_Shape` handle | existing handle, no topology API |
 | `brep::TopologyMap` | ordered face/edge records with optional `ElementSpan` for one body revision | display sidecar over the face/edge subset (`brep-display.md` 2.3) |
-| `brep::TessellatedModel` | `{models::Model, TopologyMap}` for one body | existing single-body projection (`brep-operations.md` 2.12) |
-| `brep::tessellateToModel` / `tessellateToMesh` | one-body tessellation entry points | unchanged; share the face/edge order rule |
+| `brep::TessellationOptions` / `tessellateToMesh` | flat one-shape mesh conversion and options | unchanged; shares the face/edge order rule with assembly projection |
+| `brep::TessellatedAssembly` / `AssemblyTopology` | structured assembly projection and per-body `TopologyMap`s | current display projection (`brep-operations.md` 2.12, `brep-display.md` 2.3) |
 | `brepio::BrepLoader` | single-shape file load with optional OCCT backend | existing compatibility path (`meshio-brepio-design.md` 2.5) |
 
 ### 4.2 Planned source and editing interfaces
@@ -829,8 +845,11 @@ signatures and documentation become the contract when they land.
   observable.
 - `R9` A derived tessellation cache is keyed by immutable body revision, never changes the source, and may be
   dropped at any time without changing an answer.
-- `R10` Existing single-shape `BrepLoader::load()` and `tessellateToModel()` contracts remain unchanged until a
-  separately decided migration; no-backend behavior stays compile-time/run-time deterministic.
+- `R10` Existing single-shape `BrepLoader::load()` and `tessellateToMesh()` contracts remain unchanged library APIs
+  (MeshStudio is mesh-only and does not consume B-rep I/O, `ADR-2026-12-27-meshstudio-is-mesh-only.md`); the paired
+  `TessellatedModel`/`tessellateToModel()` API is removed
+  (`ADR-2026-12-27-single-shape-tessellation-has-no-paired-model.md`); no-backend behavior stays compile-time/run-time
+  deterministic.
 - `R11` Every source edit preserves stable definition identities for unchanged and edited definitions, shares
   unchanged definitions/bodies, and never treats a dense storage index or expanded display node index as identity.
 - `R12` An `AssemblyEdit` either commits all staged operations as one valid snapshot or refuses the whole commit with
@@ -1020,6 +1039,18 @@ signatures and documentation become the contract when they land.
   traversal and element maps share one located identity; the offset-face test exercises a located backend result (2.4,
   3.5, `T4`).
 
+### 6.13 P13 Concurrent projections race on OCCT's triangulation attachment
+
+- **How it fails**: two workers project the same immutable `Body` (or shapes sharing subshapes) at once; each runs
+  `BRepMesh_IncrementalMesh`, which writes and cleans triangulations stored inside the shared `TopoDS_TShape`s, so a
+  worker can read/free another worker's triangulation and crash or produce corrupt mesh data. The `TessellationCache`
+  mutex only protects the derived entry table and does not prevent this.
+- **How to detect it**: intermittent segfault/heap-corruption in `TessellationCacheIsSafeAcrossConcurrentProjections`;
+  multiple `tessellateToAssembly` projections on one source shape running concurrently.
+- **How to prevent it**: keep OCCT mesh + extraction serialized through `occtTessellationMutex()` in
+  `Tessellation.cpp`, while cache lookups/stores stay under the cache's own mutex and outside that backend lock; test
+  concurrent projections repeatedly (2.5, F6, `T6`).
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -1049,7 +1080,7 @@ signatures and documentation become the contract when they land.
 | T5 | XCAF reader maps free shapes, assembly/part definitions, occurrences, names and transforms without expanding shared subassemblies; absent backend returns a failure value; file cache returns one immutable snapshot per content | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `AssemblyLoadTest.FileEntryReadsAndCachesImmutableAssembly`, `AssemblyLoadTest.LoadAssemblyRefusesMissingOrUnknownSources` |
 | T6 | Editing one body reuses unchanged bodies' derived projection; bounded cache evicts least-recently-used revisions, respects capacity changes, stays safe across concurrent projections and changes no projection answer; projection reports progress and stops on cancellation; model/revision sidecar pair remains valid | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepSourceTest.TessellationCacheTracksCapacityWithoutRequiringABackend`, `BrepSourceTest.TessellationCacheIsBoundedAndEvictsLeastRecentlyUsed`, `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection` |
 | T7 | Merely displaying or tessellating an assembly leaves source bodies and ids unchanged | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (input body revision/ids unchanged) and existing `BrepSourceTest` projection cases |
-| T8 | Existing single-shape `BrepLoader`/tessellation tests remain unchanged until explicit migration | existing `test_brep`, `test_brepio` suites continue to pass |
+| T8 | Existing single-shape `BrepLoader`/tessellation library tests remain unchanged; MeshStudio is mesh-only and links no B-rep module | existing `test_brep`, `test_brepio` suites continue to pass; `MeshOperationsTest.DoesNotClaimBrepFileExtensions`, `test_gui/ModelSceneTest.cpp` |
 | T9 | Staged assembly transactions commit multi-body/structural changes atomically, share unchanged definitions/parts/bodies and refuse invalid graphs without mutation | `BrepSourceTest.AssemblyEditReplacesMultipleBodiesInOneSnapshot`, `BrepSourceTest.AssemblyEditStagesPartAndDefinitionStructureChanges`, `BrepSourceTest.AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation` |
 | T10 | STEP assembly writing preserves reachable shared part/subassembly definitions, names, occurrence transforms and bodies; an edited body saves its edited faces; non-STEP/invalid/non-affine inputs refuse without bytes | `AssemblyLoadTest.StepAssemblyExportPreservesSharedPartDefinitionsNamesAndTransforms`, `AssemblyLoadTest.StepAssemblyExportPreservesSharedSubassembliesAndMultipleBodies`, `AssemblyLoadTest.ExportedEditedAssemblyReloadsTheEditedBody`, `AssemblyLoadTest.AssemblyExportRefusesInvalidInputsAndNonProductFormats` |
 | T11 | A cancelled projection/edit returns null/refusal with unchanged input; kit read/edit forwards its progress range into `brep` and reports cancellation; a shared cache is safe across concurrent projections | `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `BrepSourceTest.DeleteFaceStopsOnCancellationWithoutMutation`, `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation` |
@@ -1073,16 +1104,17 @@ The `TessellationCache` is bounded with configurable LRU capacity and internally
 pair check, and `Topology` reverse adjacency rows are sorted by `ElementId`. The design's remaining gaps are
 arbitrary replace-face (`BS8`, backlog) and per-instance unique copy (`BS3`); projection progress/cancellation
 (`BS5`) is landed. The STEP assembly writer and BrepStudio's save/close flow are landed (`brepstudio.md` 2.9).
-MeshStudio continues to use the single-shape read path; the source/topology types are new pre-release APIs, while
-the existing single-shape `BrepLoader`/tessellation contracts remain unchanged (`brep-source.md` 9.3).
+MeshStudio no longer consumes the single-shape read path: it is mesh-only since 2026-12-27
+(`ADR-2026-12-27-meshstudio-is-mesh-only.md`); the source/topology types are new pre-release APIs, while the existing
+single-shape `BrepLoader`/tessellation contracts remain unchanged library APIs (`brep-source.md` 9.3).
 
 ### 9.2 Known Gaps and Backlog
 
 - Remaining implementation: arbitrary surface/body face replacement (`BS8`, backlog), tests for unknown-backend
   paths optimized for assembly reads, and `BS3`. BrepStudio's document/edit pipeline is in `brepstudio.md` (F5/F6/F7
   landed; arbitrary replace-face is backlog `BS8`).
-- Trigger-gated follow-ups: shared product viewer extraction (`BS2`), per-instance unique copy (`BS3`), boolean/body
-  merge (`BS4`), XCAF colors/materials (`BS6`), replace face (`BS8`) - see `../backlog/brepstudio.md`.
+- Trigger-gated follow-ups: per-instance unique copy (`BS3`), boolean/body merge (`BS4`), XCAF colors/materials
+  (`BS6`), replace face (`BS8`) - see `../backlog/brepstudio.md`.
 - Booleans/sewing and vertex display records remain in `../backlog/brep.md` item 1 and item 2 until their consumers
   ask; source `Topology` already indexes vertices, edges, faces, shells and their boundary incidence (wires, coedges,
   shell uses, reverse adjacency), while display records for vertex/shell geometry remain future layers.
@@ -1091,9 +1123,11 @@ the existing single-shape `BrepLoader`/tessellation contracts remain unchanged (
 
 ### 9.3 Compatibility and Migration
 
-Additions are additive: `BrepShape`, `TopologyMap`, `TessellatedModel`, `BrepLoader::load()` and
-`tessellateToModel()`/`tessellateToMesh()` keep their current contracts and tests. `BrepLoader::loadAssembly()`,
-`AssemblyEdit` and the source/edit/projection types are new pre-release APIs; `brepio` now links `vn::Brep` publicly
+Additions are additive: `BrepShape`, `TopologyMap`, `BrepLoader::load()` and `tessellateToMesh()` keep their current
+contracts and tests. `TessellatedModel` and `tessellateToModel()` were a temporary paired single-shape display result
+and are removed by `ADR-2026-12-27-single-shape-tessellation-has-no-paired-model.md`; structured projection is
+`tessellateToAssembly()`/`TessellatedAssembly`. `BrepLoader::loadAssembly()`, `AssemblyEdit` and the
+source/edit/projection types are new pre-release APIs; `brepio` now links `vn::Brep` publicly
 because its public header returns the immutable `brep::Assembly` value, while OCCT remains private. Because these
 source types are pre-release, `Topology` exposes `ElementKind`-keyed tables (`elementCount`/`elements`/`element`/
 `ordinalOf`) plus complete boundary-incidence queries (`edgeEndpoints`, `wiresOfFace`, `coedgesOfWire`,
@@ -1119,10 +1153,13 @@ carries `PartId` and `Part`; `Assembly.hpp` carries `AssemblyId`, `OccurrenceId`
 topics. `Occurrence` stores its target as `std::variant<PartId, AssemblyId>` (`OccurrenceTarget`), so an occurrence
 cannot name both a part and an assembly; validation refuses an invalid target id. The former aggregate `Source.hpp` is <!-- drift-ok -->
 removed and consumers include the topic header they use.
-MeshStudio continues to consume the single-shape read path; adopting `TessellatedAssembly` for multi-part files is a
-later migration, not a prerequisite. The new source types live in `brep` and the product document in `brepstudio`;
-no existing `models`/`graphics` layout or contract is changed by them. The 2026-12-25 topology-sidecar decision remains
-in force; this page extends it to the editable source and assembly layer rather than replacing it.
+MeshStudio's B-rep read path and topology-map display were removed on 2026-12-27
+(`ADR-2026-12-27-meshstudio-is-mesh-only.md`, `MESHSTUDIO_KIT_ABI_VERSION` 5u): MeshStudio is mesh-only and B-rep
+formats/source/display live in BrepStudio and the `brep`/`brepio` libraries. The new source types live in `brep` and
+the product document in `brepstudio`; no existing `models`/`graphics` layout or contract is changed by them. The
+2026-12-25 topology-sidecar decision remains in force for the generic model/B-rep display foundation (its MeshStudio
+paired-slot clauses are superseded by the mesh-only ADR); this page extends it to the editable source and assembly
+layer rather than replacing it.
 
 ## 10. References
 
@@ -1134,7 +1171,8 @@ in force; this page extends it to the editable source and assembly layer rather 
   `src/base/brep/sdk/vine/brep/Tessellation.hpp`, `src/base/brep/src/Tessellation.cpp` (`TessellationCache` and the
   progress-aware `tessellateToAssembly` overload), `src/base/brep/sdk/vine/brep/Edit.hpp`, `src/base/brep/src/Edit.cpp`.
 - Additional decisions: `../decisions/ADR-2026-12-27-brep-face-offset-is-a-normal-offset-edit.md`,
-  `../decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md`.
+  `../decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md`,
+  `../decisions/ADR-2026-12-27-single-shape-tessellation-has-no-paired-model.md`.
 - Current file loader and its XCAF assembly read/write: `src/loaders/brepio/sdk/vine/brepio/BrepLoader.hpp`,
   `src/loaders/brepio/sdk/vine/brepio/BrepExporter.hpp`, `src/loaders/brepio/src/BrepLoader.cpp`,
   `src/loaders/brepio/src/BrepExporter.cpp`.
@@ -1146,8 +1184,9 @@ in force; this page extends it to the editable source and assembly layer rather 
   `Assembly.cpp`, `Edit.cpp`), `SourceValidation.cpp` (`validateAssembly` declared in `Assembly.hpp`), `TopologyOrder.hpp`,
   `TopologyOrder.cpp`, `TopologyBuild.hpp`, `TopologyBuild.cpp`, and tests `tests/test_brep/BrepSourceTest.cpp`,
   `tests/test_brepio/AssemblyLoadTest.cpp`.
-- Existing display/selection contract: `src/apps/meshstudio/plugins/meshstudio/src/ModelSelection.hpp`,
-  `ModelDocument.hpp`, `ModelRead.hpp`.
+- B-rep display/selection consumer: `src/apps/brepstudio/plugins/brepstudio/src/BrepElements.hpp`, `BrepScene.hpp`,
+  `BrepSelection`/`BrepHighlight` modules; MeshStudio is mesh-only (`src/apps/meshstudio/plugins/meshstudio/src/ModelScene.hpp`,
+  `ModelSelection.hpp`).
 
 ### 10.2 Documents and ADRs
 

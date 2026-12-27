@@ -179,8 +179,7 @@ target_link_libraries(${TEST_NAME}
     # The algorithms those cases run through the plugin's real commands: the kit, compiled once and linked exactly
     # as the plugin links it (its include root is what makes meshstudio/kit/*.hpp resolvable).
     meshstudio::Kit
-    # The STEP format cases build their fixture through the same construction and exporter the product reads with,
-    # and drive the same STEP precision header the plugin registers (`ModelStepFormat.hpp`).
+    # BrepStudio's suites build their STEP/IGES/BREP fixtures through the B-rep construction and brepio exporters.
     vn::Brep
     vn::BrepIO
     # BrepStudio's headless kit backs the product document's edit pipeline and its kit payload opener.

@@ -129,16 +129,16 @@ therefore never see them and are never forced to build them.
   `bz2`/`bz2d`, `brotlidec`, `brotlicommon`). `TK*.dll` alone is not enough: `TKService.dll` (reached through
   `TKXCAF`, behind `TKDESTEP` / `TKDEIGES`) imports the FreeType DLL, so `LoadLibrary` fails with error 126, and
   because discovery read the metadata blob without mapping the module the first symptom is the *plugin* refusing to
-  load (the meshstudio product plugin, once its kit linked `vn::BrepIO`). The per-configuration choice is
+  load (the brepstudio product plugin, whose kit links `vn::BrepIO`). The per-configuration choice is
   load-bearing: copying the Release DLLs into a Debug output directory loads a Release OCCT into a Debug-CRT
   process, and memory an OCCT DLL allocates for a member whose destructor is inline in an OCCT header
   (`Poly_Connect` -> `NCollection_PackedMap::Clear`) is freed through the wrong CRT heap - the debug CRT stops with
-  `STATUS_BREAKPOINT` in `free_dbg` on the first `operator delete` (crashed MeshStudio Debug in
-  `appendFaceNormals` / `Tessellation.cpp:149`). A build pointing `OpenCASCADE_DIR` at an installed tree gets no
+  `STATUS_BREAKPOINT` in `free_dbg` on the first `operator delete` (crashed a Debug product binary in
+  `Tessellation.cpp:149`). A build pointing `OpenCASCADE_DIR` at an installed tree gets no
   vcpkg applocal step. Unix appends
   `VN_OCCT_LIBRARY_DIR` to the backend targets' `INSTALL_RPATH` with
   `-Wl,--disable-new-dtags`. The old-dtags switch is load-bearing: the OCCT `.so` files carry no RUNPATH of their
-  own, so plain `DT_RUNPATH` resolves only their direct dependencies and `ldd build/bin/meshstudio` still reports
+  own, so plain `DT_RUNPATH` resolves only their direct dependencies and `ldd build/bin/brepstudio` still reports
   `libTKShHealingd.so.8.0` / `libTKG3dd.so.8.0` missing; `DT_RPATH` is inherited down the loader chain and finds
   them. `CMAKE_BUILD_WITH_INSTALL_RPATH` is ON, so the install-tree RPATH is the build-tree RPATH too. Do not copy
   the `.so` files into `build/lib` / `build/bin`.
