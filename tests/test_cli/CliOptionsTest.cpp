@@ -201,6 +201,54 @@ TEST(CliOptionsTest, AProductActionAcceptsProcessLogOptions)
     EXPECT_FALSE(late.ok);
 }
 
+TEST(CliOptionsTest, ResultFormatSelectsAStandaloneActionDocument)
+{
+    const CliParseResult spaced = parseWithProduct({ "--result-format", "json", "convert", "in.step", "out.stl" });
+    ASSERT_TRUE(spaced.ok) << text(spaced.error);
+    EXPECT_EQ(spaced.invocation.action, CliAction::ProductAction);
+    EXPECT_EQ(spaced.invocation.result_format, String(u8"json"));
+
+    const CliParseResult attached = parseWithProduct({ "--result-format=json", "convert", "in.step", "out.stl" });
+    ASSERT_TRUE(attached.ok) << text(attached.error);
+    EXPECT_EQ(attached.invocation.result_format, String(u8"json"));
+
+    const CliParseResult unknown = parseWithProduct({ "--result-format", "yaml", "convert", "in.step", "out.stl" });
+    EXPECT_FALSE(unknown.ok);
+    EXPECT_NE(text(unknown.error).find("no result format is named 'yaml'"), std::string::npos);
+    EXPECT_NE(text(unknown.error).find("installed: json"), std::string::npos);
+
+    const CliParseResult duplicate =
+      parseWithProduct({ "--result-format", "json", "--result-format=json", "convert", "in.step", "out.stl" });
+    EXPECT_FALSE(duplicate.ok);
+    EXPECT_NE(text(duplicate.error).find("'--result-format' was given twice"), std::string::npos);
+
+    const CliParseResult host_action = parse({ "--result-format", "json", "list-plugins" });
+    EXPECT_FALSE(host_action.ok);
+    EXPECT_NE(text(host_action.error).find("'--result-format' applies only to a standalone product action"),
+              std::string::npos);
+    EXPECT_EQ(host_action.invocation.result_format, String(u8"json"))
+        << "a refusal after the option keeps the parsed selection in the partial invocation";
+
+    const CliParseResult preboot = parse({ "--result-format", "json", "version" });
+    EXPECT_FALSE(preboot.ok);
+    EXPECT_NE(text(preboot.error).find("version takes no process option"), std::string::npos);
+    EXPECT_EQ(preboot.invocation.result_format, String(u8"json"));
+
+    const CliParseResult unknown_option = parse({ "--result-format", "json", "--not-an-option" });
+    EXPECT_FALSE(unknown_option.ok);
+    EXPECT_NE(text(unknown_option.error).find("--not-an-option"), std::string::npos);
+    EXPECT_EQ(unknown_option.invocation.result_format, String(u8"json"))
+        << "a process refusal keeps every option parsed before it";
+
+    const CliParseResult late = parseWithProduct({ "convert", "in.step", "out.stl", "--result-format", "json" });
+    EXPECT_FALSE(late.ok);
+
+    // Product-action help answers before the action runs, so it cannot act on a process option either.
+    const CliParseResult help_with_format = parseWithProduct({ "--result-format", "json", "convert", "--help" });
+    EXPECT_FALSE(help_with_format.ok);
+    EXPECT_NE(text(help_with_format.error).find("convert --help takes no process option"), std::string::npos);
+}
+
 TEST(CliOptionsTest, AProcessSeparatorReachesAProductAction)
 {
     const CliParseResult result = parseWithProduct({ "--", "convert", "--", "-input.step", "out.stl" });
@@ -583,9 +631,9 @@ TEST(CliOptionsTest, OnQuitAcceptsBothValueSpellingsAndHelpMatches)
 TEST(CliOptionsTest, ProcessOptionHelpComesFromTheOptionTable)
 {
     const std::string help = text(vn::appfw::cliHelpText(String(u8"vntest-cli")));
-    for (const char* option : { "--quiet", "--verbose", "--debug", "--no-plugins", "--plugins <names>",
-                                "--skip-plugin <name>", "--plugin-dir <dir>", "--config <file>", "--no-config",
-                                "--save-config", "--non-interactive", "--on-quit <when>" }) {
+    for (const char* option : { "--quiet", "--verbose", "--debug", "--result-format <name>", "--no-plugins",
+                                "--plugins <names>", "--skip-plugin <name>", "--plugin-dir <dir>", "--config <file>",
+                                "--no-config", "--save-config", "--non-interactive", "--on-quit <when>" }) {
         EXPECT_NE(help.find(option), std::string::npos) << option;
     }
 

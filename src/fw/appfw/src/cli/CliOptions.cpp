@@ -21,6 +21,7 @@
 
 #include "../CommandGrammar.hpp"
 #include "CliActionTable.hpp"
+#include "CliResult.hpp"
 #include "CommandJsonValue.hpp"
 #include "TextConversion.hpp"
 
@@ -110,20 +111,6 @@ bool splitPluginNames(const String& value, std::vector<String>& names, String& e
 }
 
 /**
- * @brief Builds the usage error result.
- *
- * @param message Diagnostic to print.
- * @return A failed parse result.
- */
-CliParseResult usageError(String message)
-{
-    CliParseResult result;
-    result.ok    = false;
-    result.error = std::move(message);
-    return result;
-}
-
-/**
  * @brief Returns the action name a removed option spelling now wants, or nullptr.
  *
  * @details
@@ -157,6 +144,7 @@ enum class ProcessOptionId : std::uint8_t
     Quiet,
     Verbose,
     Debug,
+    ResultFormat,
     NoPlugins,
     Plugins,
     SkipPlugin,
@@ -174,6 +162,9 @@ enum class ProcessOptionId : std::uint8_t
  * @details
  * - `AnyAction` describes the process itself (logging verbosity): it applies to a host action and to a pre-host
  *   standalone product action alike, because both execute inside this process and install the console logger.
+ * - `ProductAction` configures a standalone product action's machine result document; a host action already selects
+ *   its answer through its own `--json` / `--format`, so accepting the option there would create a second spelling
+ *   for one choice.
  * - `HostAction` configures the application host (plugin policy, configuration persistence/path, interaction and quit
  *   policy). A product action answers before that host exists, so accepting the option would silently ignore it; the
  *   parser refuses it and names the host as its subject.
@@ -181,6 +172,7 @@ enum class ProcessOptionId : std::uint8_t
 enum class ProcessOptionScope : std::uint8_t
 {
     AnyAction,
+    ProductAction,
     HostAction,
 };
 
@@ -200,6 +192,8 @@ constexpr ProcessOptionSpec kProcessOptions[] = {
     { ProcessOptionId::Verbose, "--verbose", false, true, ProcessOptionScope::AnyAction, nullptr,
       "Log informational messages (the default is warnings and errors only)" },
     { ProcessOptionId::Debug, "--debug", false, true, ProcessOptionScope::AnyAction, nullptr, "Log debug messages" },
+    { ProcessOptionId::ResultFormat, "--result-format", true, false, ProcessOptionScope::ProductAction, "<name>",
+      "Print a standalone action's result as the named document (json)" },
     { ProcessOptionId::NoPlugins, "--no-plugins", false, true, ProcessOptionScope::HostAction, nullptr,
       "Load no plugins in this run" },
     { ProcessOptionId::Plugins, "--plugins", true, false, ProcessOptionScope::HostAction, "<names>",
@@ -361,7 +355,7 @@ String productActionHelpText(const String& program, const CliProductAction& acti
     }
     text += u8"\n\nThis is a standalone product action: it owns its declared arguments and output contract and runs "
             u8"before the application host.\n";
-    text += String(u8"Log options (--quiet/--verbose/--debug) come before '") + action.name
+    text += String(u8"Log options (--quiet/--verbose/--debug) and '--result-format <name>' come before '") + action.name
             + u8"'; host process options are refused.\n";
     return text;
 }
@@ -371,15 +365,29 @@ String productActionHelpText(const String& program, const CliProductAction& acti
 CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<const CliProductAction> product_actions)
 {
     if (const String problem = cliActionTableProblem(product_actions); !problem.empty()) {
-        return usageError(problem);
+        CliParseResult result;
+        result.ok    = false;
+        result.error = problem;
+        return result;
     }
 
     CliInvocation invocation;
+
+    // Every refusal keeps the invocation parsed so far: `CliParseResult::invocation` is the partial record, and a
+    // selected `--result-format` stays visible to the runner so that the refusal answers one document too.
+    const auto fail = [&invocation](String message) {
+        CliParseResult result;
+        result.ok         = false;
+        result.error      = std::move(message);
+        result.invocation = std::move(invocation);
+        return result;
+    };
 
     String      error;
     std::size_t index                  = 0;
     bool        any_process_option     = false;
     const char* host_option            = nullptr; // first host-scoped process option, for the product-action refusal
+    const char* product_option         = nullptr; // first product-action-scoped option, for the host-action refusal
     bool        format_seen            = false;   // `exec --format` is a non-repeatable value option
     bool        format_alias_seen      = false; // `--json` was typed on `exec`, where it spells `--format json`.
     std::array<bool, kProcessOptionCount> option_seen{};
@@ -406,20 +414,23 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
             // A spelling this grammar replaced is named with its replacement; anything else is simply not a process
             // option.
             if (const char* replacement = replacementForRemovedSpelling(token); replacement != nullptr) {
-                return usageError(String(u8"unknown option '") + token + u8"'; the action is '"
+                return fail(String(u8"unknown option '") + token + u8"'; the action is '"
                                   + String::fromUtf8(replacement) + u8"'");
             }
-            return usageError(String(u8"unknown option '") + token + u8"'; process options come before the action");
+            return fail(String(u8"unknown option '") + token + u8"'; process options come before the action");
         }
 
         any_process_option = true;
         if (option->scope == ProcessOptionScope::HostAction && host_option == nullptr) {
             host_option = option->name;
         }
+        if (option->scope == ProcessOptionScope::ProductAction && product_option == nullptr) {
+            product_option = option->name;
+        }
 
         const std::size_t slot = static_cast<std::size_t>(option->id);
         if (!option->repeatable && option_seen[slot]) {
-            return usageError(String(u8"'") + String::fromUtf8(option->name) + u8"' was given twice");
+            return fail(String(u8"'") + String::fromUtf8(option->name) + u8"' was given twice");
         }
         option_seen[slot] = true;
 
@@ -435,7 +446,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
                 value = takeOptionValue(token, tokens, index, String::fromUtf8(option->name));
             }
             if (!value.ok) {
-                return usageError(String(u8"'") + String::fromUtf8(option->name) + u8"' needs a value");
+                return fail(String(u8"'") + String::fromUtf8(option->name) + u8"' needs a value");
             }
         }
 
@@ -443,13 +454,20 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         case ProcessOptionId::Quiet: invocation.quiet = true; break;
         case ProcessOptionId::Verbose: invocation.verbose = true; break;
         case ProcessOptionId::Debug: invocation.debug = true; break;
+        case ProcessOptionId::ResultFormat:
+            if (!cliResultFormatKnown(value.value)) {
+                return fail(String(u8"no result format is named '") + value.value + u8"'; installed: "
+                                  + cliResultFormatNames());
+            }
+            invocation.result_format = value.value;
+            break;
         case ProcessOptionId::NoPlugins: invocation.no_plugins = true; break;
         case ProcessOptionId::NoConfig: invocation.no_config = true; break;
         case ProcessOptionId::SaveConfig: invocation.save_config = true; break;
         case ProcessOptionId::NonInteractive: invocation.non_interactive = true; break;
         case ProcessOptionId::Plugins:
             if (!splitPluginNames(value.value, invocation.allow_plugins, error)) {
-                return usageError(std::move(error));
+                return fail(std::move(error));
             }
             break;
         case ProcessOptionId::SkipPlugin: invocation.skip_plugins.push_back(value.value); break;
@@ -467,7 +485,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
                 invocation.quit_policy = QuitPolicy::WaitForWork;
             }
             else {
-                return usageError(String(u8"--on-quit takes 'cancel' or 'wait'"));
+                return fail(String(u8"--on-quit takes 'cancel' or 'wait'"));
             }
             break;
         }
@@ -492,7 +510,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
             ++index;
         }
         else {
-            return usageError(String(u8"unknown action '") + name + u8"'; to run a command, use 'exec " + name + u8"'");
+            return fail(String(u8"unknown action '") + name + u8"'; to run a command, use 'exec " + name + u8"'");
         }
     }
     invocation.action = action;
@@ -502,12 +520,15 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     // log level) still describe this process and are accepted. Its declared grammar reads its own tokens.
     if (product_action) {
         if (host_option != nullptr) {
-            return usageError(invocation.product_action + u8" takes no process option for the host ('"
+            return fail(invocation.product_action + u8" takes no process option for the host ('"
                               + String::fromUtf8(host_option) + u8"'); it is a standalone action");
         }
         const CliProductAction* declared = detail::findProductAction(invocation.product_action, product_actions);
         const std::span<const String> arguments = tokens.subspan(index);
         if (actionArgumentsRequestHelp(*declared, arguments)) {
+            if (any_process_option) {
+                return fail(declared->name + u8" --help takes no process option; it answers before the action runs");
+            }
             invocation.action_help = true;
             CliParseResult result;
             result.invocation = std::move(invocation);
@@ -515,7 +536,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         }
         if (declared->parameters.empty()) {
             if (!arguments.empty()) {
-                return usageError(declared->name + u8" takes no arguments (got '" + arguments.front() + u8"')");
+                return fail(declared->name + u8" takes no arguments (got '" + arguments.front() + u8"')");
             }
         }
         else {
@@ -523,8 +544,8 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
             const detail::DeclarationValidation validation =
               detail::validateInvocation(declared->name, declared->parameters, CommandArguments(std::move(argument_tokens)));
             if (!validation.ok) {
-                CliParseResult failed = usageError(validation.problem);
-                failed.usage = commandUsageText(declared->name, declared->parameters);
+                CliParseResult failed = fail(std::move(validation.problem));
+                failed.usage          = commandUsageText(declared->name, declared->parameters);
                 return failed;
             }
             invocation.product_arguments = validation.canonical;
@@ -539,7 +560,11 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     // A pre-boot action answers before the process exists, so no process option could have been acted on: refusing it
     // is the honest answer, and it is a usage error rather than a silent no-op.
     if (spec.preboot && any_process_option) {
-        return usageError(detail::actionName(action) + u8" takes no process option; it answers before the process exists");
+        return fail(detail::actionName(action) + u8" takes no process option; it answers before the process exists");
+    }
+    if (product_option != nullptr) {
+        return fail(String(u8"'") + String::fromUtf8(product_option)
+                          + u8"' applies only to a standalone product action");
     }
 
     // 3. Action options belong to the action's own table; the same token is a mistake at the other level.
@@ -567,16 +592,16 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
                 ++index;
                 continue;
             }
-            return usageError(String(u8"'--json' is not an option of '") + detail::actionName(action) + u8"'");
+            return fail(String(u8"'--json' is not an option of '") + detail::actionName(action) + u8"'");
         }
         if (spec.takes_format) {
             if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--format"); value.matched) {
                 if (format_seen) {
-                    return usageError(String(u8"'--format' was given twice"));
+                    return fail(String(u8"'--format' was given twice"));
                 }
                 format_seen = true;
                 if (!value.ok) {
-                    return usageError(String(u8"'--format' needs a format name"));
+                    return fail(String(u8"'--format' needs a format name"));
                 }
                 invocation.format = value.value;
                 index += value.consumed;
@@ -587,24 +612,24 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         // which one it is instead of only rejecting the token.
         if (spec.takes_json) {
             if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--format"); value.matched) {
-                return usageError(String(u8"'--format' names a command result; a query prints '--json'"));
+                return fail(String(u8"'--format' names a command result; a query prints '--json'"));
             }
         }
         if (spec.preboot) {
             if (isProcessOptionToken(token)) {
-                return usageError(detail::actionName(action)
+                return fail(detail::actionName(action)
                                   + u8" takes no process option; it answers before the process exists");
             }
-            return usageError(String(u8"'") + token + u8"' is not an option of '" + detail::actionName(action) + u8"'");
+            return fail(String(u8"'") + token + u8"' is not an option of '" + detail::actionName(action) + u8"'");
         }
-        return usageError(String(u8"'") + token + u8"' is not an option of '" + detail::actionName(action) + u8"'");
+        return fail(String(u8"'") + token + u8"' is not an option of '" + detail::actionName(action) + u8"'");
     }
 
     // 4. The action's arguments, per its own rule.
     switch (spec.arguments) {
     case detail::ActionArguments::Command: {
         if (index >= tokens.size()) {
-            return usageError(String(u8"exec needs a command name"));
+            return fail(String(u8"exec needs a command name"));
         }
         invocation.command = tokens[index];
         ++index;
@@ -621,7 +646,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
             const String& action_name = tokens[index];
             if (detail::findBuiltinAction(action_name) == nullptr
                 && detail::findProductAction(action_name, product_actions) == nullptr) {
-                return usageError(String(u8"'") + action_name
+                return fail(String(u8"'") + action_name
                                   + u8"' is not an action; for a command's help, use 'exec help " + action_name + u8"'");
             }
             invocation.help_action = action_name;
@@ -633,24 +658,24 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     }
 
     if (index < tokens.size()) {
-        return usageError(detail::actionName(action) + u8" takes no arguments (got '" + tokens[index] + u8"')");
+        return fail(detail::actionName(action) + u8" takes no arguments (got '" + tokens[index] + u8"')");
     }
 
     // 5. The combinations no single option row can express.
     if (static_cast<int>(invocation.quiet) + static_cast<int>(invocation.verbose) + static_cast<int>(invocation.debug) > 1) {
-        return usageError(String(u8"'--quiet', '--verbose' and '--debug' cannot be combined"));
+        return fail(String(u8"'--quiet', '--verbose' and '--debug' cannot be combined"));
     }
     if (invocation.no_plugins && (!invocation.allow_plugins.empty() || !invocation.plugin_dir.empty())) {
-        return usageError(String(u8"'--no-plugins' cannot be combined with '--plugins' or '--plugin-dir'"));
+        return fail(String(u8"'--no-plugins' cannot be combined with '--plugins' or '--plugin-dir'"));
     }
     if (invocation.no_config && (invocation.save_config || !invocation.config_file.empty())) {
-        return usageError(String(u8"'--no-config' cannot be combined with '--save-config' or '--config'"));
+        return fail(String(u8"'--no-config' cannot be combined with '--save-config' or '--config'"));
     }
     if (invocation.save_config && (action == CliAction::ListCommands || action == CliAction::ListPlugins)) {
-        return usageError(String(u8"a list query never writes the configuration; drop '--save-config'"));
+        return fail(String(u8"a list query never writes the configuration; drop '--save-config'"));
     }
     if (format_alias_seen && invocation.format != String(u8"json")) {
-        return usageError(String(u8"'--json' and '--format ") + invocation.format + u8"' ask for two different documents");
+        return fail(String(u8"'--json' and '--format ") + invocation.format + u8"' ask for two different documents");
     }
 
     CliParseResult result;
@@ -833,6 +858,7 @@ String cliHelpText(const String& program, const String& action, std::span<const 
     text += "is the command's own. A command is a session operation, usually based on the open document.\n";
     text += "A product action listed above is a standalone job with its own arguments and configuration.\n";
     text += "Log options (--quiet/--verbose/--debug) apply to every executing action, including a product action;\n";
+    text += "'--result-format <name>' selects a machine result document for a standalone product action;\n";
     text += "the other process options configure the application host and are refused with a product action.\n";
     text += "A query takes '--json' only. '--' right after exec lets a command name itself start with '-'.\n";
     text += "\nWithout an action, an interactive shell starts when stdin is a terminal.\n";

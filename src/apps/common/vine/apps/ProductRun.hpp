@@ -38,11 +38,11 @@ int runGuiFrontEnd(const appfw::AppConfig& config, int argc, char** argv);
  * - Delegates to `appfw::runCliFrontEnd`: the framework owns parsing, pre-boot answers, standalone product actions,
  *   the process runner, console logging, streams and exit codes. This wrapper supplies the product's crash identity
  *   as a `CliProcessHooks::prepare` callback (no host, configuration read or data directory).
- * - `--version` and `--help` are answered before an application exists: no `QCoreApplication`, no configuration read,
+ * - `version` and `help` are answered before an application exists: no `QCoreApplication`, no configuration read,
  *   no data directory and no crash handler (appfw-app-hosts.md C6 / R1).
  * - A usage error, an uncaught exception and the host's own result all map to the framework's exit codes.
  *
- * @param config          Product manifest; `AppInfo::name` is both the `--version` line and the fallback program name
+ * @param config          Product manifest; `AppInfo::name` is both the `version` action's line and the fallback program name
  *                        when `argv[0]` carries none.
  * @param argc            Argument count, as main() received it.
  * @param argv            Argument vector, as main() received it.

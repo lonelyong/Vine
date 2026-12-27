@@ -242,6 +242,8 @@ TEST(CliActionTest, ActionHelpIsAnOptionAnywhereBeforeTheTerminator)
     EXPECT_NE(help.find("options:"), std::string::npos);
     EXPECT_NE(help.find("outputs:"), std::string::npos);
     EXPECT_NE(help.find("standalone product action"), std::string::npos);
+    EXPECT_NE(help.find("--result-format <name>"), std::string::npos)
+        << "the action help names the machine document option that precedes the action";
 }
 
 TEST(CliActionTest, InvalidActionArgumentsCarryGeneratedUsage)

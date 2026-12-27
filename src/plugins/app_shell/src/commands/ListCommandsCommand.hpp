@@ -12,7 +12,7 @@ namespace vn::app_shell
  *
  * @details
  * - A command this host cannot run at all (`MissingHostCapability`, `NotInteractive`) is not listed: the same declared
- *   requirement the binding greys out and `--list-commands` reports as a reason. A momentary refusal (no document, no
+ *   requirement the binding greys out and `list-commands` reports as a reason. A momentary refusal (no document, no
  *   view, busy) stays listed, because it applies again as soon as the state changes.
  * - The optional filter matches a name, alias, group or description, case-insensitively.
  * - Outputs the command names through the application UserIO (console in GUI, stdout headless).

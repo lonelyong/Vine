@@ -1,13 +1,12 @@
 #include "CliActions.hpp"
 
-#include <filesystem>
-#include <optional>
 #include <utility>
 #include <vector>
 
 #include <brepstudio/kit/Export.hpp>
 #include <brepstudio/kit/Operations.hpp>
 #include <vine/String.hpp>
+#include <vine/apps/CliMeshConvert.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 
@@ -22,68 +21,20 @@ using vn::appfw::CliActionContext;
 using vn::appfw::CliActionResult;
 using vn::appfw::CliProductAction;
 using vn::appfw::CommandArguments;
-using vn::appfw::CommandOutput;
-using vn::appfw::CommandParameter;
-using vn::appfw::CommandParameterKind;
 using vn::appfw::CommandParameterSet;
-using vn::appfw::CommandShape;
 using vn::appfw::CommandStatus;
-using vn::appfw::CommandValue;
 
 /**
  * @brief Builds the declared parameter set of the `convert` B-rep to mesh action.
  *
- * @return The single default parameter set: positional input/output paths and the explicit format/encoding options.
+ * @return The single default parameter set: the shared input/output/format/encoding block.
  */
 std::vector<CommandParameterSet> convertParameters()
 {
-    CommandParameter input;
-    input.name            = u8"input";
-    input.kind            = CommandParameterKind::File;
-    input.position        = 0;
-    input.required        = true;
-    input.require_existing = true;
-    input.description     = u8"Input B-rep file (STEP, IGES or BREP)";
-
-    CommandParameter output;
-    output.name             = u8"output";
-    output.kind             = CommandParameterKind::File;
-    output.position         = 1;
-    output.required         = true;
-    output.require_existing = false;
-    output.description      = u8"Output mesh file";
-
-    CommandParameter format;
-    format.name        = u8"format";
-    format.kind        = CommandParameterKind::Choice;
-    format.choices     = brepstudio::kit::meshFormatNames();
-    format.description = u8"Output mesh format (default: the output path extension)";
-
-    CommandParameter encoding;
-    encoding.name          = u8"encoding";
-    encoding.kind          = CommandParameterKind::Choice;
-    encoding.choices       = { String(u8"binary"), String(u8"text") };
-    encoding.default_value = CommandValue(String(u8"binary"));
-    encoding.description   = u8"Encoding variant for formats that offer both";
-
     CommandParameterSet set;
-    set.parameters = { std::move(input), std::move(output), std::move(format), std::move(encoding) };
-    std::vector<CommandParameterSet> sets;
-    sets.push_back(std::move(set));
-    return sets;
-}
-
-/**
- * @brief Declares the successful result values of the `convert` action.
- *
- * @return The output path and resolved mesh format names.
- */
-std::vector<CommandOutput> convertOutputs()
-{
-    return {
-        CommandOutput{ String(u8"output"), CommandShape::leaf(CommandParameterKind::String) },
-        CommandOutput{ String(u8"format"), CommandShape::leaf(CommandParameterKind::String) },
-    };
+    set.parameters = vn::apps::meshConvertParameters(u8"Input B-rep file (STEP, IGES or BREP)",
+                                                     brepstudio::kit::meshFormatNames());
+    return { std::move(set) };
 }
 
 /**
@@ -101,24 +52,19 @@ std::vector<CommandOutput> convertOutputs()
  */
 CliActionResult runConvert(const CliActionContext& context, const CommandArguments& arguments)
 {
+    const vn::apps::MeshConvertValues values = vn::apps::meshConvertValues(arguments);
+
     brepstudio::kit::ConvertOptions options;
-    options.input  = std::filesystem::path(arguments.value<String>(u8"input").value_or(String{}).as_std_u8str());
-    options.output = std::filesystem::path(arguments.value<String>(u8"output").value_or(String{}).as_std_u8str());
-    if (const std::optional<String> format = arguments.value<String>(u8"format"); format.has_value()) {
-        options.format = brepstudio::kit::meshFormatFromName(*format);
+    options.input  = values.input;
+    options.output = values.output;
+    options.text   = values.text;
+    if (values.format.has_value()) {
+        options.format = brepstudio::kit::meshFormatFromName(*values.format);
     }
-    const String encoding = arguments.value<String>(u8"encoding").value_or(String(u8"binary"));
-    options.text          = encoding == u8"text";
 
     const vn::meshio::MeshFormat resolved = brepstudio::kit::resolveMeshFormat(options);
-    if (resolved == vn::meshio::MeshFormat::Unknown) {
-        return CliActionResult(CommandStatus::InvalidArguments,
-                               String(u8"No output format: the output path names none; pass --format"));
-    }
-    if (options.text && !vn::meshio::formatInfo(resolved).has_encoding) {
-        return CliActionResult(CommandStatus::InvalidArguments,
-                               String(u8"This format has no text variant: ")
-                                 + String::fromUtf8(vn::meshio::formatName(resolved)));
+    if (const String problem = vn::apps::meshConvertArgumentProblem(resolved, options.text); !problem.empty()) {
+        return CliActionResult(CommandStatus::InvalidArguments, problem);
     }
 
     const brepstudio::kit::ConvertResult result = brepstudio::kit::convertBrepFile(options, context.progress.range());
@@ -129,10 +75,7 @@ CliActionResult runConvert(const CliActionContext& context, const CommandArgumen
         return CliActionResult(CommandStatus::Failed, result.reason);
     }
 
-    CliActionResult outcome(CommandStatus::Success);
-    outcome.setOutput(u8"output", CommandValue(String(options.output.u8string())));
-    outcome.setOutput(u8"format", CommandValue(String::fromUtf8(vn::meshio::formatName(resolved))));
-    return outcome;
+    return vn::apps::meshConvertSuccess(options.output, resolved);
 }
 
 } // namespace
@@ -145,7 +88,7 @@ std::vector<CliProductAction> cliActions()
     convert.description = u8"Read a STEP, IGES or BREP file through the product assembly reader and write its derived "
                           u8"triangle geometry in the chosen mesh format.";
     convert.parameters  = convertParameters();
-    convert.outputs     = convertOutputs();
+    convert.outputs     = vn::apps::meshConvertOutputs();
     convert.run         = runConvert;
     return { std::move(convert) };
 }

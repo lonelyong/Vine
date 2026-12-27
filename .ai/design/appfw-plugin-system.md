@@ -335,7 +335,7 @@ The boot adds one more process-wide read: `StartupProgress::current()`. It is ho
 ### 6.4 A private dependency that is only present on the build machine
 
 - How it fails: the plugin works from the build tree, where the library still sits in `lib/`, and stops loading once it is packaged or installed elsewhere; its metadata cannot even be read, so the listing shows it unavailable.
-- How to detect it: `vntest-cli --list-plugins` shows the fixture not `loaded`; `ldd <module>` on ELF reports "not found"; the plugin's own `PluginInfo` never reaches the host.
+- How to detect it: `vntest-cli list-plugins` shows the fixture not `loaded`; `ldd <module>` on ELF reports "not found"; the plugin's own `PluginInfo` never reaches the host.
 - How to prevent it: link a private library from the plugin's own build and let `vn_add_plugin` deploy it (`PRIVATE_TARGETS` / `PRIVATE_FILES` for what the link closure cannot name), and mark a product-shipped library `VN_HOST_SHIPPED` so it is not copied. Never deploy a framework library or a host-shipped product library: the helper refuses a framework-exported target and a `VN_HOST_SHIPPED` one in the automatic closure and in `PRIVATE_TARGETS` alike.
 
 ### 6.5 Reinstalling a plugin whose module is still mapped

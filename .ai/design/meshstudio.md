@@ -572,7 +572,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 
 - **Behaviour**: `src/apps/meshstudio/cli/main.cpp` passes its declared `convert` product action table to
   `apps::runCliFrontEnd()`, which supplies the product crash hook to `appfw::runCliFrontEnd()`. The framework runner
-  validates/parses the invocation, answers `--version` / `--help` / product-action help and runs declared product
+  validates/parses the invocation, answers `version` / `help` / product-action help and runs declared product
   actions before an application exists, installs console logging, builds the console host for session actions and maps
   results to exit codes (`appfw-cli.md` 2.6). The host declares `HostKind::Console` and no `Widgets`; the product plugin
   loads and registers its session commands only through `exec`/the REPL.
@@ -885,7 +885,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 ### 5.1 Constraints
 
 - `C1` `meshstudio-cli` is a console target (`WIN32_EXECUTABLE FALSE`) so stdout/stderr stay attached on Windows.
-- `C2` `--version`, `--help` and the standalone `convert` product action construct no application, create no data directory and read no configuration; `convert` also loads no plugin and builds no QCoreApplication.
+- `C2` `version`, `help` and the standalone `convert` product action construct no application, create no data directory and read no configuration; `convert` also loads no plugin and builds no QCoreApplication.
 - `C3` A processing command declares `document_types = { "mesh" }` and acts on `CommandExecutionContext::target()`;
   it never takes an input or output path.
 - `C4` `export` and the standalone `convert` action take the format from `--format`, else the output extension
@@ -943,7 +943,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 ### 5.2 Requirements
 
-- `R1` `meshstudio-cli --version` prints the display name and exits 0; `--help` prints the grammar and exits 0.
+- `R1` `meshstudio-cli version` prints the display name and exits 0; `meshstudio-cli help` prints the grammar and exits 0.
 - `R2` Both front ends provide the shell's `open_document`; the product plugin registers session commands
   `simplify`, `generate_normals` and `export`; `meshstudio-cli` explicitly declares the standalone `convert` action.
 - `R3` `open_document type=mesh input=file:<file>` opens a `mesh` document and makes it current.
@@ -1045,7 +1045,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 - **How it fails**: `meshstudio-cli simplify` in a one-shot run has no current document; a command that read
   `current()` in its body would crash or silently do nothing.
-- **How to detect it**: the command's `requirements()` names the type; `--list-commands` shows it, and running it
+- **How to detect it**: the command's `requirements()` names the type; `list-commands` shows it, and running it
   answers `NotApplicable` with the reason.
 - **How to prevent it**: declare `document_types` and answer `NotApplicable` when `targetMeshDocument()` is null.
 
@@ -1077,9 +1077,9 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 - **How it fails**: `meshstudio-cli simplify` reports an unknown command because the product plugin was not
   discovered (wrong product id, wrong plugin root).
-- **How to detect it**: `meshstudio-cli --list-plugins` omits `meshstudio`.
+- **How to detect it**: `meshstudio-cli list-plugins` omits `meshstudio`.
 - **How to prevent it**: the id comes from `vn_add_product` (`apps::kProductId`) and the plugin installs under
-  `plugins/vine/meshstudio`; `--list-commands` is the smoke test.
+  `plugins/vine/meshstudio`; `list-commands` is the smoke test.
 
 ### 6.6 P6 The ratio is a target, not a count
 
@@ -1154,8 +1154,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | # | Criterion | Case / command |
 | --- | --- | --- |
-| T1 | `meshstudio-cli --version` prints `Vine Mesh Studio CLI <version>` and exits 0 | `meshstudio_cli_version` (CTest) |
-| T2 | `--list-commands` lists `open_document`, `simplify`, `generate_normals`, `export`; `convert` is an explicit action (not a command), listed by `help` and reachable as `convert --help` | `meshstudio_cli_list_commands`, `meshstudio_cli_convert_usage` (CTest) |
+| T1 | `meshstudio-cli version` prints `Vine Mesh Studio CLI <version>` and exits 0 | `meshstudio_cli_version` (CTest) |
+| T2 | `list-commands` lists `open_document`, `simplify`, `generate_normals`, `export`; `convert` is an explicit action (not a command), listed by `help` and reachable as `convert --help` | `meshstudio_cli_list_commands`, `meshstudio_cli_convert_usage` (CTest) |
 | T3 | `convert` OBJ -> ASCII STL writes a real STL that reads back as one triangle and reports `format: stl` on stdout | `MeshOperationsTest.ConvertsObjToAsciiStl`, `meshstudio_cli_convert` |
 | T4 | Smooth normals point out of a known plane and leave the counts alone | `MeshOperationsTest.SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts` |
 | T5 | A content change raises `changed` once, marks dirty and updates the counts | `MeshStudioTest.AContentChangeAnnouncesItselfAndUpdatesTheCounts` |

@@ -37,9 +37,12 @@ struct VN_APPFW_API CliProcessHooks
  * - The sequence is framework-owned: compute the program name, parse and validate the invocation against the built-in
  *   and product action tables, answer `version`/`help` and product-action help without an application, call
  *   `hooks.prepare`, execute a standalone product action with its own context and lifecycle, or construct and run the
- *   `CliApplication` for host actions. Usage errors print the diagnostic and return `CliExitCode::Usage`; uncaught
- *   exceptions print one diagnostic and return `CliExitCode::Failed`. A malformed product action table is a
- *   process setup failure (`Failed`, one diagnostic) and is checked before any pre-boot answer or parse.
+ *   `CliApplication` for host actions. Usage errors print the diagnostic and return `CliExitCode::Usage`; once
+ *   `--result-format <name>` was parsed, a later refusal (including a parse-time action argument error) answers that
+ *   one machine document on stdout instead, with the exit code carrying the usage outcome. Uncaught exceptions print
+ *   one diagnostic and return `CliExitCode::Failed`, or answer one Failed document when a standalone action had a
+ *   selected result format. A malformed product action table is a process setup failure (`Failed`, one diagnostic)
+ *   and is checked before any pre-boot answer or parse.
  * - A standalone product action receives canonical typed arguments, a stop token and `OperationProgress`; its result
  *   is validated against the action's declared outputs, rendered through the shared result renderer and mapped to an
  *   exit code. Product-action help never calls the handler.

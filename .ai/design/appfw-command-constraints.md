@@ -168,7 +168,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 
 ### 3.1.4 F4 The Expectation Phrase
 
-- **Behaviour**: `detail::parameterExpectation` answers the admitted set as a noun phrase — a choice's declared spellings (`one of mm, cm`, `the value mm`), or the kind plus the direction of a path (`output file`) and the declared constraint. `parameterUsage` uses it inside `<...>`, the console prompt puts it beside the description when the kind is not the whole rule, both refusal sentences and the typed entry's kind refusal say `expects <phrase>`, and the listing and `--list-commands` print the usage they already print.
+- **Behaviour**: `detail::parameterExpectation` answers the admitted set as a noun phrase — a choice's declared spellings (`one of mm, cm`, `the value mm`), or the kind plus the direction of a path (`output file`) and the declared constraint. `parameterUsage` uses it inside `<...>`, the console prompt puts it beside the description when the kind is not the whole rule, both refusal sentences and the typed entry's kind refusal say `expects <phrase>`, and the listing and `list-commands` print the usage they already print.
 - **Constraints** (C7): the phrase is generated from the declaration and never hand-written.
 - **Requirements** (R3): one phrase, every surface.
 - **Acceptance** (T9): see §8.
@@ -375,7 +375,7 @@ Boundary: if a product form ever needs the phrase itself (a custom row that is n
 | T6 | A document type's `creation` set obeys the same constraint (`checkArguments` is shared) | `test_appfw` |
 | T7 | Registration refuses: arm/kind mismatch, `lower > upper`, equal-and-excluded, `min_length > max_length`, uncompilable pattern, non-integral `Integer` bound, default outside the constraint | `test_appfw` |
 | T8 | A `Choice`, a `Point3d`, a `File`, a `Directory` and a `Source` may declare no constraint; declaring one is refused | `test_appfw` |
-| T9 | Usage, `--help`, `--list-commands` and the CLI report print the same expectation phrase | `test_appfw` / `test_cli` |
+| T9 | Usage, `--help`, `list-commands` and the CLI report print the same expectation phrase | `test_appfw` / `test_cli` |
 | T10 | The generated form sets the spin and validator ranges and installs a pattern validator; a blank required field is still its only own refusal | `test_gui` `CommandParameterDialogTest.*` |
 | T11 | An undeclared constraint changes nothing: the canonical record, its replay and every sentence are the ones of today | `test_appfw` |
 | T12 | A present-but-wrong value never opens the form and never prompts on the console (C5) | `test_gui` / `test_appfw` |

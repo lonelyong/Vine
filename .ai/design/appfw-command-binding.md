@@ -45,7 +45,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 
 - What: `RibbonButton` and `RibbonAction` each hold an internal `detail::CommandBinding` (`src/gui/CommandBinding.hpp`) that subscribes, computes and writes back. They only supply the callback that puts the state onto the native control.
 - Why: if buttons and menu / Backstage items each wrote their own copy, a rule such as `NeedsDocument` would sooner or later be updated in one place only.
-- Boundary: it is a GUI-layer internal type and adds no public API; the command layer (`CommandManager`) knows nothing about widgets. The evaluation itself is the command layer's: `CommandRequirements::evaluate()` (see `appfw-app-hosts.md` §2.13), so the binding, the manager and `--list-commands` answer from one rule.
+- Boundary: it is a GUI-layer internal type and adds no public API; the command layer (`CommandManager`) knows nothing about widgets. The evaluation itself is the command layer's: `CommandRequirements::evaluate()` (see `appfw-app-hosts.md` §2.13), so the binding, the manager and `list-commands` answer from one rule.
 
 ### 2.3 What is derived is the display state, not the persisted preference (G1, G4)
 
@@ -225,7 +225,7 @@ Writing `NotApplicable` into the disable preference is worse still: it turns a t
 | `commandDescription(name)` | the description cached at registration | `nullopt` when unregistered |
 | `isCommandEnabled(name)` | whether it can be executed | false for both disabled and unregistered |
 | `commandAvailability(name, context)` | the declared answer, then the busy fact for a document-target command (never `Exclusive`), then the command's own `availability()`, on a throwaway instance | the binding's only availability query; may build one instance |
-| `declaredCommandAvailability(name, context)` | the declared half only | what `--list-commands` uses; builds nothing |
+| `declaredCommandAvailability(name, context)` | the declared half only | what `list-commands` uses; builds nothing |
 | `notifyAvailabilityChanged()` / `availability_changed` | announces that a fact the dynamic half reads moved | the owner of the fact calls it once per change |
 
 ### 4.2 RibbonButton / RibbonAction

@@ -265,8 +265,11 @@ int CliSignalSource::takePending(int& signal_number) noexcept
     // Reset first: a request that arrives next must produce a fresh activation, not a spin on a set event.
     ::ResetEvent(s_ctrl_event);
     const int pending = static_cast<int>(::InterlockedExchange(&s_pending_requests, 0));
-    signal_number     = static_cast<int>(::InterlockedCompareExchange(&s_last_signal, 0, 0));
-    return pending < 0 ? 0 : (pending > kMaxReplayedRequests ? kMaxReplayedRequests : pending);
+    if (pending <= 0) {
+        return 0;
+    }
+    signal_number = static_cast<int>(::InterlockedCompareExchange(&s_last_signal, 0, 0));
+    return pending > kMaxReplayedRequests ? kMaxReplayedRequests : pending;
 #else
     const int pending = consumeSignalRecords(signal_number);
     return pending > kMaxReplayedRequests ? kMaxReplayedRequests : pending;

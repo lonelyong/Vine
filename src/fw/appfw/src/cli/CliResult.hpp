@@ -48,4 +48,39 @@ VN_APPFW_API String cliResultText(const CommandResult& result, std::span<const C
 VN_APPFW_API void cliPrintResult(const CommandResult& result, std::span<const CommandOutput> declared,
                                  std::size_t columns);
 
+/**
+ * @brief Reports whether a name selects a built-in machine result document for standalone actions.
+ *
+ * @details
+ * - This is the vocabulary `--result-format <name>` accepts before a declared product action; a pre-host action has
+ *   no plugin-loaded serializer registry, so the built-in document is the one format it can select today.
+ *
+ * @param format Candidate format name.
+ * @return true when the format is built in.
+ */
+VN_APPFW_API bool cliResultFormatKnown(const String& format);
+
+/**
+ * @brief Returns the built-in result format names, comma-separated, for help and refusal text.
+ *
+ * @return The installed names (`json`).
+ */
+VN_APPFW_API String cliResultFormatNames();
+
+/**
+ * @brief Serializes a standalone action result as the named built-in machine document.
+ *
+ * @details
+ * - The document is the same one `exec --format <name>` prints: `schema`, `status`, `message` and the declared
+ *   outputs in declaration order. `CommandResult::data()` is never part of it.
+ * - The caller validates the format through cliResultFormatKnown(); an unknown name returns an empty string.
+ *
+ * @param format   Built-in result format name.
+ * @param result   Result to serialize.
+ * @param declared Outputs the action declares; empty when it declares none.
+ * @return One compact document, or empty for an unknown format.
+ */
+VN_APPFW_API String cliSerializeResult(const String& format, const CommandResult& result,
+                                       std::span<const CommandOutput> declared);
+
 VN_APPFW_NS_END

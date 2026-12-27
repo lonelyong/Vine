@@ -1,7 +1,46 @@
 #include "CliResult.hpp"
 
+#include "../JsonCommandOutputSerializer.hpp"
 #include "CliProcess.hpp"
 #include "CommandResultText.hpp"
+
+namespace
+{
+
+using vn::String;
+using vn::appfw::CommandOutput;
+using vn::appfw::CommandResult;
+
+/// One built-in machine result document: the name `--result-format` accepts and the serializer that writes it.
+struct ResultFormatSpec
+{
+    const char8_t* name;
+    String (*serialize)(const CommandResult&, std::span<const CommandOutput>);
+};
+
+/**
+ * @brief Serializes one result through the built-in JSON document serializer.
+ */
+String serializeJsonResult(const CommandResult& result, std::span<const CommandOutput> declared)
+{
+    vn::appfw::JsonCommandOutputSerializer serializer;
+    return serializer.serialize(result, declared);
+}
+
+/**
+ * @brief The built-in result formats a pre-host standalone action may select.
+ *
+ * @details
+ * - A pre-host action has no `CommandManager` or plugin serializer registry, so its machine formats are this closed
+ *   table; the name and the document stay beside each other so the option parser, help/refusals and serializer read
+ *   one vocabulary. The JSON entry shares `JsonCommandOutputSerializer` with `exec --format json`, so the schema and
+ *   value rendering cannot drift between the two surfaces.
+ */
+constexpr ResultFormatSpec kResultFormats[] = {
+    { vn::appfw::JsonCommandOutputSerializer::kFormatName, &serializeJsonResult },
+};
+
+} // namespace
 
 VN_APPFW_NS_BEGIN
 
@@ -41,6 +80,38 @@ void cliPrintResult(const CommandResult& result, std::span<const CommandOutput> 
     else {
         detail::cliWriteStderr(text);
     }
+}
+
+bool cliResultFormatKnown(const String& format)
+{
+    for (const ResultFormatSpec& spec : kResultFormats) {
+        if (format == String(spec.name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+String cliResultFormatNames()
+{
+    String names;
+    for (const ResultFormatSpec& spec : kResultFormats) {
+        if (!names.empty()) {
+            names += u8", ";
+        }
+        names += String(spec.name);
+    }
+    return names;
+}
+
+String cliSerializeResult(const String& format, const CommandResult& result, std::span<const CommandOutput> declared)
+{
+    for (const ResultFormatSpec& spec : kResultFormats) {
+        if (format == String(spec.name)) {
+            return spec.serialize(result, declared);
+        }
+    }
+    return {};
 }
 
 VN_APPFW_NS_END

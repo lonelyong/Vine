@@ -1369,7 +1369,7 @@ side's tab group, and unpins an auto-hidden one; a panel closed with its own X u
 ### 6.1 P1 One executable that forgets `Render`
 
 - **How it fails**: the product boots reporting only `Widgets`; the view registration is guarded on `Render`, so both documents open with no 3D area and the product looks broken although a backend is installed.
-- **How to detect it**: `--list-plugins` (or the host profile it prints) reports the capability set; the GUI's declaration is the source, not a guess from the registry.
+- **How to detect it**: `list-plugins` (or the host profile it prints) reports the capability set; the GUI's declaration is the source, not a guess from the registry.
 - **How to prevent it**: `config.host.capabilities = HostCapability::Render` in `gui/main.cpp` before `runGuiFrontEnd`, exactly as MeshStudio does.
 
 ### 6.2 P2 A device document that saves nothing the user changed

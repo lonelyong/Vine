@@ -71,11 +71,11 @@ a second product action duplicated the grammar, and the action result/help/strea
 - Bad / cost: `CliProductAction` layout/runner, `CliInvocation::product_arguments`, and `CliApplication` pre-boot
   behavior are public SDK changes; in-tree front ends are rebuilt in this batch. The appfw plugin ABI is unchanged
   because no CLI type crosses the plugin boundary.
-- Bad / cost: standalone actions still have no machine/JSON result option and no host-stage product action; adding
-  either needs a consumer and an explicit contract.
-- Trigger (when to reopen): a product action needs a machine result document shared with scripts, a host/plugin-backed
-  action, or a boolean/switch parameter kind. Then extend the declared action/context contract; do not return command
-  names to the action slot.
+- Bad / cost: standalone actions still have no host-stage product action; adding one needs a consumer and an explicit
+  contract. (Their machine result document landed later the same day: `--result-format <name>` is recorded by
+  `ADR-2026-12-27-standalone-action-results-have-a-machine-document.md`.)
+- Trigger (when to reopen): a product action needs a host/plugin-backed action or a boolean/switch parameter kind.
+  Then extend the declared action/context contract; do not return command names to the action slot.
 
 ## Evidence
 

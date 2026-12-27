@@ -310,7 +310,7 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 - How it fails: the startup progress sink is a foreground `ProgressHost`, so `CommandManager` refuses an ordinary top-level
   command with "another operation is in progress" - or, in a host that maps the refusal to a usage error, with the wrong exit
   code and no output. The plugin load and the command both look healthy in the log, yet the command never runs.
-- How to detect it: a command driven from a startup override returns a serialization-gate refusal; `--list-commands` works
+- How to detect it: a command driven from a startup override returns a serialization-gate refusal; `list-commands` works
   because it does not execute a command.
 - How to prevent it: do command dispatch in `started()`, which runs after `endStartupProgress()`. The CLI is the consumer: its
   one-shot run and its REPL live there. A plugin that has post-boot work subscribes to `bootFinished()`, which fires at the same

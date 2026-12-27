@@ -21,7 +21,7 @@ JsonCommandOutputSerializer::~JsonCommandOutputSerializer() = default;
 
 String JsonCommandOutputSerializer::name() const
 {
-    return String(u8"json");
+    return String(kFormatName);
 }
 
 String JsonCommandOutputSerializer::description() const

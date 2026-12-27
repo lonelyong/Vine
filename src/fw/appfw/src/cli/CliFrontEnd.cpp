@@ -71,6 +71,28 @@ String actionStatusFallback(CommandStatus status)
 }
 
 /**
+ * @brief Writes one pre-host result through the selected answer channel.
+ *
+ * @details
+ * - Empty @p result_format selects the human text rendering (`cliPrintResult`: success stdout, non-success stderr);
+ *   a selected built-in format writes its one document to stdout for every status, leaving the exit code to carry the
+ *   outcome. The parser validates the format before it reaches the runner, so an empty serialization cannot happen here.
+ *
+ * @param result        Result to render.
+ * @param declared      Outputs the action declares; empty for parse-time refusals.
+ * @param result_format Selected machine format; empty for human text.
+ */
+void emitResult(const CommandResult& result, std::span<const CommandOutput> declared, const String& result_format)
+{
+    if (!result_format.empty()) {
+        detail::cliWriteStdout(cliSerializeResult(result_format, result, declared));
+    }
+    else {
+        cliPrintResult(result, declared, detail::terminalColumns());
+    }
+}
+
+/**
  * @brief Runs one declared standalone action with its pre-host lifecycle and renders its result.
  */
 int runProductAction(const String&                      program,
@@ -93,10 +115,11 @@ int runProductAction(const String&                      program,
     ProgressHost host(stop_source, action.summary);
     host.setForeground(true);
 
-    // `--quiet` mutes the console progress surface the same way it does in the host's ConsoleUserIO: the host still
-    // observes progress and cancellation, the process just prints no progress lines.
+    // `--quiet` and a machine result document mute the console progress surface the same way they do in the host's
+    // ConsoleUserIO: the host still observes progress and cancellation, the process just prints no progress lines.
+    const bool machine_result = !invocation.result_format.empty();
     ConsoleProgressReporter reporter([](const String& line) { detail::cliWriteStderr(line); });
-    if (!invocation.quiet) {
+    if (!invocation.quiet && !machine_result) {
         reporter.start();
     }
 
@@ -134,7 +157,7 @@ int runProductAction(const String&                      program,
         result = CliActionResult(result.status(), actionStatusFallback(result.status()));
     }
 
-    cliPrintResult(result, action.outputs, detail::terminalColumns());
+    emitResult(result, action.outputs, invocation.result_format);
 
     const int signal_number = stop_signal.load(std::memory_order_acquire);
     if (signal_number == 15) {
@@ -165,9 +188,18 @@ int runCliFrontEnd(const AppConfig&                     config,
 
     const CliParseResult parsed = parseCliInvocation(argc, argv, product_actions);
     if (!parsed.ok) {
-        if (!parsed.usage.empty()) {
-            const CommandResult result(CommandStatus::InvalidArguments, parsed.error + u8"\n" + parsed.usage);
-            cliPrintResult(result, {}, detail::terminalColumns());
+        // Once `--result-format` was parsed, the refusal is the run's answer too: a declared-action error carries its
+        // usage in the document message, and every other refusal still answers the selected one-document contract.
+        if (!parsed.invocation.result_format.empty()) {
+            String message = parsed.error;
+            if (!parsed.usage.empty()) {
+                message += String(u8"\n") + parsed.usage;
+            }
+            emitResult(CommandResult(CommandStatus::InvalidArguments, std::move(message)), {},
+                       parsed.invocation.result_format);
+        }
+        else if (!parsed.usage.empty()) {
+            emitResult(CommandResult(CommandStatus::InvalidArguments, parsed.error + u8"\n" + parsed.usage), {}, {});
         }
         else {
             detail::cliWriteUsageError(program, parsed.error);
@@ -201,6 +233,17 @@ int runCliFrontEnd(const AppConfig&                     config,
         }
     }
 
+    const auto reportFailure = [&](String message) -> int {
+        if (product != nullptr && !invocation.result_format.empty()) {
+            emitResult(CommandResult(CommandStatus::Failed, std::move(message)), product->outputs,
+                       invocation.result_format);
+        }
+        else {
+            detail::cliWriteStderr(program + u8": " + message);
+        }
+        return static_cast<int>(CliExitCode::Failed);
+    };
+
     try {
         if (hooks.prepare) {
             hooks.prepare(config, invocation);
@@ -219,12 +262,10 @@ int runCliFrontEnd(const AppConfig&                     config,
         if (message.empty()) {
             message = String(u8"the process threw an exception");
         }
-        detail::cliWriteStderr(program + u8": " + message);
-        return static_cast<int>(CliExitCode::Failed);
+        return reportFailure(std::move(message));
     }
     catch (...) {
-        detail::cliWriteStderr(program + u8": the process threw an unknown exception");
-        return static_cast<int>(CliExitCode::Failed);
+        return reportFailure(String(u8"the process threw an unknown exception"));
     }
 }
 

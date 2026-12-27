@@ -28,6 +28,9 @@ VN_APPFW_NS_BEGIN
 class VN_APPFW_API JsonCommandOutputSerializer final : public ICommandOutputSerializer
 {
   public:
+    /// The registered name this document is selected under (`json`).
+    inline static constexpr char8_t kFormatName[] = u8"json";
+
     JsonCommandOutputSerializer();
     ~JsonCommandOutputSerializer() override;
 

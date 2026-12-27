@@ -31,6 +31,27 @@ if(NOT output MATCHES "format: stl")
     message(FATAL_ERROR "the convert result did not name the resolved format: ${output}")
 endif()
 
+# The machine result document is the script contract for a product action: one JSON object on stdout with the
+# declared outputs in declaration order.
+set(OUT_STL_MACHINE "${OUT_STL}.machine.stl")
+execute_process(
+    COMMAND "${CLI}" --result-format json convert "${IN_STEP}" "${OUT_STL_MACHINE}" --encoding text
+    RESULT_VARIABLE machine_result
+    OUTPUT_VARIABLE machine_output
+    ERROR_VARIABLE machine_error)
+if(NOT machine_result EQUAL 0)
+    message(FATAL_ERROR "brepstudio-cli --result-format json convert failed (${machine_result}): ${machine_output}${machine_error}")
+endif()
+if(NOT EXISTS "${OUT_STL_MACHINE}")
+    message(FATAL_ERROR "the machine-result conversion wrote no output file")
+endif()
+if(NOT machine_output MATCHES "\"schema\":1" OR NOT machine_output MATCHES "\"status\":\"success\"")
+    message(FATAL_ERROR "the machine result document is not a success document: ${machine_output}")
+endif()
+if(NOT machine_output MATCHES "\"name\":\"format\"" OR NOT machine_output MATCHES "\"value\":\"stl\"")
+    message(FATAL_ERROR "the machine result document lost the declared format output: ${machine_output}")
+endif()
+
 # An explicit --format overrides the output extension: the path names nothing, the action writes the named OBJ.
 execute_process(
     COMMAND "${CLI}" convert "${IN_STEP}" "${OUT_OBJ}" --format obj

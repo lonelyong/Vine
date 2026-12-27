@@ -51,6 +51,9 @@ enum class CliExitCode : int
  * - `ProductAction` names a declared `CliProductAction` in `product_action`; `product_arguments` holds the canonical
  *   `CommandArguments` its parameter declaration parsed (typed values, defaults filled). An option-word `--help`/`-h`
  *   before `--` sets `action_help` and the runner prints the generated action help without invoking the handler.
+ *   `--result-format <name>` before the action selects the built-in machine document the runner prints on stdout for
+ *   every status; empty keeps the human text/stream rendering. Once parsed, the selection survives a later parse
+ *   refusal through `CliParseResult::invocation` and that refusal answers the same document.
  * - `--format` names a COMMAND RESULT's document, so it belongs to `Exec` alone; a query prints exactly one document
  *   and `json` asks for it. Keeping the two fields apart is what stops one flag meaning two documents depending on an
  *   earlier token.
@@ -76,6 +79,12 @@ struct VN_APPFW_API CliInvocation
 
     /// Whether the product action was asked for its generated help (`--help`/`-h` before `--`); `ProductAction` only.
     bool action_help = false;
+
+    /// Machine result document for a standalone product action (`--result-format`); empty = the human text rendering.
+    ///
+    /// A machine document answers the whole result: the runner prints it on stdout for every status and starts no
+    /// progress reporter, so stdout is one parseable document and the exit code carries the outcome.
+    String result_format;
 
     /// Document format an `Exec` run asks for (`--format`, or `--json` as its alias); empty = the host's human text.
     ///
@@ -147,14 +156,16 @@ struct VN_APPFW_API CliInvocation
  * @brief The outcome of parsing one command line.
  *
  * @details
- * - An invalid line carries the diagnostic to print on stderr; a declared-action argument error already names the
- *   action and its generated usage, while other errors get the process-usage hint from the runner. The caller prints
- *   the diagnostic and exits 2.
- * - The invocation is only meaningful when ok is true.
+ * - An invalid line carries the diagnostic; a declared-action argument error also carries its generated `usage`, while
+ *   other errors get the process-usage hint from the runner. The caller prints the diagnostic and exits 2; when the
+ *   line selected `--result-format <name>` before the refusal, the runner writes that one document on stdout instead.
+ * - `invocation` is PARTIAL when ok is false: every field parsed before the refusal is kept (notably `result_format`),
+ *   while fields not yet reached keep their defaults. Only `result_format` is meaningful to a failed parse's renderer;
+ *   do not read `product_arguments` or another semantic payload field from a failed parse.
  */
 struct CliParseResult
 {
-    /// The parsed invocation; partial when ok is false.
+    /// The parsed invocation; partial when ok is false (fields before the refusal, defaults after it).
     CliInvocation invocation;
 
     /// false when the line is a usage error.

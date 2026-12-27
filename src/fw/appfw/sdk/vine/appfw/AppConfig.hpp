@@ -20,7 +20,7 @@ VN_APPFW_NS_BEGIN
  * @details
  * - `None` neither reads nor writes: a process that must stay out of the user's configuration (a test, a short-lived
  *   tool) uses it even when an explicit path is set.
- * - `ReadOnly` reads and never saves: a query such as `--list-plugins` must see the user's disabled plugins without
+ * - `ReadOnly` reads and never saves: a query such as `list-plugins` must see the user's disabled plugins without
  *   rewriting the GUI's file.
  * - `ReadWrite` reads and saves, which is what a normal product run does.
  */

@@ -34,7 +34,7 @@ class HelloCommand : public vn::appfw::Command {
      *
      * @details
      * - The command shows a QMessageBox, so a console host must refuse it with NotApplicable instead of running a body
-     *   that cannot work there. The declaration is what makes `--list-commands` answer the same way before the click.
+     *   that cannot work there. The declaration is what makes `list-commands` answer the same way before the click.
      *
      * @return Requirements carrying the Widgets capability.
      */

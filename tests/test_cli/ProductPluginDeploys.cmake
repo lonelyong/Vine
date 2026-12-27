@@ -18,7 +18,7 @@ execute_process(COMMAND "${CLI}" --no-config list-plugins --json
     OUTPUT_VARIABLE output
     ERROR_VARIABLE errors)
 if(NOT result EQUAL 0)
-    message(FATAL_ERROR "${CLI} --list-plugins failed (${result}):\n${errors}")
+    message(FATAL_ERROR "${CLI} list-plugins failed (${result}):\n${errors}")
 endif()
 
 string(JSON plugin_count ERROR_VARIABLE json_error LENGTH "${output}" plugins)

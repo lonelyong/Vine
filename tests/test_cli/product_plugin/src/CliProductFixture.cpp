@@ -2,7 +2,7 @@
 //
 // It is discovered only by a product whose AppConfig::product_id is "vntest" (the fixture's directory is
 // plugins/vine/vntest), and it links libcli_fixture_dep from <build>/lib - a library no other module in the
-// process has loaded. A plugin shown as "loaded" in `vntest-cli --list-plugins` therefore proved two independent facts:
+// process has loaded. A plugin shown as "loaded" in `vntest-cli list-plugins` therefore proved two independent facts:
 // the product root is scanned, and its RUNPATH reaches the same lib/ the shared root reaches.
 //
 // This fixture is built only by tests/test_cli and carries NO_INSTALL: it must never reach a distribution.

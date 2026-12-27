@@ -14,7 +14,7 @@ int main(int argc, char** argv)
 {
     // Mesh Studio's console front end: the same product as the GUI front end (the id comes from the product root one
     // directory up), so a product plugin installed once serves both. The shared identity and the standard console boot
-    // - pre-boot --version / --help, crash identity, host, log level, exit codes - live in the app-support unit; this
+    // - pre-boot version / help actions, crash identity, host, log level, exit codes - live in the app-support unit; this
     // translation unit states only what THIS front end is.
     const auto actions = meshstudio::cli::cliActions();
     return apps::runCliFrontEnd(

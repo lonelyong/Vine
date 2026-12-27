@@ -1,7 +1,7 @@
 # The product template: how a Vine application is composed
 
 > **Status**: living
-> **Last verified**: 2026-12-08
+> **Last verified**: 2026-12-27
 > **Scope**: the composition contract for a product root under `src/apps/<id>/` - its declaration, its front ends, the product library, the content plugin, the contributions it makes to the shared shell and the test seams it must provide. This page is the norm: a product follows it, and MeshStudio is the reference implementation that proves the rules compose (`vntest` is the second consumer). It excludes the framework's host contract (`appfw-app-hosts.md`), each product's business and algorithms (`meshstudio.md`), and the inner design of the shell's components.
 > **Sources**: `src/apps/common`, `src/apps/meshstudio/`, `src/apps/vntest/`, `cmake/VineProductHelper.cmake`, `cmake/VinePluginHelper.cmake`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`.
 > **Backlog**: `../backlog/meshstudio.md` (M5, the editing session), `../backlog/appfw-*.md`
@@ -25,7 +25,7 @@ Two different things were being copied as one:
 
 Before this page, the mechanism was only half-extracted. `AppConfig` was already the single product manifest, but every
 GUI `main.cpp` repeated the compiler row, the splash switch, the about logo, the crash handler and the log sink, and
-every console `main.cpp` repeated the pre-boot `--version` / `--help` protocol, the crash handler, the log level and the
+every console `main.cpp` repeated the pre-boot `version` / `help` protocol, the crash handler, the log level and the
 exit-code mapping. The two copies had already drifted: one GUI used the product id as the crash report name and the other
 used the process name; only one GUI had the boot-timing probe.
 
@@ -323,7 +323,7 @@ src/apps/<id>/
 
 - **Behaviour**: `runGuiFrontEnd()` installs the crash identity, creates the GUI host, installs the file log and the
   boot-timing probe and returns `Application::run()`. `runCliFrontEnd()` delegates to `appfw::runCliFrontEnd()` with a
-  product crash-identity hook: the framework answers `--version` / `--help` and product-action help before any host,
+  product crash-identity hook: the framework answers `version` / `help` and product-action help before any host,
   validates/runs declared product actions before the host and owns console logging, streams and exit codes
   (`appfw-cli.md` 2.6).
 - **Constraints**: `C1`, `C3`.
@@ -382,7 +382,7 @@ src/apps/<id>/
 ### 3.9 F9 Capability guards
 
 - **Behaviour**: the console host loads the same product plugin and reaches the same commands; the view, panels, ribbon
-  and Backstage are built only when the process declares `Widgets` (and `Render` for the view). `--list-commands`
+  and Backstage are built only when the process declares `Widgets` (and `Render` for the view). `list-commands`
   reports a GUI-only command as `NotApplicable` with the missing-capability reason in the console.
 - **Constraints**: `C5`, `C6`, `N4`.
 - **Requirements**: `R3`, `R6`.
@@ -401,7 +401,7 @@ src/apps/<id>/
 | 1 | one declaration, one id read from the build (§2.2, `C1`, `C2`) | every `main` builds `AppConfig` and holds no version, logo, crash or log code; `check_product_ids` |
 | 2 | two thin front ends (§2.3) | each `main` states only its front end and calls `runGuiFrontEnd` / `runCliFrontEnd` |
 | 3 | one product library (§2.4, `C4`) | the plugin, both front ends and the product suite link the same target |
-| 4 | one content plugin (§2.5) | `--list-plugins` in both hosts and `--list-commands` in the console |
+| 4 | one content plugin (§2.5) | `list-plugins` in both hosts and `list-commands` in the console |
 | 5 | capabilities, not window casts (§2.7, `C5`, `C6`) | a console host lists the commands and builds no widget surface |
 | 6 | shell contribution by id and role (§2.6, `C7`, `C8`) | the product layout test; items bind command names only |
 | 7 | the document session (§2.8, `C12`) | save writes the opened path, a dirty close is refused, undo restores a snapshot |
@@ -439,6 +439,7 @@ src/apps/<id>/
 | `buildFacts` | Qt, compiler and build kind rows | a product may append rows |
 | `runGuiFrontEnd` | config + argc/argv -> exit code | crash, host, file log, boot probe, loop |
 | `runCliFrontEnd` | config + argc/argv + declared actions -> exit code | product crash hook; delegates framework runner (`appfw-cli.md`) for pre-boot, actions, console log, host, exit codes |
+| `meshConvertParameters` / `meshConvertOutputs` / `meshConvertValues` / `meshConvertArgumentProblem` / `meshConvertSuccess` | shared declared block and typed mapping for a product mesh-conversion action | header-only `CliMeshConvert.hpp`; product kit supplies format names and the conversion |
 | `KeepChangesAnswer` / `CloseQuestion` / `CloseQuestionTexts` / `makeCloseQuestion` / `askToQuit` | shared product-session dirty close/quit policy: product-owned wording, Qt save/discard/cancel dialog, save-in-place/save-as through `DocumentManager`, repeated-pass quit walk over the open set | `ProductSession` static library; wording stays in each product's translation catalog |
 
 ### 4.2 Build contract (`cmake/`)
@@ -506,7 +507,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 
 ### 5.2 Requirements
 
-- `R1` `meshstudio-cli --version` and `vntest-cli --version` print the display name, version and build facts and exit 0.
+- `R1` `meshstudio-cli version` and `vntest-cli version` print the display name, version and build facts and exit 0.
 - `R2` A GUI product's resolved host reports `Widgets` and `Render`; a console product reports no capability.
 - `R3` A console host registers every product command and reports a GUI-only command as `NotApplicable` with the
   missing capability as the reason.
@@ -529,7 +530,7 @@ states only what every product has, so one product's vocabulary never becomes pa
   identity.
 - `N2` The crash report and the file log are named after the product id, so the two front ends of one product never
   overwrite each other's files.
-- `N3` `--version` and `--help` are answered before an application exists: no `QCoreApplication`, configuration read,
+- `N3` `version` and `help` are answered before an application exists: no `QCoreApplication`, configuration read,
   data directory or crash handler.
 - `N4` A null `MainWindow::current()` inside a widget-capable host means "this process has no window yet" (a test, a
   very early load); it does not mean the host is not a GUI host.
@@ -541,7 +542,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 ### 6.1 P1 A new front end copies the old `main.cpp`
 
 - **How it fails**: the copy compiles and looks right, then one front end gains a boot step the other never gets; the
-  two drift in crash identity, log location or the `--version` line, and the difference is only found when a report is
+  two drift in crash identity, log location or the version line, and the difference is only found when a report is
   missing.
 - **How to detect it**: two `main.cpp` files containing `crash::install`, `initDefault`, `parseCliInvocation` or
   `qVersion()`.
@@ -560,7 +561,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 
 - **How it fails**: the host reports `Widgets` only, a command or a plugin that guards its view on `Render` builds
   nothing, and the product looks like it has no renderer although a backend is installed.
-- **How to detect it**: `--list-plugins` reports the host capabilities; the GUI's host profile is the declaration, not
+- **How to detect it**: `list-plugins` reports the host capabilities; the GUI's host profile is the declaration, not
   a guess from the backend registry.
 - **How to prevent it**: set `config.host.capabilities = HostCapability::Render` in the GUI `main` before
   `runGuiFrontEnd`; the leaf adds `Widgets`.
@@ -574,9 +575,9 @@ states only what every product has, so one product's vocabulary never becomes pa
 
 ### 6.5 P5 Pre-boot answers grow a data directory
 
-- **How it fails**: `--version` or `--help` is moved into the host, which reads the configuration and creates
+- **How it fails**: `version` or `help` is moved into the host, which reads the configuration and creates
   `<data>/`; a query on a build machine now mutates the user's home.
-- **How to detect it**: run `--version` with a temporary `HOME` and look for a created data directory (`test_cli` does
+- **How to detect it**: run `version` with a temporary `HOME` and look for a created data directory (`test_cli` does
   this).
 - **How to prevent it**: keep the parse and pre-boot answers in `appfw::runCliFrontEnd()` before hook/logging/`createCliApplication`; `apps::runCliFrontEnd()` only supplies the crash-identity hook.
 
@@ -606,14 +607,14 @@ states only what every product has, so one product's vocabulary never becomes pa
 
 | # | Criterion | Test case / command |
 | --- | --- | --- |
-| T1 | `meshstudio-cli --version` prints the display name and version and exits 0 | CTest `meshstudio_cli_version` |
-| T2 | `vntest-cli --version` prints the display name and version and exits 0 | CTest `vntest_cli_version` |
+| T1 | `meshstudio-cli version` prints the display name and version and exits 0 | CTest `meshstudio_cli_version` |
+| T2 | `vntest-cli version` prints the display name and version and exits 0 | CTest `vntest_cli_version` |
 | T3 | Both consoles list the product commands after the boot consolidation | CTest `meshstudio_cli_list_commands`, `vntest_cli_list_commands` |
-| T4 | A console host reports no capability and a GUI-only command as `NotApplicable` | `meshstudio-cli --list-commands`, `test_cli` |
+| T4 | A console host reports no capability and a GUI-only command as `NotApplicable` | `meshstudio-cli list-commands`, `test_cli` |
 | T5 | A GUI host's resolved profile is `Widgets` and `Render` when the product declares `Render` | `GuiApplicationConstructionTest.TheGuiHostReportsWidgetsAndRender` |
 | T6 | The product library is one image linked by the plugin, the front ends and the suite | `test_meshstudio`, `meshstudio_product_layout` |
 | T7 | The content plugin loads in the console and registers its commands | `test_cli`, `meshstudio_cli_list_commands` |
-| T8 | The content plugin builds no view/panel/tab/page in a console host | `meshstudio-cli --list-plugins`, GUI suite |
+| T8 | The content plugin builds no view/panel/tab/page in a console host | `meshstudio-cli list-plugins`, GUI suite |
 | T9 | The Edit tab is after the View tab and the Open/Export pages withdraw by provider | `MeshStudioRibbonTest.*`, `MeshStudioBackstageTest.*` |
 | T10 | The product id is read from the build, never a front-end literal | `check_product_ids` |
 | T11 | The document session's implemented half still passes | `test_meshstudio`, `MeshStudioTest.*` |

@@ -159,7 +159,7 @@
   `apps::crashIdentityLine()`); it links into both products and takes the version from `PROJECT_VERSION`.
   `main` supplies only display name, product id, description, splash and the `Render` bit, then calls
   `apps::runGuiFrontEnd()` or `apps::runCliFrontEnd()`. The console boot is `appfw::runCliFrontEnd()` (called by the
-  product wrapper `apps::runCliFrontEnd()` with a crash-identity hook): it owns table validation, `--version` / `--help` /
+  product wrapper `apps::runCliFrontEnd()` with a crash-identity hook): it owns table validation, `version` / `help` /
   product-action help before a host, declared product actions, console logging, streams, exceptions and exit codes; do not
   copy it back into a `main` (`appfw-cli.md` 2.6).
 - The crash report and the GUI log are named after the **product id** (`<product-id>_crash.log`,
@@ -195,10 +195,10 @@
   `CliApplication.hpp` / `CliAppBuilder.hpp`. Implementation:
   `src/cli/CliActionTable.{hpp,cpp}` (built-in action table, lookup, `cliActionTableProblem`), `CliOptions.cpp`
   (private `ProcessOptionSpec` table drives parser + help; each row has a scope: `--quiet`/`--verbose`/`--debug` are
-  `AnyAction` and also apply to standalone product actions, the other rows are `HostAction` and are refused with a
-  product action naming host+option; nonrepeatable value options refuse a second spelling, `--skip-plugin`/flags
-  repeatable; `--on-quit wait` and `--on-quit=wait` both work; `exec --format` refuses a second `--format`),
-  `CliFrontEnd.cpp`,
+  `AnyAction`, `--result-format` is `ProductAction` and refused with host/pre-boot actions, the other rows are
+  `HostAction` and refused with a product action naming host+option; nonrepeatable value options refuse a second
+  spelling, `--skip-plugin`/flags repeatable; `--on-quit wait` and `--on-quit=wait` both work; `exec --format`
+  refuses a second `--format`), `CliFrontEnd.cpp`,
   `CliProcess.{hpp,cpp}`, `TerminalColumns.{hpp,cpp}`, `CliResult.{hpp,cpp}`, `CliListing.hpp` (`CliListingText.cpp` /
   `CliListingJson.cpp`), `CliSignalSource.{hpp,cpp}`, `CliActionStopWatcher.{hpp,cpp}`, `CliStopWatcher.{hpp,cpp}`,
   `CliReplCommand.cpp`. `parseCliInvocation` returns `CliParseResult::error` bare for action arg errors plus
@@ -238,6 +238,16 @@
   No `formatter` spelling exists - json/xml are documents, not layouts.
 - REPL output: the REPL renders each line itself and `CliApplication::started()` uses its overall result only for the
   exit code (no second print after the REPL returns); quit/EOF notices go through `detail::cliWriteStderr`. `ConsoleUserIO` result/prompt/progress writes also go through `detail::cliWriteStdout` / `cliWriteStderr`, so all CLI streams share one serializer.
+- Standalone-action machine result (`ADR-2026-12-27-standalone-action-results-have-a-machine-document.md`):
+  process option `--result-format <name>` (scope `ProductAction`, nonrepeatable, validated at parse time against the
+  built-in table in `CliResult.*`; `json` = `JsonCommandOutputSerializer::kFormatName`) sets
+  `CliInvocation::result_format`. `CliSerializeResult()` renders the same JSON document as `exec --format json`
+  (schema/status/message/declared outputs in declaration order; `data()` never serialized). With it selected the
+  runner writes one document to stdout for every status, starts no progress reporter, and parse-time declared-action
+  refusals preserve the partial invocation so they answer one document too; host/pre-boot actions refuse the option.
+  Product action handlers read required declared values directly and leave only truly optional parameters optional.
+  BrepStudio/MeshStudio `convert` declarations share the header-only app-support block `vine/apps/CliMeshConvert.hpp`
+  (`meshConvertParameters/Outputs/Values/ArgumentProblem/Success`); each product supplies its format list and kit call.
 - **The medium states the width** (2.25): `commandResultText(result, declared, columns)` and
   `cliPluginListText(..., columns)`; `detail::terminalColumns()` (`TIOCGWINSZ` / `GetConsoleScreenBufferInfo` on stdout
   then stderr, then `COLUMNS`, then 80) is shared by `ConsoleUserIO::terminalColumns()` and the pre-host runner; the GUI
@@ -246,7 +256,7 @@
   `field: value` under the row, the last column is unpadded, and prose lines are never wrapped by us.
 - `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; `commandOutputsForLine()` answers it for
   a raw console line through `splitCommandLine()` (the whole-line reading in `CommandArguments.hpp`, beside
-  `tokenizeCommandLine`); `--list-commands --json` carries `schema`,
+  `tokenizeCommandLine`); `list-commands --json` carries `schema`,
   `parameter_sets` and `outputs` (a shaped output: `kind` = `record` + `fields`, or `list` + `element`);
   `--json <cmd>` emits `{schema,status,message,outputs:[{name,kind,value}]}` - a shaped output's `value` is an object
   (record) or an array (list). A document's words are SDK names (`commandStatusName()` etc. in
@@ -845,7 +855,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   part of `EventBusError`'s layout, which crossed the boundary; the backlog's T2 rode this batch). `Plugin.hpp` now also
   records 27u (the close vocabulary: `documentId()` / `close(DocumentId)` / `presentCloseRefusal()`,
   `CloseRefusal::NotOpen`).
-- The CLI's JSON keeps its `"available"` key (computed from `isAvailable()`), so `--list-commands --json` keeps its
+- The CLI's JSON keeps its `"available"` key (computed from `isAvailable()`), so `list-commands --json` keeps its
   shape.
 
 ## The document host answers through its window (2026-12-09)

@@ -9,7 +9,7 @@ namespace apps = vn::apps;
 int main(int argc, char** argv)
 {
     // The console front end of the test harness product: the shared identity and the standard console boot - pre-boot
-    // --version / --help, crash identity, host, log level, exit codes - live in the app-support unit; this translation
+    // version / help actions, crash identity, host, log level, exit codes - live in the app-support unit; this translation
     // unit states only what THIS front end is. The id comes from the build at the product root.
     return apps::runCliFrontEnd(
         apps::productConfig(apps::ProductIdentity{

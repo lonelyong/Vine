@@ -44,6 +44,22 @@ QJsonObject parseObject(const String& json)
 
 } // namespace
 
+TEST(CliResultTest, BuiltInResultFormatDelegatesToTheJsonSerializer)
+{
+    EXPECT_TRUE(vn::appfw::cliResultFormatKnown(String(u8"json")));
+    EXPECT_FALSE(vn::appfw::cliResultFormatKnown(String(u8"yaml")));
+    EXPECT_EQ(vn::appfw::cliResultFormatNames(), String(u8"json"))
+        << "the option table and serializer read one format vocabulary";
+
+    CommandResult result{ CommandStatus::Success };
+    result.setOutput(u8"value", vn::appfw::CommandValue(String(u8"ok")));
+    const CommandOutput declared[]{ { String(u8"value"), CommandShape::leaf(CommandParameterKind::String) } };
+
+    EXPECT_EQ(vn::appfw::cliSerializeResult(String(u8"json"), result, declared),
+              vn::appfw::JsonCommandOutputSerializer{}.serialize(result, declared));
+    EXPECT_TRUE(vn::appfw::cliSerializeResult(String(u8"yaml"), result, declared).empty());
+}
+
 TEST(CliResultTest, ResultJsonUsesTheDeclaredKindsAndOrder)
 {
     CommandResult result{ CommandStatus::Success };
