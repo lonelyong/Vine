@@ -20,6 +20,7 @@
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/Scene.hpp>
 
+#include "MeshAppend.hpp"
 #include "PixelGeometry.hpp"
 
 VN_GRAPHICS_NS_BEGIN
@@ -47,20 +48,139 @@ constexpr double kFarPlane            = 12.0;
 /// Device-pixel margin around the cube box (the same unit as the box itself, like the axis gizmo).
 constexpr int kMarginPixels           = 16;
 /// A coordinate at or beyond this fraction of the half extent counts as part of an edge or corner hit band.
-constexpr double kFeatureBand         = 0.78;
-/// The same band in world units: the drawn 3x3 cell grid and hit classification share one boundary.
+/// 0.62 leaves a 62% central face block and 19% wide edge/corner strips: large enough to read and click on both
+/// sides while the face stays dominant.
+constexpr double kFeatureBand         = 0.62;
+/// The same band in world units: the hover block boundary and hit classification share one coordinate.
 constexpr double kFeatureExtent       = kCubeHalf * kFeatureBand;
-/// Layering of face overlays above the body surface, in world units (the framing is parallel, so these stay exact).
-constexpr double kFaceHighlightOffset = 0.006;
-constexpr double kFaceLineOffset      = 0.012;
-constexpr double kFaceLabelOffset     = 0.018;
-/// Widths of the dark outer frame and internal 3x3 cell lines on a face.
-constexpr double kFrameWidth          = 0.05;
-constexpr double kGridWidth           = 0.03;
+/// Offsets of the hover overlays and letters above the body face, in world units. The parallel framing keeps these
+/// exact and the opaque body provides the depth the hidden face/edge sides would need.
+constexpr double kFaceHighlightOffset = 0.008;
+constexpr double kFaceBoundaryOffset  = 0.020;
+constexpr double kFaceLabelOffset     = 0.016;
+/// Dark cube-edge stroke width in world units (the default 128 px box draws about 34 px per world unit).
+constexpr double kEdgeWidth           = 0.045;
+constexpr double kEdgeHalf            = kEdgeWidth * 0.5;
+/// Dark outline width of a hovered block's outer boundary.
+constexpr double kHoverLineWidth      = 0.045;
+constexpr double kHoverLineHalf       = kHoverLineWidth * 0.5;
 /// Axis-letter stroke dimensions on a face.
 constexpr double kGlyphHalfWidth      = 0.26;
 constexpr double kGlyphHalfHeight     = 0.34;
 constexpr double kGlyphStrokeHalf     = 0.045;
+
+/// One cube face: outward normal, axis letter and the pastel fill.
+struct FaceSpec {
+    Vec3d  normal;
+    char   glyph;
+    Colorf fill;
+};
+
+/// The six cube faces in `faceIndex(axis, sign)` order: +X, -X, +Y, -Y, +Z, -Z.
+const std::array<FaceSpec, 6>& faceSpecs()
+{
+    static const std::array<FaceSpec, 6> specs = {
+        {
+         { Vec3d(1.0, 0.0, 0.0), 'X', Colorf(0.88f, 0.47f, 0.40f, 1.0f) },
+         { Vec3d(-1.0, 0.0, 0.0), 'X', Colorf(0.72f, 0.37f, 0.33f, 1.0f) },
+         { Vec3d(0.0, 1.0, 0.0), 'Y', Colorf(0.50f, 0.76f, 0.49f, 1.0f) },
+         { Vec3d(0.0, -1.0, 0.0), 'Y', Colorf(0.38f, 0.60f, 0.39f, 1.0f) },
+         { Vec3d(0.0, 0.0, 1.0), 'Z', Colorf(0.46f, 0.66f, 0.92f, 1.0f) },
+         { Vec3d(0.0, 0.0, -1.0), 'Z', Colorf(0.34f, 0.51f, 0.75f, 1.0f) },
+         }
+    };
+    return specs;
+}
+
+constexpr int faceIndex(const int axis, const int sign) noexcept
+{
+    return axis * 2 + (sign < 0 ? 1 : 0);
+}
+
+/// One cube edge: the axis it runs along, the two fixed-coordinate signs that place it, and its adjacent faces.
+struct EdgeSpec {
+    int along_axis;
+    int fixed_axis_a;
+    int fixed_sign_a;
+    int fixed_axis_b;
+    int fixed_sign_b;
+    int face_a;
+    int face_b;
+};
+
+/// The twelve cube edges: four parallel to each world axis.
+const std::array<EdgeSpec, 12>& edgeSpecs()
+{
+    static const std::array<EdgeSpec, 12> specs = [] {
+        std::array<EdgeSpec, 12> result{};
+        std::size_t              next = 0;
+        for (int along = 0; along < 3; ++along) {
+            const int axis_a = (along + 1) % 3;
+            const int axis_b = (along + 2) % 3;
+            for (const int sign_a : { -1, 1 }) {
+                for (const int sign_b : { -1, 1 }) {
+                    result[next++] = EdgeSpec{ along, axis_a, sign_a, axis_b, sign_b, faceIndex(axis_a, sign_a), faceIndex(axis_b, sign_b) };
+                }
+            }
+        }
+        return result;
+    }();
+    return specs;
+}
+
+/// One third of a cube edge: the two corner segments and the middle edge block.
+struct EdgeSegmentSpec {
+    EdgeSpec edge;
+    int      part; ///< 0 = negative-end corner, 1 = middle edge block, 2 = positive-end corner.
+};
+
+/// The 36 cube-edge segments: every one of the twelve edges split at the cell band on both ends.
+const std::array<EdgeSegmentSpec, 36>& edgeSegmentSpecs()
+{
+    static const std::array<EdgeSegmentSpec, 36> specs = [] {
+        std::array<EdgeSegmentSpec, 36> result{};
+        std::size_t                     next = 0;
+        for (const EdgeSpec& edge : edgeSpecs()) {
+            for (int part = 0; part < 3; ++part) {
+                result[next++] = EdgeSegmentSpec{ edge, part };
+            }
+        }
+        return result;
+    }();
+    return specs;
+}
+
+/// Dark ink of the twelve cube edges, the axis letters and the hovered block outline.
+const Colorf kInk(0.055f, 0.065f, 0.09f, 1.0f);
+/// Warm amber fill of the hovered block on the face(s) it touches.
+const Colorf kHoverFill(1.0f, 0.65f, 0.14f, 1.0f);
+
+std::int8_t cellSign(const ViewCubeCell& cell, const int axis) noexcept
+{
+    switch (axis) {
+    case 0: return cell.x;
+    case 1: return cell.y;
+    default: return cell.z;
+    }
+}
+
+/// Whether a cube-edge segment lies inside the hovered block: the middle segment of an edge block, or the corner
+/// segment of a corner block. Face blocks hide no cube-edge segment.
+bool edgeSegmentHiddenByHover(const EdgeSegmentSpec& segment, const std::optional<ViewCubeCell>& hovered) noexcept
+{
+    if (!hovered.has_value()) {
+        return false;
+    }
+    const ViewCubeCell& cell = *hovered;
+    const EdgeSpec&     edge = segment.edge;
+    if (cellSign(cell, edge.fixed_axis_a) != edge.fixed_sign_a || cellSign(cell, edge.fixed_axis_b) != edge.fixed_sign_b) {
+        return false;
+    }
+    if (segment.part == 1) {
+        return cellSign(cell, edge.along_axis) == 0;
+    }
+    return cellSign(cell, edge.along_axis) == (segment.part == 0 ? -1 : 1);
+}
 
 bool isZeroOrSign(const std::int8_t value) noexcept
 {
@@ -140,7 +260,7 @@ void appendFaceRect(MeshWriter&      mesh,
     mesh.appendQuad(corners, basis.normal, color);
 }
 
-/// Appends a constant-width stroke between two face coordinates as a flat quad above the face overlays.
+/// Appends a constant-width stroke between two face coordinates as a flat quad on the label plane.
 void appendFaceStroke(MeshWriter&   mesh,
                       const Vec3d&  normal,
                       const Vec3d&  right,
@@ -159,25 +279,6 @@ void appendFaceStroke(MeshWriter&   mesh,
     const Vec3d side       = normal.cross(direction) * half_width;
     const Vec3d corners[4] = { a - side, b - side, b + side, a + side };
     mesh.appendQuad(corners, normal, color);
-}
-
-/// Appends the dark outer frame and 3x3 cell grid on a face. The grid lines sit at the hit band, so the drawn
-/// cell boundaries are exactly the clickable face/edge/corner boundaries.
-void appendFaceFrameAndGrid(MeshWriter& mesh, const Vec3d& normal, const Colorf& ink)
-{
-    const FaceBasis basis        = faceBasis(normal, kFaceLineOffset);
-    const double    inner        = kCubeHalf - kFrameWidth;
-    const double    frame_center = kCubeHalf - kFrameWidth * 0.5;
-    appendFaceRect(mesh, basis, 0.0, -frame_center, kCubeHalf, kFrameWidth * 0.5, ink);
-    appendFaceRect(mesh, basis, 0.0, frame_center, kCubeHalf, kFrameWidth * 0.5, ink);
-    appendFaceRect(mesh, basis, -frame_center, 0.0, kFrameWidth * 0.5, inner, ink);
-    appendFaceRect(mesh, basis, frame_center, 0.0, kFrameWidth * 0.5, inner, ink);
-
-    const double line_half = kGridWidth * 0.5;
-    appendFaceRect(mesh, basis, -kFeatureExtent, 0.0, line_half, inner, ink);
-    appendFaceRect(mesh, basis, kFeatureExtent, 0.0, line_half, inner, ink);
-    appendFaceRect(mesh, basis, 0.0, -kFeatureExtent, inner, line_half, ink);
-    appendFaceRect(mesh, basis, 0.0, kFeatureExtent, inner, line_half, ink);
 }
 
 /// Appends a three-stroke axis letter on a face, upright when the face is looked at from outside.
@@ -224,9 +325,16 @@ sptr<Geometry> makeGeometry(MeshWriter&& mesh, const sptr<Material>& material)
     return geometry;
 }
 
-/// Appends one cell block on one face: the center block for a face cell, an edge strip for an edge cell and a
-/// corner block for a corner cell. The range along each in-face world axis follows the cell's signs.
-void appendCellBlock(MeshWriter& mesh, const FaceBasis& basis, const int face_axis, const ViewCubeCell& cell, const Colorf& color)
+/// One cell block on one face, in that face's u/v coordinates: the center block for a face cell, an edge strip
+/// for an edge cell and a corner block for a corner cell.
+struct FaceBlockRect {
+    double center_u;
+    double center_v;
+    double half_u;
+    double half_v;
+};
+
+FaceBlockRect cellBlockRect(const FaceBasis& basis, const int face_axis, const ViewCubeCell& cell)
 {
     const int signs[3] = { cell.x, cell.y, cell.z };
     double    lo[3]    = { 0.0, 0.0, 0.0 };
@@ -266,15 +374,115 @@ void appendCellBlock(MeshWriter& mesh, const FaceBasis& basis, const int face_ax
             v_sign = v_components[axis] > 0.0 ? 1.0 : -1.0;
         }
     }
-    const double center_u = u_sign * (lo[u_axis] + hi[u_axis]) * 0.5;
-    const double center_v = v_sign * (lo[v_axis] + hi[v_axis]) * 0.5;
-    const double half_u   = (hi[u_axis] - lo[u_axis]) * 0.5;
-    const double half_v   = (hi[v_axis] - lo[v_axis]) * 0.5;
-    appendFaceRect(mesh, basis, center_u, center_v, half_u, half_v, color);
+    return FaceBlockRect{ u_sign * (lo[u_axis] + hi[u_axis]) * 0.5,
+                          v_sign * (lo[v_axis] + hi[v_axis]) * 0.5,
+                          (hi[u_axis] - lo[u_axis]) * 0.5,
+                          (hi[v_axis] - lo[v_axis]) * 0.5 };
 }
 
-/// Builds one highlight patch: the cell's block on every face it touches (one for a face, two for an edge, three
-/// for a corner). Hidden faces are occluded by the cube body's depth, leaving the visible blocks highlighted.
+bool isInteriorFaceCoordinate(const double coordinate) noexcept
+{
+    return std::abs(coordinate) < kCubeHalf - 1.0e-6;
+}
+
+/// Appends the outer boundary of one cell block on a face: only the sides inside the face are drawn; a side on a cube
+/// edge is left open because the cube-edge line through the block is hidden while the block is highlighted, so the
+/// wrapped block reads as one solid piece.
+void appendBlockBoundary(MeshWriter& mesh, const FaceBasis& basis, const FaceBlockRect& rect, const Colorf& color)
+{
+    const double lo_u      = rect.center_u - rect.half_u;
+    const double hi_u      = rect.center_u + rect.half_u;
+    const double lo_v      = rect.center_v - rect.half_v;
+    const double hi_v      = rect.center_v + rect.half_v;
+    const bool   draw_lo_u = isInteriorFaceCoordinate(lo_u);
+    const bool   draw_hi_u = isInteriorFaceCoordinate(hi_u);
+    const bool   draw_lo_v = isInteriorFaceCoordinate(lo_v);
+    const bool   draw_hi_v = isInteriorFaceCoordinate(hi_v);
+
+    const double l         = kHoverLineHalf;
+    const double u_neg_ext = draw_lo_u ? l : 0.0;
+    const double u_pos_ext = draw_hi_u ? l : 0.0;
+    const double v_neg_ext = draw_lo_v ? l : 0.0;
+    const double v_pos_ext = draw_hi_v ? l : 0.0;
+
+    if (draw_lo_v) {
+        appendFaceRect(mesh, basis, rect.center_u + (u_pos_ext - u_neg_ext) * 0.5, lo_v, rect.half_u + (u_pos_ext + u_neg_ext) * 0.5, l, color);
+    }
+    if (draw_hi_v) {
+        appendFaceRect(mesh, basis, rect.center_u + (u_pos_ext - u_neg_ext) * 0.5, hi_v, rect.half_u + (u_pos_ext + u_neg_ext) * 0.5, l, color);
+    }
+    if (draw_lo_u) {
+        appendFaceRect(mesh, basis, lo_u, rect.center_v + (v_pos_ext - v_neg_ext) * 0.5, l, rect.half_v + (v_pos_ext + v_neg_ext) * 0.5, color);
+    }
+    if (draw_hi_u) {
+        appendFaceRect(mesh, basis, hi_u, rect.center_v + (v_pos_ext - v_neg_ext) * 0.5, l, rect.half_v + (v_pos_ext + v_neg_ext) * 0.5, color);
+    }
+}
+
+sptr<Geometry> makeFaceGeometry(const FaceSpec& face, const sptr<Material>& material)
+{
+    MeshWriter mesh;
+    appendFaceRect(mesh, faceBasis(face.normal, 0.0), 0.0, 0.0, kCubeHalf, kCubeHalf, face.fill);
+    appendFaceLabel(mesh, face.normal, face.glyph, kInk);
+    auto geometry = makeGeometry(std::move(mesh), material);
+    geometry->setVisible(false);
+    return geometry;
+}
+
+/// Appends one cube-edge segment as a thin square prism centred on the edge. The two corner segments extend half a
+/// stroke past the cube corners so meeting edges close into square joins.
+void appendEdgeSegment(MeshWriter& mesh, const EdgeSegmentSpec& segment, const Colorf& color)
+{
+    const EdgeSpec& edge     = segment.edge;
+    double          mn[3]    = { -kCubeHalf, -kCubeHalf, -kCubeHalf };
+    double          mx[3]    = { kCubeHalf, kCubeHalf, kCubeHalf };
+    const int       axes[3]  = { edge.fixed_axis_a, edge.fixed_axis_b };
+    const int       signs[3] = { edge.fixed_sign_a, edge.fixed_sign_b };
+    for (int index = 0; index < 2; ++index) {
+        const int    axis   = axes[index];
+        const double center = static_cast<double>(signs[index]) * kCubeHalf;
+        mn[axis]            = center - kEdgeHalf;
+        mx[axis]            = center + kEdgeHalf;
+    }
+    if (segment.part == 0) {
+        mn[edge.along_axis] = -kCubeHalf - kEdgeHalf;
+        mx[edge.along_axis] = -kFeatureExtent;
+    }
+    else if (segment.part == 1) {
+        mn[edge.along_axis] = -kFeatureExtent;
+        mx[edge.along_axis] = kFeatureExtent;
+    }
+    else {
+        mn[edge.along_axis] = kFeatureExtent;
+        mx[edge.along_axis] = kCubeHalf + kEdgeHalf;
+    }
+
+    const std::size_t first = mesh.positions.size();
+    detail::appendBox(mesh.positions,
+                      mesh.normals,
+                      mesh.indices,
+                      Vec3f(static_cast<float>(mn[0]), static_cast<float>(mn[1]), static_cast<float>(mn[2])),
+                      Vec3f(static_cast<float>(mx[0]), static_cast<float>(mx[1]), static_cast<float>(mx[2])));
+    mesh.colors.reserve(mesh.colors.size() + (mesh.positions.size() - first) * 4u);
+    for (std::size_t vertex = first; vertex < mesh.positions.size(); ++vertex) {
+        mesh.colors.push_back(color.r);
+        mesh.colors.push_back(color.g);
+        mesh.colors.push_back(color.b);
+        mesh.colors.push_back(color.a);
+    }
+}
+
+sptr<Geometry> makeEdgeSegmentGeometry(const EdgeSegmentSpec& segment, const sptr<Material>& material)
+{
+    MeshWriter mesh;
+    appendEdgeSegment(mesh, segment, kInk);
+    auto geometry = makeGeometry(std::move(mesh), material);
+    geometry->setVisible(false);
+    return geometry;
+}
+
+/// Builds one hover highlight: the amber block fill on every face the cell touches and the dark outer boundary of
+/// that block. Cube-edge sides stay open because the matching hidden cube-edge segment leaves the same space.
 sptr<Geometry> makeHighlightGeometry(const ViewCubeCell& cell, const sptr<Material>& material)
 {
     MeshWriter mesh;
@@ -283,9 +491,11 @@ sptr<Geometry> makeHighlightGeometry(const ViewCubeCell& cell, const sptr<Materi
         if (signs[axis] == 0) {
             continue;
         }
-        const Vec3d     normal = axisDirection(axis) * static_cast<double>(signs[axis]);
-        const FaceBasis basis  = faceBasis(normal, kFaceHighlightOffset);
-        appendCellBlock(mesh, basis, axis, cell, Colorf::kWhite);
+        const Vec3d         normal     = axisDirection(axis) * static_cast<double>(signs[axis]);
+        const FaceBasis     fill_basis = faceBasis(normal, kFaceHighlightOffset);
+        const FaceBlockRect rect       = cellBlockRect(fill_basis, axis, cell);
+        appendFaceRect(mesh, fill_basis, rect.center_u, rect.center_v, rect.half_u, rect.half_v, kHoverFill);
+        appendBlockBoundary(mesh, faceBasis(normal, kFaceBoundaryOffset), rect, kInk);
     }
 
     auto geometry = makeGeometry(std::move(mesh), material);
@@ -599,44 +809,48 @@ void ViewCube::applyMirror()
 
     // The key light follows the framing camera, so the faces the user sees stay lit from every orbit.
     key_light_->setDirection((camera_->target() - camera_->eye()).normalized());
+    updateVisibility();
+}
+
+void ViewCube::updateVisibility()
+{
+    const Vec3d toward_eye = (camera_->eye() - camera_->target()).normalized();
+    bool        face_visible[6]{};
+    const auto& faces = faceSpecs();
+    for (std::size_t index = 0; index < faces_.size(); ++index) {
+        face_visible[index] = faces[index].normal.dot(toward_eye) > 1.0e-6;
+        faces_[index]->setVisible(face_visible[index]);
+    }
+
+    const auto& segments = edgeSegmentSpecs();
+    for (std::size_t index = 0; index < segments.size(); ++index) {
+        const EdgeSegmentSpec& segment = segments[index];
+        const bool             base    = face_visible[segment.edge.face_a] || face_visible[segment.edge.face_b];
+        edge_segments_[index]->setVisible(base && !edgeSegmentHiddenByHover(segment, hovered_));
+    }
 }
 
 void ViewCube::rebuild()
 {
-    struct FaceStyle {
-        Vec3d  normal;
-        Colorf color;
-    };
+    auto material = vn::make_shared<Material>();
+    material->setBaseColor(Colorf::kWhite);
+    material->setRoughness(1.0f);
 
-    const FaceStyle faces[6] = {
-        { Vec3d(1.0,  0.0,  0.0),  Colorf(0.88f, 0.47f, 0.40f, 1.0f) },
-        { Vec3d(-1.0, 0.0,  0.0),  Colorf(0.72f, 0.37f, 0.33f, 1.0f) },
-        { Vec3d(0.0,  1.0,  0.0),  Colorf(0.50f, 0.76f, 0.49f, 1.0f) },
-        { Vec3d(0.0,  -1.0, 0.0),  Colorf(0.38f, 0.60f, 0.39f, 1.0f) },
-        { Vec3d(0.0,  0.0,  1.0),  Colorf(0.46f, 0.66f, 0.92f, 1.0f) },
-        { Vec3d(0.0,  0.0,  -1.0), Colorf(0.34f, 0.51f, 0.75f, 1.0f) },
-    };
-    const Colorf ink(0.08f, 0.09f, 0.12f, 1.0f);
-
-    MeshWriter body_mesh;
-    for (const FaceStyle& face : faces) {
-        const FaceBasis basis = faceBasis(face.normal, 0.0);
-        appendFaceRect(body_mesh, basis, 0.0, 0.0, kCubeHalf, kCubeHalf, face.color);
-        appendFaceFrameAndGrid(body_mesh, face.normal, ink);
-        const char glyph = std::abs(face.normal.x) > 0.5 ? 'X' : (std::abs(face.normal.y) > 0.5 ? 'Y' : 'Z');
-        appendFaceLabel(body_mesh, face.normal, glyph, ink);
-    }
-
-    auto body_material = vn::make_shared<Material>();
-    body_material->setBaseColor(Colorf::kWhite);
-    body_material->setRoughness(1.0f);
-
-    const auto highlight_material = vn::make_shared<Material>();
-    highlight_material->setBaseColor(Colorf(1.0f, 0.65f, 0.14f, 1.0f));
-    highlight_material->setRoughness(1.0f);
-
-    auto body = makeGeometry(std::move(body_mesh), body_material);
+    auto body = vn::make_shared<Group>();
     body->setName(u8"view_cube_body");
+
+    const auto& faces = faceSpecs();
+    for (std::size_t index = 0; index < faces_.size(); ++index) {
+        faces_[index] = makeFaceGeometry(faces[index], material);
+        faces_[index]->setName(u8"view_cube_face");
+        body->addChild(faces_[index]);
+    }
+    const auto& segments = edgeSegmentSpecs();
+    for (std::size_t index = 0; index < segments.size(); ++index) {
+        edge_segments_[index] = makeEdgeSegmentGeometry(segments[index], material);
+        edge_segments_[index]->setName(u8"view_cube_edge");
+        body->addChild(edge_segments_[index]);
+    }
 
     auto root = vn::make_shared<Group>();
     root->setName(u8"view_cube_root");
@@ -644,7 +858,7 @@ void ViewCube::rebuild()
 
     const auto cells = viewCubeCells();
     for (std::size_t index = 0; index < cells.size(); ++index) {
-        highlights_[index] = makeHighlightGeometry(cells[index], highlight_material);
+        highlights_[index] = makeHighlightGeometry(cells[index], material);
         highlights_[index]->setName(u8"view_cube_highlight");
         highlights_[index]->setVisible(false);
         root->addChild(highlights_[index]);
@@ -656,6 +870,7 @@ void ViewCube::rebuild()
     scene->addLight(ambient_);
     scene->addLight(key_light_);
     content_ = std::move(scene);
+    updateVisibility();
 }
 
 void ViewCube::applyHoverVisual()
@@ -664,6 +879,7 @@ void ViewCube::applyHoverVisual()
     for (std::size_t index = 0; index < kViewCubeCellCount; ++index) {
         highlights_[index]->setVisible(hovered_.has_value() && cells[index] == *hovered_);
     }
+    updateVisibility();
 }
 
 VN_GRAPHICS_NS_END

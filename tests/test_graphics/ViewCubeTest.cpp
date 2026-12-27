@@ -555,7 +555,7 @@ TEST(ViewCubeTest, HitTestMapsTheVisibleFaceEdgeAndCornerToOneCell)
     ASSERT_TRUE(centre.has_value());
     EXPECT_EQ(*centre, (vn::graphics::ViewCubeCell{ 0, 0, 1 }));
 
-    // Inside the central grid block -> the +Z face.
+    // Inside the central face block -> the +Z face.
     const auto face_point = topViewPoint(*cube, 0.5, 0.5);
     const auto face       = cube->cellAt(face_point.first, face_point.second);
     ASSERT_TRUE(face.has_value());
@@ -586,11 +586,25 @@ TEST(ViewCubeTest, HitTestMapsTheVisibleFaceEdgeAndCornerToOneCell)
     const auto* root = dynamic_cast<const vn::graphics::Group*>(cube->content()->root().get());
     ASSERT_NE(root, nullptr);
     ASSERT_EQ(root->children().size(), 1u + vn::graphics::kViewCubeCellCount);
-    const auto* body = dynamic_cast<const vn::graphics::Geometry*>(root->children().front().get());
+    const auto* body = dynamic_cast<const vn::graphics::Group*>(root->children().front().get());
     ASSERT_NE(body, nullptr);
-    EXPECT_TRUE(body->hasBuffer(vn::graphics::Geometry::kColorLocation)) << "the coloured faces must upload their vertex colours";
-    EXPECT_GT(body->colorCount(), 0u);
-    EXPECT_GT(body->positionCount(), 6u * (4u + 8u * 4u)) << "every face carries a border frame and 3x3 grid strips above its fill";
+    ASSERT_EQ(body->children().size(), 6u + 36u) << "six face geometries and thirty-six cube-edge segments";
+    std::size_t total_positions = 0;
+    std::size_t visible_faces   = 0;
+    std::size_t visible_edges   = 0;
+    for (std::size_t index = 0; index < body->children().size(); ++index) {
+        const auto* part = dynamic_cast<const vn::graphics::Geometry*>(body->children()[index].get());
+        ASSERT_NE(part, nullptr);
+        EXPECT_TRUE(part->hasBuffer(vn::graphics::Geometry::kColorLocation)) << "every face/edge component carries vertex colours";
+        EXPECT_GT(part->colorCount(), 0u);
+        total_positions += part->positionCount();
+        if (part->isVisible()) {
+            (index < 6u ? visible_faces : visible_edges)++;
+        }
+    }
+    EXPECT_EQ(visible_faces, 1u) << "a face-on view shows only the facing shaded face";
+    EXPECT_EQ(visible_edges, 12u) << "four visible perimeter edges, three segments each; back edges are withdrawn";
+    EXPECT_GT(total_positions, 6u * 8u * 4u) << "every face carries its fill and axis-letter strokes";
     int visible_patches = 0;
     for (std::size_t i = 1; i < root->children().size(); ++i) {
         if (root->children()[i]->isVisible()) {
@@ -607,6 +621,112 @@ TEST(ViewCubeTest, HitTestMapsTheVisibleFaceEdgeAndCornerToOneCell)
         }
     }
     EXPECT_EQ(visible_patches, 0);
+}
+
+TEST(ViewCubeTest, BodyHidesBackFacesAndCullsHiddenCubeEdgeSegmentsFromEveryView)
+{
+    auto cube   = vn::make_shared<vn::graphics::ViewCube>();
+    auto source = vn::make_shared<vn::graphics::Camera>();
+    cube->setSourceCamera(source);
+
+    const auto count_visible = [&]() {
+        const auto* root = dynamic_cast<const vn::graphics::Group*>(cube->content()->root().get());
+        if (root == nullptr || root->children().empty()) {
+            return std::pair<std::size_t, std::size_t>{ 0u, 0u };
+        }
+        const auto* body = dynamic_cast<const vn::graphics::Group*>(root->children().front().get());
+        if (body == nullptr || body->children().size() != 6u + 36u) {
+            return std::pair<std::size_t, std::size_t>{ 0u, 0u };
+        }
+        std::size_t faces = 0;
+        std::size_t edges = 0;
+        for (std::size_t index = 0; index < body->children().size(); ++index) {
+            if (body->children()[index]->isVisible()) {
+                (index < 6u ? faces : edges)++;
+            }
+        }
+        return std::pair<std::size_t, std::size_t>{ faces, edges };
+    };
+
+    // Face-on: one face and its four perimeter edges (three segments each); the other faces and all back edges stay hidden.
+    source->lookAt(Vec3d(0.0, 0.0, 5.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 1.0, 0.0));
+    cube->onFrame(vn::graphics::FrameContext{});
+    EXPECT_EQ(count_visible(), (std::pair<std::size_t, std::size_t>{ 1u, 12u }));
+
+    // Corner-on: three visible faces and the nine edges touching at least one of them; the three far-corner edges
+    // (each between two hidden faces) are the cube's hidden edges and must not be drawn.
+    source->lookAt(Vec3d(1.0, 1.0, 1.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cube->onFrame(vn::graphics::FrameContext{});
+    EXPECT_EQ(count_visible(), (std::pair<std::size_t, std::size_t>{ 3u, 27u }));
+
+    // Edge-on: two visible faces meet on one edge and share seven visible edges.
+    source->lookAt(Vec3d(1.0, 1.0, 0.0), Vec3d(0.0, 0.0, 0.0), Vec3d(0.0, 0.0, 1.0));
+    cube->onFrame(vn::graphics::FrameContext{});
+    EXPECT_EQ(count_visible(), (std::pair<std::size_t, std::size_t>{ 2u, 21u }));
+}
+
+TEST(ViewCubeTest, HoverHidesCubeEdgeSegmentsInsideTheBlockAndOutlinesItsOuterBoundary)
+{
+    auto cube = vn::make_shared<vn::graphics::ViewCube>();
+    cube->setSourceCamera(topViewSource());
+    cube->onSurfaceResized(400, 300);
+    cube->onFrame(vn::graphics::FrameContext{});
+    ASSERT_TRUE(cube->camera()->orthographicWindow().has_value());
+
+    const auto* root = dynamic_cast<const vn::graphics::Group*>(cube->content()->root().get());
+    ASSERT_NE(root, nullptr);
+    const auto* body = dynamic_cast<const vn::graphics::Group*>(root->children().front().get());
+    ASSERT_NE(body, nullptr);
+    ASSERT_EQ(body->children().size(), 6u + 36u);
+
+    const auto visible_segments = [&]() {
+        std::size_t count = 0;
+        for (std::size_t index = 6u; index < body->children().size(); ++index) {
+            if (body->children()[index]->isVisible()) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    const auto visible_highlights = [&]() {
+        std::size_t count = 0;
+        for (std::size_t index = 1u; index < root->children().size(); ++index) {
+            if (root->children()[index]->isVisible()) {
+                ++count;
+            }
+        }
+        return count;
+    };
+
+    EXPECT_EQ(visible_segments(), 12u) << "default: twelve visible edge segments on the four perimeter edges";
+    EXPECT_EQ(visible_highlights(), 0u);
+
+    // Hovering a face cell highlights it but hides no cube-edge segment.
+    const auto face_point = topViewPoint(*cube, 0.0, 0.0);
+    cube->onMove(moveTo(face_point.first, face_point.second));
+    EXPECT_EQ(cube->hoveredCell(), (vn::graphics::ViewCubeCell{ 0, 0, 1 }));
+    EXPECT_EQ(visible_segments(), 12u);
+    EXPECT_EQ(visible_highlights(), 1u);
+
+    // Hovering an edge cell hides the middle segment of the matching cube edge.
+    const auto edge_point = topViewPoint(*cube, 0.9, 0.0);
+    cube->onMove(moveTo(edge_point.first, edge_point.second));
+    EXPECT_EQ(cube->hoveredCell(), (vn::graphics::ViewCubeCell{ 1, 0, 1 }));
+    EXPECT_EQ(visible_segments(), 11u);
+    EXPECT_EQ(visible_highlights(), 1u);
+
+    // Hovering a corner cell hides the two visible corner segments meeting there (the third edge is already hidden
+    // because both its adjacent faces are back-facing in this top view).
+    const auto corner_point = topViewPoint(*cube, 0.9, 0.9);
+    cube->onMove(moveTo(corner_point.first, corner_point.second));
+    EXPECT_EQ(cube->hoveredCell(), (vn::graphics::ViewCubeCell{ 1, 1, 1 }));
+    EXPECT_EQ(visible_segments(), 10u);
+    EXPECT_EQ(visible_highlights(), 1u);
+
+    // Leaving restores every edge segment and hides the block highlight.
+    cube->onHoverLeave();
+    EXPECT_EQ(visible_segments(), 12u);
+    EXPECT_EQ(visible_highlights(), 0u);
 }
 
 TEST(ViewCubeTest, HitTestUsesTheSameNormalizedBoxAtAHigherPixelRatio)

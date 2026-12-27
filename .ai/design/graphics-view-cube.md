@@ -20,8 +20,9 @@ second input route and a second DPI/layout model.
 ### 1.2 Goals
 
 - One owner for the viewpoint: the source camera/manipulator, never the cube. The cube only mirrors and requests.
-- A clean parallel-presentation readout: an orthographic square framing camera and a segmented cube (face fills, dark
-  border frame, 3x3 cell grid and stroke axis letters) whose drawn cell boundaries are the clickable ones.
+- A clean parallel-presentation readout: an orthographic square framing camera and a normally shaded cube (pastel axis
+  faces with stroke letters and the twelve cube edges drawn dark), where hovering a face/edge/corner block shows it
+  as one whole piece by outlining its outer boundary and hiding the cube-edge segments inside it.
 - One table for the 26 cells (6 faces, 12 edges, 8 corners) shared by geometry, hit testing and navigation targets.
 - HUD presentation, input participation and navigation chrome as distinct roles: a passive overlay is not input
   chrome; a `ViewInputRegion` knows only input; `ViewNavigationChrome` adds view attachment and navigation commands;
@@ -166,8 +167,8 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 
 | # | Feature | Behaviour | Status |
 |---|---|---|---|
-| F1 | HUD cube and source mirror | top-right square box, orthographic square framing camera, six coloured axis faces with frame/grid/letters, own lights, source orientation mirrored every frame including roll | landed |
-| F2 | 26-cell hit test and hover highlight | face/edge/corner classification from one cell table and the drawing camera; one visible highlight patch built from the hovered cell's blocks on its adjacent faces | landed |
+| F1 | HUD cube and source mirror | top-right square box, orthographic square framing camera, six pastel shaded axis faces, twelve dark cube-edge bars, stroke axis letters, own lights, source orientation mirrored every frame including roll | landed |
+| F2 | 26-cell hit test and hover block | face/edge/corner classification from one cell table and the drawing camera; hover fills the cell's face blocks amber, outlines their outer boundary and hides the cube-edge segments inside the block | landed |
 | F3 | View-chrome input | view-attached chrome owns hover and left click inside cells; drag falls to navigation; outside area unchanged | landed |
 | F4 | Exact orientation target | `ViewOrientation` + `OrbitCameraManipulator::orientTo` preserve centre/distance/projection, canonical pole up, invalid refused | landed |
 | F5 | Viewer composition and lifecycle | one cube per viewer across rebuilds; chrome attachment follows live recipe/style/pass and is withdrawn on hide/release/destroy | landed |
@@ -176,34 +177,39 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 ### 3.1.1 F1 HUD cube and source mirror
 
 - **Behaviour**: `ViewCube` owns a scene with an orthographic square framing camera and a vertex-coloured unit-cube body:
-  six face fills, a dark outer border frame, a 3x3 cell grid drawn at the hit band, and three-stroke axis letters,
-  plus a light rig (ambient + camera-following directional key). `onFrame()` mirrors the source camera's forward and
-  up including roll onto its framing camera and publishes the scene.
+  six pastel-shaded axis faces carrying three-stroke X/Y/Z letters, the twelve cube edges drawn as dark bars (each
+  split into three segments at the hit band), and a light rig (ambient + camera-following directional key). No face
+  grid is shown at rest. Back-facing faces and edge segments whose adjacent faces are both back-facing are withdrawn
+  each frame. `onFrame()` mirrors the source camera's forward and up including roll onto its framing camera and
+  publishes the scene.
 - **Constraints** (C1, C2): the cube never owns the scene camera or its projection; the framing camera stays square,
   fixed-target-distance and orthographic with a window wider than the cube's half diagonal.
 - **Requirements** (R1, R12): a source rotation or roll appears on the framing camera by the next frame; the cube is
-  drawn in parallel projection with visible frame, grid and axis letters.
+  drawn in parallel projection as a normally shaded cube with dark cube edges and axis letters.
 - **Acceptance** (T1, T10, T11): `ViewCubePipelineTest.TheBuilderRegistersTheSuppliedCubeAsATerminalHudOverlay` (the scene
   and framing camera are the own content/camera of the overlay row),
   `ViewCubeTest.FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera` (forward and roll reach the framing camera and
   mirroring preserves its orthographic window),
-  `ViewCubeTest.FramingCameraIsAParallelProjectionThatContainsEveryCubeOrientation` (orthographic/fov/window checks).
+  `ViewCubeTest.FramingCameraIsAParallelProjectionThatContainsEveryCubeOrientation` (orthographic/fov/window checks),
+  `ViewCubeTest.BodyHidesBackFacesAndCullsHiddenCubeEdgeSegmentsFromEveryView` (front faces and visible edge segments).
 - **Caveats**: N4.
 
-### 3.1.2 F2 26-cell hit test and hover highlight
+### 3.1.2 F2 26-cell hit test and hover block
 
 - **Behaviour**: `cellAt(x, y)` returns no cell outside the box or off the cube, otherwise classifies the nearest
-  cube-surface point by an edge/corner band (`0.78` of the half extent, the same boundary as the drawn 3x3 grid)
-  into a face, edge or corner sign triple. An input move sets the hovered cell and shows exactly its highlight
-  geometry - the cell's block on every adjacent face it touches (one for a face, two for an edge, three for a
-  corner), hiding the other patches; `onHoverLeave()` clears it.
+  cube-surface point by an edge/corner band (`0.62` of the half extent, the same boundary as the hover block) into a
+  face, edge or corner sign triple. An input move sets the hovered cell: the cube-edge segments inside that block are
+  hidden (the middle segment of an edge block, the corner segment of a corner block), the block is filled amber on
+  every adjacent face it touches, and its outer boundary is outlined in dark ink on every side not lying on a
+  cube-edge seam. `onHoverLeave()` clears the highlight and restores every segment.
 - **Constraints** (C3, C4): hit testing and drawing use the same framing camera and the same device box; pointer units
   convert once through the pixel ratio; a cell's feature count is 1, 2 or 3.
 - **Requirements** (R2, R3): all 26 cells have distinct valid orientations; face/edge/corner pointer positions resolve
-  to the expected cell at DPR 1 and 1.5; the hover highlight matches the hit cell's face blocks.
-- **Acceptance** (T2, T3): `ViewCubeTest.TheCellTableCoversSixFacesTwelveEdgesAndEightCorners`,
+  to the expected cell at DPR 1 and 1.5; the hover block and hidden edge segments match the hit cell.
+- **Acceptance** (T2, T3, T12): `ViewCubeTest.TheCellTableCoversSixFacesTwelveEdgesAndEightCorners`,
   `ViewCubeTest.HitTestMapsTheVisibleFaceEdgeAndCornerToOneCell`,
-  `ViewCubeTest.HitTestUsesTheSameNormalizedBoxAtAHigherPixelRatio`.
+  `ViewCubeTest.HitTestUsesTheSameNormalizedBoxAtAHigherPixelRatio`,
+  `ViewCubeTest.HoverHidesCubeEdgeSegmentsInsideTheBlockAndOutlinesItsOuterBoundary`.
 - **Caveats**: N1, N2.
 
 ### 3.1.3 F3 View-chrome input
@@ -277,7 +283,7 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 | Interface | Contract | Note |
 |---|---|---|
 | `ViewCube` | `Object` + `FrameUpdate` + `ViewNavigationChrome`: own content, orthographic framing camera, top-right box, cell hit test and hover highlight | per-view instance; owner withdraws chrome before destruction |
-| `ViewCube::cellAt` / `hoveredCell` | pointer in input unit -> cell; hover is set only by input moves and toggles only the matching patch | cell band equals drawn grid band; zero box or miss answers no cell |
+| `ViewCube::cellAt` / `hoveredCell` | pointer in input unit -> cell; hover is set only by input moves and toggles only the matching highlight block and hidden edge segments | cell band equals hover block boundary; zero box or miss answers no cell |
 | `ViewCube::boxViewport` / `onSurfaceResized` | device-pixel pass rectangle; logical surface size in, margin/DPR applied once | same numbers used by hits |
 | `viewCubeCells` / `viewCubeOrientation` | 26-cell table and canonical orientation mapping | pure value helpers |
 | `ViewCubeCell` | sign triple with `isValid`, `featureCount`, `direction` | one value for geometry, hit and target |
@@ -332,7 +338,7 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 |---|---|
 | R1 | Source orientation changes, including roll, reach the cube framing camera on the next frame and the scene is published. |
 | R2 | The 26 cells have 6 faces, 12 edges, 8 corners and 26 distinct valid orientations; top/bottom use +Y up. |
-| R3 | Hit cells and the highlighted patch are one value; leaving clears every patch. |
+| R3 | Hit cells and the highlighted block are one value; leaving clears every highlight and restores every cube-edge segment. |
 | R4 | Click applies only on release inside the cell area; press and cancel never change the camera. |
 | R5 | A click on the cube through `SceneView` orients that view's current manipulator; drag beyond slop reaches navigation only. |
 | R6 | Rolled cameras are levelled by a canonical target; pole views keep +Y up; orthographic bounds are unchanged by orientation. |
@@ -341,13 +347,13 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 | R9 | Hiding/withdrawing/releasing removes the chrome; showing again restores the same chrome object. |
 | R10 | The HUD pass declares the cube's own camera/content, overlays at the HUD order and tracks the cube's resized box. |
 | R11 | Attaching/detaching calls `ViewNavigationChrome::onAttach`/`onDetach` exactly once; `InputRouter` sees only `ViewInputRegion`, drops region hover/gesture state before detach, holds no `ViewOrientation` dependency, and chain replacement withdraws the attached chrome. |
-| R12 | The HUD cube uses a parallel (orthographic) projection and its faces show a dark border frame, a 3x3 grid at the hit band and axis letters; the visible cell grid is the clickable cell boundary. |
+| R12 | The HUD cube uses a parallel (orthographic) projection and normal pastel shading with twelve dark cube edges and stroke axis letters; no face grid is shown at rest. Hovering a block fills and outlines its outer boundary and hides the cube-edge segments inside it. |
 
 ### 5.3 Invariants (N#)
 
 | # | Invariant |
 |---|---|
-| N1 | `hoveredCell` is either empty or a valid cell; only its highlight patch is visible. |
+| N1 | `hoveredCell` is either empty or a valid cell; only its highlight block is visible, and only the cube-edge segments inside that block are hidden. |
 | N2 | `cellAt` outside the box, in a zero box, or on a ray that misses the cube answers no value. |
 | N3 | Hover over the cube's input region is never forwarded to the active tool; hover outside it is never forwarded to the region. |
 | N4 | The ViewCube overlay content is borrowed by the chain; its layout closure keeps the cube alive while the chain exists. |
@@ -438,7 +444,8 @@ and attaches its chrome only while the live chain declares and enables the leaf 
 | T8 | Viewer keeps one cube over rebuilds and gates its chrome attachment by live recipe/style/pass and picture ownership | `RenderControlTest.TheViewerKeepsOneViewCubeAndGatesItsControlByLiveVisibility` |
 | T9 | Box anchors top-right, fits or clears on a tiny surface | `ViewCubeTest.BoxAnchorsTopRightAndHidesWhenTheAreaIsTooSmall` |
 | T10 | The cube framing camera mirrors the source forward and roll on the next frame and preserves its orthographic window | `ViewCubeTest.FrameMirrorKeepsSourceForwardAndRollOnTheFramingCamera` |
-| T11 | The framing camera is orthographic with a square window containing every cube orientation; body geometry includes the frame/grid strips | `ViewCubeTest.FramingCameraIsAParallelProjectionThatContainsEveryCubeOrientation`, `ViewCubeTest.HitTestMapsTheVisibleFaceEdgeAndCornerToOneCell` |
+| T11 | The framing camera is orthographic with a square window containing every cube orientation; the shaded body draws only front faces and visible cube-edge segments | `ViewCubeTest.FramingCameraIsAParallelProjectionThatContainsEveryCubeOrientation`, `ViewCubeTest.BodyHidesBackFacesAndCullsHiddenCubeEdgeSegmentsFromEveryView` |
+| T12 | Hovering a face/edge/corner block fills and outlines it, hides the cube-edge segments inside it and restores them on leave | `ViewCubeTest.HoverHidesCubeEdgeSegmentsInsideTheBlockAndOutlinesItsOuterBoundary` |
 
 ## 9. Status and Evolution
 
@@ -448,10 +455,11 @@ Landed 2026-12-27: `ViewOrientation`, `CameraManipulator::orientTo` (orbit imple
 chrome model (`ViewInputRegion` for input routing; `ViewNavigationChrome` + `ViewNavigation` for view attachment and
 navigation commands), `SceneView` attaching navigation chrome and offering only the region half transiently to
 `InputRouter` (which unifies tool/region gestures, keeps hover/gesture state only, and has no navigation dependency),
-`ViewCube` HUD content in orthographic framing with frame/grid/axis-letter face painting, 26-cell hit testing and
-face-block hover highlights, `BuiltinPipeline` overlay declaration, and `Viewer` per-view ownership/visibility/chrome
-sync. `AxisGizmo` is unchanged; MeshStudio, BrepStudio and RobotStudio declare both the axis-gizmo and ViewCube
-overlays (and the frame-rate readout).
+`ViewCube` HUD content in orthographic framing with normally shaded pastel faces, dark cube edges and axis letters,
+26-cell hit testing, and hover blocks that fill/outline the active block while hiding the cube-edge segments inside
+it; `BuiltinPipeline` overlay declaration, and `Viewer` per-view ownership/visibility/chrome sync. `AxisGizmo` is
+unchanged; MeshStudio, BrepStudio and RobotStudio declare both the axis-gizmo and ViewCube overlays (and the
+frame-rate readout).
 
 ### 9.2 Known Gaps and Backlog
 
