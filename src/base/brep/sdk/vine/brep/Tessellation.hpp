@@ -288,7 +288,7 @@ class VN_BREP_API TessellationCache {
  *   shared per-body face/edge chunk entries; `topology` is the per-body/node `AssemblyTopology` sidecar. Both
  *   describe the same source revision and are owned as one pair by the product document.
  */
-struct TessellatedAssembly {
+struct VN_BREP_API TessellatedAssembly {
     /// Generic display model mirroring the product tree.
     vn::sptr<vn::models::Model> model;
     /// Per-body topology sidecar paired with `model`.
