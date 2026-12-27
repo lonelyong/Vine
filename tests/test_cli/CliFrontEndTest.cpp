@@ -186,6 +186,11 @@ TEST(CliFrontEndTest, PreBootAnswersDoNotPrepareTheProcess)
     EXPECT_EQ(help.code, 0);
     EXPECT_NE(help.out.find("Actions:"), std::string::npos);
 
+    const RunOutcome top_level_help = runFrontEnd({ "--help" }, {}, hooks);
+    EXPECT_EQ(top_level_help.code, 0);
+    EXPECT_NE(top_level_help.out.find("Actions:"), std::string::npos);
+    EXPECT_EQ(prepare_calls, 0) << "top-level --help is a pre-boot answer with no process service";
+
     const CliProductAction action = valueAction();
     const CliProductAction actions[]{ action };
     const RunOutcome       action_help = runFrontEnd({ "report", "--help" }, actions, hooks);
@@ -260,7 +265,7 @@ TEST(CliFrontEndTest, ProductActionPrintsMachineResultDocument)
     const CliProductAction report = valueAction();
     const CliProductAction actions[]{ report };
 
-    const RunOutcome success = runFrontEnd({ "--result-format", "json", "report" }, actions);
+    const RunOutcome success = runFrontEnd({ "report", "--result-format", "json" }, actions);
     ASSERT_EQ(success.code, 0) << success.err;
     EXPECT_TRUE(success.err.empty()) << "a machine result leaves diagnostics streams empty on success";
     const QJsonObject root = parseJson(success.out);
@@ -273,16 +278,10 @@ TEST(CliFrontEndTest, ProductActionPrintsMachineResultDocument)
     EXPECT_EQ(value.value("kind").toString(), QStringLiteral("string"));
     EXPECT_EQ(value.value("value").toString(), QStringLiteral("ok"));
 
-    const RunOutcome late_success = runFrontEnd({ "report", "--result-format", "json" }, actions);
-    ASSERT_EQ(late_success.code, 0) << late_success.err;
-    EXPECT_TRUE(late_success.err.empty());
-    EXPECT_EQ(parseJson(late_success.out).value("status").toString(), QStringLiteral("success"))
-        << "the machine document option keeps its run scope after the action";
-
     const CliProductAction failed =
       emptyAction(u8"fail", CliActionResult(CommandStatus::Failed, String(u8"broken")));
     const CliProductAction failure_actions[]{ failed };
-    const RunOutcome failure = runFrontEnd({ "--result-format=json", "fail" }, failure_actions);
+    const RunOutcome failure = runFrontEnd({ "fail", "--result-format=json" }, failure_actions);
     EXPECT_EQ(failure.code, 1);
     EXPECT_TRUE(failure.err.empty()) << "the document IS the answer for every status";
     const QJsonObject failure_root = parseJson(failure.out);
@@ -296,7 +295,7 @@ TEST(CliFrontEndTest, ProductActionMachineRefusalCarriesUsageAndInvalidDocument)
     const CliProductAction actions[]{ action };
 
     // A handler refusal is rendered as a result document with the appended usage in its message.
-    const RunOutcome handler_refusal = runFrontEnd({ "--result-format", "json", "greet", "world" }, actions);
+    const RunOutcome handler_refusal = runFrontEnd({ "greet", "world", "--result-format", "json" }, actions);
     EXPECT_EQ(handler_refusal.code, 2);
     EXPECT_TRUE(handler_refusal.err.empty());
     const QJsonObject handler_root = parseJson(handler_refusal.out);
@@ -305,32 +304,25 @@ TEST(CliFrontEndTest, ProductActionMachineRefusalCarriesUsageAndInvalidDocument)
     EXPECT_TRUE(handler_root.value("message").toString().contains(QStringLiteral("usage: greet <name:text>")));
 
     // A parse-time argument refusal keeps the parsed result format and prints the same document.
-    const RunOutcome parse_refusal = runFrontEnd({ "--result-format", "json", "greet" }, actions);
+    const RunOutcome parse_refusal = runFrontEnd({ "greet", "--result-format", "json" }, actions);
     EXPECT_EQ(parse_refusal.code, 2);
     EXPECT_TRUE(parse_refusal.err.empty());
     const QJsonObject parse_root = parseJson(parse_refusal.out);
     EXPECT_EQ(parse_root.value("status").toString(), QStringLiteral("invalid_arguments"));
     EXPECT_TRUE(parse_root.value("message").toString().contains(QStringLiteral("usage: greet <name:text>")));
 
-    const RunOutcome late_parse_refusal = runFrontEnd({ "greet", "--result-format", "json" }, actions);
-    EXPECT_EQ(late_parse_refusal.code, 2);
-    EXPECT_TRUE(late_parse_refusal.err.empty());
-    const QJsonObject late_root = parseJson(late_parse_refusal.out);
-    EXPECT_EQ(late_root.value("status").toString(), QStringLiteral("invalid_arguments"));
-    EXPECT_TRUE(late_root.value("message").toString().contains(QStringLiteral("usage: greet <name:text>")))
-        << "a refusal after a trailing --result-format answers the selected document";
-
     // Any refusal after `--result-format` was parsed keeps the one-document answer, including a process option the
-    // standalone action cannot accept and a process-level token error before the action is resolved.
+    // standalone action cannot accept and an action option it does not declare.
     const RunOutcome host_option_refusal =
-      runFrontEnd({ "--result-format", "json", "--no-config", "greet", "world" }, actions);
+      runFrontEnd({ "greet", "world", "--result-format", "json", "--no-config" }, actions);
     EXPECT_EQ(host_option_refusal.code, 2);
     EXPECT_TRUE(host_option_refusal.err.empty());
     const QJsonObject host_option_root = parseJson(host_option_refusal.out);
     EXPECT_EQ(host_option_root.value("status").toString(), QStringLiteral("invalid_arguments"));
     EXPECT_TRUE(host_option_root.value("message").toString().contains(QStringLiteral("takes no process option for the host")));
 
-    const RunOutcome option_refusal = runFrontEnd({ "--result-format", "json", "--not-an-option" });
+    const RunOutcome option_refusal =
+      runFrontEnd({ "greet", "world", "--result-format", "json", "--not-an-option" }, actions);
     EXPECT_EQ(option_refusal.code, 2);
     EXPECT_TRUE(option_refusal.err.empty());
     const QJsonObject option_root = parseJson(option_refusal.out);
@@ -346,7 +338,7 @@ TEST(CliFrontEndTest, ProductActionMachineHookFailureIsAFailedDocument)
     CliProcessHooks hooks;
     hooks.prepare = [](const AppConfig&, const vn::appfw::CliInvocation&) { throw std::runtime_error("prepare failed"); };
 
-    const RunOutcome outcome = runFrontEnd({ "--result-format", "json", "report" }, actions, hooks);
+    const RunOutcome outcome = runFrontEnd({ "report", "--result-format", "json" }, actions, hooks);
     EXPECT_EQ(outcome.code, 1);
     EXPECT_TRUE(outcome.err.empty()) << "a selected machine document answers the failure with the exit code";
     const QJsonObject root = parseJson(outcome.out);
@@ -505,20 +497,20 @@ TEST(CliFrontEndTest, ActionProgressIsReportedOnStderr)
     EXPECT_NE(outcome.err.find("Progress"), std::string::npos);
 
     // The process-wide log option reaches a pre-host action and mutes its progress lines.
-    const RunOutcome quiet = runFrontEnd({ "--quiet", "progressive" }, actions);
+    const RunOutcome quiet = runFrontEnd({ "progressive", "--quiet" }, actions);
     EXPECT_EQ(quiet.code, 0) << quiet.err;
     EXPECT_TRUE(quiet.out.empty());
     EXPECT_TRUE(quiet.err.empty()) << "--quiet mutes the framework's pre-host progress lines";
 
     // A machine result document is the run's one answer, so progress lines are suppressed like in the host's
     // document mode.
-    const RunOutcome machine = runFrontEnd({ "--result-format", "json", "progressive" }, actions);
+    const RunOutcome machine = runFrontEnd({ "progressive", "--result-format", "json" }, actions);
     EXPECT_EQ(machine.code, 0) << machine.err;
     EXPECT_TRUE(machine.err.empty()) << "a result document leaves stderr free of progress lines";
     EXPECT_EQ(parseJson(machine.out).value("status").toString(), QStringLiteral("success"));
 }
 
-TEST(CliFrontEndTest, ProductActionAcceptsProcessLogOptionBeforeItsName)
+TEST(CliFrontEndTest, ProductActionAcceptsProcessLogOptionAfterItsName)
 {
     int prepare_calls = 0;
     CliProcessHooks hooks;
@@ -534,7 +526,13 @@ TEST(CliFrontEndTest, ProductActionAcceptsProcessLogOptionBeforeItsName)
     };
     const CliProductAction actions[]{ action };
 
-    const RunOutcome outcome = runFrontEnd({ "--verbose", "logged" }, actions, hooks);
+    const RunOutcome misplaced = runFrontEnd({ "--verbose", "logged" }, actions, hooks);
+    EXPECT_EQ(misplaced.code, 2);
+    EXPECT_NE(misplaced.err.find("comes after the action"), std::string::npos);
+    EXPECT_FALSE(ran);
+    EXPECT_EQ(prepare_calls, 0) << "a usage error stops before process services";
+
+    const RunOutcome outcome = runFrontEnd({ "logged", "--verbose" }, actions, hooks);
     EXPECT_EQ(outcome.code, 0) << outcome.err;
     EXPECT_TRUE(ran);
     EXPECT_EQ(prepare_calls, 1);

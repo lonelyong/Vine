@@ -227,7 +227,7 @@ TEST(CliApplicationTest, ACommandNameIsNotATopLevelAction)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome run = runCli({ "--no-config", "list_commands" });
+    const RunOutcome run = runCli({ "list_commands", "--no-config" });
     EXPECT_EQ(run.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(run.err.find("unknown action 'list_commands'"), std::string::npos);
     EXPECT_NE(run.err.find("session commands run in the 'repl' action"), std::string::npos);
@@ -237,7 +237,7 @@ TEST(CliApplicationTest, ExecIsNoLongerATopLevelAction)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome run = runCli({ "--no-config", "exec", "list_commands" });
+    const RunOutcome run = runCli({ "exec", "list_commands", "--no-config" });
     EXPECT_EQ(run.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(run.err.find("unknown action 'exec'"), std::string::npos);
     EXPECT_NE(run.err.find("session commands run in the 'repl' action"), std::string::npos);
@@ -247,7 +247,7 @@ TEST(CliApplicationTest, ReplWithoutATerminalIsAUsageError)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "repl" });
+    const RunOutcome outcome = runCli({ "repl", "--no-config" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(outcome.err.find("stdin is not a terminal"), std::string::npos);
 }
@@ -256,7 +256,7 @@ TEST(CliApplicationTest, ListPluginsReportsLoadedSharedPlugins)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  outcome = runCli({ "--no-config", "list-plugins", "--json" });
+    const RunOutcome  outcome = runCli({ "list-plugins", "--no-config", "--json" });
     const QJsonObject root    = parseJson(outcome.out);
 
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
@@ -272,12 +272,12 @@ TEST(CliApplicationTest, NoPluginsDoesNotLoadButStillLists)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  listed  = runCli({ "--no-config", "--no-plugins", "list-plugins", "--json" });
+    const RunOutcome  listed  = runCli({ "list-plugins", "--no-config", "--no-plugins", "--json" });
     const QJsonObject root    = parseJson(listed.out);
     const QJsonObject shell   = pluginRow(root, QStringLiteral("app_shell"));
     EXPECT_EQ(shell.value("state").toString(), QStringLiteral("discovered"));
 
-    const RunOutcome commands = runCli({ "--no-config", "--no-plugins", "list-commands", "--json" });
+    const RunOutcome commands = runCli({ "list-commands", "--no-config", "--no-plugins", "--json" });
     EXPECT_EQ(commands.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_TRUE(parseJson(commands.out).contains("commands"));
 }
@@ -286,7 +286,7 @@ TEST(CliApplicationTest, AllowListSelectsRoots)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  outcome = runCli({ "--no-config", "--plugins", "app_shell", "list-plugins", "--json" });
+    const RunOutcome  outcome = runCli({ "list-plugins", "--no-config", "--plugins", "app_shell", "--json" });
     const QJsonObject root    = parseJson(outcome.out);
 
     EXPECT_EQ(pluginRow(root, QStringLiteral("app_shell")).value("state").toString(), QStringLiteral("loaded"));
@@ -297,7 +297,7 @@ TEST(CliApplicationTest, SkipListWinsOverTheLoad)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  outcome = runCli({ "--no-config", "--skip-plugin", "app_shell", "list-plugins", "--json" });
+    const RunOutcome  outcome = runCli({ "list-plugins", "--no-config", "--skip-plugin", "app_shell", "--json" });
     const QJsonObject root    = parseJson(outcome.out);
 
     EXPECT_EQ(pluginRow(root, QStringLiteral("app_shell")).value("state").toString(), QStringLiteral("skipped-by-host"));
@@ -307,7 +307,7 @@ TEST(CliApplicationTest, ListCommandsReportsRequirementsAndAvailability)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome  outcome = runCli({ "--no-config", "list-commands", "--json" });
+    const RunOutcome  outcome = runCli({ "list-commands", "--no-config", "--json" });
     const QJsonObject root    = parseJson(outcome.out);
 
     const QJsonObject show = commandRow(root, QStringLiteral("show_commands"));
@@ -332,7 +332,7 @@ TEST(CliApplicationTest, CommandListPrintsGeneratedUsage)
 {
     QStandardPaths::setTestModeEnabled(true);
 
-    const RunOutcome outcome = runCli({ "--no-config", "list-commands" });
+    const RunOutcome outcome = runCli({ "list-commands", "--no-config" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_NE(outcome.out.find("usage: test_createbox"), std::string::npos);
 }
@@ -348,7 +348,7 @@ TEST(CliApplicationTest, ReadOnlyQueryLeavesTheFileUnchanged)
     writeFile(file, original);
 
     const RunOutcome outcome =
-        runCli({ String(u8"--config"), String(file.u8string()), String(u8"list-plugins"), String(u8"--json") });
+        runCli({ String(u8"list-plugins"), String(u8"--json"), String(u8"--config"), String(file.u8string()) });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
     EXPECT_EQ(readFile(file), original);
 }

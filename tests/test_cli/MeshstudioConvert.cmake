@@ -47,12 +47,12 @@ endif()
 # declared output names, kinds and values in declaration order.
 set(MACHINE_OUT "${OUT_STL}.machine.stl")
 execute_process(
-    COMMAND "${CLI}" --result-format json convert "${IN_OBJ}" "${MACHINE_OUT}" --encoding text
+    COMMAND "${CLI}" convert "${IN_OBJ}" "${MACHINE_OUT}" --encoding text --result-format json
     RESULT_VARIABLE machine_result
     OUTPUT_VARIABLE machine_output
     ERROR_VARIABLE machine_error)
 if(NOT machine_result EQUAL 0)
-    message(FATAL_ERROR "meshstudio-cli --result-format json convert failed (${machine_result}): ${machine_output}${machine_error}")
+    message(FATAL_ERROR "meshstudio-cli convert --result-format json failed (${machine_result}): ${machine_output}${machine_error}")
 endif()
 if(NOT EXISTS "${MACHINE_OUT}")
     message(FATAL_ERROR "the machine-result conversion wrote no output file")
@@ -68,11 +68,11 @@ if(NOT machine_output MATCHES "\"name\":\"format\"" OR NOT machine_output MATCHE
 endif()
 
 # Processing is not part of conversion: `--simplify` and `--normals` are undeclared options of `convert`, refused at
-# parse time. Under --result-format json that refusal is still one JSON answer on stdout, with the usage error status
+# parse time. With a trailing --result-format json that refusal is still one JSON answer on stdout, with the usage error status
 # and no output file.
 set(REFUSED_PROCESSING_MACHINE "${OUT_STL}.refused_processing_machine.stl")
 execute_process(
-    COMMAND "${CLI}" --result-format json convert "${IN_OBJ}" "${REFUSED_PROCESSING_MACHINE}" --simplify 0
+    COMMAND "${CLI}" convert "${IN_OBJ}" "${REFUSED_PROCESSING_MACHINE}" --simplify 0 --result-format json
     RESULT_VARIABLE processing_machine_result
     OUTPUT_VARIABLE processing_machine_output
     ERROR_VARIABLE processing_machine_error)

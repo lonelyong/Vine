@@ -13,8 +13,8 @@ namespace detail
  * @brief Reports whether a declared parameter name is reserved by a process-level option.
  *
  * @details
- * - Process options belong to the CLI run and may appear before or after an action; an action parameter with the same
- *   long name would make one spelling mean two things depending on position (`G1`, `G4`), so action tables refuse it.
+ * - Process options belong to the CLI run and appear after the action, interleaved with its own options; an action
+ *   parameter with the same long name would make one spelling mean two things (`G1`, `G4`), so action tables refuse it.
  *
  * @param name Parameter name without the leading dashes.
  * @return true when a process option owns that long name.

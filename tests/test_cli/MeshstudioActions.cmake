@@ -47,12 +47,12 @@ endif()
 # outputs as `convert` while applying its own operation.
 set(simplify_machine "${OUT_SIMPLIFY}.machine.stl")
 execute_process(
-    COMMAND "${CLI}" --result-format json simplify "${IN_OBJ}" "${simplify_machine}" --ratio 0.5 --encoding text
+    COMMAND "${CLI}" simplify "${IN_OBJ}" "${simplify_machine}" --ratio 0.5 --encoding text --result-format json
     RESULT_VARIABLE simplify_machine_result
     OUTPUT_VARIABLE simplify_machine_output
     ERROR_VARIABLE simplify_machine_error)
 if(NOT simplify_machine_result EQUAL 0)
-    message(FATAL_ERROR "meshstudio-cli --result-format json simplify failed (${simplify_machine_result}): ${simplify_machine_output}${simplify_machine_error}")
+    message(FATAL_ERROR "meshstudio-cli simplify --result-format json failed (${simplify_machine_result}): ${simplify_machine_output}${simplify_machine_error}")
 endif()
 if(NOT EXISTS "${simplify_machine}")
     message(FATAL_ERROR "the machine-result simplify wrote no output file")

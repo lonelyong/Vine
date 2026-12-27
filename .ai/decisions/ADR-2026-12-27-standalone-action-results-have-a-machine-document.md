@@ -78,6 +78,6 @@ has three product actions (`convert`, `simplify`, `generate-normals`); each gain
 
 ## Correction (appended 2026-12-27): option placement
 
-`--result-format <name>` is a process option, so it follows `ADR-2026-12-27-process-options-are-position-independent.md`:
-it is accepted before or after a declared standalone product action until `--`, with the same `ProductAction` scope
-and refusals. The before-action placement in the decision above records the grammar at the time of that decision.
+`--result-format <name>` is a process option, so it follows `ADR-2026-12-27-process-options-follow-the-action.md`:
+it is accepted after a declared standalone product action until `--`, with the same `ProductAction` scope and refusals.
+The before-action placement in the decision above records the grammar at the time of that decision.

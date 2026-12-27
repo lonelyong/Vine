@@ -35,12 +35,12 @@ endif()
 # declared outputs in declaration order.
 set(OUT_STL_MACHINE "${OUT_STL}.machine.stl")
 execute_process(
-    COMMAND "${CLI}" --result-format json convert "${IN_STEP}" "${OUT_STL_MACHINE}" --encoding text
+    COMMAND "${CLI}" convert "${IN_STEP}" "${OUT_STL_MACHINE}" --encoding text --result-format json
     RESULT_VARIABLE machine_result
     OUTPUT_VARIABLE machine_output
     ERROR_VARIABLE machine_error)
 if(NOT machine_result EQUAL 0)
-    message(FATAL_ERROR "brepstudio-cli --result-format json convert failed (${machine_result}): ${machine_output}${machine_error}")
+    message(FATAL_ERROR "brepstudio-cli convert --result-format json failed (${machine_result}): ${machine_output}${machine_error}")
 endif()
 if(NOT EXISTS "${OUT_STL_MACHINE}")
     message(FATAL_ERROR "the machine-result conversion wrote no output file")

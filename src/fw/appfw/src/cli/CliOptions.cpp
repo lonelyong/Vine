@@ -330,8 +330,8 @@ String productActionHelpText(const String& program, const CliProductAction& acti
     }
     text += u8"\n\nThis is a standalone product action: it owns its declared arguments and output contract and runs "
             u8"before the application host.\n";
-    text += String(u8"Log options (--quiet/--verbose/--debug) and '--result-format <name>' may appear before or after '")
-            + action.name + u8"'; host process options are refused.\n";
+    text += String(u8"Log options (--quiet/--verbose/--debug) and '--result-format <name>' may appear after '")
+            + action.name + u8"' (until '--'); host process options are refused.\n";
     return text;
 }
 
@@ -484,34 +484,33 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         return {};
     };
 
-    // 1. Leading process options. They end at `--`, at the action token, or at the first token that is not an option.
-    //    An option this level does not know is a mistake, not an action: the action never starts with '-'.
+    // 1. The action comes first. `--help` alone, with no action, is the one top-level option that answers without an
+    //    action; a process option before the action is refused rather than accepted in a second position. A leading
+    //    `--` still separates the action token from an option-like spelling (the action names themselves are validated).
+    if (tokens.size() == 1 && tokens.front() == u8"--help") {
+        invocation.action = CliAction::Help;
+        CliParseResult result;
+        result.invocation = std::move(invocation);
+        return result;
+    }
+
     std::size_t index = 0;
-    while (index < tokens.size()) {
+    if (index < tokens.size() && tokens[index] == u8"--") {
+        ++index;
+    }
+    else if (index < tokens.size()) {
         const String& token = tokens[index];
-
-        if (token == u8"--") {
-            ++index;
-            break;
-        }
-        if (token.empty() || token == u8"-" || !token.startsWith(u8"-")) {
-            break;
-        }
-
-        const ProcessOptionSpec* option = findProcessOption(token);
-        if (option == nullptr) {
+        if (!token.empty() && token != u8"-" && token.startsWith(u8"-")) {
+            if (const ProcessOptionSpec* option = findProcessOption(token); option != nullptr) {
+                return fail(String(u8"'") + String::fromUtf8(option->name)
+                                  + u8"' is a process option; it comes after the action");
+            }
             if (const char* replacement = replacementForRemovedSpelling(token); replacement != nullptr) {
                 return fail(String(u8"unknown option '") + token + u8"'; the action is '"
                                   + String::fromUtf8(replacement) + u8"'");
             }
-            return fail(String(u8"unknown option '") + token + u8"'; run 'help' for the grammar");
+            return fail(String(u8"unknown option '") + token + u8"'; process options come after the action");
         }
-
-        std::size_t next = index;
-        if (String problem = consumeProcessOption(*option, token, tokens, index, next); !problem.empty()) {
-            return fail(std::move(problem));
-        }
-        index = next;
     }
 
     // 2. The action is the next token: one of the built-in process actions or one of the product actions the front
@@ -831,7 +830,7 @@ String cliHelpText(const String& program, const String& action, std::span<const 
             text += "This action answers before the process exists: it takes no process option and loads no plugin.\n";
         }
         else {
-            text += "Process options may appear before or after the action; run '" + name + " help' for the grammar.\n";
+            text += "Process options appear after the action; run '" + name + " help' for the grammar.\n";
         }
         return String::fromUtf8(text);
     }
@@ -841,7 +840,7 @@ String cliHelpText(const String& program, const String& action, std::span<const 
         return productActionHelpText(program, *product);
     }
 
-    text += "Usage: " + name + " [process options] <action> [action options] [arguments]\n\n";
+    text += "Usage: " + name + " <action> [options] [arguments]\n\n";
     text += "Actions:\n";
     struct ActionRow
     {
@@ -875,7 +874,7 @@ String cliHelpText(const String& program, const String& action, std::span<const 
         text += "\n";
     }
 
-    text += "\nProcess options (before or after the action, until '--'):\n";
+    text += "\nProcess options (after the action, until '--'):\n";
     std::size_t option_width = 0;
     for (const ProcessOptionSpec& option : kProcessOptions) {
         std::size_t length = std::strlen(option.name);
@@ -904,7 +903,7 @@ String cliHelpText(const String& program, const String& action, std::span<const 
     text += "Queries and 'version' take '--json'; a product action selects its machine result document with\n";
     text += "'--result-format <name>'.\n";
     text += "The other process options configure the application host and are refused with a product action.\n";
-    text += "\nWithout an action, an interactive shell starts when stdin is a terminal.\n";
+    text += "\nWithout an action, '--help' prints this grammar and an interactive shell starts when stdin is a terminal.\n";
     text += "\nExit codes: 0 success, 1 failed, 2 usage error, 3 not applicable, 130 cancelled, 143 terminated.\n";
     text += "\nRun '" + name + " help <action>' for an action's options.\n";
     return String::fromUtf8(text);

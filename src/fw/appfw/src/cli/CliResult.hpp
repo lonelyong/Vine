@@ -52,9 +52,8 @@ VN_APPFW_API void cliPrintResult(const CommandResult& result, std::span<const Co
  * @brief Reports whether a name selects a built-in machine result document for standalone actions.
  *
  * @details
- * - This is the vocabulary `--result-format <name>` accepts for a declared product action, before or after its name;
- *   a pre-host action has no plugin-loaded serializer registry, so the built-in document is the one format it can
- *   select today.
+ * - This is the vocabulary `--result-format <name>` accepts after a declared product action's name; a pre-host action
+ *   has no plugin-loaded serializer registry, so the built-in document is the one format it can select today.
  *
  * @param format Candidate format name.
  * @return true when the format is built in.

@@ -80,7 +80,8 @@
   `vine/apps/CliMeshFile.hpp`; `--simplify`/`--normals` are NOT options of `convert`. `convert`'s format rule is
   `kit::resolveFormat()` (option, else the output extension), and every action's success result declares `output` and
   `format`. `--encoding text` for a format whose `MeshFormatInfo::has_encoding` is false is `InvalidArguments`,
-  refused before any work. `--result-format json <action>` prints one document `{schema,status,message,outputs}`.
+  refused before any work. `<action> --result-format json` (or any later position after the action) prints one document
+  `{schema,status,message,outputs}`.
   `convert()`/`simplifyFile()`/`generateNormalsFile()` each own their progress/cancellation boundary; `--quiet` and
   machine result mode mute progress (`meshstudio.md` 2.4 / 2.7 / F6 / C4).
 - A conversion the caller stops writes NO file: `kit::convert()` reads the stop from the `ProgressScope` it opened
