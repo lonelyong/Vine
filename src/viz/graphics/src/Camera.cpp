@@ -228,6 +228,30 @@ std::optional<vn::geom::spatial::Rayd> CameraSnapshot::screenRay(const vn::math:
     const double ndc_x = (2.0 * screen01.x) - 1.0;
     const double ndc_y = 1.0 - (2.0 * screen01.y);
 
+    // UNPROJECT IN VIEW SPACE, THEN PLACE THE RAY IN THE WORLD (`G10`): `projection` maps clip <-> view and carries
+    // no world position, while `view` maps world <-> view as an orthonormal frame plus its translation. Inverting the
+    // product `projection * view` as one 4x4 is numerically wrong: its last column is the camera's world position, so
+    // a CAD model far from the origin (~1e18) makes that column dwarf the rest, the projection's depth term is lost
+    // in the product's rounding before any inverse runs, and the math library's Hadamard test then refuses the
+    // product as rank-deficient. The projection alone is well conditioned, so the ray is built in view space (small
+    // camera-relative coordinates) and only its view-space direction and origin point are mapped to the world by the
+    // affine inverse of `view`.
+    Mat4d inverse_projection = projection;
+    if (!inverse_projection.invert()) {
+        return std::nullopt; // a projection without an inverse has no view-space pixel to unproject
+    }
+    const auto viewPoint = [&inverse_projection](double x, double y, double clip_z) {
+        const double clip[4]{ x, y, clip_z, 1.0 };
+        double       mapped[4]{ 0.0, 0.0, 0.0, 0.0 };
+        for (int row = 0; row < 4; ++row) {
+            for (int index = 0; index < 4; ++index) {
+                mapped[row] += inverse_projection.element(row, index) * clip[index];
+            }
+        }
+        const double w = mapped[3] != 0.0 ? mapped[3] : 1.0;
+        return Vec3d(mapped[0] / w, mapped[1] / w, mapped[2] / w);
+    };
+
     // BOTH ENDS OF THE PIXEL, unprojected at THE PROJECTION'S OWN TWO ENDS. A snapshot carries the SDK's clip-space
     // projection (see Camera): its near plane is clip z = -1 and its far plane is clip z = +1. Unprojecting there - and
     // nowhere else - is what makes the segment between the two points the pixel's whole ray for a PERSPECTIVE and an
@@ -237,39 +261,53 @@ std::optional<vn::geom::spatial::Rayd> CameraSnapshot::screenRay(const vn::math:
     //
     // Nothing here reads the DEVICE convention (reverse-Z, near at 1): a snapshot never carries one - the backend
     // folds into it at the one boundary (see Camera::projectionMatrix's note). Which of the two points is NEAR is
-    // still read from the eye below, so the answer stays the same if a snapshot ever carries another range.
-    const Mat4d inverse = (projection * view).inverted();
-    const auto  worldAt = [&inverse](double x, double y, double clip_z) {
-        const double point[4]{ x, y, clip_z, 1.0 };
-        double       mapped[4]{ 0.0, 0.0, 0.0, 0.0 };
-        for (int row = 0; row < 4; ++row) {
-            for (int index = 0; index < 4; ++index) {
-                mapped[row] += inverse.element(row, index) * point[index];
-            }
-        }
-        const double w = mapped[3] != 0.0 ? mapped[3] : 1.0;
-        return Vec3d(mapped[0] / w, mapped[1] / w, mapped[2] / w);
-    };
-
-    const Vec3d end_a = worldAt(ndc_x, ndc_y, 1.0);
-    const Vec3d end_b = worldAt(ndc_x, ndc_y, -1.0);
+    // still read from the view-space origin, so the answer stays the same if a snapshot ever carries another range.
+    const Vec3d end_a = viewPoint(ndc_x, ndc_y, 1.0);
+    const Vec3d end_b = viewPoint(ndc_x, ndc_y, -1.0);
     const auto  offset = [](const Vec3d& from, const Vec3d& to) { return Vec3d(to.x - from.x, to.y - from.y, to.z - from.z); };
     const auto  squared_length = [](const Vec3d& v) { return (v.x * v.x) + (v.y * v.y) + (v.z * v.z); };
-    const auto  dot = [](const Vec3d& lhs, const Vec3d& rhs) { return (lhs.x * rhs.x) + (lhs.y * rhs.y) + (lhs.z * rhs.z); };
 
-    const Vec3d to_a = offset(eye, end_a);
-    const Vec3d to_b = offset(eye, end_b);
-    const bool  a_is_nearer = squared_length(to_a) <= squared_length(to_b);
-    const Vec3d near_point = a_is_nearer ? end_a : end_b;
-    const Vec3d far_point  = a_is_nearer ? end_b : end_a;
-
-    const Vec3d  along          = offset(near_point, far_point);
-    const double squared_length_of_segment = squared_length(along);
-    if (squared_length_of_segment < 1e-24) {
+    const bool   a_is_nearer  = squared_length(end_a) <= squared_length(end_b);
+    const Vec3d  near_view    = a_is_nearer ? end_a : end_b;
+    const Vec3d  far_view     = a_is_nearer ? end_b : end_a;
+    const Vec3d  along_view   = offset(near_view, far_view);
+    const double squared_segment = squared_length(along_view);
+    if (!(squared_segment > 0.0) || !std::isfinite(squared_segment)) {
         return std::nullopt; // the projection collapsed the picture to a point: there is no ray to give
     }
-    const double length = std::sqrt(squared_length_of_segment);
-    const Vec3d  unit(along.x / length, along.y / length, along.z / length);
+    const double view_length = std::sqrt(squared_segment);
+    const Vec3d  view_direction(along_view.x / view_length, along_view.y / view_length, along_view.z / view_length);
+
+    // The view matrix is affine, so its inverse maps a direction through its linear part alone (homogeneous w = 0):
+    // the camera's huge world translation never enters the direction. A world point is inverse_view * (point, 1).
+    Mat4d inverse_view = view;
+    if (!inverse_view.invert()) {
+        return std::nullopt; // a view without an inverse has no world placement for the ray
+    }
+    const auto directionToWorld = [&inverse_view](const Vec3d& v) {
+        return Vec3d(inverse_view.element(0, 0) * v.x + inverse_view.element(0, 1) * v.y + inverse_view.element(0, 2) * v.z,
+                     inverse_view.element(1, 0) * v.x + inverse_view.element(1, 1) * v.y + inverse_view.element(1, 2) * v.z,
+                     inverse_view.element(2, 0) * v.x + inverse_view.element(2, 1) * v.y + inverse_view.element(2, 2) * v.z);
+    };
+    const auto pointToWorld = [&inverse_view](const Vec3d& p) {
+        const double x = inverse_view.element(0, 0) * p.x + inverse_view.element(0, 1) * p.y + inverse_view.element(0, 2) * p.z +
+                         inverse_view.element(0, 3);
+        const double y = inverse_view.element(1, 0) * p.x + inverse_view.element(1, 1) * p.y + inverse_view.element(1, 2) * p.z +
+                         inverse_view.element(1, 3);
+        const double z = inverse_view.element(2, 0) * p.x + inverse_view.element(2, 1) * p.y + inverse_view.element(2, 2) * p.z +
+                         inverse_view.element(2, 3);
+        const double w = inverse_view.element(3, 0) * p.x + inverse_view.element(3, 1) * p.y + inverse_view.element(3, 2) * p.z +
+                         inverse_view.element(3, 3);
+        const double scale = w != 0.0 ? 1.0 / w : 1.0;
+        return Vec3d(x * scale, y * scale, z * scale);
+    };
+
+    const Vec3d  world_direction = directionToWorld(view_direction);
+    const double world_length    = world_direction.length();
+    if (!(world_length > 0.0) || !std::isfinite(world_length)) {
+        return std::nullopt; // a view inverse that collapses every direction has no ray to give
+    }
+    const Vec3d unit(world_direction.x / world_length, world_direction.y / world_length, world_direction.z / world_length);
 
     // PERSPECTIVE OR ORTHOGRAPHIC: the projection's own bottom row says which. A perspective matrix projects to a
     // homogeneous depth (its (3,2) entry is non-zero), so every ray starts AT the eye; an orthographic projection is
@@ -277,7 +315,7 @@ std::optional<vn::geom::spatial::Rayd> CameraSnapshot::screenRay(const vn::math:
     // centre pixel, whose line happens to pass through the eye, which a geometric "is the eye on the ray" guess got
     // wrong and started clipped geometry behind the near plane.
     const bool  orthographic = std::abs(projection.element(3, 2)) <= 1e-12;
-    const Vec3d origin       = orthographic ? near_point : eye;
+    const Vec3d origin       = orthographic ? pointToWorld(near_view) : eye;
     return vn::geom::spatial::Rayd(vn::math::Point3d(origin.x, origin.y, origin.z), unit);
 }
 
