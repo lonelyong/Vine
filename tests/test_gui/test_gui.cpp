@@ -18,6 +18,7 @@
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDoubleSpinBox>
@@ -1743,6 +1744,8 @@ TEST_F(GuiTest, StatusBar_HostsProgressClusterAsRegisteredItem)
     auto* presenter = app->progressPresenter();
     ASSERT_NE(presenter, nullptr);
     EXPECT_EQ(item->content(), presenter);
+    EXPECT_EQ(item->title(), vn::appfw::translate("appfw", "Progress"));
+    EXPECT_EQ(item->overflowPriority(), 0);
 }
 
 TEST_F(GuiTest, StatusBar_RoleOrderIsLoadOrderIndependent)
@@ -1956,6 +1959,8 @@ TEST_F(GuiTest, StatusBar_QueriesVisibilityAndWithdrawsByProvider)
 
     EXPECT_TRUE(bar->isItemVisible(first.get()));
     EXPECT_FALSE(bar->isItemVisible(nullptr));
+    EXPECT_TRUE(bar->isItemUserVisible(first.get()));
+    EXPECT_FALSE(bar->isItemUserVisible(nullptr));
     bar->setItemVisible(other.get(), false);
     EXPECT_FALSE(bar->isItemVisible(other.get()));
     QCoreApplication::processEvents();
@@ -1998,7 +2003,9 @@ TEST_F(GuiTest, StatusBar_QueriesVisibilityAndWithdrawsByProvider)
     // Unadded item: set ignored, query false.
     auto unadded = make_item(u8"test.v.unadded", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::None, u8"provider.a");
     bar->setItemVisible(unadded.get(), false);
+    bar->setItemUserVisible(unadded.get(), false);
     EXPECT_FALSE(bar->isItemVisible(unadded.get()));
+    EXPECT_FALSE(bar->isItemUserVisible(unadded.get()));
 
     // Provider withdrawal: empty matches nothing; provider.a removes first, second, third (hidden included).
     EXPECT_EQ(bar->removeItems(vn::String()), 0);
@@ -2154,6 +2161,19 @@ TEST_F(GuiTest, StatusBar_ItemChangesKeepHeightAndRowAlignmentStable)
     settle();
     EXPECT_TRUE(left_native->isVisible());
 
+    // A transient message owns the left zone: an item reinserted through a visibility change must stay hidden until
+    // the message clears, and then become visible without being re-registered.
+    bar->showMessage(u8"busy");
+    settle();
+    EXPECT_FALSE(left_native->isVisible());
+    bar->setItemVisible(left.get(), false);
+    bar->setItemVisible(left.get(), true);
+    settle();
+    EXPECT_FALSE(left_native->isVisible());
+    bar->showMessage(vn::String());
+    settle();
+    EXPECT_TRUE(left_native->isVisible());
+
     ASSERT_TRUE(bar->removeItem(right.get()));
     settle();
     EXPECT_EQ(bar->numItems(), 1);
@@ -2161,6 +2181,306 @@ TEST_F(GuiTest, StatusBar_ItemChangesKeepHeightAndRowAlignmentStable)
     ASSERT_TRUE(bar->removeItem(left.get()));
     settle();
     EXPECT_EQ(bar->numItems(), 0);
+}
+
+// Right-clicking the bar or an item opens the item-visibility menu; its check state is the user's choice and is
+// independent of the owner's programmatic availability, registration and width overflow.
+TEST_F(GuiTest, StatusBar_ContextMenuTogglesUserVisibilityIndependentlyOfOwner)
+{
+    auto* bar        = wnd->statusBar();
+    auto* bar_native = bar != nullptr ? bar->impl<QWidget>() : nullptr;
+    ASSERT_NE(bar, nullptr);
+    ASSERT_NE(bar_native, nullptr);
+
+    std::vector<std::unique_ptr<guifw::Control>> contents;
+    auto make_item = [&contents](const char8_t* id, const char8_t* title, guifw::StatusBarSide side) {
+        auto item = std::make_unique<guifw::StatusBarItem>();
+        item->setId(id);
+        item->setTitle(title);
+        item->setSide(side);
+        item->setProvider(u8"test.menu");
+        auto* label = new QLabel(QString::fromUtf8(reinterpret_cast<const char*>(title)));
+        label->setFixedWidth(50);
+        auto content = std::make_unique<guifw::Control>(label);
+        EXPECT_TRUE(item->setContent(content.get()));
+        contents.push_back(std::move(content));
+        return item;
+    };
+
+    auto left_a  = make_item(u8"test.menu.a", u8"Alpha", guifw::StatusBarSide::Left);
+    auto left_b  = make_item(u8"test.menu.b", u8"Beta", guifw::StatusBarSide::Left);
+    auto right_c = make_item(u8"test.menu.c", u8"Gamma", guifw::StatusBarSide::Right);
+    auto untitled = make_item(u8"test.menu.untitled", u8"", guifw::StatusBarSide::Left);
+    ASSERT_EQ(bar->addItem(left_a.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(left_b.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(right_c.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(untitled.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+
+    auto open_menu = [&](QWidget* target) -> QMenu* {
+        if (QCoreApplication::processEvents(); auto* old = bar_native->findChild<QMenu*>(QStringLiteral("statusBarVisibilityMenu"))) {
+            old->close();
+            QCoreApplication::processEvents();
+        }
+        QContextMenuEvent event(QContextMenuEvent::Mouse, QPoint(2, 2), target->mapToGlobal(QPoint(2, 2)));
+        QApplication::sendEvent(target, &event);
+        QCoreApplication::processEvents();
+        return bar_native->findChild<QMenu*>(QStringLiteral("statusBarVisibilityMenu"));
+    };
+    auto action_for = [](QMenu* menu, const char8_t* id) -> QAction* {
+        if (menu == nullptr) {
+            return nullptr;
+        }
+        const QString wanted = QString::fromUtf8(reinterpret_cast<const char*>(id));
+        for (QAction* action : menu->actions()) {
+            if (!action->isSeparator() && action->data().toString() == wanted) {
+                return action;
+            }
+        }
+        return nullptr;
+    };
+
+    // Right-clicking the empty bar area lists titled, offered items in logical order, grouped by side; the untitled
+    // item stays out of the menu. Every check reflects the default user-visible choice.
+    QMenu* menu = open_menu(bar_native);
+    ASSERT_NE(menu, nullptr);
+    ASSERT_EQ(menu->actions().size(), 4) << "Alpha, Beta, separator, Gamma";
+    EXPECT_TRUE(menu->actions()[2]->isSeparator());
+    QAction* alpha = action_for(menu, u8"test.menu.a");
+    QAction* beta  = action_for(menu, u8"test.menu.b");
+    QAction* gamma = action_for(menu, u8"test.menu.c");
+    ASSERT_NE(alpha, nullptr);
+    ASSERT_NE(beta, nullptr);
+    ASSERT_NE(gamma, nullptr);
+    EXPECT_EQ(action_for(menu, u8"test.menu.untitled"), nullptr);
+    EXPECT_EQ(alpha->text(), QStringLiteral("Alpha"));
+    EXPECT_TRUE(alpha->isChecked());
+    EXPECT_TRUE(beta->isChecked());
+    EXPECT_TRUE(gamma->isChecked());
+
+    // Offered availability gates menu listing: an item the producer withdrew does not appear until offered again.
+    bar->setItemVisible(left_b.get(), false);
+    menu = open_menu(bar_native);
+    ASSERT_NE(menu, nullptr);
+    EXPECT_NE(action_for(menu, u8"test.menu.a"), nullptr);
+    EXPECT_EQ(action_for(menu, u8"test.menu.b"), nullptr);
+    EXPECT_NE(action_for(menu, u8"test.menu.c"), nullptr);
+    bar->setItemVisible(left_b.get(), true);
+    menu = open_menu(bar_native);
+    ASSERT_NE(menu, nullptr);
+    alpha = action_for(menu, u8"test.menu.a");
+    beta  = action_for(menu, u8"test.menu.b");
+    gamma = action_for(menu, u8"test.menu.c");
+    ASSERT_NE(alpha, nullptr);
+    ASSERT_NE(beta, nullptr);
+    ASSERT_NE(gamma, nullptr);
+
+    // Toggling the menu action changes only the user's visibility choice; the item leaves the display but stays
+    // registered and owned by the bar. Reopening shows the unchecked state.
+    alpha->trigger();
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(alpha->isChecked());
+    EXPECT_FALSE(bar->isItemUserVisible(left_a.get()));
+    EXPECT_FALSE(bar->isItemVisible(left_a.get()));
+    EXPECT_EQ(bar->numItems(), 4);
+    EXPECT_FALSE(left_a->impl<QWidget>()->isVisible());
+    EXPECT_EQ(left_a->impl<QWidget>()->parentWidget(), bar_native);
+
+    menu = open_menu(left_b->impl<QWidget>());
+    ASSERT_NE(menu, nullptr);
+    alpha = action_for(menu, u8"test.menu.a");
+    beta  = action_for(menu, u8"test.menu.b");
+    ASSERT_NE(alpha, nullptr);
+    ASSERT_NE(beta, nullptr);
+    EXPECT_FALSE(alpha->isChecked());
+    EXPECT_TRUE(beta->isChecked());
+
+    // Owner availability is a separate channel: withdrawing and offering the item again never overrides the user's
+    // hide, and offering it cannot show it until the user checks it again.
+    bar->setItemVisible(left_a.get(), false);
+    bar->setItemVisible(left_a.get(), true);
+    EXPECT_FALSE(bar->isItemUserVisible(left_a.get()));
+    EXPECT_FALSE(bar->isItemVisible(left_a.get()));
+    EXPECT_FALSE(left_a->impl<QWidget>()->isVisible());
+
+    alpha->trigger();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(bar->isItemUserVisible(left_a.get()));
+    EXPECT_TRUE(bar->isItemVisible(left_a.get()));
+    EXPECT_TRUE(left_a->impl<QWidget>()->isVisible());
+
+    // Programmatic visibility alone still works on items without a menu title and does not alter user visibility.
+    bar->setItemVisible(untitled.get(), false);
+    EXPECT_FALSE(bar->isItemVisible(untitled.get()));
+    EXPECT_TRUE(bar->isItemUserVisible(untitled.get()));
+    bar->setItemVisible(untitled.get(), true);
+    EXPECT_TRUE(bar->isItemVisible(untitled.get()));
+
+    // Removal dismisses an open menu, drops the user choice, and a re-added item starts user-visible again.
+    bar->setItemUserVisible(left_b.get(), false);
+    QPointer<QMenu> stale_menu = open_menu(bar_native);
+    ASSERT_FALSE(stale_menu.isNull());
+    ASSERT_TRUE(bar->removeItem(left_b.get()));
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(stale_menu.isNull()) << "structural removal dismisses the stale visibility menu";
+    ASSERT_EQ(bar->addItem(left_b.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    EXPECT_TRUE(bar->isItemUserVisible(left_b.get()));
+    EXPECT_TRUE(bar->isItemVisible(left_b.get()));
+
+    // Right-clicking inside an item's content reaches the same bar menu through event propagation.
+    menu = open_menu(left_a->content()->impl<QWidget>());
+    ASSERT_NE(menu, nullptr);
+    EXPECT_NE(action_for(menu, u8"test.menu.a"), nullptr);
+    menu->close();
+    QCoreApplication::processEvents();
+
+    EXPECT_EQ(bar->removeItems(u8"test.menu"), 4);
+}
+
+// Width overflow keeps whole items, hides lower overflow priority first (ties hide later logical items first),
+// restores them in logical order when room returns, and never lets a single oversized item be squeezed.
+TEST_F(GuiTest, StatusBar_HidesLowestPriorityItemsWhenWidthRunsOutAndRestoresThem)
+{
+    QWidget host;
+    host.resize(1000, 80);
+    // Declared after host so the wrapper (which owns the native bar) is destroyed before its host, and every item is
+    // withdrawn before either dies.
+    guifw::StatusBar bar;
+    auto*             bar_native = bar.impl<QWidget>();
+    ASSERT_NE(bar_native, nullptr);
+    bar_native->setParent(&host);
+    bar_native->move(0, 0);
+    bar_native->resize(360, bar_native->height());
+    host.show();
+    bar_native->show();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(bar_native->width(), 360);
+
+    std::vector<std::unique_ptr<guifw::Control>> contents;
+    auto make_item = [&contents](const char8_t* id, guifw::StatusBarSide side, int width, int priority) {
+        auto item = std::make_unique<guifw::StatusBarItem>();
+        item->setId(id);
+        item->setTitle(id);
+        item->setSide(side);
+        item->setProvider(u8"test.overflow");
+        item->setOverflowPriority(priority);
+        auto* label = new QLabel();
+        label->setFixedWidth(width);
+        auto content = std::make_unique<guifw::Control>(label);
+        EXPECT_TRUE(item->setContent(content.get()));
+        contents.push_back(std::move(content));
+        return item;
+    };
+
+    // Natural cell width is label width + 12 px horizontal padding: 142 px. Two cells plus spacing fit the 360 px bar;
+    // three do not. A outranks the rest; B is the earliest logical entry among the equal-priority tie.
+    auto a = make_item(u8"test.overflow.a", guifw::StatusBarSide::Left, 130, 10);
+    auto b = make_item(u8"test.overflow.b", guifw::StatusBarSide::Left, 130, 0);
+    auto c = make_item(u8"test.overflow.c", guifw::StatusBarSide::Right, 130, 0);
+    auto d = make_item(u8"test.overflow.d", guifw::StatusBarSide::Right, 130, 0);
+    for (auto* item : { a.get(), b.get(), c.get(), d.get() }) {
+        ASSERT_EQ(bar.addItem(item, guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    }
+    QCoreApplication::processEvents();
+
+    EXPECT_TRUE(bar.isItemVisible(a.get()));
+    EXPECT_TRUE(bar.isItemVisible(b.get()));
+    EXPECT_FALSE(bar.isItemVisible(c.get()));
+    EXPECT_FALSE(bar.isItemVisible(d.get()));
+    EXPECT_EQ(bar.numItems(), 4);
+    EXPECT_TRUE(bar.isItemUserVisible(c.get())) << "width overflow does not change the user choice";
+    EXPECT_FALSE(c->impl<QWidget>()->isVisible());
+    EXPECT_EQ(c->impl<QWidget>()->parentWidget(), bar_native);
+    EXPECT_TRUE(a->impl<QWidget>()->isVisible());
+    EXPECT_TRUE(b->impl<QWidget>()->isVisible());
+    EXPECT_EQ(a->impl<QWidget>()->width(), a->impl<QWidget>()->sizeHint().width()) << "visible items are not squeezed";
+    EXPECT_EQ(b->impl<QWidget>()->width(), b->impl<QWidget>()->sizeHint().width());
+    const int ax = a->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x();
+    const int bx = b->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x();
+    EXPECT_LT(ax, bx);
+    EXPECT_LE(bx + b->impl<QWidget>()->width(), bar_native->width());
+
+    // A width change on an already overflow-hidden item triggers a fresh budget and decides whether it can return.
+    auto* c_label = qobject_cast<QLabel*>(c->content()->impl<QWidget>());
+    ASSERT_NE(c_label, nullptr);
+    c_label->setFixedWidth(40);
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(bar.isItemVisible(c.get()));
+    EXPECT_FALSE(bar.isItemVisible(d.get()));
+    c_label->setFixedWidth(130);
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(bar.isItemVisible(c.get()));
+    EXPECT_TRUE(bar.isItemVisible(a.get()));
+    EXPECT_TRUE(bar.isItemVisible(b.get()));
+
+    // A single item wider than the whole bar yields even at a higher priority; it is hidden instead of stretching or
+    // overlapping the bar, and the two fitting items stay shown.
+    auto too_wide = make_item(u8"test.overflow.wide", guifw::StatusBarSide::Left, 500, 100);
+    ASSERT_EQ(bar.addItem(too_wide.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(bar.isItemVisible(too_wide.get()));
+    EXPECT_FALSE(too_wide->impl<QWidget>()->isVisible());
+    EXPECT_TRUE(bar.isItemVisible(a.get()));
+    EXPECT_TRUE(bar.isItemVisible(b.get()));
+    ASSERT_TRUE(bar.removeItem(too_wide.get()));
+    QCoreApplication::processEvents();
+
+    // Giving the bar more room restores all four items at natural width and in logical order: left block A,B then
+    // right block C,D.
+    bar_native->resize(1000, bar_native->height());
+    QCoreApplication::processEvents();
+    ASSERT_EQ(bar_native->width(), 1000);
+    for (auto* item : { a.get(), b.get(), c.get(), d.get() }) {
+        EXPECT_TRUE(bar.isItemVisible(item));
+        EXPECT_TRUE(item->impl<QWidget>()->isVisible());
+        EXPECT_EQ(item->impl<QWidget>()->width(), item->impl<QWidget>()->sizeHint().width());
+    }
+    EXPECT_LT(a->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x(), b->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x());
+    EXPECT_LT(b->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x(), c->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x());
+    EXPECT_LT(c->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x(), d->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x());
+
+    // Shrinking again hides C,D; a content width change triggers the same budget recompute without a bar resize, and
+    // restoring the width brings the yielded item back.
+    bar_native->resize(360, bar_native->height());
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(bar.isItemVisible(a.get()));
+    EXPECT_TRUE(bar.isItemVisible(b.get()));
+    EXPECT_FALSE(bar.isItemVisible(c.get()));
+    EXPECT_FALSE(bar.isItemVisible(d.get()));
+    auto* a_label = qobject_cast<QLabel*>(a->content()->impl<QWidget>());
+    ASSERT_NE(a_label, nullptr);
+    a_label->setFixedWidth(250);
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(bar.isItemVisible(a.get()));
+    EXPECT_FALSE(bar.isItemVisible(b.get())) << "wider A leaves no room for B";
+    EXPECT_FALSE(bar.isItemVisible(c.get()));
+    a_label->setFixedWidth(130);
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(bar.isItemVisible(a.get()));
+    EXPECT_TRUE(bar.isItemVisible(b.get()));
+
+    // Removing B restores the next surviving entries: A (left) plus C (right, reinserted after being overflow-hidden),
+    // keeping the right zone right-aligned. Removing A lets D join C in right-side logical order.
+    ASSERT_TRUE(bar.removeItem(b.get()));
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(bar.isItemVisible(a.get()));
+    EXPECT_TRUE(bar.isItemVisible(c.get()));
+    EXPECT_FALSE(bar.isItemVisible(d.get()));
+    EXPECT_TRUE(c->impl<QWidget>()->isVisible());
+    EXPECT_EQ(c->impl<QWidget>()->width(), c->impl<QWidget>()->sizeHint().width());
+    EXPECT_LT(a->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x(), c->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x());
+    EXPECT_LE(c->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x() + c->impl<QWidget>()->width(), bar_native->width());
+
+    ASSERT_TRUE(bar.removeItem(a.get()));
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(bar.isItemVisible(c.get()));
+    EXPECT_TRUE(bar.isItemVisible(d.get()));
+    EXPECT_LT(c->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x(), d->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x());
+
+    ASSERT_TRUE(bar.removeItem(c.get()));
+    EXPECT_EQ(bar.removeItems(u8"test.overflow"), 1);
+    EXPECT_EQ(bar.numItems(), 0);
 }
 
 // NeedsDocument / NeedsView 是对**派发目标**的要求：目标没了，条目就灰显（但那不是持久化禁用）。

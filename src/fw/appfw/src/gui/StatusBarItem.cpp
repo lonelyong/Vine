@@ -19,12 +19,14 @@ constexpr int kItemHorizontalPadding = 6;
 } // namespace
 
 struct StatusBarItem::Impl : public ControlData {
-    String             id;
-    StatusBarItemRole  role     = StatusBarItemRole::None;
-    StatusBarSide      side     = StatusBarSide::Left;
-    String             provider;
-    QHBoxLayout*       layout   = nullptr;
-    Control*           content  = nullptr;
+    String            id;
+    StatusBarItemRole role              = StatusBarItemRole::None;
+    StatusBarSide     side              = StatusBarSide::Left;
+    String            provider;
+    String            title;
+    int               overflow_priority = 0;
+    QHBoxLayout*      layout            = nullptr;
+    Control*          content           = nullptr;
 };
 
 StatusBarItem::StatusBarItem()
@@ -86,6 +88,26 @@ void StatusBarItem::setProvider(const String& provider)
 String StatusBarItem::provider() const
 {
     return dptr()->provider;
+}
+
+void StatusBarItem::setTitle(const String& title)
+{
+    dptr()->title = title;
+}
+
+String StatusBarItem::title() const
+{
+    return dptr()->title;
+}
+
+void StatusBarItem::setOverflowPriority(int priority)
+{
+    dptr()->overflow_priority = priority;
+}
+
+int StatusBarItem::overflowPriority() const
+{
+    return dptr()->overflow_priority;
 }
 
 bool StatusBarItem::setContent(Control* content)

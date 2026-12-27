@@ -684,6 +684,10 @@
         <translation>插件</translation>
     </message>
     <message>
+        <source>Progress</source>
+        <translation>进度</translation>
+    </message>
+    <message>
         <source>Preparing the main window</source>
         <translation>正在准备主窗口</translation>
     </message>

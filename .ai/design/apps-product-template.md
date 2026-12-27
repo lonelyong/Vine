@@ -257,7 +257,7 @@ src/apps/<id>/
 | Dock panel | panel id (`<product>.dock.<name>`) | `DockPanelManager::createPanel` / `addPanel` on the window (a duplicate id, a missing window or an area that is not one side is refused) | `Widgets` | `removePanel` (a closing panel may veto), otherwise the window |
 | Ribbon tab | tab id (`<product>.tab.<name>`) | `RibbonBar` placement by id and role | `Widgets` | process lifetime |
 | Backstage page | role + provider id (`<product>`) | `Backstage::addPage` / `addItem` | `Widgets` | `removePages(provider)` at unload |
-| Status bar item | item id (`<product>.statusbar.<name>`) with role, side, provider (`<product>`) and one content `Control`; the framework's `SelectionDomains` ability feeds the shared selection presenter | `StatusBar::addItem(StatusBarItem*, placement)` on the window (`appfw-status-bar.md` 2.2-2.6); views that switch selection domains derive `gui::SelectionDomains` (`appfw-selection.md` 2.10) | `Widgets` | `removeItems(provider)` / `removeItem(item)` at unload, then delete item and content wrappers |
+| Status bar item | item id (`<product>.statusbar.<name>`) with translated title, role, side, provider (`<product>`), overflow priority and one content `Control`; the framework's `SelectionDomains` ability feeds the shared selection presenter | `StatusBar::addItem(StatusBarItem*, placement)` on the window (`appfw-status-bar.md` 2.2-2.12); views that switch selection domains derive `gui::SelectionDomains` (`appfw-selection.md` 2.10) | `Widgets` | `removeItems(provider)` / `removeItem(item)` at unload, then delete item and content wrappers |
 | Settings | item key | `ConfigRegistry::addItem` | every host | `removeItemsForPlugin(owner)` |
 | Translation catalogue | context id | `vn_add_translations` at build; the loader installs it before `load()` | every host | the loader, with the plugin |
 
@@ -506,7 +506,9 @@ states only what every product has, so one product's vocabulary never becomes pa
 - `C14` A product-owned contribution id carries the product id (`<product>.tab.<name>`, `<product>.dock.<name>`,
   `<product>.statusbar.<name>`, the Backstage provider `<product>`); a command name is the CLI grammar and stays
   unprefixed. A status bar item also sets its `provider` to the contributor id so unload withdraws it by
-  `removeItems(provider)`, and its `role`/`side` are declared before `addItem()` (`appfw-status-bar.md` 2.2-2.6).
+  `removeItems(provider)`, sets a translated `title` when it should appear in the user visibility menu, sets
+  `overflowPriority()` only when its survival under width pressure should differ from the default, and declares
+  `role`/`side` before `addItem()` (`appfw-status-bar.md` 2.2-2.12).
 
 ### 5.2 Requirements
 

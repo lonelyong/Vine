@@ -318,8 +318,8 @@ flowchart LR
 ### 2.11 One status presenter mirrors the current view's selection domain; selection stays view state (G1, G2, G4, G14)
 
 - **What**: the shared shell (`app_shell`) owns one `SelectionStatusPresenter`. It registers one left-side
-  `StatusBarItem` on the shell window's `statusBar()` with id `app_shell.statusbar.selection`, role
-  `StatusBarItemRole::Document` and provider `app_shell` (`appfw-status-bar.md` F4-F6), behind a Qt-free `Impl`
+  `StatusBarItem` on the shell window's `statusBar()` with id `app_shell.statusbar.selection`, translated title
+  `Selection`, role `StatusBarItemRole::Document` and provider `app_shell` (`appfw-status-bar.md` F4-F8), behind a Qt-free `Impl`
   (Pimpl). Its content is one composite widget holding the whole visible cluster, so placement, visibility,
   add/remove and provider withdrawal are atomic and no other status item can be inserted between its controls:
   - an **icon-only mode button** (22 x 22 px, flat transparent chrome until hovered/pressed/open) whose click opens a
@@ -332,8 +332,10 @@ flowchart LR
     as single-line plain text (elided at 280 px with the full text in a tooltip), hidden while the summary is empty.
   Both controls share the composite's `QHBoxLayout` (0 margins, 4 px spacing, vertical centring) inside one item
   cell; the mode button and summary label are vertically aligned and stay adjacent. The item registers hidden and is
-  shown whenever the bound view contributes at least one domain option or a non-empty summary; a summary-only view
-  shows the summary without a mode button, and a domains-only view shows the mode button without the label. The
+  shown whenever the bound view contributes at least one domain option or a non-empty summary (through the producer
+  availability channel `setItemVisible()`, so it never overrides a user hide made in the status bar's visibility
+  menu); a summary-only view shows the summary without a mode button, and a domains-only view shows the mode button
+  without the label. The
   presenter owns the item and composite content wrappers, destroys the item wrapper before the content wrapper, and
   app_shell's unload withdraws its status items with `removeItems("app_shell")` before the presenter deletes them.
   - The presenter binds the host through `GuiApplication::centralDocumentHost()` and follows
@@ -385,7 +387,8 @@ flowchart LR
   summary label are supplied as one composite content; the selection-domain command/script entry and a persisted
   preference remain future items (`../backlog/appfw-selection.md`). Removing the panel readouts and the product's
   dedicated signal, and adding the abilities, change product-private UI/headers and bump the plugin ABI for the new
-  cross-plugin interfaces (55u); the status-bar registration API change is `appfw-status-bar.md` 9.3. Option
+  cross-plugin interfaces (55u; the currently shared appfw plugin ABI is 56u with the status-bar visibility menu and
+  overflow, `appfw-status-bar.md` 9.3). Option
   labels/icons and count templates are built when the view constructs its table (current locale); a runtime language
   switch is not a consumer today (`G8`).
 

@@ -346,6 +346,7 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
     auto* item = selectionItem(*bar);
     ASSERT_NE(item, nullptr);
     EXPECT_EQ(bar->numItems(), 1) << "the selection cluster is one status item";
+    EXPECT_EQ(item->title(), vn::appfw::translate("app_shell", "Selection"));
     EXPECT_EQ(item->role(), StatusBarItemRole::Document);
     EXPECT_EQ(item->side(), StatusBarSide::Left);
     EXPECT_EQ(item->provider(), vn::String(u8"app_shell"));

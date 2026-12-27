@@ -13,8 +13,9 @@ VN_APPFWGUI_NS_BEGIN
  * @details
  * - The item is a `Control` wrapper around its own native container with one content slot (`setContent()` /
  *   `content()`): an item that needs several controls builds them inside one content `Control`.
- * - `id`, `role`, `side` and `provider` are read once by `StatusBar::addItem()`; changing them afterwards does not
- *   re-key, re-role or move the running entry. Set them before adding the item.
+ * - `id`, `role`, `side`, `provider`, `title` and `overflowPriority` are read once by `StatusBar::addItem()`; changing
+ *   them afterwards does not re-key, re-role, move, relabel or re-prioritise the running entry. Set them before adding
+ *   the item.
  * - `id` is an ASCII stable identity, unique among non-empty ids across both status-bar sides; an empty id is not
  *   addressable and takes no part in anchors or duplicate checks. `Control::name()` remains the widget name and is
  *   not the item identity.
@@ -31,7 +32,7 @@ class VN_APPFW_API StatusBarItem : public Control {
 
   public:
     /**
-     * @brief Creates an empty item; set id, role, side, provider and content before adding it.
+     * @brief Creates an empty item; set id, role, side, provider, title, overflowPriority and content before adding it.
      */
     StatusBarItem();
     ~StatusBarItem() override;
@@ -89,6 +90,49 @@ class VN_APPFW_API StatusBarItem : public Control {
      * @return The declared side; `StatusBarSide::Left` by default.
      */
     StatusBarSide side() const;
+
+    /**
+     * @brief Sets the human-readable title shown for this item in the status bar's visibility menu.
+     *
+     * @details
+     * - The title is UI text owned by the producer, so a product translates it before setting it. The bar never
+     *   translates item titles.
+     * - Read when the item is added, like every other item metadata field. An item with an empty title or an empty id
+     *   is not listed in the context menu, so it cannot be hidden or restored by the user; `setItemVisible()` still
+     *   controls it programmatically.
+     *
+     * @param title Translated display title, or empty to omit the item from the visibility menu.
+     */
+    void setTitle(const String& title);
+
+    /**
+     * @brief Returns the item's visibility-menu title.
+     *
+     * @return The title, or an empty string when none was set.
+     */
+    String title() const;
+
+    /**
+     * @brief Sets how strongly the item survives when the status bar runs out of horizontal room.
+     *
+     * @details
+     * - Overflow keeps whole items, never squeezes them: when the offered, user-visible items do not fit the bar
+     *   width, lower-priority items are hidden first. Higher values stay visible longer; the default is 0.
+     * - Ties consider earlier logical entries first, so equal-priority items keep their left-to-right precedence when
+     *   the width budget cannot fit all of them.
+     * - Read when the item is added, like every other metadata field. This is not placement order: `role()` and
+     *   `StatusBarPlacement` own where the item sits; the priority only chooses which items yield under space pressure.
+     *
+     * @param priority Survival priority; larger values survive longer.
+     */
+    void setOverflowPriority(int priority);
+
+    /**
+     * @brief Returns the item's overflow survival priority.
+     *
+     * @return The overflow priority; 0 by default.
+     */
+    int overflowPriority() const;
 
     /**
      * @brief Sets who contributes this item, for provider-based withdrawal on plugin unload.

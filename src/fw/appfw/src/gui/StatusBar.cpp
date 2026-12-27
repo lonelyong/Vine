@@ -1,10 +1,21 @@
-﻿#include <vine/appfw/gui/StatusBar.hpp>
+#include <vine/appfw/gui/StatusBar.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <memory>
 #include <utility>
 #include <vector>
 
+#include <QAction>
+#include <QContextMenuEvent>
+#include <QLayout>
+#include <QMargins>
+#include <QMenu>
+#include <QPointer>
 #include <QStatusBar>
+#include <QStyle>
+#include <QTimer>
 #include <QWidget>
 
 #include <vine/Exception.hpp>
@@ -17,27 +28,135 @@ VN_APPFWGUI_NS_BEGIN
 
 VN_OBJECT_META_IMPL(StatusBar, Control)
 
+namespace
+{
+
+/// Extra vertical room the status bar gives its font metrics: enough for a compact combo and the progress cluster.
+constexpr int kBarVerticalPadding = 14;
+
+/// Horizontal safety reserve at each end of the bar. QStatusBar's own item cells inset their content by a small
+/// style-dependent amount; reserving two pixels per end keeps the width budget conservative without measuring the
+/// private layout internals.
+constexpr int kBarEdgeReserve = 2;
+
+class StatusBarEventFilter final : public QObject {
+  public:
+    explicit StatusBarEventFilter(QObject* parent = nullptr)
+      : QObject(parent)
+    {}
+
+    std::function<bool(QObject*, QEvent*)> handler;
+
+  protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        return handler ? handler(watched, event) : false;
+    }
+};
+
+} // namespace
+
 struct StatusBar::Impl : public ControlData {
     /// One registered item with the metadata snapshot read at add time.
     struct Entry {
-        StatusBarItem*    item     = nullptr;
+        StatusBarItem*    item              = nullptr;
+        std::uint64_t     serial            = 0;
         String            id;
-        StatusBarItemRole role     = StatusBarItemRole::None;
-        StatusBarSide     side     = StatusBarSide::Left;
+        String            title;
+        StatusBarItemRole role              = StatusBarItemRole::None;
+        StatusBarSide     side              = StatusBarSide::Left;
         String            provider;
-        bool              visible  = true;
+        int               overflow_priority = 0;
+        bool              offered           = true;
+        bool              user_visible      = true;
+        bool              overflow_hidden   = false;
+        bool              shown_native      = false;
+
+        bool isEligible() const noexcept
+        {
+            return offered && user_visible;
+        }
+
+        bool shouldShow() const noexcept
+        {
+            return isEligible() && !overflow_hidden;
+        }
+
+        bool isMenuListable() const noexcept
+        {
+            return offered && !id.empty() && !title.empty();
+        }
     };
+
+    StatusBar*                            self               = nullptr;
+    QPointer<QStatusBar>                  native_bar;
+    QPointer<QMenu>                       context_menu;
+    std::unique_ptr<StatusBarEventFilter> event_filter;
+    std::uint64_t                         next_serial        = 1;
+    bool                                  relayouting        = false;
+    bool                                  relayout_pending   = false;
+    bool                                  relayout_scheduled = false;
 
     /// Logical order: the left block first, then the right block, each in resolved display order left to right.
     std::vector<Entry> items;
 
-    /// @return Number of entries on the left block (the vector is always left block then right block).
-    int leftCount() const noexcept
+    ~Impl() override
     {
-        const auto it = std::find_if(items.begin(), items.end(), [](const Entry& entry) { return entry.side != StatusBarSide::Left; });
-        return static_cast<int>(it - items.begin());
+        if (event_filter != nullptr) {
+            event_filter->handler = {};
+        }
     }
 
+    void attach(StatusBar* owner, QStatusBar* bar)
+    {
+        self                  = owner;
+        native_bar            = bar;
+        event_filter          = std::make_unique<StatusBarEventFilter>();
+        event_filter->handler = [this](QObject* watched, QEvent* event) { return handleEvent(watched, event); };
+        bar->installEventFilter(event_filter.get());
+        // QStatusBar hides/re-shows its normal widgets around transient messages on its own schedule; re-running the
+        // layout after its message handling keeps left-item visibility and overflow consistent with our state.
+        QObject::connect(bar, &QStatusBar::messageChanged, event_filter.get(), [this](const QString&) { scheduleRelayout(); });
+    }
+
+    bool handleEvent(QObject* watched, QEvent* event)
+    {
+        switch (event->type()) {
+            case QEvent::ContextMenu: {
+                auto* context = static_cast<QContextMenuEvent*>(event);
+                return showContextMenu(context->globalPos());
+            }
+            case QEvent::Resize:
+                if (watched == native_bar.data()) {
+                    relayout();
+                }
+                return false;
+            case QEvent::LayoutRequest:
+                scheduleRelayout();
+                return false;
+            case QEvent::Show:
+                if (watched == native_bar.data()) {
+                    relayout();
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    void scheduleRelayout()
+    {
+        if (relayout_scheduled || event_filter == nullptr) {
+            return;
+        }
+        relayout_scheduled = true;
+        QTimer::singleShot(0, event_filter.get(), [this] {
+            relayout_scheduled = false;
+            relayout();
+        });
+    }
+
+    /// @return Position of @p item in the logical entry list, or -1 when absent.
     int indexOf(const StatusBarItem* item) const noexcept
     {
         if (item == nullptr) {
@@ -49,6 +168,39 @@ struct StatusBar::Impl : public ControlData {
             }
         }
         return -1;
+    }
+
+    Entry* entryById(const String& id) noexcept
+    {
+        if (id.empty()) {
+            return nullptr;
+        }
+        for (Entry& entry : items) {
+            if (entry.id == id) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+
+    const Entry* entryById(const String& id) const noexcept
+    {
+        if (id.empty()) {
+            return nullptr;
+        }
+        for (const Entry& entry : items) {
+            if (entry.id == id) {
+                return &entry;
+            }
+        }
+        return nullptr;
+    }
+
+    /// @return Number of entries on the left block (the vector is always left block then right block).
+    int leftCount() const noexcept
+    {
+        const auto it = std::find_if(items.begin(), items.end(), [](const Entry& entry) { return entry.side != StatusBarSide::Left; });
+        return static_cast<int>(it - items.begin());
     }
 
     /**
@@ -87,69 +239,249 @@ struct StatusBar::Impl : public ControlData {
     }
 
     /**
-     * @brief Counts visible entries on one side before a logical side offset, for the native insertion index.
+     * @brief Returns the QStatusBar insertion index for the entry at @p logical_index.
      *
-     * @param entries     Current logical entries, left block first then right block.
-     * @param side        Side being inserted into.
-     * @param left_count  Number of left entries in @p entries.
-     * @param side_offset Position among the side's entries (possibly the side end).
-     * @return Number of visible same-side entries before @p side_offset.
+     * @details
+     * - Left entries index the normal-widget zone by the already-inserted left entries before them.
+     * - Right entries index the permanent-widget zone, whose insertion index in QStatusBar counts the inserted
+     *   normal widgets that precede the permanent block as well.
+     *
+     * @param logical_index Entry being inserted, with `shown_native == false`.
+     * @return Native insertion index for `insertWidget()` / `insertPermanentWidget()`.
      */
-    static int visibleBefore(const std::vector<Entry>& entries, const StatusBarSide side, const int left_count,
-                             const int side_offset)
+    int nativeInsertIndex(const int logical_index) const noexcept
     {
-        const int begin = side == StatusBarSide::Left ? 0 : left_count;
-        int       count = 0;
-        for (int offset = 0; offset < side_offset; ++offset) {
-            if (entries[static_cast<std::size_t>(begin + offset)].visible) {
-                ++count;
-            }
-        }
-        return count;
-    }
+        const Entry& entry      = items[static_cast<std::size_t>(logical_index)];
+        const int    left_count = leftCount();
+        const int    begin      = entry.side == StatusBarSide::Left ? 0 : left_count;
+        const int    side_offset = logical_index - begin;
+        int          index       = 0;
 
-    /// @return Number of visible left entries, which precede every permanent widget in QStatusBar's insertion index.
-    static int visibleLeftCount(const std::vector<Entry>& entries, const int left_count)
-    {
-        int count = 0;
-        for (int index = 0; index < left_count; ++index) {
-            if (entries[static_cast<std::size_t>(index)].visible) {
-                ++count;
+        for (int offset = 0; offset < side_offset; ++offset) {
+            if (items[static_cast<std::size_t>(begin + offset)].shown_native) {
+                ++index;
             }
         }
-        return count;
+        if (entry.side == StatusBarSide::Right) {
+            for (int i = 0; i < left_count; ++i) {
+                if (items[static_cast<std::size_t>(i)].shown_native) {
+                    ++index;
+                }
+            }
+        }
+        return index;
     }
 
     /**
-     * @brief Returns the QStatusBar insertion index for a side position.
+     * @brief Recomputes the overflow set from the current bar width and the natural width of every candidate.
      *
      * @details
-     * - Left entries index the normal-widget zone by the visible same-side entries before them.
-     * - Right entries index the permanent-widget zone, whose insertion index in QStatusBar counts the visible normal
-     *   widgets that precede the permanent block as well.
+     * - Only items that are offered and user-visible compete for room. Candidates are considered in descending
+     *   overflow priority and then ascending logical order; a candidate joins the visible set only when its full
+     *   natural width fits in the remaining budget. Items are therefore kept whole and never squeezed.
+     * - A single item wider than the bar is hidden too, so the bar can never demand more width than the window has.
      *
-     * @param entries     Current logical entries, left block first then right block.
-     * @param side        Side being inserted into.
-     * @param left_count  Number of left entries in @p entries.
-     * @param side_offset Position among the side's entries (possibly the side end).
-     * @return Native insertion index for `insertWidget()` / `insertPermanentWidget()`.
+     * @param bar Native status bar whose current width is the budget.
      */
-    static int nativeInsertIndex(const std::vector<Entry>& entries, const StatusBarSide side, const int left_count,
-                                 const int side_offset)
+    void applyOverflow(const QStatusBar& bar)
     {
-        int index = visibleBefore(entries, side, left_count, side_offset);
-        if (side == StatusBarSide::Right) {
-            index += visibleLeftCount(entries, left_count);
+        std::vector<int> candidates;
+        candidates.reserve(items.size());
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            if (items[i].isEligible() && items[i].item->impl<QWidget>() != nullptr) {
+                candidates.push_back(static_cast<int>(i));
+            }
         }
-        return index;
+
+        std::sort(candidates.begin(), candidates.end(), [this](const int left, const int right) {
+            const Entry& a = items[static_cast<std::size_t>(left)];
+            const Entry& b = items[static_cast<std::size_t>(right)];
+            if (a.overflow_priority != b.overflow_priority) {
+                return a.overflow_priority > b.overflow_priority;
+            }
+            return left < right;
+        });
+
+        // QStatusBar's outer layout wraps the horizontal item layout; the item spacing is the style's horizontal layout
+        // spacing (read from the style rather than from the outer layout, whose spacing is vertical on some styles).
+        int spacing = 0;
+        if (const QStyle* style = bar.style(); style != nullptr) {
+            spacing = std::max(0, style->pixelMetric(QStyle::PM_LayoutHorizontalSpacing, nullptr, &bar));
+        }
+        int margins = 0;
+        if (const QLayout* layout = bar.layout(); layout != nullptr) {
+            const QMargins m = layout->contentsMargins();
+            margins         = m.left() + m.right();
+        }
+        const int available = std::max(0, bar.width() - margins - 2 * kBarEdgeReserve);
+
+        std::vector<bool> keep(items.size(), false);
+        int               used  = 0;
+        int               kept  = 0;
+        for (const int index : candidates) {
+            auto* native = items[static_cast<std::size_t>(index)].item->impl<QWidget>();
+            if (native == nullptr) {
+                continue;
+            }
+            const int natural = std::max(native->sizeHint().width(), native->minimumSizeHint().width());
+            const int needed  = natural + (kept > 0 ? spacing : 0);
+            if (used + needed <= available) {
+                keep[static_cast<std::size_t>(index)] = true;
+                used += needed;
+                ++kept;
+            }
+        }
+
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            items[i].overflow_hidden = items[i].isEligible() && !keep[i];
+        }
+    }
+
+    void relayout()
+    {
+        if (self == nullptr) {
+            return;
+        }
+        if (relayouting) {
+            relayout_pending = true;
+            return;
+        }
+
+        relayouting = true;
+        do {
+            relayout_pending = false;
+            if (QStatusBar* bar = native_bar.data(); bar != nullptr) {
+                if (bar->isVisible() && bar->width() > 0) {
+                    applyOverflow(*bar);
+                }
+                else {
+                    for (Entry& entry : items) {
+                        entry.overflow_hidden = false;
+                    }
+                }
+                syncNative(*bar);
+            }
+        } while (relayout_pending);
+        relayouting = false;
+    }
+
+    void dismissContextMenu()
+    {
+        if (context_menu != nullptr) {
+            context_menu->close();
+        }
+    }
+
+    void syncNative(QStatusBar& bar)
+    {
+        // Hide first, then insert in logical order; nativeInsertIndex() uses the already-inserted state so every
+        // re-entry lands at its logical position after the hide pass.
+        for (Entry& entry : items) {
+            if (entry.shown_native && !entry.shouldShow()) {
+                if (auto* native = entry.item->impl<QWidget>(); native != nullptr) {
+                    bar.removeWidget(native);
+                    // QStatusBar::removeWidget removes the layout item, not the widget's ownership; keep the bar the
+                    // container's parent when Qt did not already.
+                    if (native->parentWidget() != &bar) {
+                        native->setParent(&bar);
+                    }
+                    native->hide();
+                }
+                entry.shown_native = false;
+            }
+        }
+
+        for (std::size_t i = 0; i < items.size(); ++i) {
+            Entry& entry = items[i];
+            if (entry.shown_native || !entry.shouldShow()) {
+                continue;
+            }
+            auto* native = entry.item->impl<QWidget>();
+            if (native == nullptr) {
+                continue;
+            }
+            const int index = nativeInsertIndex(static_cast<int>(i));
+            if (entry.side == StatusBarSide::Left) {
+                bar.insertWidget(index, native);
+            }
+            else {
+                bar.insertPermanentWidget(index, native);
+            }
+            entry.shown_native = true;
+        }
+
+        // A transient message owns the left normal-widget zone and hides left items until it clears. Apply container
+        // visibility explicitly after every sync so an item reinserted during the message, or hidden by Qt while the
+        // message was shown, becomes visible again when the message clears.
+        const bool message_active = !bar.currentMessage().isEmpty();
+        for (const Entry& entry : items) {
+            if (!entry.shown_native) {
+                continue;
+            }
+            if (auto* native = entry.item->impl<QWidget>(); native != nullptr) {
+                native->setVisible(!(entry.side == StatusBarSide::Left && message_active));
+            }
+        }
+    }
+
+    bool showContextMenu(const QPoint& global_pos)
+    {
+        QStatusBar* bar = native_bar.data();
+        if (bar == nullptr) {
+            return false;
+        }
+
+        std::vector<const Entry*> left_entries;
+        std::vector<const Entry*> right_entries;
+        for (const Entry& entry : items) {
+            if (!entry.isMenuListable()) {
+                continue;
+            }
+            (entry.side == StatusBarSide::Left ? left_entries : right_entries).push_back(&entry);
+        }
+        if (left_entries.empty() && right_entries.empty()) {
+            return false;
+        }
+
+        dismissContextMenu();
+        auto* menu = new QMenu(bar);
+        menu->setObjectName(QStringLiteral("statusBarVisibilityMenu"));
+        menu->setAttribute(Qt::WA_DeleteOnClose, true);
+        context_menu = menu;
+
+        const auto add_actions = [this, menu](const std::vector<const Entry*>& entries) {
+            for (const Entry* entry : entries) {
+                QAction* action = menu->addAction(vn::appfw::detail::toQString(entry->title));
+                action->setCheckable(true);
+                action->setChecked(entry->user_visible);
+                action->setData(vn::appfw::detail::toQString(entry->id));
+                const String        id     = entry->id;
+                const std::uint64_t serial = entry->serial;
+                // The event filter is the connection context, so a menu that outlives the bar wrapper cannot call
+                // into a destroyed StatusBar. The serial rejects a stale action after the item was removed and an
+                // item with the same id was registered again.
+                QObject::connect(action, &QAction::triggered, event_filter.get(), [this, id, serial](const bool checked) {
+                    const Entry* current = entryById(id);
+                    if (self != nullptr && current != nullptr && current->serial == serial) {
+                        self->setItemUserVisible(current->item, checked);
+                    }
+                });
+            }
+        };
+
+        add_actions(left_entries);
+        if (!left_entries.empty() && !right_entries.empty()) {
+            menu->addSeparator();
+        }
+        add_actions(right_entries);
+
+        menu->popup(global_pos);
+        return true;
     }
 };
 
 namespace
 {
-
-/// Extra vertical room the status bar gives its font metrics: enough for a compact combo and the progress cluster.
-constexpr int kBarVerticalPadding = 14;
 
 /**
  * @brief Applies the bar's fixed presentation: stable row height, no size grip, and a hairline separator.
@@ -178,6 +510,7 @@ StatusBar::StatusBar()
 {
     if (auto* sb = impl<QStatusBar>()) {
         configureNativeBar(sb);
+        dptr()->attach(this, sb);
     }
 }
 
@@ -187,6 +520,7 @@ StatusBar::StatusBar(UIElement* parent)
     auto* sb = impl<QStatusBar>();
     if (sb != nullptr) {
         configureNativeBar(sb);
+        dptr()->attach(this, sb);
     }
 
     // Attach to the parent widget if provided
@@ -201,6 +535,9 @@ StatusBar::~StatusBar()
 {
     // d is deleted by UIElement. Wrappers stay caller-owned: containers are destroyed by the native bar, and each
     // wrapper's owns-native flag was cleared at add time.
+    if (auto* data = dptr(); data != nullptr && data->event_filter != nullptr) {
+        data->event_filter->handler = {};
+    }
 }
 
 void StatusBar::showMessage(const String& msg, int timeout_ms)
@@ -216,7 +553,7 @@ StatusBarPlaceResult StatusBar::addItem(StatusBarItem* item, const StatusBarPlac
     VN_CHECK_NULL_THROW(item)
 
     auto* data = dptr();
-    auto* sb   = impl<QStatusBar>();
+    auto* sb   = data->native_bar.data();
 
     // Refusals are decided before any native change, in the fixed precedence: AlreadyAdded, DuplicateId,
     // MissingContent, InvalidAnchor (appfw-status-bar.md 2.4).
@@ -300,44 +637,54 @@ StatusBarPlaceResult StatusBar::addItem(StatusBarItem* item, const StatusBarPlac
     }
 
     const int logical_index = begin + side_offset;
-    const int native_index  = Impl::nativeInsertIndex(data->items, side, left_count, side_offset);
 
     Impl::Entry entry;
-    entry.item     = item;
-    entry.id       = id;
-    entry.role     = role;
-    entry.side     = side;
-    entry.provider = item->provider();
-    entry.visible  = true;
+    entry.item              = item;
+    entry.serial            = data->next_serial++;
+    entry.id                = id;
+    entry.title             = item->title();
+    entry.role              = role;
+    entry.side              = side;
+    entry.provider          = item->provider();
+    entry.overflow_priority = item->overflowPriority();
+    entry.offered           = true;
+    entry.user_visible      = true;
+    entry.overflow_hidden   = false;
+    entry.shown_native      = false;
 
+    data->dismissContextMenu();
     data->items.insert(data->items.begin() + logical_index, std::move(entry));
 
-    // The bar owns the native container from now on; the wrapper must not delete it again.
+    // The bar owns the native container from now on; the wrapper must not delete it again. Parent it before the first
+    // relayout so an item that is overflow-hidden immediately is still owned and destroyed with the bar, not leaked.
     item->setOwnsImpl(false);
-    if (side == StatusBarSide::Left) {
-        sb->insertWidget(native_index, native);
+    native->setParent(sb);
+    native->hide();
+    if (data->event_filter != nullptr) {
+        native->installEventFilter(data->event_filter.get());
     }
-    else {
-        sb->insertPermanentWidget(native_index, native);
-    }
-    native->show();
+    data->relayout();
 
     return { status, logical_index };
 }
 
 bool StatusBar::removeItem(StatusBarItem* item)
 {
-    auto* data = dptr();
+    auto*     data  = dptr();
     const int index = data->indexOf(item);
     if (index < 0) {
         return false;
     }
 
+    data->dismissContextMenu();
     Impl::Entry entry = std::move(data->items[static_cast<std::size_t>(index)]);
     data->items.erase(data->items.begin() + index);
 
     if (auto* native = entry.item->impl<QWidget>(); native != nullptr) {
-        if (auto* sb = impl<QStatusBar>()) {
+        if (data->event_filter != nullptr) {
+            native->removeEventFilter(data->event_filter.get());
+        }
+        if (auto* sb = data->native_bar.data(); sb != nullptr) {
             sb->removeWidget(native);
         }
         native->hide();
@@ -346,6 +693,7 @@ bool StatusBar::removeItem(StatusBarItem* item)
 
     // The wrapper owns its container again and can delete it (destroying the container and its content widget).
     entry.item->setOwnsImpl(true);
+    data->relayout();
     return true;
 }
 
@@ -373,15 +721,8 @@ int StatusBar::removeItems(const String& provider)
 
 StatusBarItem* StatusBar::findItem(const String& id) const
 {
-    if (id.empty()) {
-        return nullptr;
-    }
-    for (const Impl::Entry& entry : dptr()->items) {
-        if (entry.id == id) {
-            return entry.item;
-        }
-    }
-    return nullptr;
+    const Impl::Entry* entry = dptr()->entryById(id);
+    return entry != nullptr ? entry->item : nullptr;
 }
 
 StatusBarItem* StatusBar::findItem(StatusBarItemRole role) const
@@ -413,60 +754,46 @@ StatusBarItem* StatusBar::itemAt(int index) const
 
 void StatusBar::setItemVisible(StatusBarItem* item, bool visible)
 {
-    auto* data = dptr();
+    auto*     data  = dptr();
     const int index = data->indexOf(item);
     if (index < 0) {
         return;
     }
 
     auto& entry = data->items[static_cast<std::size_t>(index)];
-    if (entry.visible == visible) {
+    if (entry.offered == visible) {
+        return;
+    }
+    entry.offered = visible;
+    data->relayout();
+}
+
+void StatusBar::setItemUserVisible(StatusBarItem* item, bool visible)
+{
+    auto*     data  = dptr();
+    const int index = data->indexOf(item);
+    if (index < 0) {
         return;
     }
 
-    auto* sb     = impl<QStatusBar>();
-    auto* native = entry.item->impl<QWidget>();
-
-    if (!visible) {
-        entry.visible = false;
-        if (native != nullptr) {
-            if (sb != nullptr) {
-                sb->removeWidget(native);
-                // QStatusBar::removeWidget removes the layout item, not the widget's ownership; keep the bar the
-                // container's parent when Qt did not already.
-                if (native->parentWidget() != sb) {
-                    native->setParent(sb);
-                }
-            }
-            native->hide();
-        }
+    auto& entry = data->items[static_cast<std::size_t>(index)];
+    if (entry.user_visible == visible) {
         return;
     }
+    entry.user_visible = visible;
+    data->relayout();
+}
 
-    entry.visible = true;
-    if (native == nullptr) {
-        return;
-    }
-
-    const int left_count   = data->leftCount();
-    const int begin        = entry.side == StatusBarSide::Left ? 0 : left_count;
-    const int native_index = Impl::nativeInsertIndex(data->items, entry.side, left_count, index - begin);
-
-    if (sb != nullptr) {
-        if (entry.side == StatusBarSide::Left) {
-            sb->insertWidget(native_index, native);
-        }
-        else {
-            sb->insertPermanentWidget(native_index, native);
-        }
-    }
-    native->show();
+bool StatusBar::isItemUserVisible(const StatusBarItem* item) const
+{
+    const int index = dptr()->indexOf(item);
+    return index >= 0 && dptr()->items[static_cast<std::size_t>(index)].user_visible;
 }
 
 bool StatusBar::isItemVisible(const StatusBarItem* item) const
 {
     const int index = dptr()->indexOf(item);
-    return index >= 0 && dptr()->items[static_cast<std::size_t>(index)].visible;
+    return index >= 0 && dptr()->items[static_cast<std::size_t>(index)].shouldShow();
 }
 
 inline auto StatusBar::dptr() -> Impl*

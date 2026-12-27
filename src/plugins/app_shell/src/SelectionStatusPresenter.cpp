@@ -129,6 +129,7 @@ struct SelectionStatusPresenter::Impl {
         // The composite content wrapper is declared before the item wrapper so the item wrapper is destroyed first.
         item_ = std::make_unique<vn::appfw::gui::StatusBarItem>();
         item_->setId(u8"app_shell.statusbar.selection");
+        item_->setTitle(vn::appfw::translate("app_shell", "Selection"));
         item_->setRole(vn::appfw::gui::StatusBarItemRole::Document);
         item_->setSide(vn::appfw::gui::StatusBarSide::Left);
         item_->setProvider(u8"app_shell");

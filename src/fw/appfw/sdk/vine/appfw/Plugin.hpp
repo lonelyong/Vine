@@ -353,6 +353,13 @@
  * else the file suffix, with no suffix fallback for a recorded format that no longer resolves). The two struct layouts
  * changed, so every plugin is rebuilt.
  *
+ * 56u: the status bar gains a user visibility menu, visibility state and width-aware overflow. `StatusBarItem` gains
+ * `title()` / `setTitle()` (the translated label shown in the right-click visibility menu; empty omits the item from
+ * the menu) and `overflowPriority()` / `setOverflowPriority()` (higher survives longer when the bar runs out of width);
+ * both are read when the item is added. `StatusBar` gains `setItemUserVisible()` / `isItemUserVisible()` (the user's
+ * visibility choice, separate from the programmatic `setItemVisible()` availability flag; `isItemVisible()` now
+ * answers effective visibility). The public item/bar layouts changed, so every plugin is rebuilt.
+ *
  * 55u: `gui::SelectionSummary` (`SelectionSummary.hpp`) is added as the view ability that reports the current
  * selection's display summary and change event to the shared status presenter; views implementing it gain the new
  * cross-plugin vtable/event, so every plugin is rebuilt.
@@ -388,7 +395,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 55u
+#define VN_APPFW_PLUGIN_ABI_VERSION 56u
 
 VN_APPFW_NS_BEGIN
 

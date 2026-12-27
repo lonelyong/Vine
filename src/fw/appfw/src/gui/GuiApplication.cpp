@@ -455,6 +455,7 @@ void GuiApplication::createWindows(const SplashConfig& splash)
         auto presenter = std::make_unique<ProgressPresenter>();
         auto item      = std::make_unique<StatusBarItem>();
         item->setId(u8"appfw.statusbar.progress");
+        item->setTitle(vn::appfw::translate("appfw", "Progress"));
         item->setRole(StatusBarItemRole::Activity);
         item->setSide(StatusBarSide::Left);
         item->setProvider(u8"appfw");
