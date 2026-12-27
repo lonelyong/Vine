@@ -501,7 +501,10 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   appends). `GuiApplicationData` keeps the progress item/presenter wrappers until after the main window and status bar
   are destroyed. The bar's row height is fixed from its font metrics (`font height + 14 px`), so adding/hiding/removing
   items never resizes the bar or moves the central area; each `StatusBarItem` container keeps 6 px horizontal padding,
-  zero vertical inset and vertically centres its content. Do not derive bar height from the tallest item.
+  zero vertical inset and vertically centres its content. One user-facing cluster (e.g. selection mode button +
+  summary readout) is ONE `StatusBarItem` whose content is a composite control; never split a cluster across sibling
+  items because side/placement/visibility/add-remove are item-level (the selection cluster is ONE left-side item,
+  `app_shell.statusbar.selection`). Do not derive bar height from the tallest item.
   The progress cluster is the first left-side item and reads slim square-cornered track (108 x 10 px, no border
   radius on track or chunk, no text painted on the chunk), fixed-width percentage readout (right-aligned, blank but
   space-reserved while indeterminate), close-glyph cancel control (18 x 18 px palette-painted glyph with translated
@@ -534,18 +537,20 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   readouts are gone (panels keep tree/visibility; Mesh keeps size). `CentralDocumentHost::currentViewChanged`
   carries `CurrentViewEventArgs::view()` and is not replayed (read `currentView()` once after connecting); closing the
   current document announces null before `closed` destroys the view. `app_shell`'s `SelectionStatusPresenter` owns
-  two `StatusBarItem`s (both role `Document`, provider `app_shell`, Qt-free Pimpl): the left-side
-  `app_shell.statusbar.selection_summary` (`QLabel` `selectionSummary`, hidden when empty, elided at 280 px) and the
-  right-side `app_shell.statusbar.selection_mode` (icon-only `QToolButton` `selectionModeButton`, 22 x 22,
-  InstantPopup, `::menu-indicator` suppressed to `image: none`/0 width so no arrow and the icon stays centred) opening
-  a `QMenu` of option icon+label checkable actions (NO combobox). The button mirrors the active option icon/tooltip
-  (fallback `:/icons/select_mode.svg`), the menu checks the active id, user picks call the ability, external changes
-  mirror silently, refused picks re-mirror; summary changes update the left label. The presenter probes both
-  abilities independently: the mode item is hidden without domain options, the summary item when empty (each item
-  shows only for its own content, so a summary-only view contributes status without a mode button). Both items are
-  registered hidden until content exists; unload withdraws via `StatusBar::removeItems("app_shell")` before deleting
-  wrappers. Teardown guards the native bar with `QPointer<QWidget>` (window destroyed first or an item removed
-  externally then window destroyed) before dereferencing the borrowed `StatusBar*`.
+  ONE left-side `StatusBarItem` (`app_shell.statusbar.selection`, role `Document`, provider `app_shell`, Qt-free
+  Pimpl) whose composite content is a `QWidget`/`QHBoxLayout` (0 margins, 4 px spacing, vertical centring) holding
+  the icon-only mode button (`QToolButton` `selectionModeButton`, 22 x 22, InstantPopup, `::menu-indicator` and
+  `::menu-button` suppressed to no arrow/0 width so the icon stays centred; popup `QMenu` of option icon+label
+  checkable actions, NO combobox) immediately followed by the plain `QLabel` `selectionSummary` (hidden when empty,
+  elided at 280 px, full tooltip). One item keeps the cluster atomic: other status items can never be inserted
+  between them and placement/visibility/withdrawal act on the whole unit. The button mirrors the active option
+  icon/tooltip (fallback `:/icons/select_mode.svg`), the menu checks the active id, user picks call the ability,
+  external changes mirror silently, refused picks re-mirror; summary changes update the label. The presenter probes
+  both abilities independently: the item is hidden when neither options nor summary exist; without domain options
+  only the mode button hides (summary-only view), without summary only the label hides; the item is registered
+  hidden until content exists. Unload withdraws via `StatusBar::removeItems("app_shell")` before deleting wrappers.
+  Teardown guards the native bar with `QPointer<QWidget>` (window destroyed first or the item removed externally then
+  window destroyed) before dereferencing the borrowed `StatusBar*`.
 
 ## Dock panels
 

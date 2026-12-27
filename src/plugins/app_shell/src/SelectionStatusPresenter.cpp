@@ -4,6 +4,7 @@
 
 #include <QAction>
 #include <QFontMetrics>
+#include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
 #include <QMenu>
@@ -37,6 +38,8 @@ namespace
 constexpr int kModeButtonSizePx = 22;
 /// Glyph size inside the mode button.
 constexpr int kModeIconSizePx = 16;
+/// Horizontal gap between the mode button and the summary label inside the cluster.
+constexpr int kSummarySpacingPx = 4;
 /// Widest selection-summary text before it is elided; the full text stays in the tooltip.
 constexpr int kSummaryMaxWidthPx = 280;
 
@@ -58,12 +61,6 @@ QIcon fallbackModeIcon()
 } // namespace
 
 struct SelectionStatusPresenter::Impl {
-    /// One registered status item together with the content wrapper that owns its native widget.
-    struct Slot {
-        std::unique_ptr<vn::appfw::gui::Control>       content;
-        std::unique_ptr<vn::appfw::gui::StatusBarItem> item;
-    };
-
     Impl(vn::appfw::gui::MainWindow& window, vn::appfw::gui::CentralDocumentHost* host)
       : status_bar_(window.statusBar())
     {
@@ -72,15 +69,22 @@ struct SelectionStatusPresenter::Impl {
         }
         status_bar_native_ = status_bar_->impl<QWidget>();
 
-        auto  mode_content    = std::make_unique<vn::appfw::gui::Control>(new QToolButton());
-        auto* button          = mode_content->impl<QToolButton>();
-        auto  summary_content = std::make_unique<vn::appfw::gui::Control>(new QLabel());
-        auto* label           = summary_content->impl<QLabel>();
-        if (button == nullptr || label == nullptr) {
+        content_ = std::make_unique<vn::appfw::gui::Control>(new QWidget());
+        auto* widget = content_->impl<QWidget>();
+        if (widget == nullptr) {
+            content_.reset();
+            status_bar_ = nullptr;
             return;
         }
 
-        mode_button_ = button;
+        // One content widget holds the whole cluster: the mode button and the summary label share one item cell,
+        // so placement, visibility and removal are atomic and other items can never be inserted between them.
+        auto* layout = new QHBoxLayout(widget);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(kSummarySpacingPx);
+        layout->setAlignment(Qt::AlignVCenter);
+
+        mode_button_ = new QToolButton(widget);
         mode_button_->setObjectName(QStringLiteral("selectionModeButton"));
         mode_button_->setToolButtonStyle(Qt::ToolButtonIconOnly);
         mode_button_->setPopupMode(QToolButton::InstantPopup);
@@ -89,6 +93,7 @@ struct SelectionStatusPresenter::Impl {
         mode_button_->setIconSize(QSize(kModeIconSizePx, kModeIconSizePx));
         mode_button_->setToolTip(baseTooltip());
         mode_button_->setAccessibleName(baseTooltip());
+        layout->addWidget(mode_button_, 0, Qt::AlignVCenter);
 
         menu_ = new QMenu(mode_button_);
         mode_button_->setMenu(menu_);
@@ -98,12 +103,14 @@ struct SelectionStatusPresenter::Impl {
             }
         });
 
-        summary_label_ = label;
+        summary_label_ = new QLabel(widget);
         summary_label_->setObjectName(QStringLiteral("selectionSummary"));
         summary_label_->setTextFormat(Qt::PlainText);
         summary_label_->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+        summary_label_->setFixedHeight(kModeButtonSizePx);
         summary_label_->setMaximumWidth(kSummaryMaxWidthPx);
         summary_label_->setVisible(false);
+        layout->addWidget(summary_label_, 0, Qt::AlignVCenter);
 
         // Flat status-bar chrome: the mode button is transparent until hovered/pressed/open and draws no menu-
         // indicator arrow (the indicator would be a stray white caret and would push the glyph off-centre); the
@@ -119,16 +126,33 @@ struct SelectionStatusPresenter::Impl {
           " border-color: palette(highlight); background-color: rgba(127, 127, 127, 28); }"));
         summary_label_->setStyleSheet(QStringLiteral("QLabel#selectionSummary { color: palette(window-text); }"));
 
-        if (!registerSlot(mode_, u8"app_shell.statusbar.selection_mode", vn::appfw::gui::StatusBarSide::Right,
-                          std::move(mode_content)) ||
-            !registerSlot(summary_, u8"app_shell.statusbar.selection_summary", vn::appfw::gui::StatusBarSide::Left,
-                          std::move(summary_content))) {
-            removeRegisteredItems();
-            resetSlots();
+        // The composite content wrapper is declared before the item wrapper so the item wrapper is destroyed first.
+        item_ = std::make_unique<vn::appfw::gui::StatusBarItem>();
+        item_->setId(u8"app_shell.statusbar.selection");
+        item_->setRole(vn::appfw::gui::StatusBarItemRole::Document);
+        item_->setSide(vn::appfw::gui::StatusBarSide::Left);
+        item_->setProvider(u8"app_shell");
+
+        if (!item_->setContent(content_.get())) {
+            item_.reset();
+            content_.reset();
             status_bar_ = nullptr;
             return;
         }
 
+        const vn::appfw::gui::StatusBarPlaceResult placed =
+          status_bar_->addItem(item_.get(), vn::appfw::gui::StatusBarPlacement::append());
+        if (placed.status != vn::appfw::gui::StatusBarPlaceStatus::Placed &&
+            placed.status != vn::appfw::gui::StatusBarPlaceStatus::PlacedByFallback) {
+            VN_LOGW("app_shell: the selection status item was refused (status {})", static_cast<int>(placed.status));
+            item_.reset();
+            content_.reset();
+            status_bar_ = nullptr;
+            return;
+        }
+
+        // Registered hidden until a bound view contributes a mode list or selection summary.
+        status_bar_->setItemVisible(item_.get(), false);
         updateVisibility();
 
         if (host == nullptr) {
@@ -148,70 +172,18 @@ struct SelectionStatusPresenter::Impl {
         summary_ability_ = nullptr;
 
         // The window/status bar may already be gone (a host may tear its window down before unloading the plugin,
-        // and an item may have been removed earlier): the native bar guard and each item container must still be
-        // alive before the borrowed status-bar wrapper is dereferenced.
-        removeRegisteredItems();
-        // Each Slot destroys its item wrapper before its content wrapper (member declaration order).
+        // and the item may have been removed earlier): both the native bar guard and the item container must still
+        // be alive before the borrowed status-bar wrapper is dereferenced.
+        if (status_bar_ != nullptr && !status_bar_native_.isNull() && item_ != nullptr && item_->impl() != nullptr) {
+            static_cast<void>(status_bar_->removeItem(item_.get()));
+        }
+        // Member destruction releases the item wrapper before the content wrapper (declaration order).
     }
 
     bool isAttached() const
     {
-        return status_bar_ != nullptr && mode_.content != nullptr && mode_.item != nullptr &&
-               summary_.content != nullptr && summary_.item != nullptr && mode_.item->impl() != nullptr &&
-               summary_.item->impl() != nullptr && mode_.content->impl() != nullptr &&
-               summary_.content->impl() != nullptr && mode_button_ != nullptr && menu_ != nullptr &&
-               summary_label_ != nullptr;
-    }
-
-    bool registerSlot(Slot& slot, const char8_t* id, vn::appfw::gui::StatusBarSide side,
-                      std::unique_ptr<vn::appfw::gui::Control> content)
-    {
-        if (status_bar_ == nullptr || content == nullptr) {
-            return false;
-        }
-        auto item = std::make_unique<vn::appfw::gui::StatusBarItem>();
-        item->setId(id);
-        item->setRole(vn::appfw::gui::StatusBarItemRole::Document);
-        item->setSide(side);
-        item->setProvider(u8"app_shell");
-        if (!item->setContent(content.get())) {
-            return false;
-        }
-        const vn::appfw::gui::StatusBarPlaceResult placed =
-          status_bar_->addItem(item.get(), vn::appfw::gui::StatusBarPlacement::append());
-        if (placed.status != vn::appfw::gui::StatusBarPlaceStatus::Placed &&
-            placed.status != vn::appfw::gui::StatusBarPlaceStatus::PlacedByFallback) {
-            const vn::String item_id = id;
-            VN_LOGW("app_shell: the selection status item '{}' was refused (status {})", item_id.std_str_view(),
-                    static_cast<int>(placed.status));
-            return false;
-        }
-        // Registered hidden until a bound view contributes a mode list or selection summary.
-        status_bar_->setItemVisible(item.get(), false);
-        slot.content = std::move(content);
-        slot.item    = std::move(item);
-        return true;
-    }
-
-    void removeRegisteredItems()
-    {
-        if (status_bar_ == nullptr || status_bar_native_.isNull()) {
-            return;
-        }
-        if (mode_.item != nullptr && mode_.item->impl() != nullptr) {
-            static_cast<void>(status_bar_->removeItem(mode_.item.get()));
-        }
-        if (summary_.item != nullptr && summary_.item->impl() != nullptr) {
-            static_cast<void>(status_bar_->removeItem(summary_.item.get()));
-        }
-    }
-
-    void resetSlots()
-    {
-        mode_.item.reset();
-        mode_.content.reset();
-        summary_.item.reset();
-        summary_.content.reset();
+        return status_bar_ != nullptr && item_ != nullptr && content_ != nullptr && item_->impl() != nullptr &&
+               content_->impl() != nullptr && mode_button_ != nullptr && menu_ != nullptr && summary_label_ != nullptr;
     }
 
     void bindHost(vn::appfw::gui::CentralDocumentHost* host)
@@ -244,7 +216,7 @@ struct SelectionStatusPresenter::Impl {
         }
 
         if (view == nullptr) {
-            hideItems();
+            hideItem();
             return;
         }
 
@@ -275,7 +247,7 @@ struct SelectionStatusPresenter::Impl {
         }
 
         if (ability_ == nullptr && summary_ability_ == nullptr) {
-            hideItems();
+            hideItem();
             return;
         }
 
@@ -301,7 +273,7 @@ struct SelectionStatusPresenter::Impl {
         }
     }
 
-    void hideItems()
+    void hideItem()
     {
         view_connection_.disconnect();
         summary_connection_.disconnect();
@@ -310,8 +282,7 @@ struct SelectionStatusPresenter::Impl {
         if (!isAttached()) {
             return;
         }
-        status_bar_->setItemVisible(mode_.item.get(), false);
-        status_bar_->setItemVisible(summary_.item.get(), false);
+        status_bar_->setItemVisible(item_.get(), false);
         clearControls();
     }
 
@@ -324,8 +295,7 @@ struct SelectionStatusPresenter::Impl {
         const bool has_summary = !summary_label_->text().isEmpty();
         mode_button_->setVisible(has_mode);
         summary_label_->setVisible(has_summary);
-        status_bar_->setItemVisible(mode_.item.get(), has_mode);
-        status_bar_->setItemVisible(summary_.item.get(), has_summary);
+        status_bar_->setItemVisible(item_.get(), has_mode || has_summary);
     }
 
     void mirrorActive()
@@ -394,19 +364,19 @@ struct SelectionStatusPresenter::Impl {
         mirrorActive();
     }
 
-    /// The left-side summary item and its content wrapper; the item wrapper is destroyed before the content wrapper.
-    Slot summary_;
-    /// The right-side mode item and its content wrapper; the item wrapper is destroyed before the content wrapper.
-    Slot mode_;
+    /// The composite content wrapper; declared before the item so the item wrapper is destroyed first.
+    std::unique_ptr<vn::appfw::gui::Control> content_;
+    /// The one status-bar item holding the whole selection cluster (borrowed by the bar while registered).
+    std::unique_ptr<vn::appfw::gui::StatusBarItem> item_;
 
-    /// Icon-only mode button inside the mode item content; owned by the content wrapper.
+    /// Icon-only mode button inside the composite content; owned by the native content widget.
     QToolButton* mode_button_ = nullptr;
     /// Popup list of offered selection domains; owned by mode_button_.
     QMenu* menu_ = nullptr;
-    /// Selection-summary label inside the summary item content; owned by the content wrapper.
+    /// Selection-summary label beside the mode button; owned by the native content widget.
     QLabel* summary_label_ = nullptr;
 
-    /// The status bar the items are registered on; borrowed, null if the window has none.
+    /// The status bar the item is registered on; borrowed, null if the window has none.
     vn::appfw::gui::StatusBar* status_bar_ = nullptr;
     /// The native status bar guard, cleared with the window so teardown never dereferences a destroyed wrapper.
     QPointer<QWidget> status_bar_native_;

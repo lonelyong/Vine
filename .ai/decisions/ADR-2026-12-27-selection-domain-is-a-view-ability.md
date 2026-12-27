@@ -132,3 +132,10 @@ Choose **B**:
 > style's menu-indicator arrow so its icon stays centred, and the summary uses a product-owned singular/plural `%1`
 > template that omits the total count (for example `3 faces` / `3面`)
 > (`../design/appfw-selection.md` 2.10-2.11). Presentation only; no ABI change.
+
+
+> **Correction (2026-12-27, one-unit cluster)**: superseding the split-item presentation note above, the selection
+> presentation is ONE left-side `StatusBarItem` (`app_shell.statusbar.selection`) whose composite content holds the
+> icon-only mode button and the summary readout together (`../design/appfw-selection.md` 2.11). Placement,
+> visibility, add/remove and withdrawal are item-level; splitting a cluster across sibling items is rejected
+> (`../design/appfw-status-bar.md` 2.3/P8). Presentation only; no ABI change.

@@ -66,9 +66,10 @@ identities and views.
 - Selection stays view state: never saved, never dirtying a document, never living on `models::Model`/`BrepShape`/
   `graphics::Geometry`; product views map change values to their existing signals.
 - One view ability for offering, reading and switching a view's selection domains, with one ordered option table per
-  product, and a second small view ability for the active selection's display summary; one shared status presenter
-  shows the summary as a left-side status readout and the icon-only mode button with a popup option list on the right.
-  No product domain enum crosses the framework boundary, and the structure panels carry no selection/domain readout.
+  product, and a second small view ability for the active selection's display summary; one shared left-side status
+  item shows the icon-only mode button with a popup option list and the summary label together as one composite
+  cluster. No product domain enum crosses the framework boundary, and the structure panels carry no selection/domain
+  readout.
 
 ### 1.3 Non-goals
 
@@ -316,31 +317,33 @@ flowchart LR
 
 ### 2.11 One status presenter mirrors the current view's selection domain; selection stays view state (G1, G2, G4, G14)
 
-- **What**: the shared shell (`app_shell`) owns one `SelectionStatusPresenter`. It registers two `StatusBarItem`s on
-  the shell window's `statusBar()`, both role `StatusBarItemRole::Document` and provider `app_shell`
-  (`appfw-status-bar.md` F4-F6), each behind a Qt-free `Impl` (Pimpl):
-  - **left-side selection summary** (`app_shell.statusbar.selection_summary`): a single-line plain-text `QLabel`
-    showing `SelectionSummary::selectionSummary()` verbatim (elided at 280 px with the full text in a tooltip),
-    hidden while the summary is empty;
-  - **right-side mode button** (`app_shell.statusbar.selection_mode`): a 22 x 22 px icon-only `QToolButton` (flat
-    transparent chrome until hovered/pressed/open) whose click opens a `QMenu` popup list of the view's offered
-    options (option icon, translated label, check mark on the active entry) - never a combo box. The style's
-    menu-indicator arrow is suppressed (`image: none` / zero width) so no stray caret appears and the active option's
-    icon (or a neutral fallback glyph when the active option has no icon or the active id is empty) stays exactly
-    centred. Its tooltip/accessibility name is built from the translated `What a click selects` phrase and the active
-    label; option icons/labels appear in the menu.
-  Both items register hidden and show independently: the summary item when summary text is non-empty, the mode item
-  when the view offers domain options. A summary-only view shows the left readout without a mode button; a
-  domains-only view shows the right button without a summary. The presenter owns both items and their content
-  wrappers, destroys each item wrapper before its content wrapper, and app_shell's unload withdraws its status items
-  with `removeItems("app_shell")` before the presenter deletes them.
+- **What**: the shared shell (`app_shell`) owns one `SelectionStatusPresenter`. It registers one left-side
+  `StatusBarItem` on the shell window's `statusBar()` with id `app_shell.statusbar.selection`, role
+  `StatusBarItemRole::Document` and provider `app_shell` (`appfw-status-bar.md` F4-F6), behind a Qt-free `Impl`
+  (Pimpl). Its content is one composite widget holding the whole visible cluster, so placement, visibility,
+  add/remove and provider withdrawal are atomic and no other status item can be inserted between its controls:
+  - an **icon-only mode button** (22 x 22 px, flat transparent chrome until hovered/pressed/open) whose click opens a
+    `QMenu` popup list of the view's offered options (option icon, translated label, check mark on the active entry)
+    - never a combo box. The style's menu-indicator arrow and menu-button width are suppressed (`image: none`,
+    `width: 0`) so no stray caret appears and the active option's icon (or a neutral fallback glyph when the active
+    option has no icon or the active id is empty) stays exactly centred. Its tooltip/accessibility name is built from
+    the translated `What a click selects` phrase and the active label; option icons/labels appear in the menu;
+  - a **selection-summary label** immediately to its right, showing `SelectionSummary::selectionSummary()` verbatim
+    as single-line plain text (elided at 280 px with the full text in a tooltip), hidden while the summary is empty.
+  Both controls share the composite's `QHBoxLayout` (0 margins, 4 px spacing, vertical centring) inside one item
+  cell; the mode button and summary label are vertically aligned and stay adjacent. The item registers hidden and is
+  shown whenever the bound view contributes at least one domain option or a non-empty summary; a summary-only view
+  shows the summary without a mode button, and a domains-only view shows the mode button without the label. The
+  presenter owns the item and composite content wrappers, destroys the item wrapper before the content wrapper, and
+  app_shell's unload withdraws its status items with `removeItems("app_shell")` before the presenter deletes them.
   - The presenter binds the host through `GuiApplication::centralDocumentHost()` and follows
     `CentralDocumentHost::currentViewChanged` (`appfw-document-model.md` 2.15). The event is not replayed: after
     connecting, the presenter reads `currentView()` once and binds that view, so an already-open current document is
     reflected immediately. It probes the view for `SelectionDomains` and `SelectionSummary` independently: no
-    current view or neither ability hides both items with `setItemVisible(false)` (the items stay registered); a
-    domain ability with no options leaves the mode item/button hidden, and an empty summary leaves the summary
-    item/label hidden. A floating document is still the current view, so its items stay shown as content dictates.
+    current view or neither ability hides the item with `setItemVisible(false)` (the item stays registered); a
+    domain ability with no options hides only the mode button, and an empty summary hides only the summary label;
+    the item stays visible while either control has content. A floating document is still the current view, so the
+    item stays shown as content dictates.
   - On every view switch it disconnects the previous view's `SelectionDomains` and `SelectionSummary` subscriptions
     before binding the new view (the `closed` order in `appfw-document-model.md` 2.15 lets it release first),
     repopulates the popup actions from the new view's ordered options, clears the summary, and reads the active id
@@ -352,36 +355,37 @@ flowchart LR
     tooltip and checked menu entry. A refused setter re-mirrors the ability's current id so the menu/button never
     shows a choice the view did not take. `SelectionSummary::selectionSummaryChanged` refreshes the summary label.
   - The structure panels have dropped their selection-domain and selected-item readouts: the view's abilities and
-    the shared status items are the single presentation of mode and selection state, and the panels only mirror the
+    the shared status item are the single presentation of mode and selection state, and the panels only mirror the
     view selection into their tree rows (and keep MeshStudio's size readout). No selection-domain command or CLI
     entry is added now (backlog `appfw-selection.md` T1).
-  - The window and document host are borrowed: a `QPointer<QWidget>` guards the native status bar alongside both
-    item containers. If the window (with its status bar) is destroyed before the presenter, the item containers die
-    with the bar and teardown only releases wrappers and inert subscriptions; if an item was removed externally
-    before the window dies, its wrapper still owns the container, the native-bar guard clears with the window, and
-    teardown never dereferences the destroyed status-bar wrapper.
+  - The window and document host are borrowed: a `QPointer<QWidget>` guards the native status bar alongside the item
+    container. If the window (with its status bar) is destroyed before the presenter, the item container dies with
+    the bar and teardown only releases wrappers and inert subscriptions; if the item was removed externally before
+    the window dies, its wrapper still owns the container, the native-bar guard clears with the window, and teardown
+    never dereferences the destroyed status-bar wrapper.
   - Selection domain and selection summary remain view state: no document, config or persisted "last domain" value is
     written; closing a document drops its view state and the next document starts with its product's default;
     switching between open documents preserves each existing view's active domain. Summary count text uses a
     singular/plural `%1` translation template owned by the product, for example `%1 faces` -> `3 faces` and
     `%1面` -> `3面`; the total count is deliberately not shown.
 - **Why**: `G1` - one presenter serves both products and every view implementing the abilities, instead of two
-  product status items duplicating document tracking, hide/show and signal rebinding; its two contributions separate a
-  status readout (left) from a mode tool (right) without splitting ownership. `G2` - appfw owns the ability and
-  status-bar model; app_shell owns the shared presenter; products own their domains, selection state, display summary
-  and count-format templates. `G4` - the presenter never guesses a product enum or selection; it mirrors the
-  abilities' id/label/icon and summary text. `G14` - the active domain lives on the per-document view that owns
-  selection, and the items live on the window that presents the solution; neither carries a copy. One presenter
-  follows the current document type (BrepStudio's options on a B-rep document, MeshStudio's on a mesh document)
-  rather than two product presenters fighting over visibility and load order.
+  product status items duplicating document tracking, hide/show and signal rebinding. The mode button and summary are
+  one cluster because they are two halves of one interaction/feedback unit; splitting them into sibling items lets
+  placement, visibility or other contributions separate them (`appfw-status-bar.md` 2.3). `G2` - appfw owns the
+  ability and status-bar model; app_shell owns the shared presenter; products own their domains, selection state,
+  display summary and count-format templates. `G4` - the presenter never guesses a product enum or selection; it
+  mirrors the abilities' id/label/icon and summary text. `G14` - the active domain lives on the per-document view
+  that owns selection, and the item lives on the window that presents the solution; neither carries a copy. One
+  presenter follows the current document type (BrepStudio's options on a B-rep document, MeshStudio's on a mesh
+  document) rather than two product presenters fighting over visibility and load order.
 - **Boundary**: the presenter owns no selection state and no domain table; it caches only the current view's event
-  connections and hides the relevant item for "no current view / no ability / no options / empty summary" (the
-  document-scope refusal the ribbon expresses with `Hide`) and does not create views. The status items are
-  presentation; their mutation is the view interaction state, not a document edit (no undo, dirty flag or history
-  entry). The mode button and summary label are supplied as content; the selection-domain command/script entry and a
-  persisted preference remain future items (`../backlog/appfw-selection.md`). Removing the panel readouts and the
-  product's dedicated signal, and adding the abilities, change product-private UI/headers and bump the plugin ABI for
-  the new cross-plugin interfaces (55u); the status-bar registration API change is `appfw-status-bar.md` 9.3. Option
+  connections and hides the item for "no current view / no ability / no options / empty summary" (the document-scope
+  refusal the ribbon expresses with `Hide`) and does not create views. The status item is presentation; its mutation
+  is the view interaction state, not a document edit (no undo, dirty flag or history entry). The mode button and
+  summary label are supplied as one composite content; the selection-domain command/script entry and a persisted
+  preference remain future items (`../backlog/appfw-selection.md`). Removing the panel readouts and the product's
+  dedicated signal, and adding the abilities, change product-private UI/headers and bump the plugin ABI for the new
+  cross-plugin interfaces (55u); the status-bar registration API change is `appfw-status-bar.md` 9.3. Option
   labels/icons and count templates are built when the view constructs its table (current locale); a runtime language
   switch is not a consumer today (`G8`).
 
@@ -399,7 +403,7 @@ flowchart LR
 | F6 | MeshStudio selection migration | `MeshSelection` uses `SelectionDomain` (`Node`/`Triangle`), `SelectionMode`, `SelectionSet<TriangleRef>`, `SelectionDomainState`, `SelectionChange`; explicit triangle chord; view/panel renamed | in place (`MeshSelection.hpp`, `MeshRenderView.hpp`, `MeshStructurePanel.hpp`, `MeshSelectionTest`) |
 | F7 | Shared modifier mapping | Both products' views/panels use `selectionModeFor`; duplicated static helpers removed | in place |
 | F8 | Selection-domain view ability | `SelectionDomains` offers ordered options by stable id/label, reads and sets the active id and emits one change event; products implement it with one option table | landed |
-| F9 | Shared status presenter | `app_shell` registers the left-side selection-summary readout and the right-side mode button, follows the current view abilities, mirrors both directions safely and hides each item without content | landed |
+| F9 | Shared status presenter | `app_shell` registers one left-side selection item whose composite content holds the mode button and summary readout, follows the current view abilities, mirrors both directions safely and hides without content | landed |
 
 ### 3.2 F1 Selection vocabulary and modifier mapping
 
@@ -513,21 +517,23 @@ flowchart LR
 
 ### 3.10 F9 Shared status presenter
 
-- **Behaviour**: `app_shell` adds two `StatusBarItem`s: the left-side `app_shell.statusbar.selection_summary` (role
-  `Document`, provider `app_shell`) showing the view's plain-text selection summary, and the right-side
-  `app_shell.statusbar.selection_mode` (role `Document`, provider `app_shell`) holding an icon-only button whose
-  click opens a popup menu of the offered options (icon + label + checked active entry), not a combo box. The button
-  suppresses the menu-indicator arrow so its glyph stays centred. The presenter binds
-  `GuiApplication::centralDocumentHost()`, reads `currentView()` once after connecting, follows
+- **Behaviour**: `app_shell` adds one left-side `StatusBarItem` (`app_shell.statusbar.selection`, role `Document`,
+  provider `app_shell`) whose composite content holds an icon-only mode button (22 x 22 px) and a plain-text
+  selection-summary label immediately beside it in one `QHBoxLayout` (0 margins, 4 px spacing, vertically centred).
+  The button opens a popup menu of the offered options (icon + label + checked active entry), not a combo box, and
+  suppresses the menu-indicator arrow/menu-button width so its glyph stays centred; the label shows the view's
+  selection summary verbatim (elided at 280 px, full text in tooltip). Because both controls are children of the one
+  item, placement, visibility, add/remove and withdrawal are atomic: other items can never come between them. The
+  presenter binds `GuiApplication::centralDocumentHost()`, reads `currentView()` once after connecting, follows
   `CentralDocumentHost::currentViewChanged`, and probes the current view for `SelectionDomains` and `SelectionSummary`
-  independently (their Qt widgets/subscriptions live behind a Qt-free Pimpl). Each item shows independently: the
-  summary item when summary text is non-empty, the mode item when options exist (a summary-only view shows the left
-  readout without a mode button; a domains-only view shows the right button without a summary). The presenter
-  repopulates and mirrors both on view switches. A menu pick calls the view ability; external domain changes mirror
-  silently; a refused pick re-mirrors the active id; summary changes update the label. The structure panels hold
-  tree/visibility (and Mesh size) with no selection/domain readout. On app_shell unload the presenter's items are
-  withdrawn via `removeItems("app_shell")` before the presenter deletes its wrappers; a native-bar guard keeps
-  teardown safe when an item was removed earlier and the window is already gone.
+  independently (their Qt widgets/subscriptions live behind a Qt-free Pimpl). The item is shown when either the view
+  offers domain options or the summary text is non-empty; a summary-only view hides the mode button and shows the
+  summary; a domains-only view hides the summary label and shows the button. The presenter repopulates and mirrors
+  both on view switches. A menu pick calls the view ability; external domain changes mirror silently; a refused pick
+  re-mirrors the active id; summary changes update the label. The structure panels hold tree/visibility (and Mesh
+  size) with no selection/domain readout. On app_shell unload the presenter's item is withdrawn via
+  `removeItems("app_shell")` before the presenter deletes its wrappers; a native-bar guard keeps teardown safe when
+  an item was removed earlier and the window is already gone.
 - **Constraints** (C9, C10): presenter owns no selection/domain state or summary text; no config persistence; item
   remains registered while hidden; no document dirtying.
 - **Requirements** (R9, R10): open/switch/close, initial current view and floating documents keep the button, menu
@@ -553,7 +559,7 @@ flowchart LR
 | `SelectionDomains` | view ability in `appfw/gui/SelectionDomains.hpp`: `std::span<const SelectionDomainOption> selectionDomains() const`, `String activeSelectionDomain() const` (empty when unoffered/internal), `bool setActiveSelectionDomain(const String& id)`, and `Event<SelectionDomains, EventArgs> activeSelectionDomainChanged` fired after state update | cross-plugin GUI ability with key function in appfw; offered table non-empty and borrowed for view lifetime; no product enum/keys/sets cross; MeshStudio's duplicate signal is retired |
 | `SelectionDomainOption` | `{ String id; String label; Icon icon; }`: one offered domain's unique non-empty stable ASCII identity, translated label and optional mode-button/menu icon (null means text-only/fallback glyph) | labels and icons belong to the product presentation and are built with the option table; layout is part of the plugin ABI (54u); the shared status presenter is the icon consumer |
 | `SelectionSummary` | view ability in `appfw/gui/SelectionSummary.hpp`: `String selectionSummary() const` (product-translated active selection summary such as a name or `3 faces` / `3面`, or empty when none) and `Event<SelectionSummary, EventArgs> selectionSummaryChanged` fired after the displayed text changes | cross-plugin GUI ability with key function in appfw; presentation text only - no selection sets/keys/ids cross; derived beside `SelectionDomains` by Brep/Mesh views; plugin ABI 55u |
-| `SelectionStatusPresenter` | shared shell presenter (`app_shell` private header/source): registers the left-side `app_shell.statusbar.selection_summary` item (plain-text summary label) and the right-side `app_shell.statusbar.selection_mode` item (icon-only mode button with its menu-indicator arrow suppressed + popup menu), binds `GuiApplication::centralDocumentHost()`, reads the current view once, follows `currentViewChanged`, shows/hides each registered item by its own content, forwards option icons/menu state, mirrors active id and summary, calls the ability on user pick, withdraws by `removeItems("app_shell")` on unload, and guards the native bar against window-first or external-removal teardown | app_shell-private presentation; owns no selection state or summary text; owns its two items and content wrappers; window/native bar borrowed |
+| `SelectionStatusPresenter` | shared shell presenter (`app_shell` private header/source): registers one left-side `app_shell.statusbar.selection` item whose composite content holds the icon-only mode button (menu-indicator/menu-button suppressed + popup menu) and the plain-text selection-summary label, binds `GuiApplication::centralDocumentHost()`, reads the current view once, follows `currentViewChanged`, shows/hides the item and its controls by ability content, forwards option icons/menu state, mirrors active id and summary, calls the ability on user pick, withdraws by `removeItems("app_shell")` on unload, and guards the native bar against window-first or external-removal teardown | app_shell-private presentation; owns no selection state or summary text; owns its one item and composite content wrapper; window/native bar borrowed |
 | `CentralDocumentHost::currentViewChanged` | `Event<CentralDocumentHost, CurrentViewEventArgs>` carrying the newly synced current view borrowed (`nullptr` when none) after the host's sync; not replayed, so a consumer reads `currentView()` once after connecting | removes subscription-order dependence for view-following surfaces (`appfw-document-model.md` 2.15) |
 
 ## 5. Constraints, Requirements and Invariants
@@ -583,10 +589,11 @@ flowchart LR
   keys, modes or sets cross the interface. `SelectionSummary` returns only a product-translated display string and
   raises its event once after the displayed text changes; no selection sets, keys or identities cross it.
 - `C10` The shared status presenter owns no selection/domain state or summary text; it caches only the current view
-  connections, mirrors the current view's abilities (hiding and showing each `StatusBarItem` through its visibility
-  as its own content dictates), writes no config/document, reads the view once after connecting, and displays the
-  right-side mode button/menu and left-side summary label without feeding a programmatic update back as a user
-  action.
+  connections, mirrors the current view's abilities inside ONE left-side `StatusBarItem` whose composite content
+  holds the mode button and summary label (hiding and showing the item through its visibility as its content
+  dictates), writes no config/document, reads the view once after connecting, and displays the cluster without
+  feeding a programmatic update back as a user action. Splitting the mode button and summary into sibling items is
+  forbidden: they must share one item so placement/visibility/withdrawal are atomic (`appfw-status-bar.md` 2.3).
 
 ### 5.2 Requirements (R#)
 
@@ -612,11 +619,12 @@ flowchart LR
   active-domain change from any source (including a selection that switches domains). The view's `selectionSummary()`
   reflects the active selection and fires `selectionSummaryChanged` when the displayed text changes.
 - `R10` The status presenter binds the current view from `currentView()` once after connecting and then from
-  `CentralDocumentHost::currentViewChanged`: each item hidden when its content is absent (mode item for no domain
-  ability/options, summary item for empty summary), shown as content dictates for a floating current view, updated
-  across open/switch/close, with user picks forwarded, external domain changes mirrored silently (refused pick
-  re-mirrors the active id), the mode button free of a dropdown arrow with a centred glyph, and selection-summary
-  changes reflected in the left readout (simple count-and-noun text with no total).
+  `CentralDocumentHost::currentViewChanged`: the one left-side item hidden when neither domain options nor summary
+  content exists, shown as content dictates for a floating current view, updated across open/switch/close, with user
+  picks forwarded, external domain changes mirrored silently (refused pick re-mirrors the active id), the mode button
+  free of a dropdown arrow with a centred glyph, and selection-summary changes reflected in the adjacent readout
+  (simple count-and-noun text with no total). The mode button and summary readout stay in one item and aligned
+  whenever other status items are added, hidden, removed or reordered.
 
 ### 5.3 Invariants (N#)
 
@@ -712,7 +720,7 @@ flowchart LR
 - **How it fails**: the presenter subscribes to `DocumentManager::current_changed` before the host's handler, or
   connects to `CentralDocumentHost::currentViewChanged` after the host already synced its initial document and
   assumes an event will replay it; in the first case it reads the previous view or no view before the host builds
-  the lazily created view, in the second the selection items stay hidden on the first document.
+  the lazily created view, in the second the selection item stays hidden on the first document.
 - **How to detect it**: `currentView()` is null inside a `current_changed` handler while the host later shows the
   document; opening the first document leaves the status mode button unpopulated until a selection/domain change.
 - **How to prevent it**: follow `CentralDocumentHost::currentViewChanged`, which fires after sync with the view
@@ -721,15 +729,28 @@ flowchart LR
 
 ### 6.9 P9 Teardown dereferencing a borrowed status bar
 
-- **How it fails**: an item is withdrawn externally (or the plugin unload order changes), its wrapper now owns the
+- **How it fails**: the item is withdrawn externally (or the plugin unload order changes), its wrapper now owns the
   container, then the window and status-bar wrapper are destroyed while the presenter still holds the raw
-  `StatusBar*`; a destructor that only checks each item's `impl() != nullptr` calls `removeItem()` through a dangling
-  wrapper (ASan/heap use-after-free). Checking an item's native container alone catches the window-first case but
+  `StatusBar*`; a destructor that only checks `item_->impl() != nullptr` calls `removeItem()` through a dangling
+  wrapper (ASan/heap use-after-free). Checking the item's native container alone catches the window-first case but
   not external removal followed by window destruction.
 - **How to detect it**: `SelectionStatusPresenterTest.DestroyingTheWindowAfterExternalRemovalIsSafe` under ASan;
   the raw presenter pointer in `SelectionStatusPresenter.hpp` used without the native guard.
 - **How to prevent it**: keep the `QPointer<QWidget>` native-bar guard alive beside the borrowed wrapper and check
   both the guard and the item container before touching the bar in teardown; on unload withdraw by provider first.
+
+### 6.10 P10 Splitting one visible cluster across sibling status items
+
+- **How it fails**: one user-facing cluster is registered as two `StatusBarItem`s (for example the selection mode
+  button in the right zone and its summary readout in the left zone). Placement, visibility, removal and provider
+  withdrawal are item-level, so the two halves land at opposite bar ends, other items can be inserted between them,
+  and each half can show or hide independently even though the user reads them as one unit.
+- **How to detect it**: the presenter registers more than one item for one cluster (`StatusBar::numItems()` rises by
+  two); the controls have different parent status items or different declared sides.
+- **How to prevent it**: one user-facing cluster is ONE `StatusBarItem` whose content is one composite `Control`
+  holding every control (`appfw-status-bar.md` 2.3); side, role, placement and visibility belong to the item, and
+  internal layout/alignment/spacing belongs to the content. `SelectionStatusPresenterTest.KeepsModeButtonAndSummaryTogetherWhenOtherItemsComeAndGo`
+  guards the selection cluster against regression.
 
 ## 7. Rejected Options
 
@@ -755,7 +776,7 @@ flowchart LR
 | T4 | MeshStudio selection uses `SelectionDomain`/`SelectionMode` with Node/Triangle exclusive groups, pure Remove, the triangle chord keeping Node active and deterministic triangle storage | `tests/test_gui/MeshSelectionTest.cpp`, `tests/test_gui/MeshSceneTest.cpp`, `tests/test_gui/MeshStudioStructureTest.cpp` (`ThePanelAndKeysSwitchNodeAndTriangleDomains`), `tests/test_gui/MeshStudioTest.cpp` (`CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick`) |
 | T5 | Existing product suites and the full filtered GUI selection suites remain green | `test_appfw`, `test_gui` filtered selection suites, `test_brepstudio`, `test_meshstudio` |
 | T6 | A view ability exposes the ordered offered options as a borrowed span (each with its product picker icon), returns the offered active id or empty for an internal unoffered domain, refuses empty/unknown ids, changes through the shared domain state and fires one event after state update for any source (including selection-driven switches); the product view exposes its `SelectionSummary` (empty/name/simple count-and-noun forms, no total) and its keys `1`..`N` use the same table; MeshStudio's duplicate signal is gone and the structure panels carry no selection/domain readout | `SelectionDomainsTest.BrepViewOffersOrderedOptionsAndAnnouncesActiveDomain`, `SelectionDomainsTest.MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection` |
-| T7 | The shared status presenter binds the initial `currentView()` after connecting, follows the current view across open/switch/close/floating, hides/shows the left-side summary readout and right-side mode item independently according to summary content/domain options (including a summary-only view without a mode button), shows an icon-only mode button with no menu-indicator arrow and popup menu (option icons/labels/checked state, no combo box), mirrors domain and summary changes without feedback (refused pick re-mirrors), hides the summary label when empty, withdraws both items by provider on unload, survives a window destroyed first or after external removal, and leaves document/config untouched | `SelectionStatusPresenterTest.FollowsTheCurrentViewAndMirrorsBothDirections`, `SelectionStatusPresenterTest.BindsAnAlreadyCurrentViewThroughTheInitialRead`, `SelectionStatusPresenterTest.SummaryOnlyViewShowsSelectionStatusWithoutAModeButton`, `SelectionStatusPresenterTest.OutlivesItsWindowWithoutTouchingTheDeadStatusBar`, `SelectionStatusPresenterTest.DestroyingTheWindowAfterExternalRemovalIsSafe` |
+| T7 | The shared status presenter registers ONE left-side selection item whose composite content holds the mode button and summary label together; binds the initial `currentView()` after connecting, follows the current view across open/switch/close/floating, shows/hides the item from summary content/domain options (including a summary-only view without a mode button), shows an icon-only mode button with no menu-indicator arrow and popup menu (option icons/labels/checked state, no combo box), mirrors domain and summary changes without feedback (refused pick re-mirrors), hides the summary label when empty, keeps the two controls adjacent and vertically aligned when other items come and go, withdraws the item by provider on unload, survives a window destroyed first or after external removal, and leaves document/config untouched | `SelectionStatusPresenterTest.FollowsTheCurrentViewAndMirrorsBothDirections`, `SelectionStatusPresenterTest.BindsAnAlreadyCurrentViewThroughTheInitialRead`, `SelectionStatusPresenterTest.SummaryOnlyViewShowsSelectionStatusWithoutAModeButton`, `SelectionStatusPresenterTest.KeepsModeButtonAndSummaryTogetherWhenOtherItemsComeAndGo`, `SelectionStatusPresenterTest.OutlivesItsWindowWithoutTouchingTheDeadStatusBar`, `SelectionStatusPresenterTest.DestroyingTheWindowAfterExternalRemovalIsSafe` |
 
 ## 9. Status and Evolution
 
@@ -772,8 +793,8 @@ landed: `appfw/gui/SelectionDomains.hpp` and `SelectionSummary.hpp` (key functio
 MeshStudio derive them with one ordered option table each (ids, labels and picker icons) and read their keys
 `1`-`N` from that table, the views compute/cache the selection summary, the structure panels keep only tree/visibility
 (and Mesh size) with no selection/domain readout, and `app_shell/SelectionStatusPresenter` binds the host's initial
-`currentView()` and `currentViewChanged` with a left-side selection-summary label and a right-side icon-only mode
-button + popup option list (no dropdown arrow), plus guarded teardown. MeshStudio's duplicate product `activeSelectionDomainChanged` signal is gone.
+`currentView()` and `currentViewChanged` with one left-side selection item combining the summary label and the
+icon-only mode button + popup option list (no dropdown arrow) as one composite cluster, plus guarded teardown. MeshStudio's duplicate product `activeSelectionDomainChanged` signal is gone.
 The product views expose their typed active value as `activeDomain()` / `setActiveDomain(SelectionDomain)` so the
 ability owns the string-id `activeSelectionDomain()` / `setActiveSelectionDomain(const String&)` names.
 
@@ -811,21 +832,21 @@ ability owns the string-id `activeSelectionDomain()` / `setActiveSelectionDomain
   renamed `activeDomain()` / `setActiveDomain(SelectionDomain)` to leave the ability's string-id names free;
   MeshStudio retires its duplicate `activeSelectionDomainChanged` signal and its listeners use the ability event;
   the structure panels drop their selection-domain combo (and, in 55u, their remaining selection/domain readouts);
-  `app_shell` registers the left-side selection-summary item and the right-side mode-button item, binds the host's
-  initial `currentView()` once and withdraws the items on unload; the cross-plugin GUI interfaces live in
+  `app_shell` registers the one left-side selection item (composite mode button + summary label), binds the host's
+  initial `currentView()` once and withdraws the item on unload; the cross-plugin GUI interfaces live in
   `SelectionDomains.hpp` / `SelectionSummary.hpp`
   beside `View3D.hpp` with their key functions in appfw's gui library; and the presenter uses the registered
   `StatusBarItem` API (`appfw-status-bar.md` 9.3).
 - Plugin ABI 54u adds the optional `Icon` field to `SelectionDomainOption` (the status presenter/menu's icon
   consumer); plugin ABI 55u adds the `SelectionSummary` ability (key function in appfw, new cross-plugin
   vtable/event) and the product views' implementations. Every plugin that builds/reads the option table or the
-  summary ability is rebuilt. The presenter's two items (mode button/menu and summary label) are presentation-only
-  changes with no public ABI; its teardown guard is internal.
+  summary ability is rebuilt. The presenter's one composite item (mode button/menu + summary label) is presentation-
+  only with no public ABI; its teardown guard is internal.
 - The structure panels drop their selection-domain/selected-item readout widgets and getters (`selectedText()` /
   `selectionDomainText()`); product code and tests read `SelectionDomains` / `SelectionSummary` on the view instead.
-  The presenter replaces its `RibbonComboBox` content with a right-side icon-only mode button + `QMenu` popup (no
-  dropdown indicator) and a left-side summary label, and the product count summaries use simple `%1` templates with
-  no total; its private header/source signatures change, not the plugin ABI.
+  The presenter replaces its `RibbonComboBox` content with one left-side composite item holding an icon-only mode
+  button + `QMenu` popup (no dropdown indicator) and a summary label, and the product count summaries use simple
+  `%1` templates with no total; its private header/source signatures change, not the plugin ABI.
 
 ## 10. References
 

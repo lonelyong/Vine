@@ -290,7 +290,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   name or a short count-and-noun triangle phrase such as `2 triangles` / `2三角形` with no total, from a
   singular/plural `%1` translation template); keys read that table, and the typed state uses `activeDomain()` /
   `setActiveDomain(SelectionDomain)`. The structure panel's combo and readouts are retired and the shared
-  `app_shell` status items mirror the current view's active id and summary across document open/switch/close. The
+  `app_shell` selection item mirrors the current view's active id and summary across document open/switch/close. The
   typed state and selection remain `MeshSelection`/`MeshRenderView` product state.
 
 ### 2.13 The structure panel reads the model's own node tree

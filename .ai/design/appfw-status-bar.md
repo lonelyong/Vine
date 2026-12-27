@@ -39,9 +39,9 @@ progress cluster and a regression test, but not for a shared tool surface:
 - A plugin that contributes more than one item cannot withdraw them as a group on unload; it must remember each
   controller wrapper.
 - Hiding an item is only the widget's own visibility, with no bar-level state to restore it or report it.
-- The first real shared consumer is the selection status (`appfw-selection.md` 2.11): the left-side summary readout
-  and the right-side mode button from one presenter, and AutoCAD-style status bars carry several independent tools; a
-  flat list of raw `Control*` + side cannot carry that.
+- The first real shared consumer is the selection status (`appfw-selection.md` 2.11): one left-side composite item
+  holding the mode button and summary readout from one presenter, and AutoCAD-style status bars carry several
+  independent tools; a flat list of raw `Control*` + side cannot carry that.
 
 The ribbon and Backstage already solved the same class of problem with an explicit registration model: stable id,
 semantic role, placement relative to siblings, status-bearing resolution, provider-based withdrawal and visibility
@@ -131,10 +131,16 @@ registered left-side item.**
   then installs the new one; the installed widget is shown whenever the container is shown. `setContent()` may be
   called before or after `addItem()` and the container updates in place. Content stays caller-owned and must stay alive
   while installed; a control is installed in at most one item at a time, and moving one out of its current item
-  requires replacing it there first (which returns it, N7).
+  requires replacing it there first (which returns it, N7). **One user-facing cluster is one item**: controls that
+  must stay together (for example the selection mode button and its summary label) are children of one content
+  `Control`, never sibling `StatusBarItem`s. Side, role, placement and visibility are item-level facts; internal
+  layout, spacing and alignment belong to the content widget. Adding, hiding, removing or anchoring other items can
+  therefore never split or reorder a cluster's controls.
 - **Why**: `G10` - one wrapper around one widget with one owner per fact. Letting callers add arbitrary widgets
   directly to a `QStatusBar` or pass a `Control*` with no item record is what forced the old API to borrow
-  `Control::name()` as metadata. An item that needs several controls builds them inside one content `Control`.
+  `Control::name()` as metadata. An item that needs several controls builds them inside one content `Control`; the
+  composite keeps one placement/visibility/withdrawal unit instead of turning layout position into a second
+  ownership fact (`G1`).
 - **Boundary**: while added, the bar's native widget owns the item container (Qt parent) and destroys it with the
   window; the container owns the installed content's native widget. The container is the framework's item cell:
   a layout with 6 px horizontal padding and zero vertical inset holds the content, centres it vertically
@@ -490,8 +496,8 @@ includes both, so including it alone suffices.
 - **How to detect it**: call `showMessage()` while a foreground operation runs; the cluster disappears until the
   message times out.
 - **How to prevent it**: keep transient messages short (`showMessage()` with a timeout); a persistent readout that
-  must outlast a message belongs on the right (`StatusBarSide::Right`) like the selection mode button, while the
-  selection summary deliberately shares the left zone with the progress cluster and yields to a transient message.
+  must outlast a message belongs on the right (`StatusBarSide::Right`). The selection cluster (mode button + summary
+  readout) deliberately sits together on the left and yields as one unit while a transient message shows.
 
 ### 6.3 P3 A product item that fixes its own height
 
@@ -539,6 +545,17 @@ includes both, so including it alone suffices.
 - **How to detect it**: `removeItems(plugin_id)` returns 0 while `findItem(id)` still resolves after unload.
 - **How to prevent it**: set provider to the contributor id for every contributed item and test unload withdrawal.
 
+### 6.8 P8 Splitting one visible cluster across sibling items
+
+- **How it fails**: a cluster's controls are registered as separate `StatusBarItem`s with different sides or
+  visibility; the bar places and hides them independently, so other items separate them or they drift to opposite
+  ends even though they form one user-facing unit.
+- **How to detect it**: one presenter registers more than one item for one cluster; the controls have different
+  parent item containers, sides or visibility flags.
+- **How to prevent it**: put every control of one cluster inside one content `Control` on one item (`2.3`); choose
+  the item's side/role/placement once and let the content own internal layout. `appfw-selection.md` 2.11/P10 is the
+  worked example.
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -583,7 +600,7 @@ bar are destroyed. The old raw `Control*` item API is gone; the header comments 
   `../backlog/appfw-status-bar.md` and `../backlog/appfw-selection.md`.
 - No layout persistence: the bar has no user-reorderable items, so there is nothing to persist yet.
 - No context-dependent item binding on the bar itself: an item's content decides its own visibility/enablement from
-  its state owner (for example the selection presenter hides each of its items when that item's ability supplies no
+  its state owner (for example the selection presenter hides its single item when neither selection ability supplies
   content).
 
 ### 9.3 Compatibility and migration

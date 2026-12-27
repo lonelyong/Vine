@@ -96,3 +96,9 @@ Choose **B**:
 > presenter: the left-side selection-summary readout (`app_shell.statusbar.selection_summary`) and the right-side
 > mode button (`app_shell.statusbar.selection_mode`); the placement/ownership model above is unchanged
 > (`../design/appfw-selection.md` 2.11).
+
+
+> **Correction (2026-12-27, one-unit cluster)**: superseding the two-item presentation note above, the selection
+> cluster is one left-side `StatusBarItem` (`app_shell.statusbar.selection`) whose composite content holds the mode
+> button and summary readout together. One user-facing cluster is one item so placement, visibility, add/remove and
+> provider withdrawal stay atomic (`../design/appfw-status-bar.md` 2.3/P8; `../design/appfw-selection.md` 2.11/P10).
