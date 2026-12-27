@@ -274,10 +274,10 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             addNodeRow(nullptr, model, topology, model.root(), on_path, view, assembly);
         }
         if (view != nullptr) {
-            selection_connection_ = view->selectionChanged.connect([this](BrepRenderView&) { syncSelection(); });
+            selection_connection_ = view->selectionChanged.connect([this](BrepRenderView&) { syncRowSelection(); });
         }
         rebuilding_ = false;
-        syncSelection();
+        syncRowSelection();
     }
 
     void addNodeRow(QTreeWidgetItem* parent, const vn::models::Model& model,
@@ -343,7 +343,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         rows_.push_back(std::move(row));
     }
 
-    void syncSelection()
+    void syncRowSelection()
     {
         const auto* view = currentView();
         rebuilding_ = true;
@@ -386,7 +386,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         if (row->kind == RowKind::Body) {
             view->selectBody(PlacedBody{ row->path, row->part, row->body }, mode);
             anchor_path_ = row->path;
-            syncSelection();
             return;
         }
 
@@ -420,14 +419,12 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
                     view->selectOccurrence(path, mode == SelectionMode::Remove ? SelectionMode::Remove
                                                                                 : SelectionMode::Add);
                 }
-                syncSelection();
                 return;
             }
         }
 
         view->selectOccurrence(row->path, mode);
         anchor_path_ = row->path;
-        syncSelection();
     }
 
     void onItemChanged(QTreeWidgetItem* item)

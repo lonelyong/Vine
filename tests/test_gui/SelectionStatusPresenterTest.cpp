@@ -42,9 +42,10 @@ using namespace vn::appfw;
 using namespace vn::appfw::gui;
 namespace app_shell = vn::app_shell;
 
-constexpr const char8_t* kAbilityType = u8"presenter_ability";
-constexpr const char8_t* kPlainType   = u8"presenter_plain";
-constexpr const char8_t* kEmptyType   = u8"presenter_empty";
+constexpr const char8_t* kAbilityType     = u8"presenter_ability";
+constexpr const char8_t* kPlainType       = u8"presenter_plain";
+constexpr const char8_t* kEmptyType       = u8"presenter_empty";
+constexpr const char8_t* kSummaryOnlyType = u8"presenter_summary_only";
 
 struct PresenterPayload final : public vn::Object {
     VN_OBJECT_META_DECL;
@@ -118,6 +119,38 @@ class PlainView final : public DocumentView {
     }
 
     void activate() override {}
+};
+
+class SummaryOnlyView final : public DocumentView, public SelectionSummary {
+  public:
+    explicit SummaryOnlyView(Document& document)
+      : DocumentView(document, new QWidget())
+    {}
+
+    UIElement* content() override
+    {
+        return this;
+    }
+
+    void activate() override {}
+
+    vn::String selectionSummary() const override
+    {
+        return summary_;
+    }
+
+    void setSummary(const vn::String& summary)
+    {
+        if (summary_ == summary) {
+            return;
+        }
+        summary_ = summary;
+        vn::EventArgs args;
+        selectionSummaryChanged.trigger(*this, args);
+    }
+
+  private:
+    vn::String summary_;
 };
 
 class AbilityView final : public DocumentView, public SelectionDomains, public SelectionSummary {
@@ -217,6 +250,7 @@ struct PresenterScene {
         EXPECT_TRUE(registerType(documents, kAbilityType));
         EXPECT_TRUE(registerType(documents, kPlainType));
         EXPECT_TRUE(registerType(documents, kEmptyType));
+        EXPECT_TRUE(registerType(documents, kSummaryOnlyType));
         EXPECT_TRUE(views.registerView(kAbilityType, [](Document& document) -> std::unique_ptr<DocumentView> {
             return std::make_unique<AbilityView>(document, true);
         }));
@@ -225,6 +259,9 @@ struct PresenterScene {
         }));
         EXPECT_TRUE(views.registerView(kEmptyType, [](Document& document) -> std::unique_ptr<DocumentView> {
             return std::make_unique<AbilityView>(document, false);
+        }));
+        EXPECT_TRUE(views.registerView(kSummaryOnlyType, [](Document& document) -> std::unique_ptr<DocumentView> {
+            return std::make_unique<SummaryOnlyView>(document);
         }));
     }
 };
@@ -464,6 +501,46 @@ TEST(SelectionStatusPresenterTest, BindsAnAlreadyCurrentViewThroughTheInitialRea
     EXPECT_EQ(activeAction(menu)->text(), QStringLiteral("Three"));
     view->setSummary(u8"right");
     EXPECT_EQ(summary->text(), QStringLiteral("right"));
+}
+
+TEST(SelectionStatusPresenterTest, SummaryOnlyViewShowsSelectionStatusWithoutAModeButton)
+{
+    PresenterScene scene;
+    auto*          bar = scene.window.statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    Document* document = openDocument(scene.documents, kSummaryOnlyType, u8"summary-only");
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(scene.documents.setCurrent(document));
+    auto* view = dynamic_cast<SummaryOnlyView*>(scene.host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->setSummary(u8"left");
+
+    auto presenter = std::make_unique<app_shell::SelectionStatusPresenter>(scene.window, &scene.host);
+    auto* item     = selectionItem(*bar);
+    ASSERT_NE(item, nullptr);
+    EXPECT_TRUE(bar->isItemVisible(item)) << "a summary-only view still contributes selection status";
+    auto* mode    = modeButtonOf(item);
+    auto* summary = summaryLabelOf(item);
+    ASSERT_NE(mode, nullptr);
+    ASSERT_NE(summary, nullptr);
+    EXPECT_TRUE(mode->isHidden()) << "no domain options: the mode button is absent";
+    EXPECT_EQ(modeMenuOf(item)->actions().size(), 0);
+    EXPECT_FALSE(summary->isHidden());
+    EXPECT_EQ(summary->text(), QStringLiteral("left"));
+
+    // An empty summary hides the item; the next change brings it back without re-registering.
+    view->setSummary(vn::String());
+    EXPECT_TRUE(summary->isHidden());
+    EXPECT_FALSE(bar->isItemVisible(item));
+    view->setSummary(u8"right");
+    EXPECT_FALSE(summary->isHidden());
+    EXPECT_EQ(summary->text(), QStringLiteral("right"));
+    EXPECT_TRUE(bar->isItemVisible(item));
+
+    EXPECT_EQ(bar->removeItems(u8"app_shell"), 1);
+    EXPECT_EQ(selectionItem(*bar), nullptr);
+    presenter.reset();
 }
 
 TEST(SelectionStatusPresenterTest, OutlivesItsWindowWithoutTouchingTheDeadStatusBar)

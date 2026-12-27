@@ -537,9 +537,11 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   `QToolButton` (`selectionModeButton`, InstantPopup) opening a `QMenu` of option icon+label checkable actions (NO
   combobox), and a `QLabel` (`selectionSummary`) beside it. The button mirrors the active option icon/tooltip (fallback
   `:/icons/select_mode.svg`), the menu checks the active id, user picks call the ability, external changes mirror
-  silently, refused picks re-mirror; summary changes update the label (hidden when empty, elided at 280 px). The item
-  is registered hidden until a view offers options; unload withdraws via `StatusBar::removeItems("app_shell")` before
-  deleting wrappers. Teardown guards the native bar with `QPointer<QWidget>` (window destroyed first or item removed
+  silently, refused picks re-mirror; summary changes update the label (hidden when empty, elided at 280 px). The
+  presenter probes both abilities independently: the mode button is hidden without domain options, the summary label
+  when empty, and the item shows when either has content (so a summary-only view contributes status without a mode
+  button); implementation sits behind a Qt-free Pimpl. The item is registered hidden until content exists; unload
+  withdraws via `StatusBar::removeItems("app_shell")` before deleting wrappers. Teardown guards the native bar with `QPointer<QWidget>` (window destroyed first or item removed
   externally then window destroyed) before dereferencing the borrowed `StatusBar*`.
 
 ## Dock panels

@@ -255,7 +255,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
 
         model_connection_ = mesh->changed.connect([this](vn::appfw::ContentDocument&) { rebuild(); });
         if (view != nullptr) {
-            selection_connection_ = view->selectionChanged.connect([this](MeshRenderView&) { syncSelection(); });
+            selection_connection_ = view->selectionChanged.connect([this](MeshRenderView&) { syncRowSelection(); });
         }
 
         const vn::models::Model& source = *mesh->model();
@@ -268,7 +268,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         size_label_->setText(textOf(formatSize(bounds)));
 
         rebuilding_ = false;
-        syncSelection();
+        syncRowSelection();
     }
 
     /**
@@ -344,7 +344,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     }
 
     /// Mirrors the view's selected node into tree row selection (after selection/content changes).
-    void syncSelection()
+    void syncRowSelection()
     {
         const auto* view = currentView();
         const auto  node = view != nullptr ? view->selectedNode() : std::nullopt;

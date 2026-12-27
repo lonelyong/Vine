@@ -321,20 +321,21 @@ flowchart LR
   composite widget: an **icon-only mode button** (22 x 22 px, flat transparent chrome until hovered/focused/open)
   whose click opens a `QMenu` popup list of the view's offered options (option icon, translated label, check mark on
   the active entry), followed by a **selection-summary label** supplied by `SelectionSummary::selectionSummary()`
-  and hidden while the summary is empty. The item registers hidden and is shown only when a bind finds both a
-  `SelectionDomains` ability with at least one option (the button is the mode switcher; the summary label may be
-  empty). The button shows the active option's icon (or a neutral fallback glyph when the active option has no icon
-  or the active id is empty), a tooltip/accessibility name built from the translated `What a click selects` phrase
-  and the active label, and option icons/labels in the menu. The summary label is single-line plain text, elided at
-  280 px with the full text in its tooltip. The presenter owns the item and composite content wrappers; app_shell's
-  unload withdraws its status items with `removeItems("app_shell")` before the presenter deletes them.
+  and hidden while the summary is empty. The item registers hidden and is shown whenever a bound view contributes
+  at least one domain option or a non-empty summary: a view implementing only `SelectionSummary` shows the summary
+  without a mode button, and a view offering only `SelectionDomains` shows the button alone. The button shows the
+  active option's icon (or a neutral fallback glyph when the active option has no icon or the active id is empty),
+  a tooltip/accessibility name built from the translated `What a click selects` phrase and the active label, and
+  option icons/labels in the menu. The summary label is single-line plain text, elided at 280 px with the full text
+  in its tooltip. The presenter owns the item and composite content wrappers behind a Qt-free `Impl` (Pimpl);
+  app_shell's unload withdraws its status items with `removeItems("app_shell")` before the presenter deletes them.
   - The presenter binds the host through `GuiApplication::centralDocumentHost()` and follows
     `CentralDocumentHost::currentViewChanged` (`appfw-document-model.md` 2.15). The event is not replayed: after
     connecting, the presenter reads `currentView()` once and binds that view, so an already-open current document is
-    reflected immediately. It casts the view to `SelectionDomains`; when there is no current view, the host is
-    absent, the view does not derive the ability or offers no options, it hides the item with `setItemVisible(false)`
-    (the item stays registered). A floating document is still the current view, so its item stays shown; every bind
-    of a view with options sets the item visible with `setItemVisible(true)`.
+    reflected immediately. It probes the view for `SelectionDomains` and `SelectionSummary` independently: no
+    current view or neither ability hides the item with `setItemVisible(false)` (the item stays registered), a
+    domain ability with no options leaves the mode button hidden, and an empty summary hides the summary label. A
+    floating document is still the current view, so its item stays shown.
   - On every view switch it disconnects the previous view's `SelectionDomains` and `SelectionSummary` subscriptions
     before binding the new view (the `closed` order in `appfw-document-model.md` 2.15 lets it release first),
     repopulates the popup actions from the new view's ordered options, and reads the active id and selection summary
@@ -504,11 +505,13 @@ flowchart LR
 
 - **Behaviour**: `app_shell` adds one right-side `StatusBarItem` (`app_shell.statusbar.selection`, role `Document`,
   provider `app_shell`); it binds `GuiApplication::centralDocumentHost()`, reads `currentView()` once after
-  connecting, follows `CentralDocumentHost::currentViewChanged`, casts the current view to `SelectionDomains` and
-  `SelectionSummary`. The mode control is an icon-only button whose click opens a popup menu of the offered options
-  (icon + label + checked active entry), not a combo box; the selection summary is a label beside it, hidden when
-  empty. The presenter repopulates and mirrors both on view switches, hides via `setItemVisible(false)` when no
-  domain ability (or no options) is present and shows it again on the next bind. A menu pick calls the view ability;
+  connecting, follows `CentralDocumentHost::currentViewChanged`, and probes the current view for `SelectionDomains`
+  and `SelectionSummary` independently (their Qt widgets/subscriptions live behind a Qt-free Pimpl). The mode control
+  is an icon-only button whose click opens a popup menu of the offered options (icon + label + checked active
+  entry), not a combo box; the selection summary is a label beside it, hidden when empty. The presenter repopulates
+  and mirrors both on view switches; the item is shown when either the mode button has options or the summary text
+  is non-empty, and hidden when neither has content (a summary-only view shows the summary without a mode button).
+  A menu pick calls the view ability;
   external domain changes mirror silently; a refused pick re-mirrors the active id; summary changes update the
   label. The structure panels hold tree/visibility (and Mesh size) with no selection/domain readout. On app_shell
   unload the presenter's item is withdrawn via `removeItems("app_shell")` before the presenter deletes its wrappers;
@@ -738,7 +741,7 @@ flowchart LR
 | T4 | MeshStudio selection uses `SelectionDomain`/`SelectionMode` with Node/Triangle exclusive groups, pure Remove, the triangle chord keeping Node active and deterministic triangle storage | `tests/test_gui/MeshSelectionTest.cpp`, `tests/test_gui/MeshSceneTest.cpp`, `tests/test_gui/MeshStudioStructureTest.cpp` (`ThePanelAndKeysSwitchNodeAndTriangleDomains`), `tests/test_gui/MeshStudioTest.cpp` (`CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick`) |
 | T5 | Existing product suites and the full filtered GUI selection suites remain green | `test_appfw`, `test_gui` filtered selection suites, `test_brepstudio`, `test_meshstudio` |
 | T6 | A view ability exposes the ordered offered options as a borrowed span (each with its product picker icon), returns the offered active id or empty for an internal unoffered domain, refuses empty/unknown ids, changes through the shared domain state and fires one event after state update for any source (including selection-driven switches); the product view exposes its `SelectionSummary` (empty/name/count forms) and its keys `1`..`N` use the same table; MeshStudio's duplicate signal is gone and the structure panels carry no selection/domain readout | `SelectionDomainsTest.BrepViewOffersOrderedOptionsAndAnnouncesActiveDomain`, `SelectionDomainsTest.MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection` |
-| T7 | The shared status presenter binds the initial `currentView()` after connecting, follows the current view across open/switch/close/floating, hides/shows the registered item when the view has no domain ability/options, shows an icon-only mode button with popup menu (option icons/labels/checked state, no combo box), mirrors domain and summary changes without feedback (refused pick re-mirrors), hides the summary label when empty, withdraws by provider on unload, survives a window destroyed first or after external removal, and leaves document/config untouched | `SelectionStatusPresenterTest.FollowsTheCurrentViewAndMirrorsBothDirections`, `SelectionStatusPresenterTest.BindsAnAlreadyCurrentViewThroughTheInitialRead`, `SelectionStatusPresenterTest.OutlivesItsWindowWithoutTouchingTheDeadStatusBar`, `SelectionStatusPresenterTest.DestroyingTheWindowAfterExternalRemovalIsSafe` |
+| T7 | The shared status presenter binds the initial `currentView()` after connecting, follows the current view across open/switch/close/floating, hides/shows the registered item according to domain options/summary content (including a summary-only view without a mode button), shows an icon-only mode button with popup menu (option icons/labels/checked state, no combo box), mirrors domain and summary changes without feedback (refused pick re-mirrors), hides the summary label when empty, withdraws by provider on unload, survives a window destroyed first or after external removal, and leaves document/config untouched | `SelectionStatusPresenterTest.FollowsTheCurrentViewAndMirrorsBothDirections`, `SelectionStatusPresenterTest.BindsAnAlreadyCurrentViewThroughTheInitialRead`, `SelectionStatusPresenterTest.SummaryOnlyViewShowsSelectionStatusWithoutAModeButton`, `SelectionStatusPresenterTest.OutlivesItsWindowWithoutTouchingTheDeadStatusBar`, `SelectionStatusPresenterTest.DestroyingTheWindowAfterExternalRemovalIsSafe` |
 
 ## 9. Status and Evolution
 
