@@ -174,20 +174,24 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 
 ### 2.10 The dock layout owns a pane's extent, not its content (G1, G5, G10)
 
-- **What**: every widget a panel shows as its page is given `QSizePolicy::Ignored` on both axes when it enters the pane
-  (`makeDockPage()` in `DockPanel.cpp`, called from `attach()` and `setContent()`), so the pane layout - and a tab
-  group's `QStackedWidget` - ignores the page's `sizeHint()` and `minimumSizeHint()`. A docked pane's width or height
-  comes from the docking tree's creation size and the user's splitter drag; it changes when the layout or the user
-  changes it, never because content text, tree expansion or selection changed.
-- **Why**: `G1`, `G5`, `G10` - a dock pane's extent is dock-layout state. Letting a content page propagate its size
-  hint makes the layout branch on a document detail: measured 2026-12-27, one growing label pushed a 200 px
-  right-docked pane to 648 px, and a structure tree whose expansion or selection changed its content could do the same.
-  A page must therefore be a page to the dock layout, not a preferred box; every product gets the rule once instead
-  of clamping individual panels.
-- **Boundary**: the page can still scroll, clip or arrange its own children inside the extent the pane gives it. An
-  explicit `minimumSize` the content sets on its own root remains a deliberate Qt floor, not a content-driven hint;
-  the rule is about `sizeHint()` / `minimumSizeHint()`. Fixed per-panel widths, a product-local `Ignored` policy or
-  re-locking splitter sizes after content changes are rejected (`D8`).
+- **What**: `DockingPaneGeometry` owns the pane metric vocabulary: `defaultPaneSize()` (200 x 200),
+  `minimumPaneSize()` (120 x 80) and `makePanePage()` (`QSizePolicy::Ignored` on both axes).
+  `DockingPaneContainer` - and the tab group that derives from it - stores the creation size as its declared extent
+  and answers `sizeHint()` from it, answers `minimumSizeHint()` from `minimumPaneSize()`, sets
+  `QLayout::SetNoConstraint` on its outer layout, and binds every client page through `makePanePage()` when the pane
+  is built, when `setPageWidget()` records a replacement, and on a tab group's `QStackedWidget`. `DockPanelManager`
+  passes `defaultPaneSize()` when it creates a pane and the `DockPanel` adapter carries no size-policy logic.
+- **Why**: `G1`, `G5`, `G10` - a dock pane's extent is dock-layout state. The splitter reads the pane CONTAINER's
+  hints, not only the page's, and a page could restore `Preferred` or set a large `minimumSize` after being attached:
+  the earlier page-only policy was a convention the content could take back. Measured 2026-12-27, one growing label
+  pushed a 200 px right-docked pane to 648 px, and a structure tree whose expansion or selection changed its content
+  could do the same. The owning component must state the contract, so every product gets it once and no page can
+  overrule it.
+- **Boundary**: the page still arranges, scrolls or clips its own children inside the cell the pane gives it. Neither
+  its `sizeHint()` / `minimumSizeHint()` nor an explicit `minimumSize` it sets is a pane extent; the page clips or
+  scrolls instead of pushing the splitter. The pane's floor is `minimumPaneSize()` for docked cells and floating
+  windows alike. Fixed per-panel widths, a product-local `Ignored` policy, a page-only policy or re-locking splitter
+  sizes after content changes are rejected (`D8`, `D9`).
 
 ## 3. Features
 
@@ -205,7 +209,7 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 | F8 | Commands never ask to close | `collapse()`, `setFloating()`, `pin()` mute the close request handler | landed |
 | F9 | State reaches the pane | features applied at registration; a tab member's content swapped through its group | landed |
 | F10 | Move, never detach on screen | a side split hands the neighbour to the new splitter; a close hides the pane before the detach, so no docking step maps a window that was on screen | landed |
-| F11 | Content never resizes a pane | every content page is a dock page (`QSizePolicy::Ignored` on both axes); text, tree and selection changes leave pane width, height and size hint unchanged | landed |
+| F11 | Content never resizes a pane | pane containers answer layout-owned default/minimum size hints and bind pages as ignored; content text, tree, selection, policy or minimum changes leave pane width, height and size hint unchanged | landed |
 
 ### 3.2 F1 Create at the place
 
@@ -305,11 +309,12 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 
 ### 3.12 F11 Content never resizes a pane
 
-- **Behaviour**: `DockPanel::attach()` turns the client the pane was created with into a dock page; `setContent()`
-  does the same for a replacement page before handing it to the pane or its tab group. A label whose text grows, a
-  tree whose rows expand or whose selection changes, and a summary whose count changes therefore leave the docked
-  pane's width and height (and its `sizeHint`) as the dock layout left them; a tab group's extent follows the same
-  rule.
+- **Behaviour**: the pane container's `sizeHint()` / `minimumSizeHint()` are the dock geometry constants and its
+  layout never turns content into a minimum-size constraint. Every client page is bound as a pane page
+  (`QSizePolicy::Ignored` on both axes) through the container and a tab group's stack. A label whose text grows, a
+  tree whose rows expand or whose selection changes, a summary whose count changes, a page that restores its own
+  policy, and a page that sets a large minimum size all leave the docked pane's width, height and size hint as the
+  dock layout left them; a tab group's extent follows the same rule.
 - **Constraints**: `C11`.
 - **Requirements**: `R10`.
 - **Acceptance**: `T13`.
@@ -353,9 +358,10 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 - `C9` `removePanel()` asks `onClosing()` once, whatever the panel's state, before it closes the pane.
 - `C10` The public SDK headers name no docking-library type: the close-request hook is declared by name in
   `DockPanel.hpp` and defined in `DockPanelRequest.hpp`, which is private to the implementation.
-- `C11` Every panel content page is made a dock page (`QSizePolicy::Ignored` on both axes) at `attach()` and
-  `setContent()`; its `sizeHint()` / `minimumSizeHint()` never determine a pane's or tab group's extent, while an
-  explicit `minimumSize` stays a deliberate floor.
+- `C11` A pane container's `sizeHint()` is its declared creation extent (default from `DockingPaneGeometry`),
+  `minimumSizeHint()` is `DockingPaneGeometry::minimumPaneSize()`, its outer layout uses `SetNoConstraint`, and every
+  client page is bound by `makePanePage()` (`QSizePolicy::Ignored` on both axes); neither the page's size hints nor
+  its explicit `minimumSize` determine a pane's or tab group's extent.
 
 ### 5.2 Requirements (R#)
 
@@ -368,15 +374,17 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 - `R7` A product that starts its panels hidden still creates them docked first.
 - `R8` `removePanel()` asks the panel once, docked and tabbed alike, and a veto leaves the pane exactly as it was.
 - `R9` A panel declared `DockFeatures::None` has no close button, and `content()` names only what the pane shows.
-- `R10` A content page whose text, expansion or selection changes leaves its docked pane's width, height and size hint
-  unchanged, before and after `setContent()`, for single panes and tab groups alike.
+- `R10` A content page whose text, expansion, selection, size policy or explicit minimum size changes leaves its
+  docked pane's width, height and size hint unchanged, before and after `setContent()`, for single panes and tab
+  groups alike.
 
 ### 5.3 Invariants (N#)
 
 - `N1` The manager never destroys a panel because of a close; only `removePanel()` destroys one.
 - `N2` A panel's id, content and remembered side survive every state change.
 - `N3` A pane that is a tab child is never shown through its container.
-- `N4` A pane's extent is dock-layout state: no content-driven layout request changes the pane's width or height.
+- `N4` A pane's extent is dock-layout state: its container's size hints are its declared creation extent and the dock
+  geometry minimum, and no content-driven layout request or page constraint changes its width or height.
 
 ## 6. Caveats and Traps
 
@@ -438,15 +446,16 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 ### 6.7 P7 A content page that resizes its own pane
 
 - **How it fails**: a `QLabel`, tree header or summary in a panel changes its `sizeHint` / minimum size hint as the
-  document or selection changes; the pane's layout request reaches the docking `QSplitter`, which grows that pane and
-  shrinks its neighbours while the window did not move. Selecting the same item back can shrink it again, so the
-  dock edge keeps moving.
+  document or selection changes, or a page restores `Preferred`/`Expanding` after attachment; the pane's layout
+  request reaches the docking `QSplitter`, which grows that pane and shrinks its neighbours while the window did not
+  move. Selecting the same item back can shrink it again, so the dock edge keeps moving.
 - **How to detect it**: show a right-docked panel with a short label, replace the text with a long one and pump
-  events; the pane widens if its content was not made a dock page. `DockPanelSizingTest.*` and
+  events; then restore the page's preferred policy and set a large minimum size and pump again. The pane widens if the
+  container's size hint still follows its layout instead of `DockingPaneGeometry`. `DockPanelSizingTest.*` and
   `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane` fail on it.
-- **How to prevent it**: route every content page through `DockPanel::attach()` / `setContent()`, which call
-  `makeDockPage()`; a product must not restore a preferred/size-hint-driven policy on the page root or clamp the pane
-  itself.
+- **How to prevent it**: keep the extent contract in the pane container (`sizeHint()` / `minimumSizeHint()` from
+  `DockingPaneGeometry`, `SetNoConstraint`, `makePanePage()` on every page); never move it back into a product page or
+  a one-place policy setter that content can undo.
 
 ## 7. Rejected Options
 
@@ -459,7 +468,8 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 | D5 | Keep `dockArea()` answering `None` for hidden panes | the side is what `expand()` acts on, so a caller could not say where a closed panel will return; `isOnScreen()` already answers "not on screen" (`G4`) | — |
 | D6 | Let the library's close run and announce on the next event-loop turn (the shape the reference tool uses) | the announce would be asynchronous on exactly one path, so a caller could not read the panel's state right after a close, and a toggle would ask a pane that is still `Tabbed`; muting the request handler keeps one synchronous model (`G3`, `G4`) | — |
 | D7 | Keep the remembered side in a Qt property on the pane (`_vn_dockarea`) | the side is a fact of the PANEL, not of the widget: a string key on a foreign object is a second owner nothing enforces, and the neighbour rule no longer needs it at all - the live tree answers (`G1`, `G14`) | — |
-| D8 | Let each panel clamp its own width (fixed width, `ResizeToContents`, or a per-panel flag) | copies the same rule into every product and leaves any new content able to resize the dock; a dock-layout fact belongs in the one dock adapter (`G1`, `G5`, `G7`, `G10`) | — |
+| D8 | Let each panel clamp its own width (fixed width, `ResizeToContents`, or a per-panel flag) | copies the same rule into every product and leaves any new content able to resize the dock; a dock-layout fact belongs in the docking geometry contract (`G1`, `G5`, `G7`, `G10`) | — |
+| D9 | Set `QSizePolicy::Ignored` on the page only in the `DockPanel` adapter | a page can restore `Preferred` or set an explicit `minimumSize` afterwards, and the splitter still reads the pane container's own size hint; the rule lives in the container that owns the extent (`G1`, `G5`, `G10`) | — |
 
 ## 8. Tests and Acceptance
 
@@ -477,7 +487,7 @@ everything it owns, and `expand()` - driven by a toggle that follows the pane - 
 | T10 | Features set before registration reach the pane, and a panel that states none has no close button | `GuiTest.DockPanel_FeaturesReachThePane` |
 | T11 | A tab member's content swap lands on its tab page | `GuiTest.DockPanel_ContentCanBeReplacedAfterRegistration` |
 | T12 | A side split and a collapse never turn a client area, splitter or wrapper into a top-level window, and nothing that was on screen is shown as one | `GuiTest.DockPanel_DockingNeverShowsAPaneAsItsOwnWindow` |
-| T13 | Content changes (text, tree expansion/selection, summary) leave a docked pane's width, height and size hint unchanged, including a tab group and after `setContent()`; structure-panel selection mirroring also leaves the tree unexpanded | `DockPanelSizingTest.ContentSizeChangesDoNotResizeTheDockedPane`, `DockPanelSizingTest.AStructureTreeExpandingAndSelectingDoesNotResizeThePane`, `DockPanelSizingTest.ContentChangesDoNotResizeATabGroup`, `DockPanelSizingTest.ContentChangesDoNotResizeABottomPanel`, `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane` |
+| T13 | Content changes (text, tree expansion/selection, summary, reset policy, explicit minimum) leave a docked pane's width, height and size hint unchanged at the geometry constants, including a tab group and after `setContent()`; structure-panel selection mirroring also leaves the tree unexpanded | `DockPanelSizingTest.ContentSizeChangesDoNotResizeTheDockedPane`, `DockPanelSizingTest.AStructureTreeExpandingAndSelectingDoesNotResizeThePane`, `DockPanelSizingTest.ContentChangesDoNotResizeATabGroup`, `DockPanelSizingTest.ContentChangesDoNotResizeABottomPanel`, `DockPanelSizingTest.AContentPageCannotOverrideThePaneExtentContract`, `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane` |
 
 ## 9. Status and Evolution
 
@@ -512,10 +522,12 @@ string mean title where the surviving one means id), and `DockPlacement` states 
 `isOneDockSide()`. The placement decision is a value (`DockPlacement`, `dockPlacementFor()`) rather than a "slot":
 that word already names a command's foreground lane in this namespace, and a signal receiver in Qt's vocabulary.
 
-2026-12-27: a dock pane's extent became dock-layout state (`2.10`, `F11`). `DockPanel` now turns every content page
-into a `QSizePolicy::Ignored` page at `attach()` and `setContent()`, so a label, tree or selection summary that changes
-its size hint cannot push the docking splitter and resize the pane; explicit content `minimumSize` remains a floor.
-The regression suite `DockPanelSizingTest` and the BrepStudio structure-panel case pin the rule.
+2026-12-27: a dock pane's extent became dock-layout state (`2.10`, `F11`). The contract lives in the docking
+geometry and containers: `DockingPaneGeometry` states default/minimum pane sizes and `makePanePage()`,
+`DockingPaneContainer` answers fixed size hints and uses `SetNoConstraint`, and both single panes and tab stacks bind
+every page. `DockPanelManager` passes the default size and the `DockPanel` adapter keeps no size-policy patch; a page
+cannot take the policy back or set a minimum that pushes the splitter. The regression suite `DockPanelSizingTest` and the BrepStudio
+structure-panel case pin the rule, including the page override case.
 
 ### 9.2 Known gaps and backlog
 
@@ -549,16 +561,19 @@ The regression suite `DockPanelSizingTest` and the BrepStudio structure-panel ca
   on purpose).
 - `DockPanel.hpp` no longer names `DockingPaneContainer`: the declaration is private, its type stays in the
   implementation, and no consumer could have completed it (the library's headers are not installed). Source-compatible.
-- The content-page policy is internal and behaviour-only: `DockPanel` makes each content widget a dock page
-  (`QSizePolicy::Ignored` on both axes) without a public API or ABI change. A product whose panel relied on its
-  content's size hint to size the pane must state an explicit `minimumSize` if it wants a floor, or rely on the dock
-  layout/user splitter as every panel now does.
+- The pane-extent contract is internal/protocol-level and behaviour-only: `DockingPaneGeometry` and the pane
+  containers enforce it without a public appfw API or ABI change. A product whose panel relied on its content's size
+  hint or explicit minimum to size the pane can no longer do so; the dock layout (default 200 x 200, minimum 120 x 80)
+  and the user's splitter drag own it. Requesting a different initial size would need an explicit panel-size
+  declaration, which has no consumer today (`G8`).
 
 ## 10. References
 
 ### 10.1 Code
 
-- `src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp`, `src/gui/DockPanel.cpp` (`makeDockPage`)
+- `src/fw/appfw/sdk/vine/appfw/gui/DockPanel.hpp`, `src/gui/DockPanel.cpp`
+- `third_party/DockingPanes/inc/DockingPaneGeometry.h`, `third_party/DockingPanes/inc/DockingPaneContainer.h`,
+  `third_party/DockingPanes/src/DockingPaneContainer.cpp`, `third_party/DockingPanes/src/DockingPaneTabbedContainer.cpp`
 - `tests/test_gui/DockPanelSizingTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`
   (`StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane`)
 - `src/fw/appfw/sdk/vine/appfw/gui/DockPanelManager.hpp`, `src/gui/DockPanelManager.cpp`

@@ -42,6 +42,9 @@ enum class DockPanelState : std::uint8_t
  *   of the side it came from. `state()` names that presence once; the `isX()` queries are its cases.
  * - The close button on the pane HIDES the panel (see `onClosing()`); `DockPanelManager::removePanel()` is the one
  *   path that destroys it.
+ * - A pane's EXTENT IS DOCK-LAYOUT STATE: the docking library owns the initial size, the splitter cell, its minimum
+ *   floor and the user's drag. A content page is a page inside that cell - its `sizeHint()` / `minimumSizeHint()` and
+ *   explicit minimum size never resize the pane; overflow is clipped or scrolled by the page itself.
  */
 class VN_APPFW_API DockPanel : public Control {
     VN_OBJECT_META_DECL
@@ -124,6 +127,8 @@ class VN_APPFW_API DockPanel : public Control {
      * @details
      * - The element's widget is what the pane shows. A tab member is shown by its group's tab page, and that page is
      *   replaced with it, so the swap works whether the panel is on its own or in a group.
+     * - The widget becomes a page of the pane: its size hints never change the pane's extent (the dock layout owns
+     *   width, height and minimum floor), whether it is attached now or registered later.
      * - A widget the pane cannot use (an element whose impl is not a `QWidget`) is refused with a warning, and the
      *   current content stays - `content()` never names something the pane does not show.
      *

@@ -108,6 +108,25 @@ class DockingPaneContainer : public DockingPaneBase {
     int titleHeight() const;
 
     /**
+     * @brief Preferred extent of the Pane container, independent of its content.
+     *
+     * @details
+     * - A pane is sized by the dock layout and the user's splitter drag; a content page's size hints are ignored.
+     *   The value is the extent stated for this pane when it was created (creation size, default
+     *   `DockingPaneGeometry::defaultPaneSize()`), never a measurement of its current content.
+     *
+     * @return The pane's declared extent.
+     */
+    QSize sizeHint() const override;
+
+    /**
+     * @brief Minimum extent of the pane container, independent of its content.
+     *
+     * @return `DockingPaneGeometry::minimumPaneSize()`.
+     */
+    QSize minimumSizeHint() const override;
+
+    /**
      * @brief Opens the auto-hide flyout.
      * @param hasFocus Whether to take focus immediately (otherwise auto-hide timeout starts after 1s).
      * @param parent
@@ -265,6 +284,8 @@ class DockingPaneContainer : public DockingPaneBase {
     QPointer<DockingPaneFlyoutWidget> m_flyoutWidget = nullptr;
 
     QSize m_flyoutSize;
+    /// Extent stated at creation (default `DockingPaneGeometry::defaultPaneSize()`); `sizeHint()` answers this.
+    QSize m_declaredSize;
 
     DockingPaneGlow* m_floatingGlow = nullptr;
 

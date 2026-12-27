@@ -21,6 +21,10 @@ class UIElement;
  *
  * Owns an internal DockingPaneManager and provides a factory to create dock panels; every panel it accepts is
  * managed (and owned) until removePanel(), or until the window dies.
+ *
+ * @details
+ * - A panel's extent belongs to the dock layout: a new pane starts at the docking geometry's default size and its
+ *   floor is the docking geometry's minimum; a content page's size hints never resize it (`DockPanel.hpp`).
  */
 class VN_APPFW_API DockPanelManager final {
 

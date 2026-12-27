@@ -39,6 +39,7 @@
 DockingPaneContainer::DockingPaneContainer(const QString& title, const QString& id, QWidget* parent, QWidget* clientWidget)
   : DockingPaneBase(parent)
   , m_clientWidget(clientWidget)
+  , m_declaredSize(DockingPaneGeometry::defaultPaneSize())
 {
 
     auto* vLayout = new QVBoxLayout();
@@ -94,12 +95,15 @@ DockingPaneContainer::DockingPaneContainer(const QString& title, const QString& 
     m_clientLayout->setContentsMargins(0, 0, 0, 0);
     m_clientLayout->setVerticalSpacing(0);
 
+    DockingPaneGeometry::makePanePage(clientWidget);
     m_clientLayout->addWidget(clientWidget);
 
     vLayout->addLayout(m_clientLayout);
 
     vLayout->setContentsMargins(1, 1, 1, 1);
     vLayout->setSpacing(0);
+    // The pane's extent is owned by the dock layout: a content page must not become a Qt minimum-size constraint.
+    vLayout->setSizeConstraint(QLayout::SetNoConstraint);
 
     this->setLayout(vLayout);
 
@@ -111,6 +115,7 @@ DockingPaneContainer::DockingPaneContainer(const QString& title, const QString& 
 
 DockingPaneContainer::DockingPaneContainer(QWidget* parent)
   : DockingPaneBase(parent)
+  , m_declaredSize(DockingPaneGeometry::defaultPaneSize())
 {}
 
 DockingPaneContainer::~DockingPaneContainer()
@@ -171,6 +176,16 @@ void DockingPaneContainer::floatPane(QPoint offset)
 int DockingPaneContainer::titleHeight() const
 {
     return m_titleWidget != nullptr ? m_titleWidget->height() : 0;
+}
+
+QSize DockingPaneContainer::sizeHint() const
+{
+    return m_declaredSize;
+}
+
+QSize DockingPaneContainer::minimumSizeHint() const
+{
+    return DockingPaneGeometry::minimumPaneSize();
 }
 
 DockingPaneFlyoutWidget* DockingPaneContainer::openFlyout(bool hasFocus, QWidget* parent, FlyoutPosition pos, DockingPaneContainer* pane)
@@ -249,6 +264,7 @@ void DockingPaneContainer::setClientWidget(QWidget* widget)
 
 void DockingPaneContainer::setPageWidget(QWidget* widget)
 {
+    DockingPaneGeometry::makePanePage(widget);
     m_clientWidget = widget;
 
     // The title bar forwards focus to the client; keep the proxy in sync with

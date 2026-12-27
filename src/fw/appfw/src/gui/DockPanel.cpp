@@ -4,7 +4,6 @@
 #include <DockingPaneManager.h>
 #include <DockingPaneTabbedContainer.h>
 
-#include <QSizePolicy>
 #include <QWidget>
 
 #include <vine/logging/Log.hpp>
@@ -21,33 +20,6 @@ VN_OBJECT_META_IMPL(DockPanel, Control)
 
 /// The pane type this adapter speaks for; the public header never names it.
 using Pane = DockingPaneContainer;
-
-namespace
-{
-
-/**
- * @brief Makes a widget a dock panel's page: the dock layout owns the pane's extent, never the page's size hint.
- *
- * @details
- * - A pane is sized by its splitter and by the user's splitter drag, not by what it happens to show. Without this rule
- *   a content whose size hint or minimum size hint grows with its data (longer text, an expanded tree, a selection
- *   summary) pushes its own pane wider through the layout request the docking splitter obeys - the panel would jump
- *   while the document stays the same.
- * - `QSizePolicy::Ignored` on the page makes the pane's layout (and a tab group's QStackedWidget) ignore the page's
- *   size hints on both axes. An explicit minimumSize the content sets on its own root is still a deliberate floor, not
- *   a content-driven hint, and stays a Qt hard constraint.
- *
- * @param page Page widget handed to the pane; nullptr is ignored.
- */
-void makeDockPage(QWidget* page)
-{
-    if (page == nullptr) {
-        return;
-    }
-    page->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-}
-
-} // namespace
 
 // Access to the pane's protected setters.
 //
@@ -199,7 +171,6 @@ void DockPanel::setContent(UIElement* c)
     auto* pane = impl<Pane>();
     if (pane == nullptr) {
         dptr()->content = c; // registered later: addPanel() hands it to the pane
-        makeDockPage(qobject_cast<QWidget*>(c->impl()));
         return;
     }
 
@@ -226,14 +197,12 @@ void DockPanel::setContent(UIElement* c)
             VN_LOGW("DockPanel::setContent(): the tab group does not hold this pane; the content is unchanged");
             return;
         }
-        makeDockPage(widget);
         if (!group->replaceClientWidget(pane, widget)) {
             VN_LOGW("DockPanel::setContent(): the tab group does not hold this pane; the content is unchanged");
             return;
         }
     }
     else {
-        makeDockPage(widget);
         pane->setClientWidget(widget);
     }
 
@@ -274,9 +243,6 @@ void DockPanel::attach(UIObject* container)
         PaneAccess::setContainerId(pane, Convert::toQString(dptr()->id));
     }
     pane->setClosable(testFlag(dptr()->features, DockFeatures::Closable));
-
-    // The client the pane was created with becomes a dock page now: its size hints must not drive the pane's extent.
-    makeDockPage(pane->clientWidget());
 
     // The pane and the wrapper now name each other, and the pane's close REQUESTS arrive here. Install both here
     // rather than at the call site: one function says "this wrapper speaks for that pane".

@@ -34,6 +34,7 @@
 #include <math.h>
 
 #include "DockingPaneFlyoutWidget.h"
+#include "DockingPaneGeometry.h"
 #include "DockingPaneGlow.h"
 #include "DockingPaneManager.h"
 #include "DockingPaneTabbedContainer.h"
@@ -100,12 +101,14 @@ DockingPaneTabbedContainer::DockingPaneTabbedContainer(QWidget* parent)
     m_stackedWidget = new QStackedWidget();
 
     m_clientWidget = m_stackedWidget;
+    DockingPaneGeometry::makePanePage(m_stackedWidget);
 
     m_clientLayout->addWidget(m_stackedWidget);
 
     vLayout->addLayout(m_clientLayout);
 
     vLayout->setSpacing(0);
+    vLayout->setSizeConstraint(QLayout::SetNoConstraint);
 
     this->setLayout(vLayout);
 
@@ -263,11 +266,9 @@ bool DockingPaneTabbedContainer::replaceClientWidget(DockingPaneContainer* pane,
     // page takes the same index, so the tab order is untouched.
     m_stackedWidget->removeWidget(page);
 
-    m_stackedWidget->insertWidget(index, widget);
-
-    // Record only: the stack owns the page's placement from here on, and restoreChildWidgets() expects one page per
-    // member in the same order.
+    // Record + bind the page before the stack adopts it: the stack's layout must ignore the page's size hints too.
     pane->setPageWidget(widget);
+    m_stackedWidget->insertWidget(index, widget);
 
     m_stackedWidget->setCurrentIndex(index);
 

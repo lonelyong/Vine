@@ -12,6 +12,8 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <DockingPaneGeometry.h>
+
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/DockPanel.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
@@ -78,6 +80,10 @@ TEST(DockPanelSizingTest, ContentSizeChangesDoNotResizeTheDockedPane)
     // The pane starts from the dock layout's creation size, not from the content's preferred size.
     const int initial_width = pane->width();
     const int initial_hint  = pane->sizeHint().width();
+    EXPECT_EQ(initial_hint, DockingPaneGeometry::defaultWidth);
+    EXPECT_EQ(pane->sizeHint().height(), DockingPaneGeometry::defaultHeight);
+    EXPECT_EQ(pane->minimumSizeHint().width(), DockingPaneGeometry::minimumWidth);
+    EXPECT_EQ(pane->minimumSizeHint().height(), DockingPaneGeometry::minimumHeight);
 
     page->label->setText(
       QStringLiteral("a very very very very very very very very very very long title that should not resize the dock panel"));
@@ -159,7 +165,11 @@ TEST(DockPanelSizingTest, ContentChangesDoNotResizeATabGroup)
     ASSERT_NE(group, nullptr);
     const int initial_width = group->width();
     const int initial_hint  = group->sizeHint().width();
+    EXPECT_EQ(initial_hint, DockingPaneGeometry::defaultWidth);
 
+    // Even a page that takes its old preferred/minimum hints back cannot move the tab group.
+    page->root->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    page->root->setMinimumSize(800, 600);
     page->label->setText(QStringLiteral("a very very very very very very very very very long value in a tab page"));
     settle();
 
@@ -183,10 +193,59 @@ TEST(DockPanelSizingTest, ContentChangesDoNotResizeABottomPanel)
     ASSERT_NE(pane, nullptr);
     const int initial_height = pane->height();
     const int initial_hint   = pane->sizeHint().height();
+    EXPECT_EQ(initial_hint, DockingPaneGeometry::defaultHeight);
+    EXPECT_EQ(pane->minimumSizeHint().height(), DockingPaneGeometry::minimumHeight);
 
+    page->root->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    page->root->setMinimumSize(800, 600);
     page->label->setText(QStringLiteral("one line\nsecond line\nthird line\nfourth line\nfifth line\nsixth line"));
     settle();
 
     EXPECT_EQ(pane->height(), initial_height) << "a vertical dock pane follows its splitter, not its content height";
     EXPECT_EQ(pane->sizeHint().height(), initial_hint);
+}
+
+TEST(DockPanelSizingTest, AContentPageCannotOverrideThePaneExtentContract)
+{
+    MainWindow window;
+    window.show();
+    settle();
+
+    auto* page = new LabelPage(QStringLiteral("short"));
+    auto* panel = window.dockPanelManager()->createPanel(
+      u8"test.dock.sizing.hostile", u8"Structure", page->control, DockAreas::Right);
+    ASSERT_NE(panel, nullptr);
+    settle();
+
+    QWidget* pane = panel->impl<QWidget>();
+    ASSERT_NE(pane, nullptr);
+    QSplitter* splitter = qobject_cast<QSplitter*>(pane->parentWidget());
+    ASSERT_NE(splitter, nullptr);
+    ASSERT_GE(splitter->indexOf(pane), 0);
+
+    // Give the pane a user-chosen width first; content must never take it away.
+    const int pane_index = splitter->indexOf(pane);
+    QList<int> sizes = splitter->sizes();
+    sizes[pane_index] = 320;
+    for (int index = 0; index < sizes.size(); ++index) {
+        if (index != pane_index) {
+            sizes[index] = qMax(100, splitter->width() - 320);
+        }
+    }
+    splitter->setSizes(sizes);
+    settle();
+    const int chosen_width = pane->width();
+
+    // A page that restores Preferred/Expanding and sets a large minimum size still cannot resize the pane: the
+    // container's own sizeHint/minimumSizeHint are the layout's contract, not the page's.
+    page->root->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    page->root->setMinimumSize(800, 600);
+    page->label->setText(QStringLiteral("a very long title that should be clipped inside the pane, not resize it"));
+    settle();
+
+    EXPECT_EQ(pane->width(), chosen_width);
+    EXPECT_EQ(pane->sizeHint().width(), DockingPaneGeometry::defaultWidth);
+    EXPECT_EQ(pane->sizeHint().height(), DockingPaneGeometry::defaultHeight);
+    EXPECT_EQ(pane->minimumSizeHint().width(), DockingPaneGeometry::minimumWidth);
+    EXPECT_EQ(pane->minimumSizeHint().height(), DockingPaneGeometry::minimumHeight);
 }

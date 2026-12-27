@@ -2,8 +2,8 @@
 
 #include <DockingPaneBase.h>
 #include <DockingPaneContainer.h>
+#include <DockingPaneGeometry.h>
 #include <DockingPaneManager.h>
-#include <QSize>
 #include <QUuid>
 #include <QWidget>
 
@@ -199,7 +199,8 @@ bool DockPanelManager::addPanel(DockPanel* panel, DockAreas area)
         }
 
         auto* created = manager->createPane(Convert::toQString(panel->id()), Convert::toQString(panel->title()),
-                                            clientFor(panel), QSize(200, 200), placement.position, placement.neighbour);
+                                            clientFor(panel), DockingPaneGeometry::defaultPaneSize(),
+                                            placement.position, placement.neighbour);
         pane          = qobject_cast<DockingPaneContainer*>(created);
         if (pane == nullptr) {
             return false;

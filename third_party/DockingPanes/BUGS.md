@@ -354,3 +354,22 @@
 - 用例：`GuiTest.DockPanel_ContentCanBeReplacedAfterRegistration`（Tab 成员换内容，断言页的
   parent 是 `QStackedWidget`；修复前 parent 是窗格容器，用例失败）。
 - 未改：宿主侧 `setContent()` 的归属约定不变（窗格拥有它显示的控件）。
+
+## 十五、第十三轮：窗格尺寸契约（2026-12-27）
+
+- 主题：内容变化（长文本、树展开、选中同步）会把停靠窗格宽度带跑；根因在窗格容器与布局链，而不是某个面板。
+- 根因：
+  - `QSplitter` 读取的是 `DockingPaneContainer` / `DockingPaneTabbedContainer` 的 `sizeHint()` /
+    `minimumSizeHint()`，而两者此前由内部 `QVBoxLayout` + 内容控件推导。内容 `sizeHint` / 最小尺寸一变，布局请求就把
+    窗格撑宽/压窄（实测右停靠窗格 200px 被一个长 `QLabel` 撑到 648px）。
+  - 仅在 appfw `DockPanel` 给内容页设 `QSizePolicy::Ignored` 仍可被内容改回 `Preferred`，或由显式 `minimumSize`
+    绕过；它不是权威契约。
+- 修复（库内收口）：
+  - `DockingPaneGeometry` 统一拥有窗格尺寸：`defaultPaneSize()` 200x200、`minimumPaneSize()` 120x80、
+    `makePanePage(page)`（两轴 `QSizePolicy::Ignored`）；`minimumWidth/Height` 同时是停靠格与浮动窗的地板。
+  - `DockingPaneContainer::sizeHint()` 返回窗格创建时声明的尺寸（默认 `defaultPaneSize()`，`createPane(initialSize)`
+    同时写入），`minimumSizeHint()` 返回 `minimumPaneSize()`，外层布局 `SetNoConstraint`；构造、`setPageWidget()`
+    与 tab 栈（`QStackedWidget`）统一把页绑定为 pane page。
+  - appfw `DockPanelManager` 使用 `defaultPaneSize()` 创建窗格，`DockPanel.cpp` 移除本地 size-policy 补丁。
+- 用例：`DockPanelSizingTest.*`（含内容重置 policy/显式 minimum 的恶意页）与
+  `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane`；既有 DockPanel/Flyout/Float 用例保持绿色。

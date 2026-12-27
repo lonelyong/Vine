@@ -259,7 +259,11 @@ DockingPaneBase* DockingPaneManager::createPane(const QString&                  
 
     auto* newPane = new DockingPaneContainer(title, id, nullptr, widget);
 
-    newPane->resize(initialSize);
+    // The creation extent is the pane's declared extent: its sizeHint() answers this, never the content layout.
+    if (initialSize.isValid()) {
+        newPane->m_declaredSize = initialSize;
+    }
+    newPane->resize(newPane->m_declaredSize);
 
     newPane->m_dockingManager = this;
 
