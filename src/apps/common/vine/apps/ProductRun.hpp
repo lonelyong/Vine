@@ -1,6 +1,9 @@
 #pragma once
 
+#include <span>
+
 #include <vine/appfw/AppConfig.hpp>
+#include <vine/appfw/cli/CliOptions.hpp>
 
 namespace vn::apps {
 
@@ -39,12 +42,16 @@ int runGuiFrontEnd(const appfw::AppConfig& config, int argc, char** argv);
  *   command's output stays on stdout.
  * - A usage error, an uncaught exception and the host's own result all map to the framework's exit codes.
  *
- * @param config Product manifest; `AppInfo::name` is both the `--version` line and the fallback program name when
- *               `argv[0]` carries none.
- * @param argc   Argument count, as main() received it.
- * @param argv   Argument vector, as main() received it.
+ * @param config          Product manifest; `AppInfo::name` is both the `--version` line and the fallback program name
+ *                        when `argv[0]` carries none.
+ * @param argc            Argument count, as main() received it.
+ * @param argv            Argument vector, as main() received it.
+ * @param product_actions Explicit standalone product actions this front end exposes (e.g. `convert`). They answer
+ *                        before an Application exists and own their arguments/configuration; session commands are not
+ *                        product actions and still run through `exec` / the REPL.
  * @return The process exit code: the host's result, or `CliExitCode::Usage` / `CliExitCode::Failed`.
  */
-int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv);
+int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv,
+                   std::span<const appfw::CliProductAction> product_actions = {});
 
 } // namespace vn::apps

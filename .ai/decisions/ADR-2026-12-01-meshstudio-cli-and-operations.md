@@ -84,3 +84,10 @@ simplification and normal generation without implementing them yet.
 - `src/loaders/meshio/sdk/vine/meshio/MeshFormat.hpp` and `MeshExporter.hpp`: the format table and the writer.
 - `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`: the operation round trip, the document/panel change
   cases and the console smoke tests.
+
+## Erratum (2026-12-27)
+
+The clause that the headless one-shot path is a `Command` named `convert` is superseded by
+`ADR-2026-12-27-standalone-cli-actions-are-not-commands.md`: `convert` is now an explicit standalone
+`CliProductAction` in the product CLI's `CliActions` table, not a `CommandManager` command. The rest of this decision
+stands.

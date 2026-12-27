@@ -161,10 +161,11 @@ int runGuiFrontEnd(const appfw::AppConfig& config, int argc, char** argv)
     return app->run();
 }
 
-int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv)
+int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv,
+                   std::span<const appfw::CliProductAction> product_actions)
 {
     const String                     program = programName(argv, config.info.name);
-    const appfw::CliParseResult      parsed  = appfw::parseCliInvocation(argc, argv);
+    const appfw::CliParseResult      parsed  = appfw::parseCliInvocation(argc, argv, product_actions);
 
     // The pre-boot answers come first: no QCoreApplication, no configuration read, no data directory, no crash handler.
     if (!parsed.ok) {
@@ -178,8 +179,57 @@ int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv)
         return static_cast<int>(appfw::CliExitCode::Success);
     }
     if (parsed.invocation.action == appfw::CliAction::Help) {
-        std::cout << appfw::cliHelpText(program, parsed.invocation.help_action).as_std_str() << std::endl;
+        std::cout << appfw::cliHelpText(program, parsed.invocation.help_action, product_actions).as_std_str() << std::endl;
         return static_cast<int>(appfw::CliExitCode::Success);
+    }
+
+    // A product action is a complete standalone job: it needs no Application, QCoreApplication, plugin load,
+    // document or view. The front end declared it explicitly in product_actions; the shared parser only carried
+    // its tokens verbatim.
+    if (parsed.invocation.action == appfw::CliAction::ProductAction) {
+        const appfw::CliProductAction* product = nullptr;
+        for (const appfw::CliProductAction& candidate : product_actions) {
+            if (candidate.name == parsed.invocation.product_action) {
+                product = &candidate;
+                break;
+            }
+        }
+        if (product == nullptr || !product->run) {
+            std::cerr << program.as_std_str() << ": product action '" << parsed.invocation.product_action.as_std_str()
+                      << "' is not available" << std::endl;
+            return static_cast<int>(appfw::CliExitCode::Usage);
+        }
+        if (!parsed.invocation.product_arguments.empty()) {
+            const String& first = parsed.invocation.product_arguments.front();
+            if (first == u8"--help" || first == u8"-h") {
+                std::cout << appfw::cliHelpText(program, product->name, product_actions).as_std_str() << std::endl;
+                return static_cast<int>(appfw::CliExitCode::Success);
+            }
+        }
+        try {
+            installCrashHandler(config);
+            const appfw::CliProductActionOutcome outcome =
+              product->run(std::span<const String>(parsed.invocation.product_arguments));
+            if (!outcome.output.empty()) {
+                std::cout << outcome.output.as_std_str();
+                if (outcome.output.as_std_str().back() != '\n') {
+                    std::cout << '\n';
+                }
+                std::cout.flush();
+            }
+            if (!outcome.diagnostic.empty()) {
+                std::cerr << outcome.diagnostic.as_std_str();
+                if (outcome.diagnostic.as_std_str().back() != '\n') {
+                    std::cerr << '\n';
+                }
+                std::cerr.flush();
+            }
+            return static_cast<int>(outcome.code);
+        }
+        catch (const std::exception& error) {
+            std::cerr << program.as_std_str() << ": " << error.what() << std::endl;
+            return static_cast<int>(appfw::CliExitCode::Failed);
+        }
     }
 
     try {

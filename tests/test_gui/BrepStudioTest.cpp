@@ -54,7 +54,6 @@
 #include "BrepStructurePanel.hpp"
 #include "commands/DeleteFaceCommand.hpp"
 #include "commands/BrepFrameSelectionCommand.hpp"
-#include "commands/BrepConvertCommand.hpp"
 #include "commands/ExportMeshCommand.hpp"
 #include "commands/RedoEditCommand.hpp"
 #include "commands/BrepReloadDocumentCommand.hpp"
@@ -1088,65 +1087,4 @@ TEST(BrepStudioTest, ExportMeshCommandExportsSelectedOccurrenceBodyAndFace)
     std::filesystem::remove(occurrence_path, ignored);
     std::filesystem::remove(body_path, ignored);
     std::filesystem::remove(face_path, ignored);
-}
-
-
-TEST(BrepStudioTest, ConvertCommandConvertsStepToRequestedMeshFormatAndRefusesInvalidEncoding)
-{
-    const vn::sptr<vn::models::BrepShape> shape = vn::brep::makeBrep(vn::models::Box(2.0f, 2.0f, 2.0f));
-    if (shape == nullptr) {
-        GTEST_SKIP() << "a B-rep conversion needs the backend";
-    }
-
-    const std::filesystem::path step_path =
-      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_command.step";
-    const std::filesystem::path stl_path =
-      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_command.stl";
-    const std::filesystem::path obj_path =
-      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_command.meshdata";
-    const std::filesystem::path refused_path =
-      std::filesystem::temp_directory_path() / "vine_brepstudio_convert_command_refused.meshdata";
-    std::error_code ignored;
-    std::filesystem::remove(step_path, ignored);
-    std::filesystem::remove(stl_path, ignored);
-    std::filesystem::remove(obj_path, ignored);
-    std::filesystem::remove(refused_path, ignored);
-
-    vn::brepio::BrepExporter exporter;
-    ASSERT_EQ(exporter.exportAs(*shape, vn::brepio::BrepFormat::Step, step_path), vn::io::IoError::Ok);
-
-    vn::appfw::CommandManager commands(vn::appfw::Application::current());
-    ASSERT_TRUE(commands.registerCommand<BrepConvertCommand>(vn::String(u8"convert")));
-    const vn::appfw::CommandTarget target;
-    const auto run = [&](const std::filesystem::path& output, const vn::String& extra) {
-        const vn::String line = vn::String(step_path.u8string()) + vn::String(u8" ") +
-                                vn::String(output.u8string()) + extra;
-        return commands.executeCommandAndWait(vn::String(u8"convert"),
-                                              vn::appfw::CommandArguments(vn::appfw::tokenizeCommandLine(line)), target);
-    };
-
-    const auto stl_result = run(stl_path, vn::String(u8" --encoding text"));
-    EXPECT_EQ(stl_result.status(), vn::appfw::CommandStatus::Success) << stl_result.message().as_std_str();
-    ASSERT_TRUE(std::filesystem::exists(stl_path));
-    {
-        vn::meshio::MeshLoader::Options options;
-        options.scale_mode = vn::meshio::MeshLoader::ScaleMode::Disabled;
-        vn::meshio::MeshLoader loader(options);
-        auto                   loaded = loader.loadMerged(stl_path);
-        ASSERT_TRUE(loaded) << vn::io::ioErrorName(loaded.error());
-        EXPECT_EQ(loaded.value()->triangleCount(), 12u) << "a box has six faces, two triangles each";
-    }
-
-    const auto obj_result = run(obj_path, vn::String(u8" --format obj"));
-    EXPECT_EQ(obj_result.status(), vn::appfw::CommandStatus::Success);
-    EXPECT_TRUE(std::filesystem::exists(obj_path)) << "the explicit format overrides the unknown extension";
-
-    const auto refused_result = run(refused_path, vn::String(u8" --format obj --encoding text"));
-    EXPECT_EQ(refused_result.status(), vn::appfw::CommandStatus::InvalidArguments);
-    EXPECT_FALSE(std::filesystem::exists(refused_path)) << "a refused encoding writes nothing";
-
-    std::filesystem::remove(step_path, ignored);
-    std::filesystem::remove(stl_path, ignored);
-    std::filesystem::remove(obj_path, ignored);
-    std::filesystem::remove(refused_path, ignored);
 }

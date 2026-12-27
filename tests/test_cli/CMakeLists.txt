@@ -83,14 +83,14 @@ add_test(NAME vntest_cli_preboot_creates_no_data
         -P ${CMAKE_CURRENT_SOURCE_DIR}/VersionCreatesNoData.cmake)
 
 # The meshstudio product's console front end: the same host contract, a second product. Its version line
-# pins the shared identity unit; its command list must include the mesh operation commands the product
+# pins the shared identity unit; its session command list must include the mesh operation commands the product
 # plugin registers.
 add_test(NAME meshstudio_cli_version COMMAND $<TARGET_FILE:MeshStudioCli> version)
 set_tests_properties(meshstudio_cli_version PROPERTIES
     PASS_REGULAR_EXPRESSION "Vine Mesh Studio CLI [0-9]+\\.[0-9]+\\.[0-9]+")
 
 add_test(NAME meshstudio_cli_list_commands COMMAND $<TARGET_FILE:MeshStudioCli> list-commands)
-set_tests_properties(meshstudio_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "convert")
+set_tests_properties(meshstudio_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "simplify")
 
 # A processing command declares the document it acts on: one-shot `simplify` has no current document, so the
 # dispatcher refuses it before the body (NotApplicable, exit 3). The script asserts the exit code and the --json
@@ -101,7 +101,7 @@ add_test(NAME meshstudio_cli_simplify_needs_document
         -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioNeedsDocument.cmake)
 
 # The conversion itself, end to end: write a triangle OBJ, convert it to an ASCII STL, and check the
-# output is a real STL. The script drives the installed command contract, not an internal helper.
+# output is a real STL. The script drives the installed standalone `convert` action, not an internal helper.
 add_test(NAME meshstudio_cli_convert
     COMMAND ${CMAKE_COMMAND}
         -DCLI=$<TARGET_FILE:MeshStudioCli>
@@ -117,9 +117,8 @@ add_test(NAME meshstudio_cli_open_document_reports_the_document
         -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_open_in.obj
         -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioOpen.cmake)
 
-# The generation help is generated from the declaration, so a new step appears in it without a second list: this
-# pins that the batch chain is part of what the command says about itself.
-add_test(NAME meshstudio_cli_convert_usage COMMAND $<TARGET_FILE:MeshStudioCli> exec convert --help)
+# The action help names its own configuration: this pins that the batch chain is part of what `convert` exposes.
+add_test(NAME meshstudio_cli_convert_usage COMMAND $<TARGET_FILE:MeshStudioCli> convert --help)
 set_tests_properties(meshstudio_cli_convert_usage PROPERTIES PASS_REGULAR_EXPRESSION "--simplify")
 
 # The batch chain end to end: simplify and normals run before the export, so the written file holds fewer
@@ -131,16 +130,16 @@ add_test(NAME meshstudio_cli_convert_chain
         -DOUT_STL=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_chain_out.stl
         -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioConvertChain.cmake)
 
-# The brepstudio product's console front end: the same host contract, a third product. Its command list must include
-# the headless `convert` command the product plugin registers.
+# The brepstudio product's console front end: the same host contract, a third product. Its session command list must
+# include the product document commands; `convert` is an explicit standalone action, not a command.
 add_test(NAME brepstudio_cli_version COMMAND $<TARGET_FILE:BrepStudioCli> version)
 set_tests_properties(brepstudio_cli_version PROPERTIES
     PASS_REGULAR_EXPRESSION "Vine BRep Studio CLI [0-9]+\\.[0-9]+\\.[0-9]+")
 
 add_test(NAME brepstudio_cli_list_commands COMMAND $<TARGET_FILE:BrepStudioCli> list-commands)
-set_tests_properties(brepstudio_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "convert")
+set_tests_properties(brepstudio_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "export_mesh")
 
-add_test(NAME brepstudio_cli_convert_usage COMMAND $<TARGET_FILE:BrepStudioCli> exec convert --help)
+add_test(NAME brepstudio_cli_convert_usage COMMAND $<TARGET_FILE:BrepStudioCli> convert --help)
 set_tests_properties(brepstudio_cli_convert_usage PROPERTIES PASS_REGULAR_EXPRESSION "--format")
 
 if(VN_HAS_OCCT)

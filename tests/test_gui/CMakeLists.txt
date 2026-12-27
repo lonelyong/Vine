@@ -99,11 +99,10 @@ target_sources(${TEST_NAME}
             # has to exist in this target.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/DeleteTrianglesCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/MergeCommand.cpp
-            # The two commands that state the kit's triangle-ratio domain: the case reads their declarations against the
-            # kit's own constants, which is what keeps the declared interval from drifting
+            # The command that states the kit's triangle-ratio domain: the case reads its declaration against the kit's
+            # own constants, which is what keeps the declared interval from drifting
             # (appfw-command-constraints.md 2.10), so the same code the plugin registers is what the case reads.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/SimplifyCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ConvertCommand.cpp
             # `export`: the selected-scope cases drive the same command the plugin registers, so its metadata lives here.
             ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/commands/ExportCommand.cpp
             # `reload_document`: the cases run it through a REAL command manager (the source record and the
@@ -117,7 +116,6 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/UndoEditCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/RedoEditCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/ExportMeshCommand.cpp
-            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/BrepConvertCommand.cpp
             # The product's Backstage contribution: the Export page binds `export_mesh` and withdraws by provider.
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepStudioBackstage.cpp
             # Its icons, addressed by resource path (see AUTORCC above).

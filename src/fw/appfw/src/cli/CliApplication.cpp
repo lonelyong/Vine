@@ -236,6 +236,13 @@ vn::async::Task<void> CliApplication::started()
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
 
+    case CliAction::ProductAction:
+        // A product action is a complete standalone job served by the product front end before the host exists; a
+        // host constructed with one is a caller error rather than a command to dispatch.
+        writeUsageError(program, String(u8"a product action is served before the application host exists"));
+        exit(static_cast<int>(CliExitCode::Usage));
+        co_return;
+
     case CliAction::ListPlugins: {
         // A listing is a query of the filesystem as it is now; the load already discovered once, but a rescan makes
         // the answer independent of whether this run loaded anything at all (--no-plugins).

@@ -195,6 +195,19 @@ const ActionSpec* findAction(const String& name)
 }
 
 /**
+ * @brief Returns the product action whose name is exactly `name`, or nullptr.
+ */
+const CliProductAction* findProductAction(const String& name, std::span<const CliProductAction> actions)
+{
+    for (const CliProductAction& action : actions) {
+        if (action.name == name) {
+            return &action;
+        }
+    }
+    return nullptr;
+}
+
+/**
  * @brief Returns the row of an action; total because kActions is indexed by the enumerator.
  */
 const ActionSpec& specFor(CliAction action)
@@ -239,7 +252,7 @@ const char* replacementForRemovedSpelling(const String& token)
 
 } // namespace
 
-CliParseResult parseCliInvocation(std::span<const String> tokens)
+CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<const CliProductAction> product_actions)
 {
     CliInvocation invocation;
 
@@ -358,13 +371,20 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
         return usageError(String(u8"unknown option '") + token + u8"'; process options come before the action");
     }
 
-    // 2. The action is the next token, and its name is the whole vocabulary: a token that names no action is refused
-    //    with the spelling that would run it as a command.
-    CliAction action = CliAction::Repl;
+    // 2. The action is the next token: one of the built-in process actions or one of the product actions the front
+    //    end declared explicitly. A command name is NOT an action - session commands run through `exec` or the REPL.
+    CliAction action         = CliAction::Repl;
+    bool      product_action = false;
     if (index < tokens.size()) {
         const String& name = tokens[index];
         if (const ActionSpec* found = findAction(name); found != nullptr) {
             action = found->action;
+            ++index;
+        }
+        else if (findProductAction(name, product_actions) != nullptr) {
+            action                    = CliAction::ProductAction;
+            product_action            = true;
+            invocation.product_action = name;
             ++index;
         }
         else {
@@ -372,6 +392,19 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
         }
     }
     invocation.action = action;
+
+    // A product action is a complete standalone job: it answers before the process host exists and owns every token
+    // after its name, so a process option has nothing to configure and is refused rather than silently ignored.
+    if (product_action) {
+        if (process_option_seen) {
+            return usageError(invocation.product_action + u8" takes no process option; it is a standalone action");
+        }
+        const std::span<const String> arguments = tokens.subspan(index);
+        invocation.product_arguments.assign(arguments.begin(), arguments.end());
+        CliParseResult result;
+        result.invocation = std::move(invocation);
+        return result;
+    }
 
     const ActionSpec& spec = specFor(action);
 
@@ -453,7 +486,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
     case ActionArguments::ActionName: {
         if (index < tokens.size()) {
             const String& action_name = tokens[index];
-            if (findAction(action_name) == nullptr) {
+            if (findAction(action_name) == nullptr && findProductAction(action_name, product_actions) == nullptr) {
                 return usageError(String(u8"'") + action_name
                                   + u8"' is not an action; for a command's help, use 'exec help " + action_name + u8"'");
             }
@@ -491,7 +524,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens)
     return result;
 }
 
-CliParseResult parseCliInvocation(int argc, char** argv)
+CliParseResult parseCliInvocation(int argc, char** argv, std::span<const CliProductAction> product_actions)
 {
     std::vector<String> tokens;
     if (argc > 1 && argv != nullptr) {
@@ -500,7 +533,7 @@ CliParseResult parseCliInvocation(int argc, char** argv)
             tokens.push_back(String::fromUtf8(argv[i] != nullptr ? argv[i] : ""));
         }
     }
-    return parseCliInvocation(std::span<const String>(tokens));
+    return parseCliInvocation(std::span<const String>(tokens), product_actions);
 }
 
 void CliInvocation::applyTo(AppConfig& config) const
@@ -566,13 +599,12 @@ String cliVersionJson(const AppInfo& info)
     return fromQByteArray(QJsonDocument(object).toJson(QJsonDocument::Compact));
 }
 
-String cliHelpText(const String& program, const String& action)
+String cliHelpText(const String& program, const String& action, std::span<const CliProductAction> product_actions)
 {
     const std::string name = program.as_std_str();
     std::string       text;
 
-    const ActionSpec* spec = action.empty() ? nullptr : findAction(action);
-    if (spec != nullptr) {
+    if (const ActionSpec* spec = action.empty() ? nullptr : findAction(action); spec != nullptr) {
         text += "Usage: " + name + " ";
         text += spec->usage;
         text += "\n\n";
@@ -598,6 +630,16 @@ String cliHelpText(const String& program, const String& action)
         }
         return String::fromUtf8(text);
     }
+    if (const CliProductAction* product = action.empty() ? nullptr : findProductAction(action, product_actions);
+        product != nullptr) {
+        text += "Usage: " + name + " ";
+        text += product->usage.as_std_str();
+        text += "\n\n";
+        text += product->summary.as_std_str();
+        text += "\n\nThis is a standalone product action: it owns its arguments and configuration and runs without a "
+                "document.\n";
+        return String::fromUtf8(text);
+    }
 
     text += "Usage: " + name + " [process options] <action> [action options] [arguments]\n\n";
     text += "Actions:\n";
@@ -608,11 +650,24 @@ String cliHelpText(const String& program, const String& action)
             width = length;
         }
     }
+    for (const CliProductAction& row : product_actions) {
+        const std::size_t length = row.usage.as_std_str().size();
+        if (length > width) {
+            width = length;
+        }
+    }
     for (const ActionSpec& row : kActions) {
         text += "  ";
         text += row.usage;
         text += std::string(width - std::strlen(row.usage) + 3, ' ');
         text += row.summary;
+        text += "\n";
+    }
+    for (const CliProductAction& row : product_actions) {
+        text += "  ";
+        text += row.usage.as_std_str();
+        text += std::string(width - row.usage.as_std_str().size() + 3, ' ');
+        text += row.summary.as_std_str();
         text += "\n";
     }
 
@@ -630,8 +685,9 @@ String cliHelpText(const String& program, const String& action)
     text += "      --non-interactive    Refuse commands that need user input\n";
     text += "      --on-quit <when>     What a quit request does while work runs: cancel (130/143) or wait\n";
     text += "\n'exec' takes --format <name> ('--json' is '--format json'); every token after the command\n";
-    text += "is the command's own. A query takes '--json' only. '--' right after exec lets a command\n";
-    text += "name itself start with '-'.\n";
+    text += "is the command's own. A command is a session operation, usually based on the open document.\n";
+    text += "A product action listed above is a standalone job with its own arguments and configuration.\n";
+    text += "A query takes '--json' only. '--' right after exec lets a command name itself start with '-'.\n";
     text += "\nWithout an action, an interactive shell starts when stdin is a terminal.\n";
     text += "\nExit codes: 0 success, 1 failed, 2 usage error, 3 not applicable, 130 cancelled, 143 terminated.\n";
     text += "\nRun '" + name + " help <action>' for an action's options.\n";

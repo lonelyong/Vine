@@ -104,40 +104,12 @@
         <translation>—（不是模型文档）</translation>
     </message>
     <message>
-        <source>Convert a mesh file to another format</source>
-        <translation>把网格文件转换为另一种格式</translation>
-    </message>
-    <message>
-        <source>Input mesh file</source>
-        <translation>输入网格文件</translation>
-    </message>
-    <message>
         <source>Output mesh file (created or overwritten)</source>
         <translation>输出网格文件（新建或覆盖）</translation>
     </message>
     <message>
-        <source>Output format (defaults to the output file&apos;s extension)</source>
-        <translation>输出格式（默认取输出文件的扩展名）</translation>
-    </message>
-    <message>
         <source>Binary or text output</source>
         <translation>二进制或文本输出</translation>
-    </message>
-    <message>
-        <source>Simplify to this triangle ratio before writing</source>
-        <translation>写出前简化到的三角面比例</translation>
-    </message>
-    <message>
-        <source>Normals to author before writing</source>
-        <translation>写出前生成的法线</translation>
-    </message>
-    <message>
-        <source>No output format: the output path names none; pass --format</source>
-        <translation>没有输出格式：输出路径没有命名格式；请用 --format 指定</translation>
-    </message>
-    <message>
-        <source>This format has no text variant</source>
-        <translation>该格式没有文本变体</translation>
     </message>
     <message>
         <source>Unknown output format</source>

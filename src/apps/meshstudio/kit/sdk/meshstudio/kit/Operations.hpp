@@ -50,8 +50,8 @@ namespace meshstudio::kit
  *
  * @details
  * - The domain is ONE definition with two readers: the algorithms refuse a value outside it (`simplify()`, and
- *   `convert()` through it), and a command declaration states the same interval so a call is refused before the
- *   instance exists (`G1`, `G6`; `.ai/design/appfw-command-constraints.md` 2.10).
+ *   `convert()` through it), and the `simplify` command declaration states the same interval so a call is refused
+ *   before the instance exists (`G1`, `G6`; `.ai/design/appfw-command-constraints.md` 2.10).
  * - Removing every triangle is not a simplification, so the lower end is exclusive.
  */
 inline constexpr double kMinimumTriangleRatio{ 0.0 };
@@ -83,7 +83,7 @@ struct NormalsOptions {
 };
 
 /**
- * @brief Options for the headless one-shot conversion (the `convert` command).
+ * @brief Options for the headless one-shot conversion (the standalone CLI `convert` action).
  *
  * @details
  * - This is the only operation that still names files: it is the batch composition "load -> (process) -> export"
@@ -190,7 +190,7 @@ MESHSTUDIO_KIT_API vn::meshio::MeshFormat formatFromName(const vn::String& name)
  * - The one loader the product uses: a mesh format goes through `MeshLoader::load()` with scaling disabled, so a
  *   read never rewrites a coordinate; a B-rep format (STEP, IGES, B-rep) goes through `vn::brepio::BrepLoader` and
  *   `vn::brep::tessellateToModel()`, returning the solid node's bounded chunk entries paired with the topology map of
- *   the same revision. The opened document and the headless `convert` command both go through here.
+ *   the same revision. The opened document and the standalone CLI `convert` action both go through here.
  * - The B-rep solid lives for the read only: the loader is local to the call and its cached shape is dropped as soon
  *   as the tessellation result owns the geometry, so the returned pair holds no `BrepShape` (`meshstudio.md` 2.21).
  * - The read's progress is the loader's OWN: `MeshLoader` reports byte-level progress and honours cancellation
@@ -472,7 +472,7 @@ MESHSTUDIO_KIT_API OperationResult runOperations(vn::models::Model& model, std::
  * @brief Resolves the format a conversion writes: `options.format`, else the output path's extension.
  *
  * @details
- * - This is the ONE implementation of the rule; `convert()` and the command that reports the result call it, so the
+ * - This is the ONE implementation of the rule; `convert()` and the CLI action that reports the result call it, so the
  *   format a run writes and the format it names cannot disagree (G1).
  * - `MeshFormat::Unknown` means neither the option nor the extension names a format this build writes.
  *
@@ -486,7 +486,7 @@ MESHSTUDIO_KIT_API vn::meshio::MeshFormat resolveFormat(const ConvertOptions& op
  * format.
  *
  * @details
- * - This is the `convert` command's body. It is the batch composition of `loadModel()`, the in-memory operations
+ * - This is the standalone CLI `convert` action's orchestration. It is the batch composition of `loadModel()`, the in-memory operations
  *   and `exportModel()`; the document commands call the same functions on the current document instead, so the
  *   conversion has one implementation and the batch path is not a second algorithm.
  * - The processing steps run in a fixed order - simplify, then normals - because authoring normals against the

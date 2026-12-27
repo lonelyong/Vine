@@ -1,14 +1,14 @@
 # Mesh Studio — the mesh inspection and processing product
 
 > **Status**: current (open through the shell's format flow, including STEP files, simplify, generate_normals, export
-> and convert work; triangle selection/deletion and part merging work; the GUI carries editing and reload on an Edit
-> ribbon tab and file operations on the shell's Backstage)
-> **Last verified**: 2026-12-26
+> and the standalone CLI convert action work; triangle selection/deletion and part merging work; the GUI carries
+> editing and reload on an Edit ribbon tab and file operations on the shell's Backstage)
+> **Last verified**: 2026-12-27
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
 > (`meshstudio::Kit`) they link, the Edit ribbon tab and the Export Backstage page (Open/Save are the shell's
 > `FilePages`), the document-centric commands (`simplify`, `generate_normals`, `export`), the `model` type's
 > registered formats (meshio plus the backend-gated `step`) and payload, the STEP precision settings, and the headless
-> `convert` with its processing chain. It excludes mesh
+> the standalone `convert` CLI action with its processing chain. It excludes mesh
 > I/O itself (see `meshio-brepio-design.md`) and the host contract (see `appfw-app-hosts.md`).
 > **Sources**: `src/apps/meshstudio/`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, and
 > `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`.
@@ -45,8 +45,8 @@ The pieces that already exist and must not be duplicated:
 - The shell's `open_document` opens a file through the type's registered formats without a dialog, so a
   shell can drive the same workflow as the GUI.
 - The GUI reaches every command from a product-owned Mesh ribbon tab.
-- A `meshstudio-cli` console front end, plus a headless `convert` that can run the same processing steps, for
-  scripts.
+- A `meshstudio-cli` console front end whose explicit standalone `convert` product action runs the same processing
+  steps for scripts without a document or GUI host.
 
 ### 1.3 Non-goals
 
@@ -57,13 +57,13 @@ The pieces that already exist and must not be duplicated:
 - No texture re-parameterisation after simplification; the cluster keeps its representative corner's coordinates
   (see `N6`).
 - No point-cloud, B-rep or image processing; those are separate modules and separate products.
-- No second command system, no second argument parser and no host-level orchestration in `main.cpp`.
+- No second command system or argument parser for session operations; `meshstudio-cli` declares its standalone `convert` action explicitly in `cli/CliActions.cpp` and runs it before the host, while document commands stay in `CommandManager`.
 
 ### 1.4 Conclusion in one sentence
 
 **A mesh operation is a `Command` that transforms the current document's model in memory, `export` serializes
-that model with a format chosen at export time, and all three front ends - the GUI's Mesh tab, the CLI's REPL and
-the headless `convert` chain - run the same operations.**
+that model with a format chosen at export time, and the GUI's Mesh tab, the CLI's REPL and the explicit standalone
+`convert` product action all compose the same kit operations.**
 
 ## 2. Design Points
 
@@ -81,8 +81,9 @@ the headless `convert` chain - run the same operations.**
 - **Why**: `G1`, `G5` — a command must reach both front ends, so the plugin that registers it cannot belong to one
   executable; and the algorithms both of them run have to be linkable by both, so they cannot live in the plugin
   either (§2.11). The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.
-- **Boundary**: the CLI is not a plugin and does not own a second command system; it is a host leaf
-  (`createCliApplication`) in front of the same `CommandManager`.
+- **Boundary**: the CLI is not a plugin and does not own a second command system for document operations; it is a host
+  leaf (`createCliApplication`) in front of the same `CommandManager`, plus an explicit standalone action table
+  (`CliActions`) for the file-based `convert` job.
 
 ### 2.2 The document owns the model; a command transforms it in memory
 
@@ -111,7 +112,7 @@ the headless `convert` chain - run the same operations.**
 - **What**: `export <output> [--format] [--encoding] [--scope all|selected]` reads the current document's `Model`
   and writes it with `kit::exportModel()`. The format defaults to the output extension and `--format` overrides it;
   `kit::resolveFormat()` is the ONE implementation of that rule, called by `kit::convert()`, by the export body and by
-  the `convert` command that reports the format it wrote. `--encoding text` is refused for a format whose
+  the `convert` CLI action that reports the format it wrote. `--encoding text` is refused for a format whose
   `MeshFormatInfo::has_encoding` is false: the exporter would ignore the value, and a parameter that silently does
   nothing is not a value the domain has (`G4`). `--scope selected` derives a temporary `models::Model` through
   `models::ModelSubset` (`models-subset.md`) from the view selection: the selected node subtree, selected triangles
@@ -149,34 +150,35 @@ the headless `convert` chain - run the same operations.**
 - **Boundary**: an operation that genuinely needs unit conversion takes it as an explicit option, not as a side
   effect.
 
-### 2.7 Orchestration is a command or the REPL, never `main.cpp`
+### 2.7 Orchestration is a session command, the REPL, or the explicit standalone convert action
 
 - **What**: interactive sequences are the REPL (`open_document type=model input=file:a.obj` → `simplify
   --ratio 0.5` → `export b.stl`), whose dispatcher re-resolves the current document per line. The one-shot path is
-  `convert`, a command that composes
-  `loadModel()`, the in-memory operations and `exportModel()` for when no document can be open; `--simplify` and
-  `--normals` name its processing steps, in the fixed order simplify then normals. Its success result declares
-  `output` (the path written) and `format` (the format the run resolved, which is the output extension's answer when
-  `--format` is absent).
-- **Why**: `G1`, `G7` — the REPL's per-line target resolution is the framework's designed sequence driver, and a
-  one-shot invocation resolves its target once. A batch pipeline is therefore a COMMAND using the same kit, not a
-  second orchestration loop in the host. `executeChild` passes the parent's fixed target, so a parent cannot hand a
-  just-opened document to a child; the batch command uses the kit directly instead.
-- **Boundary**: no filter graph today, and the chain's order is fixed rather than declared per call: normal
-  generation has to see the triangles that survive, so a caller that wants the other order runs `generate_normals`
-  through a document instead. The in-memory form of that chain is `kit::runOperations()` over `Operation` objects
-  (§2.15), which `convert` uses; it is a list, not a graph.
+  `convert`, an explicit standalone `CliProductAction` in `src/apps/meshstudio/cli/CliActions.cpp` (not a
+  `CommandManager` command): `meshstudio-cli convert <input> <output> [--format] [--encoding] [--simplify <ratio>]
+  [--normals <none|smooth|flat>]` parses its own input/output/configuration, runs before `Application`, plugins, config
+  or a document exist, and composes the kit's `loadModel()`, optional in-memory operations and `exportModel()` (through
+  `kit::convert()` / `runOperations()`). `--simplify` and `--normals` run in the fixed order simplify then normals.
+  The action's stdout result names `output` and `format`.
+- **Why**: `G1`, `G4`, `G12` - the REPL's per-line target resolution is the framework's sequence driver, and session
+  commands own the open document. A one-shot batch job has no document, opens and exports files explicitly and must
+  work on a headless console; declaring it as an explicit product action rather than a command keeps document
+  requirements out of the keyless path and keeps the command registry session-only. `executeChild` passes the
+  parent's fixed target, so a parent cannot hand a just-opened document to a child; the action uses the kit directly.
+- **Boundary**: no filter graph today, and the batch chain's order is fixed rather than declared per call. The
+  in-memory form of that chain is `kit::runOperations()` over `Operation` objects (§2.15), which `convert` uses; it is a
+  list, not a graph. A command name is never an action; `exec convert` is unknown.
 
 ### 2.8 What the shape borrows from MeshLab and other tools
 
 - **What**: a mesh tool exposes named operations (MeshLab filters, Blender operators, VTK filters) that act on the
   open mesh, plus a batch front end (MeshLab's batch mode) that composes open + filter + export.
-- **Why**: `G6`, `G9` — the command model already is that catalogue (name, parameter declaration, body, dispatch);
-  mapping an operation to a `Command` gives the GUI a menu entry and the CLI a subcommand, and `convert` is the
-  batch composition.
-- **Boundary**: no filter graph; each command is one operation on the current model, and the chain is the REPL or the
-  batch command. A sequence has ONE implementation: `kit::runOperations()` over `Operation` objects (§2.15), which
-  `convert` uses and a C++ consumer calls directly.
+- **Why**: `G6`, `G9` — the command model already is the session catalogue (name, parameter declaration, body,
+  dispatch), so mapping a document operation to a `Command` gives the GUI a menu entry and the REPL a command; the
+  standalone `convert` product action is the batch composition.
+- **Boundary**: no filter graph; each command is one operation on the current model, the chain is the REPL or the
+  standalone batch action. A sequence has ONE implementation: `kit::runOperations()` over `Operation` objects (§2.15),
+  which `convert` uses and a C++ consumer calls directly.
 
 ### 2.9 Simplification is vertex clustering, not edge collapse
 
@@ -544,14 +546,14 @@ the headless `convert` chain - run the same operations.**
 
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
-| F1 | Console front end | `meshstudio-cli` boots the framework, loads `plugins/vine/meshstudio`, dispatches `argv` through `CommandManager` | in place |
+| F1 | Console front end | `meshstudio-cli` declares its standalone `convert` product action explicitly, runs it before the host, and boots the framework/plugin/`CommandManager` for session commands | in place |
 | F2 | Open a document | `open_document type=model input=file:<path>` opens a mesh file through the `model` type's registered formats as the current `model` document | in place |
 | F3 | Simplify the current model | `simplify [--ratio]` clusters the current document's triangles towards the ratio | in place |
 | F4 | Generate normals | `generate_normals [--mode]` authors smooth or flat normals on the current document | in place |
 | F5 | Export the current model | `export <output> [--format] [--encoding] [--scope all\|selected]` serializes the current document or its selection | in place |
-| F6 | Headless conversion and chain | `convert <input> <output> [--format] [--encoding] [--simplify] [--normals]` composes load → (simplify → normals) → export | in place |
+| F6 | Standalone convert action and chain | `convert <input> <output> [--format] [--encoding] [--simplify] [--normals]` is an explicit `CliProductAction` (not a command) composing load → (simplify → normals) → export | in place |
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
-| F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each command | in place |
+| F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each session command | in place |
 | F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Document` (reload) and `Mesh` (simplify / normals / delete / merge / frame) groups and its `Export` Backstage page; the shell's `FilePages` builds `Open` from the model type's readable formats with a file suffix | in place |
 | F10 | Structure panel | the current document's node tree with per-part visibility, the model's size, the selection-domain combo and the active-domain selection readout | in place |
 | F11 | Frame the selection | `frame_selection` aims the camera at the selected part's world box | in place |
@@ -566,9 +568,11 @@ the headless `convert` chain - run the same operations.**
 
 ### 3.2 F1 Console front end
 
-- **Behaviour**: `src/apps/meshstudio/cli/main.cpp` parses the invocation, answers `--version` / `--help` before an
-  application exists, installs the crash identity, builds the console host and returns `run()`. The host declares
-  `HostKind::Console` and no `Widgets`; the product plugin loads and registers its commands.
+- **Behaviour**: `src/apps/meshstudio/cli/main.cpp` declares the explicit `convert` product action table and passes it
+  to `runCliFrontEnd()`, which parses the invocation, answers `--version` / `--help` and product actions before an
+  application exists, installs the crash identity, builds the console host for session actions and returns `run()`.
+  The host declares `HostKind::Console` and no `Widgets`; the product plugin loads and registers its session commands
+  only through `exec`/the REPL.
 - **Constraints**: `C1`, `C2`.
 - **Requirements**: `R1`, `R2`.
 - **Acceptance**: `T1`, `T2`.
@@ -604,17 +608,19 @@ the headless `convert` chain - run the same operations.**
 - **Requirements**: `R6`.
 - **Acceptance**: `T8`, `T38`.
 
-### 3.6 F6 Headless conversion and chain
+### 3.6 F6 Standalone convert action and chain
 
 - **Behaviour**: `convert <input> <output> [--format] [--encoding] [--simplify <ratio>] [--normals
-  <none|smooth|flat>]` loads a model in memory, optionally simplifies it and authors normals, then exports it,
-  with no document. It is the batch composition of the same functions the document commands use, in the fixed
-  order simplify then normals. The format is `--format`, else the output extension (`kit::resolveFormat()`); a path
-  that names neither is `InvalidArguments` before any work starts, and `--encoding text` for a format without a text
-  variant is refused the same way. The success result declares `output` and `format`, so a caller learns what the
-  bytes are even when the extension chose the format. A run the execution stops writes no file: the kit answers
-  not-ok with the cancellation message and the command reads its own stop source, so a stop answers `Cancelled`
-  (exit 130) instead of `Failed` (`C16`).
+  <none|smooth|flat>]` is an explicit standalone `CliProductAction` declared by `meshstudio-cli` (`CliActions.*`),
+  not a `CommandManager` command. It parses its own input/output/configuration before `Application`/QCoreApplication/
+  plugin load/config/document, loads a model in memory, optionally simplifies it and authors normals (fixed order
+  simplify then normals) through `kit::runOperations()`, and exports it via the same kit functions the document
+  commands use. The format is `--format`, else the output extension (`kit::resolveFormat()`); a path that names neither
+  is a caller error (exit 2) before any work starts, and `--encoding text` for a format without a text variant is
+  refused the same way. A ratio outside the kit's `(0, 1]` domain or an unknown option is also a caller error. The
+  success stdout result names `output` and `format`, so a caller learns what the bytes are even when the extension
+  chose the format; a kit read/process/write refusal exits 1. `meshstudio-cli help` / `help convert` / `convert --help`
+  expose the action; `exec convert` is an unknown session command.
 - **Constraints**: `C5`, `C9`, `C16`.
 - **Requirements**: `R6`, `R9`, `R12`.
 - **Acceptance**: `T3`, `T8`, `T14`, `T15`, `T32`.
@@ -716,7 +722,7 @@ the headless `convert` chain - run the same operations.**
   `setRatio()` and `setSmooth()`), and `apply(Model&)` runs the corresponding free function. A caller composes a
   sequence with `kit::runOperations(Model&, std::span<const Operation* const>)`, which applies the steps in order,
   stops at the first `ok == false` or `implemented == false`, prefixes the message with the step's name and ORs
-  `changed`. `convert` builds its optional steps as operations and runs them through the same function.
+  `changed`. The standalone `convert` CLI action builds its optional steps as operations and runs them through the same function.
 - **Constraints**: `C15`.
 - **Requirements**: `R17`.
 - **Acceptance**: `T21`, `T22`, `T23`.
@@ -848,7 +854,6 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"model"}`, `LongRunning` | `--ratio` in (0, 1]; runs on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
 | `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"model"}` | `--mode smooth\|flat` |
 | `ExportCommand` | `export`, group `Mesh`, `document_types = {"model"}` | serialization, not save |
-| `ConvertCommand` | `convert`, group `Mesh`, no target requirement | batch composition with `--simplify` / `--normals` |
 | `FrameSelectionCommand` | `frame_selection`, group `Mesh`, `needs_view = true` | frames the part the view has selected |
 | `DeleteTrianglesCommand` | `delete_triangles`, group `Mesh`, `document_types = {"model"}`, `needs_view = true` | removes the view's triangle selection |
 | `MergeCommand` | `merge`, group `Mesh`, `document_types = {"model"}`, `Choice` `scope` | `selection` needs a view; `model` flattens the root |
@@ -899,14 +904,14 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 ### 5.1 Constraints
 
 - `C1` `meshstudio-cli` is a console target (`WIN32_EXECUTABLE FALSE`) so stdout/stderr stay attached on Windows.
-- `C2` `--version` and `--help` construct no application, create no data directory and read no configuration.
+- `C2` `--version`, `--help` and the standalone `convert` product action construct no application, create no data directory and read no configuration; `convert` also loads no plugin and builds no QCoreApplication.
 - `C3` A processing command declares `document_types = { "model" }` and acts on `CommandExecutionContext::target()`;
   it never takes an input or output path.
-- `C4` `export` (and `convert`) takes the format from `--format`, else the output extension (`kit::resolveFormat()`);
-  a path that names neither is refused before anything is written, `--encoding text` is refused for a format without a
-  text variant, and the `convert` result names the resolved format it wrote.
-- `C5` `convert` is the only command that names files, because it is the batch composition for when no document can
-  be open.
+- `C4` `export` and the standalone `convert` action take the format from `--format`, else the output extension
+  (`kit::resolveFormat()`); a path that names neither is refused before anything is written, `--encoding text` is
+  refused for a format without a text variant, and the `convert` result names the resolved format it wrote.
+- `C5` Session commands act on the open document and name no file paths; `convert` is an explicit standalone CLI
+  product action (not a command), because a one-shot batch job has no document to act on.
 - `C6` `open_document` opens through the type's registered format and opener, so "what a file becomes"
   has one answer.
 - `C7` A successful in-place change calls `ModelDocument::commitChange()` exactly once; that call is the only
@@ -956,8 +961,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 ### 5.2 Requirements
 
 - `R1` `meshstudio-cli --version` prints the display name and exits 0; `--help` prints the grammar and exits 0.
-- `R2` Both front ends provide the shell's `open_document` and register `simplify`, `generate_normals`,
-  `export` and `convert` when the product plugin loads.
+- `R2` Both front ends provide the shell's `open_document`; the product plugin registers session commands
+  `simplify`, `generate_normals` and `export`; `meshstudio-cli` explicitly declares the standalone `convert` action.
 - `R3` `open_document type=model input=file:<file>` opens a `model` document and makes it current.
 - `R4` `simplify` / `generate_normals` with no current model document answer `NotApplicable` (exit 3).
 - `R5` `simplify` / `generate_normals` on a model document run their operation and announce the change once.
@@ -965,7 +970,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   `output` and `format`.
 - `R7` A content change marks the document dirty and triggers `changed` once; the view rebuilds and the panel
   re-reads the counts.
-- `R8` A new operation is one operation function plus one command class; no central list is edited.
+- `R8` A new session operation is one operation function plus one command class; a standalone CLI product action is
+  listed explicitly in the front end's `CliActions` table and is not a command.
 - `R9` The `--format` choices equal the exporter's names, and `formatFromName(formatNames()[i])` round-trips.
 - `R10` `simplify --ratio r` lowers the triangle count of a reducible mesh towards `r`; a run that reduces nothing
   answers `Success` with a reason and leaves the document clean (exit 0).
@@ -1009,7 +1015,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   content answers `Failed` with the exporter's reason.
 - `N3` `NotApplicable` is not a failure: the CLI maps it to exit 3, distinct from success and failure.
 - `N4` Interactive sequences are the REPL (it re-resolves the current document per line); a one-shot invocation
-  resolves its target once, so it uses `open_document`/`convert` rather than a chain.
+  resolves its target once, so it uses `open_document` plus session commands, or the explicit standalone `convert`
+  action, rather than a chain.
 - `N5` A dirty viewer document may still close: the product installs no close question and keeps no undo history, so
   a refusing `canClose()` would trap the user (`../backlog/meshstudio.md` M5); its content can be written through the
   shell's save/save-as formats or kept by an explicit export.
@@ -1144,8 +1151,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- | --- |
 | D1 | Processing commands that take an input and output path | `G1`/`G4`: bypasses the open document and duplicates open/export; the operation has no business naming files | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
 | D2 | Choosing the format on the operation instead of on `export` | `G4`: the document is format-agnostic; the format is a property of the export request | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
-| D3 | Hard-coding open -> process -> export in `main.cpp` | `G1`/`G7`: a second place knows the pipeline; the GUI cannot reuse it and it bypasses the declared requirements | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
-| D4 | A separate operation registry beside the command system | `G1`: names, parameters, requirements and dispatch already exist | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
+| D3 | Hard-coding open -> process -> export in `main.cpp` or a second orchestration layer | `G1`/`G7`: the kit owns the batch composition and both the GUI and CLI call it; putting a second pipeline in the front end duplicates it | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
+| D4 | A separate operation registry beside the command system | `G1`: session operations already have names, parameters, requirements and dispatch; a standalone CLI job is one explicit `CliProductAction`, not a registry/framework | `ADR-2026-12-01-meshstudio-cli-and-operations.md`, `app-vntest-cli.md` 2.15 |
 | D5 | A framework-level `dirtyChanged` event | `appfw-document-model.md` D5: the document type raises its own change event and the host subscribes | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
 | D6 | A filter graph / pipeline language | `G8`: a REPL sequence plus `convert`'s fixed chain composes the same steps | `ADR-2026-12-01-meshstudio-cli-and-operations.md` |
 | D7 | Quadric-error edge collapse as the simplification | `G10`: it needs adjacency, a validity check per candidate and a tie-break that is easy to get wrong, for a closer ratio; vertex clustering is linear, deterministic and cannot add defects, and it sits behind the same contract the collapse can replace it from | `ADR-2026-12-01-meshstudio-simplification-is-vertex-clustering.md` |
@@ -1164,8 +1171,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | # | Criterion | Case / command |
 | --- | --- | --- |
 | T1 | `meshstudio-cli --version` prints `Vine Mesh Studio CLI <version>` and exits 0 | `meshstudio_cli_version` (CTest) |
-| T2 | `--list-commands` lists `open_document`, `simplify`, `generate_normals`, `export`, `convert` | `meshstudio_cli_list_commands` (CTest) |
-| T3 | `convert` OBJ -> ASCII STL writes a real STL that reads back as one triangle, reports `format: stl`, and prints one JSON document with the declared outputs under `--json` | `MeshOperationsTest.ConvertsObjToAsciiStl`, `meshstudio_cli_convert` |
+| T2 | `--list-commands` lists `open_document`, `simplify`, `generate_normals`, `export`; `convert` is an explicit action (not a command), listed by `help` and reachable as `convert --help` | `meshstudio_cli_list_commands`, `meshstudio_cli_convert_usage` (CTest) |
+| T3 | `convert` OBJ -> ASCII STL writes a real STL that reads back as one triangle and reports `format: stl` on stdout | `MeshOperationsTest.ConvertsObjToAsciiStl`, `meshstudio_cli_convert` |
 | T4 | Smooth normals point out of a known plane and leave the counts alone | `MeshOperationsTest.SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts` |
 | T5 | A content change raises `changed` once, marks dirty and updates the counts | `MeshStudioTest.AContentChangeAnnouncesItselfAndUpdatesTheCounts` |
 | T6 | `open_document` opens a document and reports its name/type; a processing command with none refuses | `meshstudio_cli_open_document_reports_the_document`, `meshstudio_cli_simplify_needs_document` |
@@ -1177,7 +1184,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T12 | A ratio outside (0, 1] is refused and a mesh the grid cannot reduce answers `changed == false` | `MeshOperationsTest.SimplificationRefusesARatioOutsideTheRange`, `MeshOperationsTest.SimplificationOfATwoTriangleQuadChangesNothing` |
 | T13 | A reduced mesh whose source had normals is re-authored | `MeshOperationsTest.SimplificationKeepsTheNormalChannelTheSourceHad` |
 | T14 | `convert --simplify --normals` writes fewer triangles than the source had | `MeshOperationsTest.ConvertSimplifiesAndAuthorsNormalsBeforeWriting`, `meshstudio_cli_convert_chain` |
-| T15 | The chain is part of the generated usage | `meshstudio_cli_convert_usage` |
+| T15 | The chain is part of the action usage/help | `meshstudio_cli_convert_usage` |
 | T16 | The Edit tab exists after the View tab with `Document` and `Mesh` groups; the camera preference is the application's, not a group this product contributes; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the model type's readable formats with a file suffix | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
 | T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and the selection | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection` |
 | T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioTest.HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
@@ -1207,14 +1214,15 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 ### 9.1 Current state
 
 `open_document` (the shell's flow over the registered formats), `simplify`, `generate_normals`, `export`
-and `convert` all work. Processing commands act on the current document, announce a change once, and stay silent
+and the standalone `convert` action all work. Processing commands act on the current document, announce a change once, and stay silent
 (no dirty flag) when nothing changed. The GUI has a product-owned Edit tab beside the shell's View tab for editing
 commands - including `reload_document` in its `Document` group - and the shell's Open/Save pages plus the product's
 Export page on the Backstage, and the console front end is installed as `meshstudio-cli`. The camera's metaphor is not here: the shell states it as an
 application preference (`graphics-navigation.md` 2.13).
-`convert` runs the same operations as the document commands, in the fixed order simplify then normals, and a run the
-caller stops writes no file and answers not-ok, which the command reports as `Cancelled`.
-`convert` and a C++ consumer compose through `kit::runOperations()` over `Operation` objects (§2.15); the free
+The standalone `convert` CLI action is not a `CommandManager` command: it runs the same operations
+as the document commands, in the fixed order simplify then normals, before the host exists; the kit still honours
+progress/cancellation when a caller supplies a range.
+The standalone `convert` action and a C++ consumer compose through `kit::runOperations()` over `Operation` objects (§2.15); the free
 functions remain the algorithms.
 The algorithms those commands call are the library `meshstudio::Kit` (§2.11); `ModelDocument` is the plugin's own
 header, because a document type exists only inside this host. The plugin registers and the suites link the same
@@ -1245,11 +1253,11 @@ the render control and public signals; `ModelCommandSupport.hpp` gives commands 
 
 ### 9.2 Known gaps
 
-- `convert` composes the kit rather than the commands, because a child execution inherits its
-  parent's target and a file flow has none; per-step history therefore does not exist yet
-  (`../backlog/meshstudio.md` M3). The composition now reports through one `ProgressRange` in three bands (load,
-  processing, export) and its load reports real byte progress, but the export still reports nothing (meshio's
-  exporter has no seam).
+- `convert` is a standalone CLI action composing the kit rather than the commands, because a child execution inherits
+  its parent's target and a file flow has none; per-step history therefore does not exist and the pre-host action has no
+  command stop source (`../backlog/meshstudio.md` M3). The kit composition reports through one `ProgressRange` in
+  three bands (load, processing, export) and its load reports real byte progress, but the export still reports nothing
+  (meshio's exporter has no seam).
 - Simplification is vertex clustering, so the ratio is a target rather than an exact count (`D7`); an
   edge-collapse replacement would land behind the same `kit::simplify()` contract (`../backlog/meshstudio.md`
   M4).
@@ -1287,10 +1295,11 @@ took its own namespace (`ADR-2026-12-04-a-package-names-its-own-targets`). The k
 install under `include/meshstudio/kit/`, it exports `meshstudio::Kit` from `find_package(MeshStudio)` (the product's
 one package, which every library of the product joins), and `MESHSTUDIO_KIT_ABI_VERSION` states its binary contract
 (an out-of-tree plugin rebuilds when it changes).
-`MergeScope` states `std::uint8_t` because the value crosses that boundary in `MergeOptions`. `export`'s
-`output` parameter and `convert`'s are declared `File` with `require_existing = false` (a path the command writes),
-which changes the prompt a GUI shows and the usage label, not the token's syntax. A caller outside the repository
-reaches the same I/O through `vn::meshio` directly. The operation classes and `runOperations` are additive symbols,
+`MergeScope` states `std::uint8_t` because the value crosses that boundary in `MergeOptions`. `export`'s `output`
+parameter is declared `File` with `require_existing = false` (a path the command writes), which changes the prompt a
+GUI shows and the usage label, not the token's syntax; the standalone CLI `convert` action parses and validates its
+own input/output/format/encoding configuration. A caller outside the repository reaches the same I/O through
+`vn::meshio` directly. The operation classes and `runOperations` are additive symbols,
 so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a change to its existing order bumps
 `MESHSTUDIO_KIT_ABI_VERSION`.
 
@@ -1309,7 +1318,7 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
 
 ## 10. References
 
-- Product source: `src/apps/meshstudio/` (`kit/`, `gui/`, `cli/`, `plugins/meshstudio/`).
+- Product source: `src/apps/meshstudio/` (`kit/`, `gui/`, `cli/` including `cli/CliActions.*`, `plugins/meshstudio/`).
 - STEP format and precision settings: `src/apps/meshstudio/plugins/meshstudio/src/ModelStepFormat.hpp`, `ModelRead.hpp`;
   the B-rep load is `src/apps/meshstudio/kit/src/ModelIO.cpp`; the OCCT runtime RPATH is `cmake/VineOpenCASCADE.cmake`.
 - Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.

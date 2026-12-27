@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,8 @@ using vn::appfw::AppInfo;
 using vn::appfw::CliAction;
 using vn::appfw::CliInvocation;
 using vn::appfw::CliParseResult;
+using vn::appfw::CliProductAction;
+using vn::appfw::CliProductActionOutcome;
 using vn::appfw::ConfigPersistence;
 
 /**
@@ -45,6 +49,41 @@ std::string text(const String& value)
     return value.as_std_str();
 }
 
+/**
+ * @brief One explicit product action a front end hands to the parser.
+ */
+CliProductAction convertAction()
+{
+    CliProductAction action;
+    action.name    = u8"convert";
+    action.usage   = u8"convert <input> <output> [--format <name>]";
+    action.summary = u8"Convert a file";
+    action.run     = [](std::span<const String>) { return CliProductActionOutcome{}; };
+    return action;
+}
+
+/**
+ * @brief Returns the product-action table a fake product front end declares.
+ */
+std::array<CliProductAction, 1> productActions()
+{
+    return { convertAction() };
+}
+
+/**
+ * @brief Parses tokens with the fake product action table supplied.
+ */
+CliParseResult parseWithProduct(std::initializer_list<const char*> tokens)
+{
+    std::vector<String> values;
+    values.reserve(tokens.size());
+    for (const char* token : tokens) {
+        values.push_back(String::fromUtf8(token));
+    }
+    const std::array<CliProductAction, 1> actions = productActions();
+    return vn::appfw::parseCliInvocation(std::span<const String>(values), std::span<const CliProductAction>(actions));
+}
+
 } // namespace
 
 TEST(CliOptionsTest, NoArgumentsStartsTheRepl)
@@ -58,7 +97,7 @@ TEST(CliOptionsTest, NoArgumentsStartsTheRepl)
 
 TEST(CliOptionsTest, TheActionIsTheFirstPositionalToken)
 {
-    // The closed vocabulary, one name each: the action is the only thing that picks a door.
+    // The process-action vocabulary, one name each: the first token in the action slot picks a process door.
     EXPECT_EQ(parse({ "exec", "list_plugins" }).invocation.action, CliAction::Exec);
     EXPECT_EQ(parse({ "list-commands" }).invocation.action, CliAction::ListCommands);
     EXPECT_EQ(parse({ "list-plugins" }).invocation.action, CliAction::ListPlugins);
@@ -68,14 +107,55 @@ TEST(CliOptionsTest, TheActionIsTheFirstPositionalToken)
     EXPECT_EQ(parse({ "help", "exec" }).invocation.action, CliAction::Help);
 }
 
-TEST(CliOptionsTest, ABareCommandOrRemovedOptionNamesTheGrammarItWants)
+TEST(CliOptionsTest, AProductActionIsExplicitAndCarriesItsOwnTokens)
 {
-    // A command name is not an action: the refusal names the spelling that runs it.
+    const CliParseResult result = parseWithProduct({ "convert", "in.step", "out.stl", "--format", "obj", "--json" });
+    ASSERT_TRUE(result.ok) << text(result.error);
+    EXPECT_EQ(result.invocation.action, CliAction::ProductAction);
+    EXPECT_EQ(result.invocation.product_action, String(u8"convert"));
+    ASSERT_EQ(result.invocation.product_arguments.size(), 5u);
+    EXPECT_EQ(result.invocation.product_arguments[0], String(u8"in.step"));
+    EXPECT_EQ(result.invocation.product_arguments[1], String(u8"out.stl"));
+    EXPECT_EQ(result.invocation.product_arguments[2], String(u8"--format"));
+    EXPECT_EQ(result.invocation.product_arguments[3], String(u8"obj"));
+    EXPECT_EQ(result.invocation.product_arguments[4], String(u8"--json"))
+        << "tokens after a product action are its own, not host action options";
+    EXPECT_TRUE(result.invocation.format.empty());
+}
+
+TEST(CliOptionsTest, ACommandNameIsNotAnAction)
+{
+    // A session command is a CommandManager entry reached through `exec`; it is not a top-level action.
     const CliParseResult command = parse({ "list_plugins" });
     EXPECT_FALSE(command.ok);
     EXPECT_NE(text(command.error).find("unknown action 'list_plugins'"), std::string::npos);
     EXPECT_NE(text(command.error).find("'exec list_plugins'"), std::string::npos);
 
+    // A product action exists only when the front end declares it in its explicit action table.
+    const CliParseResult undeclared = parse({ "convert", "in.step", "out.stl" });
+    EXPECT_FALSE(undeclared.ok);
+    EXPECT_NE(text(undeclared.error).find("unknown action 'convert'"), std::string::npos);
+}
+
+TEST(CliOptionsTest, AProductActionTakesNoProcessOption)
+{
+    const CliParseResult outcome = parseWithProduct({ "--no-config", "convert", "in.step", "out.stl" });
+    EXPECT_FALSE(outcome.ok);
+    EXPECT_NE(text(outcome.error).find("convert takes no process option"), std::string::npos);
+}
+
+TEST(CliOptionsTest, AProcessSeparatorReachesAProductAction)
+{
+    const CliParseResult result = parseWithProduct({ "--", "convert", "--", "-input.step" });
+    ASSERT_TRUE(result.ok) << text(result.error);
+    EXPECT_EQ(result.invocation.action, CliAction::ProductAction);
+    ASSERT_EQ(result.invocation.product_arguments.size(), 2u);
+    EXPECT_EQ(result.invocation.product_arguments[0], String(u8"--"));
+    EXPECT_EQ(result.invocation.product_arguments[1], String(u8"-input.step"));
+}
+
+TEST(CliOptionsTest, RemovedOptionSpellingsNameTheGrammarThatReplacesThem)
+{
     // The option spellings this grammar replaced are refused by name, never rewritten.
     const char* const removed[] = { "--list-plugins", "--list-commands", "--version", "--help", "-v", "-h" };
     for (const char* spelling : removed) {
@@ -260,13 +340,24 @@ TEST(CliOptionsTest, VersionJsonIsOneObject)
 
 TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
 {
+    const std::array<CliProductAction, 1> actions = productActions();
+    const std::span<const CliProductAction> product_actions(actions);
+
     const std::string help = text(vn::appfw::cliHelpText(String(u8"vntest-cli")));
-    EXPECT_NE(help.find("Usage: vntest-cli [process options] <action>"), std::string::npos);
+    EXPECT_NE(help.find("Usage: vntest-cli [process options] <action> [action options] [arguments]"),
+              std::string::npos);
     EXPECT_NE(help.find("exec <command> [tokens...]"), std::string::npos);
+    EXPECT_NE(help.find("A command is a session operation, usually based on the open document."), std::string::npos);
+    EXPECT_EQ(help.find("implicit 'exec'"), std::string::npos) << "a command name is never an implicit action";
     EXPECT_NE(help.find("list-commands"), std::string::npos);
     EXPECT_NE(help.find("list-plugins"), std::string::npos);
     EXPECT_NE(help.find("--quiet"), std::string::npos);
     EXPECT_NE(help.find("143"), std::string::npos) << "a script reads every exit code here";
+
+    const std::string product_help = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), {}, product_actions));
+    EXPECT_NE(product_help.find("convert <input> <output>"), std::string::npos);
+    EXPECT_NE(product_help.find("Convert a file"), std::string::npos);
+    EXPECT_NE(product_help.find("standalone job"), std::string::npos);
 
     // One action's block comes from the same row the parser reads.
     const std::string exec = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"exec")));
@@ -278,6 +369,11 @@ TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
         << "the pre-boot rule is in the help, not only in a message";
     EXPECT_NE(version.find("--json"), std::string::npos)
         << "and the one option it does take is named beside the rule";
+
+    const std::string product_block =
+        text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"convert"), product_actions));
+    EXPECT_NE(product_block.find("Usage: vntest-cli convert <input> <output>"), std::string::npos);
+    EXPECT_NE(product_block.find("standalone product action"), std::string::npos);
 
     const std::string unknown = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"nope")));
     EXPECT_EQ(unknown, help) << "an unknown topic asks for the grammar";
@@ -367,6 +463,10 @@ TEST(CliOptionsTest, HelpTakesOneActionName)
     const CliParseResult help = parse({ "help", "exec" });
     ASSERT_TRUE(help.ok) << text(help.error);
     EXPECT_EQ(help.invocation.help_action, String(u8"exec"));
+
+    const CliParseResult product = parseWithProduct({ "help", "convert" });
+    ASSERT_TRUE(product.ok) << text(product.error);
+    EXPECT_EQ(product.invocation.help_action, String(u8"convert"));
 
     const CliParseResult command = parse({ "help", "test_createbox" });
     EXPECT_FALSE(command.ok);

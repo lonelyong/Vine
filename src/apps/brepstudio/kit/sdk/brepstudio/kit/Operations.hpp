@@ -70,7 +70,7 @@ struct BREPSTUDIO_KIT_API BrepFileReadResult {
                                                                  vn::progress::ProgressRange progress = {});
 
 /**
- * @brief Options for the headless one-shot B-rep to mesh conversion (the `convert` command).
+ * @brief Options for the headless one-shot B-rep to mesh conversion (the standalone CLI `convert` action).
  *
  * @details
  * - `input` is a STEP, IGES or BREP file read through the product's assembly reader; `output` is the mesh file to
@@ -120,7 +120,7 @@ struct BREPSTUDIO_KIT_API ConvertResult {
  *
  * @details
  * - An explicit `options.format` wins over the output extension; `MeshFormat::Unknown` asks the extension. This is
- *   the ONE implementation of that rule, called by `convertBrepFile()` and by the command that reports the format.
+ *   the ONE implementation of that rule, called by `convertBrepFile()` and by the CLI action that reports the format.
  *
  * @param options Conversion options; only @p format and @p output are read.
  * @return The format to write, or `MeshFormat::Unknown` when neither names a writable format.
@@ -131,7 +131,7 @@ struct BREPSTUDIO_KIT_API ConvertResult {
  * @brief Reads a B-rep file and writes its derived triangle geometry as a mesh file.
  *
  * @details
- * - This is the `convert` command's body: it composes `readBrepFile()` with `exportMesh()` and the default all-scope
+ * - This is the standalone CLI `convert` action's orchestration: it composes `readBrepFile()` with `exportMesh()` and the default all-scope
  *   export. The file is read through the product's assembly reader and projected with the default tessellation
  *   options (edges are not requested because mesh formats carry triangles); the derived export model is temporary and
  *   never installed into a document.

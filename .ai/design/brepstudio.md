@@ -3,11 +3,11 @@
 > **Status**: draft (the product and first editing round are landed: `brepstudio::Kit` read/edit/export/convert
 > operations, `BrepDocument` with atomic source+projection install/undo/redo/baseline dirty state, `brep` document
 > type and STEP/IGES/BREP readers, split face/edge view with occurrence/body/face/edge selection/highlight/readout,
-> delete/undo/redo/reload/frame/export_mesh/convert commands, structure/information panels with assembly/part/body
+> delete/undo/redo/reload/frame/export_mesh commands and the standalone CLI convert action, structure/information panels with assembly/part/body
 > rows, stable-id shared-subassembly product structure, derived mesh export with all/visible/selected scopes and the
 > Export Backstage page, the B-Rep ribbon, and the `brepstudio-cli` console front end; modify/replace-face and STEP
 > saving remain future work)
-> **Last verified**: 2026-12-26
+> **Last verified**: 2026-12-27
 > **Scope**: the `brepstudio` product: GUI and console front ends, a product library, a content plugin, one `brep`
 > document type owning an editable assembly source and its derived display, element selection and face editing
 > (delete, later modify/replace), the assembly tree and command/panel surfaces, and the reuse boundaries against
@@ -57,7 +57,7 @@ library, one content plugin, document type/format registration, commands declare
 - Export the current display projection as a mesh through `models::ModelSubset` and `meshio`, with all/visible/selected
   scopes (selected occurrences, placed bodies and faces) and an Export Backstage page; export is derived and never
   changes the source, projection or dirty state.
-- Provide a headless `brepstudio-cli` console front end whose `convert` command reads a B-rep file and writes a mesh
+- Provide a headless `brepstudio-cli` console front end whose standalone `convert` product action reads a B-rep file and writes a mesh
   in a chosen format (`--format` or the output extension), with no document open.
 - Remap selection through `ElementMap`; drop deleted ids and keep surviving ids selected; undo restores the
   previous assembly snapshot, paired projection and selection without stale maps.
@@ -119,7 +119,7 @@ flowchart LR
   `plugins/brepstudio/`; `vn_begin_product(brepstudio PACKAGE BrepStudio)` states the id once. The plugin registers
   the `brep` document type, its STEP/IGES/BREP formats, the view, commands, panels, ribbon tab and Backstage
   contribution through the template's existing seams; both front ends scan the same product plugin root, so the
-  console leaf reaches the same `convert` command with no second grammar.
+  console leaf declares `convert` as an explicit product action calling the kit, with no second command grammar.
 - **Why**: `G1`, `G12` - the template already absorbs boot, crash/log identity, plugin discovery, command dispatch
   and test seams; copying MeshStudio's product shell would fork all of them. One GUI matches the user-facing product
   subject (interactive B-rep editing), the console leaf serves batch conversion, and the headless kit remains the
@@ -282,8 +282,11 @@ flowchart LR
   | `frame_selection` | view | implemented: frame the union of selected occurrences and occurrences containing selected elements |
   | `reload_document` | document | implemented: reread the recorded source on a worker, replacing source and display only on success |
   | `export_mesh` | export | implemented: derive a mesh model from the current display projection for `all`/`visible`/`selected` scope and write it through `meshio`; selected occurrences, placed bodies and faces are additive; edge-only selection is refused; never mutates the document |
-  | `convert` | export | implemented: read a B-rep file and write a derived mesh in a chosen format (`--format` or output extension) through `brepstudio::Kit`; needs no document; never writes B-rep structure |
   | `modify_face` / `replace_face` | edit | planned after `delete_face` on the same edit contract |
+
+  `convert` is not a session command: it is a standalone `brepstudio-cli` product action (F8) taking explicit input,
+  output and configuration, orchestrating the kit's read-and-export behavior without a document, plugin host or GUI; it
+  is not registered in `CommandManager`, and `exec convert` is an unknown command.
 
   Open/save/close are the shell's document flow and registered formats, not product-owned duplicate commands. The
   B-Rep ribbon tab binds these names and the structure panel shows the expanded assembly/occurrence/body rows with
@@ -291,10 +294,10 @@ flowchart LR
   view and never mutates the document directly. The body rows are non-checkable leaves under each part occurrence
   (visibility belongs to the occurrence path) and a body-row click selects that placed body (`occurrence`, `PartId`,
   `BodyId`), so a multi-body part can export one body. The product contributes an Export Backstage page bound to
-  `export_mesh`; the shell's Open page stays built from the `brep` type's readable formats. `brepstudio-cli` binds
-  the same commands through the shared CLI host, so `exec convert` uses the declaration above. The modify/replace
-  command remains pending. Dialogs/forms are derived from command parameter declarations, not from a per-command
-  widget.
+  `export_mesh`; the shell's Open page stays built from the `brep` type's readable formats. `brepstudio-cli` exposes
+  `convert` as an explicit product action (F8) and reaches the session commands only through `exec` or the REPL; no
+  command name is treated as an action. The modify/replace command remains pending. Dialogs/forms are derived from
+  command parameter declarations, not from a per-command widget.
 - **Why**: `G4`, `G12` - a command name is the one identity shared by GUI button, console/script and history; a panel
   that writes state directly creates a second path around the document's atomic install. Command declarations keep
   parameters and requirements in one place and let the console front end exist without a second grammar.
@@ -326,9 +329,10 @@ flowchart LR
   new assembly snapshot + paired projection + `ElementMap`, using a caller-owned bounded `TessellationCache`),
   `buildMeshExportModel()`/`exportMesh()` (`Export.hpp`) and `convertBrepFile()`/`resolveMeshFormat()`
   (`Operations.hpp`: headless one-shot B-rep file -> derived mesh file).
-  Algorithms and backend operations stay in `brep`/`brepio`; the plugin holds `BrepDocument`, view, panels, commands, format
-  registration and resource/translation wiring. `BrepDocument` remains plugin-private like MeshStudio's
-  `ModelDocument`.
+  Algorithms and backend operations stay in `brep`/`brepio`; the plugin holds `BrepDocument`, view, panels, session
+  commands, format registration and resource/translation wiring. The CLI action table (`src/apps/brepstudio/cli/CliActions.cpp`)
+  is product-front-end code that calls the kit directly; it is not a command registration and loads no plugin or GUI.
+  `BrepDocument` remains plugin-private like MeshStudio's `ModelDocument`.
 - **Why**: `G2`, `G5` - the kit is linkable by suites without Qt or a window; the plugin is the registration image
   and cannot be linked by tests; `brep` owns B-rep algorithms and OCCT linkage PRIVATE, so the product's public
   surface never leaks OCCT (`brep-source.md` 2.9). `G12`, `G13` - product edits and B-rep operations have different
@@ -388,7 +392,7 @@ flowchart LR
 | F5 | Delete face edit and undo | `delete_face` command, `brep::deleteFaces` edit by stable ids, atomic install, element-map selection remap, undo | in place (`delete_face`, `undo_edit`, `redo_edit`, cache reuse, selection retarget by occurrence path/ids, shared-definition propagation) |
 | F6 | Modify/replace face edit | `modify_face`/`replace_face` on the same edit/map/revision contract | not started |
 | F7 | Reload and truthful save/export | reload source on success; derived mesh export with all/visible/selected scope; save only formats that store the edited structure (`BS1` for STEP) | partial (reload and `export_mesh` implemented; STEP write formats/save not started) |
-| F8 | Console front end and one-shot convert | `brepstudio-cli` boots the same product plugin; `convert <input> <output> [--format] [--encoding]` reads a B-rep file and writes a derived mesh in the resolved format | in place |
+| F8 | Console front end and standalone convert action | `brepstudio-cli` declares `convert <input> <output> [--format] [--encoding]` as an explicit standalone product action (not a command); it reads a B-rep file and writes a derived mesh in the resolved format without a document/plugin/GUI host | in place |
 
 ### 3.2 F1 Product skeleton and test seams
 
@@ -527,22 +531,25 @@ flowchart LR
   derived mesh export and its Backstage page.
 - **Caveats** (N7): no assembly writer yet; do not silently save a flattened result as round-trip.
 
-### 3.9 F8 Console front end and one-shot convert
+### 3.9 F8 Console front end and standalone convert action
 
 - **Behaviour**: `brepstudio-cli` is the product's console front end (`runCliFrontEnd`, `HostKind::Console`, no
-  `Widgets`/`Render`), sharing the product plugin root and command system with the GUI. Its `convert <input> <output>
-  [--format <name>] [--encoding binary|text]` command reads a STEP/IGES/BREP file through `brepstudio::Kit` and writes
-  a derived mesh in the resolved format: `--format` overrides the output extension, and the success result declares
-  `output` and `format`. A format without a text variant refuses `--encoding text`, and an output path naming no
-  format without `--format` is a caller error; both write nothing. The command needs no document target and never
-  writes B-rep structure.
-- **Constraints** (C1, C5, C8): thin console leaf over the shared command system; no second parser/command system;
-  conversion is a derived mesh artifact, not a round-trip save.
-- **Requirements** (R1, R6, R11): one product id/plugin root for both front ends; `convert` declares its parameters
-  and outputs; invalid encoding/format is refused before work.
+  `Widgets`/`Render`). It declares `convert` in its own explicit CLI action table (`brepstudio::cli::cliActions()`,
+  passed to `runCliFrontEnd`); `convert` is a standalone `CliProductAction`, not a `CommandManager` command.
+  `brepstudio-cli convert <input> <output> [--format <name>] [--encoding binary|text]` parses its explicit
+  input/output/configuration, runs before `Application`/QCoreApplication/plugin load/config/document, and orchestrates
+  the kit's read-and-export behavior: it reads a STEP/IGES/BREP file through `brepstudio::Kit`, resolves the output
+  mesh format (`--format` overrides the output extension) and writes the derived mesh, naming `output` and `format` in
+  its stdout result. A format without a text variant refuses `--encoding text`, an output path naming no format without
+  `--format` is refused, and unknown options/missing paths are caller errors (exit 2) that write nothing; a read/write
+  refusal exits 1. `brepstudio-cli help`/`help convert`/`convert --help` expose the action; session commands remain in
+  the plugin registry and are reachable only with `exec`/the REPL on an open document (`exec convert` is unknown).
+- **Constraints** (C1, C5, C8): thin console leaf; explicit product action, no second command system; conversion is a
+  derived mesh artifact, never a B-rep/STEP save.
+- **Requirements** (R1, R6, R11): one product id/plugin root for both front ends; `convert` owns its explicit
+  input/output/configuration validation; invalid encoding/format is refused before work and writes nothing.
 - **Acceptance** (T10): `brepstudio_cli_version`, `brepstudio_cli_list_commands`, `brepstudio_cli_convert_usage`,
-  `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFile*`;
-  `BrepStudioTest.ConvertCommandConvertsStepToRequestedMeshFormatAndRefusesInvalidEncoding`.
+  `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFile*`; `CliOptionsTest.*ProductAction*`.
 - **Caveats** (N7): `convert` is lossy mesh export; STEP assembly save remains `BS1`.
 
 ## 4. Public Interface
@@ -571,8 +578,8 @@ Full signatures live in the owning headers when implemented; this table records 
 | `export_mesh` | command: derive and write a mesh file for `all`/`visible`/`selected` scope; edge-only selection refused | implemented; one parameter set per mesh format; Backstage Export page |
 | `brepstudio::kit::ConvertOptions` / `ConvertResult` | headless one-shot B-rep file -> mesh file options (`input`, `output`, `format`, `text`) and result (`ok`, `reason`, `nodes`, `triangles`) | implemented in `Operations.hpp`; additive, ABI 2u |
 | `resolveMeshFormat()` / `convertBrepFile()` | resolve explicit format or output extension; read a B-rep file and write the derived mesh with progress/cancellation | implemented in `Operations.hpp`; derived artifact, never a B-rep writer |
-| `convert` | command: read a B-rep file and write a mesh in the resolved format; no document target; outputs `output` and `format` | implemented (`BrepConvertCommand`); shared by GUI palette and `brepstudio-cli` |
-| `brepstudio-cli` | console front end: same product plugin, `exec convert ...`, version/help/list-commands/REPL | implemented in `src/apps/brepstudio/cli/` |
+| `convert` | explicit standalone `CliProductAction` (`brepstudio::cli::cliActions()`): read a B-rep file, own input/output/format/encoding configuration and write the derived mesh; not a `CommandManager` command | implemented in `src/apps/brepstudio/cli/CliActions.*` |
+| `brepstudio-cli` | console front end: same product plugin for the session, explicit standalone `convert ...` action and version/help/list-commands/REPL; commands via `exec`/REPL only | implemented in `src/apps/brepstudio/cli/` |
 | `delete_face` | command: delete selected faces through `brep::deleteFaces` by stable ids, one atomic document install | implemented; requires one `PartId`/`BodyId` face selection/view |
 | `undo_edit` / `redo_edit` | document commands: restore previous/next paired snapshot | implemented; `NotApplicable` when no history |
 | `modify_face` / `replace_face` | command: modify/replace selected faces on the same edit contract | planned; after F5 <!-- drift-ok --> |
@@ -740,7 +747,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T7 | Reload failed/success semantics and truthful save/export format surface | `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`; save format waits for `BS1` |
 | T8 | MeshStudio existing gui/B-rep suites remain green; no product-to-product include exists | existing suites continue to pass; no `meshstudio` include/dependency in `brepstudio` sources |
 | T9 | Derived mesh export covers all/visible/selected occurrence/body/face scopes, per-occurrence face selection of a shared part, additive selected scopes, STL writing, command selection mapping and Export Backstage page; edge-only selection and a source/display mismatch are refused | `BrepStudioKitTest.BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries`, `BrepStudioKitTest.BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree`, `BrepStudioKitTest.BuildMeshExportModelSelectedBodyExportsOnlyThatBody`, `BrepStudioKitTest.BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart`, `BrepStudioKitTest.BuildMeshExportModelSelectedScopesCombineAdditively`, `BrepStudioKitTest.BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants`, `BrepStudioKitTest.BuildMeshExportModelRefusesEmptyAndInvalidSelections`, `BrepStudioKitTest.BuildMeshExportModelRefusesMismatchedSourceAndDisplay`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`, `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, `BrepStudioBackstageTest.*` |
-| T10 | Console front end and convert: version/list commands, generated usage, STEP->STL by extension, explicit `--format` override, JSON outputs, invalid encoding/no-format caller errors write nothing, a stopped run writes nothing | `brepstudio_cli_version`, `brepstudio_cli_list_commands`, `brepstudio_cli_convert_usage`, `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFileDefaultsFormatToOutputExtensionAndWritesMesh`, `BrepStudioKitTest.ConvertBrepFileHonoursExplicitFormatAndResolvesUnknownExtension`, `BrepStudioKitTest.ConvertBrepFileRefusesMissingPathsUnknownFormatAndUnreadableInput`, `BrepStudioKitTest.ConvertBrepFileRefusesAStoppedRunBeforeWriting`, `BrepStudioTest.ConvertCommandConvertsStepToRequestedMeshFormatAndRefusesInvalidEncoding` |
+| T10 | Console front end and standalone convert action: version/list session commands, generated action usage/help, STEP->STL by extension, explicit `--format` override, invalid encoding/no-format caller errors write nothing, a stopped kit run writes nothing; convert is not a session command | `brepstudio_cli_version`, `brepstudio_cli_list_commands`, `brepstudio_cli_convert_usage`, `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFileDefaultsFormatToOutputExtensionAndWritesMesh`, `BrepStudioKitTest.ConvertBrepFileHonoursExplicitFormatAndResolvesUnknownExtension`, `BrepStudioKitTest.ConvertBrepFileRefusesMissingPathsUnknownFormatAndUnreadableInput`, `BrepStudioKitTest.ConvertBrepFileRefusesAStoppedRunBeforeWriting` |
 
 ## 9. Status and Evolution
 
@@ -764,9 +771,9 @@ one `selectionChanged` signal, material/overlay highlight and hidden-occurrence/
 (expanded assembly/part/body tree, occurrence-path visibility, selection domain, range selection, readout),
 information panel, B-Rep ribbon and Export Backstage page. The source keeps shared subassembly definitions as a
 definition/occurrence DAG and the XCAF reader preserves them without expansion; projection expands occurrence paths
-for display. Commands `delete_face`, `undo_edit`, `redo_edit`, `reload_document`, `frame_selection`, `export_mesh` and
-`convert` are registered (module queue) and covered by GUI/CLI tests; kit tests cover cache reuse, edit refusals,
-mesh export scopes and headless conversion. MeshStudio remains on its single-shape path until the follow-up removes its STEP support. Modify/replace-face,
+for display. Commands `delete_face`, `undo_edit`, `redo_edit`, `reload_document`, `frame_selection`, `export_mesh` are registered
+(module queue) and covered by GUI tests; `brepstudio-cli` exposes `convert` as an explicit standalone product action
+covered by CLI/kit tests; kit tests cover cache reuse, edit refusals, mesh export scopes and headless conversion. MeshStudio remains on its single-shape path until the follow-up removes its STEP support. Modify/replace-face,
 STEP save/close question and projection progress/cancellation remain pending.
 
 ### 9.2 Known Gaps and Backlog
@@ -804,7 +811,7 @@ support remains until a later follow-up removes it once BrepStudio owns the full
 ### 10.1 Code
 
 - Product root and front ends: `src/apps/brepstudio/CMakeLists.txt`, `src/apps/brepstudio/gui/main.cpp`,
-  `src/apps/brepstudio/cli/main.cpp`.
+  `src/apps/brepstudio/cli/main.cpp`, `src/apps/brepstudio/cli/CliActions.hpp/.cpp`.
 - Kit: `src/apps/brepstudio/kit/sdk/brepstudio/kit/Operations.hpp`,
   `src/apps/brepstudio/kit/sdk/brepstudio/kit/Editing.hpp`,
   `src/apps/brepstudio/kit/sdk/brepstudio/kit/Export.hpp`,
@@ -817,8 +824,7 @@ support remains until a later follow-up removes it once BrepStudio owns the full
   `BrepDocumentOpeners.hpp`, `BrepDisplayOptions.hpp`, `BrepRead.hpp`, `BrepElements.hpp`, `BrepScene.hpp`,
   `BrepHighlight.hpp`, `BrepPickTool.hpp`, `BrepRenderView.hpp`, `BrepInfoPanel.hpp`, `BrepStructurePanel.hpp`,
   `BrepStudioRibbon.hpp/.cpp`, `BrepStudioPlugin.hpp`, `BrepStudioPlugin.cpp`, and `src/commands/` (`DeleteFaceCommand`,
-  `BrepConvertCommand`, `BrepReloadDocumentCommand`, `BrepFrameSelectionCommand`, `UndoEditCommand`, `RedoEditCommand`,
-  `BrepCommandSupport`).
+  `BrepReloadDocumentCommand`, `BrepFrameSelectionCommand`, `UndoEditCommand`, `RedoEditCommand`, `BrepCommandSupport`).
 - Tests: `tests/test_brepstudio/BrepStudioKitTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`,
   `tests/test_cli/BrepStudioConvert.cmake`, `tests/test_cli/brep_fixture/BrepStepFixture.cpp`.
 - Reference product composition and kit pattern: `src/apps/meshstudio/`, `src/apps/robotstudio/`.

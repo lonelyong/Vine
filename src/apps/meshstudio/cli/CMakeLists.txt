@@ -19,6 +19,7 @@ vn_add_product(${APP_TARGET_NAME} CONSOLE NAME meshstudio-cli)
 # needs Qt Core for the QCoreApplication the console leaf creates, and the process-wide logging and crash
 # identity. ProductIdentity carries the shared product facts every front end reads.
 target_link_libraries(${APP_TARGET_NAME} PRIVATE
+    meshstudio::Kit
     Qt6::Core
     vn::Appfw
     vn::Logging

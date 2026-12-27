@@ -64,7 +64,6 @@
 #include "ModelPayloads.hpp"
 #include "ModelRenderView.hpp"
 #include "TestModelData.hpp"
-#include "commands/ConvertCommand.hpp"
 #include "commands/ExportCommand.hpp"
 #include "commands/ModelCommandSupport.hpp"
 #include "commands/ReloadDocumentCommand.hpp"
@@ -1955,9 +1954,9 @@ TEST(MeshStudioTest, ACommandScaleKeepsItsInstallStageBelowTheWorkerStage)
 }
 
 // The ratio domain is ONE definition (appfw-command-constraints.md 2.10): the kit owns the numbers and refuses a value
-// outside them, and each command's declaration states the same interval so the call is refused before the instance
+// outside them, and the simplify command declaration states the same interval so the call is refused before the instance
 // exists. Reading the declaration against the kit's constants here is what keeps the two spellings together - the
-// commands name those constants, so only a hand-typed number could drift, and this case is where it would show.
+// command names those constants, so only a hand-typed number could drift, and this case is where it would show.
 TEST(MeshStudioTest, TheRatioDeclarationStatesTheKitsDomain)
 {
     const std::optional<vn::appfw::CommandNumberInterval> in_place =
@@ -1970,16 +1969,6 @@ TEST(MeshStudioTest, TheRatioDeclarationStatesTheKitsDomain)
     ASSERT_TRUE(in_place->upper.has_value());
     EXPECT_DOUBLE_EQ(in_place->upper->value, meshstudio::kit::kMaximumTriangleRatio);
     EXPECT_FALSE(in_place->upper->excluded) << "keeping every triangle is a legal target";
-
-    const std::optional<vn::appfw::CommandNumberInterval> batch =
-        declaredInterval(meshstudio::ConvertCommand().parameterSets(), u8"simplify");
-    ASSERT_TRUE(batch.has_value()) << "the batch composition states the same domain as the in-place command";
-    ASSERT_TRUE(batch->lower.has_value());
-    ASSERT_TRUE(batch->upper.has_value());
-    EXPECT_DOUBLE_EQ(batch->lower->value, in_place->lower->value);
-    EXPECT_EQ(batch->lower->excluded, in_place->lower->excluded);
-    EXPECT_DOUBLE_EQ(batch->upper->value, in_place->upper->value);
-    EXPECT_EQ(batch->upper->excluded, in_place->upper->excluded);
 }
 
 TEST(MeshStudioTest, ExportCommandExportsSelectedNodeAndTriangle)

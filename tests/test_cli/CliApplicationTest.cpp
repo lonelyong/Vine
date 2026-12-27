@@ -680,6 +680,16 @@ TEST(CliApplicationTest, SwitchDocumentAcceptsTheListedNumberOrATitle)
     EXPECT_EQ(by_title.code, static_cast<int>(fw::CliExitCode::Success));
 }
 
+TEST(CliApplicationTest, ACommandNameIsNotATopLevelAction)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const RunOutcome run = runCli({ "--no-config", "list_commands" });
+    EXPECT_EQ(run.code, static_cast<int>(fw::CliExitCode::Usage));
+    EXPECT_NE(run.err.find("unknown action 'list_commands'"), std::string::npos);
+    EXPECT_NE(run.err.find("use 'exec list_commands'"), std::string::npos);
+}
+
 TEST(CliApplicationTest, UnknownCommandIsAUsageError)
 {
     QStandardPaths::setTestModeEnabled(true);
@@ -687,6 +697,11 @@ TEST(CliApplicationTest, UnknownCommandIsAUsageError)
     const RunOutcome outcome = runCli({ "--no-config", "exec", "definitely_not_a_command" });
     EXPECT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Usage));
     EXPECT_NE(outcome.err.find("is not registered"), std::string::npos);
+
+    const RunOutcome unknown_action = runCli({ "--no-config", "definitely_not_a_command" });
+    EXPECT_EQ(unknown_action.code, static_cast<int>(fw::CliExitCode::Usage));
+    EXPECT_NE(unknown_action.err.find("unknown action 'definitely_not_a_command'"), std::string::npos);
+    EXPECT_NE(unknown_action.err.find("use 'exec definitely_not_a_command'"), std::string::npos);
 }
 
 TEST(CliApplicationTest, NonInteractiveCommandWithMissingParametersIsAUsageError)

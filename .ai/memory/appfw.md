@@ -169,6 +169,14 @@
 - `CliApplication` serves its intent in `started()` (not `startup()`: the boot's progress sink is a foreground host and
   commands are refused while it is current). The `version` / `help` ACTIONS are answered in `runCliFrontEnd()` before
   any `Application`; `-v`, `--version`, `-h` and `--help` are refused with the action they now name.
+- Actions vs commands: a top-level CLI action is built-in (`exec`, `list-commands`, `list-plugins`, `repl`, `version`,
+  `help`) or an explicit `CliProductAction` declared by the product front end and passed to `apps::runCliFrontEnd()`
+  (`brepstudio-cli convert` / `meshstudio-cli convert`). Product actions run before `Application`, plugins, config or
+  QCoreApplication, receive every token after their name verbatim and own their validation/result text; they are NOT
+  `CommandManager` commands. Commands are session operations based on the open document/view and run only through
+  `exec`/REPL; a bare command name is an unknown action. Commands were removed from product plugins:
+  `BrepConvertCommand` and `meshstudio::ConvertCommand` no longer exist; each product's explicit table lives in
+  `src/apps/<id>/cli/CliActions.cpp`. `help`/`help <action>` cover built-in and declared product actions.
 - Parser and help/version text: `sdk/vine/appfw/cli/CliOptions.hpp`; host leaf: `CliApplication.hpp` / `CliAppBuilder.hpp`;
   listings: private `src/cli/CliListing.hpp` (words from `CommandDocumentVocabulary.hpp` and `PluginManager.hpp`, one TU
   per medium: `CliListingText.cpp` / `CliListingJson.cpp`); one run's result: `CliResult.hpp`; the REPL is the host
