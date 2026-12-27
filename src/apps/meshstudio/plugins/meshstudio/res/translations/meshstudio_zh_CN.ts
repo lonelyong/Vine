@@ -132,10 +132,6 @@
         <translation>尺寸</translation>
     </message>
     <message>
-        <source>Selected</source>
-        <translation>选中</translation>
-    </message>
-    <message>
         <source>Structure</source>
         <translation>结构</translation>
     </message>
@@ -162,10 +158,6 @@
     <message>
         <source>— (empty)</source>
         <translation>—（空模型）</translation>
-    </message>
-    <message>
-        <source>— (nothing selected)</source>
-        <translation>—（未选中）</translation>
     </message>
     <message>
         <source>Delete</source>
@@ -202,10 +194,6 @@
     <message>
         <source>This document&apos;s source cannot be read: no readable format for the file name</source>
         <translation>这份文档的来源无法读取：文件名没有可读格式</translation>
-    </message>
-    <message>
-        <source>Pick</source>
-        <translation>取点</translation>
     </message>
     <message>
         <source>Triangle</source>

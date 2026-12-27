@@ -106,7 +106,7 @@ Choose **B**:
 
 ## Evidence
 
-- Design: `../design/appfw-selection.md` 2.10-2.11, F8-F9, 4, C9-C10, R9-R10, N9-N10, P7-P8, D7-D9;
+- Design: `../design/appfw-selection.md` 2.10-2.11, F8-F9, 4, C9-C10, R9-R10, N9-N10, P7-P9, D7-D9;
   `../design/appfw-document-model.md` 2.15, F11; `../design/appfw-status-bar.md` 2.2-2.6;
   `../design/brepstudio.md` 2.4; `../design/meshstudio.md` 2.12-2.13.
 - Precedent: `ADR-2026-11-29-view-abilities-are-interfaces.md`, `ADR-2026-12-26-selection-mechanics-are-framework-mechanics.md`.
@@ -115,3 +115,14 @@ Choose **B**:
 - Industry reference: SolidWorks/Onshape selection-filter surfaces and Blender's per-editor element-mode selector
   treat the selected element kind as per-view context; AutoCAD's status-bar tools are mostly global drafting toggles
   and are not the storage model for this per-view domain.
+
+> **Correction (2026-12-27)**: `SelectionDomainOption` now carries an optional presentation `Icon` (`icon`) so the
+> shared status picker can show each product's domain glyph; this is a cross-plugin layout change in plugin ABI 54u
+> (`../design/appfw-selection.md` 2.10/4.2). The decision, ability interface and ownership boundary above are
+> unchanged; the icon is presentation only, like the label, and never an identity or lookup key.
+
+> **Correction (2026-12-27, ABI 55u)**: the shared status presenter now shows an icon-only mode button with a popup
+> option list (not a combo box) and the current selection summary supplied by the separate view ability
+> `gui::SelectionSummary` (`../design/appfw-selection.md` 2.10-2.11/4.2). The structure panels drop their selection
+> and domain readouts; selection state lives in the view abilities and the status bar. The new cross-plugin ability
+> and event bump the plugin ABI to 55u; `SelectionDomains` and product ownership are unchanged.

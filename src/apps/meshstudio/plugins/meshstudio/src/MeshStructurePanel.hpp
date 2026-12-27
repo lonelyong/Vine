@@ -25,7 +25,6 @@
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
-#include <vine/appfw/gui/SelectionDomains.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshDocument.hpp"
@@ -35,7 +34,7 @@ namespace meshstudio
 {
 
 /**
- * @brief Structure panel: the current document's node tree (nodes, visibility, selection), size readout and domain readout.
+ * @brief Structure panel: the current document's node tree (nodes, visibility, selection mirror) and size readout.
  *
  * @details
  * - It lists the model's own node tree (names, parent/child, each node's triangle entries) instead of a second document
@@ -43,8 +42,9 @@ namespace meshstudio
  * - The panel owns no selection, visibility or selection-domain state: that state lives in the current document's
  *   view (`MeshRenderView`). The panel is only a reader/writer: clicking a row selects that node and toggling a
  *   checkbox hides or shows its subtree. These actions leave the document clean because they touch no model data.
- * - The panel owns no domain switcher: the shared status-bar picker and the view's `1`-`2` shortcuts switch the domain
- *   through the view's `SelectionDomains` ability. The domain readout follows the view's offered option table.
+ * - The panel owns no domain switcher and no selection/domain readout: the shared status-bar mode button and
+ *   selection summary own that presentation (`SelectionDomains` + `SelectionSummary`), and the view's `1`-`2`
+ *   shortcuts still switch domains. The panel only mirrors the selected node into the tree.
  * - Like `MeshInfoPanel` it is a header-only `Control` (no metadata, no signals), so GUI tests can include it.
  */
 class MeshStructurePanel : public vn::appfw::gui::Control {
@@ -72,25 +72,16 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         root->addWidget(tree_, 1);
 
-        domain_label_ = new QLabel(impl<QWidget>());
-        domain_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-
-        size_label_     = new QLabel(impl<QWidget>());
-        selected_label_ = new QLabel(impl<QWidget>());
+        size_label_ = new QLabel(impl<QWidget>());
         size_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        selected_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
         auto* readout = new QWidget(impl<QWidget>());
         auto* grid    = new QGridLayout(readout);
         grid->setContentsMargins(8, 0, 8, 8);
         grid->setHorizontalSpacing(12);
         grid->setVerticalSpacing(6);
-        grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Pick")), readout), 0, 0, Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(domain_label_, 0, 1);
-        grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Size")), readout), 1, 0, Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(size_label_, 1, 1);
-        grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Selected")), readout), 2, 0, Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(selected_label_, 2, 1);
+        grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Size")), readout), 0, 0, Qt::AlignRight | Qt::AlignVCenter);
+        grid->addWidget(size_label_, 0, 1);
         root->addWidget(readout, 0);
 
         // Row click selects that model node; checkbox toggles that node's subtree visibility. Both forward the user
@@ -122,7 +113,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     }
 
     /**
-     * @brief Shows one document: rebuilds the node tree and readouts; a non-mesh document says so.
+     * @brief Shows one document: rebuilds the node tree and size readout; a non-mesh document says so.
      *
      * @param document Document to show; nullptr means no current document.
      */
@@ -220,28 +211,14 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         return size_label_->text();
     }
 
-    /// @return The selection readout text for the active selection domain.
-    QString selectedText() const
-    {
-        return selected_label_->text();
-    }
-
-    /// @return Current selection-domain readout text.
-    QString selectionDomainText() const
-    {
-        return domain_label_->text();
-    }
-
     /// Returns to the "no current document" state.
     void clear()
     {
         rebuilding_ = true;
         tree_->clear();
         rows_.clear();
-        domain_label_->setText(QStringLiteral("—"));
         rebuilding_ = false;
         size_label_->setText(noneText());
-        selected_label_->setText(noneText());
     }
 
   private:
@@ -259,7 +236,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         return host != nullptr ? dynamic_cast<MeshRenderView*>(host->findView(*document_)) : nullptr;
     }
 
-    /// Rebuilds rows and readouts for the current document and rebinds view signals.
+    /// Rebuilds rows and the size readout for the current document and rebinds view signals.
     void rebuild()
     {
         rebuilding_ = true;
@@ -271,19 +248,14 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         auto* view = currentView();
 
         if (mesh == nullptr || mesh->model() == nullptr) {
-            domain_label_->setText(QStringLiteral("—"));
             rebuilding_ = false;
             size_label_->setText(document_ == nullptr ? noneText() : notAMeshText());
-            selected_label_->setText(document_ == nullptr ? noneText() : notAMeshText());
             return;
         }
 
         model_connection_ = mesh->changed.connect([this](vn::appfw::ContentDocument&) { rebuild(); });
         if (view != nullptr) {
-            selection_connection_          = view->selectionChanged.connect([this](MeshRenderView&) { syncSelection(); });
-            triangle_selection_connection_ = view->triangleSelectionChanged.connect([this](MeshRenderView&) { syncSelection(); });
-            selection_domain_connection_ =
-              view->activeSelectionDomainChanged.connect([this](vn::appfw::gui::SelectionDomains&, vn::EventArgs&) { syncSelection(); });
+            selection_connection_ = view->selectionChanged.connect([this](MeshRenderView&) { syncSelection(); });
         }
 
         const vn::models::Model& source = *mesh->model();
@@ -294,7 +266,6 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
 
         const kit::ModelBounds bounds = kit::modelBounds(source);
         size_label_->setText(textOf(formatSize(bounds)));
-        selected_label_->setText(textOf(selectionText(source)));
 
         rebuilding_ = false;
         syncSelection();
@@ -372,106 +343,21 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         return vn::String::fromUtf8(text.toUtf8().constData());
     }
 
-    /**
-     * @brief Selection readout: node name or triangle count for the active selection domain, or the empty state.
-     *
-     * @param model Current model.
-     * @return Text for the selection label.
-     */
-    vn::String selectionText(const vn::models::Model& model) const
-    {
-        const auto* view = currentView();
-        if (view == nullptr) {
-            return nothingSelectedText();
-        }
-        const auto* mesh_document = dynamic_cast<const MeshDocument*>(document_);
-        switch (view->activeDomain()) {
-        case SelectionDomain::Node: {
-            const std::optional<std::uint32_t> node = view->selectedNode();
-            if (node.has_value() && *node < model.nodes().size()) {
-                const vn::String& name = model.nodes()[*node].name;
-                return name.empty() ? vn::String::fromUtf8(unnamedText().toUtf8().constData()) : name;
-            }
-            // Ctrl+click in Node mode keeps the editing chord's triangle selection; the readout still reports it.
-            return countText(view->selectedTriangles().size(),
-                             vn::appfw::translate("meshstudio", "triangle selected"),
-                             vn::appfw::translate("meshstudio", "triangles selected"),
-                             mesh_document != nullptr ? mesh_document->triangleCount() : 0u);
-        }
-        case SelectionDomain::Triangle:
-            return countText(view->selectedTriangles().size(),
-                             vn::appfw::translate("meshstudio", "triangle selected"),
-                             vn::appfw::translate("meshstudio", "triangles selected"),
-                             mesh_document != nullptr ? mesh_document->triangleCount() : 0u);
-        }
-        return nothingSelectedText();
-    }
-
-    /**
-     * @brief Formats a selected/total count with a singular/plural label; zero selected is the empty state.
-     *
-     * @param selected  Selected count.
-     * @param singular  Translated singular label.
-     * @param plural    Translated plural label.
-     * @param total     Total count; 0 hides the denominator.
-     * @return Text for the label.
-     */
-    static vn::String countText(std::size_t selected, const vn::String& singular, const vn::String& plural, std::size_t total)
-    {
-        if (selected == 0u) {
-            return nothingSelectedText();
-        }
-        const std::size_t noun_count = total > 0u ? total : selected;
-        const QString     label      = textOf(noun_count == 1u ? singular : plural);
-        QString           text       = QString::number(static_cast<qulonglong>(selected));
-        if (total > 0u) {
-            text += QStringLiteral(" / ") + QString::number(static_cast<qulonglong>(total));
-        }
-        text += QStringLiteral(" ") + label;
-        return vn::String::fromUtf8(text.toUtf8().constData());
-    }
-
-    QString selectionDomainLabel(const MeshRenderView* view) const
-    {
-        if (view == nullptr) {
-            return QStringLiteral("—");
-        }
-        const vn::String active = view->activeSelectionDomain();
-        for (const vn::appfw::gui::SelectionDomainOption& option : view->selectionDomains()) {
-            if (!active.empty() && option.id == active) {
-                return textOf(option.label);
-            }
-        }
-        return QStringLiteral("—");
-    }
-
-    /// Syncs row selection and domain readout with the view (after selection, domain or content changes).
+    /// Mirrors the view's selected node into tree row selection (after selection/content changes).
     void syncSelection()
     {
         const auto* view = currentView();
         const auto  node = view != nullptr ? view->selectedNode() : std::nullopt;
         rebuilding_      = true;
-        domain_label_->setText(selectionDomainLabel(view));
         for (QTreeWidgetItem* item : rows_) {
             item->setSelected(node.has_value() && item->data(0, Qt::UserRole).toUInt() == *node);
         }
         rebuilding_ = false;
-
-        if (const auto* mesh = dynamic_cast<const MeshDocument*>(document_); mesh != nullptr && mesh->model() != nullptr) {
-            selected_label_->setText(textOf(selectionText(*mesh->model())));
-        }
     }
 
     void disconnectViewConnections()
     {
         selection_connection_.disconnect();
-        triangle_selection_connection_.disconnect();
-        selection_domain_connection_.disconnect();
-    }
-
-    static vn::String nothingSelectedText()
-    {
-        return vn::appfw::translate("meshstudio", "— (nothing selected)");
     }
 
     void onItemClicked(QTreeWidgetItem* item)
@@ -524,18 +410,14 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     vn::appfw::gui::MainWindow* window_                 = nullptr;
     vn::appfw::Document*        document_               = nullptr;
     QTreeWidget*                tree_                   = nullptr;
-    QLabel*                     domain_label_           = nullptr;
     QLabel*                     size_label_             = nullptr;
-    QLabel*                     selected_label_         = nullptr;
     /// Rows in pre-order (tests and selection sync use this index).
     std::vector<QTreeWidgetItem*> rows_;
     std::vector<vn::Connection>   connections_;
     /// Subscription to the current document's content changes (rebound when the document changes).
     vn::Connection model_connection_;
-    /// Subscriptions to the current view's selection/domain signals (rebound on rebuild).
+    /// Subscription to the current view's node-selection signal (rebound on rebuild).
     vn::Connection selection_connection_;
-    vn::Connection triangle_selection_connection_;
-    vn::Connection selection_domain_connection_;
     /// Guards against itemChanged/itemClicked generated by the panel's own rebuild writes.
     bool rebuilding_ = false;
 };

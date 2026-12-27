@@ -10,9 +10,7 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QCoreApplication>
-#include <QGridLayout>
 #include <QHeaderView>
-#include <QLabel>
 #include <QString>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -28,7 +26,6 @@
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
-#include <vine/appfw/gui/SelectionDomains.hpp>
 #include <vine/models/Model.hpp>
 
 #include "BrepDocument.hpp"
@@ -38,7 +35,7 @@ namespace brepstudio
 {
 
 /**
- * @brief Structure panel: the current `brep` document's product tree, visibility, selection domain readout and selection.
+ * @brief Structure panel: the current `brep` document's product tree, visibility and row selection mirror.
  *
  * @details
  * - Rows read the generic model's expanded node tree from the document's display projection; assembly/part kinds and
@@ -48,12 +45,11 @@ namespace brepstudio
  *   `BrepRenderView` and never mutates the document. Assembly/part-row clicks select occurrence paths; body-row
  *   clicks select the placed body (`occurrence`, `PartId`, `BodyId`), so a multi-body part can export one body.
  *   Node visibility is per occurrence path, not per shared body definition.
- * - The panel owns no selection-domain switcher: the shared status-bar picker and the view's `1`-`4` shortcuts switch
- *   the domain through the view's `SelectionDomains` ability. The domain readout follows that view's offered option
- *   table (with product text for an internal unoffered domain), and the selection readout shows the single selected
- *   occurrence name or selected/total counts for occurrences, bodies, faces and edges across projected occurrences.
- *   Multiple rows can be selected through the view's selection sets; row clicks apply the same selection mode
- *   modifiers as the view.
+ * - The panel owns no selection-domain switcher and no selection/domain readout: the shared status-bar mode button
+ *   and selection summary own that presentation (`SelectionDomains` + `SelectionSummary`), and the view's `1`-`4`
+ *   shortcuts still switch domains. The panel only mirrors the view's selection into tree row selection; multiple
+ *   rows can be selected through the view's selection sets and row clicks apply the same selection mode modifiers
+ *   as the view.
  */
 class BrepStructurePanel : public vn::appfw::gui::Control {
   private:
@@ -98,25 +94,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         layout->addWidget(tree_, 1);
         root->addLayout(layout);
-
-        domain_label_ = new QLabel(impl<QWidget>());
-        domain_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-
-        selected_label_ = new QLabel(impl<QWidget>());
-        selected_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-
-        auto* readout = new QWidget(impl<QWidget>());
-        auto* grid    = new QGridLayout(readout);
-        grid->setContentsMargins(8, 0, 8, 8);
-        grid->setHorizontalSpacing(12);
-        grid->setVerticalSpacing(6);
-        grid->addWidget(new QLabel(textOf(vn::appfw::translate("brepstudio", "Pick")), readout), 0, 0,
-                        Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(domain_label_, 0, 1);
-        grid->addWidget(new QLabel(textOf(vn::appfw::translate("brepstudio", "Selected")), readout), 1, 0,
-                        Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(selected_label_, 1, 1);
-        root->addWidget(readout, 0);
 
         QObject::connect(tree_, &QTreeWidget::itemClicked, tree_, [this](QTreeWidgetItem* item, int) { onItemClicked(item); });
         QObject::connect(tree_, &QTreeWidget::itemChanged, tree_, [this](QTreeWidgetItem* item, int) { onItemChanged(item); });
@@ -234,18 +211,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         }
     }
 
-    /// @return Selection readout label text.
-    QString selectedText() const
-    {
-        return selected_label_->text();
-    }
-
-    /// @return Current selection-domain readout text.
-    QString selectionDomainText() const
-    {
-        return domain_label_->text();
-    }
-
   private:
     QTreeWidgetItem* itemAt(int row) const
     {
@@ -292,8 +257,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
 
         auto* document = dynamic_cast<BrepDocument*>(document_);
         if (document == nullptr || document->model() == nullptr) {
-            domain_label_->setText(QStringLiteral("—"));
-            selected_label_->setText(document_ == nullptr ? noneText() : notABrepText());
             rebuilding_ = false;
             return;
         }
@@ -380,156 +343,10 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         rows_.push_back(std::move(row));
     }
 
-    vn::String selectionText() const
-    {
-        const auto* view = currentView();
-        if (view == nullptr) {
-            return nothingSelectedText();
-        }
-        const BrepSelection& selection = view->selection();
-        switch (view->activeDomain()) {
-        case SelectionDomain::Occurrence: {
-            const std::span<const vn::brep::OccurrencePath> occurrences = selection.selectedOccurrences();
-            if (occurrences.empty()) {
-                return nothingSelectedText();
-            }
-            if (occurrences.size() == 1u) {
-                const auto* document = document_ != nullptr ? dynamic_cast<const BrepDocument*>(document_) : nullptr;
-                if (document != nullptr && document->display() != nullptr &&
-                    document->display()->topology != nullptr && document->model() != nullptr) {
-                    const std::optional<std::uint32_t> model_node =
-                      document->display()->topology->nodeIndex(occurrences.front());
-                    if (model_node.has_value() && *model_node < document->model()->nodes().size()) {
-                        const vn::String& name = document->model()->nodes()[*model_node].name;
-                        return name.empty() ? vn::String::fromUtf8(unnamedText().toUtf8().constData()) : name;
-                    }
-                }
-                return nothingSelectedText();
-            }
-            const auto* document = document_ != nullptr ? dynamic_cast<const BrepDocument*>(document_) : nullptr;
-            const std::size_t total = document != nullptr ? document->partCount() : 0u;
-            return countText(occurrences.size(), vn::appfw::translate("brepstudio", "part selected"),
-                             vn::appfw::translate("brepstudio", "parts selected"), total);
-        }
-        case SelectionDomain::Body: {
-            const std::size_t total = totalBodies();
-            return countText(selection.bodyCount(), vn::appfw::translate("brepstudio", "body selected"),
-                             vn::appfw::translate("brepstudio", "bodies selected"), total);
-        }
-        case SelectionDomain::Vertex:
-        case SelectionDomain::Shell:
-            return nothingSelectedText();
-        case SelectionDomain::Face: {
-            const std::size_t total = totalElements(ElementKind::Face);
-            return countText(selection.count(ElementKind::Face),
-                             vn::appfw::translate("brepstudio", "face selected"),
-                             vn::appfw::translate("brepstudio", "faces selected"), total);
-        }
-        case SelectionDomain::Edge: {
-            const std::size_t total = totalElements(ElementKind::Edge);
-            return countText(selection.count(ElementKind::Edge),
-                             vn::appfw::translate("brepstudio", "edge selected"),
-                             vn::appfw::translate("brepstudio", "edges selected"), total);
-        }
-        }
-        return nothingSelectedText();
-    }
-
-    std::size_t totalElements(ElementKind kind) const
-    {
-        const auto* document = document_ != nullptr ? dynamic_cast<const BrepDocument*>(document_) : nullptr;
-        if (document == nullptr || document->assembly() == nullptr || document->display() == nullptr ||
-            document->display()->topology == nullptr) {
-            return 0u;
-        }
-        const vn::brep::Assembly&         assembly = *document->assembly();
-        const vn::brep::AssemblyTopology& topology = *document->display()->topology;
-        std::size_t total = 0u;
-        for (const vn::brep::AssemblyNodeRecord& node : topology.nodeRecords()) {
-            if (!node.part.isValid()) {
-                continue;
-            }
-            const vn::rptr<const vn::brep::Part> part = assembly.part(node.part);
-            if (part == nullptr) {
-                continue;
-            }
-            for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
-                if (body == nullptr) {
-                    continue;
-                }
-                total += body->topology().elementCount(kind);
-            }
-        }
-        return total;
-    }
-
-    std::size_t totalBodies() const
-    {
-        const auto* document = document_ != nullptr ? dynamic_cast<const BrepDocument*>(document_) : nullptr;
-        if (document == nullptr || document->assembly() == nullptr || document->display() == nullptr ||
-            document->display()->topology == nullptr) {
-            return 0u;
-        }
-        const vn::brep::Assembly&         assembly = *document->assembly();
-        const vn::brep::AssemblyTopology& topology = *document->display()->topology;
-        std::size_t total = 0u;
-        for (const vn::brep::AssemblyNodeRecord& node : topology.nodeRecords()) {
-            if (!node.part.isValid()) {
-                continue;
-            }
-            const vn::rptr<const vn::brep::Part> part = assembly.part(node.part);
-            if (part != nullptr) {
-                total += part->bodies().size();
-            }
-        }
-        return total;
-    }
-
-    static vn::String countText(std::size_t selected, const vn::String& singular, const vn::String& plural,
-                                std::size_t total)
-    {
-        if (selected == 0u) {
-            return nothingSelectedText();
-        }
-        const std::size_t noun_count = total > 0u ? total : selected;
-        const QString     label      = textOf(noun_count == 1u ? singular : plural);
-        QString           text       = QString::number(static_cast<qulonglong>(selected));
-        if (total > 0u) {
-            text += QStringLiteral(" / ") + QString::number(static_cast<qulonglong>(total));
-        }
-        text += QStringLiteral(" ") + label;
-        return vn::String::fromUtf8(text.toUtf8().constData());
-    }
-
-    QString selectionDomainLabel(const BrepRenderView* view) const
-    {
-        if (view == nullptr) {
-            return QStringLiteral("—");
-        }
-
-        const vn::String active = view->activeSelectionDomain();
-        if (!active.empty()) {
-            for (const vn::appfw::gui::SelectionDomainOption& option : view->selectionDomains()) {
-                if (option.id == active) {
-                    return textOf(option.label);
-                }
-            }
-        }
-
-        // The active domain is an internal unoffered one: keep the product's own wording for the readout.
-        switch (view->activeDomain()) {
-        case SelectionDomain::Vertex: return textOf(vn::appfw::translate("brepstudio", "Vertex"));
-        case SelectionDomain::Shell: return textOf(vn::appfw::translate("brepstudio", "Shell"));
-        default: break;
-        }
-        return QStringLiteral("—");
-    }
-
     void syncSelection()
     {
         const auto* view = currentView();
         rebuilding_ = true;
-        domain_label_->setText(selectionDomainLabel(view));
         for (const RowInfo& row : rows_) {
             bool selected = false;
             if (view != nullptr) {
@@ -543,7 +360,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             row.item->setSelected(selected);
         }
         rebuilding_ = false;
-        selected_label_->setText(textOf(selectionText()));
     }
 
     void onItemClicked(QTreeWidgetItem* item)
@@ -633,8 +449,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         rebuilding_ = true;
         tree_->clear();
         rows_.clear();
-        domain_label_->setText(QStringLiteral("—"));
-        selected_label_->setText(noneText());
         rebuilding_ = false;
     }
 
@@ -663,25 +477,8 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         return QCoreApplication::translate("brepstudio", "Body");
     }
 
-    static vn::String nothingSelectedText()
-    {
-        return vn::appfw::translate("brepstudio", "— (nothing selected)");
-    }
-
-    static QString noneText()
-    {
-        return QCoreApplication::translate("brepstudio", "— (no current document)");
-    }
-
-    static QString notABrepText()
-    {
-        return QCoreApplication::translate("brepstudio", "— (not a B-rep document)");
-    }
-
   private:
     QTreeWidget*                    tree_ = nullptr;
-    QLabel*                         domain_label_ = nullptr;
-    QLabel*                         selected_label_ = nullptr;
     vn::appfw::Document*            document_ = nullptr;
     vn::appfw::gui::MainWindow*     window_ = nullptr;
     std::vector<RowInfo>            rows_;

@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include <QString>
 #include <QWidget>
 
 #include <QVBoxLayout>
@@ -22,6 +23,7 @@
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/SelectionDomains.hpp>
+#include <vine/appfw/gui/SelectionSummary.hpp>
 #include <vine/appfw/gui/View3D.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
@@ -61,14 +63,16 @@ namespace brepstudio
  *   the active selection domain through the ordered option table (`part`/`face`/`edge`/`body`), Ctrl+A selects every
  *   visible item of the active domain and Escape clears all selection. The view exposes that ordered table and the
  *   active-domain contract through the framework `gui::SelectionDomains` ability; internal `Vertex`/`Shell` domains
- *   stay unoffered and report an empty ability id.
+ *   stay unoffered and report an empty ability id. `gui::SelectionSummary` reports the active domain's localized
+ *   selection summary for the status bar (empty when nothing is selected or the active domain is unoffered).
  * - After a document edit the view applies the document's `lastElementTransition()` (`ElementMap`), drops addresses
  *   no longer present or visible in the new revision, and prunes hidden occurrence/element selections. Undo/redo/reload
  *   reconcile by source identity alone. Selection and visibility stay view state and never enter the document.
  */
 class BrepRenderView final : public vn::appfw::gui::DocumentView,
                              public vn::appfw::gui::View3D,
-                             public vn::appfw::gui::SelectionDomains {
+                             public vn::appfw::gui::SelectionDomains,
+                             public vn::appfw::gui::SelectionSummary {
   public:
     /**
      * @brief Builds one document's view with its own render control.
@@ -85,8 +89,8 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
           [this](const vn::windowing::KeyEvent& event) { return handleKey(event); }))
     {
         for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
-            selection_domain_options_.push_back(
-              vn::appfw::gui::SelectionDomainOption{ vn::String(spec.id), optionLabelForDomain(spec.domain) });
+            selection_domain_options_.push_back(vn::appfw::gui::SelectionDomainOption{
+              vn::String(spec.id), optionLabelForDomain(spec.domain), vn::appfw::gui::Icon(vn::String(spec.icon)) });
         }
 
         control_     = new vn::appfw::gui::RenderControl();
@@ -216,6 +220,65 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         }
         setActiveDomain(*domain);
         return true;
+    }
+
+    /**
+     * @brief Returns the active domain's localized selection summary for the status bar.
+     *
+     * @details
+     * - A single selected occurrence reads as its model-node name; multi-item and element sets read as
+     *   `selected / total <noun> selected`.
+     * - Empty when nothing is selected in the active domain, the active domain is an unoffered internal domain, or
+     *   no document is attached.
+     *
+     * @return Translated display summary, or an empty string.
+     */
+    vn::String selectionSummary() const override
+    {
+        if (document_ == nullptr) {
+            return {};
+        }
+        switch (selection_.activeDomain()) {
+        case SelectionDomain::Occurrence: {
+            const std::span<const vn::brep::OccurrencePath> occurrences = selection_.selectedOccurrences();
+            if (occurrences.empty()) {
+                return {};
+            }
+            if (occurrences.size() == 1u) {
+                const auto* document = document_;
+                if (document != nullptr && document->display() != nullptr && document->display()->topology != nullptr &&
+                    document->model() != nullptr) {
+                    const std::optional<std::uint32_t> model_node =
+                      document->display()->topology->nodeIndex(occurrences.front());
+                    if (model_node.has_value() && *model_node < document->model()->nodes().size()) {
+                        const vn::String& name = document->model()->nodes()[*model_node].name;
+                        return name.empty() ? vn::appfw::translate("brepstudio", "(unnamed)") : name;
+                    }
+                }
+                return {};
+            }
+            return selectionCountText(occurrences.size(), vn::appfw::translate("brepstudio", "part selected"),
+                                      vn::appfw::translate("brepstudio", "parts selected"),
+                                      document_ != nullptr ? document_->partCount() : 0u);
+        }
+        case SelectionDomain::Body:
+            return selectionCountText(selection_.bodyCount(), vn::appfw::translate("brepstudio", "body selected"),
+                                      vn::appfw::translate("brepstudio", "bodies selected"), totalBodies());
+        case SelectionDomain::Face:
+            return selectionCountText(selection_.count(ElementKind::Face),
+                                      vn::appfw::translate("brepstudio", "face selected"),
+                                      vn::appfw::translate("brepstudio", "faces selected"),
+                                      totalElements(ElementKind::Face));
+        case SelectionDomain::Edge:
+            return selectionCountText(selection_.count(ElementKind::Edge),
+                                      vn::appfw::translate("brepstudio", "edge selected"),
+                                      vn::appfw::translate("brepstudio", "edges selected"),
+                                      totalElements(ElementKind::Edge));
+        case SelectionDomain::Vertex:
+        case SelectionDomain::Shell:
+            return {};
+        }
+        return {};
     }
 
     /// @return Headless view selection state (active domain, occurrence/body sets and element sets).
@@ -530,6 +593,87 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         }
     }
 
+    std::size_t totalElements(ElementKind kind) const
+    {
+        const auto* document = document_;
+        if (document == nullptr || document->assembly() == nullptr || document->display() == nullptr ||
+            document->display()->topology == nullptr) {
+            return 0u;
+        }
+        const vn::brep::Assembly&         assembly = *document->assembly();
+        const vn::brep::AssemblyTopology& topology = *document->display()->topology;
+        std::size_t total = 0u;
+        for (const vn::brep::AssemblyNodeRecord& node : topology.nodeRecords()) {
+            if (!node.part.isValid()) {
+                continue;
+            }
+            const vn::rptr<const vn::brep::Part> part = assembly.part(node.part);
+            if (part == nullptr) {
+                continue;
+            }
+            for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
+                if (body == nullptr) {
+                    continue;
+                }
+                total += body->topology().elementCount(kind);
+            }
+        }
+        return total;
+    }
+
+    std::size_t totalBodies() const
+    {
+        const auto* document = document_;
+        if (document == nullptr || document->assembly() == nullptr || document->display() == nullptr ||
+            document->display()->topology == nullptr) {
+            return 0u;
+        }
+        const vn::brep::Assembly&         assembly = *document->assembly();
+        const vn::brep::AssemblyTopology& topology = *document->display()->topology;
+        std::size_t total = 0u;
+        for (const vn::brep::AssemblyNodeRecord& node : topology.nodeRecords()) {
+            if (!node.part.isValid()) {
+                continue;
+            }
+            const vn::rptr<const vn::brep::Part> part = assembly.part(node.part);
+            if (part != nullptr) {
+                total += part->bodies().size();
+            }
+        }
+        return total;
+    }
+
+    static vn::String selectionCountText(std::size_t selected, const vn::String& singular,
+                                         const vn::String& plural, std::size_t total)
+    {
+        if (selected == 0u) {
+            return {};
+        }
+        const std::size_t noun_count = total > 0u ? total : selected;
+        const QString     singular_text = QString::fromUtf8(reinterpret_cast<const char*>(singular.data()),
+                                                            static_cast<int>(singular.size()));
+        const QString     plural_text   = QString::fromUtf8(reinterpret_cast<const char*>(plural.data()),
+                                                            static_cast<int>(plural.size()));
+        const QString     label         = noun_count == 1u ? singular_text : plural_text;
+        QString           text          = QString::number(static_cast<qulonglong>(selected));
+        if (total > 0u) {
+            text += QStringLiteral(" / ") + QString::number(static_cast<qulonglong>(total));
+        }
+        text += QStringLiteral(" ") + label;
+        return vn::String::fromUtf8(text.toUtf8().constData());
+    }
+
+    void updateSelectionSummary()
+    {
+        vn::String summary = selectionSummary();
+        if (summary == selection_summary_cache_) {
+            return;
+        }
+        selection_summary_cache_ = std::move(summary);
+        vn::EventArgs args;
+        selectionSummaryChanged.trigger(*this, args);
+    }
+
     void emitSelectionChange(const SelectionChange& change)
     {
         if (change.any()) {
@@ -539,6 +683,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
             vn::EventArgs args;
             activeSelectionDomainChanged.trigger(*this, args);
         }
+        updateSelectionSummary();
     }
 
     void applySelectionChange(const SelectionChange& change, const bool render_frame = true)
@@ -692,6 +837,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         highlight_.clearScene();
         scene_.clear();
         if (view_ == nullptr) {
+            updateSelectionSummary();
             return;
         }
         buildScene();
@@ -824,19 +970,20 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
         return -1;
     }
 
-    /// One offered selection domain: its stable option id and the product domain it activates.
+    /// One offered selection domain: its stable option id, the product domain it activates and its picker icon.
     struct SelectionDomainSpec
     {
         const char8_t* id;
         SelectionDomain domain;
+        const char8_t* icon;
     };
 
     /// The view's one ordered option table: the option vector, keyboard order and id lookup all derive from this.
     inline static constexpr SelectionDomainSpec kSelectionDomainSpecs[] = {
-        { u8"part", SelectionDomain::Occurrence },
-        { u8"face", SelectionDomain::Face },
-        { u8"edge", SelectionDomain::Edge },
-        { u8"body", SelectionDomain::Body },
+        { u8"part", SelectionDomain::Occurrence, u8":/brepstudio/icons/select_part.svg" },
+        { u8"face", SelectionDomain::Face, u8":/brepstudio/icons/select_face.svg" },
+        { u8"edge", SelectionDomain::Edge, u8":/brepstudio/icons/select_edge.svg" },
+        { u8"body", SelectionDomain::Body, u8":/brepstudio/icons/select_body.svg" },
     };
 
     static std::optional<SelectionDomain> domainForOptionId(const vn::String& id)
@@ -886,6 +1033,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
     BrepHighlight                                              highlight_;
     std::unordered_set<vn::brep::OccurrencePath, vn::brep::OccurrencePathHash> hidden_;
     std::vector<vn::appfw::gui::SelectionDomainOption>          selection_domain_options_;
+    vn::String                                                 selection_summary_cache_;
     bool                                                       fitted_{ false };
     bool                                                       opening_domain_applied_{ false };
 };

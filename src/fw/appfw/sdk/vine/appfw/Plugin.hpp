@@ -353,6 +353,13 @@
  * else the file suffix, with no suffix fallback for a recorded format that no longer resolves). The two struct layouts
  * changed, so every plugin is rebuilt.
  *
+ * 55u: `gui::SelectionSummary` (`SelectionSummary.hpp`) is added as the view ability that reports the current
+ * selection's display summary and change event to the shared status presenter; views implementing it gain the new
+ * cross-plugin vtable/event, so every plugin is rebuilt.
+ *
+ * 54u: `SelectionDomainOption` gains an optional presentation `Icon` (`icon`, null for text-only), changing the struct
+ * that crosses the plugin boundary; every plugin that builds or reads the option table is rebuilt.
+ *
  * 53u: the status bar becomes a registered-item surface and views expose their selection domains as an ability.
  * `StatusBarItem` (`StatusBarItem.hpp`), `StatusBarPlacement` / `StatusBarPlaceResult` / `StatusBarPlaceStatus`
  * (`StatusBarPlacement.hpp`), `SelectionDomains` / `SelectionDomainOption` (`SelectionDomains.hpp`),
@@ -381,7 +388,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 53u
+#define VN_APPFW_PLUGIN_ABI_VERSION 55u
 
 VN_APPFW_NS_BEGIN
 

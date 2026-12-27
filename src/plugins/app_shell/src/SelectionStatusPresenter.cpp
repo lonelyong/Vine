@@ -2,14 +2,25 @@
 
 #include <span>
 
+#include <QAction>
+#include <QFontMetrics>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QLabel>
+#include <QMenu>
+#include <QStringLiteral>
+#include <QToolButton>
+#include <QWidget>
+
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
+#include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
-#include <vine/appfw/gui/RibbonComboBox.hpp>
 #include <vine/appfw/gui/SelectionDomains.hpp>
+#include <vine/appfw/gui/SelectionSummary.hpp>
 #include <vine/appfw/gui/StatusBar.hpp>
 #include <vine/appfw/gui/StatusBarItem.hpp>
 #include <vine/logging/Log.hpp>
@@ -20,8 +31,27 @@ namespace vn::app_shell
 namespace
 {
 
-/// Minimum width that keeps the picker from shifting its neighbours when the selected domain label changes.
-constexpr int kPickerMinWidth = 120;
+/// Square mode button kept at the status bar's compact control size.
+constexpr int kModeButtonSizePx = 22;
+/// Glyph size inside the mode button.
+constexpr int kModeIconSizePx = 16;
+/// Widest selection-summary text before it is elided; the full text stays in the tooltip.
+constexpr int kSummaryMaxWidthPx = 280;
+
+QString textOf(const vn::String& text)
+{
+    return QString::fromUtf8(reinterpret_cast<const char*>(text.data()), static_cast<int>(text.size()));
+}
+
+QString baseTooltip()
+{
+    return textOf(vn::appfw::translate("app_shell", "What a click selects"));
+}
+
+QIcon fallbackModeIcon()
+{
+    return QIcon(QStringLiteral(":/icons/select_mode.svg"));
+}
 
 } // namespace
 
@@ -31,10 +61,57 @@ SelectionStatusPresenter::SelectionStatusPresenter(vn::appfw::gui::MainWindow& w
     if (status_bar_ == nullptr) {
         return;
     }
+    status_bar_native_ = status_bar_->impl<QWidget>();
 
-    picker_ = std::make_unique<vn::appfw::gui::RibbonComboBox>();
-    picker_->setTooltip(vn::appfw::translate("app_shell", "What a click selects"));
-    picker_->setMinimumWidth(kPickerMinWidth);
+    content_ = std::make_unique<vn::appfw::gui::Control>(new QWidget());
+    auto* widget = content_->impl<QWidget>();
+    if (widget == nullptr) {
+        content_.reset();
+        return;
+    }
+
+    auto* layout = new QHBoxLayout(widget);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
+
+    mode_button_ = new QToolButton(widget);
+    mode_button_->setObjectName(QStringLiteral("selectionModeButton"));
+    mode_button_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    mode_button_->setPopupMode(QToolButton::InstantPopup);
+    mode_button_->setCursor(Qt::PointingHandCursor);
+    mode_button_->setFixedSize(kModeButtonSizePx, kModeButtonSizePx);
+    mode_button_->setIconSize(QSize(kModeIconSizePx, kModeIconSizePx));
+    mode_button_->setToolTip(baseTooltip());
+    mode_button_->setAccessibleName(baseTooltip());
+
+    menu_ = new QMenu(mode_button_);
+    mode_button_->setMenu(menu_);
+    QObject::connect(menu_, &QMenu::aboutToShow, mode_button_, [this] {
+        if (isAttached()) {
+            mirrorActive();
+        }
+    });
+
+    summary_label_ = new QLabel(widget);
+    summary_label_->setObjectName(QStringLiteral("selectionSummary"));
+    summary_label_->setTextFormat(Qt::PlainText);
+    summary_label_->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+    summary_label_->setMaximumWidth(kSummaryMaxWidthPx);
+    summary_label_->setVisible(false);
+
+    layout->addWidget(mode_button_);
+    layout->addWidget(summary_label_);
+
+    // Flat status-bar chrome: the mode button is transparent until hovered/focused/opened; the popup keeps the
+    // platform palette so menu entries read like every other menu in the shell.
+    widget->setStyleSheet(QStringLiteral(
+      "QToolButton#selectionModeButton { border: 1px solid transparent; border-radius: 4px; padding: 0px;"
+      " background-color: transparent; }"
+      "QToolButton#selectionModeButton:hover { border-color: rgba(127, 127, 127, 80);"
+      " background-color: rgba(127, 127, 127, 28); }"
+      "QToolButton#selectionModeButton:pressed, QToolButton#selectionModeButton:open {"
+      " border-color: palette(highlight); background-color: rgba(127, 127, 127, 28); }"
+      "QLabel#selectionSummary { color: palette(window-text); }"));
 
     item_ = std::make_unique<vn::appfw::gui::StatusBarItem>();
     item_->setId(u8"app_shell.statusbar.selection");
@@ -42,9 +119,9 @@ SelectionStatusPresenter::SelectionStatusPresenter(vn::appfw::gui::MainWindow& w
     item_->setSide(vn::appfw::gui::StatusBarSide::Right);
     item_->setProvider(u8"app_shell");
 
-    if (!item_->setContent(picker_.get())) {
+    if (!item_->setContent(content_.get())) {
         item_.reset();
-        picker_.reset();
+        content_.reset();
         return;
     }
 
@@ -54,14 +131,13 @@ SelectionStatusPresenter::SelectionStatusPresenter(vn::appfw::gui::MainWindow& w
         placed.status != vn::appfw::gui::StatusBarPlaceStatus::PlacedByFallback) {
         VN_LOGW("app_shell: the selection status item was refused (status {})", static_cast<int>(placed.status));
         item_.reset();
-        picker_.reset();
+        content_.reset();
         return;
     }
 
-    // Registered hidden: only a bound view with offered options makes it visible.
+    // Registered hidden: only a bound view with offered selection domains makes it visible.
     status_bar_->setItemVisible(item_.get(), false);
-
-    picker_connection_ = picker_->selection_changed.connect([this](vn::appfw::gui::RibbonComboBox&, vn::EventArgs&) { onUserPick(); });
+    mirrorActive();
 
     if (host == nullptr) {
         if (auto* app = dynamic_cast<vn::appfw::gui::GuiApplication*>(vn::appfw::Application::current()); app != nullptr) {
@@ -74,21 +150,24 @@ SelectionStatusPresenter::SelectionStatusPresenter(vn::appfw::gui::MainWindow& w
 SelectionStatusPresenter::~SelectionStatusPresenter()
 {
     view_connection_.disconnect();
+    summary_connection_.disconnect();
     host_connection_.disconnect();
-    picker_connection_.disconnect();
     ability_ = nullptr;
+    summary_ability_ = nullptr;
 
-    // The window/status bar may already be gone (a host may tear its window down before unloading the plugin): the
-    // item's native container dies with the bar, so only touch the bar while that container is alive.
-    if (status_bar_ != nullptr && item_ != nullptr && item_->impl() != nullptr) {
+    // The window/status bar may already be gone (a host may tear its window down before unloading the plugin, and
+    // the item may have been removed earlier): both the native bar guard and the item container must still be alive
+    // before the borrowed status-bar wrapper is dereferenced.
+    if (status_bar_ != nullptr && !status_bar_native_.isNull() && item_ != nullptr && item_->impl() != nullptr) {
         status_bar_->removeItem(item_.get());
     }
-    // Member destruction releases the item wrapper before the picker wrapper (declaration order).
+    // Member destruction releases the item wrapper before the content wrapper (declaration order).
 }
 
 bool SelectionStatusPresenter::isAttached() const
 {
-    return item_ != nullptr && picker_ != nullptr && item_->impl() != nullptr && picker_->impl() != nullptr;
+    return item_ != nullptr && content_ != nullptr && item_->impl() != nullptr && content_->impl() != nullptr &&
+           mode_button_ != nullptr && menu_ != nullptr && summary_label_ != nullptr;
 }
 
 void SelectionStatusPresenter::bindHost(vn::appfw::gui::CentralDocumentHost* host)
@@ -109,10 +188,12 @@ void SelectionStatusPresenter::bindHost(vn::appfw::gui::CentralDocumentHost* hos
 
 void SelectionStatusPresenter::bindView(vn::appfw::gui::DocumentView* view)
 {
-    // Release the previous view's connection before touching the new view: a closing view is announced null before
-    // it is destroyed.
+    // Release the previous view's subscriptions before touching the new view: a closing view is announced null
+    // before it is destroyed.
     view_connection_.disconnect();
+    summary_connection_.disconnect();
     ability_ = nullptr;
+    summary_ability_ = nullptr;
 
     if (status_bar_ == nullptr || !isAttached()) {
         return;
@@ -135,55 +216,112 @@ void SelectionStatusPresenter::bindView(vn::appfw::gui::DocumentView* view)
         return;
     }
 
-    picker_->clearItems();
+    menu_->clear();
     for (const vn::appfw::gui::SelectionDomainOption& option : options) {
-        picker_->addItem(option.label, option.id);
+        QAction* action = menu_->addAction(option.icon.value(), textOf(option.label));
+        action->setCheckable(true);
+        action->setData(textOf(option.id));
+        const vn::String id = option.id;
+        QObject::connect(action, &QAction::triggered, mode_button_, [this, id] { onUserPick(id); });
     }
 
     ability_ = ability;
+    if (auto* summary = dynamic_cast<vn::appfw::gui::SelectionSummary*>(view); summary != nullptr) {
+        summary_ability_ = summary;
+        summary_connection_ = summary_ability_->selectionSummaryChanged.connect(
+          [this](vn::appfw::gui::SelectionSummary&, vn::EventArgs&) { refreshSummary(); });
+    }
+
     view_connection_ = ability_->activeSelectionDomainChanged.connect(
       [this](vn::appfw::gui::SelectionDomains&, vn::EventArgs&) { mirrorActive(); });
 
     status_bar_->setItemVisible(item_.get(), true);
     mirrorActive();
+    refreshSummary();
 }
 
 void SelectionStatusPresenter::hideItem()
 {
     view_connection_.disconnect();
+    summary_connection_.disconnect();
     ability_ = nullptr;
+    summary_ability_ = nullptr;
     if (status_bar_ == nullptr || !isAttached()) {
         return;
     }
     status_bar_->setItemVisible(item_.get(), false);
-    picker_->clearItems();
+    menu_->clear();
+    summary_label_->clear();
+    summary_label_->setVisible(false);
+    summary_label_->setToolTip(QString());
+    mode_button_->setIcon(fallbackModeIcon());
+    mode_button_->setToolTip(baseTooltip());
+    mode_button_->setAccessibleName(baseTooltip());
 }
 
 void SelectionStatusPresenter::mirrorActive()
 {
-    if (picker_ == nullptr || picker_->impl() == nullptr) {
+    if (!isAttached()) {
         return;
     }
-    if (ability_ == nullptr) {
-        picker_->setCurrentIndex(-1);
-        return;
-    }
+    const vn::String active = ability_ != nullptr ? ability_->activeSelectionDomain() : vn::String();
+    const QString    active_text = textOf(active);
 
-    const vn::String active = ability_->activeSelectionDomain();
-    picker_->setCurrentIndex(active.empty() ? -1 : picker_->findId(active));
+    QString active_label;
+    QIcon   active_icon;
+    for (QAction* action : menu_->actions()) {
+        const bool checked = !active_text.isEmpty() && action->data().toString() == active_text;
+        action->setChecked(checked);
+        if (checked) {
+            active_label = action->text();
+            active_icon  = action->icon();
+        }
+    }
+    if (active_icon.isNull()) {
+        active_icon = fallbackModeIcon();
+    }
+    mode_button_->setIcon(active_icon);
+    QString tooltip = baseTooltip();
+    if (!active_label.isEmpty()) {
+        tooltip += QStringLiteral(": ") + active_label;
+    }
+    mode_button_->setToolTip(tooltip);
+    mode_button_->setAccessibleName(tooltip);
 }
 
-void SelectionStatusPresenter::onUserPick()
+void SelectionStatusPresenter::refreshSummary()
 {
-    if (ability_ == nullptr || picker_ == nullptr) {
+    if (!isAttached()) {
         return;
     }
-
-    const vn::String id = picker_->currentId();
-    if (id.empty() || !ability_->setActiveSelectionDomain(id)) {
-        // A refused pick must not leave the control claiming a state the view did not take.
-        mirrorActive();
+    vn::String summary_text;
+    if (summary_ability_ != nullptr) {
+        summary_text = summary_ability_->selectionSummary();
     }
+    const QString full = textOf(summary_text);
+    if (full.isEmpty()) {
+        summary_label_->clear();
+        summary_label_->setVisible(false);
+        summary_label_->setToolTip(QString());
+        return;
+    }
+    const QFontMetrics metrics(summary_label_->font());
+    const QString      shown =
+      metrics.horizontalAdvance(full) > kSummaryMaxWidthPx ? metrics.elidedText(full, Qt::ElideRight, kSummaryMaxWidthPx) : full;
+    summary_label_->setText(shown);
+    summary_label_->setToolTip(shown == full ? QString() : full);
+    summary_label_->setVisible(true);
+}
+
+void SelectionStatusPresenter::onUserPick(const vn::String& id)
+{
+    if (ability_ == nullptr || id.empty()) {
+        return;
+    }
+    // A refused pick must not leave the button/menu claiming a state the view did not take; mirroring after every
+    // pick also covers a successful same-value set whose view event is a no-op.
+    static_cast<void>(ability_->setActiveSelectionDomain(id));
+    mirrorActive();
 }
 
 } // namespace vn::app_shell

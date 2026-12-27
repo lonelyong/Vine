@@ -3,7 +3,7 @@
 > **Status**: draft (the product and its editing rounds are landed: `brepstudio::Kit` read/edit/export/convert
 > operations, `BrepDocument` with atomic source+projection install/undo/redo/baseline dirty state and a worker
 > `EditRequest` + main-thread `commitEdit` seam, `brep` document type and STEP/IGES/BREP readers, split face/edge view
-> with occurrence/body/face/edge selection/highlight/readout, delete/modify-face/undo/redo/reload/frame/export_mesh
+> with occurrence/body/face/edge selection/highlight/status summary, delete/modify-face/undo/redo/reload/frame/export_mesh
 > commands with progress/cancellation and the standalone CLI convert action, structure/information panels with
 > assembly/part/body rows, stable-id shared-subassembly product structure, derived mesh export with
 > all/visible/selected scopes and the Export Backstage page, the Edit ribbon, the `brepstudio-cli` console front end,
@@ -58,8 +58,8 @@ library, one content plugin, document type/format registration, commands declare
   (`models::Model` + `AssemblyTopology`), one monotonic revision, undo/redo and one `changed` announcement.
 - Open STEP assemblies through `brepio`'s product-aware reader, preserving names, transforms and shared part
   definitions; open IGES/BREP through the same source shape with a synthetic product structure.
-- Present an assembly/part/body tree and one 3D view; element picking selects faces and edges, with a selection
-  readout and active selection domain; selection is view state, not document state.
+- Present an assembly/part/body tree and one 3D view; element picking selects faces and edges, with selection state
+  and the active mode presented in the status bar; selection is view state, not document state.
 - Implement `delete_face` and `modify_face` (planar face normal offset by a signed `distance`) against the same
   edit/result/map contract; every edit produces a new source revision, re-tessellates only affected bodies and
   announces one change. Arbitrary replace-face from a named surface/body is backlog `BS8`.
@@ -167,7 +167,8 @@ flowchart LR
   (`TessellatedAssembly::matches(*assembly)`); a mismatched pair is discarded at construction/opening and refused by
   every install, so source and projection are never observable independently. Its information-panel counts
   (`partCount()`/`bodyCount()`/`faceCount()`/`edgeCount()`/`triangleCount()`) are all placed totals over expanded
-  part occurrences, matching the structure panel and selection readout. Every content change installs a new source
+  part occurrences; the Information panel shows Parts, Bodies, Faces, Edges and Triangles from those totals. Every
+  content change installs a new source
   snapshot and a new paired projection under one revision and fires one `changed` notification; loading/reloading
   replaces both atomically. Undo/redo restore an exact prior source+projection snapshot; returning to the clean baseline clears
   dirty, any other restored snapshot is dirty. A successful save updates that baseline to the saved snapshot
@@ -221,12 +222,16 @@ flowchart LR
     (`occurrence`, `PartId`, `BodyId`); the element domains mirror source `ElementKind`. The current display table
     addresses `Face` and `Edge`; vertex/shell domains already exist in the state machine for source-parity and future
     display paths. `BrepRenderView` derives the `SelectionDomains` ability (`appfw-selection.md` 2.10-2.11) with one
-    ordered option table `part`/`face`/`edge`/`body` (labels `Part`, `Face`, `Edge`, `Body`; internal `Vertex`/`Shell`
-    stay unoffered and report an empty active id when active), and its typed state uses `activeDomain()` /
-    `setActiveDomain(SelectionDomain)`. The view's `1`-`4` shortcuts and the structure readout read that same table
-    (the readout may fall back to product text for an internal domain); the structure panel keeps a domain/selection
-    readout with no combo, and the shared right-side `app_shell` status item mirrors the current view's active id
-    across document open/switch/close (the selection state and typed APIs remain product-owned).
+    ordered option table `part`/`face`/`edge`/`body` (labels `Part`, `Face`, `Edge`, `Body` and product picker icons
+    from `:/brepstudio/icons/select_*.svg`; internal `Vertex`/`Shell` stay unoffered and report an empty active id
+    when active), and its typed state uses `activeDomain()` /
+    `setActiveDomain(SelectionDomain)`. The view's `1`-`4` shortcuts read that same table. The view also derives
+    `SelectionSummary`: the active domain's translated selection summary (single occurrence name or
+    `selected / total <noun> selected`, empty when nothing selected) is computed in the view and shown in the shared
+    right-side `app_shell` status item, whose icon-only mode button opens a popup list of the offered options; the
+    structure panel keeps only the tree, visibility and row-selection mirror with no mode/selection readout, and the
+    status item follows the current view across document open/switch/close (the selection state and typed APIs remain
+    product-owned).
   - **Selection mode** (`SelectionMode`, framework `appfw::SelectionMode`): `Replace`, `Add`, `Remove`, `Toggle`.
     Every mutation takes one explicit mode and returns `appfw::SelectionChange<SelectionDomain, 6>` with exact
     active-domain and per-domain content bits describing what actually changed. The shared
@@ -322,8 +327,8 @@ flowchart LR
 
   Open/save/close are the shell's document flow and registered formats, not product-owned duplicate commands. The
   Edit ribbon tab binds these names and the structure panel shows the expanded assembly/occurrence/body rows with
-  occurrence-path visibility, active selection-domain readout and selection readout; it selects rows/ranges through
-  the view and never mutates the document directly. The body rows are non-checkable leaves under each part occurrence
+  occurrence-path visibility and row-selection mirror only; the view's selection mode/state lives in the status
+  bar, and the panel selects rows/ranges through the view and never mutates the document directly. The body rows are non-checkable leaves under each part occurrence
   (visibility belongs to the occurrence path) and a body-row click selects that placed body (`occurrence`, `PartId`,
   `BodyId`), so a multi-body part can export one body. The product contributes an Export Backstage page bound to
   `export_mesh`; the shell's Open page stays built from the `brep` type's readable formats. `brepstudio-cli` exposes
@@ -342,7 +347,7 @@ flowchart LR
 
 - **What**: a part-instance occurrence references a shared `Part` by stable id, and an assembly occurrence references
   a shared `AssemblyDefinition` by stable id. An edit launched on a selected face changes that part definition (every
-  occurrence path that reaches it updates), which the structure panel/readout labels as a shared definition; a
+  occurrence path that reaches it updates); a
   per-occurrence exception requires an explicit "make unique" operation creating a new part definition for one
   occurrence (`BS3`), never an implicit clone. Assembly occurrences hold names/transforms and no geometry; body rows
   are the geometry leaves beneath a part occurrence. Display projection expands shared assembly definitions into
@@ -434,8 +439,8 @@ flowchart LR
 | --- | --- | --- | --- |
 | F1 | Product skeleton and tests seams | product root, kit, plugin, GUI and console boot, package/ABI, build registration | in place |
 | F2 | `brep` document | `BrepDocument` owns source snapshot + paired projection + revision + undo/dirty | in place (source/projection/counts/undo/redo/baseline dirty/reload adoption/save baseline advancement/close refusal) |
-| F3 | Assembly open and structure panel | XCAF STEP/single-format open, definition/occurrence graph, expanded assembly/part/body tree, occurrence-path visibility/selection | in place (formats, shared-subassembly graph, hierarchy tree with body leaves, occurrence visibility, selection domain/range/readout) |
-| F4 | 3D view and selection | generic scene view over `TessellatedAssembly`, occurrence/body/face/edge selection domains, explicit modes, readout, highlight | in place (split face/edge scenes, Replace/Add/Remove/Toggle, multi-occurrence + body + range + Ctrl+A/Escape, occurrence-path source-address selection, address-indexed display map, highlight, hidden/ancestor pruning) |
+| F3 | Assembly open and structure panel | XCAF STEP/single-format open, definition/occurrence graph, expanded assembly/part/body tree, occurrence-path visibility/selection mirror | in place (formats, shared-subassembly graph, hierarchy tree with body leaves, occurrence visibility, row-selection mirror) |
+| F4 | 3D view and selection | generic scene view over `TessellatedAssembly`, occurrence/body/face/edge selection domains, explicit modes, status-bar summary, highlight | in place (split face/edge scenes, Replace/Add/Remove/Toggle, multi-occurrence + body + range + Ctrl+A/Escape, occurrence-path source-address selection, address-indexed display map, highlight, hidden/ancestor pruning) |
 | F5 | Delete face edit and undo | `delete_face` command, `brep::deleteFaces` edit by stable ids, worker compute + main-thread commit, progress/cancel, atomic install, element-map selection remap, undo | in place (`delete_face`, `undo_edit`, `redo_edit`, cache reuse, selection retarget by occurrence path/ids, shared-definition propagation) |
 | F6 | Modify face edit | `modify_face` (planar normal offset with required `distance`) on the same edit/map/revision/worker contract; arbitrary replace-face is backlog `BS8` | in place |
 | F7 | Reload and truthful save/export | reload source on success; STEP source save/save-as; derived mesh export with all/visible/selected scope; dirty close/quit question | in place (reload, writable `step` format/save baseline, `export_mesh`, close/quit question) |
@@ -490,8 +495,8 @@ flowchart LR
 - **Requirements** (R1, R7): open preserves the definition/occurrence graph, transforms and shared subassembly/part
   definitions; stale views refresh on current document and view selection changes; empty names still selectable.
 - **Acceptance** (T3): `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy` covers the shared-part
-  STEP hierarchy and paired projection; `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`
-  covers tree rows including body leaves, kinds, visibility, selection domain and readout;
+  STEP hierarchy and paired projection; `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`
+  covers tree rows including body leaves, kinds, visibility, row selection mirror and the view's selection summary;
   `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` covers expanded occurrence
   paths through a shared subassembly definition.
 - **Caveats** (N3): names are not unique ids; a compound is not an assembly.
@@ -505,8 +510,8 @@ flowchart LR
   (Occurrence/Face/Edge/Body; UI labels Occurrence as Part); clicks use explicit Replace/Add/Remove/Toggle modes
   mapped from modifiers (plain/Shift/Ctrl/Ctrl+Shift), empty clicks clear only on Replace, Ctrl+A selects every
   visible item of the active domain and Escape clears all selection while keeping the domain; multiple occurrences
-  and placed bodies can be selected and structure-panel Shift ranges extend/remove occurrence selection; selection
-  readout shows single name or selected/total counts; highlight uses material switch for all-selected
+  and placed bodies can be selected and structure-panel Shift ranges extend/remove occurrence selection; the view's
+  `SelectionSummary` feeds the status bar with a single name or selected/total counts; highlight uses material switch for all-selected
   placements/selected occurrences/selected bodies and overlay for partial element selection; hidden
   occurrences/ancestors and placements gate visibility, selection pruning and pickability; frame_selection frames the
   union of selected occurrence boxes.
@@ -518,7 +523,7 @@ flowchart LR
 - **Acceptance** (T4): `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`,
   `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`,
   `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`,
-  `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`,
+  `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`,
   `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`,
   `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`,
   `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`,
@@ -528,7 +533,7 @@ flowchart LR
   `BrepSelectionModelTest.BodySelectionIsExclusiveAndRemoveIsPure`,
   `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`,
   `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` (occurrence-path addresses,
-  explicit selection modes, multi-occurrence range/Ctrl+A, readout, highlight, hidden pruning and picking refusal),
+  explicit selection modes, multi-occurrence range/Ctrl+A, status summary, highlight, hidden pruning and picking refusal),
   `BrepStudioTest.LeftDragRotatesAboutThePickedPoint` (left-drag navigation pivots about the picked face point).
 - **Caveats** (N4): selection survives rebuild only through element map; do not store raw ordinals across edits.
 
@@ -776,7 +781,7 @@ Full signatures live in the owning headers when implemented; this table records 
 
 - **How it fails**: a user deletes a face on one placement of a shared part and every other placement changes.
 - **How to detect it**: every occurrence path reaching the definition loses the face after commit.
-- **How to prevent it**: label shared-definition edit in the command/readout; require explicit unique copy for one
+- **How to prevent it**: label shared-definition edit in the command/status summary; require explicit unique copy for one
   occurrence (`BS3`); test shared edit semantics (2.7, `N5`).
 
 ### 6.4 P4 The product advertises a save it cannot write
@@ -847,9 +852,9 @@ Full signatures live in the owning headers when implemented; this table records 
 | # | Criterion | Test case / command |
 | --- | --- | --- |
 | T1 | Product skeleton builds one executable, one kit and one plugin; kit links no Appfw/Graphics; headless suite runs | `brepstudio_product_layout` CTest, `tests/test_brepstudio` |
-| T2 | `BrepDocument` installs a validated source+projection pair atomically and refuses mismatched pairs; place-based counts agree with the structure/selection readout; undo/redo and failed edits/reloads leave coherent state; saved baseline advancement and dirty close/quit behavior are truthful | `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`, `BrepStudioTest.StepFormatIsWritableAndSaveAdvancesTheCleanBaseline`, `BrepStudioTest.DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides` |
-| T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
-| T4 | Picking/selection resolves occurrence path + stable part/body/element ids through `PlacedBody`/`ElementAddress`; explicit domain/mode rules, multi-occurrence/body selection/range/Ctrl+A/readout/highlight work without per-element draws and shared subassembly placements select/hide independently; display map stores placed-body context once per placement and stable element id per range | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepSelectionModelTest.*` |
+| T2 | `BrepDocument` installs a validated source+projection pair atomically and refuses mismatched pairs; place-based counts (including the Information panel's Edges row) agree with the structure/status summary; undo/redo and failed edits/reloads leave coherent state; saved baseline advancement and dirty close/quit behavior are truthful | `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`, `BrepStudioTest.StepFormatIsWritableAndSaveAdvancesTheCleanBaseline`, `BrepStudioTest.DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides` |
+| T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
+| T4 | Picking/selection resolves occurrence path + stable part/body/element ids through `PlacedBody`/`ElementAddress`; explicit domain/mode rules, multi-occurrence/body selection/range/Ctrl+A/summary/highlight work without per-element draws and shared subassembly placements select/hide independently; display map stores placed-body context once per placement and stable element id per range | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepSelectionModelTest.*` |
 | T5 | Delete face on a box yields five faces with map; stale id/refusal unchanged; undo restores six; selection remaps by occurrence path + stable ids | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 | T6 | Modify face (planar normal offset) uses the same worker/commit revision/map/install path, moves the selected face by the signed distance, refuses non-planar/invalid/cancelled requests, and remaps selection/undo/dirty correctly; arbitrary replace-face is backlog `BS8` | `BrepStudioKitTest.OffsetFaceInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.OffsetFaceInAssemblyRefusesNonPlanarAndInvalidRequests`, `BrepStudioTest.DocumentModifyFaceUndoRedoAndCommandKeepStateCoherent` |
 | T7 | Reload failed/success semantics and truthful save/export format surface: writable `step` writes the edited source and reloads, `iges`/`brep` are readable-only, save advances the baseline, dirty close/quit asks save/discard/cancel | `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`, `BrepStudioTest.StepFormatIsWritableAndSaveAdvancesTheCleanBaseline`, `BrepStudioTest.DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides`, `AssemblyLoadTest.StepAssemblyExport*` (`brep-source.md` T10) |
@@ -881,8 +886,8 @@ occurrence, body and element selection (`Occurrence`/`Body`/`Vertex`/`Edge`/`Fac
 Replace/Add/Remove/Toggle), multi-occurrence/body selection and range/select-all, occurrence-path
 `PartId`/`BodyId`/`ElementId` reconciliation,
 one `selectionChanged` signal, material/overlay highlight and hidden-occurrence/ancestor pruning, the structure panel
-(expanded assembly/part/body tree, occurrence-path visibility, selection domain, range selection, readout),
-information panel, Edit ribbon and Export Backstage page. The source keeps shared subassembly definitions as a
+(expanded assembly/part/body tree, occurrence-path visibility, row-selection mirror), the view's status-bar mode
+button/summary, information panel (Parts/Bodies/Faces/Edges/Triangles), Edit ribbon and Export Backstage page. The source keeps shared subassembly definitions as a
 definition/occurrence DAG and the XCAF reader preserves them without expansion; projection expands occurrence paths
 for display. Commands `delete_face`, `modify_face`, `undo_edit`, `redo_edit`, `reload_document`, `frame_selection` and
 `export_mesh` are registered (module queue) and covered by GUI tests; `brepstudio-cli` exposes `convert` as an

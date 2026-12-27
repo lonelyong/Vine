@@ -2040,9 +2040,9 @@ TEST_F(GuiTest, StatusBar_ItemOwnsContainerAndBorrowsContent)
     ASSERT_FALSE(content_native.isNull());
     ASSERT_FALSE(item_native.isNull());
     ASSERT_NE(item_native->layout(), nullptr);
-    EXPECT_EQ(item_native->layout()->contentsMargins().left(), 0);
+    EXPECT_EQ(item_native->layout()->contentsMargins().left(), 6);
+    EXPECT_EQ(item_native->layout()->contentsMargins().right(), 6);
     EXPECT_EQ(item_native->layout()->contentsMargins().top(), 0);
-    EXPECT_EQ(item_native->layout()->contentsMargins().right(), 0);
     EXPECT_EQ(item_native->layout()->contentsMargins().bottom(), 0);
 
     // No content: add returns MissingContent without changing the bar.
@@ -2093,6 +2093,74 @@ TEST_F(GuiTest, StatusBar_ItemOwnsContainerAndBorrowsContent)
     EXPECT_TRUE(replacement_native.isNull());
     replacement.reset();
     no_native.reset();
+}
+
+// A status item coming and going must not resize the bar (and thereby the central area) or knock the row out of
+// alignment: hiding and removing a taller item leaves the same fixed row height, and content stays vertically centred.
+TEST_F(GuiTest, StatusBar_ItemChangesKeepHeightAndRowAlignmentStable)
+{
+    auto* bar = wnd->statusBar();
+    ASSERT_NE(bar, nullptr);
+    auto* bar_native = bar->impl<QWidget>();
+    ASSERT_NE(bar_native, nullptr);
+    wnd->show();
+    QCoreApplication::processEvents();
+    const int row_height = bar_native->height();
+    ASSERT_GT(row_height, 0);
+
+    auto left_content  = std::make_unique<guifw::Control>(new QLabel(QStringLiteral("left")));
+    auto right_content = std::make_unique<guifw::Control>(new QLabel(QStringLiteral("right")));
+    left_content->impl<QWidget>()->setFixedHeight(20);
+    right_content->impl<QWidget>()->setFixedHeight(20);
+    auto left  = std::make_unique<guifw::StatusBarItem>();
+    auto right = std::make_unique<guifw::StatusBarItem>();
+    left->setId(u8"test.stable.left");
+    left->setProvider(u8"test.stable");
+    left->setSide(guifw::StatusBarSide::Left);
+    right->setId(u8"test.stable.right");
+    right->setProvider(u8"test.stable");
+    right->setSide(guifw::StatusBarSide::Right);
+    ASSERT_TRUE(left->setContent(left_content.get()));
+    ASSERT_TRUE(right->setContent(right_content.get()));
+
+    auto settle = [&] {
+        QCoreApplication::processEvents();
+        EXPECT_EQ(bar_native->height(), row_height) << "status item changes never resize the bar";
+    };
+
+    settle();
+    ASSERT_EQ(bar->addItem(left.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    settle();
+    ASSERT_EQ(bar->addItem(right.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    settle();
+
+    // The content is vertically centred in the fixed row (and keeps the framework's horizontal padding).
+    auto* left_native   = left->impl<QWidget>();
+    auto* right_native  = right->impl<QWidget>();
+    auto* left_widget   = left_content->impl<QWidget>();
+    auto* right_widget  = right_content->impl<QWidget>();
+    const int left_center = left_widget->mapTo(bar_native, QPoint(0, 0)).y() + left_widget->height() / 2;
+    const int right_center = right_widget->mapTo(bar_native, QPoint(0, 0)).y() + right_widget->height() / 2;
+    EXPECT_NEAR(left_center, row_height / 2, 2);
+    EXPECT_NEAR(right_center, row_height / 2, 2);
+    EXPECT_GE(left_native->mapTo(bar_native, QPoint(0, 0)).x(), 0);
+    EXPECT_LE(right_native->mapTo(bar_native, QPoint(0, 0)).x() + right_native->width(), bar_native->width());
+
+    // Hide/show and removal leave the row height stable; removing one item leaves the other in place/order.
+    bar->setItemVisible(left.get(), false);
+    settle();
+    EXPECT_FALSE(left_native->isVisible());
+    bar->setItemVisible(left.get(), true);
+    settle();
+    EXPECT_TRUE(left_native->isVisible());
+
+    ASSERT_TRUE(bar->removeItem(right.get()));
+    settle();
+    EXPECT_EQ(bar->numItems(), 1);
+    EXPECT_EQ(bar->itemAt(0), left.get());
+    ASSERT_TRUE(bar->removeItem(left.get()));
+    settle();
+    EXPECT_EQ(bar->numItems(), 0);
 }
 
 // NeedsDocument / NeedsView 是对**派发目标**的要求：目标没了，条目就灰显（但那不是持久化禁用）。
@@ -6242,27 +6310,49 @@ TEST(ProgressPresenterTest, PutsTheStageAfterTheBar)
     vn::appfw::ProgressHost host(std::stop_source{}, u8"Reloading");
     host.setForeground(true);
     host.setLabel(u8"Reading the file");
-    auto scope = host.scope(u8"Reading the file", 10);
-    scope.next(5);
 
     pumpEventsFor(500); // 过了显示阈值（400 ms）
 
-    auto* label  = root->findChild<QLabel*>(QStringLiteral("progressLabel"));
-    auto* bar    = root->findChild<QProgressBar*>(QStringLiteral("progressBar"));
-    auto* cancel = root->findChild<QPushButton*>(QStringLiteral("progressCancel"));
+    auto* label   = root->findChild<QLabel*>(QStringLiteral("progressLabel"));
+    auto* percent = root->findChild<QLabel*>(QStringLiteral("progressPercent"));
+    auto* bar     = root->findChild<QProgressBar*>(QStringLiteral("progressBar"));
+    auto* cancel  = root->findChild<QPushButton*>(QStringLiteral("progressCancel"));
+    auto* badge   = root->findChild<QPushButton*>(QStringLiteral("progressBackground"));
     ASSERT_NE(label, nullptr);
+    ASSERT_NE(percent, nullptr);
     ASSERT_NE(bar, nullptr);
     ASSERT_NE(cancel, nullptr);
+    ASSERT_NE(badge, nullptr);
     EXPECT_TRUE(label->isVisible());
     EXPECT_TRUE(bar->isVisible()) << "条和消息一起出现";
+    EXPECT_TRUE(percent->isVisible());
     EXPECT_EQ(label->text(), QStringLiteral("Reading the file"));
-    EXPECT_LT(layout->indexOf(bar), layout->indexOf(label)) << "进度条在前，消息在它后面";
+    EXPECT_LT(layout->indexOf(bar), layout->indexOf(percent)) << "百分比紧随进度条";
+    EXPECT_LT(layout->indexOf(percent), layout->indexOf(cancel));
     EXPECT_LT(layout->indexOf(cancel), layout->indexOf(label)) << "控件都在消息之前";
+    EXPECT_LT(layout->indexOf(badge), layout->indexOf(label)) << "后台徽标也在消息之前";
     EXPECT_LE(bar->width(), 120) << "进度条不该那么长";
-    EXPECT_EQ(bar->format(), QStringLiteral("%p%")) << "条内只放百分比";
+    EXPECT_LE(bar->height(), 12) << "进度条是细轨道，不把百分比画在块上";
+    EXPECT_FALSE(bar->isTextVisible());
+    EXPECT_EQ(bar->maximum(), 0) << "未上报进度时为不确定态";
+    EXPECT_TRUE(percent->text().isEmpty()) << "不确定态保留固定宽度的百分比格，不显示数字";
+    const int percent_width = percent->width();
+    const int cancel_x      = cancel->x();
+
+    // Determinate progress keeps every control in place: the percentage fills its reserved cell and the slim bar
+    // updates, but neither the track nor any control to its right moves.
+    {
+        auto scope = host.scope(u8"Reading the file", 10);
+        scope.next(5);
+        pumpEventsFor(50);
+        EXPECT_EQ(bar->maximum(), 1000);
+        EXPECT_EQ(bar->value(), 500);
+        EXPECT_EQ(percent->text(), QStringLiteral("50%"));
+        EXPECT_EQ(percent->width(), percent_width) << "百分比固定宽度，不推动取消按钮";
+        EXPECT_EQ(cancel->x(), cancel_x) << "从不确定到确定不移动控件";
+    }
 
     // 消息是唯一会变宽的元素，而且排在所有控件之后：长度变化不得移动取消按钮。
-    const int cancel_x = cancel->x();
     host.setLabel(u8"A much longer stage name that used to push the cancel button far to the right");
     pumpEventsFor(50);
     EXPECT_EQ(cancel->x(), cancel_x) << "取消按钮不随消息长度移动";
@@ -6361,9 +6451,11 @@ TEST(ProgressPresenterTest, ClearsTheBarWhenTheForegroundOperationChanges)
 TEST(ProgressPresenterTest, AHostThatStartsANewScaleShowsBusyAgain)
 {
     guifw::ProgressPresenter presenter;
-    auto*                    root = presenter.impl<QWidget>();
-    auto*                    bar  = root->findChild<QProgressBar*>(QStringLiteral("progressBar"));
+    auto*                    root    = presenter.impl<QWidget>();
+    auto*                    bar     = root->findChild<QProgressBar*>(QStringLiteral("progressBar"));
+    auto*                    percent = root->findChild<QLabel*>(QStringLiteral("progressPercent"));
     ASSERT_NE(bar, nullptr);
+    ASSERT_NE(percent, nullptr);
 
     vn::appfw::ProgressHost host;
     host.setForeground(true);
@@ -6374,6 +6466,7 @@ TEST(ProgressPresenterTest, AHostThatStartsANewScaleShowsBusyAgain)
         ASSERT_TRUE(bar->isVisible());
         EXPECT_EQ(bar->maximum(), 1000);
         EXPECT_EQ(bar->value(), 1000);
+        EXPECT_EQ(percent->text(), QStringLiteral("100%"));
     }
 
     {
@@ -6382,6 +6475,7 @@ TEST(ProgressPresenterTest, AHostThatStartsANewScaleShowsBusyAgain)
         ASSERT_TRUE(bar->isVisible()) << "同一宿主换阶段，条不重新等显示延迟";
         EXPECT_EQ(bar->maximum(), 0) << "position == 0 读作“还没有进度”";
         EXPECT_FALSE(bar->isTextVisible());
+        EXPECT_TRUE(percent->text().isEmpty());
     }
 }
 
@@ -6984,7 +7078,8 @@ TEST(ProgressPresenterTest, CancelButtonRequestsStop)
     // 包装类不是 QObject：取消按钮在原生控件上查找。
     auto* cancel = presenter.impl<QWidget>()->findChild<QPushButton*>(QStringLiteral("progressCancel"));
     ASSERT_NE(cancel, nullptr);
-    EXPECT_EQ(cancel->text(), QStringLiteral("×")) << "图标按钮，不用文字（英文 Cancel 太长）";
+    EXPECT_TRUE(cancel->text().isEmpty()) << "图标按钮，不用文字（英文 Cancel 太长）";
+    EXPECT_FALSE(cancel->icon().isNull()) << "取消控件画一个调色板色的图标";
     EXPECT_FALSE(cancel->toolTip().isEmpty()) << "图标按钮要有 tooltip 说明";
     EXPECT_LE(cancel->width(), 24) << "定宽，不占文字宽度";
 
@@ -7072,6 +7167,9 @@ TEST(ProgressPresenterTest, BackgroundBadgeReportsItsActivation)
         vn::appfw::ProgressHost background(std::stop_source{}, u8"Exporting in the background");
         pumpEventsFor(50);
         EXPECT_TRUE(badge->isVisible());
+        EXPECT_FALSE(badge->icon().isNull()) << "后台徽标用任务图标加计数";
+        EXPECT_EQ(badge->text(), QStringLiteral("1"));
+        EXPECT_FALSE(badge->toolTip().isEmpty()) << "徽标保留翻译后的完整说明作为 tooltip";
         EXPECT_FALSE(bar->isVisible()) << "只有后台任务时不显示主进度条";
         EXPECT_FALSE(cancel->isVisible()) << "没有前台条时也没有前台取消";
 

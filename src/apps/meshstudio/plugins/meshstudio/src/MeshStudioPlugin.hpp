@@ -83,7 +83,7 @@ class MeshStudioPlugin : public vn::appfw::Plugin {
     /// Creates the mesh information panel and docks it on the right.
     void installMeshInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
-    /// Creates the structure panel (node tree, visibility, selection readout, size) and docks it on the right.
+    /// Creates the structure panel (node tree, visibility, size readout) and docks it on the right.
     void installMeshStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window);
 
     /// Adds the product's Edit tab; does nothing in a host without a ribbon.

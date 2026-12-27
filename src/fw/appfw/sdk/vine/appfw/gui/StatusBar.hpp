@@ -21,6 +21,9 @@ VN_APPFWGUI_NS_BEGIN
  * - The bar BORROWS an item wrapper: its native container becomes a Qt child of the bar from `addItem()` on, and the
  *   bar destroys the container with the window. Wrappers stay caller-owned. `removeItem()`/`removeItems(provider)`
  *   return the container hidden and unparented and restore the wrapper's ownership.
+ * - The bar has one fixed row height derived from its font metrics, so adding, hiding or removing an item never
+ *   resizes the bar or moves the window's central area; each item container adds horizontal padding and centres its
+ *   content vertically in that row.
  * - `setItemVisible()` is bar-level visibility separate from registration: a hidden item stays registered, queryable
  *   and anchorable at its logical position while its container leaves the native layout. `showMessage()` remains the
  *   transient message road and does not create a registered item.

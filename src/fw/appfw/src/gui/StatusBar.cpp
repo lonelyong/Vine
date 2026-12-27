@@ -148,12 +148,17 @@ struct StatusBar::Impl : public ControlData {
 namespace
 {
 
+/// Extra vertical room the status bar gives its font metrics: enough for a compact combo and the progress cluster.
+constexpr int kBarVerticalPadding = 14;
+
 /**
- * @brief Applies the bar's fixed presentation: no size grip, and a hairline separator that reads on light and dark.
+ * @brief Applies the bar's fixed presentation: stable row height, no size grip, and a hairline separator.
  *
- * The separator is a neutral translucent grey rather than a palette role: palette(midlight) is white in the default
- * light palette (see the same rule in the Backstage), so a role would draw an invisible or a loud line depending on
- * the theme. The bar's background and text stay the style's, so a theme switch needs no second rule here.
+ * The row height is fixed from the font metrics, not derived from the tallest current item. Adding, hiding or
+ * removing a status item therefore never resizes the bar or moves the window's central area below it; the style
+ * still owns the background and text colours, and a theme switch needs no second rule here. The separator is a
+ * neutral translucent grey rather than a palette role: palette(midlight) is white in the default light palette (see
+ * the same rule in the Backstage), so a role would draw an invisible or a loud line depending on the theme.
  *
  * @param bar Native status bar to configure.
  */
@@ -161,6 +166,7 @@ void configureNativeBar(QStatusBar* bar)
 {
     // A frameless window has no resize corner to pair the grip with, so the grip would be a stray dotted triangle.
     bar->setSizeGripEnabled(false);
+    bar->setFixedHeight(bar->fontMetrics().height() + kBarVerticalPadding);
     bar->setStyleSheet(QStringLiteral("QStatusBar { border-top: 1px solid rgba(127, 127, 127, 60); }"
                                       "QStatusBar::item { border: none; }"));
 }

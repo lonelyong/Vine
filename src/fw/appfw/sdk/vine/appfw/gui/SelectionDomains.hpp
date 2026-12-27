@@ -7,21 +7,26 @@
 #include <vine/Events.hpp>
 #include <vine/String.hpp>
 
+#include "Icon.hpp"
+
 VN_APPFWGUI_NS_BEGIN
 
 /**
- * @brief One selectable-domain choice offered by a view: stable id plus its display label.
+ * @brief One selectable-domain choice offered by a view: stable id, display label and optional icon.
  *
  * @details
  * - `id` is a non-empty ASCII, product-local identity that is stable for the view (for example `face`); callers
  *   address domains by this id, never by an index or a product enum ordinal.
  * - `label` is the product's translated display text. Labels are presentation and may change (for example on a
  *   locale switch); ids are the lookup key.
+ * - `icon` is the product's optional presentation glyph for the option; a null icon leaves the option text-only.
+ *   Like `label`, it is never an identity or lookup key.
  */
 struct SelectionDomainOption
 {
     String id;    ///< Unique non-empty ASCII identity within the view's offered table.
     String label; ///< Translated display text for the option.
+    Icon   icon;  ///< Optional presentation icon for the option; null means text-only.
 };
 
 /**
@@ -34,8 +39,8 @@ struct SelectionDomainOption
  *   selection domain". The framework keeps no taxonomy of view kinds and no registry of abilities.
  * - ONE ORDERED OPTION TABLE: `selectionDomains()` returns the view's sole ordered offered list, borrowed and valid
  *   for the view's lifetime. The table is non-empty for any implementation, carries only user-offerable domains, and
- *   has unique non-empty ASCII ids. The view's keyboard shortcuts and structure readout read the same table; the
- *   option order is the shortcut order (`1`..`N` select the Nth option).
+ *   has unique non-empty ASCII ids. The view's keyboard shortcuts read the same table, and the shared status
+ *   presenter reads it through the ability; the option order is the shortcut order (`1`..`N` select the Nth option).
  * - WHAT DOES NOT CROSS: selection contents, keys, sets, modes, highlight state and the product's typed domain enum
  *   stay product-owned. The ability carries only presentation identity and the active-domain choice.
  * - NOT GATED ON ACTIVATION: like `View3D`, a view answers and switches its state before or after `activate()`. Calls

@@ -9,5 +9,7 @@
         <file alias="frame.svg">icons/frame.svg</file>
         <file alias="delete.svg">icons/delete.svg</file>
         <file alias="merge.svg">icons/merge.svg</file>
+        <file alias="select_node.svg">icons/select_node.svg</file>
+        <file alias="select_triangle.svg">icons/select_triangle.svg</file>
     </qresource>
 </RCC>

@@ -18,9 +18,11 @@ VN_APPFWGUI_NS_BEGIN
  * - `id` is an ASCII stable identity, unique among non-empty ids across both status-bar sides; an empty id is not
  *   addressable and takes no part in anchors or duplicate checks. `Control::name()` remains the widget name and is
  *   not the item identity.
- * - The item never owns its content wrapper: the container owns the content's native widget while installed and the
- *   caller keeps both wrappers alive (deleting the item wrapper before the content wrapper). A content control is
- *   installed in at most one item at a time; replacing it returns the previous native widget to its wrapper.
+ * - The container is the framework's item cell: 6 px horizontal padding, no vertical inset, content vertically
+ *   centred; the `StatusBar` owns the row height. The item never owns its content wrapper: the container owns the
+ *   content's native widget while installed and the caller keeps both wrappers alive (deleting the item wrapper before
+ *   the content wrapper). A content control is installed in at most one item at a time; replacing it returns the
+ *   previous native widget to its wrapper.
  * - While added to a `StatusBar`, the bar owns the native container and destroys it with the window; the wrapper
  *   stays caller-owned. `StatusBar::removeItem()` / `removeItems()` restore the wrapper's ownership of its container.
  */
@@ -110,10 +112,10 @@ class VN_APPFW_API StatusBarItem : public Control {
      * @brief Installs one content control into the item's container.
      *
      * @details
-     * - The content widget is reparented into the item's container and laid out with zero margins so the container
-     *   takes the content's size hint; the content wrapper's owns-native flag is cleared (the `BackstagePage::setBody()`
-     *   body rule) and the installed widget is shown whenever the item container is shown. The content wrapper stays
-     *   caller-owned and must outlive its installation.
+     * - The content widget is reparented into the item's container, vertically centred inside the framework's 6 px
+     *   horizontal item padding, so the container takes the content's size hint; the content wrapper's owns-native
+     *   flag is cleared (the `BackstagePage::setBody()` body rule) and the installed widget is shown whenever the item
+     *   container is shown. The content wrapper stays caller-owned and must outlive its installation.
      * - Installing a new content returns the previous native widget to its wrapper (hidden and unparented), so it can
      *   be installed elsewhere or deleted by its owner.
      * - Refused when @p content is null, the item itself, or wraps no native widget; the existing content stays.

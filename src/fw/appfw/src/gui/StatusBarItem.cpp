@@ -10,6 +10,14 @@ VN_APPFWGUI_NS_BEGIN
 
 VN_OBJECT_META_IMPL(StatusBarItem, Control)
 
+namespace
+{
+
+/// Horizontal breathing room each item keeps from its neighbours and the bar edge (the bar owns row height).
+constexpr int kItemHorizontalPadding = 6;
+
+} // namespace
+
 struct StatusBarItem::Impl : public ControlData {
     String             id;
     StatusBarItemRole  role     = StatusBarItemRole::None;
@@ -24,10 +32,10 @@ StatusBarItem::StatusBarItem()
 {
     auto* container = impl<QWidget>();
 
-    // The container is a sizing frame around exactly one content widget: no inset, no spacing of its own, and its
-    // preferred width/height follow the content's size hint (the bar imposes no height; see appfw-status-bar.md 2.3).
+    // The container is the framework's item cell around exactly one content widget: horizontal padding only (the
+    // status bar owns the row height), no internal spacing, and a fixed width from the content's size hint.
     auto* layout = new QHBoxLayout(container);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(kItemHorizontalPadding, 0, kItemHorizontalPadding, 0);
     layout->setSpacing(0);
     container->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
 
@@ -112,6 +120,7 @@ bool StatusBarItem::setContent(Control* content)
     }
 
     data->layout->addWidget(widget);
+    data->layout->setAlignment(widget, Qt::AlignVCenter);
     data->content = content;
 
     // The container owns the native widget from now on; the wrapper must not delete it again. Reparenting hides the

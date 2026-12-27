@@ -283,27 +283,27 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   MeshStudio domain. `MeshSelection` uses the framework domain layout with two exclusive groups: `Node` and
   `Triangle`. `Replace`/`Add`/`Toggle` clear the other group and activate their domain, `Remove` only deletes from its
   domain, and the explicit `selectTriangleChord()` keeps `Node` active for Control-click; the domain is switchable by
-  keys `1`-`2`, the shared right-side status picker (`appfw-selection.md` 2.11), or the `SelectionDomains` ability's
-  `setActiveSelectionDomain(id)`. `MeshRenderView` derives `SelectionDomains` with one ordered option table
-  `node`/`triangle` (labels `Node`, `Triangle`), the keys and domain readout read that table, and the typed state uses
-  `activeDomain()` / `setActiveDomain(SelectionDomain)`; the structure panel's combo is retired and the shared
-  `app_shell` status item mirrors the current view's active id across document open/switch/close. The typed state and
-  selection remain `MeshSelection`/`MeshRenderView` product state.
+  keys `1`-`2`, the shared right-side status mode button/menu (`appfw-selection.md` 2.11), or the `SelectionDomains`
+  ability's `setActiveSelectionDomain(id)`. `MeshRenderView` derives `SelectionDomains` with one ordered option
+  table `node`/`triangle` (labels `Node`, `Triangle` and product picker icons from
+  `:/meshstudio/icons/select_*.svg`) and `SelectionSummary` for the status bar's selection summary (node name or
+  selected/total triangle count); keys read that table, and the typed state uses `activeDomain()` /
+  `setActiveDomain(SelectionDomain)`. The structure panel's combo and readouts are retired and the shared
+  `app_shell` status item mirrors the current view's active id and summary across document open/switch/close. The
+  typed state and selection remain `MeshSelection`/`MeshRenderView` product state.
 
 ### 2.13 The structure panel reads the model's own node tree
 
 - **What**: `MeshStructurePanel` is a dock `Control` (panel id `meshstudio.dock.structure`, registered with the
   window's `DockPanelManager`) that lists the CURRENT document's node tree in pre-order — the node's name, the
-  triangles that node itself draws, and a visibility checkbox — plus readouts for the model's box size in the
-  source's units (`kit::modelBounds`), the active selection domain (read from the view's `SelectionDomains` option
-  table; the domain switcher is the shared right-side status item, `appfw-selection.md` 2.11) and the active
-  domain's selection (node name, or the selected/total triangle count). Clicking a row selects the node, toggling a
-  checkbox hides or shows it, and the panel re-reads on `changed`, on the view's selection/triangle signals and on the
-  ability's domain event.
+  triangles that node itself draws, and a visibility checkbox — plus the model's box-size readout in the source's
+  units (`kit::modelBounds`). It carries no selection-domain or selected-item readout: the view's `SelectionDomains`
+  + `SelectionSummary` abilities and the shared status mode button/summary own that presentation. Clicking a row
+  selects the node, toggling a checkbox hides or shows it, and the panel mirrors the view's node selection into row
+  selection on `changed` and the view's `selectionChanged` signal.
 - **Why**: `G1` — the open set already has its UI (the tab strip) and the structure already has its owner (the
   model's node tree), so a second list of documents or a scene-derived node list would be a copy. `G11`, `G12` —
-  the panel is where "what is this file made of" is answered, and it is the first reader of `model->nodes()` and
-  of the picker.
+  the panel is where "what is this file made of" is answered, and it is the first reader of `model->nodes()`.
 - **Boundary**: the panel owns no state. It resolves the current view through the window on every refresh (it
   stores no view pointer), and it acts on nothing when the central area shows a different document. Measurement is
   a read-only query on the model; the box of a built scene stays `graphics::Scene::boundingBox()`.
@@ -568,7 +568,7 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
 | F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each session command | in place |
 | F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Document` (reload) and `Mesh` (simplify / normals / delete / merge / frame) groups and its `Export` Backstage page; the shell's `FilePages` builds `Open` from the mesh type's readable formats with a file suffix | in place |
-| F10 | Structure panel | the current document's node tree with per-node visibility, the model's size, the active selection-domain readout and the active-domain selection readout | in place |
+| F10 | Structure panel | the current document's node tree with per-node visibility and row-selection mirror, and the model's size readout | in place |
 | F11 | Frame the selection | `frame_selection` aims the camera at the selected node's world box | in place |
 | F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
 | F13 | Merge nodes | `merge --scope selection\|model` flattens the selected node subtree or the whole model into one node with one entry per material | in place |
@@ -688,16 +688,14 @@ that model with a format chosen at export time, and the CLI's standalone file ac
 
 - **Behaviour**: the panel lists the current document's nodes in pre-order (the root first, then its children), one
   row each: the node's name (`(unnamed node)` when the source named none), the triangles that node itself draws,
-  and a checkbox stating that node's own visibility. Three readouts sit under the tree: the model's box size in the
-  source's units (three numbers, or `— (empty)`), the active selection-domain readout (`Node`/`Triangle`, read from
-  the view's `SelectionDomains` option table; the switcher is the shared status bar picker and keys `1`-`2`), and the
-  active domain's selection readout (`— (nothing selected)` when empty, the selected node's name in Node domain, or
-  the selected/total triangle count in Triangle domain). `follow()` binds it to the document manager's current
-  document; a content change rebuilds the rows, and node, triangle and active-domain changes update the matching
-  row/readout.
+  and a checkbox stating that node's own visibility. One readout sits under the tree: the model's box size in the
+  source's units (three numbers, or `— (empty)`). Selection domain and selected-item state are not shown here; they
+  live in the view's `SelectionDomains`/`SelectionSummary` abilities and the shared status bar mode button/summary
+  (`appfw-selection.md` 2.11). `follow()` binds it to the document manager's current document; a content change
+  rebuilds the rows and the size readout, and the view's selection change updates row selection mirror.
 - **Constraints**: `C12`, `C13`.
 - **Requirements**: `R14`, `R15`.
-- **Acceptance**: `T17`, `T18`, `MeshSelectionTest.*`, `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`.
+- **Acceptance**: `T17`, `T18`, `MeshSelectionTest.*`, `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`.
 
 ### 3.11 F11 Frame the selection
 
@@ -869,7 +867,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `MeshRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state owned by `MeshSelection`; survives a rebuild, cleared when the node is gone; `clearSelection()` clears node and triangles and keeps the active domain |
 | `MeshRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a sorted `(entry, triangle)` set, or empty; `selectTriangle(entry, triangle, SelectionMode)` | view state owned by `MeshSelection`; cleared on every content change |
 | `MeshRenderView::triangleSelectionChanged` | `Signal<MeshRenderView&>` | the triangle selection changed |
-| `MeshRenderView::activeDomain` / `setActiveDomain` | one typed active `SelectionDomain` (`Node`/`Triangle`); the `SelectionDomains` ability exposes the ordered `node`/`triangle` options, `activeSelectionDomain()`/`setActiveSelectionDomain(const String&)`, and `activeSelectionDomainChanged` | keys `1`-`2` and the shared status picker switch domains; exclusive groups (`appfw-selection.md`); the older product signal and panel combo are retired |
+| `MeshRenderView::activeDomain` / `setActiveDomain` | one typed active `SelectionDomain` (`Node`/`Triangle`); the `SelectionDomains` ability exposes the ordered `node`/`triangle` options, `activeSelectionDomain()`/`setActiveSelectionDomain(const String&)`, and `activeSelectionDomainChanged`; `SelectionSummary` exposes the translated current selection summary and its event | keys `1`-`2` and the shared status mode button/menu switch domains; exclusive groups (`appfw-selection.md`); the older product signal and panel combo/readouts are retired |
 | `MeshRenderView::setNodeVisible` / `isNodeVisible` | hide or show a node's subtree | view state; never dirties the document |
 | `MeshRenderView::frameNode` | index -> bool | aims the camera at that node's world box |
 | `MeshRenderView::selectionChanged` | `Signal<MeshRenderView&>` | the panel follows the selection through it |
@@ -890,7 +888,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- |
 | `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.render`; `Document` and `Mesh` bind command names | called from the plugin's `load()`, only with a main window; the tab is editing only - the camera preference is the shell's |
 | `installMeshStudioBackstage` / `removeMeshStudioBackstage` | adds the Export page (role Export) with one command-bound entry; withdraws it by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the page before releasing them; the Open page is the shell's `FilePages` |
-| `MeshStructurePanel` | the current document's node tree, per-node visibility, size, selection-domain readout and active-domain selection readout | a `Control`; resolves the current view through the window, owns no state; no domain switcher (retired) |
+| `MeshStructurePanel` | the current document's node tree, per-node visibility and row-selection mirror, and the model's size readout | a `Control`; resolves the current view through the window, owns no state; no domain switcher or selection/domain readout (retired) |
 | `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
 
 ## 5. Constraints, Requirements and Invariants
@@ -1186,8 +1184,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T14 | `convert` refuses processing switches; `simplify` and `generate-normals` are separate actions that write their output | `meshstudio_cli_convert` (refusal cases), `meshstudio_cli_process_actions` |
 | T15 | Each action's usage/help names its own options: `convert` has format/encoding only, `simplify` adds ratio, `generate-normals` adds mode | `meshstudio_cli_convert_usage`, `meshstudio_cli_simplify_usage`, `meshstudio_cli_generate_normals_usage` |
 | T16 | The Edit tab exists after the View tab with `Document` and `Mesh` groups; the camera preference is the application's, not a group this product contributes; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the mesh type's readable formats with a file suffix | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
-| T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and the selection | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection` |
-| T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioTest.HidingANodeIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
+| T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and mirrors the view selection; the view's selection summary carries the selected-item state for the status bar | `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection` |
+| T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`, `MeshStudioTest.HidingANodeIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
 | T19 | A selection survives a content rebuild and is cleared when its node disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
 | T20 | `frame_selection` refuses without a selection and aims the camera at the part's box with one | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioTest.FramingANodeAimsTheCameraAtItsBox`, `CameraManipulatorTest.FittingABoxFramesThatBoxNotTheScene` |
 | T21 | An operation applies the same algorithm its function runs, with its parameters settable | `MeshOperationsOperationTest.AnOperationRunsTheSameAlgorithmItsFunctionRuns`, `MeshOperationsOperationTest.ANormalsOperationKeepsItsSettingBetweenRuns` |
@@ -1206,11 +1204,11 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T34 | MeshStudio is mesh-only: `kit::loadModel()` answers `Unsupported` for a `.step` path and the product registers no B-rep format or dependency | `MeshOperationsTest.DoesNotClaimBrepFileExtensions`; build link lines in `src/apps/meshstudio/kit/CMakeLists.txt` and `plugins/meshstudio/CMakeLists.txt` |
 | T35 | `MeshScene` builds one generic root from `sceneFromModel()`, maps leaves to `(node, entry)` placements, applies the neutral material, addresses node visibility/framing by model index and clears cleanly | `MeshSceneTest.BuildsNodesPlacementsAndDefaultMaterialFromTheGenericModel`, `MeshSceneTest.VisibilityAndFramingAddressModelNodesById` |
 | T36 | MeshStudio selection state has Node/Triangle exclusive domains, applies the shared selection modes with one change value, keeps `Remove` pure and keeps Node active for the triangle chord | `MeshSelectionTest.NodeAndTriangleDomainsStayExclusive`, `MeshSelectionTest.RemoveIsPureAndTheTriangleChordKeepsTheActiveDomain` |
-| T37 | triangle selection/highlight and the structure panel's Node/Triangle domain readout and keys 1-2 work without B-rep element domains | `MeshStudioTest.CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick`, `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshSelectionTest.*` |
+| T37 | triangle selection/highlight and the structure panel's node selection/visibility mirror and keys 1-2 work without B-rep element domains | `MeshStudioTest.CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick`, `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`, `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshSelectionTest.*` |
 | T38 | `export --scope selected` writes only the selected node subtree or selected triangles and refuses an empty selection | `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle` |
 | T39 | `generate_normals` reports `changed == false` when smooth normals already match and leaves every mesh untouched on cancellation | `MeshOperationsTest.GeneratingSmoothNormalsTwiceReportsNoChangeOnTheSecondRun`, `MeshOperationsContextTest.CancellingNormalsMidRunLeavesTheModelUntouched` |
 | T40 | the clustering resolution search clamps candidates into the legal grid cap instead of collapsing a huge target to resolution 2 | `MeshOperationsSimplifyTest.ResolutionCandidatesClampToTheGridCapForHugeTargets` |
-| T41 | node vocabulary and one-payload door: the structure panel's Node/Triangle readout, node selection/highlight and the single `MeshDocumentPayload` opener work without the retired payload types | `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshSceneTest.*`, `MeshSelectionTest.*`, `MeshStudioTest.ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor` |
+| T41 | node vocabulary and one-payload door: the view's Node/Triangle domains/summary and structure-panel mirror, node selection/highlight and the single `MeshDocumentPayload` opener work without the retired payload types | `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshSceneTest.*`, `MeshSelectionTest.*`, `MeshStudioTest.ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor` |
 
 ## 9. Status and Evolution
 
@@ -1230,8 +1228,8 @@ The algorithms those commands call are the library `meshstudio::Kit` (§2.11); `
 header, because a document type exists only inside this host. The plugin registers and the suites link the same
 compiled image. The GUI reads the model's
 structure: a Structure panel lists the current document's nodes with per-node visibility, the selection-domain
-readout and the selection readout, shows the model's size, and selection is view state addressed by model index
-(§2.12, §2.13); the shared status item provides the domain switcher;
+mirror only, shows the model's size, and selection is view state addressed by model index
+(§2.12, §2.13); the shared status mode button/menu and selection summary present domain and selection state;
 `frame_selection` aims the camera at the selected node. The Edit tab also selects and deletes triangles (Ctrl+click) and merges
 node subtrees; both operations rewrite the model's own arrays and are specified in `meshstudio-editing.md`. The ribbon reaches every declared parameter through the framework's
 generated form (§2.14), so a GUI run and a CLI run send the same values. Progress and cancellation are the

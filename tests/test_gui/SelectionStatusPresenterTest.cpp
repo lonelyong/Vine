@@ -1,5 +1,6 @@
-// The shared shell status presenter: it follows the current view's SelectionDomains ability, mirrors the active id
-// through a mirror-safe picker, hides without an ability and withdraws by provider on unload.
+// The shared shell status presenter: it follows the current view's SelectionDomains + SelectionSummary abilities,
+// shows a mode button with a popup option list and a selection-summary label, hides without an ability and withdraws
+// by provider on unload.
 
 #include <gtest/gtest.h>
 
@@ -9,8 +10,12 @@
 #include <utility>
 #include <vector>
 
+#include <QAction>
 #include <QComboBox>
+#include <QLabel>
+#include <QMenu>
 #include <QString>
+#include <QToolButton>
 #include <QWidget>
 
 #include <vine/Object.hpp>
@@ -23,8 +28,8 @@
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
 #include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
-#include <vine/appfw/gui/RibbonComboBox.hpp>
 #include <vine/appfw/gui/SelectionDomains.hpp>
+#include <vine/appfw/gui/SelectionSummary.hpp>
 #include <vine/appfw/gui/StatusBar.hpp>
 #include <vine/appfw/gui/StatusBarItem.hpp>
 
@@ -115,14 +120,14 @@ class PlainView final : public DocumentView {
     void activate() override {}
 };
 
-class AbilityView final : public DocumentView, public SelectionDomains {
+class AbilityView final : public DocumentView, public SelectionDomains, public SelectionSummary {
   public:
     AbilityView(Document& document, bool offer_options)
       : DocumentView(document, new QWidget())
     {
         if (offer_options) {
             options_ = {
-                SelectionDomainOption{ vn::String(u8"one"), vn::String(u8"One") },
+                SelectionDomainOption{ vn::String(u8"one"), vn::String(u8"One"), Icon(u8":/icons/show_tasks.svg") },
                 SelectionDomainOption{ vn::String(u8"two"), vn::String(u8"Two") },
                 SelectionDomainOption{ vn::String(u8"three"), vn::String(u8"Three") },
             };
@@ -176,10 +181,26 @@ class AbilityView final : public DocumentView, public SelectionDomains {
         refuse_id_ = id;
     }
 
+    vn::String selectionSummary() const override
+    {
+        return summary_;
+    }
+
+    void setSummary(const vn::String& summary)
+    {
+        if (summary_ == summary) {
+            return;
+        }
+        summary_ = summary;
+        vn::EventArgs args;
+        selectionSummaryChanged.trigger(*this, args);
+    }
+
   private:
     std::vector<SelectionDomainOption> options_;
     vn::String                         active_;
     vn::String                         refuse_id_;
+    vn::String                         summary_;
 };
 
 struct PresenterScene {
@@ -213,9 +234,49 @@ StatusBarItem* selectionItem(StatusBar& bar)
     return bar.findItem(u8"app_shell.statusbar.selection");
 }
 
-RibbonComboBox* pickerOf(StatusBarItem* item)
+QToolButton* modeButtonOf(StatusBarItem* item)
 {
-    return item != nullptr ? dynamic_cast<RibbonComboBox*>(item->content()) : nullptr;
+    auto* widget = item != nullptr && item->content() != nullptr ? item->content()->impl<QWidget>() : nullptr;
+    return widget != nullptr ? widget->findChild<QToolButton*>(QStringLiteral("selectionModeButton")) : nullptr;
+}
+
+QLabel* summaryLabelOf(StatusBarItem* item)
+{
+    auto* widget = item != nullptr && item->content() != nullptr ? item->content()->impl<QWidget>() : nullptr;
+    return widget != nullptr ? widget->findChild<QLabel*>(QStringLiteral("selectionSummary")) : nullptr;
+}
+
+QMenu* modeMenuOf(StatusBarItem* item)
+{
+    auto* button = modeButtonOf(item);
+    return button != nullptr ? button->menu() : nullptr;
+}
+
+QAction* actionFor(QMenu* menu, const char8_t* id)
+{
+    if (menu == nullptr) {
+        return nullptr;
+    }
+    const QString wanted = QString::fromUtf8(reinterpret_cast<const char*>(id));
+    for (QAction* action : menu->actions()) {
+        if (action->data().toString() == wanted) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
+QAction* activeAction(QMenu* menu)
+{
+    if (menu == nullptr) {
+        return nullptr;
+    }
+    for (QAction* action : menu->actions()) {
+        if (action->isChecked()) {
+            return action;
+        }
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -235,16 +296,23 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
     EXPECT_EQ(item->provider(), vn::String(u8"app_shell"));
     EXPECT_FALSE(bar->isItemVisible(item)) << "no current view yet: registered but hidden";
 
-    auto* picker = pickerOf(item);
-    ASSERT_NE(picker, nullptr);
-    EXPECT_EQ(picker->itemCount(), 0);
-    EXPECT_EQ(picker->tooltip(), vn::appfw::translate("app_shell", "What a click selects"));
-    EXPECT_GT(picker->minimumWidth(), 0);
-
-    int picker_events = 0;
-    auto picker_connection = picker->selection_changed.connect([&picker_events](RibbonComboBox&, vn::EventArgs&) {
-        ++picker_events;
-    });
+    auto* content = item->content() != nullptr ? item->content()->impl<QWidget>() : nullptr;
+    ASSERT_NE(content, nullptr);
+    EXPECT_EQ(content->findChild<QComboBox*>(), nullptr) << "the mode switcher is a popup button, not a combo box";
+    auto* mode    = modeButtonOf(item);
+    auto* summary = summaryLabelOf(item);
+    auto* menu    = modeMenuOf(item);
+    ASSERT_NE(mode, nullptr);
+    ASSERT_NE(summary, nullptr);
+    ASSERT_NE(menu, nullptr);
+    EXPECT_FALSE(mode->icon().isNull()) << "fallback selection icon before any view";
+    EXPECT_EQ(menu->actions().size(), 0);
+    EXPECT_TRUE(summary->isHidden());
+    EXPECT_TRUE(summary->text().isEmpty());
+    const vn::String base_tooltip = vn::appfw::translate("app_shell", "What a click selects");
+    const QString    base_text    = QString::fromUtf8(base_tooltip.as_std_str().c_str());
+    EXPECT_EQ(mode->toolTip(), base_text);
+    EXPECT_EQ(mode->accessibleName(), base_text);
 
     // Opening a document does not select it, so nothing changes until setCurrent();
     Document* ability_doc = openDocument(scene.documents, kAbilityType, u8"ability");
@@ -253,57 +321,81 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
 
     ASSERT_TRUE(scene.documents.setCurrent(ability_doc));
     EXPECT_TRUE(bar->isItemVisible(item));
-    EXPECT_EQ(picker->itemCount(), 3);
-    EXPECT_EQ(picker->itemId(0), vn::String(u8"one"));
-    EXPECT_EQ(picker->itemText(0), vn::String(u8"One"));
-    EXPECT_EQ(picker->currentId(), vn::String(u8"one"));
+    ASSERT_EQ(menu->actions().size(), 3);
+    QAction* one   = actionFor(menu, u8"one");
+    QAction* two   = actionFor(menu, u8"two");
+    QAction* three = actionFor(menu, u8"three");
+    ASSERT_NE(one, nullptr);
+    ASSERT_NE(two, nullptr);
+    ASSERT_NE(three, nullptr);
+    EXPECT_EQ(one->text(), QStringLiteral("One"));
+    EXPECT_EQ(two->text(), QStringLiteral("Two"));
+    EXPECT_EQ(three->text(), QStringLiteral("Three"));
+    EXPECT_FALSE(one->icon().isNull()) << "the option icon reaches the popup entry";
+    EXPECT_TRUE(two->icon().isNull()) << "a null option icon stays text-only";
+    EXPECT_TRUE(one->isCheckable());
+    EXPECT_TRUE(one->isChecked());
+    EXPECT_EQ(activeAction(menu), one);
+    EXPECT_TRUE(mode->toolTip().contains(QStringLiteral("One")));
+    EXPECT_TRUE(mode->accessibleName().contains(QStringLiteral("One")));
 
     auto* view = dynamic_cast<AbilityView*>(scene.host.currentView());
     ASSERT_NE(view, nullptr);
 
-    // External change reaches the picker silently (no user-pick event).
+    // External change reaches the button/menu silently.
     EXPECT_TRUE(view->setActiveSelectionDomain(u8"two"));
-    EXPECT_EQ(picker->currentId(), vn::String(u8"two"));
-    EXPECT_EQ(picker_events, 0) << "a mirrored external change is not a user pick";
+    EXPECT_FALSE(one->isChecked());
+    EXPECT_TRUE(two->isChecked());
+    EXPECT_EQ(activeAction(menu), two);
+    EXPECT_TRUE(mode->toolTip().contains(QStringLiteral("Two")));
+    EXPECT_FALSE(mode->icon().isNull()) << "a text-only option keeps the fallback status icon";
 
-    // A user pick calls the view ability and the resulting event mirrors silently.
-    auto* native = picker->impl<QComboBox>();
-    ASSERT_NE(native, nullptr);
-    native->setCurrentIndex(picker->findId(u8"three"));
-    EXPECT_EQ(picker_events, 1);
+    // A user pick through the popup action calls the view ability and updates the mirrored state.
+    three->trigger();
     EXPECT_EQ(view->activeSelectionDomain(), vn::String(u8"three"));
-    EXPECT_EQ(picker->currentId(), vn::String(u8"three"));
+    EXPECT_TRUE(three->isChecked());
+    EXPECT_EQ(activeAction(menu), three);
+    EXPECT_TRUE(mode->toolTip().contains(QStringLiteral("Three")));
 
     // A refused pick is re-mirrored to the ability's real active id.
     view->refuseNextSet(u8"one");
-    native->setCurrentIndex(picker->findId(u8"one"));
-    EXPECT_EQ(picker_events, 2);
+    one->trigger();
     EXPECT_EQ(view->activeSelectionDomain(), vn::String(u8"three"));
-    EXPECT_EQ(picker->currentId(), vn::String(u8"three"))
-      << "a refused setter must not leave the picker showing the refused choice";
+    EXPECT_FALSE(one->isChecked());
+    EXPECT_TRUE(three->isChecked())
+      << "a refused setter must not leave the button/menu showing the refused choice";
     view->refuseNextSet(vn::String());
 
-    // A view without the ability hides the registered item and clears the picker.
+    // Selection summary follows the view's SelectionSummary ability and hides on empty.
+    view->setSummary(u8"2 faces selected");
+    EXPECT_FALSE(summary->isHidden());
+    EXPECT_EQ(summary->text(), QStringLiteral("2 faces selected"));
+    view->setSummary(vn::String());
+    EXPECT_TRUE(summary->isHidden());
+    EXPECT_TRUE(summary->text().isEmpty());
+
+    // A view without the ability hides the registered item and clears the menu/summary.
     Document* plain_doc = openDocument(scene.documents, kPlainType, u8"plain");
     ASSERT_NE(plain_doc, nullptr);
     ASSERT_TRUE(scene.documents.setCurrent(plain_doc));
     EXPECT_FALSE(bar->isItemVisible(item));
     EXPECT_EQ(item, selectionItem(*bar)) << "the item stays registered while hidden";
-    EXPECT_EQ(picker->itemCount(), 0);
-    EXPECT_EQ(picker->currentId(), vn::String());
+    EXPECT_EQ(menu->actions().size(), 0);
+    EXPECT_TRUE(summary->isHidden());
+    EXPECT_FALSE(mode->icon().isNull());
 
-    // Switching back preserves the per-view active domain and repopulates the picker.
+    // Switching back preserves the per-view active domain and repopulates the menu.
     ASSERT_TRUE(scene.documents.setCurrent(ability_doc));
     EXPECT_TRUE(bar->isItemVisible(item));
-    EXPECT_EQ(picker->itemCount(), 3);
-    EXPECT_EQ(picker->currentId(), vn::String(u8"three"));
+    ASSERT_EQ(menu->actions().size(), 3);
+    EXPECT_EQ(activeAction(menu)->text(), QStringLiteral("Three"));
 
     // A view deriving the ability with an empty table is hidden too (the contract rejects it, the presenter guards it).
     Document* empty_doc = openDocument(scene.documents, kEmptyType, u8"empty");
     ASSERT_NE(empty_doc, nullptr);
     ASSERT_TRUE(scene.documents.setCurrent(empty_doc));
     EXPECT_FALSE(bar->isItemVisible(item));
-    EXPECT_EQ(picker->itemCount(), 0);
+    EXPECT_EQ(menu->actions().size(), 0);
 
     ASSERT_TRUE(scene.documents.setCurrent(ability_doc));
     EXPECT_TRUE(bar->isItemVisible(item));
@@ -312,14 +404,14 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
     scene.host.setFloating(*ability_doc, true);
     ASSERT_TRUE(scene.host.isFloating(*ability_doc));
     EXPECT_TRUE(bar->isItemVisible(item));
-    EXPECT_EQ(picker->currentId(), vn::String(u8"three"));
+    EXPECT_EQ(activeAction(menu)->text(), QStringLiteral("Three"));
     scene.host.setFloating(*ability_doc, false);
     EXPECT_TRUE(bar->isItemVisible(item));
 
     // Closing the current view announces null before destroying it; the presenter releases it and hides.
     ASSERT_TRUE(scene.documents.close(ability_doc).isClosed());
     EXPECT_FALSE(bar->isItemVisible(item));
-    EXPECT_EQ(picker->itemCount(), 0);
+    EXPECT_EQ(menu->actions().size(), 0);
     EXPECT_EQ(scene.documents.current(), plain_doc);
 
     // A fresh document reflects its own default domain (per-view state, not a remembered global preference).
@@ -327,14 +419,13 @@ TEST(SelectionStatusPresenterTest, FollowsTheCurrentViewAndMirrorsBothDirections
     ASSERT_NE(second_ability, nullptr);
     ASSERT_TRUE(scene.documents.setCurrent(second_ability));
     EXPECT_TRUE(bar->isItemVisible(item));
-    EXPECT_EQ(picker->itemCount(), 3);
-    EXPECT_EQ(picker->currentId(), vn::String(u8"one"));
+    ASSERT_EQ(menu->actions().size(), 3);
+    EXPECT_EQ(activeAction(menu)->text(), QStringLiteral("One"));
     EXPECT_FALSE(second_ability->isDirty());
 
     // Unload path: the shell withdraws by provider before deleting the presenter wrappers.
     EXPECT_EQ(bar->removeItems(u8"app_shell"), 1);
     EXPECT_EQ(selectionItem(*bar), nullptr);
-    picker_connection.disconnect();
     presenter.reset();
     EXPECT_EQ(bar->numItems(), 0);
 }
@@ -351,6 +442,7 @@ TEST(SelectionStatusPresenterTest, BindsAnAlreadyCurrentViewThroughTheInitialRea
     auto* view = dynamic_cast<AbilityView*>(scene.host.currentView());
     ASSERT_NE(view, nullptr);
     ASSERT_TRUE(view->setActiveSelectionDomain(u8"two"));
+    view->setSummary(u8"left");
 
     auto presenter = std::make_unique<app_shell::SelectionStatusPresenter>(scene.window, &scene.host);
     auto* bar      = scene.window.statusBar();
@@ -358,14 +450,20 @@ TEST(SelectionStatusPresenterTest, BindsAnAlreadyCurrentViewThroughTheInitialRea
     auto* item = selectionItem(*bar);
     ASSERT_NE(item, nullptr);
     EXPECT_TRUE(bar->isItemVisible(item));
-    auto* picker = pickerOf(item);
-    ASSERT_NE(picker, nullptr);
-    EXPECT_EQ(picker->itemCount(), 3);
-    EXPECT_EQ(picker->currentId(), vn::String(u8"two"));
+    auto* menu    = modeMenuOf(item);
+    auto* summary = summaryLabelOf(item);
+    ASSERT_NE(menu, nullptr);
+    ASSERT_NE(summary, nullptr);
+    ASSERT_EQ(menu->actions().size(), 3);
+    EXPECT_EQ(activeAction(menu)->text(), QStringLiteral("Two"));
+    EXPECT_FALSE(summary->isHidden());
+    EXPECT_EQ(summary->text(), QStringLiteral("left"));
 
     // Live updates still follow after the initial bind.
     EXPECT_TRUE(view->setActiveSelectionDomain(u8"three"));
-    EXPECT_EQ(picker->currentId(), vn::String(u8"three"));
+    EXPECT_EQ(activeAction(menu)->text(), QStringLiteral("Three"));
+    view->setSummary(u8"right");
+    EXPECT_EQ(summary->text(), QStringLiteral("right"));
 }
 
 TEST(SelectionStatusPresenterTest, OutlivesItsWindowWithoutTouchingTheDeadStatusBar)
@@ -384,5 +482,27 @@ TEST(SelectionStatusPresenterTest, OutlivesItsWindowWithoutTouchingTheDeadStatus
 
     // The host, view and window are gone (a host may tear its window down before unloading the plugin). The
     // presenter's item container died with the status bar; destroying the wrapper and its subscriptions must be inert.
+    presenter.reset();
+}
+
+TEST(SelectionStatusPresenterTest, DestroyingTheWindowAfterExternalRemovalIsSafe)
+{
+    std::unique_ptr<app_shell::SelectionStatusPresenter> presenter;
+    {
+        PresenterScene scene;
+        Document*     document = openDocument(scene.documents, kAbilityType, u8"removed-then-closed");
+        ASSERT_NE(document, nullptr);
+        ASSERT_TRUE(scene.documents.setCurrent(document));
+
+        presenter = std::make_unique<app_shell::SelectionStatusPresenter>(scene.window, &scene.host);
+        auto* bar = scene.window.statusBar();
+        ASSERT_NE(bar, nullptr);
+        ASSERT_EQ(bar->removeItems(u8"app_shell"), 1);
+        EXPECT_EQ(selectionItem(*bar), nullptr);
+
+        // The item wrapper still owns its unparented container, while the window and status bar wrapper then die;
+        // presenter teardown must not dereference the borrowed status bar.
+    }
+
     presenter.reset();
 }

@@ -48,6 +48,7 @@ class BrepInfoPanel : public vn::appfw::gui::Control {
         parts_label_     = new QLabel(root);
         bodies_label_    = new QLabel(root);
         faces_label_     = new QLabel(root);
+        edges_label_     = new QLabel(root);
         triangles_label_ = new QLabel(root);
 
         int row = 0;
@@ -56,6 +57,7 @@ class BrepInfoPanel : public vn::appfw::gui::Control {
         addRow(root, layout, row, vn::appfw::translate("brepstudio", "Parts"), parts_label_);
         addRow(root, layout, row, vn::appfw::translate("brepstudio", "Bodies"), bodies_label_);
         addRow(root, layout, row, vn::appfw::translate("brepstudio", "Faces"), faces_label_);
+        addRow(root, layout, row, vn::appfw::translate("brepstudio", "Edges"), edges_label_);
         addRow(root, layout, row, vn::appfw::translate("brepstudio", "Triangles"), triangles_label_);
         layout->setRowStretch(row, 1);
 
@@ -121,6 +123,12 @@ class BrepInfoPanel : public vn::appfw::gui::Control {
         return faces_label_->text();
     }
 
+    /// @return Edges label text.
+    QString edgesText() const
+    {
+        return edges_label_->text();
+    }
+
     /// @return Triangles label text.
     QString trianglesText() const
     {
@@ -146,6 +154,8 @@ class BrepInfoPanel : public vn::appfw::gui::Control {
                                                : none);
         faces_label_->setText(brep != nullptr ? QString::number(static_cast<qulonglong>(brep->faceCount()))
                                               : none);
+        edges_label_->setText(brep != nullptr ? QString::number(static_cast<qulonglong>(brep->edgeCount()))
+                                              : none);
         triangles_label_->setText(brep != nullptr ? QString::number(static_cast<qulonglong>(brep->triangleCount()))
                                                   : none);
     }
@@ -158,6 +168,7 @@ class BrepInfoPanel : public vn::appfw::gui::Control {
         parts_label_->setText(none);
         bodies_label_->setText(none);
         faces_label_->setText(none);
+        edges_label_->setText(none);
         triangles_label_->setText(none);
     }
 
@@ -191,6 +202,7 @@ class BrepInfoPanel : public vn::appfw::gui::Control {
     QLabel*                     parts_label_ = nullptr;
     QLabel*                     bodies_label_ = nullptr;
     QLabel*                     faces_label_ = nullptr;
+    QLabel*                     edges_label_ = nullptr;
     QLabel*                     triangles_label_ = nullptr;
     vn::appfw::Document*        document_ = nullptr;
     std::vector<vn::Connection> connections_;

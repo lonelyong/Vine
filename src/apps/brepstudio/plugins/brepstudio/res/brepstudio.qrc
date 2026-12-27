@@ -7,5 +7,9 @@
         <file alias="modify.svg">icons/modify.svg</file>
         <file alias="frame.svg">icons/frame.svg</file>
         <file alias="export.svg">icons/export.svg</file>
+        <file alias="select_body.svg">icons/select_body.svg</file>
+        <file alias="select_edge.svg">icons/select_edge.svg</file>
+        <file alias="select_face.svg">icons/select_face.svg</file>
+        <file alias="select_part.svg">icons/select_part.svg</file>
     </qresource>
 </RCC>

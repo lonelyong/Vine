@@ -52,6 +52,10 @@
         <translation>面数</translation>
     </message>
     <message>
+        <source>Edges</source>
+        <translation>边数</translation>
+    </message>
+    <message>
         <source>Triangles</source>
         <translation>三角形数</translation>
     </message>
@@ -104,14 +108,6 @@
         <translation>面</translation>
     </message>
     <message>
-        <source>Vertex</source>
-        <translation>顶点</translation>
-    </message>
-    <message>
-        <source>Shell</source>
-        <translation>壳面</translation>
-    </message>
-    <message>
         <source>Frame</source>
         <translation>对准</translation>
     </message>
@@ -148,10 +144,6 @@
         <translation>没有可撤销的操作</translation>
     </message>
     <message>
-        <source>Pick</source>
-        <translation>拾取</translation>
-    </message>
-    <message>
         <source>Redo</source>
         <translation>重做</translation>
     </message>
@@ -170,10 +162,6 @@
     <message>
         <source>Select faces of one body at a time</source>
         <translation>一次只能选择一个实体的面</translation>
-    </message>
-    <message>
-        <source>Selected</source>
-        <translation>选中</translation>
     </message>
     <message>
         <source>The application is not ready</source>
@@ -196,11 +184,11 @@
         <translation>该文档不是从文件打开的，没有可重载的来源</translation>
     </message>
     <message>
-        <source>This document's source cannot be read</source>
+        <source>This document&apos;s source cannot be read</source>
         <translation>无法读取该文档的来源</translation>
     </message>
     <message>
-        <source>This document's source cannot be read: no readable format for the file name</source>
+        <source>This document&apos;s source cannot be read: no readable format for the file name</source>
         <translation>无法读取该文档的来源：没有可处理该文件名的可读格式</translation>
     </message>
     <message>
@@ -210,10 +198,6 @@
     <message>
         <source>Undo the last B-rep edit</source>
         <translation>撤销上一次 B-Rep 编辑</translation>
-    </message>
-    <message>
-        <source>— (nothing selected)</source>
-        <translation>—（未选中任何对象）</translation>
     </message>
     <message>
         <source>face selected</source>

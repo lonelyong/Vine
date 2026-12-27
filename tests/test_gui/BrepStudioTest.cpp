@@ -11,7 +11,9 @@
 #include <utility>
 #include <vector>
 
+#include <QLabel>
 #include <QString>
+#include <QWidget>
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
@@ -66,6 +68,12 @@ namespace
 {
 
 using namespace brepstudio;
+
+QString summaryText(const BrepRenderView& view)
+{
+    const vn::String summary = view.selectionSummary();
+    return QString::fromUtf8(reinterpret_cast<const char*>(summary.data()), static_cast<int>(summary.size()));
+}
 
 struct BoxScene {
     vn::sptr<const vn::brep::Assembly>       assembly;
@@ -588,8 +596,8 @@ TEST(BrepStudioTest, MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSe
     EXPECT_TRUE(panel.rowSelected(1));
     EXPECT_FALSE(panel.rowSelected(2)) << "body rows are not independent occurrence selections";
     EXPECT_TRUE(panel.rowSelected(3));
-    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("2 / 2 parts selected")))
-      << panel.selectedText().toStdString();
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("2 / 2 parts selected")))
+      << summaryText(*fixture.view_).toStdString();
     EXPECT_TRUE(fixture.view_->frameOccurrences(fixture.view_->selectedOccurrences()));
 
     fixture.view_->setNodeVisible(first, false);
@@ -598,7 +606,7 @@ TEST(BrepStudioTest, MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSe
       << "hiding an occurrence prunes its occurrence selection";
     EXPECT_FALSE(panel.rowSelected(1));
     EXPECT_TRUE(panel.rowSelected(3));
-    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("second"))) << panel.selectedText().toStdString();
+    EXPECT_EQ(summaryText(*fixture.view_), QStringLiteral("second"));
 
     fixture.view_->setNodeVisible(first, true);
     panel.clickRow(1);
@@ -622,8 +630,8 @@ TEST(BrepStudioTest, MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSe
     BrepStudioFixture::selectAll(*fixture.view_);
     ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 2u)
       << "Ctrl+A in Occurrence domain selects every visible part instance";
-    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("2 / 2 parts selected")))
-      << panel.selectedText().toStdString();
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("2 / 2 parts selected")))
+      << summaryText(*fixture.view_).toStdString();
     EXPECT_EQ(BrepStudioFixture::warmGeometries(*fixture.scene_view_->scene()), 2)
       << "every selected occurrence highlights its projected leaves";
 
@@ -697,6 +705,8 @@ TEST(BrepStudioTest, DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedEleme
     EXPECT_EQ(panel.partsText(), QStringLiteral("2"));
     EXPECT_EQ(panel.bodiesText(), QStringLiteral("2"));
     EXPECT_EQ(panel.facesText(), QStringLiteral("12"));
+    EXPECT_EQ(panel.edgesText(), QStringLiteral("24"));
+    EXPECT_EQ(panel.edgesText(), QString::number(static_cast<qulonglong>(document->edgeCount())));
     EXPECT_EQ(panel.trianglesText(), QStringLiteral("24"));
 }
 
@@ -985,7 +995,7 @@ TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
     EXPECT_EQ(framed.status(), vn::appfw::CommandStatus::Success);
 }
 
-TEST(BrepStudioTest, StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements)
+TEST(BrepStudioTest, StructurePanelShowsTreeSelectionAndHidesElements)
 {
     BrepStudioFixture fixture;
     BrepDocument* document = fixture.open(makeBoxScene(2));
@@ -1006,14 +1016,15 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionDomainReadoutAndHidesElemen
     EXPECT_EQ(panel.rowText(4), QStringLiteral("box body"));
     EXPECT_EQ(panel.rowKind(4), QStringLiteral("Body"));
     EXPECT_FALSE(panel.rowChecked(2)) << "a shared body row has no independent placement visibility checkbox";
-    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Face"));
+    EXPECT_EQ(summaryText(*fixture.view_), QString()) << "nothing selected reads as an empty summary";
+
+    // The structure panel has no selection/domain readout; the view ability supplies the summary.
+    EXPECT_EQ(panel.impl<QWidget>()->findChild<QLabel*>(QStringLiteral("selectionSummary")), nullptr);
 
     fixture.view_->setActiveDomain(SelectionDomain::Occurrence);
     EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Occurrence);
-    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Part"));
     fixture.view_->setActiveDomain(SelectionDomain::Face);
     EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Face);
-    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Face"));
 
     panel.clickRow(2);
     EXPECT_TRUE(fixture.view_->selectedOccurrences().empty());
@@ -1023,28 +1034,36 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionDomainReadoutAndHidesElemen
     EXPECT_EQ(fixture.view_->selection().selectedBodies().front(), expected_body)
       << "a body row selects the placed body, not its owning part occurrence";
     EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Body);
-    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Body"));
     EXPECT_FALSE(panel.rowSelected(1));
     EXPECT_TRUE(panel.rowSelected(2));
-    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 2 bodies selected")))
-      << panel.selectedText().toStdString();
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("1 / 2 bodies selected")))
+      << summaryText(*fixture.view_).toStdString();
     fixture.view_->setActiveDomain(SelectionDomain::Face);
-    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Face"));
+    EXPECT_EQ(summaryText(*fixture.view_), QString()) << "switching exclusive groups clears body selection";
 
     const auto face = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
     ASSERT_TRUE(face.has_value());
+    int summary_events = 0;
+    auto summary_connection = fixture.view_->selectionSummaryChanged.connect(
+      [&summary_events](vn::appfw::gui::SelectionSummary&, vn::EventArgs&) { ++summary_events; });
     fixture.view_->selectElement(*face, SelectionMode::Replace);
-    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 12 faces selected"))) << panel.selectedText().toStdString();
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("1 / 12 faces selected")))
+      << summaryText(*fixture.view_).toStdString();
+    EXPECT_EQ(summary_events, 1) << "a displayed summary change raises one event";
 
     BrepStudioFixture::selectAll(*fixture.view_);
     EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 12u);
-    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("12 / 12 faces selected"))) << panel.selectedText().toStdString();
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("12 / 12 faces selected")))
+      << summaryText(*fixture.view_).toStdString();
+    EXPECT_EQ(summary_events, 2);
 
     panel.toggleRow(1, false);
     EXPECT_FALSE(fixture.view_->isNodeVisible(BrepStudioFixture::nodePath(1u)));
     EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 6u)
       << "hiding an instance drops its hidden face addresses";
-    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("6 / 12 faces selected"))) << panel.selectedText().toStdString();
+    EXPECT_TRUE(summaryText(*fixture.view_).contains(QStringLiteral("6 / 12 faces selected")))
+      << summaryText(*fixture.view_).toStdString();
+    EXPECT_EQ(summary_events, 3) << "content pruning updates the summary once";
 }
 
 TEST(BrepStudioTest, ReloadDocumentReplacesContentOrLeavesItUnchanged)
@@ -1358,6 +1377,9 @@ TEST(SelectionDomainsTest, BrepViewOffersOrderedOptionsAndAnnouncesActiveDomain)
     EXPECT_EQ(options[1].label, vn::appfw::translate("brepstudio", "Face"));
     EXPECT_EQ(options[2].label, vn::appfw::translate("brepstudio", "Edge"));
     EXPECT_EQ(options[3].label, vn::appfw::translate("brepstudio", "Body"));
+    for (const vn::appfw::gui::SelectionDomainOption& option : options) {
+        EXPECT_FALSE(option.icon.isNull()) << "every offered domain carries its picker icon";
+    }
 
     // First non-empty display switches from Occurrence to Face, and the ability reports that offered id.
     EXPECT_EQ(ability->activeSelectionDomain(), vn::String(u8"face"));

@@ -58,7 +58,8 @@ two-zone geometry.
   content is one explicit child of the item (mirroring `BackstagePage::setBody()`).
 - The framework's progress cluster is an ordinary registered item with a stable id, the `Activity` role, the left
   side and the `appfw` provider.
-- One look: flat palette-driven chrome, compact items, no size grip, a hairline separator.
+- One look: flat palette-driven chrome, a stable fixed row height, padded vertically centred item cells, a compact
+  progress cluster with palette-driven glyphs, no size grip, a hairline separator.
 
 ### 1.3 Non-goals
 
@@ -134,11 +135,12 @@ registered left-side item.**
   directly to a `QStatusBar` or pass a `Control*` with no item record is what forced the old API to borrow
   `Control::name()` as metadata. An item that needs several controls builds them inside one content `Control`.
 - **Boundary**: while added, the bar's native widget owns the item container (Qt parent) and destroys it with the
-  window; the container owns the installed content's native widget. The container has a zero-margin layout holding
-  the content, derives its size from the content's size hint and imposes no height of its own (`2.9`). The item
-  wrapper is caller-owned and must not be deleted while added; after `removeItem()` it owns the container again.
-  Content wrapper lifetime is the caller's and it is deleted after the item wrapper (as `BackstagePage` states for
-  its body).
+  window; the container owns the installed content's native widget. The container is the framework's item cell:
+  a layout with 6 px horizontal padding and zero vertical inset holds the content, centres it vertically
+  (`Qt::AlignVCenter`), derives its width from the content's size hint and imposes no row height of its own (`2.9`).
+  The item wrapper is caller-owned and must not be deleted while added; after `removeItem()` it owns the container
+  again. Content wrapper lifetime is the caller's and it is deleted after the item wrapper (as `BackstagePage` states
+  for its body).
 
 ### 2.4 Placement resolves order; anchors are one-directional and side-local (G1, G3, G9, G11)
 
@@ -209,8 +211,9 @@ registered left-side item.**
   `appfw.statusbar.progress`, role `Activity`, side `Left`, provider `appfw`, installs the presenter as its content
   and registers it with `append()`. `GuiApplication::progressPresenter()` keeps returning the borrowed presenter for
   the shell's `tasksRequested` connection. `GuiApplication` owns the item and presenter wrappers and releases them
-  after the bar no longer holds the item (`2.10`). The item's own layout is unchanged (`2.9`, F3): bar, cancel, background
-  badge, elided stage label; its content and timing remain `appfw-progress.md` 2.6.
+  after the bar no longer holds the item (`2.10`). The item's own layout stays the presenter's (`2.9`, F3): slim
+  progress track, fixed-width percentage readout, close-glyph cancel control, task-glyph background badge, elided
+  stage label; its content and timing remain `appfw-progress.md` 2.6.
 - **Why**: `G1` - the framework uses the same registration road as any contributor and names its own cluster in the
   same vocabulary. `G7` - the progress cluster's presentation stays inside its presenter; the status bar only
   places and owns its container.
@@ -230,18 +233,27 @@ registered left-side item.**
 - **Boundary**: no enablement/checked binding on `StatusBarItem` yet; a content control that needs command display
   state binds it itself or waits for backlog `T3`.
 
-### 2.9 One flat look, palette roles and bounded height (G6, G10, G12)
+### 2.9 One flat look, stable row height and padded item cells (G6, G10, G12)
 
 - **What**: the bar draws a hairline top separator (`rgba(127,127,127,60)`, which reads on light and dark), disables
-  the size grip (a frameless window has no corner to pair it with), and keeps the style's background/text so the
-  theme needs no second rule. Item heights stay at the bar's own row (the progress cluster's readout is about 18 px
-  tall); an item taller than that stretches the whole bar and misaligns the cluster. Progress cluster order is bar,
-  cancel control, background badge, stage label (elided to 260 px, full text in the tooltip); the bar's own text is
-  `%p%` only, the cancel control is a fixed-size `×` with the translated Cancel label in its tooltip, and the stage
-  label is the only resizable element.
+  the size grip (a frameless window has no corner to pair it with), keeps the style's background/text so the theme
+  needs no second rule, and fixes its row height from its font metrics (`font height + 14 px`; 28 px at the default
+  font) rather than from the tallest current item. Adding, hiding, showing or removing an item therefore never
+  resizes the bar or moves the central area below it. Each `StatusBarItem` container keeps 6 px horizontal padding
+  with no vertical inset and centres its content vertically (`Qt::AlignVCenter`); an item's content stays about one
+  row tall and a larger surface belongs in a dock panel or dialog. The progress cluster's order is slim progress
+  track (108 x 10 px, rounded palette-highlight chunk), fixed-width percentage readout beside it, flat close-glyph
+  cancel control (18 x 18 px), compact task-glyph plus count background badge (18 px pill), and stage label last
+  (elided to 260 px, full text in the tooltip). The percentage cell is right-aligned and reserved at a fixed width
+  even while the track is indeterminate (empty), so the controls after it never move when progress starts, stops or
+  changes value; only the stage label changes width. The track hides its own text and shows no percentage over the
+  chunk. The cancel and badge glyphs are painted in the palette's text/disabled colours and re-tint on a theme
+  change; their tooltips and accessible names carry the translated `Cancel operation` / `Background %1` phrases.
 - **Why**: `G6`, `G12` - status bar chrome follows the same palette/separator rules as the Backstage and dock chrome.
-  `G10` - one fixed-size control and one bounded message keep layout cost and jitter bounded.
-- **Boundary**: the order inside the cluster is the presenter's; the bar imposes no item height. A content control
+  `G10` - a fixed row and fixed-width controls keep layout cost and jitter bounded; a separate percentage readout
+  stays legible on a partly filled track, and palette-painted glyphs stay legible across light and dark themes.
+- **Boundary**: the order inside the cluster is the presenter's; the bar owns the row height and the item container
+  owns the horizontal padding/centring. The bar still imposes no per-item height beyond that row. A content control
   that needs a larger surface is a dock panel or a dialog, not a status item.
 
 ### 2.10 Ownership and lifecycle (G4, G10)
@@ -270,7 +282,7 @@ registered left-side item.**
 |---|---|---|---|
 | F1 | Two zones and one logical order | left status zone then right permanent zone; `numItems()`/`itemAt()` walk one order | landed (two zones and logical order; the old raw `addItem(Control*, side)` replaced by F4-F6) |
 | F2 | The progress cluster is an item | `GuiApplication` registers the presenter; the badge seam is unchanged | landed (registered left-side item `appfw.statusbar.progress` with `Activity`/`appfw`) |
-| F3 | The cluster's reading order and look | bar, cancel, badge, message (elided); flat palette styling | landed |
+| F3 | The cluster's reading order and look | slim track, fixed-width percentage, glyph cancel, icon+count badge, message (elided); flat palette styling | landed |
 | F4 | Registered status item | `StatusBarItem` with id, role, side, provider and one content control | landed |
 | F5 | Placement resolution | `StatusBarPlacement` anchors by id/role on one side; role order; fallback and refusal statuses | landed |
 | F6 | Query, visibility and withdrawal | lookup by id/role, logical enumeration, show/hide, remove and removeItems(provider) | landed |
@@ -297,9 +309,11 @@ registered left-side item.**
 
 ### 3.4 F3 The cluster's reading order and look
 
-- **Behaviour**: bar (110 px wide, no text while indeterminate), flat `×` cancel control, background badge, elided
-  stage label; the bar's format is `%p%`; no size grip; hairline top separator; bar and message appear/disappear
-  together and a cluster kept for only the badge or the hide delay shows neither (`appfw-progress.md` 2.6).
+- **Behaviour**: slim progress track (108 x 10 px, no text painted on the chunk), fixed-width percentage readout
+  beside it (blank but space-reserved while indeterminate), flat painted close-glyph cancel control, compact
+  task-glyph plus count background badge, elided stage label last; no size grip; fixed stable row height from font
+  metrics; hairline top separator; bar, percentage and message appear/disappear together and a cluster kept for only
+  the badge or the hide delay shows none of them (`appfw-progress.md` 2.6).
 - **Constraints**: `C8`.
 - **Requirements**: `R7`.
 - **Acceptance**: `T3`.
@@ -403,8 +417,10 @@ includes both, so including it alone suffices.
   `appfw.statusbar.progress`, role `Activity`, side `Left`, provider `appfw`), not through a native `QStatusBar` call.
 - `C7` Logical order is left block followed by right block, each in resolved order; visible native widgets mirror it
   and hidden items stay in the registered list.
-- `C8` Progress cluster order is bar, cancel, badge, stage label; the bar's text is `%p%` alone; the bar stays about
-  110 px, the cancel control is a fixed-size `×`, and only the stage label resizes (elided to 260 px).
+- `C8` Progress cluster order is slim track, percentage readout, cancel control, background badge, stage label; the
+  track paints no text, the percentage readout keeps a fixed width (blank while indeterminate), the cancel control
+  is a fixed-size palette-painted glyph button, the badge is an icon plus count pill, and only the stage label
+  resizes (elided to 260 px).
 - `C9` `StatusBarItem` metadata (`id`, `role`, `side`, `provider`) is read when the item is added; changing it after
   add has no effect on the running entry; the side is fixed until remove/add.
 - `C10` Container/content ownership follows `BackstagePage`'s body rule: the item reparents the content widget, clears
@@ -429,7 +445,7 @@ includes both, so including it alone suffices.
 - `R6` `findItem(id)` returns the item by exact id; `findItem(role)` returns the first match in logical order;
   `None`/empty never match.
 - `R7` The stage label shows the live stage, else the task title; a nested chain reads as a breadcrumb; a change of
-  message length never moves the cancel control.
+  message length, percentage value or indeterminate/determinate state never moves the controls before it.
 - `R8` `removeItems(provider)` removes exactly the items whose provider equals that non-empty string; it leaves
   other providers and all wrappers untouched.
 - `R9` A hidden item remains queryable by id/role and in `numItems()`/`itemAt()`, and reappears at its old position
@@ -535,13 +551,13 @@ includes both, so including it alone suffices.
 
 | # | Criterion | Test case / command |
 |---|---|---|
-| T1 | Items register on two sides in logical order, are found by id/role, duplicates/refusals leave the bar unchanged, and removal hands the container back | `GuiTest.StatusBar_PlacesItemsBySideAndHandsThemBack` (ownership/placement family; extended with the item API) |
+| T1 | Items register on two sides in logical order, are found by id/role, duplicates/refusals leave the bar unchanged, and removal hands the container back; item add/hide/show/remove never changes the fixed row height and content stays vertically centred | `GuiTest.StatusBar_PlacesItemsBySideAndHandsThemBack`, `GuiTest.StatusBar_ItemChangesKeepHeightAndRowAlignmentStable` (ownership/placement family; extended with the item API) |
 | T2 | The application hosts the progress cluster as a registered left-side item with `appfw.statusbar.progress`, `Activity`, `appfw`, and `progressPresenter()` answers it | `GuiTest.StatusBar_HostsProgressClusterAsRegisteredItem` (extended `ProgressPresenterTest.*` cover the presenter itself) |
-| T3 | The bar precedes the controls and the message; a change of message length does not move the cancel control; the bar's text is the percentage alone | `ProgressPresenterTest.PutsTheStageAfterTheBar`; existing presenter cases (`ShowsBarForActiveHostAndHidesAfter`, `CancelButtonRequestsStop`, `BackgroundBadgeReportsItsActivation`) stay green |
+| T3 | The slim track precedes the fixed-width percentage readout, cancel control, badge and message; indeterminate progress reserves the percentage cell blank; a change of message length, percentage value or indeterminate/determinate state does not move the cancel control; cancel is a glyph icon with tooltip and the badge carries an icon plus count | `ProgressPresenterTest.PutsTheStageAfterTheBar`, `ProgressPresenterTest.AHostThatStartsANewScaleShowsBusyAgain`, `ProgressPresenterTest.CancelButtonRequestsStop`, `ProgressPresenterTest.BackgroundBadgeReportsItsActivation`; existing presenter cases (`ShowsBarForActiveHostAndHidesAfter`, `NamesANestedHostByItsTitleUntilItReportsAStage`, `WaitingHostDoesNotShowTheBarAndResumesAfterTheDelay`) stay green |
 | T4 | Placement resolves append role order, before/after id and role on one side, fallback at the item's `append()` position, `AlreadyAdded` returning its index, `MissingContent`/invalid/duplicate refusal, and fixed order after removals | `GuiTest.StatusBar_PlacementResolvesRolesAndAnchorsWithinOneSide` |
 | T5 | A role-bearing appended item sorts by role value on both sides; role-less appended items land at the end and are never moved | `GuiTest.StatusBar_RoleOrderIsLoadOrderIndependent` |
 | T6 | `findItem(id/role)`, `setItemVisible`/`isItemVisible` (default visible; unadded ignored/false), `removeItem`, `removeItems(provider)` behave as specified; hidden items stay queryable, anchorable and at their order and both removals restore wrapper ownership | `GuiTest.StatusBar_QueriesVisibilityAndWithdrawsByProvider` |
-| T7 | `StatusBarItem` content ownership, null/self/no-native refusal and replacement follow the body rule; installed/replaced content is shown in a shown item; no-content add returns `MissingContent`; the item container is parented and destroyed with the bar, wrappers stay alive and removable | `GuiTest.StatusBar_ItemOwnsContainerAndBorrowsContent` |
+| T7 | `StatusBarItem` content ownership, null/self/no-native refusal, 6 px horizontal padding and replacement follow the body rule; installed/replaced content is shown in a shown item and centred in the fixed row; no-content add returns `MissingContent`; the item container is parented and destroyed with the bar, wrappers stay alive and removable | `GuiTest.StatusBar_ItemOwnsContainerAndBorrowsContent`, `GuiTest.StatusBar_ItemChangesKeepHeightAndRowAlignmentStable` |
 
 ## 9. Status and Evolution
 
@@ -550,10 +566,12 @@ includes both, so including it alone suffices.
 Landed: two zones with registered `StatusBarItem` entries, metadata roles/sides/providers, placement resolution
 (`append`, before/after id/role with fallback and fixed refusals), logical-order queries, bar-level visibility and
 provider withdrawal (`F4`-`F6`); the framework progress cluster is the registered left-side
-`appfw.statusbar.progress` item, laid out (bar, cancel, badge, message) and restyled; `showMessage()` honours its
-timeout, the size grip is disabled and the hairline separator is in place. `GuiApplication` owns the progress item
-and presenter wrappers until after the main window and status bar are destroyed. The old raw `Control*` item API is
-gone; the header comments in `ProgressPresenter.hpp` and `StatusBar.hpp` describe the left-side item registration.
+`appfw.statusbar.progress` item, laid out (slim track, fixed-width percentage, glyph cancel, icon+count badge,
+elided message) and restyled; `showMessage()` honours its timeout, the size grip is disabled, the row height is
+fixed from the font metrics, item cells carry horizontal padding and vertical centring, and the hairline separator
+is in place. `GuiApplication` owns the progress item and presenter wrappers until after the main window and status
+bar are destroyed. The old raw `Control*` item API is gone; the header comments in `ProgressPresenter.hpp` and
+`StatusBar.hpp` describe the left-side item registration.
 
 ### 9.2 Known gaps and backlog
 
@@ -579,9 +597,11 @@ gone; the header comments in `ProgressPresenter.hpp` and `StatusBar.hpp` describ
   null item (as the placement overloads of the ribbon/Backstage require) and refuses an item without content with
   `MissingContent` instead of accepting an arbitrary widget.
 - The new registration API and the placed order are a plugin ABI change; it landed as
-  `VN_APPFW_PLUGIN_ABI_VERSION` 53u together with the selection-domain ability and current-view event. `StatusBarSide`
-  keeps its values (`Left`/`Right`) and lives in `Gui.hpp` beside the new `StatusBarItemRole`;
-  `StatusBarItem.hpp` and `StatusBarPlacement.hpp` sit beside `StatusBar.hpp`, which includes both.
+  `VN_APPFW_PLUGIN_ABI_VERSION` 53u together with the selection-domain ability and current-view event. The current
+  plugin ABI is 55u after `SelectionDomainOption` gained its optional `Icon` (54u) and `SelectionSummary` was added
+  (55u, `appfw-selection.md` 9.3); the status bar API itself is unchanged since 53u. `StatusBarSide` keeps its values (`Left`/`Right`) and lives in `Gui.hpp`
+  beside the new `StatusBarItemRole`; `StatusBarItem.hpp` and `StatusBarPlacement.hpp` sit beside `StatusBar.hpp`,
+  which includes both.
 - `ProgressPresenter` keeps its type, accessor and layout; its header comment matches the framework's left-side
   registration.
 

@@ -6,14 +6,23 @@
 #include <stop_token>
 #include <vector>
 
+#include <QColor>
+#include <QEvent>
 #include <QFont>
 #include <QFontMetrics>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
+#include <QPainter>
+#include <QPalette>
+#include <QPixmap>
+#include <QPointF>
+#include <QPen>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QThread>
 #include <QTimer>
+#include <QtGlobal>
 
 #include <vine/Signal.hpp>
 
@@ -35,6 +44,94 @@ constexpr int kHideDelayMs = 300;
 
 /// Widest the stage message draws before it is elided; the message is the cluster's only flexible element.
 constexpr int kStageTextWidthPx = 260;
+
+/// Slim progress track: the percentage is a fixed-width readout beside it, never painted over the chunk.
+constexpr int kProgressBarWidthPx = 108;
+constexpr int kProgressBarHeightPx = 10;
+constexpr int kGlyphButtonSizePx = 18;
+constexpr int kBackgroundBadgeHeightPx = 18;
+constexpr int kBackgroundBadgeMinWidthPx = 34;
+
+/// Small glyphs drawn in the palette's text colour so they stay legible across light and dark themes.
+enum class Glyph
+{
+    Close,
+    Tasks,
+};
+
+/**
+ * @brief Renders one glyph at high resolution into an icon that carries normal and disabled colours.
+ *
+ * @param palette Palette whose text colours draw the two icon modes.
+ * @param glyph   Glyph to draw.
+ * @return The icon; never null.
+ */
+QIcon makeGlyphIcon(const QPalette& palette, const Glyph glyph)
+{
+    constexpr int kGlyphCanvasPx = 64;
+
+    auto render = [glyph](const QColor& color) {
+        QPixmap pixmap(kGlyphCanvasPx, kGlyphCanvasPx);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPen pen(color, 7.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        painter.setPen(pen);
+        if (glyph == Glyph::Close) {
+            painter.drawLine(QPointF(19, 19), QPointF(45, 45));
+            painter.drawLine(QPointF(45, 19), QPointF(19, 45));
+        }
+        else {
+            painter.drawLine(QPointF(26, 17), QPointF(47, 17));
+            painter.drawLine(QPointF(26, 32), QPointF(47, 32));
+            painter.drawLine(QPointF(26, 47), QPointF(47, 47));
+            painter.setBrush(color);
+            painter.setPen(Qt::NoPen);
+            painter.drawEllipse(QPointF(14, 17), 3.5, 3.5);
+            painter.drawEllipse(QPointF(14, 32), 3.5, 3.5);
+            painter.drawEllipse(QPointF(14, 47), 3.5, 3.5);
+        }
+        return pixmap;
+    };
+
+    QIcon icon;
+    icon.addPixmap(render(palette.color(QPalette::WindowText)), QIcon::Normal, QIcon::Off);
+    icon.addPixmap(render(palette.color(QPalette::Disabled, QPalette::WindowText)), QIcon::Disabled, QIcon::Off);
+    return icon;
+}
+
+/**
+ * @brief Flat icon button whose glyph follows the palette (light/dark switches re-tint it).
+ */
+class GlyphButton : public QPushButton {
+  public:
+    GlyphButton(const Glyph glyph, QWidget* parent)
+      : QPushButton(parent)
+      , glyph_(glyph)
+    {
+        setFlat(true);
+        setCursor(Qt::PointingHandCursor);
+        setIconSize(QSize(12, 12));
+        refreshIcon();
+    }
+
+  protected:
+    void changeEvent(QEvent* event) override
+    {
+        QPushButton::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
+            refreshIcon();
+        }
+    }
+
+  private:
+    void refreshIcon()
+    {
+        setIcon(makeGlyphIcon(palette(), glyph_));
+    }
+
+    Glyph glyph_;
+};
 
 /**
  * @brief The words for ONE host on the bar's line: its stage, else the task it was created as, else an ellipsis.
@@ -96,11 +193,12 @@ struct ProgressPresenter::Impl : public ControlData {
     /// Owning presenter, redrawn from the change handler.
     ProgressPresenter* self = nullptr;
 
-    QProgressBar* bar              = nullptr;
-    QLabel*       stage_label     = nullptr;
+    QProgressBar* bar               = nullptr;
+    QLabel*       percent_label     = nullptr;
+    QLabel*       stage_label       = nullptr;
     QPushButton*  background_button = nullptr;
-    QPushButton*  cancel           = nullptr;
-    QTimer*       timer            = nullptr;
+    QPushButton*  cancel            = nullptr;
+    QTimer*       timer             = nullptr;
 
     /// Connection to ProgressHost::changed(); held so it is cancelled with the presenter.
     vn::Connection hosts_changed{};
@@ -155,61 +253,71 @@ ProgressPresenter::ProgressPresenter(QWidget* parent)
     auto* root = impl<QWidget>();
     data->self = this;
 
+    // The status item container supplies the outer horizontal padding; the cluster only spaces its own controls.
     auto* layout = new QHBoxLayout(root);
-    layout->setContentsMargins(6, 0, 6, 0);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
 
-    // The cluster is flat and palette-driven so it reads as one line of the status bar, not as a dialog row: a thin
-    // track with a highlight chunk, hairline colours that survive a light/dark switch, and borderless buttons.
+    // Palette-driven flat chrome: a slim track with a rounded highlight chunk, a fixed-width percentage beside it,
+    // borderless icon buttons and a compact background badge. Neutral translucent greys read on light and dark.
     root->setStyleSheet(
-        QStringLiteral("QProgressBar { border: 1px solid rgba(127, 127, 127, 70); border-radius: 5px;"
-                       " background: rgba(127, 127, 127, 30); text-align: center; }"
-                       "QProgressBar::chunk { border-radius: 4px; background-color: palette(highlight); }"
-                       "QPushButton { border: none; padding: 0px 4px; }"
-                       "QPushButton:hover { background-color: rgba(127, 127, 127, 40); border-radius: 4px; }")
-        );
+      QStringLiteral(
+        "QProgressBar#progressBar { border: 1px solid rgba(127, 127, 127, 70); border-radius: 5px;"
+        " background-color: rgba(127, 127, 127, 28); }"
+        "QProgressBar#progressBar::chunk { border-radius: 4px; background-color: palette(highlight); }"
+        "QLabel#progressPercent, QLabel#progressLabel { color: palette(window-text); }"
+        "QPushButton#progressCancel { border: none; border-radius: 4px; padding: 0; background-color: transparent; }"
+        "QPushButton#progressCancel:hover { background-color: rgba(127, 127, 127, 40); }"
+        "QPushButton#progressCancel:pressed { background-color: rgba(127, 127, 127, 70); }"
+        "QPushButton#progressCancel:disabled { background-color: transparent; }"
+        "QPushButton#progressBackground { border: 1px solid rgba(127, 127, 127, 70); border-radius: 9px;"
+        " padding: 0 6px 0 4px; background-color: rgba(127, 127, 127, 24); color: palette(window-text); }"
+        "QPushButton#progressBackground:hover { background-color: rgba(127, 127, 127, 50); }"
+        "QPushButton#progressBackground:pressed { background-color: rgba(127, 127, 127, 75); }"));
 
-    // THE CONTROLS COME FIRST AND THE MESSAGE LAST: bar, cancel, badge are fixed-width, so the only element whose size
-    // changes - the stage text - sits after all of them and nothing moves when it does. A message in the middle pushed
-    // the cancel button right and left on every stage change; a control must not move under the pointer. The bar's own
-    // text is the percentage alone, so the message is never repeated inside it.
+    // THE CONTROLS COME FIRST AND THE MESSAGE LAST: bar, percent, cancel and badge are fixed-width, so the only
+    // element whose size changes - the stage text - sits after all of them and nothing moves when it does. The
+    // percentage is a separate fixed-width readout beside the slim track: painting text over a partially filled
+    // rounded chunk makes it unreadable, and an indeterminate bar has no percentage to show (the readout stays in
+    // the layout as a blank fixed-width cell so the controls after it never shift).
     data->bar = new QProgressBar(root);
     data->bar->setObjectName(QStringLiteral("progressBar"));
     data->bar->setRange(0, 1000);
-    data->bar->setFixedWidth(110);
-    data->bar->setFixedHeight(16);
+    data->bar->setFixedSize(kProgressBarWidthPx, kProgressBarHeightPx);
     data->bar->setTextVisible(false);
     layout->addWidget(data->bar);
 
-    // A flat "×" with the translated tooltip instead of a text button: it is the same glyph the tab strip and the
-    // config window use for their close affordances, it is language-neutral (the English "Cancel operation" was the
-    // longest text in the cluster) and it keeps the control a fixed, small width. The tooltip and the accessible name
-    // spell the action the way the task list does: it cancels the operation (the whole chain), not one stage.
-    data->cancel = new QPushButton(QStringLiteral("×"), root);
+    data->percent_label = new QLabel(root);
+    data->percent_label->setObjectName(QStringLiteral("progressPercent"));
+    data->percent_label->setFixedWidth(QFontMetrics(data->percent_label->font()).horizontalAdvance(QStringLiteral("100%")) + 2);
+    data->percent_label->setAlignment(Qt::AlignVCenter | Qt::AlignRight);
+    data->percent_label->setTextFormat(Qt::PlainText);
+    layout->addWidget(data->percent_label);
+
+    // A flat painted close glyph with the translated tooltip instead of a text button: the same action affordance
+    // as the tab strip and the config window, language-neutral and fixed-size, with the palette-driven icon re-tinted
+    // on a theme change. The tooltip and accessible name spell the action the task list uses: cancel the operation
+    // (the whole chain), not one stage.
+    data->cancel = new GlyphButton(Glyph::Close, root);
     data->cancel->setObjectName(QStringLiteral("progressCancel"));
     data->cancel->setToolTip(translate("appfw", "Cancel operation"));
     data->cancel->setAccessibleName(translate("appfw", "Cancel operation"));
-    data->cancel->setFlat(true);
-    data->cancel->setCursor(Qt::PointingHandCursor);
-    data->cancel->setFixedSize(20, 18);
-    QFont glyph = data->cancel->font();
-    glyph.setPointSizeF(glyph.pointSizeF() + 1.5);
-    data->cancel->setFont(glyph);
+    data->cancel->setFixedSize(kGlyphButtonSizePx, kGlyphButtonSizePx);
+    data->cancel->setIconSize(QSize(13, 13));
     layout->addWidget(data->cancel);
 
-    data->background_button = new QPushButton(root);
+    data->background_button = new GlyphButton(Glyph::Tasks, root);
     data->background_button->setObjectName(QStringLiteral("progressBackground"));
     data->background_button->setVisible(false);
-    // A badge, not a command button: flat, frameless, and it only SAYS how many operations run beside the bar.
-    // Clicking it asks the shell for the list that names them (tasks_requested), which is why it is a button at all.
-    data->background_button->setFlat(true);
-    data->background_button->setCursor(Qt::PointingHandCursor);
+    data->background_button->setFixedHeight(kBackgroundBadgeHeightPx);
+    data->background_button->setMinimumWidth(kBackgroundBadgeMinWidthPx);
     layout->addWidget(data->background_button);
 
     data->stage_label = new QLabel(root);
     data->stage_label->setObjectName(QStringLiteral("progressLabel"));
     data->stage_label->setMaximumWidth(kStageTextWidthPx);
     data->stage_label->setVisible(false);
+    data->stage_label->setTextFormat(Qt::PlainText);
     layout->addWidget(data->stage_label);
 
     // The wrapper is not a QObject, so signal contexts use the native widget.
@@ -296,6 +404,7 @@ void ProgressPresenter::refresh()
     // button for a background-only cluster); the widget state here is a function of the view and the show gate, never a
     // memory. Hidden fields are written too, so nothing stale is left behind for the next appearance.
     data->bar->setVisible(bar_shown);
+    data->percent_label->setVisible(bar_shown);
     data->cancel->setVisible(bar_shown);
     data->stage_label->setVisible(bar_shown);
     // A requested stop is visible at once: the cancel control goes inert and the line says "Cancelling…" until the
@@ -319,16 +428,16 @@ void ProgressPresenter::refresh()
         // as well (appfw-progress.md N5). A remembered "has reported" flag would keep a determinate 0 % after the same
         // host restarted its scale - the state that means "busy" again.
         if (fg.position > 0.0) {
+            const int value = qBound(0, static_cast<int>(fg.position * 1000.0), 1000);
             data->bar->setRange(0, 1000);
-            data->bar->setValue(static_cast<int>(fg.position * 1000));
-            data->bar->setTextVisible(true);
-            // The percentage alone: the stage message is the label right after the bar, so the bar never repeats it.
-            data->bar->setFormat(QStringLiteral("%p%"));
+            data->bar->setValue(value);
+            data->percent_label->setText(QStringLiteral("%1%").arg(qRound(value / 10.0)));
         }
         else {
-            // No progress reported yet: show an indeterminate busy bar.
+            // No progress reported yet: show an indeterminate busy bar with an empty (reserved) percent cell.
             data->bar->setRange(0, 0);
-            data->bar->setTextVisible(false);
+            data->bar->setValue(0);
+            data->percent_label->clear();
         }
     }
     else {
@@ -337,13 +446,25 @@ void ProgressPresenter::refresh()
         data->bar->setRange(0, 0);
         data->bar->setValue(0);
         data->bar->setTextVisible(false);
+        data->percent_label->clear();
     }
 
-    // Background activity badge (parallel tasks running alongside). Its count comes from the same view as the chain.
+    // Background activity badge (parallel tasks running alongside). Its count comes from the same view as the chain;
+    // the glyph and number stay compact and the translated phrase remains the tooltip/accessibility text.
     const std::size_t bg_count    = view.backgroundCount();
     const bool        badge_shown = bg_count > 0;
     data->background_button->setVisible(badge_shown);
-    data->background_button->setText(badge_shown ? translate("appfw", "Background %1").arg(static_cast<int>(bg_count)) : QString());
+    if (badge_shown) {
+        const QString description = translate("appfw", "Background %1").arg(static_cast<int>(bg_count));
+        data->background_button->setText(QString::number(bg_count));
+        data->background_button->setToolTip(description);
+        data->background_button->setAccessibleName(description);
+    }
+    else {
+        data->background_button->setText(QString());
+        data->background_button->setToolTip(QString());
+        data->background_button->setAccessibleName(QString());
+    }
 
     // Overall visibility: foreground bar past the threshold, or background
     // activity; hide shortly after everything drains.

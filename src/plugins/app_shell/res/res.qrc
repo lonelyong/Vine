@@ -22,5 +22,6 @@
         <file alias="show_help.svg">icons/show_help.svg</file>
         <file alias="show_plugins.svg">icons/show_plugins.svg</file>
         <file alias="show_tasks.svg">icons/show_tasks.svg</file>
+        <file alias="select_mode.svg">icons/select_mode.svg</file>
     </qresource>
 </RCC>

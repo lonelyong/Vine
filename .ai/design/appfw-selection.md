@@ -2,8 +2,8 @@
 
 > **Status**: current (domain-agnostic selection mechanics in `appfw/Selection.hpp`; BrepStudio and MeshStudio
 > migrated to the shared modes, domain layout/state machine, deterministic sets and change delta; RobotStudio's
-> single-object selection remains its own view state until multi-selection `RS2`; the selection-domain view ability
-> and its shared status presenter in 2.10-2.11 are landed, see 9.1/9.3)
+> single-object selection remains its own view state until multi-selection `RS2`; the selection-domain view ability,
+> its selection-summary ability and the shared status presenter in 2.10-2.11 are landed, see 9.1/9.3)
 > **Last verified**: 2026-12-27
 > **Scope**: the domain-agnostic selection vocabulary and mechanics in `vn::appfw`: `SelectionMode` and modifier
 > mapping, selection domains and retention groups, the active-domain state machine, deterministic sparse/dense
@@ -13,6 +13,7 @@
 > selection identities and domains (`brep-source.md` 2.4, `brepstudio.md` 2.4, `meshstudio-editing.md` 2.1),
 > documents/undo, and commands.
 > **Sources**: `src/fw/appfw/sdk/vine/appfw/Selection.hpp`,
+> `src/fw/appfw/sdk/vine/appfw/gui/SelectionSummary.hpp`,
 > `src/apps/brepstudio/plugins/brepstudio/src/BrepElements.hpp`,
 > `src/apps/brepstudio/plugins/brepstudio/src/BrepRenderView.hpp`,
 > `src/apps/brepstudio/plugins/brepstudio/src/BrepStructurePanel.hpp`,
@@ -65,7 +66,9 @@ identities and views.
 - Selection stays view state: never saved, never dirtying a document, never living on `models::Model`/`BrepShape`/
   `graphics::Geometry`; product views map change values to their existing signals.
 - One view ability for offering, reading and switching a view's selection domains, with one ordered option table per
-  product and one shared status presenter; no product domain enum crosses the framework boundary.
+  product, and a second small view ability for the active selection's display summary; one shared status presenter
+  shows an icon-only mode button with a popup option list and the selection summary beside it. No product domain enum
+  crosses the framework boundary, and the structure panels carry no selection/domain readout.
 
 ### 1.3 Non-goals
 
@@ -254,9 +257,12 @@ flowchart LR
   `gui::SelectionDomains` (the same interface-not-taxonomy rule as `gui::View3D`,
   `../decisions/ADR-2026-11-29-view-abilities-are-interfaces.md`). Its declaration lives in `SelectionDomains.hpp` <!-- drift-ok -->
   in the shared GUI SDK, with its key function (`~SelectionDomains()`) in appfw's gui library:
-  - `struct SelectionDomainOption { String id; String label; }`: one offered domain's presentation facts. `id` is a
-    non-empty ASCII product-local identity (stable for the view) and `label` is the product's translated display
-    text. No product offers a domain icon today; adding one is an ABI addition when a consumer exists (`G8`).
+  - `struct SelectionDomainOption { String id; String label; Icon icon; }`: one offered domain's presentation
+    facts. `id` is a non-empty ASCII product-local identity (stable for the view), `label` is the product's
+    translated display text, and `icon` is the optional presentation glyph for the mode button/popup entry (null
+    means text-only/fallback glyph). The shared status presenter is the icon consumer (`2.11`); like labels, icons
+    are presentation and never an identity or lookup key. The struct's layout is part of the cross-plugin ABI
+    (54u).
   - `virtual std::span<const SelectionDomainOption> selectionDomains() const = 0`: the view's ordered offered table,
     borrowed and valid for the view's lifetime. Only user-offerable domains are listed; internal enum values
     (BrepStudio's `Vertex`/`Shell` today) stay out until the product chooses to offer them. Offered ids are unique
@@ -272,21 +278,27 @@ flowchart LR
     click whose `SelectionDomainState` transition switches domains, a view API, the status presenter, a command or
     the view's first scene build. It carries no payload; handlers re-read `activeSelectionDomain()`. The event lives
     on the ability, not duplicated as one per product view.
-- The product keeps ONE ordered option table for its view; `selectionDomains()` returns it and the view's keyboard
-  mapping and structure readout read the same table while the status presenter reads it through the ability. A
-  product view's typed state keeps `activeDomain()` / `setActiveDomain(SelectionDomain)`; the ability owns the
-  string-id spellings `activeSelectionDomain()` / `setActiveSelectionDomain(const String&)` (the getters cannot
-  share a name with different return types). Keys
-  `1`..`N` select the Nth offered option, so table order is also shortcut order. BrepStudio's offered table is
-  `part` (`Occurrence`), `face`, `edge`, `body` (labels `Part`, `Face`, `Edge`, `Body`); MeshStudio's is
-  `node`, `triangle` (labels `Node`, `Triangle`). The structure readout reads the same table for offered domains and
-  may use its product-owned text for an internal unoffered active domain. The active-domain default remains
-  product-owned (BrepStudio chooses `face` after its first non-empty display; MeshStudio starts at `node`).
-  MeshStudio's product-specific `activeSelectionDomainChanged` signal is retired: the ability event is the one
-  active-domain notification, and its structure panel/listeners use it (or the broad `selectionChanged` for readout
-  refresh).
+- **One separate summary ability for the status bar**: a view that has selectable content derives
+  `gui::SelectionSummary` (`SelectionSummary.hpp`, key function in appfw's gui library):
+  `virtual String selectionSummary() const = 0` returns a product-translated, already-formatted display summary of
+  the active selection (a selected occurrence/node name, or `selected / total <noun> selected`), or an empty string
+  when nothing is selected / the active domain is unoffered / no document exists. `Event<SelectionSummary,
+  EventArgs> selectionSummaryChanged` fires once after any selection, active-domain or content change that changes
+  the displayed text; it carries no payload. Selection sets, keys, element identities, counts and highlight state
+  stay product-owned - only presentation text crosses this seam (G13). The products compute and cache the summary
+  in the view (the single owner of selection and totals); the structure panels no longer compute or display it.
+- The product keeps ONE ordered option table for its view; `selectionDomains()` returns it, and the view's keyboard
+  mapping reads the same table while the status presenter reads it through the ability. A product view's typed
+  state keeps `activeDomain()` / `setActiveDomain(SelectionDomain)`; the ability owns the string-id spellings
+  `activeSelectionDomain()` / `setActiveSelectionDomain(const String&)` (the getters cannot share a name with
+  different return types). Keys `1`..`N` select the Nth offered option, so table order is also shortcut order.
+  BrepStudio's offered table is `part` (`Occurrence`), `face`, `edge`, `body` (labels `Part`, `Face`, `Edge`,
+  `Body`, each with its own picker icon); MeshStudio's is `node`, `triangle` (labels `Node`, `Triangle`, each with
+  its own picker icon). The active-domain default remains product-owned (BrepStudio chooses `face` after its first
+  non-empty display; MeshStudio starts at `node`). MeshStudio's product-specific `activeSelectionDomainChanged`
+  signal is retired: the ability event is the one active-domain notification.
 - **Why**: `G1` - two products share selection mechanics and previously each exposed its own domain list, combo and
-  change signal; an ability with one option table removes the duplicate UI sync and keeps keys and readout from
+  change signal; an ability with one option table removes the duplicate UI sync and keeps keys and status presentation from
   drifting when an option is added, and one event prevents a second notification for the same fact. `G4` - callers
   address domains by stable id, not enum ordinals from another plugin, and read a span/ids with explicit lifetimes.
   `G9` - a product (or a future RobotStudio selection domain) adds options and derives the ability without changing
@@ -305,12 +317,17 @@ flowchart LR
 
 - **What**: the shared shell (`app_shell`) owns one `SelectionStatusPresenter`. It registers one right-side
   `StatusBarItem` on the shell window's `statusBar()` with id `app_shell.statusbar.selection`, role
-  `StatusBarItemRole::Document` and provider `app_shell` (`appfw-status-bar.md` F4-F6); its content is the framework's
-  mirror-safe value picker (`RibbonComboBox`: label + stable id entries, user-pick event only, programmatic mirror
-  writes silent). The item registers hidden and is shown only when a bind finds options. The picker carries a
-  translated tooltip naming the control (`app_shell` context) and a fixed minimum width so changing the selected
-  label never moves its neighbours. The presenter owns the item wrapper and picker wrapper; app_shell's unload
-  withdraws its status items with `removeItems("app_shell")` before the presenter deletes them.
+  `StatusBarItemRole::Document` and provider `app_shell` (`appfw-status-bar.md` F4-F6). Its content is a compact
+  composite widget: an **icon-only mode button** (22 x 22 px, flat transparent chrome until hovered/focused/open)
+  whose click opens a `QMenu` popup list of the view's offered options (option icon, translated label, check mark on
+  the active entry), followed by a **selection-summary label** supplied by `SelectionSummary::selectionSummary()`
+  and hidden while the summary is empty. The item registers hidden and is shown only when a bind finds both a
+  `SelectionDomains` ability with at least one option (the button is the mode switcher; the summary label may be
+  empty). The button shows the active option's icon (or a neutral fallback glyph when the active option has no icon
+  or the active id is empty), a tooltip/accessibility name built from the translated `What a click selects` phrase
+  and the active label, and option icons/labels in the menu. The summary label is single-line plain text, elided at
+  280 px with the full text in its tooltip. The presenter owns the item and composite content wrappers; app_shell's
+  unload withdraws its status items with `removeItems("app_shell")` before the presenter deletes them.
   - The presenter binds the host through `GuiApplication::centralDocumentHost()` and follows
     `CentralDocumentHost::currentViewChanged` (`appfw-document-model.md` 2.15). The event is not replayed: after
     connecting, the presenter reads `currentView()` once and binds that view, so an already-open current document is
@@ -318,39 +335,45 @@ flowchart LR
     absent, the view does not derive the ability or offers no options, it hides the item with `setItemVisible(false)`
     (the item stays registered). A floating document is still the current view, so its item stays shown; every bind
     of a view with options sets the item visible with `setItemVisible(true)`.
-  - On every view switch it disconnects the previous view's ability event before binding the new view (the `closed`
-    order in `appfw-document-model.md` 2.15 lets it release first), repopulates the picker from the new view's
-    ordered options, and reads the active id once immediately rather than waiting for a change event. A view's
-    first-build default (`face` in BrepStudio) is therefore reflected even though it happens during `activate()`;
-    an empty active id (internal unoffered domain) leaves the picker with no selected entry.
-  - A user pick calls the view ability's `setActiveSelectionDomain(id)`. Changes from keys, a selection click, the
-    structure panel or programmatic calls arrive through the ability's `activeSelectionDomainChanged` event and are
-    mirrored into the picker with the silent write, so the two directions cannot loop. A refused setter re-mirrors
-    the ability's current id.
-  - The structure panels have dropped their own selection-domain combo and keep the domain/selection readout; the
-    single product option table and the view ability are the one switch path (the keyboard mapping remains a view
-    shortcut). No selection-domain command or CLI entry is added now (backlog `appfw-selection.md` T1).
-  - The window and document host are borrowed: if the window (with its status bar) is destroyed before the presenter,
-    the item container dies with the bar and the presenter's teardown only releases wrappers and inert subscriptions.
-  - Selection domain remains view state: no document, config or persisted "last domain" value is written; closing a
-    document drops its view state and the next document starts with its product's default; switching between open
-    documents preserves each existing view's active domain.
+  - On every view switch it disconnects the previous view's `SelectionDomains` and `SelectionSummary` subscriptions
+    before binding the new view (the `closed` order in `appfw-document-model.md` 2.15 lets it release first),
+    repopulates the popup actions from the new view's ordered options, and reads the active id and selection summary
+    once immediately rather than waiting for change events. A view's first-build default (`face` in BrepStudio) is
+    therefore reflected even though it happens during `activate()`; an empty active id (internal unoffered domain)
+    leaves no menu entry checked and shows the fallback mode glyph.
+  - A menu action calls the view ability's `setActiveSelectionDomain(id)`. Changes from keys, a selection click or
+    programmatic calls arrive through the ability's `activeSelectionDomainChanged` event and update the active icon,
+    tooltip and checked menu entry. A refused setter re-mirrors the ability's current id so the menu/button never
+    shows a choice the view did not take. `SelectionSummary::selectionSummaryChanged` refreshes the summary label.
+  - The structure panels have dropped their selection-domain and selected-item readouts: the view's abilities and
+    the shared status item are the single presentation of mode and selection state, and the panels only mirror the
+    view selection into their tree rows (and keep MeshStudio's size readout). No selection-domain command or CLI
+    entry is added now (backlog `appfw-selection.md` T1).
+  - The window and document host are borrowed: a `QPointer<QWidget>` guards the native status bar alongside the item
+    container. If the window (with its status bar) is destroyed before the presenter, the item container dies with
+    the bar and teardown only releases wrappers and inert subscriptions; if the item was removed externally before
+    the window dies, its wrapper still owns the container, the native-bar guard clears with the window, and teardown
+    never dereferences the destroyed status-bar wrapper.
+  - Selection domain and selection summary remain view state: no document, config or persisted "last domain" value is
+    written; closing a document drops its view state and the next document starts with its product's default;
+    switching between open documents preserves each existing view's active domain.
 - **Why**: `G1` - one presenter serves both products and every view implementing the ability, instead of two
   product status items duplicating document tracking, hide/show and signal rebinding. `G2` - appfw owns the ability
-  and status-bar model; app_shell owns the shared presenter; products own their domains and views. `G4` - the
-  presenter never guesses a product enum; it mirrors the ability's id/label list. `G14` - the active domain lives on
+  and status-bar model; app_shell owns the shared presenter; products own their domains, selection state and display
+  summary. `G4` - the presenter never guesses a product enum or selection; it mirrors the abilities' id/label/icon
+  and summary text. `G14` - the active domain lives on
   the per-document view that owns selection, and the item lives on the window that presents the solution; neither
   carries a copy. A single item follows the current document type (BrepStudio's options on a B-rep document,
   MeshStudio's on a mesh document) rather than two product items fighting over visibility and load order.
 - **Boundary**: the presenter owns no selection state and no domain table; it caches only the current view's event
   connection and hides for "no current view / no ability / no options" (the document-scope refusal the ribbon
   expresses with `Hide`) and does not create views. The status item is presentation; its mutation is the view
-  interaction state, not a document edit (no undo, dirty flag or history entry). The item's picker control is
-  supplied as content; the selection-domain command/script entry and a persisted preference remain future items
-  (`../backlog/appfw-selection.md`). Removing the panel combos and the product's dedicated signal, and adding the
-  ability, change product-private UI/headers and bump the plugin ABI for the new cross-plugin interface; the
-  status-bar registration API change is `appfw-status-bar.md` 9.3. The picker's option table labels are built when
-  the view constructs its table (current locale); a runtime language switch is not a consumer today (`G8`).
+  interaction state, not a document edit (no undo, dirty flag or history entry). The mode button and summary label
+  are supplied as content; the selection-domain command/script entry and a persisted preference remain future items
+  (`../backlog/appfw-selection.md`). Removing the panel readouts and the product's dedicated signal, and adding the
+  abilities, change product-private UI/headers and bump the plugin ABI for the new cross-plugin interfaces (55u);
+  the status-bar registration API change is `appfw-status-bar.md` 9.3. Option labels/icons are built when the view
+  constructs its table (current locale); a runtime language switch is not a consumer today (`G8`).
 
 ## 3. Features
 
@@ -431,15 +454,15 @@ flowchart LR
 
 - **Behaviour**: `MeshSelection` owns the `Node` node singleton, the `Triangle` `SelectionSet<TriangleRef>`, the
   active domain and the two-group layout (`Node` and `Triangle` are exclusive); `Remove` is pure, the Node-mode
-  triangle chord clears the node selection while keeping Node active, the structure panel domain/selection readouts
-  use the view's `SelectionDomains` table, and view signals map from generic change bits. MeshStudio is mesh-only: it
+  triangle chord clears the node selection while keeping Node active, the view exposes its selection summary through
+  `SelectionSummary`, and view signals map from generic change bits. MeshStudio is mesh-only: it
   has no face/edge domains, ordinal topology pairing or `Ctrl+A` element selection (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
   With F8/F9 landed, its dedicated `activeSelectionDomainChanged` signal is retired in favour of the ability event and
   its structure panel combo is retired.
 - **Constraints** (C1, C2, C7): selection is view state; triangle/node addresses are typed; no global selection.
 - **Requirements** (R2, R3, R4, R6, R7): preserve the Ctrl-click chord and content-change clearing.
 - **Acceptance** (T4): `MeshSelectionTest.*`, `MeshSceneTest.*`,
-  `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`,
+  `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection`,
   `MeshStudioTest.CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick`.
 
 ### 3.8 F7 Shared modifier mapping
@@ -451,39 +474,49 @@ flowchart LR
 - **Requirements** (R1): same modifier semantics across views and panels.
 - **Acceptance** (T1, T3, T4): mode-mapping unit test and click/panel tests.
 
-### 3.9 F8 Selection-domain view ability
+### 3.9 F8 Selection-domain and selection-summary view abilities
 
 - **Behaviour**: a product view derives `gui::SelectionDomains`; `selectionDomains()` returns a borrowed span over
-  its one ordered option table (`SelectionDomainOption{id, label}`), `activeSelectionDomain()` answers the
+  its one ordered option table (`SelectionDomainOption{id, label, icon}`), `activeSelectionDomain()` answers the
   offered active id or an empty string when the active internal domain is unoffered,
   `setActiveSelectionDomain(id)` returns false for empty/unknown ids and applies the product's existing
   `SelectionDomainState` transition otherwise, and the ability's `activeSelectionDomainChanged` event fires after
   the state update whenever the active domain changes regardless of source (including a selection that switches
-  domains). BrepStudio offers `part`, `face`, `edge`, `body`; MeshStudio offers `node`, `triangle`; internal domains
-  not offered are omitted; keys `1`..`N` select the Nth option. MeshStudio's duplicate product signal is retired.
-- **Constraints** (C9): product locale labels; unique non-empty stable ids; no selection content through the
-  interface; no framework domain enum; valid option table is non-empty; keys `1`..`N` follow the table.
-- **Requirements** (R9): one option table per product feeds keys and structure readout (and the presenter through
-  the ability); any active-domain change emits the ability event once after state update.
+  domains). BrepStudio offers `part`, `face`, `edge`, `body`; MeshStudio offers `node`, `triangle`; each option
+  carries its product picker icon; internal domains not offered are omitted; keys `1`..`N` select the Nth option.
+  MeshStudio's duplicate product signal is retired. The same views derive `gui::SelectionSummary`:
+  `selectionSummary()` returns the product-translated active selection summary (single selected occurrence/node name
+  or `selected / total <noun> selected`, empty when nothing is selected or the active domain is unoffered) and
+  `selectionSummaryChanged` fires when that displayed text changes; the views compute/cache it so the structure
+  panels carry no readout or summary duplication.
+- **Constraints** (C9): product locale labels; unique non-empty stable ids; no selection contents/sets/keys cross
+  either interface (only the summary text); no framework domain enum; valid option table is non-empty; keys `1`..`N`
+  follow the table.
+- **Requirements** (R9): one option table per product feeds keys and the presenter through the ability; any
+  active-domain change emits the ability event once after state update; any summary change emits the summary event
+  once after the state update.
 - **Acceptance** (T6): `SelectionDomainsTest.BrepViewOffersOrderedOptionsAndAnnouncesActiveDomain`,
-  `SelectionDomainsTest.MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent`, plus the structure-panel readout/key
-  cases (`MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`,
-  `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`).
+  `SelectionDomainsTest.MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent`, plus the structure-panel/key cases
+  (`MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`,
+  `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`).
 
 ### 3.10 F9 Shared status presenter
 
 - **Behaviour**: `app_shell` adds one right-side `StatusBarItem` (`app_shell.statusbar.selection`, role `Document`,
   provider `app_shell`); it binds `GuiApplication::centralDocumentHost()`, reads `currentView()` once after
-  connecting, follows `CentralDocumentHost::currentViewChanged`, casts the current view to `SelectionDomains`,
-  populates and mirrors the picker, hides via `setItemVisible(false)` when no ability (or no options) is present and
-  shows it again on the next bind, and rebinds across document open/switch/close. A pick calls the view ability;
-  external domain changes mirror silently; a refused pick re-mirrors the active id. The structure panels keep their
-  readout and have dropped their combos. On app_shell unload the presenter's item is withdrawn via
-  `removeItems("app_shell")` before the presenter deletes its wrappers.
-- **Constraints** (C9, C10): presenter owns no selection state; no config persistence; item remains registered while
-  hidden; no document dirtying.
-- **Requirements** (R9, R10): open/switch/close, initial current view and floating documents keep the item in step; a
-  key/panel/API change updates the picker without feeding back a user pick.
+  connecting, follows `CentralDocumentHost::currentViewChanged`, casts the current view to `SelectionDomains` and
+  `SelectionSummary`. The mode control is an icon-only button whose click opens a popup menu of the offered options
+  (icon + label + checked active entry), not a combo box; the selection summary is a label beside it, hidden when
+  empty. The presenter repopulates and mirrors both on view switches, hides via `setItemVisible(false)` when no
+  domain ability (or no options) is present and shows it again on the next bind. A menu pick calls the view ability;
+  external domain changes mirror silently; a refused pick re-mirrors the active id; summary changes update the
+  label. The structure panels hold tree/visibility (and Mesh size) with no selection/domain readout. On app_shell
+  unload the presenter's item is withdrawn via `removeItems("app_shell")` before the presenter deletes its wrappers;
+  a native-bar guard keeps teardown safe when the item was removed earlier and the window is already gone.
+- **Constraints** (C9, C10): presenter owns no selection/domain state or summary text; no config persistence; item
+  remains registered while hidden; no document dirtying.
+- **Requirements** (R9, R10): open/switch/close, initial current view and floating documents keep the button, menu
+  and summary in step; a key/API change updates the button/menu/summary without feeding back a user pick.
 - **Acceptance** (T7): `SelectionStatusPresenterTest.FollowsTheCurrentViewAndMirrorsBothDirections`,
   `SelectionStatusPresenterTest.BindsAnAlreadyCurrentViewThroughTheInitialRead`.
 
@@ -501,10 +534,11 @@ flowchart LR
 | BrepStudio aliases | `SelectionMode = appfw::SelectionMode`, `SelectionChange = appfw::SelectionChange<SelectionDomain,6>`, domain layout, `occurrenceSelectionChanged`/`bodySelectionChanged`/`elementSelectionChanged` | `BrepElements.hpp` |
 | MeshStudio aliases | `SelectionMode = appfw::SelectionMode`, `SelectionChange = appfw::SelectionChange<SelectionDomain,2>`, `hasNodeSelectionChange`/`hasTriangleSelectionChange` | `MeshSelection.hpp`; domains are `Node` and `Triangle` (mesh-only product) |
 | `MeshRenderView` selection API | `activeDomain()` / `setActiveDomain(SelectionDomain)`, `selectNode()`, `selectTriangle(entry, triangle, SelectionMode)`, `selectTriangleChord()`, signals `selectionChanged`, `triangleSelectionChanged`; the `SelectionDomains` ability supplies `selectionDomains()` / `activeSelectionDomain()` / `setActiveSelectionDomain(const String&)` / `activeSelectionDomainChanged` | product view adapter over `MeshSelection`; the former product `activeSelectionDomainChanged` signal is retired and the typed accessors use `Domain` to leave the ability's string-id names free |
-| `MeshStructurePanel` domain API | `selectionDomainText()` | read back from the view's `SelectionDomains` option table; the combo and `setSelectionDomain()` are retired |
+| `MeshStructurePanel` / `BrepStructurePanel` | tree/visibility view (and Mesh `sizeText()`), no selection-domain or selected-item readout | state presentation lives in the view abilities and the shared status presenter |
 | `SelectionDomains` | view ability in `appfw/gui/SelectionDomains.hpp`: `std::span<const SelectionDomainOption> selectionDomains() const`, `String activeSelectionDomain() const` (empty when unoffered/internal), `bool setActiveSelectionDomain(const String& id)`, and `Event<SelectionDomains, EventArgs> activeSelectionDomainChanged` fired after state update | cross-plugin GUI ability with key function in appfw; offered table non-empty and borrowed for view lifetime; no product enum/keys/sets cross; MeshStudio's duplicate signal is retired |
-| `SelectionDomainOption` | `{ String id; String label; }`: one offered domain's unique non-empty stable ASCII identity and translated label | labels belong to the product translation domain and are built with the option table; layout is part of the plugin ABI; an icon is added only with a consumer |
-| `SelectionStatusPresenter` | shared shell presenter (`app_shell` private header/source): registers the right-side `app_shell.statusbar.selection` item, binds `GuiApplication::centralDocumentHost()`, reads the current view once, follows `currentViewChanged`, hides/shows the registered item, mirrors active id, calls the ability on user pick, withdraws by `removeItems("app_shell")` on unload | app_shell-private presentation; owns no selection state; owns its item and picker wrappers |
+| `SelectionDomainOption` | `{ String id; String label; Icon icon; }`: one offered domain's unique non-empty stable ASCII identity, translated label and optional mode-button/menu icon (null means text-only/fallback glyph) | labels and icons belong to the product presentation and are built with the option table; layout is part of the plugin ABI (54u); the shared status presenter is the icon consumer |
+| `SelectionSummary` | view ability in `appfw/gui/SelectionSummary.hpp`: `String selectionSummary() const` (product-translated active selection summary or empty when none) and `Event<SelectionSummary, EventArgs> selectionSummaryChanged` fired after the displayed text changes | cross-plugin GUI ability with key function in appfw; presentation text only - no selection sets/keys/ids cross; derived beside `SelectionDomains` by Brep/Mesh views; plugin ABI 55u |
+| `SelectionStatusPresenter` | shared shell presenter (`app_shell` private header/source): registers the right-side `app_shell.statusbar.selection` item with an icon-only mode button + popup menu and selection-summary label, binds `GuiApplication::centralDocumentHost()`, reads the current view once, follows `currentViewChanged`, hides/shows the registered item, forwards option icons/menu state, mirrors active id and summary, calls the ability on user pick, withdraws by `removeItems("app_shell")` on unload, and guards the native bar against window-first or external-removal teardown | app_shell-private presentation; owns no selection state or summary text; owns its item and content wrappers; window/native bar borrowed |
 | `CentralDocumentHost::currentViewChanged` | `Event<CentralDocumentHost, CurrentViewEventArgs>` carrying the newly synced current view borrowed (`nullptr` when none) after the host's sync; not replayed, so a consumer reads `currentView()` once after connecting | removes subscription-order dependence for view-following surfaces (`appfw-document-model.md` 2.15) |
 
 ## 5. Constraints, Requirements and Invariants
@@ -531,11 +565,12 @@ flowchart LR
   domains with unique non-empty stable ASCII ids, labels are translated by the product when the table is built,
   keys `1`..`N` select the Nth option, `activeSelectionDomain()` is empty when the active domain is internal and
   unoffered, and every active-domain change raises the ability event once after state update. No selection contents,
-  keys, modes or sets cross the interface.
-- `C10` The shared status presenter owns no selection/domain state; it caches only the current view connection,
-  mirrors the current view's ability (hiding and showing through `StatusBarItem` visibility), writes no
-  config/document, reads the view once after connecting, and does not double a change through the mirror-safe
-  picker.
+  keys, modes or sets cross the interface. `SelectionSummary` returns only a product-translated display string and
+  raises its event once after the displayed text changes; no selection sets, keys or identities cross it.
+- `C10` The shared status presenter owns no selection/domain state or summary text; it caches only the current view
+  connections, mirrors the current view's abilities (hiding and showing through `StatusBarItem` visibility), writes
+  no config/document, reads the view once after connecting, and displays the mode button/menu + summary label
+  without feeding a programmatic update back as a user action.
 
 ### 5.2 Requirements (R#)
 
@@ -555,14 +590,16 @@ flowchart LR
   (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 - `R8` Adding a domain to a product touches its domain enum/layout/storage and typed API only; `appfw` needs no
   change.
-- `R9` Each product's keyboard shortcuts and structure readout read its one ordered option table (the presenter
-  reads it through `selectionDomains()`); keys `1`..`N` select the Nth option; `setActiveSelectionDomain()` returns
-  false for empty/unknown ids, returns true for the offered id, and the ability event fires once after every actual
-  active-domain change from any source (including a selection that switches domains).
+- `R9` Each product's keyboard shortcuts read its one ordered option table (the presenter reads it through
+  `selectionDomains()`); keys `1`..`N` select the Nth option; `setActiveSelectionDomain()` returns false for
+  empty/unknown ids, returns true for the offered id, and the ability event fires once after every actual
+  active-domain change from any source (including a selection that switches domains). The view's `selectionSummary()`
+  reflects the active selection and fires `selectionSummaryChanged` when the displayed text changes.
 - `R10` The status presenter binds the current view from `currentView()` once after connecting and then from
-  `CentralDocumentHost::currentViewChanged`: hidden for no document/view/ability or empty options, shown for a
-  floating current view, updated across open/switch/close, with user picks forwarded and external changes mirrored
-  silently; a refused pick re-mirrors the current id.
+  `CentralDocumentHost::currentViewChanged`: hidden for no document/view/domain ability or empty options, shown for
+  a floating current view, updated across open/switch/close, with user picks forwarded, external domain changes
+  mirrored silently (refused pick re-mirrors the active id) and selection-summary changes reflected in the label
+  (hidden when empty).
 
 ### 5.3 Invariants (N#)
 
@@ -660,10 +697,22 @@ flowchart LR
   assumes an event will replay it; in the first case it reads the previous view or no view before the host builds
   the lazily created view, in the second the item stays hidden on the first document.
 - **How to detect it**: `currentView()` is null inside a `current_changed` handler while the host later shows the
-  document; opening the first document leaves the picker empty until a selection/domain change.
+  document; opening the first document leaves the status mode button unpopulated until a selection/domain change.
 - **How to prevent it**: follow `CentralDocumentHost::currentViewChanged`, which fires after sync with the view
   resolved, and read `currentView()` once immediately after connecting for the initial state (the event is not
   replayed). Never rely on subscription order for correctness (`appfw-document-model.md` 2.15).
+
+### 6.9 P9 Teardown dereferencing a borrowed status bar
+
+- **How it fails**: the item is withdrawn externally (or the plugin unload order changes), its wrapper now owns the
+  container, then the window and status-bar wrapper are destroyed while the presenter still holds the raw
+  `StatusBar*`; a destructor that only checks `item_->impl() != nullptr` calls `removeItem()` through a dangling
+  wrapper (ASan/heap use-after-free). Checking the item's native container alone catches the window-first case but
+  not external removal followed by window destruction.
+- **How to detect it**: `SelectionStatusPresenterTest.DestroyingTheWindowAfterExternalRemovalIsSafe` under ASan;
+  the raw presenter pointer in `SelectionStatusPresenter.hpp` used without the native guard.
+- **How to prevent it**: keep the `QPointer<QWidget>` native-bar guard alive beside the borrowed wrapper and check
+  both the guard and the item container before touching the bar in teardown; on unload withdraw by provider first.
 
 ## 7. Rejected Options
 
@@ -688,8 +737,8 @@ flowchart LR
 | T3 | BrepStudio selection uses stable owner/address identity, placement/element groups, pure Remove, visibility prune and edit retarget through framework mechanics | `tests/test_gui/BrepSelectionModelTest.cpp` (`OccurrenceSelectionAppliesModesAndClearsElementDomain`, `ElementSelectionModesRetainOtherKindsAndDomainRules`, `RemoveNeverSwitchesDomainsOrClearsRetainedSets`, `ElementStorageIsDeterministicAndRetargetsOnlyEditedBody`, `BodySelectionIsExclusiveAndRemoveIsPure`), `BrepStudioTest.*` |
 | T4 | MeshStudio selection uses `SelectionDomain`/`SelectionMode` with Node/Triangle exclusive groups, pure Remove, the triangle chord keeping Node active and deterministic triangle storage | `tests/test_gui/MeshSelectionTest.cpp`, `tests/test_gui/MeshSceneTest.cpp`, `tests/test_gui/MeshStudioStructureTest.cpp` (`ThePanelAndKeysSwitchNodeAndTriangleDomains`), `tests/test_gui/MeshStudioTest.cpp` (`CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick`) |
 | T5 | Existing product suites and the full filtered GUI selection suites remain green | `test_appfw`, `test_gui` filtered selection suites, `test_brepstudio`, `test_meshstudio` |
-| T6 | A view ability exposes the ordered offered options as a borrowed span, returns the offered active id or empty for an internal unoffered domain, refuses empty/unknown ids, changes through the shared domain state and fires one event after state update for any source (including selection-driven switches); each product's keys `1`..`N`/readout use the same table, and MeshStudio's duplicate signal is gone | `SelectionDomainsTest.BrepViewOffersOrderedOptionsAndAnnouncesActiveDomain`, `SelectionDomainsTest.MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains` |
-| T7 | The shared status presenter binds the initial `currentView()` after connecting, follows the current view across open/switch/close/floating, hides/shows the registered item when the view has no ability/options, mirrors both directions without feedback (refused pick re-mirrors), withdraws by provider on unload, and leaves document/config untouched | `SelectionStatusPresenterTest.FollowsTheCurrentViewAndMirrorsBothDirections`, `SelectionStatusPresenterTest.BindsAnAlreadyCurrentViewThroughTheInitialRead`, `SelectionStatusPresenterTest.OutlivesItsWindowWithoutTouchingTheDeadStatusBar` |
+| T6 | A view ability exposes the ordered offered options as a borrowed span (each with its product picker icon), returns the offered active id or empty for an internal unoffered domain, refuses empty/unknown ids, changes through the shared domain state and fires one event after state update for any source (including selection-driven switches); the product view exposes its `SelectionSummary` (empty/name/count forms) and its keys `1`..`N` use the same table; MeshStudio's duplicate signal is gone and the structure panels carry no selection/domain readout | `SelectionDomainsTest.BrepViewOffersOrderedOptionsAndAnnouncesActiveDomain`, `SelectionDomainsTest.MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent`, `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshStudioStructureTest.ThePanelListsTheNodesAndMirrorsSelection` |
+| T7 | The shared status presenter binds the initial `currentView()` after connecting, follows the current view across open/switch/close/floating, hides/shows the registered item when the view has no domain ability/options, shows an icon-only mode button with popup menu (option icons/labels/checked state, no combo box), mirrors domain and summary changes without feedback (refused pick re-mirrors), hides the summary label when empty, withdraws by provider on unload, survives a window destroyed first or after external removal, and leaves document/config untouched | `SelectionStatusPresenterTest.FollowsTheCurrentViewAndMirrorsBothDirections`, `SelectionStatusPresenterTest.BindsAnAlreadyCurrentViewThroughTheInitialRead`, `SelectionStatusPresenterTest.OutlivesItsWindowWithoutTouchingTheDeadStatusBar`, `SelectionStatusPresenterTest.DestroyingTheWindowAfterExternalRemovalIsSafe` |
 
 ## 9. Status and Evolution
 
@@ -701,11 +750,13 @@ flowchart LR
 `SelectionDomain`/`SelectionMode` vocabulary and shared modifier mapping. RobotStudio's single-object pointer
 selection (`selected_`, `selectedLink_`, `selectedVisual_`) remains product-local until multi-selection `RS2`; it
 does not duplicate the domain/mode machinery because it selects one object identity at a time.
-The `SelectionDomains` ability and the shared `app_shell` status presenter (F8/F9) are landed:
-`appfw/gui/SelectionDomains.hpp` (key function in `appfw`), BrepStudio and MeshStudio derive it with one ordered
-option table each and read their keys `1`-`N` from that table, the structure panels keep only the domain/selection
-readout, and `app_shell/SelectionStatusPresenter` binds the host's initial `currentView()` and `currentViewChanged`
-with a right-side mirror-safe picker. MeshStudio's duplicate product `activeSelectionDomainChanged` signal is gone.
+The `SelectionDomains` and `SelectionSummary` abilities and the shared `app_shell` status presenter (F8/F9) are
+landed: `appfw/gui/SelectionDomains.hpp` and `SelectionSummary.hpp` (key functions in `appfw`), BrepStudio and
+MeshStudio derive them with one ordered option table each (ids, labels and picker icons) and read their keys
+`1`-`N` from that table, the views compute/cache the selection summary, the structure panels keep only tree/visibility
+(and Mesh size) with no selection/domain readout, and `app_shell/SelectionStatusPresenter` binds the host's initial
+`currentView()` and `currentViewChanged` with an icon-only mode button + popup option list and a selection-summary
+label, plus guarded teardown. MeshStudio's duplicate product `activeSelectionDomainChanged` signal is gone.
 The product views expose their typed active value as `activeDomain()` / `setActiveDomain(SelectionDomain)` so the
 ability owns the string-id `activeSelectionDomain()` / `setActiveSelectionDomain(const String&)` names.
 
@@ -742,16 +793,30 @@ ability owns the string-id `activeSelectionDomain()` / `setActiveSelectionDomain
   option table and fire the ability event after every active-domain change; product typed getters/setters are
   renamed `activeDomain()` / `setActiveDomain(SelectionDomain)` to leave the ability's string-id names free;
   MeshStudio retires its duplicate `activeSelectionDomainChanged` signal and its listeners use the ability event;
-  the structure panels drop their selection-domain combo and keep the readout; `app_shell` registers the one
-  right-side selection item, binds the host's initial `currentView()` once and withdraws the item on unload; the
-  cross-plugin GUI interface lives in `SelectionDomains.hpp` beside `View3D.hpp` with its key function in appfw's
-  gui library; and the presenter uses the registered `StatusBarItem` API (`appfw-status-bar.md` 9.3).
+  the structure panels drop their selection-domain combo (and, in 55u, their remaining selection/domain readouts);
+  `app_shell` registers the one right-side selection item, binds the host's initial `currentView()` once and
+  withdraws the item on unload; the cross-plugin GUI interfaces live in `SelectionDomains.hpp` / `SelectionSummary.hpp`
+  beside `View3D.hpp` with their key functions in appfw's gui library; and the presenter uses the registered
+  `StatusBarItem` API (`appfw-status-bar.md` 9.3).
+- Plugin ABI 54u adds the optional `Icon` field to `SelectionDomainOption` (the status presenter/menu's icon
+  consumer); plugin ABI 55u adds the `SelectionSummary` ability (key function in appfw, new cross-plugin
+  vtable/event) and the product views' implementations. Every plugin that builds/reads the option table or the
+  summary ability is rebuilt. The presenter's composite mode-button/menu and summary label are presentation-only
+  changes with no public ABI; its teardown guard is internal.
+- The structure panels drop their selection-domain/selected-item readout widgets and getters (`selectedText()` /
+  `selectionDomainText()`); product code and tests read `SelectionDomains` / `SelectionSummary` on the view instead.
+  The presenter replaces its `RibbonComboBox` content with an icon-only mode button + `QMenu` popup and a summary
+  label; its private header/source signatures change, not the plugin ABI.
 
 ## 10. References
 
 ### 10.1 Code
 
 - Framework mechanics: `src/fw/appfw/sdk/vine/appfw/Selection.hpp`, tests `tests/test_appfw/SelectionTest.cpp`.
+- View abilities and shared status presenter: `src/fw/appfw/sdk/vine/appfw/gui/SelectionDomains.hpp`,
+  `src/fw/appfw/sdk/vine/appfw/gui/SelectionSummary.hpp`,
+  `src/plugins/app_shell/src/SelectionStatusPresenter.hpp`, `src/plugins/app_shell/src/SelectionStatusPresenter.cpp`,
+  `tests/test_gui/SelectionStatusPresenterTest.cpp`.
 - BrepStudio selection: `src/apps/brepstudio/plugins/brepstudio/src/BrepElements.hpp`,
   `BrepRenderView.hpp`, `BrepStructurePanel.hpp`; tests `tests/test_gui/BrepSelectionModelTest.cpp`,
   `tests/test_gui/BrepStudioTest.cpp`.

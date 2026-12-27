@@ -41,6 +41,12 @@
 namespace
 {
 
+QString summaryText(const meshstudio::MeshRenderView& view)
+{
+    const vn::String summary = view.selectionSummary();
+    return QString::fromUtf8(reinterpret_cast<const char*>(summary.data()), static_cast<int>(summary.size()));
+}
+
 /**
  * @brief 用例自己的载荷：一份已经带结构的模型（内容无关，形状是两个节点各一个三角形）。
  */
@@ -126,7 +132,7 @@ vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents)
 
 } // namespace
 
-TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndReadsTheSelection)
+TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndMirrorsSelection)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -160,7 +166,11 @@ TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndReadsTheSelection)
 
     // 尺寸：两个单位三角形分别偏 -1 / +1 ⇒ x 从 -1.5 到 1.5，y 从 -0.5 到 0.5，z 是 0。
     EXPECT_EQ(panel.sizeText(), QStringLiteral("3 × 1 × 0"));
-    EXPECT_EQ(panel.selectedText(), QStringLiteral("— (nothing selected)"));
+    EXPECT_EQ(summaryText(*view), QString()) << "nothing selected reads as an empty summary";
+
+    int summary_events = 0;
+    auto summary_connection = view->selectionSummaryChanged.connect(
+      [&summary_events](vn::appfw::gui::SelectionSummary&, vn::EventArgs&) { ++summary_events; });
 
     // 点一行 = 选中那个模型节点：视图是持有者，面板跟上。
     panel.clickRow(1);
@@ -168,13 +178,15 @@ TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndReadsTheSelection)
     EXPECT_EQ(*view->selectedNode(), 1u);
     EXPECT_TRUE(panel.rowSelected(1));
     EXPECT_FALSE(panel.rowSelected(2));
-    EXPECT_EQ(panel.selectedText(), QStringLiteral("left"));
+    EXPECT_EQ(summaryText(*view), QStringLiteral("left"));
+    EXPECT_EQ(summary_events, 1) << "a displayed summary change raises one event";
 
     // 反过来也一样：视图改选择，面板的行跟着改（selectionChanged）。
     view->selectNode(2);
     EXPECT_FALSE(panel.rowSelected(1));
     EXPECT_TRUE(panel.rowSelected(2));
-    EXPECT_EQ(panel.selectedText(), QStringLiteral("right"));
+    EXPECT_EQ(summaryText(*view), QStringLiteral("right"));
+    EXPECT_EQ(summary_events, 2);
 
     // 拨勾 = 显隐：状态在视图里，文档保持干净。
     panel.toggleRow(2, false);
@@ -204,20 +216,19 @@ TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchNodeAndTriangleDomains)
 
     meshstudio::MeshStructurePanel panel;
     panel.follow(documents, window);
-    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Node"));
+    EXPECT_EQ(summaryText(*view), QString());
 
     EXPECT_TRUE(view->setActiveSelectionDomain(u8"triangle"));
     EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Triangle);
-    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Triangle"));
+    EXPECT_EQ(summaryText(*view), QString());
 
     view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
-    EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 2 triangles selected"))) << panel.selectedText().toStdString();
+    EXPECT_TRUE(summaryText(*view).contains(QStringLiteral("1 / 2 triangles selected"))) << summaryText(*view).toStdString();
 
     EXPECT_TRUE(view->setActiveSelectionDomain(u8"node"));
     EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Node);
-    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Node"));
     EXPECT_TRUE(view->selectedTriangles().empty()) << "switching to the exclusive Node domain clears the triangle set";
-    EXPECT_EQ(panel.selectedText(), QStringLiteral("— (nothing selected)"));
+    EXPECT_EQ(summaryText(*view), QString());
 
     const auto scene_view = view->renderControl()->view();
     ASSERT_NE(scene_view, nullptr);
@@ -413,6 +424,8 @@ TEST(SelectionDomainsTest, MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent)
     EXPECT_EQ(options[1].id, vn::String(u8"triangle"));
     EXPECT_EQ(options[0].label, vn::appfw::translate("meshstudio", "Node"));
     EXPECT_EQ(options[1].label, vn::appfw::translate("meshstudio", "Triangle"));
+    EXPECT_FALSE(options[0].icon.isNull());
+    EXPECT_FALSE(options[1].icon.isNull());
     EXPECT_EQ(ability->activeSelectionDomain(), vn::String(u8"node"));
 
     std::vector<vn::String> seen;

@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <QString>
 #include <QWidget>
 
 #include <QVBoxLayout>
@@ -22,6 +23,7 @@
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/SelectionDomains.hpp>
+#include <vine/appfw/gui/SelectionSummary.hpp>
 #include <vine/appfw/gui/View3D.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/FpsOverlay.hpp>
@@ -53,14 +55,17 @@ namespace meshstudio
  *   - `MeshSelection` owns the typed selection sets and active `SelectionDomain`;
  *   - `MeshHighlight` applies the selection to the scene through cached material bindings and overlays.
  *   The view itself holds only what depends on the render control (scene, recipe, lighting, camera) plus node
- *   visibility, and it translates `SelectionChange` into its public signals.
+ *   visibility, and it translates `SelectionChange` into its public signals. `gui::SelectionDomains` exposes the
+ *   offered mode table and `gui::SelectionSummary` reports the active domain's localized selection summary for the
+ *   status bar (empty when nothing is selected).
  * - Selection and visibility are view state addressed by model indices/addresses, never scene pointers: the scene
  *   is rebuilt on every content change and the model index survives. Commands and the structure panel read/write
  *   the same view API.
  */
 class MeshRenderView final : public vn::appfw::gui::DocumentView,
                              public vn::appfw::gui::View3D,
-                             public vn::appfw::gui::SelectionDomains {
+                             public vn::appfw::gui::SelectionDomains,
+                             public vn::appfw::gui::SelectionSummary {
   public:
     /**
      * @brief Builds a model view with its own render surface.
@@ -75,8 +80,8 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
           [this](const vn::windowing::KeyEvent& event) { return handleKey(event); }))
     {
         for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
-            selection_domain_options_.push_back(
-              vn::appfw::gui::SelectionDomainOption{ vn::String(spec.id), optionLabelForDomain(spec.domain) });
+            selection_domain_options_.push_back(vn::appfw::gui::SelectionDomainOption{
+              vn::String(spec.id), optionLabelForDomain(spec.domain), vn::appfw::gui::Icon(vn::String(spec.icon)) });
         }
 
         control_     = new vn::appfw::gui::RenderControl();
@@ -183,6 +188,44 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
         return true;
     }
 
+    /**
+     * @brief Returns the active domain's localized selection summary for the status bar.
+     *
+     * @details
+     * - In `Node` mode a selected node reads as its model-node name; a Node-mode triangle chord (no selected node)
+     *   reads as the triangle count. In `Triangle` mode it reads as the selected/total triangle count. Empty when
+     *   nothing is selected.
+     *
+     * @return Translated display summary, or an empty string.
+     */
+    vn::String selectionSummary() const override
+    {
+        const auto* mesh_document = document_;
+        const auto* model = mesh_document != nullptr ? mesh_document->model() : nullptr;
+        if (model == nullptr) {
+            return {};
+        }
+        switch (selection_.activeDomain()) {
+        case SelectionDomain::Node: {
+            const std::optional<std::uint32_t> node = selection_.selectedNode();
+            if (node.has_value() && *node < model->nodes().size()) {
+                const vn::String& name = model->nodes()[*node].name;
+                return name.empty() ? vn::appfw::translate("meshstudio", "(unnamed node)") : name;
+            }
+            return selectionCountText(selection_.selectedTriangles().size(),
+                                      vn::appfw::translate("meshstudio", "triangle selected"),
+                                      vn::appfw::translate("meshstudio", "triangles selected"),
+                                      mesh_document != nullptr ? mesh_document->triangleCount() : 0u);
+        }
+        case SelectionDomain::Triangle:
+            return selectionCountText(selection_.selectedTriangles().size(),
+                                      vn::appfw::translate("meshstudio", "triangle selected"),
+                                      vn::appfw::translate("meshstudio", "triangles selected"),
+                                      mesh_document != nullptr ? mesh_document->triangleCount() : 0u);
+        }
+        return {};
+    }
+
     /// @return Selected triangles addressed by (entry index, triangle ordinal).
     std::span<const meshstudio::kit::TriangleRef> selectedTriangles() const
     {
@@ -269,6 +312,13 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     }
 
   private:
+    /// Formats a selected/total count with a singular/plural label; empty when nothing is selected.
+    static vn::String selectionCountText(std::size_t selected, const vn::String& singular,
+                                         const vn::String& plural, std::size_t total);
+
+    /// Recomputes `selectionSummary()` and fires `selectionSummaryChanged` only when the text changed.
+    void updateSelectionSummary();
+
     /// Builds the scene tables and installs the root, recipe and retained visibility on the render control.
     void buildScene();
 
@@ -306,17 +356,18 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     /// Maps a digit key to a zero-based option index, or -1 for a non-digit.
     static int digitOptionIndex(vn::windowing::KeyCode code) noexcept;
 
-    /// One offered selection domain: its stable option id and the product domain it activates.
+    /// One offered selection domain: its stable option id, the product domain it activates and its picker icon.
     struct SelectionDomainSpec
     {
         const char8_t* id;
         SelectionDomain domain;
+        const char8_t* icon;
     };
 
     /// The view's one ordered option table: the option vector, keyboard order and id lookup all derive from this.
     inline static constexpr SelectionDomainSpec kSelectionDomainSpecs[] = {
-        { u8"node", SelectionDomain::Node },
-        { u8"triangle", SelectionDomain::Triangle },
+        { u8"node", SelectionDomain::Node, u8":/meshstudio/icons/select_node.svg" },
+        { u8"triangle", SelectionDomain::Triangle, u8":/meshstudio/icons/select_triangle.svg" },
     };
 
     /// Maps an offered option id to the product domain, or nullopt for empty/unknown ids.
@@ -352,6 +403,8 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView,
     std::unordered_set<std::uint32_t> hidden_;
     /// The view's one ordered offered selection-domain option table.
     std::vector<vn::appfw::gui::SelectionDomainOption> selection_domain_options_;
+    /// Last summary announced through `selectionSummaryChanged`.
+    vn::String selection_summary_cache_;
 };
 
 inline void MeshRenderView::addLighting(vn::graphics::Scene& scene)
@@ -360,6 +413,37 @@ inline void MeshRenderView::addLighting(vn::graphics::Scene& scene)
         return; // The scene is this view's, but building retries until the control is laid out: install once.
     }
     scene.addLighting(vn::graphics::LightRig::studio().castShadow());
+}
+
+inline vn::String MeshRenderView::selectionCountText(std::size_t selected, const vn::String& singular,
+                                                     const vn::String& plural, std::size_t total)
+{
+    if (selected == 0u) {
+        return {};
+    }
+    const std::size_t noun_count = total > 0u ? total : selected;
+    const QString     singular_text = QString::fromUtf8(reinterpret_cast<const char*>(singular.data()),
+                                                        static_cast<int>(singular.size()));
+    const QString     plural_text   = QString::fromUtf8(reinterpret_cast<const char*>(plural.data()),
+                                                        static_cast<int>(plural.size()));
+    const QString     label         = noun_count == 1u ? singular_text : plural_text;
+    QString           text          = QString::number(static_cast<qulonglong>(selected));
+    if (total > 0u) {
+        text += QStringLiteral(" / ") + QString::number(static_cast<qulonglong>(total));
+    }
+    text += QStringLiteral(" ") + label;
+    return vn::String::fromUtf8(text.toUtf8().constData());
+}
+
+inline void MeshRenderView::updateSelectionSummary()
+{
+    vn::String summary = selectionSummary();
+    if (summary == selection_summary_cache_) {
+        return;
+    }
+    selection_summary_cache_ = std::move(summary);
+    vn::EventArgs args;
+    selectionSummaryChanged.trigger(*this, args);
 }
 
 inline void MeshRenderView::emitSelectionChange(const SelectionChange& change)
@@ -374,6 +458,7 @@ inline void MeshRenderView::emitSelectionChange(const SelectionChange& change)
     if (hasTriangleSelectionChange(change)) {
         triangleSelectionChanged.trigger(*this);
     }
+    updateSelectionSummary();
 }
 
 inline void MeshRenderView::applySelectionChange(const SelectionChange& change, const bool render_frame)
@@ -629,6 +714,7 @@ inline void MeshRenderView::onDocumentChanged()
         triangleSelectionChanged.trigger(*this);
     }
     if (view_ == nullptr) {
+        updateSelectionSummary();
         return; // Not yet activated; activate() will build the scene from the new model.
     }
     if (auto scene = view_->scene()) {
