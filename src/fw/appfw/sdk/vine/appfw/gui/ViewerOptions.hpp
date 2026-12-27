@@ -44,6 +44,9 @@ struct VN_APPFW_API PipelineRecipe {
     /// Whether the area HAS a frame-rate readout (whether it SHOWS is `ViewStyle::show_stats`).
     bool stats_overlay{ false };
 
+    /// Whether the area HAS the interactive top-right ViewCube (whether it SHOWS is `ViewStyle::show_view_cube`).
+    bool view_cube_overlay{ false };
+
     /// Deferred / multisampled picture size in pixels; 0 is the current surface size.
     int offscreen_width{ 0 };
     int offscreen_height{ 0 };
@@ -87,6 +90,10 @@ struct VN_APPFW_API ViewStyle {
 
     /// Whether a declared frame-rate readout is shown (meaningless while the recipe declares none).
     bool show_stats{ true };
+
+    /// Whether a declared ViewCube is shown; hiding also withdraws its input control (meaningless while the recipe
+    /// declares none).
+    bool show_view_cube{ true };
 
     /// Whether the picture's geometry passes cull BACK faces - the viewport's backface-culling switch (ADR-2026-12-21):
     /// `true` maps their `state.cullMode` to `CullMode::Back`, `false` resets the override to the content's own word

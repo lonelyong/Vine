@@ -558,6 +558,38 @@ void OrbitCameraManipulator::home()
     apply();
 }
 
+bool OrbitCameraManipulator::orientTo(const ViewOrientation& orientation)
+{
+    if (camera_ == nullptr || !orientation.isValid()) {
+        return false;
+    }
+
+    const Vec3d  direction = orientation.eye_direction;
+    const double pitch     = std::asin(std::clamp(direction.z, -1.0, 1.0));
+    double       yaw       = 0.0;
+    if (std::hypot(direction.x, direction.y) > 1e-6) {
+        yaw = std::atan2(direction.x, direction.y);
+    }
+    else {
+        // At a world-up pole the azimuth is read from the requested up, using the same convention as
+        // syncFromCamera(): the level up at the pole is (-sin yaw, -cos yaw) for the top and the opposite for the
+        // bottom. This is what keeps a top/bottom click from twisting the picture by 180 degrees.
+        const Vec3d& pole_up = orientation.up;
+        yaw = direction.z >= 0.0 ? std::atan2(-pole_up.x, -pole_up.y) : std::atan2(pole_up.x, pole_up.y);
+    }
+
+    const Vec3d  view_forward = -direction;
+    const Vec3d  level_up     = viewUp(yaw, pitch);
+    const Vec3d  target_up    = orientation.up;
+    const double roll         = std::atan2(level_up.cross(target_up).dot(view_forward), level_up.dot(target_up));
+
+    yaw_   = yaw;
+    pitch_ = pitch;
+    roll_  = roll;
+    apply();
+    return true;
+}
+
 void OrbitCameraManipulator::setDollyToCursor(bool enabled)
 {
     dolly_to_cursor_ = enabled;

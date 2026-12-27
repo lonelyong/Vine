@@ -19,6 +19,7 @@ class CubeMap;
 class RenderEngine;
 class Scene;
 class ShaderProgram;
+class ViewCube;
 
 /**
  * @brief Optional HUD overlay: a world-orientation axis gizmo.
@@ -87,6 +88,25 @@ struct VN_GRAPHICS_API FpsOverlayOptions {
 
     /** @brief Stacking offset inside the HUD stage (default 30, above the gizmo). */
     int order = 30;
+};
+
+/**
+ * @brief Optional interactive HUD overlay: the top-right ViewCube.
+ *
+ * @details
+ * - THE CUBE IS SUPPLIED, NOT CREATED HERE: its identity must survive a chain rebuild and the view's input router
+ *   borrows that same instance (`SceneView::setNavigationChrome`). The composer (appfw's `Viewer` or a low-level host)
+ *   owns one `ViewCube` per view, binds its source camera and registers it here; the builder only declares its HUD
+ *   pass over the cube's own content/camera/viewport and layout callback.
+ * - An empty `cube` adds no overlay. The cube's `onFrame()` mirrors the source camera and publishes its highlight;
+ *   the layout callback re-anchors its top-right box on every surface resize.
+ */
+struct VN_GRAPHICS_API ViewCubeOptions {
+    /** @brief The per-view cube instance to draw; empty disables the overlay. */
+    sptr<ViewCube> cube;
+
+    /** @brief Stacking offset inside the HUD stage (default 20, between the gizmo and the readout). */
+    int order = 20;
 };
 
 /**
@@ -302,6 +322,9 @@ struct VN_GRAPHICS_API BuiltinPipelineDesc {
      *       states the options of the readout the library ships.
      */
     FpsOverlayOptions fps;
+
+    /** @brief Optional interactive top-right ViewCube HUD overlay (see ViewCubeOptions). */
+    ViewCubeOptions view_cube;
 };
 
 /**
@@ -336,6 +359,8 @@ class VN_GRAPHICS_API BuiltinPipeline final {
     inline static constexpr const char8_t kGizmoRole[] = u8"gizmo";
     /** @brief Role of the frame-rate readout HUD pass (see FpsOverlayOptions). */
     inline static constexpr const char8_t kStatsRole[] = u8"stats";
+    /** @brief Role of the interactive ViewCube HUD pass (see ViewCubeOptions). */
+    inline static constexpr const char8_t kViewCubeRole[] = u8"view_cube";
 
     /** @brief Name of the off-screen G-buffer target (Deferred path). */
     inline static constexpr const char8_t kGBufferTarget[] = u8"gbuffer";

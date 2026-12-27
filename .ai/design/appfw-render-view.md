@@ -1,7 +1,7 @@
 # appfw's render view
 
-> **Status**: current (the backface-culling style field of §2.5 - `ViewStyle::cull_backfaces` - is specified 2026-12-21 and landed with `T119`)
-> **Last verified**: 2026-12-21
+> **Status**: current (the backface-culling style field of §2.5 - `ViewStyle::cull_backfaces` - is specified 2026-12-21 and landed with `T119`; the per-view interactive ViewCube composition landed 2026-12-27)
+> **Last verified**: 2026-12-27
 > **Scope**: the host-facing side of `RenderControl` / `Viewer` / `SceneView` / `PassChain`; the surface lifetime is in `appfw-render-surface.md`, and the graphics layer's recipes and pass scheduling are in `graphics-architecture.md`.
 > **Sources**: `RenderControl.hpp`, `Viewer.hpp`, `ViewerOptions.hpp`, `SceneView.hpp`, `PassChain.hpp`.
 > **Backlog**: `../backlog/graphics.md`
@@ -122,6 +122,21 @@ are business logic.
   stays with the presentation (surface, event loop, coalescing), never on `Viewer`. Moving `Viewer` / `ViewerOptions` /
   `View3D` out of `appfw/gui` into a Qt-free seam is a later move, trigger-gated in `../backlog/appfw-cli.md` (T17).
 
+### 2.11 The ViewCube is one per viewer, not one per recipe build (`G14`, `G4`)
+
+- What: `PipelineRecipe::view_cube_overlay` states whether the picture HAS the interactive cube;
+  `ViewStyle::show_view_cube` states whether it SHOWS. `Viewer` creates one `ViewCube` per view, keeps it across chain
+  rebuilds, passes it to `BuiltinPipelineDesc::view_cube` (the builder only declares its overlay), and syncs
+  `SceneView::setNavigationChrome()` after every build/style/release. The chrome is attached only while this viewer owns
+  the picture, the recipe declares the cube, and the LIVE chain's `view_cube` leaf pass is enabled; `Viewer` calls
+  `syncViewCubeChrome()` which attaches or withdraws through `SceneView`.
+- Why: the cube's chrome identity must survive a recipe rebuild; an overlay recreated with its chain (the passive
+  `AxisGizmo` pattern) would leave the view attached to an old object or lose the attachment. Gating on the live pass,
+  not the requested style, keeps a refused style change from leaving an invisible chrome intercepting input.
+- Boundary: low-level hosts using `BuiltinPipeline` own the cube, bind its source camera and attach the chrome
+  themselves; the full cube and input contract is in `graphics-view-cube.md` §2.7. `Viewer`'s destructor and
+  `release(view)` withdraw the borrowed chrome while the view and cube are whole.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -220,6 +235,7 @@ are business logic.
 | --- | --- | --- |
 | `engine()` / `view()` / `viewer()` / `surface()` | borrowed, the control owns them | `view()` is null after `release` |
 | `viewerOptions()` / `setRecipe()` / `setStyle()` / `setShadingMode()` | forwarded to `Viewer` | see F2/F3; the pair is read as a value, never written as one; the command layer reaches the same request through `View3D` (2.10) |
+| `PipelineRecipe::view_cube_overlay` / `ViewStyle::show_view_cube` | existence and live visibility of the per-view interactive ViewCube | the viewer owns the cube and gates its ViewNavigationChrome attachment on the live pass (§2.11) |
 | `requestFrame()` | asks for one frame on the next drawing beat; several requests merge; a no-op while off screen | the `View3D` ability forwards here |
 | `init()` / `initAsync()` | synchronous, idempotent attach | `initAsync()` never suspends |
 | `state()` / `failureReason()` | `Pending` / `Presenting` / `Failed` | `failureReason` non-empty ⟺ `Failed` |
@@ -386,10 +402,14 @@ are business logic.
 | T16 | the samples ask agrees with what the build does, for both paths and both counts | `TheBuildersSamplesAnswerAgreesWithTheBuildItRefuses` |
 | T17 | the 3D ability answers the request and a frame request; the widget is not part of it | `DocumentViewTest.The3DAreaIsAnAbilityInterface` (two panes), `AppShellDisplayTest` (commands drive the picture) |
 | T18 | the backface-culling style field maps to the picture's geometry passes' `state.cullMode` (Back when true, reset when false) in the same one-plan diff and never builds | `RenderControlTest.AStyleCullSwitchStatesThePicturePassAndNeverBuilds`, `AppShellDisplayTest.TheBackfaceCullingCommandTogglesTheStyleAndNeverRebuilds` |
+| T19 | the viewer keeps one ViewCube across recipe rebuilds and attaches its chrome only while the live pass is enabled and the picture is the viewer's | `RenderControlTest.TheViewerKeepsOneViewCubeAndGatesItsControlByLiveVisibility` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current status
+
+2026-12-27: `PipelineRecipe::view_cube_overlay` and `ViewStyle::show_view_cube` landed with the per-view ViewCube
+composition in `Viewer` (§2.11, T19); the cube's HUD pass, hit table and input route are in `graphics-view-cube.md`.
 
 F1-F9 are landed. The request is two values - a `PipelineRecipe` a change restates and a `ViewStyle` a change restates on one pass - and `ViewerOptions` is the construction pair with no live setter. `BuiltinPipeline::effectivePath` and `BuiltinPipelineDesc::mode` are gone, so a Deferred request carrying a non-Lit mode is REFUSED instead of built forward (`../decisions/ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md`, batches `B1`-`B8`).
 `Viewer` holds the chain it built (so `ownsPicture()` can answer "is the picture still mine"), and `SceneView` adopts it.
@@ -415,7 +435,7 @@ New code uses the interface of §4 only.
 `ViewerOptions` is `{recipe, style}`: a read is `viewerOptions().recipe.path` / `.style.mode`, and a Deferred request carrying a non-Lit mode is a refusal instead of a forward build.
 The aggregate has no live setter (`D13`): `setRecipe` / `setStyle` are the two live entries and the pair is stated at construction. `setShadingMode` keeps its name as the one-line `setStyle`; `setViewerOptions` is withdrawn. `BuiltinPipelineDesc::mode` and `BuiltinPipeline::effectivePath` are removed with it (`B4`), so a direct `BuiltinPipeline::build` caller states a coherent request too.
 A host that read `viewerOptions().mode` while a HOST chain was live must read the chain's own `shadingMode()`: the viewer's stored style describes the picture it built, not the host's.
-`gui::View3D` lost `renderControl() const` and gained `viewer()` + `requestFrame()`; every view that derives it is rebuilt (plugin ABI 20u). `RenderControl` keeps its request forwards for hosts that hold the widget; commands use the ability → `Viewer`. `ViewStyle` gains `cull_backfaces` (default false): a viewer that does not set it keeps the content's cull state (`CullMode` / `double_sided`). The graphics-side picture half is `PictureStyle` (`PassChain::style()` / `PassChain::restyle(PictureStyle, rows)`).
+`gui::View3D` lost `renderControl() const` and gained `viewer()` + `requestFrame()`; every view that derives it is rebuilt (plugin ABI 20u). `RenderControl` keeps its request forwards for hosts that hold the widget; commands use the ability → `Viewer`. `ViewStyle` gains `cull_backfaces` (default false): a viewer that does not set it keeps the content's cull state (`CullMode` / `double_sided`). The graphics-side picture half is `PictureStyle` (`PassChain::style()` / `PassChain::restyle(PictureStyle, rows)`). 2026-12-27: `PipelineRecipe::view_cube_overlay` and `ViewStyle::show_view_cube` add fields to `ViewerOptions`; `Viewer` owns the per-view ViewCube and attaches its ViewNavigationChrome through `SceneView` (§2.11). `VN_APPFW_PLUGIN_ABI_VERSION` moves 57u -> 58u; every plugin is rebuilt.
 
 ## 10. References
 
@@ -434,6 +454,7 @@ A host that read `viewerOptions().mode` while a HOST chain was live must read th
 - `appfw-startup-splash.md`
 - `graphics-architecture.md`
 - `ADR-2026-12-03-the-display-is-one-recipe-and-one-style.md`
+- `ADR-2026-12-27-view-cube-is-navigation-chrome.md`
 - `../backlog/graphics.md`
 
 ### 10.3 External material

@@ -12,6 +12,7 @@
 #include <vine/windowing/MouseButton.hpp>
 
 #include "CameraSnapshot.hpp"
+#include "ViewOrientation.hpp"
 
 VN_GRAPHICS_NS_BEGIN
 
@@ -151,6 +152,23 @@ class VN_GRAPHICS_API CameraManipulator {
      * home snapshot (e.g. the view captured at construction).
      */
     virtual void home();
+
+    /**
+     * @brief Orients the view to @p orientation: an explicit view command, not a drag gesture.
+     *
+     * @details
+     * - This is the one navigation verb view chrome (the ViewCube) asks for; it is independent of the drag mode
+     *   (`Mode`), like `fitToScreen()`: the orbit manipulator turns the rig about its orbit centre to the requested
+     *   orientation, preserving the orbit centre, distance, projection and orthographic window, and writes only the
+     *   camera view through `lookAt`.
+     * - An invalid @p orientation is refused whole: nothing is stored and the view is unchanged. The base
+     *   implementation refuses by returning false, so a custom manipulator without view orientation stays usable as
+     *   an orientation indicator target without pretending the click worked.
+     *
+     * @param orientation Requested eye direction and up (see ViewOrientation).
+     * @return true when the manipulator accepted and applied the orientation; false when refused.
+     */
+    virtual bool orientTo(const ViewOrientation& orientation);
 
   public:
     /** @brief Handles a mouse button press (typically delivered by a SceneView).

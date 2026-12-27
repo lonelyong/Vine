@@ -30,6 +30,7 @@ class RenderEngine;
 class RenderPass;
 class RenderArea;
 class Scene;
+class ViewNavigationChrome;
 
 /**
  * @brief What one SceneView::setScene answered: the view names the requested scene, or it kept the previous one
@@ -83,8 +84,11 @@ struct VN_GRAPHICS_API SceneBindOutcome {
  *   the view owns the primary view state - camera, content, manipulator, and the projection aspect kept in step
  *   with the surface.
  * - Navigation: a CameraManipulator (default: an orbit one bound to this view's camera and scene, created lazily)
- *   receives the window input the host pushes (pushEvent) - after the view's active interaction tool (`Tool`, see
- *   activateTool) has been offered it first; with no tool every event is the manipulator's, as it always was.
+ *   receives the window input the host pushes (pushEvent) - after the view's attached navigation chrome
+ *   (`ViewNavigationChrome`, see setNavigationChrome) inside its own area and then the active interaction tool
+ *   (`Tool`, see activateTool) have been offered it; with neither every event is the manipulator's, as it always was.
+ *   The view owns the one chrome attachment and binds its `ViewNavigation` surface; the input router receives only
+ *   the transient `ViewInputRegion` candidate and keeps no registration.
  * - The public surface is grouped by role, in this order: CAMERA AND CONTENT, NAVIGATION, GEOMETRY, INPUT, then
  *   PRESENTATION.
  * - Several views may share one engine, but each area draws ONE of them (one area, one picture). A host wanting
@@ -418,6 +422,38 @@ class VN_GRAPHICS_API SceneView {
      */
     void cancelGesture(Tool::CancelReason reason = Tool::CancelReason::FocusLost);
 
+    /**
+     * @brief Attaches the view's navigation chrome (a ViewCube), or withdraws it with null.
+     *
+     * @details
+     * - The view is the owner of the attachment: it binds a borrowed `ViewNavigation` that forwards `orientTo()` to
+     *   the current manipulator (so replacing the manipulator after attachment still reaches the new one), offers
+     *   the chrome's `ViewInputRegion` half to the input router as the transient candidate of each pointer event,
+     *   and detaches it on withdrawal. `InputRouter` holds no registration, context or navigation semantics.
+     * - Withdrawing calls `InputRouter::withdrawRegion()` first - cancelling a running region gesture (`Deactivated`)
+     *   and clearing hover while the navigation surface is still valid - and then `ViewNavigationChrome::onDetach()`.
+     *   The chrome is BORROWED: the owner withdraws it before either the chrome or the view is destroyed. Replacing
+     *   the adopted chain also withdraws it (navigation chrome belongs to the picture that declared its overlay); a
+     *   composer that rebuilds a chain re-attaches its chrome after `setChain()`.
+     *
+     * @param chrome Navigation chrome to attach, or null to withdraw the current one.
+     */
+    void setNavigationChrome(rptr<ViewNavigationChrome> chrome);
+
+    /**
+     * @brief Gets the attached navigation chrome, or null.
+     *
+     * @return The borrowed navigation chrome, or null.
+     */
+    rptr<ViewNavigationChrome> navigationChrome() const noexcept;
+
+    /**
+     * @brief Gets whether this view currently has navigation chrome attached.
+     *
+     * @return true when navigation chrome is attached.
+     */
+    bool hasNavigationChrome() const noexcept;
+
   public:
     /** @brief Binds the engine this view renders through (borrowed through a weak handle; null detaches).
      *
@@ -444,7 +480,7 @@ class VN_GRAPHICS_API SceneView {
      * @details
      * - The handle for inspection and micro-tuning: `presentingPass()` (what presents this view), `picturePass()`
      *   (the pass a shading mode overrides), `pass(role)` / `overlayContent(role)` (the recipe's roles are
-     *   `BuiltinPipeline::kGizmoRole` / `kStatsRole`; an overlay's pass state IS its visibility), `target(name)`
+     *   `BuiltinPipeline::kGizmoRole` / `kStatsRole` / `kViewCubeRole`; an overlay's pass state IS its visibility), `target(name)`
      *   (the recipe's targets are `BuiltinPipeline::kGBufferTarget` / `kCompositeTarget`), `setShadingMode()`.
      * - The view shares ownership of it, so it stays alive while the view draws through it; letting it go is
      *   what removes its passes from the frame.
@@ -468,6 +504,9 @@ class VN_GRAPHICS_API SceneView {
      * - The view is drawn where its area is - the whole of it. It is the CALLER's business to have built a
      *   chain for this view: one built for another camera draws that camera's picture into this view's area
      *   (the engine reports the shape mismatch when the two disagree).
+     * - Replacing the chain withdraws any attached navigation chrome (`setNavigationChrome(nullptr)`), because that
+     *   chrome belongs to the picture that declared its overlay; a composer that rebuilds a chain re-attaches its
+     *   chrome after adopting the new one.
      *
      * @param pipeline Pipeline that draws this view; null drops the current one.
      */
@@ -567,6 +606,19 @@ class VN_GRAPHICS_API SceneView {
     class ToolAdapter;
     /// The adapter an activated tool reads (see activateTool); null until a tool is activated.
     std::unique_ptr<ToolAdapter> tool_adapter_;
+
+    /**
+     * @brief The live navigation surface attached navigation chrome receives (its one `orientTo()` query).
+     *
+     * @details
+     * - Defined in the .cpp so no public header learns how a view answers navigation chrome; created on the first
+     *   attachment and owned by this view, which keeps the pointer valid while the chrome is attached.
+     */
+    class ViewNavigationAdapter;
+    /// The adapter attached navigation chrome reads; null until navigation chrome is attached.
+    std::unique_ptr<ViewNavigationAdapter> navigation_adapter_;
+    /// The view's one attached navigation chrome; borrowed, null when none. Attachment belongs to the view, not the router.
+    rptr<ViewNavigationChrome> navigation_chrome_ = nullptr;
 
     sptr<Camera>            camera_;
     sptr<Scene>             scene_;

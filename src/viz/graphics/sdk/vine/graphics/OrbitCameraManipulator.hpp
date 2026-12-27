@@ -260,6 +260,23 @@ class VN_GRAPHICS_API OrbitCameraManipulator : public CameraManipulator {
     /** @brief Restores the view captured when the manipulator was constructed. */
     void home() override;
 
+    /**
+     * @brief Orients the camera rig to @p orientation around the current orbit centre.
+     *
+     * @details
+     * - Preserves the orbit centre, orbit distance, projection and orthographic window; only the view orientation
+     *   and the camera up change, through `apply()`.
+     * - The target up vector carries the requested roll; the canonical ViewCube targets are level (no roll). At the
+     *   world-up poles the azimuth is derived from the target up so a top or bottom view keeps its picture
+     *   orientation instead of imposing yaw 0.
+     * - The operation is mode-independent, like `fitToScreen()`: it is a turntable turn about the orbit centre in
+     *   every mode. An invalid orientation leaves every field untouched and returns false.
+     *
+     * @param orientation Requested view orientation (see ViewOrientation).
+     * @return true when the orientation was applied; false when it was invalid or no camera is bound.
+     */
+    bool orientTo(const ViewOrientation& orientation) override;
+
     /** @brief Sets whether a zoom keeps the cursor anchor fixed on screen.
      *
      * @details

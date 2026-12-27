@@ -1,12 +1,12 @@
 # graphics navigation: the viewpoint, the picture, and the pointer
 
-> **Status**: current (the navigation redesign; the wheel's earlier fly-through model and the review that argued it are
-> in git)
-> **Last verified**: 2026-12-26
+> **Status**: current (the navigation redesign; the explicit orientation command and the interactive ViewCube consumer are
+> current as of 2026-12-27)
+> **Last verified**: 2026-12-27
 > **Scope**: the camera manipulator's state model, what each projection calls "scale", the gestures (turntable, trackball, pan, zoom,
-> look, travel), the pointer-to-world route and the world conventions a host reads.
-> **Sources**: `src/viz/graphics/sdk/vine/graphics/{CameraManipulator,OrbitCameraManipulator,Camera}.hpp`,
-> `src/viz/graphics/src/OrbitCameraManipulator.cpp`, `tests/test_graphics/GraphicsTest.cpp` (`CameraManipulatorTest`);
+> look, travel), the explicit orientation command, the pointer-to-world route and the world conventions a host reads.
+> **Sources**: `src/viz/graphics/sdk/vine/graphics/{CameraManipulator,OrbitCameraManipulator,Camera,ViewOrientation}.hpp`,
+> `src/viz/graphics/src/OrbitCameraManipulator.cpp`, `tests/test_graphics/GraphicsTest.cpp` (`CameraManipulatorTest`), `tests/test_graphics/ViewCubeTest.cpp`;
 > picking is `graphics-scene.md` §3.5 and the input route is `appfw-render-view.md` §2.4.
 > **Backlog**: `../backlog/graphics.md`
 
@@ -170,6 +170,18 @@ view while the window's thread picks a mode); the signal and the reaction to it 
 WHERE IT IS STATED: the configuration window (`General / Behavior`), not the ribbon - a picker control was built and
 removed again because a preference is not a ribbon state and the shell's render page keeps only commands (D8).
 
+2.14 **An exact orientation change is an explicit view command, not a drag** (`G1` `G4` `G14`). `ViewOrientation` is a
+navigation value: a unit eye direction from the target plus a unit perpendicular up, built through `from()` (which
+normalises and refuses zero, non-finite or parallel inputs). `CameraManipulator::orientTo(ViewOrientation)` is the
+command; `OrbitCameraManipulator` implements it by deriving yaw/pitch/roll, preserving the orbit centre, distance,
+projection and orthographic window, reading the pole azimuth from the target up, and writing only the camera view via
+`apply()`. A mode is a statement about a drag, not about an explicit command, so `orientTo()` is mode-independent like
+`fitToScreen()` (a turntable result around the orbit centre, including in `FirstPerson`); the base implementation refuses.
+Why: the ViewCube's click needs an exact world-aligned orientation, while accumulating `orbit()` deltas drifts and cannot
+resolve the pole; a second writer of the camera would break the single viewpoint owner. Boundary: no animation or
+transition state lives here; the command applies immediately. Invalid input changes nothing. The ViewCube page
+(`graphics-view-cube.md` §2.6) owns the cube-to-orientation mapping.
+
 ## 3. Features
 
 ### 3.1 Gestures
@@ -198,6 +210,7 @@ removed again because a preference is not a ribbon state and the shell's render 
 | F10 | Anchor | A press or a wheel resolves the anchor by picking at its own pixel; a miss falls back to the scene centre, then the origin. The press anchor is the rotate pivot and the pan/zoom depth reference (`N4`, `T10`). |
 | F11 | Trackball drag | Left button in `Trackball`: the rig turns rigidly about the press anchor about the picture's own up and right, carrying the camera up - the grabbed point stays pinned, the picture may roll and cross the pole (`C8`, `R6`, `T15`, `T16`, `P8`). |
 | F12 | Navigation preference | `preferredMode()` / `setPreferredMode()` / `preferredModeChanged()`: one value per process; a manipulator starts in it and follows it (`R7`, `N5`, `T18`). |
+| F13 | Exact orientation command | `ViewOrientation` + `orientTo()`: preserves centre/distance/projection/orthographic window, canonical pole up, invalid refused (`C9`, `R9`, `N6`, `T19`, `T20`). |
 
 ## 4. Public Interface
 
@@ -216,6 +229,8 @@ removed again because a preference is not a ribbon state and the shell's render 
 | `setDollyToCursor` / `dollyToCursor` | Whether a zoom holds the picked point where it was. |
 | `onScroll` | The wheel: resolve the anchor from the event, one factor, then `dolly`. |
 | `onMousePress` / `onMouseMove` / `onMouseRelease` | The drag route; the anchor is resolved on press, never applied, and is the rotate pivot plus the pan/zoom depth reference. |
+| `ViewOrientation::from` / `isValid` | Build/validate a canonical eye-direction + up pair; invalid pairs are refused. |
+| `CameraManipulator::orientTo` | Explicit view-orientation command; base refuses, the orbit manipulator preserves centre/distance/projection and writes only the view. |
 | `moveForward` / `moveRight` / `moveUp` | Travel the eye without rescaling. |
 | `orbitCenter` / `setOrbitCenter` | The world point the camera aims at. |
 | `orbitDistance` / `setOrbitDistance` | Eye-to-centre: the perspective scale and the orbit radius (a clipping placement for a parallel picture). |
@@ -239,6 +254,7 @@ removed again because a preference is not a ribbon state and the shell's render 
 | C6 | The anchor's picture offset (lateral over depth for perspective, window offset for parallel) is unchanged by a pinned zoom. |
 | C7 | **A projection's parameters are its DOMAIN, and a state outside it is refused, not stored** (`G4`): `Camera::setAspect` requires a finite positive width / height (zero divides the horizontal scale, a negative shape flips the picture, infinity collapses it); `Camera::setPerspective` requires a field of view strictly inside (0, 180) degrees and `0 < zNear < zFar`, all finite; `Camera::setOrthographic` requires a window with width and height and a depth range whose planes differ (a MIRRORED window and a zero near plane stay legal - a parallel picture has no eye); `Camera::lookAt` requires finite vectors, an eye that differs from its target, and an up with a length. Each test is the EXACT boundary of the operation that fails - `1 / tan(fovy / 2)` at 0 or 180 degrees, `(a - b)` over a zero difference, `normalize()` of a zero vector - and NEVER a magnitude threshold, because a direction is scale-invariant (a host that states `(0, 1e-12, 0)` states `(0, 1, 0)`). A refused call throws `std::invalid_argument` (the `Texture` rule) and changes NOTHING, so a host correcting one field keeps the camera it had. A PARALLEL up is not a mistake: the view basis picks the axis least parallel to the direction, and the maths is handed the NORMALISED up so that test is the angle between the two rather than the vector's scale (with the raw vector a short up was misread as parallel and the picture came out rolled). |
 | C8 | A trackball drag turns the rig rigidly about the press anchor, keeps the anchor pinned on screen and the eye-to-target distance, carries the camera up with the rotation, and never clamps the elevation: the picture may roll and cross the pole. A step whose eye sits on the anchor is refused whole. |
+| C9 | An orientation command accepts only a `ViewOrientation` whose eye direction and up are finite unit perpendicular vectors; it preserves orbit centre, distance, projection and orthographic window, derives the pole azimuth from the target up, and is refused whole when invalid. |
 | R1 | `apply()` writes the camera's view and never its projection. |
 | R2 | The viewport used by the interaction is the pixel extent a resize stated; the picture's shape is the camera's. |
 | R3 | One zoom implementation: the wheel calls `dolly`, and `dollyToCursor` is read there and nowhere else. |
@@ -247,11 +263,13 @@ removed again because a preference is not a ribbon state and the shell's render 
 | R6 | One trackball implementation: `tumbleAbout()` is it, `tumble()` is `tumbleAbout(orbitCenter(), ...)`, and the `Trackball` drag only converts pixels into its angles and passes the press anchor. `orbitAbout()` and `tumbleAbout()` differ in their axes, not in their state: both keep the pivot pinned and the eye-to-target distance. |
 | R7 | One navigation preference per process, held by `CameraManipulator`: a manipulator reads it at construction and follows it while it lives, so no view, document or window keeps a second copy. |
 | R8 | One turntable implementation: `orbitAbout()` is it, `orbit()` is `orbitAbout(orbitCenter(), ...)`, and the `Orbit` drag only converts pixels into its angles and passes the press anchor. |
+| R9 | One orientation mapping: `ViewCube` targets use `ViewOrientation::from()` and `orientTo()`; no consumer accumulates `orbit()` deltas to reach a named view. |
 | N1 | Travel is not undoable by a wheel notch; a host that offers "fly through" offers `moveForward`, not a factor. |
 | N2 | `fitToScreen` preserves the camera's orientation (direction and up, including a trackball's roll) and scales the clip planes with the fitted distance. It is MODE-BLIND: the metaphor states what a drag does (`P8`), never what a fit does. |
 | N3 | `Mode` is a statement about the viewpoint and the button mapping is `DragAction`; a press an active tool claims never reaches the manipulator (`graphics-interaction.md` §2.3). |
 | N4 | An anchor is a WORLD point from the frame the user saw when the view announced one (`graphics-threading.md` N17); a miss falls back to the scene centre, then the world origin. |
 | N5 | The navigation preference is not per view: `setMode()` on one manipulator is an explicit act for that picture, and the next `setPreferredMode()` still reaches it. Nothing stores a second copy of the preference. |
+| N6 | `orientTo()` is a command, not a gesture: it does not read or change `Mode`, keeps no transition state, and in every mode turns the orbit rig around its centre to the requested orientation. |
 
 ## 6. Caveats and Traps
 
@@ -266,6 +284,7 @@ removed again because a preference is not a ribbon state and the shell's render 
 | P7 | A gaze borrowed from the orbit | The keyboard called `orbit()` in `FirstPerson`, so one mode looked two ways - the drag turned about the eye while the arrows carried the eye round an arc of the orbit radius - and the page said a third thing | A gaze step goes through `look()`; `orbit()` moves the eye and belongs to the turntable (`R5`, `T11`) |
 | P8 | A trackball's roll outlives the mode | `syncFromCamera()` folds the tumble into `yaw`/`pitch`/`roll`, so the picture stays exactly as tumbled; the next `Orbit` drag levels the horizon about the anchor (a turntable is level), which reads as a sudden un-roll if the user expected the tumble to persist | `ATrackballCrossesThePoleWithoutFlippingItsUp` pins the carried up; `OrbitDragLevelsARolledCameraWithoutMovingThePivot` pins the leveling about the anchor; a user who wants to keep the roll stays in `Trackball` - switching to `Orbit` is the statement that the horizon should be level again |
 | P9 | A preference that changes mid-drag | The drag's meaning is read per move, so switching from `Orbit` to `Trackball` while the button is held makes the rest of THAT drag tumble - the gesture changes meaning under the hand | `setPreferredMode()` ignores a write of the value it already has, so the ordinary pick does not fire at all; a host that switches automatically during a drag accepts this, and a user's pick needs a second press on the ribbon |
+| P10 | A top/bottom target with yaw fixed to 0 | A pole view has no horizontal direction in the eye vector, so a fixed yaw turns the picture 180 degrees relative to the requested up | Derive the pole yaw from `ViewOrientation::up` as `syncFromCamera()` does; `OrbitCameraManipulatorTest.OrientToHandlesPolesRollAndOrthographicWindows` pins both poles |
 
 ## 7. Rejected Options
 
@@ -281,6 +300,7 @@ removed again because a preference is not a ribbon state and the shell's render 
 | D8 | A `Navigation` group with a mode picker on the shell's View page | A preference is not a ribbon state: it needs no document, it outlives every page, and it made the View page something the product's command policy could not take away. It is stated in the configuration window (`General / Behavior`), which is where the industry puts it (`2.13`). |
 | D9 | Rotate about the orbit centre only, leaving the press anchor as a pan/zoom reference | The grabbed point slides away under the cursor, which reads as the model moving under the mouse instead of turning about the point the user grabbed; the pivot rotation keeps the anchor pinned while preserving the level horizon and elevation clamp (`2.11`). |
 | D10 | Level a rolled camera about the eye while pivoting about an off-centre anchor | Rotating the camera up about the eye moves an off-centre anchor on screen; levelling the whole rig about the view axis through the anchor keeps the anchor pinned while restoring the level horizon (`2.11`). |
+| D11 | Build an orientation target by accumulating `orbit()` deltas | Accumulated angles drift, and the pole has no horizontal eye vector to fix the azimuth; keep the exact `ViewOrientation` value and set it in `orientTo()` (`2.14`, `P10`). | `../decisions/ADR-2026-12-27-view-cube-is-navigation-chrome.md` |
 
 ## 8. Tests and Acceptance
 
@@ -304,6 +324,8 @@ removed again because a preference is not a ribbon state and the shell's render 
 | T16 | A trackball passes over the pole without a 180 deg flip in its up; `setMode(Trackball)` changes what the same drag means | `CameraManipulatorTest.ATrackballCrossesThePoleWithoutFlippingItsUp` |
 | T17 | `Mode` values keep their published numbers (`Orbit` 0, `FirstPerson` 1, `Trackball` 2) | compile-time `static_assert`s in `CameraManipulator.hpp` |
 | T18 | A manipulator starts in the preference and follows it while it lives; a write of the value the process already has raises nothing | `CameraManipulatorTest.ThePreferenceSeedsEveryManipulatorAndIsFollowedWhileItLives` |
+| T19 | Orientation targets are canonicalised, invalid pairs are refused, and `orientTo` preserves centre, distance, projection and orthographic window | `ViewOrientationTest.TheFactoryNormalizesAndRefusesDegeneratePairs`, `OrbitCameraManipulatorTest.OrientToPreservesCentreDistanceAndProjection`, `OrbitCameraManipulatorTest.OrientToHandlesPolesRollAndOrthographicWindows` |
+| T20 | A rolled camera is levelled by a canonical target; both poles keep +Y up; the command is mode-independent | `OrbitCameraManipulatorTest.OrientToHandlesPolesRollAndOrthographicWindows` |
 
 ## 9. Status and Evolution
 
@@ -325,6 +347,11 @@ press anchor is now the pan / zoom reference only.
 a free picture-frame tumble (`tumbleAbout()`); `orbit()` and `tumble()` delegate with the orbit centre as pivot. A
 rolled camera is levelled about the view axis through the anchor, so the grabbed point stays pinned. The two methods are
 additive (no existing signature or layout changed).
+
+2026-12-27: `ViewOrientation` and `CameraManipulator::orientTo()` landed as the explicit orientation command behind the
+interactive ViewCube (`graphics-view-cube.md`); the base manipulator refuses, while `OrbitCameraManipulator` preserves
+the viewpoint and derives pole azimuth from the target up. The virtual added to `CameraManipulator` rebuilds external
+subclasses.
 
 2026-12-04: `Mode` gained `Trackball` (§2.12) - the free tumble as a mode of the same orbit sphere, with `tumble()`
 as its one verb. `Orbit` remains the default; the enumerator was appended, so existing values and binaries keep their
@@ -368,10 +395,11 @@ changes.
 
 ## 10. References
 
-- Code: `src/viz/graphics/src/OrbitCameraManipulator.cpp`, `src/viz/graphics/sdk/vine/graphics/{Camera,CameraManipulator,OrbitCameraManipulator}.hpp`,
+- Code: `src/viz/graphics/src/OrbitCameraManipulator.cpp`, `src/viz/graphics/sdk/vine/graphics/{Camera,CameraManipulator,OrbitCameraManipulator,ViewOrientation}.hpp`,
   `src/viz/graphics/src/Camera.cpp`.
 - Design: `graphics-architecture.md` (view and view context), `graphics-scene.md` §3.5 (picking) and §2.13 (face
-  orientation), `graphics-threading.md` N17 (the presented camera), `appfw-render-view.md` §2.4 (the input route).
-- Tests: `tests/test_graphics/GraphicsTest.cpp`, suite `CameraManipulatorTest`.
+  orientation), `graphics-threading.md` N17 (the presented camera), `appfw-render-view.md` §2.4 (the input route),
+  `graphics-view-cube.md` §2.6 (the ViewCube consumer).
+- Tests: `tests/test_graphics/GraphicsTest.cpp`, suite `CameraManipulatorTest`, and `tests/test_graphics/ViewCubeTest.cpp` (`ViewOrientationTest`, `OrbitCameraManipulatorTest`).
 - Peers read for the arithmetic, not copied: three.js `OrbitControls` (`_getZoomScale`, `update`) for "the wheel is a
   ratio and an orthographic wheel is a zoom"; OSG's `OrbitManipulator` for the wheel direction this engine already had.

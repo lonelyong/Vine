@@ -386,6 +386,10 @@
  * `openFilters(documents, type_id, format)` overload and `reload_document` resolves the document's recorded format
  * first (`readerForOpen()`). `DocumentManager`'s layout changed (the new event member), so every plugin is rebuilt.
  *
+ * 58u: the render viewer owns the per-view interactive ViewCube (`graphics-view-cube.md`, `appfw-render-view.md` §2.11).
+ * `PipelineRecipe` gains `view_cube_overlay`; `ViewStyle` gains `show_view_cube`; the `ViewerOptions` layouts changed, so
+ * every plugin is rebuilt.
+ *
  * 57u: a document format declares per-open read parameters (`appfw-format-read-parameters.md`). `DocumentFormatRegistration`
  * gains `read_parameters`, `read_defaults` and a `CommandArguments` read-value argument on `read`; `DocumentFormatReader`
  * carries the declaration and defaults provider; `DocumentReadParameters` / `DocumentReadValues` and
@@ -402,7 +406,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 57u
+#define VN_APPFW_PLUGIN_ABI_VERSION 58u
 
 VN_APPFW_NS_BEGIN
 

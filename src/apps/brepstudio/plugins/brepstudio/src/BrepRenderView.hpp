@@ -100,6 +100,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
 
         vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
         recipe.stats_overlay                  = true;
+        recipe.view_cube_overlay              = true;
         (void)control_->setRecipe(recipe);
 
         content_connection_ = document_->changed.connect([this](vn::appfw::ContentDocument&) { onContentChanged(); });
@@ -755,6 +756,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
 
         vn::appfw::gui::PipelineRecipe recipe = control_->viewerOptions().recipe;
         recipe.stats_overlay                  = true;
+        recipe.view_cube_overlay              = true;
         recipe.transparent =
           scene_.splitEdgeScene() && edge_scene_ != nullptr ? edge_scene_ : vn::sptr<vn::graphics::Scene>{};
         (void)control_->setRecipe(recipe);

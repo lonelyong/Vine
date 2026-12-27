@@ -13,6 +13,7 @@
 #include <vine/graphics/RenderPass.hpp>
 #include <vine/graphics/RenderArea.hpp>
 #include <vine/graphics/Scene.hpp>
+#include <vine/graphics/ViewNavigationChrome.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
 #include "EngineDiagnostics.hpp"
@@ -102,6 +103,11 @@ void SceneView::setChain(sptr<PassChain> pipeline)
     const bool releases_view_scope = pipeline_ != nullptr && pipeline_->scope_ == this &&
                                      (pipeline == nullptr || pipeline->scope_ != this);
     pipeline_ = std::move(pipeline);
+    // View chrome belongs to the picture that declared its overlay. Replacing the chain withdraws it while the chrome
+    // is still whole; the composer re-attaches its chrome after adopting the new chain.
+    if (navigation_chrome_ != nullptr) {
+        setNavigationChrome(nullptr);
+    }
     // The take-back is the same accepted/deferred one the destructor uses, so it is safe inside a frame as well.
     if (dropping || releases_view_scope) {
         if (const sptr<RenderEngine> engine = engine_.lock()) {
@@ -366,7 +372,9 @@ void SceneView::pushEvent(const vn::windowing::MouseEvent& event)
 {
     // The lazy default manipulator exists before the first event, exactly as it did when this branch lived here.
     manipulator();
-    input_router_.pushEvent(event);
+    // The chrome's ViewInputRegion half is offered as the transient candidate of this event; the router keeps no
+    // registration and never sees the navigation surface.
+    input_router_.pushEvent(event, navigation_chrome_);
 }
 
 void SceneView::pushEvent(const vn::windowing::ScrollEvent& event)
@@ -419,6 +427,61 @@ class SceneView::ToolAdapter final : public ToolContext {
     /// The view whose facts are answered; borrowed, and it outlives this adapter.
     SceneView* view_ = nullptr;
 };
+
+/** @brief The live navigation surface attached navigation chrome receives (see setNavigationChrome). */
+class SceneView::ViewNavigationAdapter final : public ViewNavigation {
+  public:
+    /** @brief Binds the adapter to the view that owns it.
+     *
+     * @param view View that owns this adapter and outlives it (the adapter is its member).
+     */
+    explicit ViewNavigationAdapter(SceneView& view) noexcept
+      : view_(&view)
+    {}
+
+  public:
+    bool orientTo(const ViewOrientation& orientation) override
+    {
+        const rptr<CameraManipulator> manipulator = view_->manipulator();
+        return manipulator != nullptr && manipulator->orientTo(orientation);
+    }
+
+  private:
+    /// The view whose current manipulator receives orientation requests; borrowed.
+    SceneView* view_ = nullptr;
+};
+
+void SceneView::setNavigationChrome(rptr<ViewNavigationChrome> chrome)
+{
+    if (navigation_chrome_ == chrome) {
+        return;
+    }
+    if (navigation_chrome_ != nullptr) {
+        const rptr<ViewNavigationChrome> previous = navigation_chrome_;
+        navigation_chrome_                   = nullptr;
+        // End routing state while the navigation surface is still valid, then detach; a running region gesture gets
+        // its one terminal call and hover is cleared before the owner lets go of it.
+        input_router_.withdrawRegion(previous, Tool::CancelReason::Deactivated);
+        previous->onDetach();
+    }
+    if (chrome != nullptr) {
+        if (navigation_adapter_ == nullptr) {
+            navigation_adapter_ = std::make_unique<ViewNavigationAdapter>(*this);
+        }
+        navigation_chrome_ = chrome;
+        chrome->onAttach(*navigation_adapter_);
+    }
+}
+
+rptr<ViewNavigationChrome> SceneView::navigationChrome() const noexcept
+{
+    return navigation_chrome_;
+}
+
+bool SceneView::hasNavigationChrome() const noexcept
+{
+    return navigation_chrome_ != nullptr;
+}
 
 bool SceneView::activateTool(rptr<Tool> tool)
 {

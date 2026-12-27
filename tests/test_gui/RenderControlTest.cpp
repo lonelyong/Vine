@@ -35,6 +35,7 @@
 #include <vine/graphics/RenderArea.hpp>
 #include <vine/graphics/RenderTarget.hpp>
 #include <vine/graphics/SceneView.hpp>
+#include <vine/graphics/ViewCube.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
 namespace
@@ -1069,6 +1070,68 @@ TEST(RenderControlTest, TheViewerDrawsTheAreaFromItsRequest)
     auto second = barePane(control->engine());
     EXPECT_FALSE(surface->present(*second));
     EXPECT_EQ(surface->presentedView(), control->view());
+    control->renderFrame();
+}
+
+// ViewCube 属于查看器而不是配方构建器：重建链复用同一个实例，显隐切换同步撤销/恢复输入控件，释放视图时撤销控件。
+TEST(RenderControlTest, TheViewerKeepsOneViewCubeAndGatesItsControlByLiveVisibility)
+{
+    HostedControl host;
+    host.show();
+    ASSERT_TRUE(pumpUntil([&] { return host.control()->state() == RenderControl::SurfaceState::Presenting; }, 3000));
+
+    auto*      control = host.control();
+    auto*      viewer  = control->viewer();
+    const auto view    = control->view();
+    ASSERT_NE(viewer, nullptr);
+    ASSERT_NE(view, nullptr);
+    EXPECT_FALSE(view->hasNavigationChrome());
+
+    vn::appfw::gui::PipelineRecipe wanted;
+    wanted.view_cube_overlay = true;
+    ASSERT_TRUE(viewer->setRecipe(wanted));
+    const auto first_chain = view->chain();
+    ASSERT_NE(first_chain, nullptr);
+    auto* cube = obj_cast<vn::graphics::ViewCube>(first_chain->overlayContent(vn::graphics::BuiltinPipeline::kViewCubeRole));
+    ASSERT_NE(cube, nullptr);
+    EXPECT_EQ(view->navigationChrome(), cube);
+    EXPECT_TRUE(first_chain->isPassEnabled(vn::graphics::BuiltinPipeline::kViewCubeRole));
+
+    // A rebuild keeps the same cube instance and re-registers it after adopting the new chain.
+    wanted.shadows = !wanted.shadows;
+    ASSERT_TRUE(viewer->setRecipe(wanted));
+    const auto second_chain = view->chain();
+    ASSERT_NE(second_chain, nullptr);
+    EXPECT_NE(second_chain, first_chain);
+    EXPECT_EQ(obj_cast<vn::graphics::ViewCube>(second_chain->overlayContent(vn::graphics::BuiltinPipeline::kViewCubeRole)), cube);
+    EXPECT_EQ(view->navigationChrome(), cube);
+
+    // Hiding the cube in the live chain withdraws the control; showing returns the same control.
+    auto style = viewer->viewerOptions().style;
+    style.show_view_cube = false;
+    ASSERT_TRUE(viewer->setStyle(style));
+    EXPECT_FALSE(second_chain->isPassEnabled(vn::graphics::BuiltinPipeline::kViewCubeRole));
+    EXPECT_FALSE(view->hasNavigationChrome());
+    style.show_view_cube = true;
+    ASSERT_TRUE(viewer->setStyle(style));
+    EXPECT_TRUE(second_chain->isPassEnabled(vn::graphics::BuiltinPipeline::kViewCubeRole));
+    EXPECT_EQ(view->navigationChrome(), cube);
+
+    // A host chain adopted on the view withdraws the chrome and makes the viewer refuse its own recipe verbs.
+    vn::graphics::BuiltinPipelineDesc host_desc;
+    host_desc.camera  = view->camera();
+    host_desc.content = view->scene();
+    auto host_chain   = vn::graphics::BuiltinPipeline::build(control->engine(), host_desc);
+    ASSERT_NE(host_chain, nullptr);
+    view->setChain(host_chain);
+    EXPECT_FALSE(view->hasNavigationChrome());
+    EXPECT_FALSE(viewer->setRecipe(wanted));
+    EXPECT_FALSE(view->hasNavigationChrome());
+
+    // Releasing the view withdraws the borrowed control and drops the viewer's view.
+    EXPECT_TRUE(viewer->release(view));
+    EXPECT_FALSE(view->hasNavigationChrome());
+    EXPECT_EQ(viewer->view(), nullptr);
     control->renderFrame();
 }
 

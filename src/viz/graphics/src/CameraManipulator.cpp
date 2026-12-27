@@ -114,4 +114,10 @@ bool CameraManipulator::fitToScreen()
 void CameraManipulator::home()
 {}
 
+bool CameraManipulator::orientTo(const ViewOrientation& orientation)
+{
+    (void)orientation;
+    return false;
+}
+
 VN_GRAPHICS_NS_END

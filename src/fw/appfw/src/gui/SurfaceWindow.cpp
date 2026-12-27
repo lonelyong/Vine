@@ -623,7 +623,8 @@ void SurfaceWindow::handleMouse(const vn::windowing::MouseEvent& event)
     }
 
     // The view is render-on-demand: without a frame here, orbit/pan/zoom would move the camera and show nothing.
-    // A pure hover (no button held) only refreshes while a drag is in flight.
+    // A pure hover (no button held) normally only refreshes an active drag; navigation chrome (the ViewCube) also shows
+    // hover feedback, so a surface with one requests a coalesced frame on hover moves.
     pushToView(target, event);
     if (is_release) {
         d->captured_views[static_cast<std::size_t>(event.button)] = nullptr; // this drag is over
@@ -634,6 +635,9 @@ void SurfaceWindow::handleMouse(const vn::windowing::MouseEvent& event)
     }
     if (event.button != vn::windowing::MouseButton::None || d->held_buttons != 0u) {
         renderFrame();
+    }
+    else if (target != nullptr && target->hasNavigationChrome()) {
+        requestFrame();
     }
 }
 

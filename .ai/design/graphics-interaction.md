@@ -1,13 +1,13 @@
 # graphics interaction: one press owner, one picker, and a text channel that is not this one
 
-> **Status**: living (P1 landed: `Tool` / `ToolContext` / `Picker`, the router's press arbitration and the product's
-> selection tool; P2-P3 stay in the backlog)
-> **Last verified**: 2026-12-04
-> **Scope**: How window input reaches an active interaction tool - which press belongs to whom, the capture that
-> follows it, the activation and cancellation lifecycle, and the one pointer-to-element query. It also fixes the
-> boundary between this protocol and `appfw::UserIO`. It does not design a keymap, a command binding, selection
-> state, undo, or any concrete tool.
-> **Sources**: `src/viz/graphics/sdk/vine/graphics/Tool.hpp`, `src/viz/graphics/sdk/vine/graphics/Picker.hpp`,
+> **Status**: living (P1 landed: `Tool` / `ToolContext` / `Picker`, the router's press arbitration, the view-attached
+> `ViewInputRegion` rectangle precedence, and the product's selection tool; P2-P3 stay in the backlog)
+> **Last verified**: 2026-12-27
+> **Scope**: How window input reaches a view-attached `ViewInputRegion` or the active interaction tool - which press
+> belongs to whom, the capture that follows it, the activation and cancellation lifecycle, and the one
+> pointer-to-element query. It also fixes the boundary between this protocol and `appfw::UserIO`. It does not design a
+> keymap, a command binding, selection state, undo, navigation-chrome commands, or any concrete tool.
+> **Sources**: `src/viz/graphics/sdk/vine/graphics/Tool.hpp`, `src/viz/graphics/sdk/vine/graphics/ViewInputRegion.hpp`, `src/viz/graphics/sdk/vine/graphics/Picker.hpp`,
 > `src/viz/graphics/sdk/vine/graphics/InputRouter.hpp`, `src/viz/graphics/sdk/vine/graphics/CameraManipulator.hpp`,
 > `src/viz/graphics/sdk/vine/graphics/SceneView.hpp`, `src/viz/graphics/sdk/vine/graphics/ResizeParticipant.hpp`,
 > `src/viz/graphics/sdk/vine/graphics/RayIntersection.hpp`, `src/viz/graphics/src/InputRouter.cpp`,
@@ -277,6 +277,33 @@ stateDiagram-v2
   the tool is harmless. The cursor shape stays the host's. A tool that PICKS on every hover pays a scene query
   per move - the picker is a value, not a cache, and that cost is the tool's choice.
 
+### 2.11 **View chrome owns its area; the view owns the chrome; the router owns only the press** (`G1` `G4` `G10` `G14`)
+
+- What: `ViewInputRegion` (`ViewInputRegion.hpp`) is the input-layer participant: `contains(x, y)`,
+  press/move/release/cancel and `onHoverLeave`. It carries no navigation command, attachment lifecycle, camera, pass
+  or overlay knowledge. The view/composer owns a region; `SceneView::pushEvent()` offers the attached region (for
+  navigation chrome, the `ViewInputRegion` half of `ViewNavigationChrome`, see `graphics-view-cube.md` §2.3) to
+  `InputRouter` as the transient candidate of each mouse event (`pushEvent(event, region)`). The router has no
+  registration or context and holds a region only as the current hover target or as the owner of an in-flight
+  gesture. With no gesture in flight, a pointer inside the candidate's area receives hover and a press before the
+  active tool; a left press claimed with `Claim::OnRelease` is a click within the slop and becomes navigation's drag
+  (cancelled with `Abandoned`, replayed from the press) once it travels beyond it. Outside that area, and for buttons
+  the region declines, the route is unchanged. Other buttons and the wheel are not consumed; a gesture already
+  captured by a tool or region is not disturbed by moving over the other area.
+- Why: interactive chrome must remain usable while a product selection/picking tool is active. Making it a `Tool`
+  would consume the single active slot or require a tool stack with no second consumer (`G8`); a host-side event
+  filter would be a second input route and a second layout/DPI model. Input participation and navigation commands are
+  different concepts: the region protocol depends only on input vocabulary, while navigation chrome adds its
+  attachment and command surface in the navigation layer. Press ownership, slop, capture and replay are routing facts
+  and stay in the router. Tool and region share ONE gesture state (`GestureKind::Tool` / `Region` with
+  `GesturePending` / `GestureCaptured` owners) rather than duplicating the router's state machine.
+- Boundary: a passive HUD (`AxisGizmo`, FPS readout) is not a region and attaches nowhere. A region has no document
+  result and no activate/deactivate lifecycle. When `SceneView` withdraws or replaces its navigation chrome
+  (including through a chain replacement) it calls `InputRouter::withdrawRegion()` first - cancelling a running region
+  gesture once (`Deactivated`) and clearing hover while both sides are whole - and then
+  `ViewNavigationChrome::onDetach()`. `withdrawRegion()` cleans routing state only; it is not a registration door.
+  The ViewCube and navigation chrome details are in `graphics-view-cube.md` §2.4.
+
 ## 3. Features
 
 ### 3.1 Feature Index
@@ -289,6 +316,7 @@ stateDiagram-v2
 | F4 | A click tool beside navigation | within the slop the tool commits; beyond it the drag is navigation's | landed |
 | F5 | A transient pick request | same shape as `UserIO`, answered by a view, not by `UserIO` | protocol only |
 | F6 | Pointer feedback without a gesture | an uncaptured move reaches the active tool as hover, then the manipulator | landed |
+| F7 | View input region beside the active tool | view offers one attached region as a transient candidate; inside its area it owns hover/presses before the tool; a dragged click becomes navigation; withdrawal clears it | landed |
 
 ### 3.1.1 F1 Press arbitration and capture
 
@@ -363,9 +391,31 @@ stateDiagram-v2
 - **Acceptance** (T12): an uncaptured move reaches the tool and the camera does not move.
 - **Caveats** (N7, P9): the tool ignores hover if it does not care; a handle's reach must be screen-constant.
 
+### 3.1.7 F7 View input region beside the active tool
+
+- **Behaviour**: `SceneView` attaches navigation chrome (`setNavigationChrome()`, binding the view-owned
+  `ViewNavigation`) and offers its `ViewInputRegion` half to the router as the transient candidate of each mouse
+  event; the router checks the candidate's `contains()` inside its area before the active tool for hover and presses.
+  A press claimed as `OnRelease` commits on release within the slop, cancels with `Abandoned` and replays to
+  navigation beyond it, and never reaches the active tool. `setNavigationChrome(nullptr)` (or a chain replacement)
+  calls `InputRouter::withdrawRegion()` - cancelling a running region gesture (`Deactivated`) and clearing hover -
+  then `onDetach()` on the chrome. `InputRouter::withdrawRegion()` is runtime cleanup, not a registry.
+- **Constraints** (C13, C14): the view owns at most one attached navigation chrome; tool and region share one
+  gesture; outside the region area the route is unchanged; the router stores no registration, navigation surface or
+  `ViewOrientation` dependency.
+- **Requirements** (R11, R12): hover/press inside the area never reach the active tool; drag beyond slop reaches
+  navigation only; the router holds no region reference after its hover/gesture ends; attaching/detaching calls
+  `onAttach`/`onDetach` exactly once.
+- **Acceptance** (T20, T21, T22): `InputRouterViewRegionTest.HoverAndPressInsideTheRegionNeverReachTheToolOrNavigation`,
+  `InputRouterViewRegionTest.ADragFromTheRegionBecomesNavigationNotTheTool`,
+  `InputRouterViewRegionTest.WithdrawingRegionClearsHoverAndCancelsItsGesture`,
+  `ViewNavigationChromeSceneTest.SceneViewOwnsAttachmentAndChainReplacementWithdrawsChrome`,
+  `ViewCubeSceneTest.ClickThroughSceneViewOrientsTheCurrentManipulator`.
+- **Caveats** (P13, P14, N9).
+
 ## 4. Public Interface
 
-### 4.1 The interaction types (`sdk/vine/graphics/Tool.hpp`, `Picker.hpp`)
+### 4.1 The interaction types (`sdk/vine/graphics/Tool.hpp`, `Picker.hpp`, `ViewInputRegion.hpp`)
 
 The contract of each type lives in its header; this table is the index a reader starts from.
 
@@ -374,6 +424,10 @@ The contract of each type lives in its header; this table is the index a reader 
 | `Tool` | activation, one gesture, one terminal; a `Claim` per press (`None` / `OnPress` / `OnRelease`); no result type | the owner injects the result channel and the redraw; hover arrives on `onMove` with no button |
 | `ToolContext` | live facts: camera, scene, pixel extent, presented picture; `picker()` is the one derived, non-virtual query built from them | answered by `SceneView`'s private adapter; no stored copy |
 | `Picker` | value; `pick(x, y, layer_mask)` to `RayIntersectionResult`, `pickLine(x, y, tolerance_pixels, layer_mask)` to `LineIntersectionResult` | built per call; the presented snapshot wins when present; line tolerance converts from picture pixels |
+| `ViewInputRegion` | input-only persistent region: `contains`, press/move/release/cancel, `onHoverLeave` | no context, attachment, navigation or document semantics (`ViewNavigationChrome` adds attachment/command in `graphics-view-cube.md` §4.2) |
+| `InputRouter::pushEvent(event, region)` | offers the view's region as the transient candidate of one mouse event | no registration or context; the router stores a region only as hover target or in-flight gesture owner |
+| `InputRouter::withdrawRegion` / `isRegionGestureRunning` | forget runtime hover/gesture state naming a withdrawn region; query region gesture state | called by `SceneView` before detach; clears with `Deactivated` |
+| `SceneView::setNavigationChrome` / `navigationChrome` / `hasNavigationChrome` | attaches navigation chrome, binds its `ViewNavigation`, offers its region half transiently, withdraws routing state then detaches | chain replacement withdraws the chrome; composer re-attaches after adopting a rebuilt chain |
 
 ### 4.2 Existing types this page changes or relies on
 
@@ -382,8 +436,9 @@ the types above.
 
 | Interface | Contract | Note |
 |---|---|---|
-| `InputRouter::pushEvent` | routes one event to the tool or the manipulator, with no third handler | the view is still the only channel |
+| `InputRouter::pushEvent(event)` | routes one event to the tool or the manipulator when no region candidate is supplied | the view is still the only channel; the overload with a region candidate is the view's path |
 | `SceneView::activateTool` | the view's activation door; supplies its live context | `deactivateTool` / `cancelGesture` are the other two |
+| `SceneView::setNavigationChrome` | the view's navigation-chrome attachment door; binds the live `ViewNavigation` | withdraws on `setChain`; a composer re-attaches after adopting a rebuilt chain |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -403,6 +458,8 @@ the types above.
 | C10 | Hover is a move while no pointer button is down: it never mutates and never ends a gesture. |
 | C11 | A tool changes only the presentation nodes it owns; a content node's geometry, material and topology are the document's. |
 | C12 | A surface that loses focus cancels its running gesture (`FocusLost`); the host states it - a window focus loss and a document view going off screen are both that statement - because the event vocabulary has no focus event. |
+| C13 | The view's attached `ViewInputRegion` is offered hover and presses before the active tool only while the pointer is inside its `contains()` area; outside it the route (tool then manipulator) is unchanged. |
+| C14 | `SceneView` owns the one navigation-chrome attachment and its `ViewNavigation` binding; `InputRouter` receives only a transient `ViewInputRegion` candidate and holds no registration, context or navigation dependency. Tool and region share one gesture at a time and one terminal rule; withdrawing the region through `withdrawRegion()` cancels its gesture with `Deactivated` and clears hover before detach. |
 
 ### 5.2 Requirements (R#)
 
@@ -418,6 +475,8 @@ the types above.
 | R8 | A cancelled request answers `nullopt` and leaves the command's state unchanged. |
 | R9 | Hover reaches the active tool when no gesture is captured. |
 | R10 | A tool and a command never write the document concurrently: a commit ends the gesture before its command runs. |
+| R11 | Hover and presses inside an attached view input region never reach the active tool; outside the area the active tool and manipulator behave as if no region existed; the router keeps no region reference after its hover/gesture ends. |
+| R12 | A region release-claimed press that travels beyond the slop becomes navigation's drag only; attaching/detaching navigation chrome calls `onAttach`/`onDetach` once and the router clears hover/gesture state before detach. |
 
 ### 5.3 Invariants (N#)
 
@@ -431,6 +490,8 @@ the types above.
 | N6 | A view request exists only where a surface can answer it; a headless host refuses it the way a non-interactive `UserIO` refuses a prompt. |
 | N7 | A `ToolContext&` is live for the whole activation, not a snapshot; the view owns it and outlives the tool's use. |
 | N8 | The result channel a tool was given outlives the tool; the owner deactivates before either dies (the callback-lifetime rule). |
+| N9 | A view input region is borrowed: its owner withdraws it before the region or view dies, and `InputRouter` stores it only as its current hover target or in-flight gesture owner. Navigation chrome attaches through `SceneView`, which calls `onAttach`/`onDetach` around the attachment. |
+| N10 | Hover only exists while no button is down (a press clears the region hover target); with a button held, the region receives `onMove` only if it captured the press. |
 
 ## 6. Caveats and Traps
 
@@ -450,6 +511,8 @@ the types above.
 | P10 | `SceneBuild` gives a transform preview no writable node per model node | Two facts: a model node referenced twice keeps only its FIRST scene node in `nodes`, and a node whose transform is identity is built as a plain `Group`, not a `MatrixTransform` (`SceneBuild.cpp`). A preview that writes `setMatrix` therefore misses a placement or has nowhere to write | A shared part moves in one place, or an identity part cannot be previewed at all; drag a model with a shared node and one with an identity node (`T14`, `T15`). Give the preview its own wrapper (reparent under a view-owned `MatrixTransform` for the drag, drop it on cancel), or add a placement/transform row to `SceneBuild`; the first transform tool chooses |
 | P11 | "Section" and "cut" are different capabilities | A section view is a shading fact (a clip plane, backlog `T88`); a geometric cut is a plane split / boolean (backlog `brep.md`). Building one because the other is blocked produces a picture that cannot be exported | Name which one the command edits; a view-only section must not dirty the document, and a cut must not be mistaken for it |
 | P12 | The capture is only as good as the host's pointer grab | A release outside the surface or on a focus change never arrives, so the tool waits forever and the next press starts a second gesture | Drag out of the window and release; Alt-Tab mid-drag (`T16`); the Qt host already holds an implicit grab while a button is down, and a host cancels on focus loss (`FocusLost`) |
+| P13 | Navigation chrome left attached after its HUD pass is hidden | The invisible rectangle still takes hover and clicks from the scene, blocking selection or moving the camera from a corner that shows nothing | Hide/disable the pass and drop the view attachment in one sync (`graphics-view-cube.md` N7); assert `hasNavigationChrome()` after hide/release/host takeover |
+| P14 | Hover swallowed by a region with no leave event | Moving off the region leaves its highlight painted, or the tool never sees hover again | `ViewInputRegion::onHoverLeave` is called once on leaving the area, on a press, and on withdrawal/cancel; test hover in, out, and re-enter |
 
 ## 7. Rejected Options
 
@@ -466,6 +529,7 @@ the types above.
 | D9 | A distinct hover event kind | A button-less `MouseEvent` already states it; a second type would be a second vocabulary for one fact (`G1`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
 | D10 | A transform gizmo (or a clip plane) inside the framework | No consumer today and no owner: a gizmo is scene content plus a tool, and its drag math is the product's; the framework carries the protocol, not the widget (`G8`, `G12`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
 | D11 | An editor mode above the tool (a viewport HUD that owns several tools) | No consumer; the tool is the unit, and a mode that changes which tools exist states itself when one exists (`G8`) | `../decisions/ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` |
+| D12 | Make interactive chrome a `Tool`, register a chrome/region persistently on `InputRouter`, or build a general HUD-input layer | A tool grants only one active slot and document semantics; router registration gives the router persistent view composition and navigation context; a general layer has no second consumer. The view offers one `ViewInputRegion` transiently, and drags fall back to navigation (`G1`, `G8`, `G14`) | `../decisions/ADR-2026-12-27-view-cube-is-navigation-chrome.md` |
 
 ## 8. Tests and Acceptance
 
@@ -490,10 +554,21 @@ the types above.
 | T17 | A held button is never hover, even when no handler owns the press | `InputRouterTest.AButtonDownIsNeverHover` |
 | T18 | Switching documents ends the hidden view's gesture (`FocusLost`) and keeps its activation; each document has its own tool | `MeshStudioTest.SwitchingDocumentsCancelsTheGestureTheHiddenViewWasHolding` |
 | T19 | A line pick returns the segment ordinal through its own result channel, applies pixel tolerance and supports line strips while ignoring triangle primitives | `PickerTest.ALinePickReturnsTheSegmentOrdinalWithinPixelTolerance`, `PickerTest.ALinePickSupportsLineStripsAndIgnoresTrianglePrimitives` |
+| T20 | A view input region owns hover and presses inside its area; outside and right-button routes are unchanged | `InputRouterViewRegionTest.HoverAndPressInsideTheRegionNeverReachTheToolOrNavigation` |
+| T21 | A release-claimed region drag becomes navigation's, never the active tool's | `InputRouterViewRegionTest.ADragFromTheRegionBecomesNavigationNotTheTool`, `ViewCubeSceneTest.ClickThroughSceneViewOrientsTheCurrentManipulator` |
+| T22 | SceneView owns navigation-chrome attachment (`onAttach`/`onDetach`) and withdraws it on chain replacement; withdrawal clears hover, cancels its region gesture once and drops its release | `InputRouterViewRegionTest.WithdrawingRegionClearsHoverAndCancelsItsGesture`, `ViewNavigationChromeSceneTest.SceneViewOwnsAttachmentAndChainReplacementWithdrawsChrome` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
+
+2026-12-27: the interactive ViewCube added one narrow exception ahead of the active tool - a view-attached
+`ViewInputRegion`, offered to the router as a transient event candidate (`pushEvent(event, region)`) and given hover
+and presses only inside its own rectangle (`2.11`, F7). The region protocol is input-only; `SceneView` owns the
+navigation-chrome attachment (`ViewNavigationChrome` in `graphics-view-cube.md` §2.3) and binds the `ViewNavigation`
+that carries the only viewpoint command, `CameraManipulator::orientTo()`. The router unifies tool and region gestures
+rather than keeping a second registry; `SceneView::setChain` withdraws the navigation chrome and the composer
+re-attaches after a rebuild. No tool protocol or selection semantics changed.
 
 Living, 2026-12-04. P1 is in the tree: `Tool` / `ToolContext` (`Tool.hpp`), `Picker` (`Picker.hpp`), the router's
 arbitration state and activation lifecycle (`InputRouter`), the view's tool slot and live adapter (`SceneView`), and
@@ -555,7 +630,11 @@ its commit runs. Each differs per product, so each stays outside the SDK (`G8`).
 ### 10.1 Code
 
 - `src/viz/graphics/sdk/vine/graphics/Tool.hpp` - the activation, the per-press claim and the one terminal.
+- `src/viz/graphics/sdk/vine/graphics/ViewInputRegion.hpp` - the input-only interactive-region protocol.
+- `src/viz/graphics/sdk/vine/graphics/ViewNavigationChrome.hpp` - the view-attached navigation chrome subtype (detailed in `graphics-view-cube.md`).
+- `src/viz/graphics/sdk/vine/graphics/ViewCube.hpp` - the shipped navigation chrome and its HUD content.
 - `src/viz/graphics/sdk/vine/graphics/Picker.hpp` - the pointer-to-element value.
+- `tests/test_graphics/ViewCubeTest.cpp` - the view-region routing and ViewCube acceptance cases.
 - `src/viz/graphics/sdk/vine/graphics/InputRouter.hpp` - the arbitration, the capture and the standing fallback.
 - `src/viz/graphics/sdk/vine/graphics/CameraManipulator.hpp` - the standing fallback, `Mode` / `DragAction`,
   `setPresentedCamera`.
@@ -584,6 +663,7 @@ its commit runs. Each differs per product, so each stays outside the SDK (`G8`).
 - `brep-operations.md` - booleans are a later operation; the backend switch is `BOOLEANS`.
 - `../backlog/brep.md` - the boolean trigger; `../backlog/graphics.md` `T88` - the clip-plane gap.
 - `ADR-2026-12-04-the-view-interaction-is-a-tool-protocol.md` - the decision and its rejected options.
+- `ADR-2026-12-27-view-cube-is-navigation-chrome.md` - why interactive chrome is view-attached `ViewNavigationChrome` offered transiently to the router, and why navigation keeps `orientTo`.
 - `ADR-2026-12-01-parameter-collection-is-one-modeless-seam.md` - a view pick produces a value, not a kind.
 
 ### 10.3 External Sources

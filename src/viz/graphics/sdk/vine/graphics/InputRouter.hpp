@@ -13,6 +13,7 @@
 VN_GRAPHICS_NS_BEGIN
 
 class CameraManipulator;
+class ViewInputRegion;
 
 /**
  * @brief Decides which handler one press belongs to, owns the capture until its release, and keeps navigation the
@@ -24,9 +25,10 @@ class CameraManipulator;
  *   MEANS; `Picker` answers what is under a pixel. The view owns the result and any selection. Those change for
  *   different reasons, and only the last two are the product's business.
  * - OWNERSHIP IS PER BUTTON (`G1` `G3` `G12`): every press is handed to exactly one handler, and that button's
- *   release - with the motion of the gesture it belongs to - returns to the same handler. A press is offered to the
- *   active tool first, its `Tool::Claim` decides the owner, and the router then applies the same rule for every
- *   click-like tool instead of each one copying a distance test:
+ *   release - with the motion of the gesture it belongs to - returns to the same handler. A press inside the view's
+ *   transient view input-region candidate (`pushEvent(event, region)`) is offered to that region first; otherwise the active
+ *   tool is offered it. Its `Tool::Claim` decides the owner, and the router then applies the same rule for every
+ *   click-like handler instead of each one copying a distance test:
  *   - `Claim::OnPress`: the button is captured. The tool receives every move, the release and the wheel; navigation
  *     receives nothing until that gesture ends (one gesture, one owner).
  *   - `Claim::OnRelease`: the button is provisional. A release within #kClickSlopPixels of it is the tool's click; the
@@ -46,16 +48,24 @@ class CameraManipulator;
  * - A GESTURE ENDS EXACTLY ONCE (`G3` `G4`): `onRelease` or `onCancel(reason)` - never both, never neither. Escape is
  *   the one key this type interprets, because it terminates a gesture the router is holding; every other key is
  *   offered to the tool and then forwarded unchanged.
- * - HOVER IS THE SAME MOVE EVENT WITHOUT A BUTTON (`G1`, `2.10`): a button-less move reaches the active tool and then
- *   the manipulator, and only while NO BUTTON IS DOWN. "Uncaptured" is a statement about the pointer, not about who
- *   owns the press: a press nobody owns (no manipulator, or one a tool declined with no fallback) is still a drag,
- *   and offering its motion as hover would let a tool paint under a pressed pointer. There is no hover state and no
- *   second event type.
+ * - A VIEW INPUT REGION IS A TRANSIENT CANDIDATE, NOT A REGISTRATION (`G1` `G14`): `SceneView` owns the attached
+ *   navigation chrome and passes its `ViewInputRegion` half as the transient candidate of each mouse event
+ *   (`pushEvent(event, region)`). The router keeps no region slot, context or activation: it remembers a region only
+ *   as the current hover target or as the owner of an in-flight gesture, and `withdrawRegion()` lets the view clear
+ *   that runtime state before detaching. Tool and region share one gesture state (`GestureKind::Tool`/`Region` with
+ *   pending/captured owners).
+ * - HOVER IS THE SAME MOVE EVENT WITHOUT A BUTTON (`G1`, `2.10`): a button-less move reaches the transient region
+ *   candidate when the pointer is inside its area, otherwise the active tool and then the manipulator, and only while
+ *   NO BUTTON IS DOWN. A press clears the current region hover target. "Uncaptured" is a statement about the pointer,
+ *   not about who owns the press: a press nobody owns (no manipulator, or one a tool declined with no fallback) is
+ *   still a drag, and offering its motion as hover would let a tool paint under a pressed pointer. There is no hover
+ *   event type.
  *
  * @warning
- * - THE DESTRUCTOR REPORTS NOTHING (`R4`, the callback-lifetime rule): this type borrows the tool, so destroying the
- *   router - or the view that embeds it - calls no tool method. An owner with an activation to end deactivates the
- *   tool itself, while every participant is still whole.
+ * - THE DESTRUCTOR REPORTS NOTHING (`R4`, the callback-lifetime rule): this type borrows the tool and any transient
+ *   region it saw, so destroying the router - or the view that embeds it - calls no handler method. An owner with an
+ *   activation or region attachment to end deactivates the tool or withdraws the region itself, while every
+ *   participant is still whole.
  * - A TOOL'S CALLBACK MUST NOT CALL BACK INTO THIS ROUTER: a gesture ends by RETURNING from the call it was given,
  *   not by re-entering (a re-entered press would be arbitrated against a gesture that is still being ended).
  *
@@ -63,8 +73,8 @@ class CameraManipulator;
  * - A PICK IS NOT HERE: a tool asks `ToolContext::picker()`, so this type carries no camera and no scene.
  * - SELECTION IS NOT ROUTING: what a picked element means (the selected set, the highlight) is business, and the
  *   framework deliberately has no opinion (`graphics-scene.md` §2.6).
- * - THE ROUTER IS THE VIEW'S CHANNEL (`P7`): a host swaps the manipulator or activates a tool, never constructs a
- *   second router beside `SceneView::inputRouter()`.
+ * - THE ROUTER IS THE VIEW'S CHANNEL (`P7`): a host swaps the manipulator, activates a tool or attaches navigation
+ *   chrome through `SceneView`, never constructs a second router beside `SceneView::inputRouter()`.
  */
 class VN_GRAPHICS_API InputRouter {
   public:
@@ -163,15 +173,47 @@ class VN_GRAPHICS_API InputRouter {
      */
     bool isGestureRunning() const noexcept
     {
-        return toolButton() != vn::windowing::MouseButton::None;
+        return gesture_kind_ == GestureKind::Tool && gestureButton() != vn::windowing::MouseButton::None;
     }
+
+    /**
+     * @brief Gets whether a view input region owns a gesture in flight (captured, or armed as a click).
+     *
+     * @return true when the region gesture is pending or captured.
+     */
+    bool isRegionGestureRunning() const noexcept
+    {
+        return gesture_kind_ == GestureKind::Region && gestureButton() != vn::windowing::MouseButton::None;
+    }
+
+    /**
+     * @brief Ends the gesture or hover this router still holds for @p region when its owner withdraws it.
+     *
+     * @details
+     * - The view owns the region's attachment; the router holds no registration. This is the router forgetting runtime
+     *   state that names @p region before the owner detaches or destroys it. If @p region owns a gesture, that gesture
+     *   gets its one terminal `onCancel(reason)` and its held button becomes nobody's; if it owns hover,
+     *   `onHoverLeave()` is called. The region candidate offered to later events is ignored.
+     * - A router that holds neither state for @p region does nothing.
+     *
+     * @param region Region the caller is withdrawing (may be null; a null names nothing to forget).
+     * @param reason Why an in-flight region gesture ends (default `Deactivated`).
+     */
+    void withdrawRegion(rptr<ViewInputRegion> region, Tool::CancelReason reason = Tool::CancelReason::Deactivated);
 
   public:
     /** @brief Routes a mouse event: no button is a move (or hover), a held button a press, a released one a release.
      *
+     * @details
+     * - @p region is the view's current transient input-region candidate, offered only while the pointer is inside its
+     *   own area and no gesture is in flight: it precedes the active tool for hover/presses there and falls through
+     *   elsewhere. The router stores a region only as the owner of an in-flight gesture or as the current hover
+     *   target; persistent attachment belongs to the view (`SceneView::setNavigationChrome()`).
+     *
      * @param event Event to route.
+     * @param region Current view region candidate, or null when the view has none.
      */
-    void pushEvent(const vn::windowing::MouseEvent& event);
+    void pushEvent(const vn::windowing::MouseEvent& event, rptr<ViewInputRegion> region = nullptr);
 
     /** @brief Routes a scroll (wheel) event: the captured gesture's, or navigation's when no gesture is captured.
      *
@@ -199,11 +241,19 @@ class VN_GRAPHICS_API InputRouter {
      */
     enum class ButtonOwner : std::uint8_t
     {
-        Up,           ///< No press outstanding.
-        Nobody,       ///< Down, and neither the tool nor navigation was told: a drag nobody steers.
-        Navigation,   ///< The manipulator was told the press and will be told its release.
-        ToolPending,  ///< The tool armed a click: a release within #kClickSlopPixels is its click, travel is navigation's.
-        ToolCaptured, ///< The tool owns the whole gesture: every move, the wheel and the release are its.
+        Up,              ///< No press outstanding.
+        Nobody,          ///< Down, and neither the tool/region nor navigation was told: a drag nobody steers.
+        Navigation,      ///< The manipulator was told the press and will be told its release.
+        GesturePending,  ///< The active gesture handler armed a click: release within slop is its click, travel is navigation's.
+        GestureCaptured, ///< The active gesture handler owns the whole gesture: every move, the wheel and the release are its.
+    };
+
+    /// Which handler owns the one in-flight tool/region gesture (see gesture_kind_).
+    enum class GestureKind : std::uint8_t
+    {
+        None,   ///< No tool or region gesture is in flight.
+        Tool,   ///< The active tool owns the gesture.
+        Region, ///< The transient input region candidate owns the gesture.
     };
 
     /// The buttons the ownership table holds (MouseButton::None .. XButton2); None's slot is never assigned.
@@ -215,29 +265,38 @@ class VN_GRAPHICS_API InputRouter {
     /** @brief Records @p owner for @p button. */
     void setOwner(vn::windowing::MouseButton button, ButtonOwner owner) noexcept;
 
-    /** @brief Gets the button the tool's gesture runs on, or `MouseButton::None` when it holds no gesture. */
-    vn::windowing::MouseButton toolButton() const noexcept;
+    /** @brief Gets the button the in-flight tool/region gesture runs on, or `MouseButton::None`. */
+    vn::windowing::MouseButton gestureButton() const noexcept;
 
     /** @brief Gets whether any button is held down, whoever owns it. */
     bool anyButtonDown() const noexcept;
 
-    /** @brief Arbitrates a press: the tool first (its claim decides), then the fallback manipulator. */
-    void onPress(const vn::windowing::MouseEvent& event);
+    /** @brief Arbitrates a press: a view region inside its area first, then the tool, then the fallback manipulator. */
+    void onPress(const vn::windowing::MouseEvent& event, rptr<ViewInputRegion> region);
 
     /** @brief Delivers a release to the owner of its press, or drops it (nobody was told about that press). */
     void onRelease(const vn::windowing::MouseEvent& event);
 
     /** @brief Routes one button-less move: an armed click's travel, a captured gesture's motion, or hover. */
-    void onMove(const vn::windowing::MouseEvent& event);
+    void onMove(const vn::windowing::MouseEvent& event, rptr<ViewInputRegion> region);
 
-    /** @brief Ends the TOOL's gesture (if one is running) with @p reason; navigation is untouched. */
+    /** @brief Ends the in-flight tool gesture (if the tool owns it) with @p reason; region and navigation are untouched. */
     void endToolGesture(Tool::CancelReason reason);
+
+    /** @brief Ends the in-flight gesture (tool or region) with @p reason; navigation is untouched. */
+    void endGesture(Tool::CancelReason reason);
 
     /** @brief Hands navigation the release it will never receive, for every button it owns. */
     void endNavigationDrags();
 
-    /** @brief Turns an armed click into navigation's drag: cancel the tool, then replay press and move. */
+    /** @brief Turns an armed click into navigation's drag: cancel the gesture handler, then replay press and move. */
     void abandonPending(const vn::windowing::MouseEvent& event);
+
+    /** @brief Invokes the active gesture handler's cancel callback (without touching owner state or kind). */
+    void cancelGestureHandler(Tool::CancelReason reason);
+
+    /** @brief Clears the in-flight gesture kind and its region pointer. */
+    void clearGesture() noexcept;
 
     /** @brief Gets whether (@p x, @p y) lies beyond #kClickSlopPixels from the press that armed the tool's gesture. */
     bool beyondSlop(double x, double y) const noexcept;
@@ -248,6 +307,12 @@ class VN_GRAPHICS_API InputRouter {
     rptr<Tool> tool_ = nullptr;
     /// The live context the active tool reads; borrowed, valid for the activation (see N7).
     rptr<ToolContext> context_ = nullptr;
+    /// Which handler owns the in-flight gesture (None: no tool/region gesture); see GestureKind.
+    GestureKind gesture_kind_ = GestureKind::None;
+    /// The region candidate that owns the in-flight gesture; borrowed, null unless gesture_kind_ is Region.
+    rptr<ViewInputRegion> gesture_region_ = nullptr;
+    /// The region currently receiving hover; borrowed routing state, null when the pointer is not over region.
+    rptr<ViewInputRegion> hovered_region_ = nullptr;
     /// Who owns each held button, one slot per button: the whole routing state (see ButtonOwner).
     std::array<ButtonOwner, kButtonSlots> buttons_{};
     /// The press that armed the tool's gesture: its pixel is what an abandoned click is replayed from.

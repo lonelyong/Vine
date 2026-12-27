@@ -22,6 +22,7 @@
 #include <vine/graphics/ShaderProgram.hpp>
 #include <vine/graphics/StateNode.hpp>
 #include <vine/graphics/Texture.hpp>
+#include <vine/graphics/ViewCube.hpp>
 #include <vine/math/Point3.hpp>
 #include <vine/math/Vector3.hpp>
 
@@ -294,6 +295,29 @@ bool BuiltinPipelineBuilder::attachOverlays(PassChain& pipeline, const BuiltinPi
             return gizmo->boxViewport();
         });
         declared                  = declared && gizmo_declared;
+    }
+
+    // The interactive ViewCube (top-right corner): the caller owns the cube instance (its identity must survive a
+    // chain rebuild and the view's control registration). The builder only declares its HUD pass over the cube's
+    // content/camera/box; the layout callback re-anchors the top-right box on every resize.
+    if (request.view_cube.cube != nullptr) {
+        const sptr<ViewCube> cube = request.view_cube.cube;
+        PassDesc desc;
+        desc.name          = u8"view_cube";
+        desc.stage         = PassStage::Overlay;
+        desc.order         = overlay_base + request.view_cube.order;
+        desc.camera        = cube->camera();
+        desc.content       = cube->content();
+        desc.viewport      = cube->boxViewport();
+        desc.attachments   = AttachmentPolicy::depthOnly();
+        desc.state.depth   = DepthPolicy::TestAndWrite;
+        const bool cube_declared = pipeline.addOverlay(String(BuiltinPipeline::kViewCubeRole), cube.get(), desc,
+                                                       [cube](int width, int height, double ratio) {
+                                                           cube->setPixelRatio(ratio);
+                                                           cube->onSurfaceResized(width, height);
+                                                           return cube->boxViewport();
+                                                       });
+        declared = declared && cube_declared;
     }
 
     // A frame-rate readout (bottom-right corner). It measures the actual

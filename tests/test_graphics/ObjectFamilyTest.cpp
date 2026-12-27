@@ -30,6 +30,7 @@
 #include <vine/graphics/ShaderProgram.hpp>
 #include <vine/graphics/StateNode.hpp>
 #include <vine/graphics/Texture.hpp>
+#include <vine/graphics/ViewCube.hpp>
 
 namespace
 {
@@ -49,6 +50,7 @@ static_assert(ObjectDerived<vn::graphics::Texture2D>);
 static_assert(ObjectDerived<vn::graphics::ShaderProgram>);
 static_assert(ObjectDerived<vn::graphics::AxisGizmo>);
 static_assert(ObjectDerived<vn::graphics::FpsOverlay>);
+static_assert(ObjectDerived<vn::graphics::ViewCube>);
 static_assert(ObjectDerived<vn::graphics::Scene>);
 
 // THE CLOSED TYPES WITH NO DISPATCH SITE AND NO Object* CHANNEL: a plain class is enough, and deriving Object
