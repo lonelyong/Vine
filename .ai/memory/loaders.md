@@ -55,15 +55,21 @@ therefore never see them and are never forced to build them.
   cannot be declared const.
 - **How `BrepLoader` reports progress**: `XSControl_Reader::ReadFile` / `ReadStream` take no progress range, so a
   STEP parse reports its `kParseShare` (0.15) by the bytes OCCT's scanner pulls through the `std::istream` it is
-  handed (`CountingStreamBuf` wraps the stream buffer: a block read reports its length, a one-byte pull reports 1);
-  for the path entry the loader opens the `std::ifstream` itself (from `std::filesystem::path`, so a non-ASCII path
+  handed (`CountingStreamBuf` wraps the stream buffer: a block read reports its length, a one-byte pull reports 1).
+  The wrapper is installed for every STEP parse, known length or 0: when the length is unknown the bytes do not
+  advance the stage (the share still reports as one step when `ReadStream` returns), but cancellation is checked on
+  every read either way. It checks `ProgressScope::isCancelled()` on each read and ends the stream there (block reads
+  move at most `kStreamChunk`, 64 KiB, between checks), so a stop inside a STEP parse stops reading at the next chunk;
+  OCCT then logs a truncated-stream parse diagnostic through its default messenger before the loader answers
+  `Cancelled`.
+  For the path entry the loader opens the `std::ifstream` itself (from `std::filesystem::path`, so a non-ASCII path
   needs no UTF-8 trick) and calls `ReadStream`. IGES has no `ReadStream` in OCCT 8.0's `IGESSelect_WorkLibrary`, so
-  its parse stays `ReadFile` with one stated step. A BREP read has no translation phase:
-  `BRepTools::Read(..., Message_ProgressRange)` reports its own read through the `OcctProgress` adapter's range.
-  `OcctProgress` bridges `Message_ProgressIndicator` to a `ProgressScope`: `Show()` forwards `GetPosition()` deltas,
-  `UserBreak()` answers the range's cancellation, and a break leaves `OneShape()` null/partial (check `isCancelled()`
-  after `TransferRoots`, before wrapping or caching). Measured on a 112 MB STEP: parse 7.7 s, translation 48.3 s with
-  ~177k `Show` calls; a stop at 50 % returned in 24 s.
+  its parse stays `ReadFile` with one stated step and a stop inside it lands when the read returns. A BREP read has no
+  translation phase: `BRepTools::Read(..., Message_ProgressRange)` reports its own read through the `OcctProgress`
+  adapter's range. `OcctProgress` bridges `Message_ProgressIndicator` to a `ProgressScope`: `Show()` forwards
+  `GetPosition()` deltas, `UserBreak()` answers the range's cancellation, and a break leaves `OneShape()` null/partial
+  (check `isCancelled()` after `TransferRoots`, before wrapping or caching). Measured on a 112 MB STEP: parse 7.7 s,
+  translation 48.3 s with ~177k `Show` calls; a stop at 50 % returned in 24 s.
 - **Two `vn_link_opencascade` traps (fixed 2026-11-04)**: vcpkg's `OpenCASCADEConfig.cmake` only sets variables
   (`OpenCASCADE_INCLUDE_DIR` / `OpenCASCADE_LIBRARY_DIR` / `OpenCASCADE_BINARY_DIR`), and the directory-scoped
   effect and imported targets belong only to **the directory that ran find_package**, while

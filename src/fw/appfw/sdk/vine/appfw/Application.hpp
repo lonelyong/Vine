@@ -135,8 +135,10 @@ class VN_APPFW_API Application : public Object {
      * 1. cancels a pending user-input read (UserIO::cancelPendingInput()) and then
      *    cancels every command chain and waits, bounded, for them to finish
      *    (CommandManager::cancelAllAndWait()) - a command frame holds the manager,
-     *    the user IO and plugin services, so it must not outlive them, and a command
-     *    parked on user input can only be woken by the first of the two,
+     *    the user IO and plugin services, so it must not outlive them, a command
+     *    parked on user input can only be woken by the first of the two, and the
+     *    wait delivers calls posted to the application thread (while refusing new
+     *    top-level commands) so a cancelled worker hop can finish,
      * 2. unloads the plugins in reverse dependency order (PluginManager::unloadAll()),
      * 3. drains and stops the event bus (EventBus::shutdownGracefully()),
      * 4. persists the configuration when a config file is set (setConfigFile()).

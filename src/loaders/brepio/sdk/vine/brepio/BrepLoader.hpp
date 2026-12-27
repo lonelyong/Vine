@@ -31,8 +31,9 @@ VN_BREPIO_NS_BEGIN
  * - Loaded solids and immutable assembly sources are cached by content fingerprint, so loading the same file again
  *   reuses what was built before.
  * - Both entries take a `vn::progress::ProgressRange`: a STEP parse reports the bytes OCCT's scanner pulls through
- *   the stream, the translation reports OCCT's own progress, and both observe the range's cancellation - while an
- *   empty range is unobserved, so a caller with no progress bar runs one code path (`meshstudio.md` 2.16).
+ *   the stream (when the document length is known, from its first read on), the translation reports OCCT's own
+ *   progress, and the stream always checks the range's cancellation so a stopped parse ends at the next read - while
+ *   an empty range is unobserved, so a caller with no progress bar runs one code path (`meshstudio.md` 2.16).
  *
  * @warning The cache is not thread-safe: one loader instance must not be used from two threads at the same time.
  */
@@ -69,9 +70,11 @@ class VN_BREPIO_API BrepLoader {
      *   bytes OCCT's scanner pulls through the stream, so the parse reports while it runs; an IGES parse reports its
      *   share as one step when the file read returns. The translation reports OCCT's own progress through the rest,
      *   and a BREP file reports OCCT's own read progress for its whole share.
-     * - Cancellation is observed before the read starts, before the translation and between the translation's work
-     *   items (through OCCT's break check); a stopped read answers `Cancelled`, produces no solid and caches
-     *   nothing. A parse has no OCCT break hook, so a stop arriving inside it lands when it returns.
+     * - Cancellation is observed before the read starts, on every STEP parse read through `CountingStreamBuf`
+     *   (always installed, at most 64 KiB of input between checks), before the translation and between the
+     *   translation's work items (through OCCT's break check); a stopped read answers `Cancelled`, produces no solid
+     *   and caches nothing. IGES has no progress-aware stream read, so a stop arriving inside an IGES parse lands
+     *   when its file read returns.
      *
      * @param file_path The model file path; its extension selects the format.
      * @param portion   Where this read reports on the caller's scale, consumed by the call; empty = unobserved.

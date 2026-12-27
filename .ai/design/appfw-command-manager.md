@@ -1,9 +1,9 @@
 # appfw's CommandManager
 
 > **Status**: current
-> **Last verified**: 2026-12-10
+> **Last verified**: 2026-12-27
 > **Scope**: command registration, the execution chain, the serialisation gate and the busy policy (a foreground slot, the background role, the close/quit guard and the worker rule), history, disabling, the result status, carrying arguments, and the boundary between a command and the library that owns its domain work; the dialog and the input / output are in `appfw-userio.md`.
-> **Sources**: `CommandManager.hpp`, `Command.hpp`, `CommandArguments.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`.
+> **Sources**: `CommandManager.hpp`, `Command.hpp`, `CommandArguments.hpp`, `tests/test_appfw/CommandArgumentsTest.cpp`, `tests/test_appfw/HeadlessBootTest.cpp`.
 > **Backlog**: `../backlog/appfw-command-manager.md`
 
 ## 1. Overview
@@ -145,6 +145,20 @@ of the process. The manager observes the process-wide `ProgressHost::changed()`,
 pop record the state the claim / release announcement already published and stay silent. Every bound item re-asks
 the busy question in the same instant the gate closes or opens (`appfw-command-binding.md` 2.4).
 
+**A drain closes admission.** While `cancelAllAndWait()` runs, a new top-level command is refused with
+`NotApplicable` ("The application is shutting down."), and `commandAvailability()` reports the same. The drain-caller
+count and the chain snapshot are taken under the same mutex `admit()` checks, so a command is either in the snapshot
+or refused while the drain pumps application-thread calls; nested children of an already-running chain remain part of
+that chain. The count is cleared however the call returns (drained, timed out or unwinding), so the manager stays
+reusable by tests and tools.
+- **Why**: the drain pumps every posted `MetaCall`, not only the cancelled chains' continuations (`G1`, `G4`); a
+  callback that started a new top-level chain would create work outside the snapshot and could outlive the drain.
+  Taking the count and the snapshot in one critical section leaves no admission between them (`G1`, `G4`).
+- **Boundary and price**: the refusal covers only the duration of `cancelAllAndWait()`, not a permanent Application
+  shutdown state, and nested children of a running chain remain allowed (`G10`). Re-entrant posted callbacks can
+  still touch documents or UI during the drain; the price is documented rather than hidden, and dispatch and
+  `commandAvailability()` share the same refusal detail so the two answers cannot disagree (`G4`, `G11`).
+
 **No queue.** A refused command is refused, not parked (`D7`).
 
 Known residue: exclusion is "clear the field at start time", not an entry lock; an ordinary top-level command
@@ -196,7 +210,8 @@ The system in one table - the four questions a command name can answer, and who 
   one declaration per chain); `CommandManager::isTargetBusy(const Document*)` answers "is some live chain that declared
   this document still running", and `busyCommandName()` answers WHICH command, so a refusal can name the work.
   `Application` composes that as `DocumentManager`'s close gate, checked before `canClose()`, and composes the sentence
-  from `busyCommandName()`; every `close()` caller gets the same answer. Quitting calls `cancelAllAndWait()` (bounded)
+  from `busyCommandName()`; every `close()` caller gets the same answer. Quitting calls `cancelAllAndWait()` (bounded;
+  on the application thread it delivers posted calls while waiting and refuses new top-level chains for the call)
   and only then destroys the application.
 - **Why**: `DocumentManager::close()` destroys the document, while a running command holds a borrowed
   `CommandTarget::document` and - for the in-memory operations - its worker mutates `model()` in place; closing
@@ -320,11 +335,22 @@ The system in one table - the four questions a command name can answer, and who 
 ### 3.1.4 F4 Cancel / drain
 
 - **Behaviour**: `cancelCurrent()` stops the current chain only (the most recently started top-level chain, which may be
-  a background task); `cancelAll()` stops every live chain; `cancelAllAndWait(timeout)` waits for them to drain.
-- **Constraints** (C4): a chain's `runs` reaches zero only after the stack is popped and the host destroyed; the wait polls in 5 ms steps instead of using an `AsyncManualResetEvent`.
-- **Requirements** (R4): `Application::shutdown()` calls `UserIO::cancelPendingInput()` before `cancelAllAndWait()`.
-- **Acceptance** (T4): `ExclusiveStopsEveryLiveChain`, `CancelAllAbortsWaitingTakeOver`.
-- **Caveat** (N4): a command must not call `cancelAllAndWait()` inside itself; to stop the application use `Application::quit()`.
+  a background task); `cancelAll()` stops every live chain; `cancelAllAndWait(timeout)` waits for them to drain. On the
+  application thread the wait pumps every call posted to that thread (`QEvent::MetaCall`, through
+  `MainThreadDispatcher::runToCompletion()`), so a cancelled chain parked on `resumeOnMainThread()` finishes instead of
+  waiting for an event loop that shutdown already stopped; timers, paint and input are not delivered, and off the
+  application thread the pump is a no-op. For the duration of the call, new top-level chains are refused with
+  `NotApplicable` (the drain gate above), so a pumped callback cannot start a chain the snapshot missed; the refusal
+  ends when the call returns.
+- **Constraints** (C4): a chain's `runs` reaches zero only after the stack is popped and the host destroyed; the wait polls in 5 ms steps instead of using an `AsyncManualResetEvent` and bounds the wait with the caller's timeout.
+- **Requirements** (R4, R13): `Application::shutdown()` calls `UserIO::cancelPendingInput()` before `cancelAllAndWait()`;
+  the drain wait delivers application-thread posted calls on that thread, refuses new top-level chains while it runs,
+  and remains bounded when a chain ignores its stop token.
+- **Acceptance** (T4): `ExclusiveStopsEveryLiveChain`, `CancelAllAbortsWaitingTakeOver`,
+  `HeadlessBootTest.ShutdownDrainsACommandWaitingToResumeOnTheApplicationThread`,
+  `HeadlessBootTest.ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall`,
+  `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread`.
+- **Caveat** (N4): a command must not call `cancelAllAndWait()` inside itself; to stop the application use `Application::exit()`.
 
 ### 3.1.5 F5 History
 
@@ -480,6 +506,7 @@ The system in one table - the four questions a command name can answer, and who 
 | R10 | `commandAvailability()` answers the busy fact for a document-target command (never `Exclusive`) after the declared requirements, so "no document open" keeps its reason; `availabilityChanged` fires at claim and release and when a foreground host no command chain explains arrives or leaves, outside the manager's lock. |
 | R11 | A `LongRunning` body does no heavy synchronous work on the application thread; progress and cancellation are observed on the worker. |
 | R12 | A programmatic caller that does not use `executeDetached()` shows a non-success answer through `presentCommandResult()`; the call is safe from any thread. |
+| R13 | `cancelAllAndWait()` on the application thread delivers the calls posted to that thread while it waits, so a cancelled chain parked on `resumeOnMainThread()` unwinds, while refusing new top-level chains for the duration of the call; it stays bounded. |
 
 ### 5.3 Invariants (N#)
 
@@ -495,6 +522,7 @@ The system in one table - the four questions a command name can answer, and who 
 | N8 | One foreground slot per process; the foreground stack is depth (nested children), not occupancy; background hosts are outside it. |
 | N9 | A refused command is refused, never queued; a background task is never promoted when the slot frees. |
 | N10 | A command outcome is presented once: a fire-and-forget run and an awaiting run reach the person through the same rule. |
+| N11 | `cancelAllAndWait()` delivers all posted application-thread `MetaCall` calls while it waits on the application thread and refuses new top-level chains during the call; a wait off that thread pumps nothing. |
 
 ## 6. Caveats and Traps
 
@@ -512,9 +540,17 @@ The system in one table - the four questions a command name can answer, and who 
 
 ### 6.3 Live chains at shutdown
 
-- How it fails: a command frame still points at `Impl` / `CommandManager` when the manager is destroyed → use-after-free.
-- How to detect it: `~CommandManager` only warns when it finds a live chain.
-- How to prevent it: the host calls `cancelAllAndWait()` before destroying; `Application::shutdown()` already does.
+- How it fails: a command frame still points at `Impl` / `CommandManager` when the manager is destroyed → use-after-free;
+  a cancelled worker-hop chain parked on `resumeOnMainThread()` never finishes if the drain blocks the application
+  thread without delivering its posted calls, so the drain burns its whole bound and then reports the same warning.
+- How to detect it: `~CommandManager` only warns when it finds a live chain; `Application::shutdown()` logs that the drain
+  did not stop within the bound.
+- How to prevent it: the host calls `cancelAllAndWait()` before destroying; `Application::shutdown()` already does, and
+  the drain uses `MainThreadDispatcher::runToCompletion()` so posted application-thread resumes are delivered while
+  waiting, with new top-level chains refused for the call
+  (`../decisions/ADR-2026-12-27-shutdown-drain-pumps-main-thread-calls.md`). An uncooperative command still hits the
+  bound and is reported, not hidden; `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread`
+  pins that.
 
 ### 6.4 A message posted to an application that is gone
 
@@ -573,6 +609,8 @@ The system in one table - the four questions a command name can answer, and who 
 | D10 | The execution owning the document (`sptr` in `CommandTarget`) | It changes the ownership vocabulary every command reads and must answer `commitChange()` after the open-set entry is gone (`G10`); the close gate is smaller | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D11 | The next task automatically taking over | It silently discards running work; `Exclusive` already declares an intentional takeover and reports the bounded drain (`G4`) | `../decisions/ADR-2026-12-05-one-foreground-task-and-a-busy-policy.md` |
 | D12 | Each caller writes its own "how to show a result" rule (or logs it and shows nothing) | The same answer is presented two ways and drifts; a person never reads a log line (`G1`, `G11`) | `../decisions/ADR-2026-12-10-a-launched-file-is-opened-by-the-command.md` |
+| D13 | Waiting in `cancelAllAndWait()` with `Task::result()` and patching each worker-hop command (or making `resumeOnMainThread()` continue inline during shutdown) | The wait would depend on a stopped loop; a per-command/CLI workaround duplicates one rule (`G1`, `G5`), and inline continuation would let shutdown resume on a worker and give `resumeOnMainThread()` two thread contracts (`G4`, `G10`) | `../decisions/ADR-2026-12-27-shutdown-drain-pumps-main-thread-calls.md` |
+| D14 | Pumping with a full event loop/`processEvents()`, or pumping without closing admission during the drain | Timers, paint, input and newly started top-level chains would run outside the cancelled snapshot (`G4`, `G10`), making teardown work non-deterministic (`G11`) | `../decisions/ADR-2026-12-27-shutdown-drain-pumps-main-thread-calls.md` |
 
 ## 8. Tests and Acceptance
 
@@ -581,7 +619,7 @@ The system in one table - the four questions a command name can answer, and who 
 | T1 | top-level execution / exception containment | `CommandManager_*` |
 | T2 | nested / instance sub-commands | `CommandManager_ExecuteChildRunsACallerSuppliedInstance` |
 | T3 | the three `NotApplicable` paths | `DetachedNotApplicableIsExplained...`, `NotApplicableTypedInTheConsole...` |
-| T4 | exclusion / cancellation / drain | `ExclusiveStopsEveryLiveChain`, `CancelAllAbortsWaitingTakeOver` |
+| T4 | exclusion / cancellation / drain | `ExclusiveStopsEveryLiveChain`, `CancelAllAbortsWaitingTakeOver`, `HeadlessBootTest.ShutdownDrainsACommandWaitingToResumeOnTheApplicationThread`, `HeadlessBootTest.ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall`, `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread` |
 | T5 | disabling / persistence / the instance entry | `DisableIsAFlagAndIsPersisted`, `DisableBlocksCallerSuppliedInstance` |
 | T6 | the dialog | `CommandManagerDialogTest.*` |
 | T8 | aliases / the owning instance entry / the owner tag | `CommandManager_RejectsAnAliasThatShadowsOrLoops`, `CommandManager_OwningInstanceEntryOutlivesTheCaller`, `CommandManager_RegistrationTagLivesOnTheApplication` |

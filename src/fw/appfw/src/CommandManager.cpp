@@ -32,6 +32,7 @@
 
 #include <vine/async/Cancellation.hpp>
 #include <vine/async/DetachedTask.hpp>
+#include <vine/async/ScopeExit.hpp>
 #include <vine/async/Sleep.hpp>
 #include <vine/async/Task.hpp>
 
@@ -91,6 +92,16 @@ namespace
 {
 
 using detail::toUtf8View;
+
+/**
+ * @brief The one answer every entry gives when a command arrives during a shutdown drain.
+ *
+ * @return `NotApplicable` with the refusal sentence shared by dispatch and commandAvailability().
+ */
+CommandResult shuttingDownResult()
+{
+    return CommandResult(CommandStatus::NotApplicable, translate("appfw", "The application is shutting down."));
+}
 
 /**
  * @brief A registered command: its meta class, a no-arg factory, the plugin
@@ -842,6 +853,34 @@ struct CommandManager::Impl {
     std::vector<std::shared_ptr<Chain>> cancelLiveChains();
 
     /**
+     * @brief Closes admission for one shutdown drain and returns the chains to cancel.
+     *
+     * The flag and the chain snapshot are taken under the same mutex that admit()
+     * checks, so every top-level command is either in the snapshot or refused while
+     * the drain runs - none can slip between "cancelled everything" and "waited for
+     * it", even when a pumped application-thread call tries to start one.
+     *
+     * Must not be called with mutex held. Every call is paired with endDrain().
+     *
+     * @return The chains that were live when the drain opened.
+     */
+    std::vector<std::shared_ptr<Chain>> beginDrain();
+
+    /**
+     * @brief Reopens admission after one cancelAllAndWait() call.
+     *
+     * Must not be called with mutex held; the drain scope guarantees the pairing.
+     */
+    void endDrain();
+
+    /**
+     * @brief Reports whether any cancelAllAndWait() call is currently draining.
+     *
+     * @return true while admission of new top-level commands is refused for a drain.
+     */
+    bool isDraining() const;
+
+    /**
      * @brief Asks every live chain to stop and waits for them to unwind.
      *
      * Taking over the foreground chain alone is not enough for the exclusivity an
@@ -870,6 +909,8 @@ struct CommandManager::Impl {
         bool claimed_slot{ false };
         /// true when the frame's progress host must stay off the foreground stack: a background task, or a child of one.
         bool background{ false };
+        /// true when the refusal is a drain in progress, not the serialization gate; separates the answer's sentence.
+        bool shutting_down{ false };
     };
 
     /**
@@ -951,7 +992,9 @@ struct CommandManager::Impl {
      *
      * The gate has two halves (2.3): while a startup host is current with no command holding the slot, every
      * top-level command is refused; while a command holds the slot, a new top-level command is refused iff it
-     * declares a document target, and a `LongRunning` one that does not runs as a background task.
+     * declares a document target, and a `LongRunning` one that does not runs as a background task. A shutdown drain
+     * in progress is a barrier above both halves: every top-level command is refused while cancelAllAndWait() waits,
+     * so a call delivered by the drain's pump cannot start a chain the snapshot missed.
      *
      * @param flags             Flags of the command being admitted.
      * @param exclusive         Whether the command takes the foreground over the gate.
@@ -1031,6 +1074,13 @@ struct CommandManager::Impl {
     /// be consistent with the chain snapshot: a generation change always means
     /// "abandon the wait", an extra or missing bump only costs one poll interval.
     std::atomic<std::uint64_t> cancel_generation{ 0 };
+
+    /// Number of cancelAllAndWait() calls currently draining; guarded by mutex.
+    ///
+    /// While non-zero, admit() refuses top-level commands so a call delivered by the
+    /// drain's application-thread pump cannot start a chain the drain snapshot missed.
+    /// Counted rather than a bool so overlapping calls clear it only on the last return.
+    std::uint32_t drain_callers{ 0 };
 
     /// Execution history: executions that ran (by value, oldest first).
     std::deque<CommandHistoryEntry> history;
@@ -1125,6 +1175,43 @@ std::vector<std::shared_ptr<CommandManager::Chain>> CommandManager::Impl::cancel
         chain->stop_source.request_stop();
     }
     return chains;
+}
+
+std::vector<std::shared_ptr<CommandManager::Chain>> CommandManager::Impl::beginDrain()
+{
+    std::vector<std::shared_ptr<Chain>> chains;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        // Build the snapshot first, so an allocation failure leaves the gate untouched.
+        pruneChains();
+        chains.reserve(live_chains.size());
+        for (const auto& weak : live_chains) {
+            if (auto chain = weak.lock()) {
+                chains.push_back(std::move(chain));
+            }
+        }
+        ++drain_callers;
+        // Bumped under the same lock as the admission flag and snapshot: admission
+        // sees either everything before the drain (in the snapshot) or the closed door.
+        cancel_generation.fetch_add(1, std::memory_order_relaxed);
+    }
+    for (const auto& chain : chains) {
+        chain->stop_source.request_stop();
+    }
+    return chains;
+}
+
+void CommandManager::Impl::endDrain()
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    assert(drain_callers > 0);
+    --drain_callers;
+}
+
+bool CommandManager::Impl::isDraining() const
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    return drain_callers > 0;
 }
 
 vn::async::Task<CommandManager::Impl::DrainOutcome>
@@ -1277,6 +1364,13 @@ CommandManager::Impl::Admission CommandManager::Impl::admit(CommandFlags flags, 
     bool background   = false;
     {
         std::lock_guard<std::mutex> lock(mutex);
+
+        // A drain is a barrier above the serialization gate: while cancelAllAndWait()
+        // waits, no top-level chain may be created, so a call delivered by its pump
+        // cannot start work the drain snapshot missed.
+        if (drain_callers > 0) {
+            return Admission{ false, false, false, true };
+        }
 
         // The gate's two facts, read in the same critical section that claims the slot. The boot half is a foreground
         // host no command chain explains: the startup host (or one an embedder created around a block of work), whose
@@ -2044,6 +2138,15 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     const bool         exclusive = testFlag(flags, CommandFlags::Exclusive);
     const bool         top_level = scope == ChainScope::TopLevel;
 
+    // A top-level run arriving during a shutdown drain is refused before availability,
+    // takeover or admission runs: the drain's pump can deliver calls that start work,
+    // and none may become a chain outside the snapshot. admit() repeats the check under
+    // the manager lock, where the drain opens, so the race closes there too.
+    if (top_level && d->isDraining()) {
+        VN_LOGI("Command '{}' refused: the application is shutting down", toUtf8View(command->name()));
+        co_return shuttingDownResult();
+    }
+
     // Asked ONCE for the whole execution: the placement rule below and the declaration admission reads are one
     // question, and a command whose requirements() reads its own state must not be able to answer it twice.
     const CommandRequirements requirements = command->requirements();
@@ -2079,6 +2182,10 @@ CommandManager::executeCommandAsyncImpl(Command* command, std::shared_ptr<Chain>
     const bool declares_document = requirements.declaresDocumentTarget();
     const Impl::Admission admission = d->admit(flags, exclusive, declares_document, scope, target.document, chain);
     if (!admission.admitted) {
+        if (admission.shutting_down) {
+            VN_LOGI("Command '{}' refused: the application is shutting down", toUtf8View(command->name()));
+            co_return shuttingDownResult();
+        }
         // "Nothing went wrong; this cannot run right now" is NotApplicable, not Failed: the bound item was greyed for the
         // same reason, and executeDetached() already reports NotApplicable as a hint instead of an error. The log line
         // stays for the callers that cannot read the result (a fire-and-forget trigger).
@@ -2434,7 +2541,12 @@ void CommandManager::cancelAll()
 
 bool CommandManager::cancelAllAndWait(std::chrono::milliseconds timeout)
 {
-    std::vector<std::shared_ptr<Chain>> chains = d->cancelLiveChains();
+    // Admission closes for the whole call, in the same critical section that takes
+    // the chain snapshot: a posted call delivered by the pump below cannot create a
+    // top-level chain the snapshot missed. The guard reopens it however this returns
+    // (drained, timed out or unwinding an exception).
+    std::vector<std::shared_ptr<Chain>> chains = d->beginDrain();
+    const auto                          drain_closed = vn::async::makeScopeExit([d = d.get()] { d->endDrain(); });
     if (chains.empty()) {
         return true;
     }
@@ -2444,7 +2556,16 @@ bool CommandManager::cancelAllAndWait(std::chrono::milliseconds timeout)
     // (a live frame still points at it) but a hostile command must not hang the
     // teardown forever. The wait watches no generation here - this call is the one
     // that bumps it.
-    return d->waitChainsDrained(std::move(chains), timeout).result() == Impl::DrainOutcome::Drained;
+    //
+    // Deliver the application thread's posted calls while waiting: a cancelled chain
+    // may be parked on `resumeOnMainThread()` (or on another call queued to that thread),
+    // and Task::result() would hold the very thread it needs to unwind - the same trap
+    // the synchronous plugin door and EventBus::shutdownGracefully() avoid with this
+    // pump. The pump delivers every posted MetaCall, not only command continuations;
+    // admission is closed above so none of them can start a new chain. Off the
+    // application thread the pump is a no-op; the wait is still bounded.
+    return MainThreadDispatcher::runToCompletion(d->waitChainsDrained(std::move(chains), timeout))
+           == Impl::DrainOutcome::Drained;
 }
 
 bool CommandManager::isTargetBusy(const Document* document) const
@@ -2749,6 +2870,9 @@ CommandAvailability CommandManager::commandAvailability(const String& name, cons
     // keeps its own reason rather than being masked by "an operation is running". An Exclusive command bypasses the
     // command half on purpose, so it is never greyed by it. The answer comes from the same GateState admit() reads, so
     // the item and the gate cannot disagree about which half refuses.
+    if (d->isDraining()) {
+        return { CommandAvailabilityReason::NotApplicable, translate("appfw", "The application is shutting down.") };
+    }
     const bool            ambient_host_busy = vn::appfw::ProgressHost::hasForegroundHost();
     const Impl::GateState gate              = d->gateState(ambient_host_busy);
     if (gate.boot_host) {

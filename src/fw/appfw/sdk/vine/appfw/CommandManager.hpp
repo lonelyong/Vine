@@ -580,8 +580,22 @@ class VN_APPFW_API CommandManager {
      * This is the "we are going down" entry point: it requests cancellation like
      * cancelAll() and then blocks the calling thread until no chain has a live run
      * left, bounded by the timeout. The wait is cooperative (the chains unwind on
-     * whatever thread they run on), so it must not be called from a thread whose
-     * event loop is required to resume them.
+     * whatever thread they run on). On the application thread it drives the wait
+     * through `MainThreadDispatcher::runToCompletion()`, which delivers the calls
+     * posted to that thread (`QEvent::MetaCall`) while it waits, so a cancelled
+     * chain whose next step is `resumeOnMainThread()` can unwind instead of waiting
+     * for an event loop that shutdown has already stopped. The pump delivers every
+     * posted call, not only command continuations; timers, paint and input are not
+     * delivered. Off the application thread the pump is a no-op and this only waits:
+     * a chain that needs the application thread to serve its posted call still
+     * depends on that thread doing so.
+     *
+     * While this call runs, new top-level command chains are refused with
+     * `CommandStatus::NotApplicable` (the answer `commandAvailability()` reports is
+     * the same): a call delivered by the pump cannot start a chain the drain's
+     * snapshot missed. Nested children of an already-running chain stay part of that
+     * chain. The refusal ends when this call returns; a caller tearing down the
+     * manager still destroys it only after the drain.
      *
      * A bounded wait is the only guarantee the manager can give: a command that
      * ignores its cancellation token keeps running, and this then returns false

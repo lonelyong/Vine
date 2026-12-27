@@ -1,5 +1,6 @@
 #include <vine/brepio/BrepLoader.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <exception>
@@ -67,8 +68,8 @@ namespace
  */
 constexpr double kParseShare = 0.15;
 
-/// Bytes a stream drain moves per read before it checks the caller's cancellation again.
-constexpr std::size_t kDrainChunk = 64U * 1024U;
+/// Bytes one stream read moves before it re-checks the caller's cancellation and reports progress.
+constexpr std::size_t kStreamChunk = 64U * 1024U;
 
 /// Document name the STEP reader reports in its diagnostics for a stream, which carries no file name.
 constexpr const char* kStepStreamName = "model.step";
@@ -86,7 +87,7 @@ constexpr const char* kIgesStreamName = "model.igs";
  */
 bool drainStream(std::istream& in, std::string& out, const vn::progress::ProgressScope& scope)
 {
-    std::array<char, kDrainChunk> chunk{};
+    std::array<char, kStreamChunk> chunk{};
     while (!scope.isCancelled()) {
         in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
         const std::streamsize got = in.gcount();
@@ -118,66 +119,97 @@ std::string utf8Path(const std::filesystem::path& file_path)
 }
 
 /**
- * @brief Streambuf wrapper that reports the bytes a reader pulls into a progress stage.
+ * @brief Streambuf wrapper that makes the STEP parse cancellable and optionally reports the bytes a reader pulls.
  *
  * @details
  * - OCCT's STEP reader parses through the `std::istream` it is handed: its scanner pulls the document block by block,
- *   so counting the bytes passed out reports the parse while it runs instead of in one step after it returns.
+ *   so counting the bytes passed out reports the parse while it runs instead of in one step after it returns. The
+ *   wrapper is installed for every STEP parse; when the document length is known, the bytes are the parse stage's
+ *   scale, and when it is unknown the share still reports as one step when the parse returns.
+ * - The same reads are the parse's cancellation boundary: OCCT's `ReadStream` takes no progress range and never polls
+ *   `UserBreak()`, so when the stage is cancelled the wrapper ends the stream at the next read instead of letting the
+ *   scanner consume the rest of the file; the reader then fails and the loader answers `Cancelled`.
  * - Nothing is buffered here: the wrapper holds no get area, so `sgetc()` peeks the inner buffer's current byte and
- *   `sbumpc()` consumes it through `uflow()`. Seeks forward to the inner buffer; a seek consumes no content.
+ *   `sbumpc()` consumes it through `uflow()`. Block reads move at most `kStreamChunk` bytes per cancellation check.
+ *   Seeks forward to the inner buffer; a seek consumes no content.
  */
 class CountingStreamBuf final : public std::streambuf {
   public:
     /**
-     * @brief Creates the wrapper that reports the bytes pulled from @p inner into @p stage.
+     * @brief Creates the wrapper that checks cancellation and optionally reports the bytes pulled from @p inner.
      *
-     * @param inner The buffer the reader pulls from; borrowed, and must outlive the wrapper.
-     * @param stage The parse stage the pulled bytes report into; borrowed, and must outlive the wrapper.
+     * @param inner           The buffer the reader pulls from; borrowed, and must outlive the wrapper.
+     * @param stage           The parse stage that carries cancellation and receives progress; borrowed, and must
+     *                        outlive the wrapper.
+     * @param report_progress Whether pulled bytes advance @p stage's scale (true when the length is known).
      */
-    CountingStreamBuf(std::streambuf* inner, vn::progress::ProgressScope& stage) noexcept
+    CountingStreamBuf(std::streambuf* inner, vn::progress::ProgressScope& stage, bool report_progress) noexcept
       : inner_(inner)
       , stage_(stage)
+      , report_progress_(report_progress)
     {}
 
   protected:
     /**
      * @brief Peeks the inner buffer's current byte without consuming it.
      *
-     * @return The byte, or traits_type::eof() at the end of the inner stream.
+     * @return The byte, or traits_type::eof() when the inner stream ended or the stage was cancelled.
      */
     int_type underflow() override
     {
+        if (stage_.isCancelled()) {
+            return traits_type::eof();
+        }
         return inner_->sgetc();
     }
 
     /**
-     * @brief Consumes one byte from the inner buffer and reports it.
+     * @brief Consumes one byte from the inner buffer and reports it when progress is scaled.
      *
-     * @return The byte, or traits_type::eof() at the end of the inner stream.
+     * @return The byte, or traits_type::eof() when the inner stream ended or the stage was cancelled.
      */
     int_type uflow() override
     {
+        if (stage_.isCancelled()) {
+            return traits_type::eof();
+        }
         const int_type value = inner_->sbumpc();
-        if (value != traits_type::eof()) {
+        if (value != traits_type::eof() && report_progress_) {
             (void)stage_.next(1.0);
         }
         return value;
     }
 
     /**
-     * @brief Moves up to @p count bytes out of the inner buffer and reports the count the inner buffer moved.
+     * @brief Moves up to @p count bytes out of the inner buffer, checking cancellation between pieces.
+     *
+     * @details
+     * - Reads move in `kStreamChunk` pieces, checking cancellation between them, so a large parser read cannot hide
+     *   a stop request for longer than one piece.
      *
      * @param out   Destination buffer; receives the bytes moved.
      * @param count Bytes asked for.
-     * @return Bytes actually moved.
+     * @return Bytes actually moved; fewer than @p count when the stream ended or the stage was cancelled.
      */
     std::streamsize xsgetn(char_type* out, std::streamsize count) override
     {
-        const std::streamsize got = inner_->sgetn(out, count);
-        if (got > 0) {
-            (void)stage_.next(static_cast<double>(got));
+        std::streamsize total = 0;
+        while (total < count) {
+            if (stage_.isCancelled()) {
+                break;
+            }
+            const std::streamsize piece = std::min<std::streamsize>(
+              count - total, static_cast<std::streamsize>(kStreamChunk));
+            const std::streamsize got = inner_->sgetn(out + total, piece);
+            if (got <= 0) {
+                break;
+            }
+            total += got;
+            if (report_progress_) {
+                (void)stage_.next(static_cast<double>(got));
+            }
         }
-        return got;
+        return total;
     }
 
     /**
@@ -206,8 +238,9 @@ class CountingStreamBuf final : public std::streambuf {
     }
 
   private:
-    std::streambuf*              inner_; // The buffer the reader would read directly; borrowed.
-    vn::progress::ProgressScope& stage_; // The parse stage the pulled bytes report into; borrowed.
+    std::streambuf*              inner_;           // The buffer the reader would read directly; borrowed.
+    vn::progress::ProgressScope& stage_;           // The parse stage that carries cancellation and progress; borrowed.
+    bool                         report_progress_; // Whether pulled bytes advance the parse stage's scale.
 };
 
 /**
@@ -311,8 +344,9 @@ TopoDS_Shape parseAndTranslate(XSControl_Reader& reader, vn::progress::ProgressS
  * @brief Reads a STEP document from @p in and translates it.
  *
  * @details
- * - A known @p byte_length makes the bytes the scanner pulls through `CountingStreamBuf` the parse stage's scale, so
- *   the parse share reports while the document is scanned; 0 means unknown, and the share reports as one step.
+ * - Every parse goes through `CountingStreamBuf`, so cancellation ends the scan at the next read whatever the known
+ *   length. A known @p byte_length makes the pulled bytes the parse stage's scale, so the share reports while the
+ *   document is scanned; 0 means unknown, and the share still reports as one step when the parse returns.
  *
  * @param in          Stream holding the document.
  * @param name        Document name the reader reports in its diagnostics.
@@ -323,12 +357,10 @@ TopoDS_Shape parseAndTranslate(XSControl_Reader& reader, vn::progress::ProgressS
 TopoDS_Shape readStep(std::istream& in, const char* name, std::uint64_t byte_length, vn::progress::ProgressScope& scope)
 {
     STEPControl_Reader reader;
-    const double       parse_length = byte_length > 0U ? static_cast<double>(byte_length) : 1.0;
+    const bool         report_progress = byte_length > 0U;
+    const double       parse_length    = report_progress ? static_cast<double>(byte_length) : 1.0;
     return parseAndTranslate(reader, scope, parse_length, [&](vn::progress::ProgressScope& parse_stage) {
-        if (byte_length == 0U) {
-            return reader.ReadStream(name, in) == IFSelect_RetDone; // no length to scale the parse share by
-        }
-        CountingStreamBuf counted(in.rdbuf(), parse_stage);
+        CountingStreamBuf counted(in.rdbuf(), parse_stage, report_progress);
         std::istream      stream(&counted);
         return reader.ReadStream(name, stream) == IFSelect_RetDone;
     });
@@ -928,6 +960,11 @@ vn::sptr<const vn::brep::Assembly> assemblyFromXcafDocument(const occ::handle<TD
 /**
  * @brief Reads a STEP stream through the XCAF product path into an assembly source.
  *
+ * @details
+ * - Every parse goes through `CountingStreamBuf`, so cancellation ends the scan at the next read whatever the known
+ *   length. A known @p byte_length makes the pulled bytes the parse stage's scale, so the share reports while the
+ *   document is scanned; 0 means unknown, and the share still reports as one step when the parse returns.
+ *
  * @param in          Stream holding the STEP document.
  * @param name        Synthetic document name for diagnostics.
  * @param byte_length Document length in bytes; 0 when unknown.
@@ -949,12 +986,10 @@ vn::sptr<const vn::brep::Assembly> readStepAssembly(std::istream& in, const char
     reader.SetLayerMode(false);
     reader.SetPropsMode(false);
 
-    const double parse_length = byte_length > 0U ? static_cast<double>(byte_length) : 1.0;
+    const bool   report_progress = byte_length > 0U;
+    const double parse_length    = report_progress ? static_cast<double>(byte_length) : 1.0;
     const bool   ok = parseAndTransferXcaf(reader, document, scope, parse_length, [&](vn::progress::ProgressScope& parse_stage) {
-        if (byte_length == 0U) {
-            return reader.ReadStream(name, in) == IFSelect_RetDone;
-        }
-        CountingStreamBuf counted(in.rdbuf(), parse_stage);
+        CountingStreamBuf counted(in.rdbuf(), parse_stage, report_progress);
         std::istream      stream(&counted);
         return reader.ReadStream(name, stream) == IFSelect_RetDone;
     });

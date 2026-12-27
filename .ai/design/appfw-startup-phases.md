@@ -1,7 +1,7 @@
 # appfw's startup beats, the serving beat and the startup work thread
 
 > **Status**: current
-> **Last verified**: 2026-12-10
+> **Last verified**: 2026-12-27
 > **Scope**: the four beats (`startupStart()` → `startup()` → `startupEnd()` → `started()`), the thread contract, failure / cancellation / exit; the splash is in `appfw-startup-splash.md`.
 > **Sources**: `Application.hpp`, `PluginManager.hpp`, `CliApplication.cpp`, `tests/test_appfw`, `tests/test_cli`.
 > **Backlog**: `../backlog/appfw-startup.md`
@@ -237,8 +237,9 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 | --- | --- | --- |
 | `isMainThread()` / `hasEventLoop()` | queries | application-thread tests |
 | `postToMainThread()` / `invokeOnMainThread()` | post / borrow synchronously | `true` means queued: a queued call is dropped if the loop stops before it runs |
-| `resumeOnMainThread()` | resume a coroutine | a no-op when already on the main thread |
-| `deliverPostedCalls()` | the synchronous door's pump | dispatches `QEvent::MetaCall` only |
+| `resumeOnMainThread()` | resume a coroutine | a no-op when already on the main thread; otherwise posts to the queue, which a pump on the application thread delivers (`PluginManager::loadAll()`, `EventBus::shutdownGracefully()`, `CommandManager::cancelAllAndWait()`); a wait called off that thread pumps nothing |
+| `deliverPostedCalls()` | the pump | dispatches `QEvent::MetaCall` only (every posted method call, not only continuations) |
+| `runToCompletion()` | drive a coroutine/wait while pumping | delivers posted calls on the application thread in 200 us slices; no-op off that thread; used by the synchronous plugin door and `CommandManager::cancelAllAndWait()` |
 
 ## 5. Constraints, Requirements and Invariants
 
@@ -291,9 +292,11 @@ The host's half is the public `run()` and the four protected hooks. Everything e
 
 ### 6.2 Using `Task::result()` on the synchronous door
 
-- How it fails: the step where a hook "comes back to the application thread" never gets dispatched → deadlock.
-- How to detect it: `loadAll()` hangs.
-- How to prevent it: use `MainThreadDispatcher::runToCompletion()` (the pump being `deliverPostedCalls()`).
+- How it fails: the step where a hook "comes back to the application thread" never gets dispatched → deadlock; the same
+  trap makes a cancelled worker-hop command burn the shutdown drain bound (`appfw-close-and-quit.md` `P8`).
+- How to detect it: `loadAll()` hangs, or shutdown warns that a command chain did not stop within the drain bound.
+- How to prevent it: use `MainThreadDispatcher::runToCompletion()` (the pump being `deliverPostedCalls()`); the
+  synchronous plugin door and `CommandManager::cancelAllAndWait()` both do.
 
 ### 6.3 Stopping the loop while a phase is waiting
 

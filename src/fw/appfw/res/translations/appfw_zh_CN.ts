@@ -832,6 +832,10 @@
         <translation>应用程序无法启动。</translation>
     </message>
     <message>
+        <source>The application is shutting down.</source>
+        <translation>应用程序正在关闭。</translation>
+    </message>
+    <message>
         <source>The current document has no page to show</source>
         <translation>当前文档没有可显示的页</translation>
     </message>

@@ -26,7 +26,7 @@ VN_APPFW_NS_BEGIN
  * - invokeOnMainThread()             - lend the application thread a piece of work and wait for it (bounded);
  * - resumeOnMainThread()             - give this coroutine up, so the rest of it continues over there;
  * - deliverPostedCalls()             - run what is already queued (the pump; application thread only);
- * - runToCompletion()                - drive a coroutine that needs that pump, while this thread blocks.
+ * - runToCompletion()                - block on a coroutine/operation while pumping that queue.
  *
  * All of them but the pump are static. A worker thread has no marshaller to hold - the object belongs to the
  * application and dies with it, so a call made on a worker through a stale one is a use-after-free - and none of these
@@ -150,8 +150,12 @@ class VN_APPFW_API MainThreadDispatcher {
      *     co_await MainThreadDispatcher::resumeOnMainThread();
      *     io->putString(...);   // now on the application thread
      *
-     * When there is no event loop (a headless run, or shutdown in progress) the coroutine does
-     * not suspend: it continues on the calling thread rather than never running.
+     * When there is no event loop (no Qt application object to queue onto) the coroutine does
+     * not suspend: it continues on the calling thread rather than never running. A posted resume
+     * runs on the application thread whenever a blocking call pumps that thread's queue - a
+     * synchronous plugin load, an event-bus graceful shutdown, or a shutdown drain
+     * (`CommandManager::cancelAllAndWait()`). A wait called off the application thread pumps
+     * nothing, so the continuation runs only when the application thread serves its queue.
      *
      * @return The awaitable to co_await.
      */
@@ -161,23 +165,28 @@ class VN_APPFW_API MainThreadDispatcher {
     }
 
     /**
-     * @brief Runs a coroutine to completion on the calling thread, delivering the calls it queues for the application
-     *        thread while it waits.
+     * @brief Runs a coroutine to completion on the calling thread while delivering the calls posted to the application
+     *        thread.
      *
-     * The application-thread flavour of vn::async::runToCompletion() - read that for the mechanics, and for why a plain
-     * Task::result() deadlocks here (a coroutine waiting to be resumed by the application thread has to have its queued call
-     * delivered by whoever is driving it). The pump delivers the calls queued for the application thread, so the step the
-     * coroutine left there runs while the caller waits; timers, paint and input still do not.
+     * @details
+     * - The application-thread flavour of vn::async::runToCompletion(): read that for the mechanics and for why a plain
+     *   Task::result() deadlocks here. While this thread blocks, the pump calls `deliverPostedCalls()`, which dispatches
+     *   queued `QEvent::MetaCall` entries only - every posted method call, including queued signal/slot invocations, not
+     *   just the driven coroutine's continuations. Timers, paint and input are not delivered.
+     * - It serves two cases with one mechanism: a coroutine whose own next step is posted back to this thread (plugin
+     *   lifecycle hooks that hop to a worker), and a blocking wait whose completion depends on OTHER work unwinding
+     *   through posted calls (`CommandManager::cancelAllAndWait()` draining chains parked on `resumeOnMainThread()`). In
+     *   both, blocking the application thread without pumping would make the wait depend on an event loop that is either
+     *   stopped or this very thread.
+     * - On a thread that is not the application thread the pump is a no-op (`deliverPostedCalls()` returns false), so
+     *   the call still drives the coroutine and waits but delivers nothing; a caller blocking another thread must arrange
+     *   for the application thread to serve its queue.
      *
-     * Why not simply read the result (vn::async::Task::result(), which blocks and leaves the trap to its caller): because
-     * the load has to START on the application thread - plugin hooks build widgets and graphics objects - and once that
-     * thread blocks inside itself there is nobody left to deliver the step a pool-hopping hook posts back to it. The pump
-     * is not an optimisation here; it is the only candidate.
-     *
-     * What it is for: a blocking API that has to drive a coroutine whose next step belongs to the application thread -
-     * the plugin lifecycle hooks are the case in point. What it costs: the calling thread is blocked for as long as the
-     * coroutine takes, which on the application thread is exactly as long as the loop stands still - so a host that runs
-     * a loop should await the coroutine instead of calling this.
+     * What it costs: the calling thread is blocked for as long as the coroutine takes, and the underlying drive waits in
+     * 200 us slices between pump calls (a 2 s drain therefore pumps on that cadence). On the application thread the event
+     * loop stands still meanwhile, and arbitrary posted calls run re-entrantly; a host with a running loop should await
+     * the coroutine instead, and a caller using it as a barrier must be prepared for the calls the pump delivers (a
+     * shutdown drain closes command admission for exactly that reason).
      *
      * @param task Coroutine to drive to completion on the calling thread.
      * @return What the coroutine produced.

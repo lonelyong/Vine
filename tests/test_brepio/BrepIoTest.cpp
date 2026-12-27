@@ -546,6 +546,50 @@ TEST(BrepIoTest, CancellingInsideTheOcctTranslationAnswersCancelledAndCachesNoth
     std::filesystem::remove_all(dir);
 }
 
+TEST(BrepIoTest, CancellingInsideTheStepParseStopsTheScanBeforeTheParseShareEnds)
+{
+    // The parse stage owns kParseShare (0.15) of the load's scale. A stop requested at 0.05 must end the stream scan
+    // at the next read instead of letting the scanner consume the rest of the document: the parse completes its
+    // remaining share to 0.15, but no interior position between the stop and that end is announced.
+    const auto dir = std::filesystem::temp_directory_path() / "vn_brepio_parse_cancel";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const auto path = writeLargeBoxStep(dir);
+    ASSERT_FALSE(path.empty());
+
+    const auto expect_stopped_in_parse = [](ProgressTrace& trace) {
+        bool stop_announced       = false;
+        bool continued_after_stop = false;
+        for (const double position : trace.positions()) {
+            if (!stop_announced) {
+                stop_announced = position >= 0.05;
+            }
+            else if (position < 0.15 - 1e-9) {
+                continued_after_stop = true;
+            }
+        }
+        EXPECT_TRUE(stop_announced) << "the parse reported progress past the stop threshold";
+        EXPECT_FALSE(continued_after_stop) << "the parse kept reading after the stop instead of ending the stream";
+    };
+
+    ProgressTrace trace;
+    trace.stopAt(0.05);
+    BrepLoader loader;
+    auto       loaded = loader.load(path, trace.start());
+    ASSERT_FALSE(loaded.ok());
+    EXPECT_EQ(loaded.error(), IoError::Cancelled);
+    expect_stopped_in_parse(trace);
+
+    ProgressTrace assembly_trace;
+    assembly_trace.stopAt(0.05);
+    auto assembly = loader.loadAssembly(path, assembly_trace.start());
+    ASSERT_FALSE(assembly.ok());
+    EXPECT_EQ(assembly.error(), IoError::Cancelled);
+    expect_stopped_in_parse(assembly_trace);
+
+    std::filesystem::remove_all(dir);
+}
+
 TEST(BrepIoTest, CancellingBeforeTheReadAnswersCancelled)
 {
     const auto dir = std::filesystem::temp_directory_path() / "vn_brepio_progress_stop";

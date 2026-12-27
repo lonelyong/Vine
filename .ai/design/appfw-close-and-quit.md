@@ -1,7 +1,7 @@
 # Closing a document and quitting the application
 
 > **Status**: current
-> **Last verified**: 2026-12-08
+> **Last verified**: 2026-12-27
 > **Scope**: what happens to running work when a document closes or the application quits - who may refuse, who
 > asks, what the user is told, what an unattended host does instead of asking, and what the framework guarantees when
 > work does not stop. It does not describe the document model (`appfw-document-model.md`), the admission half of the
@@ -157,8 +157,10 @@ interrupted status, or let the work finish and report its own outcome - while a 
 
 - What it is: phase one is the *quit request* - the last window is about to close; the product may refuse it
   through the window gate. Phase two is the *teardown* - `run()` returns and `Application::shutdown()` cancels the
-  pending input read, cancels every chain, waits at most `exclusiveDrainTimeout()`, then unloads the plugins,
-  drains the bus and saves the configuration.
+  pending input read, cancels every chain, waits at most `exclusiveDrainTimeout()` while delivering the calls posted
+  to the application thread and refusing new top-level chains (so a cancelled chain parked on `resumeOnMainThread()`
+  can unwind without a pumped callback starting work outside the drain's snapshot), then unloads the plugins, drains
+  the bus and saves the configuration.
 - Why: `shutdown()` runs after the loop has stopped, so nothing it calls can ask a question; a question asked
   there would have no one to show it and no way to be refused. The phase boundary is where "may this happen?" is
   answered and "make it happen" begins (`G3`, `G4`).
@@ -183,10 +185,16 @@ interrupted status, or let the work finish and report its own outcome - while a 
 ### 2.8 Abandonment is bounded, named and warned about
 
 - What it is: when the drain exceeds its bound, `shutdown()` logs that the chains did not stop and continues.
-  A command still live at that point must not touch the manager, the user IO, the plugins or the bus.
-- Why: the alternative is a process that never exits; the bound is the price and it is written down (`G10`).
-- Boundary: the bound is a duration, not a guarantee - a cooperative command observes its stop token and ends;
-  an uncooperative one is outside the framework's protection from that moment on.
+  A command still live at that point must not touch the manager, the user IO, the plugins or the bus. While the drain
+  waits on the application thread it delivers the calls posted there (the same pump the synchronous plugin door uses,
+  every posted `MetaCall`), so "cooperative" includes a chain whose next step resumes on the application thread even
+  though the loop has stopped. New top-level chains are refused for the duration of the drain, so a delivered callback
+  cannot start work the snapshot missed.
+- Why: the alternative is a process that never exits; the bound is the price and it is written down (`G10`). Blocking
+  the application thread without delivering its queue would make the bound expire for a command that did observe its
+  stop token, and report a false abandonment.
+- Boundary: the bound is a duration, not a guarantee - a cooperative command observes its stop token and ends; an
+  uncooperative one is outside the framework's protection from that moment on.
 
 ### 2.9 A gate may ask a question, because a click is not a frame
 
@@ -361,9 +369,9 @@ interrupted status, or let the work finish and report its own outcome - while a 
 ### 3.1.6 F6 Quit: request, drain, teardown
 
 - **Behaviour**: the request phase may be refused (`F5`); the teardown cancels the pending input read first
-  (`cancelPendingInput()`), then cancels every chain and waits (`cancelAllAndWait()`), warns when the bound runs
-  out, and then unloads the plugins, drains the bus and persists the configuration. Calling `shutdown()` twice is
-  harmless.
+  (`cancelPendingInput()`), then cancels every chain and waits (`cancelAllAndWait()`, delivering application-thread
+  posted calls and refusing new top-level chains while it waits on that thread), warns when the bound runs out, and
+  then unloads the plugins, drains the bus and persists the configuration. Calling `shutdown()` twice is harmless.
 - **Constraints** (`C8`, `C9`).
 - **Requirements** (`R6`).
 - **Acceptance** (`T5`).
@@ -576,10 +584,15 @@ interrupted status, or let the work finish and report its own outcome - while a 
 ### 6.8 P8 Abandoning at the end of the drain
 
 - How it fails: the bound expires, the teardown unloads the plugins and stops the bus, and a command that ignored
-  its stop token touches services that are being destroyed.
-- How to detect it: the shutdown warning, then a crash in a command frame rather than in the teardown.
-- How to prevent it: a command observes its stop token (`LongRunning` work is cancellable); the warning is the
-  signal that some command did not.
+  its stop token touches services that are being destroyed; or the command DID stop but its continuation was posted
+  back to the stopped loop and never delivered, so the same warning fires for a cooperative run.
+- How to detect it: the shutdown warning, then a crash in a command frame rather than in the teardown; or the warning
+  with a command that checks its stop token and still never reports.
+- How to prevent it: a command observes its stop token (`LongRunning` work is cancellable); the drain delivers
+  application-thread posted calls while it waits and refuses new top-level chains for the call
+  (`CommandManager::cancelAllAndWait()` uses `MainThreadDispatcher::runToCompletion()`,
+  `../decisions/ADR-2026-12-27-shutdown-drain-pumps-main-thread-calls.md`); and the warning stays the signal that a
+  genuinely uncooperative command outlived the bound.
 
 ### 6.9 P9 `WaitForWork` can outlive the caller's patience
 
@@ -672,6 +685,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | D8 | A framework deadline on `WaitForWork` | A bound shorter than the work turns it into `CancelWork` with extra steps; the escalation belongs to a second request (`G4`) | `../decisions/ADR-2026-12-06-close-refuses-and-quit-asks-the-product.md` |
 | D9 | `SIGINT` always cancels, whatever the policy | The policy exists so an agent's stop does not destroy minutes of work (`G8`) | `../decisions/ADR-2026-12-06-close-refuses-and-quit-asks-the-product.md` |
 | D10 | Exiting 0 after a cancelled stop | Scripts and agents read the code; the cancelled half has its own status (`G4`) | `../decisions/ADR-2026-12-06-close-refuses-and-quit-asks-the-product.md` |
+| D11 | Asynchronous shutdown that keeps the loop running until chains drain, or bypassing `resumeOnMainThread()` on shutdown / patching each command's resume step | Each host would own an exit state machine and an uncooperative command could keep the process alive (`G3`, `G7`, `G10`); bypassing the post would run continuations on a worker while every other posted caller still needs a pump (`G4`, `G5`) | `../decisions/ADR-2026-12-27-shutdown-drain-pumps-main-thread-calls.md` |
 
 ## 8. Tests and Acceptance
 
@@ -681,7 +695,7 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | T2 | a refusal reaches the initiator with its reason, and names the command when known; a nested child's declaration counts for its chain | `CloseAndQuitTest.ADeclaredTargetMakesTheDocumentBusyAndTheLockedOutCommandIsNamed`, `CloseAndQuitTest.ANestedChildsDeclarationCountsForTheWholeChain`, `DocumentCloseTest.AGateRefusalCarriesItsSentence` (`test_appfw`) |
 | T3 | a command closes its own target once its execution has ended | `CloseAndQuitTest.ACommandClosesItsOwnTargetAfterItsExecution` (`test_appfw`) |
 | T4 | a window close gate refuses, leaves the window open, and closes once the gate is removed | `GuiTest.AWindowCloseGateCanRefuseTheCloseAndNamesItsReason` (`test_gui`) |
-| T5 | quitting drains within the bound; a chain parked on a read only unblocks when the read is cancelled | `CommandManager_CancelAllAndWaitDrainsChains`, `CommandManager_PendingUserInputBlocksDrainUntilCancelled` (`test_gui`) |
+| T5 | quitting drains within the bound; a chain parked on a read only unblocks when the read is cancelled; a cancelled worker-hop chain parked on `resumeOnMainThread()` finishes while the drain delivers application-thread posted calls; a top-level command posted during the drain is refused, and the bound holds while the pump runs | `CommandManager_CancelAllAndWaitDrainsChains`, `CommandManager_PendingUserInputBlocksDrainUntilCancelled` (`test_gui`), `HeadlessBootTest.ShutdownDrainsACommandWaitingToResumeOnTheApplicationThread`, `HeadlessBootTest.ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall`, `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread` (`test_appfw`) |
 | T6 | a command still live after the bound is not touched by the framework | planned: a command that ignores its stop token, with the warning asserted |
 | T7 | an unattended cancel: a pre-host action's stop request cancels its work and exits with the interrupted status; the host policy selects cancel and has the same state machine | `CliFrontEndTest.ProductActionObservesSigint` (pre-host); `CliOptionsTest.OnQuitAcceptsBothValueSpellingsAndHelpMatches` (policy selection); the host process-level script was retired with `exec` (`9.2`) |
 | T8 | an unattended wait: the policy lets the work finish and exits with the work's own code, and the REPL releases only its own prompt read | `CliOptionsTest.OnQuitAcceptsBothValueSpellingsAndHelpMatches` (policy selection); the host process-level script was retired with `exec` (`9.2`) |

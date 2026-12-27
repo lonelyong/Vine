@@ -225,6 +225,84 @@ class WorkingHostApplication : public vn::appfw::Application {
 };
 
 /**
+ * @brief A command that hops to the worker pool and needs the application thread to finish.
+ *
+ * @details
+ * - Its last step is a posted `resumeOnMainThread()`, so a shutdown that blocks the application thread without
+ *   delivering its queue strands the run: the chain cannot reach `report()` and the drain times out.
+ */
+class WorkerHopResumeCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    inline static std::atomic<bool> s_worker_done{ false };
+    inline static std::atomic<bool> s_resumed_on_main{ false };
+
+    vn::String name() const override
+    {
+        return u8"worker_hop_resume";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::LongRunning;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext* context) override
+    {
+        co_await vn::async::run([] { s_worker_done.store(true, std::memory_order_release); });
+        co_await vn::appfw::MainThreadDispatcher::resumeOnMainThread();
+        s_resumed_on_main.store(vn::appfw::MainThreadDispatcher::isMainThread(), std::memory_order_release);
+        co_return vn::appfw::CommandResult(context != nullptr && context->isCancelled()
+                                              ? vn::appfw::CommandStatus::Cancelled
+                                              : vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(WorkerHopResumeCommand, vn::appfw::Command)
+
+/**
+ * @brief A command that ignores its stop token and keeps the drain bound occupied.
+ *
+ * @details
+ * - It sleeps past the bound on the timer service without observing cancellation, so a shutdown drain
+ *   that keeps its bound returns false while this chain still runs; the drain's pump must not turn
+ *   that bounded wait into an unbounded one.
+ */
+class StopIgnoringSleepCommand : public vn::appfw::Command {
+    VN_OBJECT_META_DECL;
+
+  public:
+    vn::String name() const override
+    {
+        return u8"stop_ignoring_sleep";
+    }
+
+    vn::String group() const override
+    {
+        return u8"Test";
+    }
+
+    vn::appfw::CommandFlags flags() const override
+    {
+        return vn::appfw::CommandFlags::None;
+    }
+
+    vn::async::Task<vn::appfw::CommandResult> execute(vn::appfw::CommandExecutionContext*) override
+    {
+        co_await vn::async::sleepFor(std::chrono::milliseconds(600));
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    }
+};
+
+VN_OBJECT_META_IMPL(StopIgnoringSleepCommand, vn::appfw::Command)
+
+/**
  * @brief 记录第三拍与失败呈现（`startupFailed()`）的无头宿主。
  *
  * `startupFailed()` 是宿主可覆写的呈现钩子：默认什么也不做（失败已经记进日志）；`GuiApplication` 用它弹错误框。
@@ -967,6 +1045,162 @@ TEST(HeadlessBootTest, TheSynchronousDoorLoadsAPluginThatComesBackToTheApplicati
 
     // 插件自己在那次加载里断言了两次线程（钩子在应用线程上、跳池回来还在应用线程上），所以加载成功就是那两条也过了。
     EXPECT_FALSE(app->pluginManager()->isLoaded(u8"headless_boot_plugin"));
+}
+
+/**
+ * @brief 关停排空必须在等待时派发应用线程队列：被取消的链可能正停在 `resumeOnMainThread()` 上。
+ *
+ * 这就是 `CommandManager::cancelAllAndWait()` 必须用 `MainThreadDispatcher::runToCompletion()`（派发主线程投递）而不是
+ * `Task::result()`（只阻塞）的原因。旧行为在循环已停的关停路径上必然耗满上界，然后带两条警告销毁管理器。
+ */
+TEST(HeadlessBootTest, ShutdownDrainsACommandWaitingToResumeOnTheApplicationThread)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw_shutdown_hop";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
+
+    auto app = std::make_unique<WorkingHostApplication>(config, 1, argv);
+    ASSERT_NE(app, nullptr);
+    auto* commands = app->commandManager();
+    ASSERT_NE(commands, nullptr);
+    ASSERT_TRUE(commands->registerCommand<WorkerHopResumeCommand>(u8"worker_hop_resume"));
+    commands->clearHistory();
+    WorkerHopResumeCommand::s_worker_done.store(false, std::memory_order_release);
+    WorkerHopResumeCommand::s_resumed_on_main.store(false, std::memory_order_release);
+
+    commands->executeDetached(u8"worker_hop_resume");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!WorkerHopResumeCommand::s_worker_done.load(std::memory_order_acquire)
+           && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(WorkerHopResumeCommand::s_worker_done.load(std::memory_order_acquire));
+
+    const WarningCapture warnings = captureWarnings();
+    app->shutdown();
+
+    EXPECT_TRUE(WorkerHopResumeCommand::s_resumed_on_main.load(std::memory_order_acquire))
+      << "the posted resume must run on the application thread while the drain waits";
+    ASSERT_EQ(commands->historyCount(), 1u);
+    ASSERT_TRUE(commands->historyAt(0).has_value());
+    EXPECT_EQ(commands->historyAt(0)->result.status(), vn::appfw::CommandStatus::Cancelled);
+
+    commands->unregisterCommand(u8"worker_hop_resume");
+    app.reset();
+
+    EXPECT_FALSE(warnings.contains("did not stop within the drain bound"));
+    EXPECT_FALSE(warnings.contains("still running"));
+}
+
+/**
+ * @brief 关停排空期间泵会派发所有主线程投递：其中尝试启动的新顶层命令必须被拒绝，不能逃出取消快照。
+ *
+ * 没有这道闸时，`cancelAllAndWait()` 先对快照取消、再泵队列；泵里一个排队回调启动的新链不在快照中，
+ * 排空返回后仍存活。这里把"泵运行期间拒绝新链"和"已取消链仍能收尾"钉在同一个用例里。
+ */
+TEST(HeadlessBootTest, ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw_shutdown_refusal";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
+
+    auto app = std::make_unique<WorkingHostApplication>(config, 1, argv);
+    ASSERT_NE(app, nullptr);
+    auto* commands = app->commandManager();
+    ASSERT_NE(commands, nullptr);
+    ASSERT_TRUE(commands->registerCommand<WorkerHopResumeCommand>(u8"worker_hop_resume"));
+    commands->clearHistory();
+    WorkerHopResumeCommand::s_worker_done.store(false, std::memory_order_release);
+    WorkerHopResumeCommand::s_resumed_on_main.store(false, std::memory_order_release);
+
+    commands->executeDetached(u8"worker_hop_resume");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!WorkerHopResumeCommand::s_worker_done.load(std::memory_order_acquire)
+           && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_TRUE(WorkerHopResumeCommand::s_worker_done.load(std::memory_order_acquire));
+
+    std::atomic<bool>                posted_ran{ false };
+    vn::appfw::CommandResult         posted_result;
+    vn::appfw::CommandAvailability   posted_availability;
+    ASSERT_TRUE(vn::appfw::MainThreadDispatcher::postToMainThread([&] {
+        posted_availability = commands->commandAvailability(u8"worker_hop_resume", vn::appfw::CommandAvailabilityContext{});
+        posted_result       = commands->executeCommandAndWait(u8"worker_hop_resume");
+        posted_ran.store(true, std::memory_order_release);
+    }));
+
+    const WarningCapture warnings = captureWarnings();
+    app->shutdown();
+
+    ASSERT_TRUE(posted_ran.load(std::memory_order_acquire)) << "the posted call must run while the drain pumps";
+    EXPECT_EQ(posted_availability.reason, vn::appfw::CommandAvailabilityReason::NotApplicable);
+    EXPECT_EQ(posted_result.status(), vn::appfw::CommandStatus::NotApplicable);
+    EXPECT_NE(posted_result.message().as_std_str().find("shutting down"), std::string::npos) << posted_result.message().as_std_str();
+    EXPECT_TRUE(WorkerHopResumeCommand::s_resumed_on_main.load(std::memory_order_acquire));
+    EXPECT_EQ(commands->historyCount(), 1u) << "the refused run must not add a history entry";
+
+    commands->unregisterCommand(u8"worker_hop_resume");
+    app.reset();
+
+    EXPECT_FALSE(warnings.contains("did not stop within the drain bound"));
+    EXPECT_FALSE(warnings.contains("still running"));
+}
+
+/**
+ * @brief 排空泵在等待时必须保留上界：不守取消令牌的命令仍让 `cancelAllAndWait()` 按时返回 false。
+ */
+TEST(HeadlessBootTest, CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    static char  arg0[] = "test_appfw";
+    static char* argv[] = { arg0, nullptr };
+
+    vn::appfw::AppConfig config;
+    config.name               = u8"test_appfw_drain_bound";
+    config.config_persistence = vn::appfw::ConfigPersistence::None;
+    config.plugins.load       = false;
+
+    auto app = std::make_unique<WorkingHostApplication>(config, 1, argv);
+    ASSERT_NE(app, nullptr);
+    auto* commands = app->commandManager();
+    ASSERT_NE(commands, nullptr);
+    ASSERT_TRUE(commands->registerCommand<StopIgnoringSleepCommand>(u8"stop_ignoring_sleep"));
+    commands->clearHistory();
+
+    commands->executeDetached(u8"stop_ignoring_sleep");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (commands->runningCount() == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_EQ(commands->runningCount(), 1u);
+
+    const auto started = std::chrono::steady_clock::now();
+    const bool drained = commands->cancelAllAndWait(std::chrono::milliseconds(120));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+    EXPECT_FALSE(drained);
+    EXPECT_LT(elapsed, 400) << "the pump must not extend the drain bound past its timeout";
+
+    // The uncooperative command finishes on its own after the bound; wait for it before destroying the manager.
+    while (commands->runningCount() != 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    EXPECT_EQ(commands->runningCount(), 0u);
+    commands->unregisterCommand(u8"stop_ignoring_sleep");
+    app.reset();
 }
 
 /**

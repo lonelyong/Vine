@@ -146,6 +146,15 @@
 - `Application::shutdown()` is protected: only `run()`'s teardown path calls it; the host, commands and
   plugins stop the process with `exit()`. Calling `shutdown()` while the loop still runs or from a
   non-application thread only warns; it is not refused.
+- `CommandManager::cancelAllAndWait()` uses `MainThreadDispatcher::runToCompletion()` (not `Task::result()`) so on the
+  application thread it delivers all posted `MetaCall` calls while waiting (the blocking drive pumps in 200 us slices):
+  a cancelled chain parked on `resumeOnMainThread()` must unwind after the loop stopped, or shutdown burns the 2 s
+  drain bound and destroys the manager with a live frame. For the duration of the call it refuses new top-level chains
+  (`NotApplicable`, "The application is shutting down.", and `commandAvailability()` agrees) via a drain-caller count
+  taken with the chain snapshot under `Impl::mutex`; nested children stay part of their chain and the count clears when
+  the call returns. Off the application thread the pump is a no-op. `HeadlessBootTest.ShutdownDrainsACommandWaitingToResumeOnTheApplicationThread`,
+  `HeadlessBootTest.ShutdownDrainRefusesATopLevelCommandStartedByAPostedCall` and
+  `HeadlessBootTest.CancelAllAndWaitStaysBoundedWhilePumpingTheApplicationThread` cover it.
 - The user's plugin preference has **two scopes**, both recording disabled names: `plugins.disabled` (every
   product) and `plugins.disabled.<product_id>`; the decision step unions them, so a product narrows and never
   widens. `setPluginEnabledForProduct()` writes the narrow key for `PluginManager::productId()` and answers
