@@ -554,6 +554,11 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - A `DockPanel` wrapper is detached (constructed with no impl), so `attach()` installs the `UIElement` destroyed hook
   through `attachImpl()`: the wrapper self-destructs with its pane when the window goes away. `setId` is fixed after
   registration.
+- A PANEL'S EXTENT IS DOCK-LAYOUT STATE: `DockPanel::attach()` and `setContent()` call `makeDockPage()` on the content
+  page, setting `QSizePolicy::Ignored` on both axes, so a growing label/tree/selection summary cannot change the
+  pane's or tab group's size hint or width (`DockPanelSizingTest.*`, `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane`);
+  an explicit content `minimumSize` remains a deliberate floor. Do not restore a preferred/policy-driven page root to
+  "let the panel size itself".
 - The managed set is derived from the live panes' `userData`: a pane destroyed with the window takes its entry with it
   (nothing to unregister); `removePanel()` clears the association before deleting a wrapper whose pane stays alive.
 - A pane is created WHERE IT DOCKS (`createPane(pos, neighbour)`), never floated and docked afterwards: the library's

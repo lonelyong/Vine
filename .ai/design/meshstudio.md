@@ -300,7 +300,8 @@ that model with a format chosen at export time, and the CLI's standalone file ac
   units (`kit::modelBounds`). It carries no selection-domain or selected-item readout: the view's `SelectionDomains`
   + `SelectionSummary` abilities and the shared status mode button/summary own that presentation. Clicking a row
   selects the node, toggling a checkbox hides or shows it, and the panel mirrors the view's node selection into row
-  selection on `changed` and the view's `selectionChanged` signal.
+  selection on `changed` and the view's `selectionChanged` signal; mirroring changes row selection flags only, never
+  tree expansion or the dock pane's extent (`appfw-dock-panels.md` 2.10).
 - **Why**: `G1` — the open set already has its UI (the tab strip) and the structure already has its owner (the
   model's node tree), so a second list of documents or a scene-derived node list would be a copy. `G11`, `G12` —
   the panel is where "what is this file made of" is answered, and it is the first reader of `model->nodes()`.

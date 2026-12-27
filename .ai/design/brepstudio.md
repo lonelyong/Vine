@@ -488,8 +488,9 @@ flowchart LR
 - **Behaviour**: open a STEP assembly via XCAF product reader or IGES/BREP via synthetic product tree; shared
   subassembly and part definitions stay shared in the source graph while the panel shows the expanded occurrence-path
   tree with assembly/part/body rows and names (display fallback only for empty names); row selection drives
-  occurrence-path view selection; per-occurrence visibility toggles view/projection placement visibility without
-  editing source.
+  occurrence-path view selection and the view's selection mirrors back into row selection only (it does not expand or
+  collapse the tree, and the pane's extent stays dock-layout state: `appfw-dock-panels.md` 2.10); per-occurrence
+  visibility toggles view/projection placement visibility without editing source.
 - **Constraints** (C1, C6): hierarchy from source product tree; no flattening; names optional; panel owns no document
   copy.
 - **Requirements** (R1, R7): open preserves the definition/occurrence graph, transforms and shared subassembly/part
@@ -498,7 +499,8 @@ flowchart LR
   STEP hierarchy and paired projection; `BrepStudioTest.StructurePanelShowsTreeSelectionAndHidesElements`
   covers tree rows including body leaves, kinds, visibility, row selection mirror and the view's selection summary;
   `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` covers expanded occurrence
-  paths through a shared subassembly definition.
+  paths through a shared subassembly definition; `BrepStudioTest.StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane`
+  covers the selection mirror leaving expansion and dock extent unchanged.
 - **Caveats** (N3): names are not unique ids; a compound is not an assembly.
 
 ### 3.5 F4 3D view and element selection

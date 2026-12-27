@@ -11,8 +11,10 @@
 #include <utility>
 #include <vector>
 
+#include <QCoreApplication>
 #include <QLabel>
 #include <QString>
+#include <QTreeWidget>
 #include <QWidget>
 
 #include <vine/Ptr.hpp>
@@ -25,6 +27,8 @@
 #include <vine/appfw/gui/CentralDocumentHost.hpp>
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
+#include <vine/appfw/gui/DockPanel.hpp>
+#include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/brep/Assembly.hpp>
@@ -640,6 +644,54 @@ TEST(BrepStudioTest, MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSe
       << "hiding an ancestor occurrence prunes selected descendants";
     EXPECT_FALSE(panel.rowSelected(1));
     EXPECT_FALSE(panel.rowSelected(3));
+}
+
+TEST(BrepStudioTest, StructurePanelSelectionSyncDoesNotResizeOrExpandItsDockPane)
+{
+    BrepStudioFixture fixture;
+    fixture.window_.show();
+    QCoreApplication::processEvents();
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    auto* panel = new BrepStructurePanel();
+    auto* dock = fixture.window_.dockPanelManager()->createPanel(
+      u8"brepstudio.dock.test.structure", u8"Structure", panel, vn::appfw::gui::DockAreas::Left);
+    ASSERT_NE(dock, nullptr);
+    panel->follow(fixture.documents_, fixture.window_);
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+    ASSERT_EQ(panel->rowCount(), 5);
+
+    QWidget* pane = dock->impl<QWidget>();
+    ASSERT_NE(pane, nullptr);
+    QTreeWidget* tree = panel->impl<QWidget>()->findChild<QTreeWidget*>();
+    ASSERT_NE(tree, nullptr);
+    const int initial_width = pane->width();
+    const int initial_hint  = pane->sizeHint().width();
+    ASSERT_EQ(tree->topLevelItemCount(), 1);
+    ASSERT_FALSE(tree->topLevelItem(0)->isExpanded());
+
+    // View selection changes mirror into row selection; that must not expand the tree, widen the pane or change its
+    // preferred width.
+    fixture.view_->setActiveDomain(SelectionDomain::Occurrence);
+    fixture.view_->selectOccurrence(BrepStudioFixture::nodePath(2u), SelectionMode::Replace);
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(tree->topLevelItem(0)->isExpanded())
+      << "mirroring selection must not expand the tree behind the user's back";
+    EXPECT_EQ(pane->width(), initial_width);
+    EXPECT_EQ(pane->sizeHint().width(), initial_hint);
+
+    // An expanded tree with a long body name and a body selection keeps the same dock extent.
+    tree->expandAll();
+    QTreeWidgetItem* body = tree->topLevelItem(0)->child(0)->child(0);
+    ASSERT_NE(body, nullptr);
+    body->setText(0, QStringLiteral("a very long body name that would widen a content-driven structure panel"));
+    panel->clickRow(2);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(pane->width(), initial_width);
+    EXPECT_EQ(pane->sizeHint().width(), initial_hint);
 }
 
 TEST(BrepStudioTest, SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths)
