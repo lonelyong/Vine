@@ -25,14 +25,15 @@ class UserIO;
  *   of re-implementing the answer.
  * - The host declares HostKind::Console and strips `Widgets`: a console process cannot build a widget, while `Render`
  *   stays whatever the product declared (a headless render server is a legal product).
- * - The intent runs in the boot's serving beat (`started()`), not in startup(): the boot's progress sink is a foreground
- *   ProgressHost, and the command serialization gate refuses ordinary commands while it is current. The framework's
- *   plugin load still runs first, in startup(). When the intent is done, the host calls exit() and the loop stops with
- *   the process exit code.
+ * - The invocation's host action runs in the boot's serving beat (`started()`), not in startup(): the boot's progress
+ *   sink is a foreground ProgressHost, and the command serialization gate refuses ordinary commands while it is
+ *   current. The framework's plugin load still runs first, in startup(). When the action is done, the host calls
+ *   exit() and the loop stops with the process exit code.
  * - The REPL is a host command (`repl`) registered by this leaf; it is not a plugin and not a second dispatch path.
- * - Ctrl-C is owned here, not by the framework: a process-wide watcher turns SIGINT into `cancelAll()`, unblocks a read
- *   parked on stdin and calls `exit(130)`. The signal handler itself only wakes the application thread, because calling
- *   the framework from a signal handler is undefined; `run()` still owns teardown.
+ * - Stop requests are owned here, not by the framework: a process-wide watcher feeds `requestStop()`, whose resolved
+ *   `QuitPolicy` either cancels the live work immediately (`CancelWork`, exit 130/143) or lets it finish
+ *   (`WaitForWork`); a second request escalates. The signal handler itself only wakes the application thread, because
+ *   calling the framework from a signal handler is undefined; `run()` still owns teardown.
  */
 class VN_APPFW_API CliApplication : public Application
 {

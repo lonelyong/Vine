@@ -18,8 +18,8 @@ VN_APPFW_NS_BEGIN
  * - The framework owns the CLI sequence, console logging, streams, parse results, action execution and exit codes.
  *   What remains product-specific is process identity: the crash report name/context and any product hook state.
  * - `prepare` is called after parsing has classified a product action or host action, before the product action or
- *   the Application is run. Pre-boot answers (`version`, `help`, product-action help and parse errors) never call it,
- *   so they create no application, log or data directory.
+ *   the Application is run. Pre-boot answers (`version`, `help`, top-level `--help`, product-action help and parse
+ *   errors) never call it, so they create no application, log or data directory.
  * - The hook receives the process configuration as passed to the runner and the parsed invocation. It must not create
  *   an Application/QCoreApplication, read configuration or create a data directory; the framework installs the console
  *   log policy itself before calling the action or constructing the host.
@@ -46,8 +46,8 @@ struct VN_APPFW_API CliProcessHooks
  * - A standalone product action receives canonical typed arguments, a stop token and `OperationProgress`; its result
  *   is validated against the action's declared outputs, rendered through the shared result renderer and mapped to an
  *   exit code. Product-action help never calls the handler.
- * - Pre-boot answers (`version`, `help`, product-action help) construct no `Application`, `QCoreApplication`, logger
- *   file or data directory and call no hook.
+ * - Pre-boot answers (`version`, `help`, top-level `--help`, product-action help) construct no `Application`,
+ *   `QCoreApplication`, logger file or data directory and call no hook.
  *
  * @param config         Product manifest; its `AppInfo` supplies the display name and version.
  * @param product_actions Explicit standalone actions this front end declares; validated before use.

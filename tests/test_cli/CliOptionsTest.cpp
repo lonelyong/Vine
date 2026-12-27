@@ -288,7 +288,7 @@ TEST(CliOptionsTest, ResultFormatSelectsAStandaloneActionDocument)
 
 TEST(CliOptionsTest, AProcessSeparatorReachesAProductAction)
 {
-    const CliParseResult result = parseWithProduct({ "--", "convert", "--", "-input.step", "out.stl" });
+    const CliParseResult result = parseWithProduct({ "convert", "--", "-input.step", "out.stl" });
     ASSERT_TRUE(result.ok) << text(result.error);
     EXPECT_EQ(result.invocation.action, CliAction::ProductAction);
     EXPECT_EQ(*result.invocation.product_arguments.value<String>(u8"input"), String(u8"-input.step"));
@@ -305,6 +305,10 @@ TEST(CliOptionsTest, TopLevelHelpIsAcceptedWithoutAnAction)
     const CliParseResult product_help = parseWithProduct({ "--help" });
     ASSERT_TRUE(product_help.ok) << text(product_help.error);
     EXPECT_EQ(product_help.invocation.action, CliAction::Help);
+
+    const CliParseResult with_trailing = parse({ "--help", "list-plugins" });
+    EXPECT_FALSE(with_trailing.ok) << "top-level --help is accepted only when no action token follows";
+    EXPECT_NE(text(with_trailing.error).find("unknown option '--help'"), std::string::npos);
 }
 
 TEST(CliOptionsTest, ProcessOptionsComeAfterTheAction)
@@ -335,11 +339,15 @@ TEST(CliOptionsTest, ProcessOptionsComeAfterTheAction)
     const CliParseResult unknown_before = parse({ "--format", "json", "list-plugins" });
     EXPECT_FALSE(unknown_before.ok);
     EXPECT_NE(text(unknown_before.error).find("unknown option '--format'"), std::string::npos);
-    EXPECT_NE(text(unknown_before.error).find("process options come after the action"), std::string::npos);
+    EXPECT_NE(text(unknown_before.error).find("options come after the action"), std::string::npos);
 
     const CliParseResult option_without_action = parse({ "--quiet" });
     EXPECT_FALSE(option_without_action.ok);
     EXPECT_NE(text(option_without_action.error).find("it comes after the action"), std::string::npos);
+
+    const CliParseResult leading_separator = parseWithProduct({ "--", "convert", "in.step", "out.stl" });
+    EXPECT_FALSE(leading_separator.ok);
+    EXPECT_NE(text(leading_separator.error).find("unknown option '--'"), std::string::npos);
 }
 
 TEST(CliOptionsTest, RemovedOptionSpellingsNameTheGrammarThatReplacesThem)

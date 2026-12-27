@@ -60,7 +60,7 @@ OperationResult runFileJob(const MeshFileOptions& options, vn::progress::Progres
     if (!loaded) {
         result.ok      = false;
         result.changed = false;
-        if (loaded.error() == vn::io::IoError::Cancelled) {
+        if (loaded.error() == vn::io::IoError::Cancelled || scope.isCancelled()) {
             result.message = vn::String(kCancelledMessage);
             return result;
         }
@@ -74,6 +74,10 @@ OperationResult runFileJob(const MeshFileOptions& options, vn::progress::Progres
         if (!processed.ok) {
             result.ok      = false;
             result.changed = false;
+            if (scope.isCancelled()) {
+                result.message = vn::String(kCancelledMessage);
+                return result;
+            }
             result.message = vn::String(u8"could not process the model: ") + processed.message;
             return result;
         }

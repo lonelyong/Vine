@@ -44,7 +44,7 @@ ConvertResult convertBrepFile(const ConvertOptions& options, vn::progress::Progr
 
     BrepFileReadResult read = readBrepFile(options.input, {}, scope.next(0.9));
     if (!read.ok()) {
-        result.reason = std::move(read.reason);
+        result.reason = scope.isCancelled() ? vn::String(kCancelledMessage) : std::move(read.reason);
         return result;
     }
     if (scope.isCancelled()) {

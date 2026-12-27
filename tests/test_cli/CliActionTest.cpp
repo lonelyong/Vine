@@ -309,6 +309,9 @@ TEST(CliActionTest, EmptyParameterActionTakesNoArgumentsButStillHelps)
     const CliParseResult empty = parseWith(table, { "noop" });
     ASSERT_TRUE(empty.ok) << text(empty.error);
 
+    const CliParseResult terminator = parseWith(table, { "noop", "--" });
+    ASSERT_TRUE(terminator.ok) << text(terminator.error);
+
     const CliParseResult extra = parseWith(table, { "noop", "extra" });
     EXPECT_FALSE(extra.ok);
     EXPECT_NE(text(extra.error).find("noop takes no arguments"), std::string::npos);

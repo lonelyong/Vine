@@ -173,7 +173,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 3.1.2 F2 Invocation parsing
 
-- **Behaviour**: the grammar is `app <action> [options] [arguments]`. The first token in the action slot (or the first token after a leading `--`) must name either a row of the closed built-in process-action table or a product action the front end declared explicitly in its `CliProductAction` table; a token naming neither is refused, and a command name or the removed `exec` is never accepted as an action. With no action, `--help` alone prints the grammar:
+- **Behaviour**: the grammar is `app <action> [options] [arguments]`. The first token in the action slot must name either a row of the closed built-in process-action table or a product action the front end declared explicitly in its `CliProductAction` table; a token naming neither is refused, and a command name or the removed `exec` is never accepted as an action. With no action, `--help` alone prints the grammar:
 
 | Action | Arguments | Action options |
 | --- | --- | --- |
@@ -517,6 +517,9 @@ src/fw/appfw/sdk/vine/appfw/cli/CliOptions.hpp
 src/fw/appfw/sdk/vine/appfw/cli/CliApplication.hpp
 src/fw/appfw/sdk/vine/appfw/cli/CliAppBuilder.hpp
 src/fw/appfw/src/cli/CliOptions.cpp
+src/fw/appfw/src/cli/CliProcessOptions.hpp
+src/fw/appfw/src/cli/CliProcessOptions.cpp
+src/fw/appfw/src/cli/CliHelp.cpp
 src/fw/appfw/src/cli/CliApplication.cpp
 src/fw/appfw/src/cli/CliAppBuilder.cpp
 src/fw/appfw/src/cli/CliListing.hpp

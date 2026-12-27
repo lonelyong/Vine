@@ -110,8 +110,9 @@ using CliProductActionRunner = std::function<CliActionResult(const CliActionCont
  *   handler reads typed values with `arguments.value<T>()`; it never sees raw argv tokens.
  * - The action table is validated by `cliActionTableProblem()` before an invocation is parsed: names are declaration
  *   tokens matched exactly at lookup, and validation refuses case-insensitive collisions with the built-in action names
- *   and with each other; the parameter and output declarations must be valid. The runner reports a malformed table as
- *   a failed process setup before any pre-boot answer; `parseCliInvocation()` also refuses it for direct callers.
+ *   and with each other; parameter names cannot reuse a process-option long name, and the parameter/output declarations
+ *   must be valid. The runner reports a malformed table as a failed process setup before any pre-boot answer;
+ *   `parseCliInvocation()` also refuses it for direct callers.
  * - `summary` is required (the one-line action listing); `description` is the help paragraph and falls back to
  *   `summary` when empty.
  */

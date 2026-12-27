@@ -184,7 +184,7 @@ struct CliParseResult
  *   `CommandManager` name is consulted here, so a session command cannot become an action implicitly.
  * - Tokens are not re-tokenised: process options may be interleaved in the action's option area until `--`; a declared
  *   product action receives its remaining tokens through its declaration, and session commands are entered in the
- *   `repl` action. No action is not an implicit action before which process options may appear.
+ *   `repl` action. With no action, no process option is accepted: only `--help` is answered, as the grammar request.
  *
  * @param tokens          Command line tokens after argv[0].
  * @param product_actions Product actions this front end exposes; empty for a host with none.

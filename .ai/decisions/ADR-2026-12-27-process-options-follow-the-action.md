@@ -38,11 +38,12 @@ With no action at all, `--help` is still the one useful top-level request: it pr
 - Duplicate detection is global across the action's option area: a non-repeatable process option given twice is refused
   even when action options sit between the two spellings.
 - With no action, `--help` alone is accepted as the top-level help request (the `Help` invocation with no topic); other
-  process options without an action are refused. A leading `--` remains an action separator.
+  process options without an action are refused.
 - Help calls them process options and says they appear after the action until `--`; action help says the log options
   and `--result-format` may appear after the action while host process options are refused.
-- New private helper `src/fw/appfw/src/cli/CliProcessOptions.hpp` exposes the reserved-name check from the one process
-  option table, so `CliActionTable.cpp` and the parser cannot drift (`G1`).
+- Private `src/fw/appfw/src/cli/CliProcessOptions.{hpp,cpp}` owns the process-option table, lookup, parse state and
+  reserved-name check; `CliOptions.cpp` owns the action-first parser and `CliHelp.cpp` renders help/version from the same
+  table, so parser, help and table validation cannot drift (`G1`).
 
 ## Consequences
 
@@ -57,8 +58,9 @@ With no action at all, `--help` is still the one useful top-level request: it pr
 ## Evidence
 
 - `src/fw/appfw/src/cli/CliOptions.cpp`: action-first parsing, process-option scanning after the action, action-option
-  value binding, top-level `--help`, help text and duplicate detection.
-- `src/fw/appfw/src/cli/CliProcessOptions.hpp`, `src/fw/appfw/src/cli/CliActionTable.cpp`: reserved-name validation.
+  value binding and top-level `--help`.
+- `src/fw/appfw/src/cli/CliProcessOptions.{hpp,cpp}`, `src/fw/appfw/src/cli/CliActionTable.cpp`: process option table,
+  duplicate/scope/conflict handling and reserved-name validation; `src/fw/appfw/src/cli/CliHelp.cpp`: generated help.
 - `tests/test_cli/CliOptionsTest.cpp`: `ProcessOptionsComeAfterTheAction`,
   `TopLevelHelpIsAcceptedWithoutAnAction`, `AProductActionAcceptsProcessLogOptions`,
   `ProcessOptionsAfterTheActionKeepTheirRunScope`, `AnActionOptionValueIsNotANeededProcessOption`,

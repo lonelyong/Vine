@@ -38,8 +38,8 @@ VN_APPFW_API String cliResultText(const CommandResult& result, std::span<const C
  * @brief Writes cliResultText() to stdout on success and to stderr otherwise.
  *
  * @details
- * - One writer for both the one-shot entry and the REPL, so the two modes cannot disagree about which stream a result
- *   belongs on or about how its declared outputs are shown.
+ * - One writer for command results in the REPL and standalone action results, so the two modes cannot disagree about
+ *   which stream a result belongs on or about how its declared outputs are shown.
  *
  * @param result   Result to write.
  * @param declared Outputs the command declares; empty when it declares none.

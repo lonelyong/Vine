@@ -138,8 +138,8 @@ void CliApplication::requestStop(int signal_number)
         return;
     }
 
-    // WaitForWork, first request: the running work finishes, and the host exits with that work's outcome (the one-shot
-    // intent and the REPL both report it). Only a REPL parked on its OWN prompt is released - that read is not work,
+    // WaitForWork, first request: the running work finishes, and the host exits with that work's outcome (the active
+    // host action and the REPL both report it). Only a REPL parked on its OWN prompt is released - that read is not work,
     // and nothing would ever answer it; a read a running command is serving stays parked, because the policy says
     // "let the work finish".
     if (data->repl_prompt_waiting.load(std::memory_order_relaxed)) {

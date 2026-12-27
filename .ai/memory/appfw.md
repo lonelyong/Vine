@@ -195,13 +195,15 @@
   (`CliProcessHooks`, `runCliFrontEnd`), `CliOptions.hpp` (`CliExitCode`, `CliInvocation` with canonical
   `product_arguments` / `action_help` / `result_format`, `CliParseResult` with `usage`, `parseCliInvocation`, `cliHelpText`),
   `CliApplication.hpp` / `CliAppBuilder.hpp`. Implementation:
-  `src/cli/CliActionTable.{hpp,cpp}` (built-in action table, lookup, `cliActionTableProblem`), `CliOptions.cpp`
-  (private `ProcessOptionSpec` table drives parser + help; each row has a scope: `--quiet`/`--verbose`/`--debug` are
+  `src/cli/CliActionTable.{hpp,cpp}` (built-in action table, lookup, `cliActionTableProblem`),
+  `CliProcessOptions.{hpp,cpp}` (private `ProcessOptionSpec` table, lookup, `ProcessOptionState` value/duplicate/scope
+  handling, conflict rules and reserved-name check; each row has a scope: `--quiet`/`--verbose`/`--debug` are
   `AnyAction`, `--result-format` is `ProductAction` and refused with host/pre-boot actions, the other rows are
   `HostAction` and refused with a product action naming host+option; process options appear after the action until
   `--` (refused before it), top-level `--help` alone prints the grammar, declared action option values stay intact, and
-  their long names are reserved via `CliProcessOptions.hpp`; nonrepeatable value options refuse a second spelling in the
-  action's option area, `--skip-plugin`/flags repeatable; `--on-quit wait` and `--on-quit=wait` both work), `CliFrontEnd.cpp`,
+  their long names are reserved; nonrepeatable value options refuse a second spelling in the action's option area,
+  `--skip-plugin`/flags repeatable; `--on-quit wait` and `--on-quit=wait` both work), `CliOptions.cpp` (action-first
+  `InvocationParser` and `CliInvocation::applyTo`), `CliHelp.cpp` (help/version generators), `CliFrontEnd.cpp`,
   `CliProcess.{hpp,cpp}`, `TerminalColumns.{hpp,cpp}`, `CliResult.{hpp,cpp}`, `CliListing.hpp` (`CliListingText.cpp` /
   `CliListingJson.cpp`), `CliSignalSource.{hpp,cpp}`, `CliActionStopWatcher.{hpp,cpp}`, `CliStopWatcher.{hpp,cpp}`,
   `CliReplCommand.cpp`. `parseCliInvocation` returns `CliParseResult::error` bare for action arg errors plus
@@ -256,7 +258,7 @@
   BrepStudio/MeshStudio file actions share the header-only app-support block `vine/apps/CliMeshFile.hpp`
   (`meshFileParameters/Outputs/Values/ArgumentProblem/Success`); each product supplies its format list and kit call.
   `CliOptions.cpp` keeps the partial invocation on every parse refusal; `CliFrontEnd.cpp` emits every pre-host result
-  through one machine/text choice. `exec` was removed: session commands need context and run only in `repl`.
+  through one machine/text choice; `CliHelp.cpp` owns help and version text (the version document has no schema). `exec` was removed: session commands need context and run only in `repl`.
   MeshStudio `convert` is format conversion only; `simplify` and `generate-normals` are separate file actions, and
   the kit is at `MESHSTUDIO_KIT_ABI_VERSION` 7 (`MeshFileOptions`, `simplifyFile`, `generateNormalsFile`).
 - **The medium states the width** (2.25): `commandResultText(result, declared, columns)` and
