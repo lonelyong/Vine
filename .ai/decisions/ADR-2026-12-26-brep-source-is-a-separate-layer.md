@@ -118,3 +118,10 @@ Choose **E**:
 - Product skeleton: `src/apps/brepstudio/` (`brepstudio::Kit`, `brep` document type/view/panels) with `tests/test_brepstudio` and the `brepstudio_product_layout` CTest.
 - External reference for product-label mapping: FreeCAD `ImportOCAF2` over OpenCASCADE XCAF shape labels; ISO
   10303-21/AP203/AP214/AP242 product structure entities.
+
+## Erratum (2026-12-27)
+
+The status clause saying the save writer and close question had not started is superseded in part: `brepio` now
+writes a validated `Assembly` source graph to STEP product structure (`BrepExporter::exportAssembly()`), and
+BrepStudio registers writable `step` save + a dirty-document close/quit question (`brep-source.md` 2.11,
+`brepstudio.md` 2.9). Modify/replace face edits remain future work.

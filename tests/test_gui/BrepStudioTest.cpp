@@ -34,6 +34,7 @@
 #include <vine/brep/Topology.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
+#include <vine/brepio/BrepLoader.hpp>
 #include <vine/graphics/Camera.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
@@ -45,6 +46,7 @@
 #include <vine/models/BrepShape.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
+#include "BrepCloseQuestion.hpp"
 #include "BrepDocument.hpp"
 #include "BrepDocumentOpeners.hpp"
 #include "BrepElements.hpp"
@@ -159,6 +161,7 @@ class BrepStudioFixture {
     {
         vn::appfw::DocumentTypeRegistration type;
         type.type_id = BrepDocument::kTypeId;
+        type.content = brepDocumentPayload;
         EXPECT_TRUE(documents_.registerType(type));
         EXPECT_TRUE(documents_.registerOpener<brepstudio::kit::BrepDocumentPayload>({
           .type_id = BrepDocument::kTypeId,
@@ -963,6 +966,7 @@ TEST(BrepStudioTest, ReloadDocumentReplacesContentOrLeavesItUnchanged)
     if (!app_documents->isTypeRegistered(vn::String(BrepDocument::kTypeId))) {
         vn::appfw::DocumentTypeRegistration type;
         type.type_id = BrepDocument::kTypeId;
+        type.content = brepDocumentPayload;
         ASSERT_TRUE(app_documents->registerType(type));
     }
     for (const vn::appfw::DocumentFormatRegistration& format :
@@ -1087,4 +1091,137 @@ TEST(BrepStudioTest, ExportMeshCommandExportsSelectedOccurrenceBodyAndFace)
     std::filesystem::remove(occurrence_path, ignored);
     std::filesystem::remove(body_path, ignored);
     std::filesystem::remove(face_path, ignored);
+}
+
+TEST(BrepStudioTest, StepFormatIsWritableAndSaveAdvancesTheCleanBaseline)
+{
+    if (vn::brepio::BrepLoader::supportedExtensions().empty()) {
+        GTEST_SKIP() << "a B-rep write needs the backend";
+    }
+
+    bool saw_step_write = false;
+    for (const vn::appfw::DocumentFormatRegistration& format :
+         brepFormatRegistrations(vn::String(BrepDocument::kTypeId), brepDisplayOptions())) {
+        const bool is_step = format.name.as_std_str() == "step";
+        EXPECT_EQ(static_cast<bool>(format.write), is_step)
+          << "only step carries the product structure; iges/brep stay readable-only";
+        saw_step_write = saw_step_write || (is_step && static_cast<bool>(format.write));
+    }
+    EXPECT_TRUE(saw_step_write);
+
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_FALSE(document->isDirty());
+    EXPECT_TRUE(document->canClose());
+
+    const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId removed = body->topology().element(vn::brep::ElementKind::Face, 0u);
+    ASSERT_TRUE(document->deleteFaces(vn::brep::PartId(1u), vn::brep::BodyId(1u),
+                                      std::span<const vn::brep::ElementId>(&removed, 1u))
+                  .ok);
+    ASSERT_EQ(document->faceCount(), 5u);
+    ASSERT_TRUE(document->isDirty());
+    EXPECT_FALSE(document->canClose()) << "the base close rule refuses a dirty document";
+
+    const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_save_test.step";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+
+    // A payload-built document has no source yet, so Save is a save-as through the type's step writer.
+    ASSERT_FALSE(fixture.documents_.canSave(*document));
+    ASSERT_TRUE(fixture.documents_.saveAs(*document, vn::appfw::fileSource(path), vn::String(u8"step")));
+    EXPECT_TRUE(std::filesystem::exists(path));
+    EXPECT_EQ(document->format().as_std_str(), std::string("step"));
+    EXPECT_TRUE(document->source().valid());
+    EXPECT_FALSE(document->isDirty());
+    EXPECT_TRUE(document->canClose());
+
+    vn::brepio::BrepLoader loader;
+    {
+        const auto loaded = loader.loadAssembly(path);
+        ASSERT_TRUE(loaded) << "the saved step file should read back";
+        ASSERT_EQ((*loaded)->parts().size(), 1u);
+        ASSERT_EQ((*loaded)->parts()[0]->bodies().size(), 1u);
+        EXPECT_EQ((*loaded)->parts()[0]->bodies()[0]->topology().elementCount(vn::brep::ElementKind::Face), 5u);
+    }
+
+    // The save advanced the clean baseline: undo moves to a revision the saved file does not hold, so it is dirty;
+    // redo returns to the saved revision and is clean again.
+    ASSERT_TRUE(document->undo());
+    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_FALSE(document->canClose());
+    ASSERT_TRUE(document->redo());
+    EXPECT_EQ(document->faceCount(), 5u);
+    EXPECT_FALSE(document->isDirty());
+    EXPECT_TRUE(document->canClose());
+
+    // A later edit saves in place through the recorded source and format.
+    const vn::sptr<const vn::brep::Body> edited_body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId next_removed =
+      edited_body->topology().element(vn::brep::ElementKind::Face, 0u);
+    ASSERT_TRUE(document->deleteFaces(vn::brep::PartId(1u), vn::brep::BodyId(1u),
+                                      std::span<const vn::brep::ElementId>(&next_removed, 1u))
+                  .ok);
+    ASSERT_EQ(document->faceCount(), 4u);
+    ASSERT_TRUE(document->isDirty());
+    ASSERT_TRUE(fixture.documents_.canSave(*document));
+    ASSERT_TRUE(fixture.documents_.save(*document));
+    EXPECT_FALSE(document->isDirty());
+    {
+        const auto loaded = loader.loadAssembly(path);
+        ASSERT_TRUE(loaded) << "the in-place save should hold the later edit";
+        EXPECT_EQ((*loaded)->parts()[0]->bodies()[0]->topology().elementCount(vn::brep::ElementKind::Face), 4u);
+    }
+    std::filesystem::remove(path, ignored);
+}
+
+TEST(BrepStudioTest, DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+
+    const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId removed = body->topology().element(vn::brep::ElementKind::Face, 0u);
+    ASSERT_TRUE(document->deleteFaces(vn::brep::PartId(1u), vn::brep::BodyId(1u),
+                                      std::span<const vn::brep::ElementId>(&removed, 1u))
+                  .ok);
+    ASSERT_TRUE(document->isDirty());
+    EXPECT_FALSE(document->canClose());
+
+    const vn::appfw::CloseResult refused = fixture.documents_.close(document);
+    EXPECT_FALSE(refused.isClosed()) << "no close question installed means a dirty document is never dropped silently";
+    EXPECT_EQ(refused.refusal(), vn::appfw::CloseRefusal::Document);
+    EXPECT_EQ(fixture.documents_.documents().size(), 1u);
+    EXPECT_TRUE(document->isDirty());
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    int                        asked = 0;
+    const brepstudio::CloseQuestion cancel_question{
+      [&asked](const vn::appfw::Document&) {
+          ++asked;
+          return brepstudio::KeepChangesAnswer::Cancel;
+      },
+      [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::allow(); }};
+    const vn::appfw::CloseAnswer cancelled =
+      brepstudio::askToQuit(fixture.documents_, commands, cancel_question);
+    EXPECT_FALSE(cancelled.allowed);
+    EXPECT_TRUE(cancelled.reason.empty());
+    EXPECT_EQ(asked, 1) << "the dirty document was asked once";
+    EXPECT_EQ(fixture.documents_.documents().size(), 1u);
+
+    const brepstudio::CloseQuestion discard_question{
+      [&asked](const vn::appfw::Document&) {
+          ++asked;
+          return brepstudio::KeepChangesAnswer::Discard;
+      },
+      [](vn::appfw::Document&) { return vn::appfw::CloseAnswer::allow(); }};
+    const vn::appfw::CloseAnswer discarded =
+      brepstudio::askToQuit(fixture.documents_, commands, discard_question);
+    EXPECT_TRUE(discarded.allowed);
+    EXPECT_EQ(asked, 2);
+    EXPECT_EQ(fixture.documents_.documents().size(), 1u) << "quit asks; it does not itself close the document";
 }

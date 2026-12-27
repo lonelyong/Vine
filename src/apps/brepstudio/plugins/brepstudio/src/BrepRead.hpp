@@ -11,8 +11,10 @@
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/brep/Tessellation.hpp>
+#include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
 #include <vine/brepio/BrepLoader.hpp>
+#include <vine/io/IoError.hpp>
 #include <vine/logging/Log.hpp>
 #include <vine/progress/ProgressRange.hpp>
 
@@ -57,11 +59,46 @@ inline std::unique_ptr<vn::Object> readBrepFormatPayload(const vn::appfw::Docume
 }
 
 /**
- * @brief Builds the readable format registrations of the `brep` document type.
+ * @brief Writes one B-rep content payload to a file source through the product's format contract.
+ *
+ * @details
+ * - The payload is the same `BrepDocumentPayload` the opener accepts; only its immutable assembly snapshot is written.
+ *   A non-file source, a payload without an assembly or a writer refusal returns false and logs the error.
+ *
+ * @param content Content payload supplied by the document type; borrowed.
+ * @param source  Target document source; must be a file source.
+ * @param format  B-rep format the registered format writes.
+ * @return true when the source now holds the written assembly; false otherwise.
+ */
+inline bool writeBrepFormatPayload(const vn::Object& content, const vn::appfw::DocumentSource& source,
+                                   const vn::brepio::BrepFormat format)
+{
+    if (!vn::appfw::isFileSource(source)) {
+        VN_LOGW("brepstudio: a B-rep format writes file: sources only");
+        return false;
+    }
+    const auto* payload = vn::obj_cast<brepstudio::kit::BrepDocumentPayload>(&content);
+    if (payload == nullptr || payload->assembly == nullptr) {
+        VN_LOGW("brepstudio: the document content holds no B-rep source to write");
+        return false;
+    }
+    const vn::io::IoError error =
+      vn::brepio::BrepExporter().exportAssembly(*payload->assembly, format, vn::appfw::fileSourcePath(source));
+    if (error != vn::io::IoError::Ok) {
+        VN_LOGW("brepstudio: writing {} failed: {}", vn::brepio::formatName(format), vn::io::ioErrorName(error));
+        return false;
+    }
+    return true;
+}
+
+/**
+ * @brief Builds the format registrations of the `brep` document type.
  *
  * @details
  * - One registration per B-rep format (`step`, `iges`, `brep`), all bound to the same read function and display
- *   options. A build without the backend registers none, matching `BrepLoader::supportedExtensions()` so the file
+ *   options. `step` also registers the source writer (shared assembly/part definitions, names, occurrences and body
+ *   shapes); `iges` and `brep` stay readable-only because their single-shape writer cannot carry the edited product
+ *   graph. A build without the backend registers none, matching `BrepLoader::supportedExtensions()` so the file
  *   picker never offers a file this build would refuse.
  *
  * @param type_id Document type id the formats belong to.
@@ -76,7 +113,8 @@ inline std::vector<vn::appfw::DocumentFormatRegistration> brepFormatRegistration
         return formats;
     }
 
-    const auto make_format = [&](const char8_t* name, std::vector<vn::String> extensions) {
+    const auto make_format = [&](const char8_t* name, std::vector<vn::String> extensions,
+                                 const bool writable) {
         vn::appfw::DocumentFormatRegistration format;
         format.type_id    = type_id;
         format.name       = name;
@@ -85,12 +123,17 @@ inline std::vector<vn::appfw::DocumentFormatRegistration> brepFormatRegistration
                                 vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
             return readBrepFormatPayload(source, options, std::move(progress));
         };
+        if (writable) {
+            format.write = [](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {
+                return writeBrepFormatPayload(content, source, vn::brepio::BrepFormat::Step);
+            };
+        }
         return format;
     };
 
-    formats.push_back(make_format(u8"step", { vn::String(u8"stp"), vn::String(u8"step") }));
-    formats.push_back(make_format(u8"iges", { vn::String(u8"igs"), vn::String(u8"iges") }));
-    formats.push_back(make_format(u8"brep", { vn::String(u8"brep") }));
+    formats.push_back(make_format(u8"step", { vn::String(u8"stp"), vn::String(u8"step") }, true));
+    formats.push_back(make_format(u8"iges", { vn::String(u8"igs"), vn::String(u8"iges") }, false));
+    formats.push_back(make_format(u8"brep", { vn::String(u8"brep") }, false));
     return formats;
 }
 

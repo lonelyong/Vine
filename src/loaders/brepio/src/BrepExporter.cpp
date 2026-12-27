@@ -1,20 +1,40 @@
 #include <vine/brepio/BrepExporter.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 #if defined(VN_BREPIO_HAS_OCCT)
 #    include <BRepTools.hxx>
+#    include <BRep_Builder.hxx>
 #    include <IFSelect_ReturnStatus.hxx>
 #    include <IGESControl_Writer.hxx>
+#    include <STEPCAFControl_Writer.hxx>
+#    include <STEPControl_StepModelType.hxx>
 #    include <STEPControl_Writer.hxx>
+#    include <TCollection_ExtendedString.hxx>
+#    include <TDataStd_Name.hxx>
+#    include <TDF_Label.hxx>
+#    include <TDocStd_Document.hxx>
+#    include <TopLoc_Location.hxx>
+#    include <TopoDS_Compound.hxx>
 #    include <TopoDS_Shape.hxx>
+#    include <XCAFApp_Application.hxx>
+#    include <XCAFDoc_DocumentTool.hxx>
+#    include <XCAFDoc_ShapeTool.hxx>
+#    include <gp_Trsf.hxx>
 #endif
 
 VN_BREPIO_NS_BEGIN
@@ -190,6 +210,290 @@ vn::io::IoError writeStream(const TopoDS_Shape& shape, BrepFormat format, std::o
     return vn::io::IoError::Unsupported;
 }
 
+/**
+ * @brief Restores the process-wide XCAF auto-naming switch after one source write.
+ */
+struct AutoNamingRestorer {
+    bool previous{ XCAFDoc_ShapeTool::AutoNaming() };
+
+    AutoNamingRestorer()
+    {
+        XCAFDoc_ShapeTool::SetAutoNaming(false);
+    }
+
+    ~AutoNamingRestorer()
+    {
+        XCAFDoc_ShapeTool::SetAutoNaming(previous);
+    }
+};
+
+/**
+ * @brief Closes an XCAF document when one write finishes, including on an early refusal.
+ */
+struct XcafDocumentCloser {
+    occ::handle<TDocStd_Document> document;
+
+    ~XcafDocumentCloser()
+    {
+        if (!document.IsNull()) {
+            if (const auto application = XCAFApp_Application::GetApplication(); !application.IsNull()) {
+                application->Close(document);
+            }
+        }
+    }
+};
+
+/**
+ * @brief Writes one source name onto an XCAF label when it is non-empty.
+ *
+ * @param label Label that receives the name; borrowed.
+ * @param name  UTF-8 source name; empty leaves the label unnamed.
+ */
+void setLabelName(const TDF_Label& label, const vn::String& name)
+{
+    if (name.empty()) {
+        return;
+    }
+    const std::u16string text = name.toUtf16();
+    TDataStd_Name::Set(label, TCollection_ExtendedString(text.c_str(), static_cast<int>(text.size())));
+}
+
+/**
+ * @brief Converts one occurrence matrix into an OpenCASCADE location.
+ *
+ * @details
+ * - The matrix bottom row must be the affine row `[0, 0, 0, 1]` and every entry must be finite; a transform that is
+ *   not an affine placement is refused instead of being silently truncated. A singular linear part is refused by
+ *   `gp_Trsf::SetValues` and surfaces as no location.
+ *
+ * @param matrix Occurrence local transform; borrowed.
+ * @return The location, or no value when the matrix is not a valid affine placement.
+ */
+std::optional<TopLoc_Location> locationFromTransform(const vn::math::Mat4d& matrix)
+{
+    for (std::size_t row = 0u; row < 3u; ++row) {
+        for (std::size_t column = 0u; column < 4u; ++column) {
+            if (!std::isfinite(matrix.element(row, column))) {
+                return std::nullopt;
+            }
+        }
+    }
+    if (std::abs(matrix.element(3u, 0u)) > 1.0e-12 || std::abs(matrix.element(3u, 1u)) > 1.0e-12 ||
+        std::abs(matrix.element(3u, 2u)) > 1.0e-12 || std::abs(matrix.element(3u, 3u) - 1.0) > 1.0e-12) {
+        return std::nullopt;
+    }
+    try {
+        gp_Trsf transform;
+        transform.SetValues(matrix.element(0u, 0u), matrix.element(0u, 1u), matrix.element(0u, 2u),
+                            matrix.element(0u, 3u), matrix.element(1u, 0u), matrix.element(1u, 1u),
+                            matrix.element(1u, 2u), matrix.element(1u, 3u), matrix.element(2u, 0u),
+                            matrix.element(2u, 1u), matrix.element(2u, 2u), matrix.element(2u, 3u));
+        return TopLoc_Location(transform);
+    }
+    catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+/**
+ * @brief Builds one XCAF product-structure document from an immutable assembly source snapshot.
+ *
+ * @details
+ * - Every reachable `AssemblyDefinition` and `Part` is created once and referenced by component occurrences, so a
+ *   shared definition stays shared in the written product graph. Assembly definitions become assembly labels;
+ *   part definitions become shape labels holding the part's body shapes (a compound when there is more than one body).
+ *   Names, component names and occurrence transforms are transferred from the source values.
+ */
+class XcafAssemblyWriter {
+  public:
+    /**
+     * @brief Creates a writer over one assembly snapshot and shape tool.
+     *
+     * @param assembly   Source snapshot; borrowed, must outlive the writer.
+     * @param shape_tool Shape tool of the document receiving the product graph; borrowed.
+     */
+    XcafAssemblyWriter(const vn::brep::Assembly& assembly, occ::handle<XCAFDoc_ShapeTool> shape_tool)
+      : assembly_(assembly)
+      , shape_tool_(std::move(shape_tool))
+    {}
+
+    /**
+     * @brief Builds the product labels rooted at the snapshot root definition.
+     *
+     * @return The root assembly label, or a null label when the graph could not be represented.
+     */
+    TDF_Label write()
+    {
+        if (shape_tool_.IsNull() || assembly_.parts().empty()) {
+            return {};
+        }
+        return assemblyLabel(assembly_.root());
+    }
+
+  private:
+    /// Returns the shared assembly label for @p id, creating it and its occurrences once.
+    TDF_Label assemblyLabel(const vn::brep::AssemblyId id)
+    {
+        if (const auto found = assembly_labels_.find(id.value()); found != assembly_labels_.end()) {
+            return found->second;
+        }
+        if (!active_definitions_.insert(id.value()).second) {
+            return {};
+        }
+
+        const vn::rptr<const vn::brep::AssemblyDefinition> definition = assembly_.definition(id);
+        if (definition == nullptr) {
+            active_definitions_.erase(id.value());
+            return {};
+        }
+
+        TopoDS_Compound empty_assembly;
+        BRep_Builder    builder;
+        builder.MakeCompound(empty_assembly);
+        const TDF_Label label = shape_tool_->AddShape(empty_assembly, true);
+        if (label.IsNull()) {
+            active_definitions_.erase(id.value());
+            return {};
+        }
+        setLabelName(label, definition->name());
+
+        for (const vn::brep::Occurrence& occurrence : definition->occurrences()) {
+            TDF_Label target;
+            if (occurrence.placesPart()) {
+                target = partLabel(*occurrence.part());
+            }
+            else {
+                target = assemblyLabel(*occurrence.assembly());
+            }
+            if (target.IsNull()) {
+                active_definitions_.erase(id.value());
+                return {};
+            }
+            const std::optional<TopLoc_Location> location = locationFromTransform(occurrence.transform);
+            if (!location.has_value()) {
+                active_definitions_.erase(id.value());
+                return {};
+            }
+            const TDF_Label component = shape_tool_->AddComponent(label, target, *location);
+            if (component.IsNull()) {
+                active_definitions_.erase(id.value());
+                return {};
+            }
+            setLabelName(component, occurrence.name);
+        }
+
+        active_definitions_.erase(id.value());
+        assembly_labels_.emplace(id.value(), label);
+        return label;
+    }
+
+    /// Returns the shared part label for @p id, creating its body shape once.
+    TDF_Label partLabel(const vn::brep::PartId id)
+    {
+        if (const auto found = part_labels_.find(id.value()); found != part_labels_.end()) {
+            return found->second;
+        }
+
+        const vn::rptr<const vn::brep::Part> part = assembly_.part(id);
+        if (part == nullptr || part->bodies().empty()) {
+            return {};
+        }
+
+        TopoDS_Shape shape;
+        if (part->bodies().size() == 1u) {
+            const vn::rptr<const vn::models::BrepShape> body_shape = part->bodies().front()->shape();
+            if (body_shape == nullptr || !body_shape->isValid() || body_shape->shape() == nullptr) {
+                return {};
+            }
+            shape = *body_shape->shape();
+        }
+        else {
+            TopoDS_Compound compound;
+            BRep_Builder    builder;
+            builder.MakeCompound(compound);
+            for (const vn::sptr<const vn::brep::Body>& body : part->bodies()) {
+                const vn::rptr<const vn::models::BrepShape> body_shape =
+                  body != nullptr ? body->shape() : nullptr;
+                if (body_shape == nullptr || !body_shape->isValid() || body_shape->shape() == nullptr ||
+                    body_shape->shape()->IsNull()) {
+                    return {};
+                }
+                builder.Add(compound, *body_shape->shape());
+            }
+            shape = compound;
+        }
+        if (shape.IsNull()) {
+            return {};
+        }
+
+        const TDF_Label label = shape_tool_->AddShape(shape, false);
+        if (label.IsNull()) {
+            return {};
+        }
+        setLabelName(label, part->name());
+        part_labels_.emplace(id.value(), label);
+        return label;
+    }
+
+  private:
+    const vn::brep::Assembly&                    assembly_;
+    occ::handle<XCAFDoc_ShapeTool>               shape_tool_;
+    std::unordered_map<std::uint64_t, TDF_Label> assembly_labels_;
+    std::unordered_map<std::uint64_t, TDF_Label> part_labels_;
+    std::unordered_set<std::uint64_t>            active_definitions_;
+};
+
+/**
+ * @brief Writes an assembly snapshot as a STEP product structure into @p out.
+ *
+ * @param assembly Source snapshot to write; borrowed.
+ * @param format   Target format; only `BrepFormat::Step` is accepted.
+ * @param out      Stream receiving the bytes.
+ * @return IoError::Ok on success; Unsupported for a format without product-structure writing, InvalidData for an
+ *         invalid source/transform or refused transfer, IoFailure for an XCAF or stream failure.
+ */
+vn::io::IoError writeAssemblyStream(const vn::brep::Assembly& assembly, BrepFormat format, std::ostream& out)
+{
+    if (format != BrepFormat::Step) {
+        return vn::io::IoError::Unsupported;
+    }
+    if (!vn::brep::validateAssembly(assembly).empty() || assembly.parts().empty()) {
+        return vn::io::IoError::InvalidData;
+    }
+
+    const auto application = XCAFApp_Application::GetApplication();
+    if (application.IsNull()) {
+        return vn::io::IoError::IoFailure;
+    }
+    occ::handle<TDocStd_Document> document;
+    application->NewDocument("MDTV-XCAF", document);
+    if (document.IsNull()) {
+        return vn::io::IoError::IoFailure;
+    }
+    XcafDocumentCloser closer{ document };
+    AutoNamingRestorer naming;
+
+    const occ::handle<XCAFDoc_ShapeTool> shape_tool = XCAFDoc_DocumentTool::ShapeTool(document->Main());
+    if (shape_tool.IsNull()) {
+        return vn::io::IoError::IoFailure;
+    }
+    XcafAssemblyWriter builder(assembly, shape_tool);
+    if (builder.write().IsNull()) {
+        return vn::io::IoError::InvalidData;
+    }
+    shape_tool->UpdateAssemblies();
+
+    STEPCAFControl_Writer writer;
+    writer.SetNameMode(true);
+    writer.SetColorMode(false);
+    writer.SetLayerMode(false);
+    writer.SetPropsMode(false);
+    if (!writer.Transfer(document, STEPControl_AsIs)) {
+        return vn::io::IoError::InvalidData;
+    }
+    return writer.WriteStream(out) == IFSelect_RetDone ? vn::io::IoError::Ok : vn::io::IoError::IoFailure;
+}
+
 #endif // VN_BREPIO_HAS_OCCT
 
 } // namespace
@@ -263,6 +567,60 @@ vn::io::IoError BrepExporter::exportAs(const vn::models::BrepShape& shape, BrepF
 #else
     static_cast<void>(out);
     return vn::io::IoError::Unsupported; // no writer is linked into this build
+#endif
+}
+
+vn::io::IoError BrepExporter::exportAssembly(const vn::brep::Assembly& assembly, BrepFormat format,
+                                             const std::filesystem::path& file_path) const
+{
+    if (!kBackendLinked || format != BrepFormat::Step) {
+        return vn::io::IoError::Unsupported;
+    }
+
+#if defined(VN_BREPIO_HAS_OCCT)
+    try {
+        std::ostringstream image(std::ios::binary);
+        const auto         written = writeAssemblyStream(assembly, format, image);
+        if (written != vn::io::IoError::Ok) {
+            return written;
+        }
+        if (file_path.has_parent_path()) {
+            std::filesystem::create_directories(file_path.parent_path());
+        }
+        std::ofstream file(file_path, std::ios::binary);
+        if (!file) {
+            return vn::io::IoError::IoFailure;
+        }
+        const std::string bytes = image.str();
+        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        return file ? vn::io::IoError::Ok : vn::io::IoError::IoFailure;
+    }
+    catch (const std::exception&) {
+        return vn::io::IoError::IoFailure;
+    }
+#else
+    static_cast<void>(file_path);
+    return vn::io::IoError::Unsupported;
+#endif
+}
+
+vn::io::IoError BrepExporter::exportAssembly(const vn::brep::Assembly& assembly, BrepFormat format,
+                                             std::ostream& out) const
+{
+    if (!kBackendLinked || format != BrepFormat::Step) {
+        return vn::io::IoError::Unsupported;
+    }
+
+#if defined(VN_BREPIO_HAS_OCCT)
+    try {
+        return writeAssemblyStream(assembly, format, out);
+    }
+    catch (const std::exception&) {
+        return vn::io::IoError::IoFailure;
+    }
+#else
+    static_cast<void>(out);
+    return vn::io::IoError::Unsupported;
 #endif
 }
 

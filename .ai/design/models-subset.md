@@ -10,7 +10,7 @@
 > `tests/test_meshio/ModelSubsetTest.cpp`,
 > `src/apps/brepstudio/kit/sdk/brepstudio/kit/Export.hpp`, `src/apps/brepstudio/kit/src/Export.cpp`,
 > `src/apps/meshstudio/plugins/meshstudio/src/commands/ExportCommand.cpp`.
-> **Backlog**: `../backlog/brepstudio.md` (`BS1` STEP writer remains; mesh export is landed).
+> **Backlog**: `../backlog/brepstudio.md` (export progress/cancellation remains `BS5`; mesh export is landed).
 
 ## 1. Overview
 
@@ -309,7 +309,7 @@ panel selects placed bodies as an exclusive `Body` domain, so a multi-body part 
 
 ### 9.2 Known Gaps and Backlog
 
-- STEP assembly writer/save remains `BS1`; mesh export is derived and lossy, not a round-trip save.
+- STEP assembly save is the separate source-graph path in `brep-source.md` 2.11 / `brepstudio.md` 2.9; mesh export is derived and lossy, not a round-trip save.
 - Export progress/cancellation remains with `BS5`; `meshio`'s exporter has no progress seam.
 - BrepStudio selected export refuses edge-only selection because mesh formats carry triangles; line export would be
   a separate format capability.

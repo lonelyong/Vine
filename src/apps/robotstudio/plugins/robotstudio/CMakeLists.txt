@@ -16,6 +16,7 @@ set_target_properties(${ROBOTSTUDIO_TARGET} PROPERTIES
 # paths of the openers.
 target_link_libraries(${ROBOTSTUDIO_TARGET} PRIVATE
     robotstudio::Kit
+    ProductSession
     vn::Appfw
     vn::Logging
     vn::MeshIO

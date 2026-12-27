@@ -18,7 +18,6 @@
 #    include <TopoDS_Shape.hxx>
 #endif
 
-#include "SourceValidation.hpp"
 #include "TopologyBuild.hpp"
 
 VN_BREP_NS_BEGIN
@@ -265,7 +264,7 @@ AssemblyEdit::CommitResult AssemblyEdit::commit() const
         return result;
     }
 
-    if (const vn::String problem = detail::validateAssembly(impl_->base); !problem.empty()) {
+    if (const vn::String problem = validateAssembly(impl_->base); !problem.empty()) {
         result.reason = vn::format(u8"the base assembly is invalid: {}", problem);
         return result;
     }
@@ -402,7 +401,7 @@ AssemblyEdit::CommitResult AssemblyEdit::commit() const
     }
 
     auto edited = vn::make_shared<Assembly>(root, std::move(edited_definitions), std::move(edited_parts));
-    if (const vn::String problem = detail::validateAssembly(*edited); !problem.empty()) {
+    if (const vn::String problem = validateAssembly(*edited); !problem.empty()) {
         result.reason = vn::format(u8"the edited assembly is invalid: {}", problem);
         return result;
     }

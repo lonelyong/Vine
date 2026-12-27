@@ -215,7 +215,10 @@ modules share one shape: `Loader` (options + cache) and `Exporter` (options) - f
 ### 3.1.4 F4 `BrepLoader` / `BrepExporter`
 
 - **Behaviour**: `load(path, portion)`, `load(stream, format, portion)`, `exportAs(shape, format, path | stream)`,
-  `createSource(shape, format)`; the read entries take a `vn::progress::ProgressRange` (2.7).
+  `createSource(shape, format)`; the read entries take a `vn::progress::ProgressRange` (2.7). The additive assembly
+  entries `BrepLoader::loadAssembly()` and `BrepExporter::exportAssembly()` read/write the immutable `brep::Assembly`
+  product-structure graph (XCAF STEP; 2.11 in `brep-source.md`); `exportAssembly` accepts STEP only and keeps the
+  single-shape writer unchanged.
 - **Constraints/requirements/acceptance**: `C6`, `R2`, `R4`, `R5`, `T6`, `T12`, `T13`, `T14`.
 - **Caveats**: the format of a stream is mandatory - OCCT's reader picks by format and does not sniff the content the
   way assimp does. The path entry hands the OCCT readers the path's UTF-8 bytes (`OSD_OpenStream` decodes a `const
@@ -274,6 +277,8 @@ BrepFormat  formatFromPath(const std::filesystem::path&) noexcept;
 | `Result<sptr<BrepShape>> BrepLoader::load(path, ProgressRange portion = {})` | picks the reader by extension | content-fingerprint cache, `clearCache()`; reports parse + translation progress and observes the range's cancellation (2.7) |
 | `Result<...> BrepLoader::load(istream&, BrepFormat, ProgressRange portion = {})` | the stream's format is **mandatory** | OCCT does not sniff; drains with cancellation (64 KiB chunks), then the same progress split |
 | `IoError BrepExporter::exportAs(shape, BrepFormat, path \| ostream&)` | both targets are one implementation | no options |
+| `Result<sptr<const brep::Assembly>> BrepLoader::loadAssembly(path \| istream&, ...)` | XCAF product-structure read; STEP preserves shared definitions/occurrences/transforms, IGES/BREP synthesize one part | additive; `brep-source.md` 2.7 |
+| `IoError BrepExporter::exportAssembly(Assembly, BrepFormat, path \| ostream&)` | validates the source snapshot and writes its reachable shared definition/occurrence graph as STEP product structure; only STEP supports product-structure writing | additive; stable ids/display state not written (`brep-source.md` 2.11) |
 | `shared_ptr<DataSource> BrepExporter::createSource(shape, BrepFormat)` | the same lazy contract as meshio; without the backend `error()` is `Unsupported` | a framework capability (`G7`) |
 
 ### 4.3 `vn::models::BrepShape` (ownership only changes)

@@ -1,4 +1,5 @@
-#include "SourceValidation.hpp"
+#include <vine/brep/Assembly.hpp>
+
 
 #include <cstdint>
 #include <unordered_set>
@@ -11,8 +12,8 @@
 #    include <TopoDS_Shape.hxx>
 #endif
 
-namespace vn::brep::detail
-{
+VN_BREP_NS_BEGIN
+
 
 vn::String validateAssembly(const Assembly& assembly)
 {
@@ -168,4 +169,4 @@ vn::String validateAssembly(const Assembly& assembly)
     return {};
 }
 
-} // namespace vn::brep::detail
+VN_BREP_NS_END

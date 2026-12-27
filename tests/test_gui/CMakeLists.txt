@@ -118,6 +118,8 @@ target_sources(${TEST_NAME}
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/ExportMeshCommand.cpp
             # The product's Backstage contribution: the Export page binds `export_mesh` and withdraws by provider.
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepStudioBackstage.cpp
+            # The product's dirty-document close/quit wording and wrappers over the shared ProductSession policy.
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/BrepCloseQuestion.cpp
             # Its icons, addressed by resource path (see AUTORCC above).
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/res/brepstudio.qrc
             # The shell's display commands: the cases register and run them through a REAL command manager
@@ -160,6 +162,7 @@ target_sources(${TEST_NAME}
 # (see cmake/VinePluginHelper.cmake): add vn::ImageIO / vn::System to this list if a case ever loads
 # it from a sandbox.
 target_link_libraries(${TEST_NAME}
+    ProductSession
     vn::Appfw
     vn::Progress
     vn::Geom
