@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <vine/String.hpp>
+#include <vine/math/Math.hpp>
 #include <vine/brep/Assembly.hpp>
 #include <vine/brep/Body.hpp>
 #include <vine/brep/Construction.hpp>
@@ -154,6 +155,47 @@ TEST(Tessellation, aCurvedFaceNormalFollowsItsSurfaceNotItsTriangles)
     }
     EXPECT_GE(worst_dot, 0.999f)
       << "a node normal must come from the surface, not from the incident triangles; worst dot " << worst_dot;
+}
+
+TEST(Tessellation, aSmallCurvedFaceStillFollowsTheAngularDeflection)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    // The default linear deflection (1.0) dwarfs a 0.01-radius cylinder. OCCT derives MinSize as 0.1 * Deflection
+    // unless the caller states one, which stops the 4-point-minimum circle at four segments and leaves angular
+    // deflection unfulfilled; the twist-looking smooth shading on such a shaft is the coarse mesh, not its geometry.
+    constexpr float kRadius = 0.01f;
+    constexpr float kHeight = 0.04f;
+    const auto      solid   = vn::brep::makeBrep(vn::models::Cylinder(kRadius, kHeight));
+    ASSERT_TRUE(solid);
+
+    const vn::brep::TessellationOptions options;
+    ASSERT_GT(options.deflection, static_cast<double>(kRadius));
+    const auto mesh = tessellateToMesh(*solid, options);
+    ASSERT_TRUE(mesh);
+
+    std::vector<double> angles;
+    for (const vn::math::Vec3f& position : mesh->positions()) {
+        const double radius = std::hypot(static_cast<double>(position.x), static_cast<double>(position.y));
+        if (std::abs(radius - kRadius) <= static_cast<double>(kRadius) * 1.0e-3) {
+            angles.push_back(std::atan2(static_cast<double>(position.y), static_cast<double>(position.x)));
+        }
+    }
+    ASSERT_GE(angles.size(), 2u) << "the cylinder's curved wall must contribute nodes";
+    std::sort(angles.begin(), angles.end());
+    angles.erase(std::unique(angles.begin(), angles.end(),
+                             [](double left, double right) { return std::abs(left - right) < 1.0e-4; }),
+                 angles.end());
+
+    double largest_gap = 0.0;
+    for (std::size_t index = 0u; index < angles.size(); ++index) {
+        const double next = index + 1u < angles.size() ? angles[index + 1u] : angles.front() + 2.0 * vn::math::PI;
+        largest_gap       = std::max(largest_gap, next - angles[index]);
+    }
+    EXPECT_LE(largest_gap, options.angle + 1.0e-3)
+      << "a small face must still honour the angular deflection; largest angular step " << largest_gap;
 }
 
 TEST(Tessellation, aBoxProjectsIntoBoundedFaceChunksAndATopologyMap)

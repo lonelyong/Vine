@@ -289,6 +289,10 @@ void runMesher(const TopoDS_Shape& solid, const TessellationOptions& options, vn
     parameters.Relative             = false; // the option is an absolute length, not a fraction of the face
     parameters.InternalVerticesMode = false;
     parameters.CleanModel           = true;
+    // OCCT derives MinSize as 0.1 * Deflection when it is unset. That floor is an edge length in model units, so a
+    // small feature compared with the linear deflection stops refining at its four-point minimum and breaks the
+    // angular deflection contract; keep the numerical floor at tolerance scale so the angle still controls the mesh.
+    parameters.MinSize = Precision::Confusion();
 
     BRepMesh_IncrementalMesh mesher;
     mesher.ChangeParameters() = parameters;
