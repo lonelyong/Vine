@@ -554,10 +554,10 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   ONE left-side `StatusBarItem` (`app_shell.statusbar.selection`, translated title `Selection`, role `Document`,
   provider `app_shell`, Qt-free
   Pimpl) whose composite content is a `QWidget`/`QHBoxLayout` (0 margins, 4 px spacing, vertical centring) holding
-  the icon-only mode button (`QToolButton` `selectionModeButton`, 22 x 22, InstantPopup, `::menu-indicator` and
-  `::menu-button` suppressed to no arrow/0 width so the icon stays centred; popup `QMenu` of option icon+label
-  checkable actions, NO combobox) immediately followed by the plain `QLabel` `selectionSummary` (hidden when empty,
-  elided at 280 px, full tooltip). One item keeps the cluster atomic: other status items can never be inserted
+  the plain `QLabel` `selectionSummary` on the left (hidden when empty, elided at 280 px, full tooltip) immediately
+  followed by the icon-only mode button (`QToolButton` `selectionModeButton`, 22 x 22, InstantPopup,
+  `::menu-indicator` and `::menu-button` suppressed to no arrow/0 width so the icon stays centred; popup `QMenu` of
+  option icon+label checkable actions, NO combobox). One item keeps the cluster atomic: other status items can never be inserted
   between them and placement/visibility/withdrawal act on the whole unit. The button mirrors the active option
   icon/tooltip (fallback `:/icons/select_mode.svg`), the menu checks the active id, user picks call the ability,
   external changes mirror silently, refused picks re-mirror; summary changes update the label. The presenter probes

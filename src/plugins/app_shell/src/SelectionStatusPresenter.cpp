@@ -38,7 +38,7 @@ namespace
 constexpr int kModeButtonSizePx = 22;
 /// Glyph size inside the mode button.
 constexpr int kModeIconSizePx = 16;
-/// Horizontal gap between the mode button and the summary label inside the cluster.
+/// Horizontal gap between the summary label and the mode button inside the cluster.
 constexpr int kSummarySpacingPx = 4;
 /// Widest selection-summary text before it is elided; the full text stays in the tooltip.
 constexpr int kSummaryMaxWidthPx = 280;
@@ -77,7 +77,7 @@ struct SelectionStatusPresenter::Impl {
             return;
         }
 
-        // One content widget holds the whole cluster: the mode button and the summary label share one item cell,
+        // One content widget holds the whole cluster: the summary label and the mode button share one item cell,
         // so placement, visibility and removal are atomic and other items can never be inserted between them.
         auto* layout = new QHBoxLayout(widget);
         layout->setContentsMargins(0, 0, 0, 0);
@@ -93,7 +93,6 @@ struct SelectionStatusPresenter::Impl {
         mode_button_->setIconSize(QSize(kModeIconSizePx, kModeIconSizePx));
         mode_button_->setToolTip(baseTooltip());
         mode_button_->setAccessibleName(baseTooltip());
-        layout->addWidget(mode_button_, 0, Qt::AlignVCenter);
 
         menu_ = new QMenu(mode_button_);
         mode_button_->setMenu(menu_);
@@ -110,7 +109,10 @@ struct SelectionStatusPresenter::Impl {
         summary_label_->setFixedHeight(kModeButtonSizePx);
         summary_label_->setMaximumWidth(kSummaryMaxWidthPx);
         summary_label_->setVisible(false);
+        // Readout on the left, mode button on the right: the summary text sits immediately to the left of the
+        // click target that changes what a click selects.
         layout->addWidget(summary_label_, 0, Qt::AlignVCenter);
+        layout->addWidget(mode_button_, 0, Qt::AlignVCenter);
 
         // Flat status-bar chrome: the mode button is transparent until hovered/pressed/open and draws no menu-
         // indicator arrow (the indicator would be a stray white caret and would push the glyph off-centre); the

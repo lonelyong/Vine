@@ -615,12 +615,12 @@ TEST(SelectionStatusPresenterTest, KeepsModeButtonAndSummaryTogetherWhenOtherIte
         return std::abs(mode_center - summary_center) <= 1;
     };
     const auto adjacent = [&] {
-        const int mode_right = mode->mapTo(content, QPoint(0, 0)).x() + mode->width();
-        const int summary_left = summary->mapTo(content, QPoint(0, 0)).x();
-        return summary_left >= mode_right && summary_left - mode_right <= 8;
+        const int summary_right = summary->mapTo(content, QPoint(0, 0)).x() + summary->width();
+        const int mode_left     = mode->mapTo(content, QPoint(0, 0)).x();
+        return mode_left >= summary_right && mode_left - summary_right <= 8;
     };
     ASSERT_TRUE(centers_aligned()) << "the mode button and summary readout share one vertical centre";
-    ASSERT_TRUE(adjacent()) << "the summary sits immediately beside the mode button inside the same item";
+    ASSERT_TRUE(adjacent()) << "the summary readout sits immediately left of the mode button inside the same item";
 
     // Another status item added before/after and then removed or hidden never splits the cluster or moves its
     // controls into different items; the whole unit stays registered once and keeps its internal alignment.

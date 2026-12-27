@@ -41,7 +41,7 @@ progress cluster and a regression test, but not for a shared tool surface:
   controller wrapper.
 - Hiding an item is only the widget's own visibility, with no bar-level state to restore it or report it.
 - The first real shared consumer is the selection status (`appfw-selection.md` 2.11): one left-side composite item
-  holding the mode button and summary readout from one presenter, and AutoCAD-style status bars carry several
+  holding the summary readout left of the mode button from one presenter, and AutoCAD-style status bars carry several
   independent tools; a flat list of raw `Control*` + side cannot carry that.
 
 The ribbon and Backstage already solved the same class of problem with an explicit registration model: stable id,
@@ -631,8 +631,8 @@ includes both, so including it alone suffices.
 - **How to detect it**: call `showMessage()` while a foreground operation runs; the cluster disappears until the
   message times out.
 - **How to prevent it**: keep transient messages short (`showMessage()` with a timeout); a persistent readout that
-  must outlast a message belongs on the right (`StatusBarSide::Right`). The selection cluster (mode button + summary
-  readout) deliberately sits together on the left and yields as one unit while a transient message shows.
+  must outlast a message belongs on the right (`StatusBarSide::Right`). The selection cluster (summary readout +
+  mode button) deliberately sits together on the left and yields as one unit while a transient message shows.
 
 ### 6.3 P3 A product item whose content is taller than the compact row
 

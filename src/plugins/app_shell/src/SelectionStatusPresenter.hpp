@@ -20,13 +20,13 @@ namespace vn::app_shell
  * - Registers one left-side `StatusBarItem` (`app_shell.statusbar.selection`, role `Document`, provider `app_shell`)
  *   on the window's status bar. Its content is one composite widget owned by the presenter implementation, so the
  *   visible cluster is one unit for placement, visibility, add/remove and provider withdrawal:
- *   - an icon-only mode button whose click opens a `QMenu` list of the current view's offered `SelectionDomains`
- *     options (option icon, translated label, check mark on the active entry) - never a combo box. The style's
- *     menu-indicator arrow and menu-button area are suppressed so the active option's icon (or a neutral fallback
- *     glyph) stays centred;
- *   - a translated selection-summary label supplied by the same view's `SelectionSummary` ability, immediately to
- *     the right of the mode button and hidden while the summary is empty. The summary is plain text (elided at
- *     280 px with the full text in its tooltip) and carries no total count.
+ *   - a translated selection-summary label supplied by the same view's `SelectionSummary` ability, on the left of
+ *     the cluster and hidden while the summary is empty. The summary is plain text (elided at 280 px with the full
+ *     text in its tooltip) and carries no total count;
+ *   - an icon-only mode button immediately to the right of the summary label, whose click opens a `QMenu` list of
+ *     the current view's offered `SelectionDomains` options (option icon, translated label, check mark on the
+ *     active entry) - never a combo box. The style's menu-indicator arrow and menu-button area are suppressed so
+ *     the active option's icon (or a neutral fallback glyph) stays centred.
  *   The item is shown whenever the bound view offers at least one domain option or a non-empty summary; a view that
  *   reports only a selection summary shows the summary without a mode button. Because both controls are children of
  *   the single item, adding, hiding, removing or inserting other status items can never separate them.
