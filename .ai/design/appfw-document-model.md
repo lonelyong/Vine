@@ -1,6 +1,6 @@
 # appfw's document model
 
-> **Status**: current (the document-format registry 2.12 / F10 landed 2026-12-22; the save-as origin event and dispatch lifetime revised 2026-12-24 as plugin ABI 51u; the current-document window title and source/path command fields landed 2026-12-27; the current-view announcement F11 landed 2026-12-27 in plugin ABI 53u)
+> **Status**: current (the document-format registry 2.12 / F10 landed 2026-12-22; the save-as origin event and dispatch lifetime revised 2026-12-24 as plugin ABI 51u; the current-document window title and source/path command fields landed 2026-12-27; the current-view announcement F11 landed 2026-12-27 in plugin ABI 53u; format read parameters landed 2026-12-27 in plugin ABI 57u, `appfw-format-read-parameters.md`)
 > **Last verified**: 2026-12-27
 > **Scope**: document identity and lifetime, document source and storage media, document formats, opening and saving, type metadata, the view layer and the central client area.
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `DocumentView.hpp`, `UserIO.hpp`, `CommandDeclaration.hpp`, `tests/test_appfw` / `tests/test_gui`.
@@ -436,6 +436,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   `DocumentFormatReader`), five lookups and six verbs (`4.1`) and the derived facts on the type record; `G14` - the
   format entry lives in the document model, the codecs live where the format is implemented.
 
+Per-open read parameters of a format (declaration, runtime defaults provider, prompt and canonical value carrier)
+are in `appfw-format-read-parameters.md`; that contract extends the format registry and open flow above.
+
 ### 2.13 A document stays alive through the event dispatch a handler closes it in (G4, G10)
 
 - **What**: `DocumentManager` defers the destruction of a document closed from inside one of its event dispatches
@@ -796,13 +799,15 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | `DocumentManager::findByTitleOrTypeId` | look up the open set by title (first) or type id | returns every match; an empty text or no match gives an empty result |
 | `DocumentManager::registerOpener<Payload>` | register by payload type | `DocumentOpenerRegistration` (no `source_scheme`) |
 | `DocumentManager::openers` | lists the opener registrations | `std::vector<DocumentOpenerInfo>` in registration order |
-| `DocumentFormatRegistration` | `{ type_id, name, extensions, read, write }`: one serialization format of one document type (`2.12`) | `read`: `std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)`, worker-safe, null = refusal; `write`: `bool(const vn::Object& content, const DocumentSource&)`, application thread (the manager runs it between the type's `content` callback and the origin record + `Document::markSaved()`); readable when `read` is set, writable when `write` is set | <!-- drift-ok --> |
+| `DocumentFormatRegistration` | `{ type_id, name, extensions, read_parameters, read_defaults, read, write }`: one serialization format of one document type (`2.12`, `appfw-format-read-parameters.md` 2.1-2.2) | `read`: `std::unique_ptr<vn::Object>(const DocumentSource&, const CommandArguments& canonical_values, vn::progress::ProgressRange)`, worker-safe, null = refusal; `read_parameters` / `read_defaults` declare optional per-open parameters and their application-thread runtime defaults; `write`: `bool(const vn::Object& content, const DocumentSource&)`, application thread; readable when `read` is set, writable when `write` is set | <!-- drift-ok --> |
 | `DocumentFormatInfo` | the registry's record of one format: `type_id`, `name`, `extensions`, `owner`, `can_read`, `can_write` | returned by `formats()` / `findFormat()` / `formatForExtension()` (both scopes); carries no callback (`2.12`) | <!-- drift-ok --> |
-| `DocumentFormatReader` | the readable codec value: `type_id`, `name`, `read` | returned by `readerForFormat()` / `readerForExtension()` (both scopes); run `read` on a worker, hand this value with the payload to `openFormatPayload()` (`2.12`) | <!-- drift-ok --> |
+| `DocumentFormatReader` | the readable codec value: `type_id`, `name`, `read_parameters`, `read_defaults`, `read` | returned by `readerForFormat()` / `readerForExtension()` (both scopes); run `read` on a worker with canonical read values, hand this value with the payload to `openFormatPayload()` (`2.12`, `appfw-format-read-parameters.md` 2.3) | <!-- drift-ok --> |
+| `DocumentReadParameters` / `DocumentReadValues` | prepared effective read-parameter declaration and canonical read values / refusal sentences | prepared on the application thread and resolved through one invocation validator (`appfw-format-read-parameters.md` F2) |
 | `DocumentManager::registerFormat` | `bool registerFormat(const DocumentFormatRegistration&)`: registers one format of a registered type; `types_changed` fires | refuses an unknown type, an empty or duplicate name, a suffix that is empty or carries a dot, `:`, white space or a path separator, a suffix repeated within the registration or claimed by another format of any type (the app-wide suffix table), neither callback and a `write` whose type has no `content` callback | <!-- drift-ok --> |
 | `DocumentManager::formats` / `findFormat` / `formatForExtension` | `std::vector<DocumentFormatInfo> formats(const String& type_id) const`; `std::optional<DocumentFormatInfo> findFormat(const String& type_id, const String& name) const`; `std::optional<DocumentFormatInfo> formatForExtension(const String& type_id, const String& extension) const`; `std::optional<DocumentFormatInfo> formatForExtension(const String& extension) const` (app-wide) | registration order; suffix ASCII case-insensitive, a leading `.` accepted; the app-wide overload is the file-first open selector (`2.12`) | <!-- drift-ok --> |
 | `DocumentManager::readerForFormat` / `readerForExtension` | `std::optional<DocumentFormatReader> readerForFormat(const String& type_id, const String& name) const`; `std::optional<DocumentFormatReader> readerForExtension(const String& type_id, const String& extension) const`; `std::optional<DocumentFormatReader> readerForExtension(const String& extension) const` (app-wide) | nullopt for unknown or non-readable; a suffix-less format is reached by its name (`2.12`) | <!-- drift-ok --> |
-| `DocumentManager::openFormat` / `openFormatPayload` | `rptr<Document> openFormat(const String& type_id, const String& format, const DocumentSource& source, vn::progress::ProgressRange progress = {})`; `rptr<Document> openFormatPayload(const DocumentFormatReader& reader, const DocumentSource& source, std::unique_ptr<vn::Object> payload)` | read -> payload -> opener -> document, recording source + format before `opened`; does not touch `current`; the payload form is the application-thread install half and takes the reader the read ran from (`2.12`) | <!-- drift-ok --> |
+| `DocumentManager::openFormat` / `openFormatPayload` | `rptr<Document> openFormat(const String& type_id, const String& format, const DocumentSource& source, vn::progress::ProgressRange progress = {})`; `rptr<Document> openFormat(const String& type_id, const String& format, const DocumentSource& source, const CommandArguments& supplied_read_values, vn::progress::ProgressRange progress = {})`; `rptr<Document> openFormatPayload(const DocumentFormatReader& reader, const DocumentSource& source, std::unique_ptr<vn::Object> payload)` | prepare/resolve read parameters (defaults or explicit) -> read -> payload -> opener -> document, recording source + format before `opened`; never prompts; does not touch `current`; the payload form is the application-thread install half and takes the reader the read ran from (`2.12`, `appfw-format-read-parameters.md` 2.5) | <!-- drift-ok --> |
+| `DocumentManager::prepareReadParameters` / `resolveReadValues` | prepare the effective declaration with runtime defaults; resolve a supplied token or typed carrier into canonical `CommandArguments` | one snapshot and one validator for prompt and programmatic paths (`appfw-format-read-parameters.md` F2) | <!-- drift-ok --> |
 | `DocumentManager::canSave` / `save` / `saveAs` | `bool canSave(const Document&) const`; `bool save(Document&)`; `bool saveAs(Document&, const DocumentSource& source, const String& format)` | `canSave` = recorded format writable and source valid; `save`/`saveAs` run the type's `content` callback and the format's `write`, record source + format (through `Document::recordOrigin()` on save-as), call `Document::markSaved()` only on success, and `saveAs` then fires `saved_as` (`2.6`) | <!-- drift-ok --> |
 | `UserIO::askSourceAsync` / `SourceReadOptions` | asks for a source; the base implementation uses the local file picker and answers a `file:` source | the base UserIO seam a medium chooser overrides; `filters` / `extensions` / `require_existing` travel with the request (`2.10`) |
 | `UserIO::FileFilter` | `{ label, extensions }`: a named suffix group of a `FileReadOptions` / `SourceReadOptions` prompt (`appfw-userio.md` F3); `extensions` holds at least one suffix | the prompt shows the filters as its type list in order (first = default); when non-empty their union is the accepted suffix set; a format with no file suffix contributes no filter | <!-- drift-ok --> |
@@ -1059,7 +1064,11 @@ plugin ABI 48u): a format is registered per type with its `read` / `write` codec
 `open_document` is the one open flow, the save-as dialog offers the writable formats, and the products
 register their formats and content callbacks. `DocumentFileFlow` lives in appfw as the one resolver of the `file`
 scheme beside `fileSource()` / `fileSourcePath()` / `isFileSource()`; `openFormatPayload()` takes the
-`DocumentFormatReader` the read ran from.
+`DocumentFormatReader` the read ran from. The per-open read parameters of a format landed on 2026-12-27 in plugin ABI 57u
+(`appfw-format-read-parameters.md`): `DocumentFormatRegistration` declares `read_parameters` and an application-thread
+`read_defaults` provider, `DocumentManager::prepareReadParameters()` / `resolveReadValues()` prepare a snapshot and
+resolve canonical `CommandArguments`, and `open_document` asks interactive formats through the generated parameter
+form.
 
 The file-first open revision (2026-12-23) splits format identity from file suffix: suffixes are unique across the
 manager (`registerFormat()` refuses a suffix another type claims), `DocumentManager` and `DocumentFileFlow` gain the
@@ -1174,6 +1183,13 @@ their `remember()` calls, and a document closed during an event dispatch is dest
 `DocumentFileFlow` gains the named-format `openFilters(documents, type_id, format)` overload; `readerForOpen()` now
 also resolves the reloaders' recorded format. `openFormat()` / `openFormatPayload()` refuse an invalid source and
 `create()` reports a factory type-id mismatch in its sentence.
+
+The format read-parameter mechanism (`appfw-format-read-parameters.md`, F1-F4) landed 2026-12-27 as
+`VN_APPFW_PLUGIN_ABI_VERSION` 57u: `DocumentFormatRegistration` / `DocumentFormatReader` gain `read_parameters`,
+`read_defaults` and the canonical `CommandArguments` read parameter; `DocumentReadParameters` /
+`DocumentReadValues` and `DocumentManager::prepareReadParameters()` / `resolveReadValues()` are added; `openFormat()`
+gains a supplied-read-values overload. The struct layouts and callback signatures changed, so every plugin is rebuilt;
+formats without read parameters pass an ignored empty record and keep their behavior.
 
 ## 10. References
 

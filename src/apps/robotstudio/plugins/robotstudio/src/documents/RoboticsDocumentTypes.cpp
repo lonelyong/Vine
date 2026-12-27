@@ -128,7 +128,8 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     device_format.type_id    = DeviceDocument::kTypeId;
     device_format.name       = u8"rsdev";
     device_format.extensions = kit::deviceExtensions();
-    device_format.read       = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
+    device_format.read       = [](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments&,
+                             vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
         if (!vn::appfw::isFileSource(source)) {
             VN_LOGW("robotstudio: the device format reads file: sources only");
             return nullptr;
@@ -165,7 +166,8 @@ void installRobotStudioDocumentTypes(vn::appfw::DocumentManager& documents)
     scene_format.type_id    = WorkcellDocument::kTypeId;
     scene_format.name       = u8"rscell";
     scene_format.extensions = kit::workcellExtensions();
-    scene_format.read       = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
+    scene_format.read       = [](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments&,
+                           vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
         if (!vn::appfw::isFileSource(source)) {
             VN_LOGW("robotstudio: the workcell format reads file: sources only");
             return nullptr;

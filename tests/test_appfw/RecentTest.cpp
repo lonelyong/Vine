@@ -89,7 +89,7 @@ void registerOpenableType(vn::appfw::DocumentManager& documents)
     format.type_id    = RecentTestDocument::kTypeId;
     format.name       = u8"mesh";
     format.extensions = { vn::String(u8"mesh") };
-    format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    format.read       = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return std::make_unique<RecentTestPayload>();
     };
     format.write = [](const vn::Object&, const vn::appfw::DocumentSource&) { return true; };
@@ -393,7 +393,7 @@ TEST(RecentDocumentsTest, ReopeningIsTheTypesRegisteredOpenCommand)
     format.type_id    = u8"model";
     format.name       = u8"mesh";
     format.extensions = { vn::String(u8"stl") };
-    format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    format.read       = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return std::make_unique<RecentTestPayload>();
     };
     ASSERT_TRUE(documents.registerFormat(format));

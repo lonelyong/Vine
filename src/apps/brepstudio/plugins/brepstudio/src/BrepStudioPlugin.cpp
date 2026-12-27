@@ -50,6 +50,14 @@ vn::async::Task<void> BrepStudioPlugin::load(vn::appfw::PluginLoadContext* conte
         co_return;
     }
 
+    if (context != nullptr) {
+        if (auto* registry = context->configRegistry(); registry != nullptr) {
+            if (!registerBrepDisplayConfig(*registry)) {
+                VN_LOGW("brepstudio: the display precision settings were not registered (already taken)");
+            }
+        }
+    }
+
     registerDocumentSurface(*app);
 
     if (vn::appfw::StartupProgress* progress = vn::appfw::StartupProgress::current(); progress != nullptr) {
@@ -114,7 +122,7 @@ void BrepStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     });
 
     for (vn::appfw::DocumentFormatRegistration& format :
-         brepFormatRegistrations(vn::String(BrepDocument::kTypeId), brepDisplayOptions())) {
+         brepFormatRegistrations(vn::String(BrepDocument::kTypeId), app.configManager())) {
         if (!documents->registerFormat(format)) {
             VN_LOGW("brepstudio: the '{}' format for 'brep' was not registered", format.name.as_std_str());
         }

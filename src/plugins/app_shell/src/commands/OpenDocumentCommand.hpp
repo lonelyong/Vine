@@ -28,6 +28,10 @@ namespace vn::app_shell
  * - The format's `read` is the party that accepts or refuses a source's scheme, and `open_document` passes the source
  *   as it is (`N15`). A payload already in memory (no source, no format) is opened through
  *   `DocumentManager::open(payload)` by the code that owns it, not through this command.
+ * - Read parameters (`appfw-format-read-parameters.md`): after the source and format resolve, the command prepares
+ *   the format's read-parameter declaration. An interactive host asks through `UserIO::readInputAsync()` (the
+ *   generated parameter form, empty command name so the shell's file-picker form is not reused); cancellation cancels
+ *   the open. Non-interactive hosts resolve defaults without prompting. Canonical values reach the worker read.
  * - LongRunning: the format's `read` runs on a worker (the reader value answers a payload), and `openFormatPayload()`
  *   plus `setCurrent()` run back on the application thread. A cancelled run leaves the open set unchanged.
  * - Outputs `document` (the title) and `type` (the type id), like the product open commands it replaces.

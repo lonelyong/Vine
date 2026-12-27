@@ -22,6 +22,8 @@
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/ConfigManager.hpp>
+#include <vine/appfw/ConfigRegistry.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
@@ -185,7 +187,7 @@ class BrepStudioFixture {
         }));
         EXPECT_TRUE(views_.registerView(BrepDocument::kTypeId, &createBrepRenderView));
         for (vn::appfw::DocumentFormatRegistration& format :
-             brepFormatRegistrations(vn::String(BrepDocument::kTypeId), brepDisplayOptions())) {
+             brepFormatRegistrations(vn::String(BrepDocument::kTypeId), &config_)) {
             EXPECT_TRUE(documents_.registerFormat(format));
         }
     }
@@ -210,9 +212,10 @@ class BrepStudioFixture {
     BrepDocument* open(BoxScene scene)
     {
         brepstudio::kit::BrepDocumentPayload payload;
-        payload.display_name = vn::String::fromUtf8("box scene");
-        payload.assembly     = std::move(scene.assembly);
-        payload.display      = std::move(scene.display);
+        payload.display_name         = vn::String::fromUtf8("box scene");
+        payload.assembly             = std::move(scene.assembly);
+        payload.display              = std::move(scene.display);
+        payload.tessellation_options = brepDisplayOptions();
         document_            = dynamic_cast<BrepDocument*>(documents_.open(&payload));
         attachView();
         return document_;
@@ -222,6 +225,15 @@ class BrepStudioFixture {
     {
         document_ = dynamic_cast<BrepDocument*>(
           documents_.openFormat(vn::String(BrepDocument::kTypeId), vn::String(format), vn::appfw::fileSource(path)));
+        attachView();
+        return document_;
+    }
+
+    BrepDocument* openFormat(const std::filesystem::path& path, const char8_t* format,
+                             const vn::appfw::CommandArguments& supplied_values)
+    {
+        document_ = dynamic_cast<BrepDocument*>(documents_.openFormat(
+          vn::String(BrepDocument::kTypeId), vn::String(format), vn::appfw::fileSource(path), supplied_values));
         attachView();
         return document_;
     }
@@ -364,6 +376,7 @@ class BrepStudioFixture {
     }
 
   public:
+    vn::appfw::ConfigManager            config_;
     vn::appfw::DocumentManager          documents_;
     vn::appfw::gui::DocumentViewRegistry views_;
     vn::appfw::gui::MainWindow          window_;
@@ -1180,7 +1193,7 @@ TEST(BrepStudioTest, ReloadDocumentReplacesContentOrLeavesItUnchanged)
         ASSERT_TRUE(app_documents->registerType(type));
     }
     for (const vn::appfw::DocumentFormatRegistration& format :
-         brepFormatRegistrations(vn::String(BrepDocument::kTypeId), brepDisplayOptions())) {
+         brepFormatRegistrations(vn::String(BrepDocument::kTypeId), nullptr)) {
         if (!app_documents->findFormat(format.type_id, format.name).has_value()) {
             ASSERT_TRUE(app_documents->registerFormat(format));
         }
@@ -1311,7 +1324,7 @@ TEST(BrepStudioTest, StepFormatIsWritableAndSaveAdvancesTheCleanBaseline)
 
     bool saw_step_write = false;
     for (const vn::appfw::DocumentFormatRegistration& format :
-         brepFormatRegistrations(vn::String(BrepDocument::kTypeId), brepDisplayOptions())) {
+         brepFormatRegistrations(vn::String(BrepDocument::kTypeId), nullptr)) {
         const bool is_step = format.name.as_std_str() == "step";
         EXPECT_EQ(static_cast<bool>(format.write), is_step)
           << "only step carries the product structure; iges/brep stay readable-only";
@@ -1523,4 +1536,158 @@ TEST(SelectionDomainsTest, BrepViewOffersOrderedOptionsAndAnnouncesActiveDomain)
     EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Occurrence);
     EXPECT_EQ(seen.size(), before_click + 1u);
     EXPECT_EQ(seen.back(), vn::String(u8"part"));
+}
+
+TEST(BrepStudioTest, DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions)
+{
+    vn::appfw::ConfigRegistry registry;
+    ASSERT_TRUE(registerBrepDisplayConfig(registry));
+    ASSERT_TRUE(registerBrepDisplayConfig(registry)) << "registration is idempotent";
+
+    const auto* deflection_item = registry.item(vn::String(kDisplayDeflectionKey));
+    const auto* angle_item      = registry.item(vn::String(kDisplayAngleKey));
+    ASSERT_NE(deflection_item, nullptr);
+    ASSERT_NE(angle_item, nullptr);
+    ASSERT_TRUE(deflection_item->hasDefault());
+    EXPECT_DOUBLE_EQ(deflection_item->defaultDouble(), 1.0);
+    EXPECT_DOUBLE_EQ(angle_item->defaultDouble(), 0.5);
+    ASSERT_TRUE(deflection_item->hasRange());
+    EXPECT_DOUBLE_EQ(deflection_item->minDouble(), kMinimumDisplayPrecision);
+    EXPECT_DOUBLE_EQ(deflection_item->maxDouble(), kMaximumDisplayDeflection);
+    ASSERT_TRUE(angle_item->hasRange());
+    EXPECT_DOUBLE_EQ(angle_item->maxDouble(), kMaximumDisplayAngle);
+
+    const vn::appfw::CommandParameterSet declaration = brepReadParameters();
+    ASSERT_EQ(declaration.parameters.size(), 2u);
+    EXPECT_EQ(declaration.parameters[0].name, vn::String(u8"deflection"));
+    EXPECT_EQ(declaration.parameters[1].name, vn::String(u8"angle"));
+    EXPECT_EQ(declaration.parameters[0].kind, vn::appfw::CommandParameterKind::Double);
+    EXPECT_EQ(declaration.parameters[1].kind, vn::appfw::CommandParameterKind::Double);
+    EXPECT_FALSE(declaration.parameters[0].required);
+    EXPECT_FALSE(declaration.parameters[1].required);
+    ASSERT_TRUE(declaration.parameters[0].default_value.has_value());
+    EXPECT_DOUBLE_EQ(*declaration.parameters[0].default_value->doubleValue(), 1.0);
+    ASSERT_TRUE(declaration.parameters[1].default_value.has_value());
+    EXPECT_DOUBLE_EQ(*declaration.parameters[1].default_value->doubleValue(), 0.5);
+
+    vn::appfw::ConfigManager config;
+    config.setDouble(vn::String(kDisplayDeflectionKey), 0.25);
+    config.setDouble(vn::String(kDisplayAngleKey), 0.4);
+    const std::pair<double, double> precision = brepDisplayPrecision(&config);
+    EXPECT_DOUBLE_EQ(precision.first, 0.25);
+    EXPECT_DOUBLE_EQ(precision.second, 0.4);
+    const vn::brep::TessellationOptions configured = brepTessellationOptions(brepReadDefaults(&config));
+    EXPECT_DOUBLE_EQ(configured.deflection, 0.25);
+    EXPECT_DOUBLE_EQ(configured.angle, 0.4);
+    EXPECT_TRUE(configured.edges);
+
+    // Hand-edited invalid config values fall back to the tessellation defaults independently.
+    config.setDouble(vn::String(kDisplayDeflectionKey), -1.0);
+    config.setDouble(vn::String(kDisplayAngleKey), 10.0);
+    const vn::brep::TessellationOptions fallback = brepTessellationOptions(brepReadDefaults(&config));
+    EXPECT_DOUBLE_EQ(fallback.deflection, 1.0);
+    EXPECT_DOUBLE_EQ(fallback.angle, 0.5);
+    EXPECT_TRUE(fallback.edges);
+
+    // A document payload carries and preserves the chosen projection options.
+    BoxScene scene = makeBoxScene(1);
+    brepstudio::kit::BrepDocumentPayload payload;
+    payload.display_name         = vn::String::fromUtf8("configured scene");
+    payload.assembly             = std::move(scene.assembly);
+    payload.display              = std::move(scene.display);
+    payload.tessellation_options = configured;
+    std::unique_ptr<vn::appfw::Document> opened = openBrepDocumentPayload(payload);
+    ASSERT_NE(opened, nullptr);
+    const auto* document = dynamic_cast<const BrepDocument*>(opened.get());
+    ASSERT_NE(document, nullptr);
+    EXPECT_DOUBLE_EQ(document->tessellationOptions().deflection, 0.25);
+    EXPECT_DOUBLE_EQ(document->tessellationOptions().angle, 0.4);
+    EXPECT_TRUE(document->tessellationOptions().edges);
+    const std::unique_ptr<vn::Object> content = brepDocumentPayload(*document);
+    ASSERT_NE(content, nullptr);
+    const auto* round_trip = vn::obj_cast<brepstudio::kit::BrepDocumentPayload>(content.get());
+    ASSERT_NE(round_trip, nullptr);
+    EXPECT_DOUBLE_EQ(round_trip->tessellation_options.deflection, 0.25);
+    EXPECT_DOUBLE_EQ(round_trip->tessellation_options.angle, 0.4);
+}
+
+TEST(BrepStudioTest, ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions)
+{
+    if (vn::brepio::BrepLoader::supportedExtensions().empty()) {
+        GTEST_SKIP() << "B-rep read/reload needs the backend";
+    }
+    BrepStudioFixture fixture;
+    fixture.config_.setDouble(vn::String(kDisplayDeflectionKey), 0.2);
+    fixture.config_.setDouble(vn::String(kDisplayAngleKey), 0.3);
+
+    const std::filesystem::path path =
+      std::filesystem::temp_directory_path() / "vine_brepstudio_display_options_reload.step";
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    const vn::sptr<vn::models::BrepShape> shape = vn::brep::makeBrep(vn::models::Box(2.0f, 2.0f, 2.0f));
+    ASSERT_NE(shape, nullptr);
+    ASSERT_EQ(vn::brepio::BrepExporter().exportAs(*shape, vn::brepio::BrepFormat::Step, path), vn::io::IoError::Ok);
+
+    // The prepared declaration pre-fills the configured defaults for the dialog/non-interactive path.
+    const std::optional<vn::appfw::DocumentFormatReader> reader =
+      fixture.documents_.readerForFormat(vn::String(BrepDocument::kTypeId), vn::String(u8"step"));
+    ASSERT_TRUE(reader.has_value());
+    const vn::appfw::DocumentReadParameters prepared = fixture.documents_.prepareReadParameters(*reader);
+    ASSERT_TRUE(prepared.problem.empty()) << prepared.problem.as_std_str();
+    ASSERT_EQ(prepared.parameters.parameters.size(), 2u);
+    ASSERT_TRUE(prepared.parameters.parameters[0].default_value.has_value());
+    EXPECT_DOUBLE_EQ(*prepared.parameters.parameters[0].default_value->doubleValue(), 0.2);
+    ASSERT_TRUE(prepared.parameters.parameters[1].default_value.has_value());
+    EXPECT_DOUBLE_EQ(*prepared.parameters.parameters[1].default_value->doubleValue(), 0.3);
+
+    // Opening with explicit values stores those values in the payload/document, not the config defaults.
+    const vn::appfw::CommandArguments explicit_values = vn::appfw::CommandArguments::fromValues({
+      { vn::String(u8"deflection"), vn::appfw::CommandValue(0.75) },
+      { vn::String(u8"angle"), vn::appfw::CommandValue(0.8) },
+    });
+    BrepDocument* document = fixture.openFormat(path, u8"step", explicit_values);
+    ASSERT_NE(document, nullptr);
+    EXPECT_DOUBLE_EQ(document->tessellationOptions().deflection, 0.75);
+    EXPECT_DOUBLE_EQ(document->tessellationOptions().angle, 0.8);
+    EXPECT_TRUE(document->tessellationOptions().edges);
+    EXPECT_DOUBLE_EQ(document->editRequest().options.deflection, 0.75)
+      << "edit re-projection uses the document's pinned options";
+
+    // Reload keeps the document's options and does not prompt or take the current config values.
+    auto* app_documents = vn::appfw::Application::current() != nullptr
+                            ? vn::appfw::Application::current()->documentManager()
+                            : nullptr;
+    ASSERT_NE(app_documents, nullptr);
+    if (!app_documents->isTypeRegistered(vn::String(BrepDocument::kTypeId))) {
+        vn::appfw::DocumentTypeRegistration type;
+        type.type_id = BrepDocument::kTypeId;
+        type.content = brepDocumentPayload;
+        ASSERT_TRUE(app_documents->registerType(type));
+    }
+    for (const vn::appfw::DocumentFormatRegistration& format :
+         brepFormatRegistrations(vn::String(BrepDocument::kTypeId), nullptr)) {
+        if (!app_documents->findFormat(format.type_id, format.name).has_value()) {
+            ASSERT_TRUE(app_documents->registerFormat(format));
+        }
+    }
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<ReloadDocumentCommand>(vn::String(u8"reload_document")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&fixture.window_);
+    const vn::appfw::CommandResult reloaded = vn::appfw::MainThreadDispatcher::runToCompletion(
+      commands.executeCommandAsync(vn::String(u8"reload_document"), target));
+    EXPECT_EQ(reloaded.status(), vn::appfw::CommandStatus::Success) << reloaded.message().as_std_str();
+    EXPECT_DOUBLE_EQ(document->tessellationOptions().deflection, 0.75);
+    EXPECT_DOUBLE_EQ(document->tessellationOptions().angle, 0.8);
+    EXPECT_TRUE(document->tessellationOptions().edges);
+
+    // An edit keeps the same pinned options.
+    const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId removed = body->topology().element(vn::brep::ElementKind::Face, 0u);
+    ASSERT_TRUE(document->deleteFaces(vn::brep::PartId(1u), vn::brep::BodyId(1u),
+                                      std::span<const vn::brep::ElementId>(&removed, 1u))
+                  .ok);
+    EXPECT_DOUBLE_EQ(document->tessellationOptions().deflection, 0.75);
+    EXPECT_DOUBLE_EQ(document->tessellationOptions().angle, 0.8);
+
+    std::filesystem::remove(path, ignored);
 }

@@ -45,7 +45,7 @@ bool registerFlowFormat(vn::appfw::DocumentManager& manager, const char8_t* type
     format.name       = name;
     format.extensions = std::move(extensions);
     if (readable) {
-        format.read = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        format.read = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
             return nullptr;
         };
     }

@@ -10,8 +10,10 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -113,7 +115,7 @@ TEST(DocumentFormatTest, FormatRegistrationRules)
     format.type_id    = u8"fmt";
     format.name       = u8"alpha";
     format.extensions = { vn::String(u8"alp"), vn::String(u8"al2") };
-    format.read       = [&calls](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    format.read       = [&calls](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         ++calls.reads;
         return std::make_unique<FormatPayload>();
     };
@@ -234,7 +236,7 @@ TEST(DocumentFormatTest, SaveFactsFollowTheFormats)
     readable.type_id    = u8"facts";
     readable.name       = u8"r";
     readable.extensions = { vn::String(u8"r") };
-    readable.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    readable.read       = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return std::make_unique<FormatPayload>();
     };
     ASSERT_TRUE(manager.registerFormat(readable));
@@ -309,7 +311,7 @@ TEST(DocumentFormatTest, CanOpenFollowsTheReadableFormats)
     readable.type_id    = u8"canopen";
     readable.name       = u8"r";
     readable.extensions = { vn::String(u8"r") };
-    readable.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    readable.read       = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return std::make_unique<FormatPayload>();
     };
     ASSERT_TRUE(manager.registerFormat(readable));
@@ -342,7 +344,7 @@ TEST(DocumentFormatTest, OpeningAFormatRecordsItsSourceAndFormat)
     format.type_id    = u8"openable";
     format.name       = u8"f";
     format.extensions = { vn::String(u8"f") };
-    format.read       = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    format.read       = [](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         auto payload  = std::make_unique<FormatPayload>();
         payload->title = source.address;
         return payload;
@@ -354,7 +356,7 @@ TEST(DocumentFormatTest, OpeningAFormatRecordsItsSourceAndFormat)
     failing.type_id    = u8"openable";
     failing.name       = u8"failing";
     failing.extensions = { vn::String(u8"x") };
-    failing.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    failing.read       = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return nullptr;
     };
     ASSERT_TRUE(manager.registerFormat(failing));
@@ -370,7 +372,9 @@ TEST(DocumentFormatTest, OpeningAFormatRecordsItsSourceAndFormat)
       << "the payload install half refuses an invalid source too";
     EXPECT_EQ(manager.openFormatPayload(*reader, source, nullptr), nullptr);
     {
-        const vn::appfw::DocumentFormatReader unknown{ u8"openable", u8"absent", {} };
+        vn::appfw::DocumentFormatReader unknown;
+        unknown.type_id = u8"openable";
+        unknown.name    = u8"absent";
         EXPECT_EQ(manager.openFormatPayload(unknown, source, std::make_unique<FormatPayload>()), nullptr)
           << "a reader naming no registered readable format is refused";
     }
@@ -569,7 +573,7 @@ TEST(DocumentFormatTest, FileSuffixLookupsSearchEveryType)
     beta.type_id = u8"beta_type";
     ASSERT_TRUE(manager.registerType(beta));
 
-    const auto readable = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    const auto readable = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return std::make_unique<FormatPayload>();
     };
 
@@ -634,4 +638,441 @@ TEST(DocumentFormatTest, FileSuffixLookupsSearchEveryType)
     EXPECT_FALSE(manager.registerFormat(conflicting));
     ASSERT_TRUE(manager.formatForExtension(u8"aext").has_value());
     EXPECT_EQ(manager.formatForExtension(u8"aext")->type_id, vn::String(u8"alpha_type"));
+}
+
+TEST(DocumentFormatTest, ReadParametersMustBeWellFormedAndReadDefaultsNeedParameters)
+{
+    vn::appfw::DocumentManager         manager;
+    vn::appfw::DocumentTypeRegistration type;
+    type.type_id = u8"read_parameters";
+    type.content = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<FormatPayload>();
+    };
+    ASSERT_TRUE(manager.registerType(type));
+
+    const auto read = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&,
+                         vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<FormatPayload>();
+    };
+
+    vn::appfw::CommandParameter value;
+    value.name          = u8"value";
+    value.kind          = vn::appfw::CommandParameterKind::Double;
+    value.default_value = vn::appfw::CommandValue(1.0);
+    value.constraint    = vn::appfw::CommandNumberInterval{ vn::appfw::CommandNumberBound{ 0.0, true }, std::nullopt };
+
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id         = u8"read_parameters";
+    format.name            = u8"params";
+    format.read            = read;
+    format.read_parameters.parameters = { value };
+
+    // Defaults need a declaration, and a declaration needs a read callback.
+    {
+        vn::appfw::DocumentFormatRegistration defaults_without_declaration = format;
+        defaults_without_declaration.read_parameters = {};
+        defaults_without_declaration.read_defaults   = [] { return vn::appfw::CommandArguments{}; };
+        EXPECT_FALSE(manager.registerFormat(defaults_without_declaration));
+    }
+    {
+        vn::appfw::DocumentFormatRegistration write_only;
+        write_only.type_id         = u8"read_parameters";
+        write_only.name            = u8"write_only_params";
+        write_only.read_parameters = format.read_parameters;
+        write_only.write           = [](const vn::Object&, const vn::appfw::DocumentSource&) { return true; };
+        EXPECT_FALSE(manager.registerFormat(write_only));
+    }
+    {
+        vn::appfw::DocumentFormatRegistration malformed = format;
+        malformed.name                                  = u8"duplicate_names";
+        malformed.read_parameters.parameters.push_back(value);
+        EXPECT_FALSE(manager.registerFormat(malformed));
+    }
+    {
+        vn::appfw::DocumentFormatRegistration malformed = format;
+        malformed.name                                  = u8"required_default";
+        malformed.read_parameters.parameters.front().required = true;
+        EXPECT_FALSE(manager.registerFormat(malformed));
+    }
+    {
+        vn::appfw::DocumentFormatRegistration malformed = format;
+        malformed.name                                  = u8"out_of_range_default";
+        malformed.read_parameters.parameters.front().default_value = vn::appfw::CommandValue(-1.0);
+        EXPECT_FALSE(manager.registerFormat(malformed));
+    }
+    EXPECT_TRUE(manager.formats(u8"read_parameters").empty());
+
+    ASSERT_TRUE(manager.registerFormat(format));
+    const std::optional<vn::appfw::DocumentFormatReader> reader = manager.readerForFormat(u8"read_parameters", u8"params");
+    ASSERT_TRUE(reader.has_value());
+    ASSERT_EQ(reader->read_parameters.parameters.size(), 1u);
+    EXPECT_EQ(reader->read_parameters.parameters.front().name, vn::String(u8"value"));
+}
+
+TEST(DocumentFormatTest, ReadDefaultsAreValidatedAndOverlayDeclarationDefaults)
+{
+    vn::appfw::DocumentManager         manager;
+    vn::appfw::DocumentTypeRegistration type;
+    type.type_id = u8"read_defaults";
+    type.content = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<FormatPayload>();
+    };
+    ASSERT_TRUE(manager.registerType(type));
+
+    const auto read = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&,
+                         vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<FormatPayload>();
+    };
+
+    vn::appfw::CommandParameter a;
+    a.name          = u8"a";
+    a.kind          = vn::appfw::CommandParameterKind::Double;
+    a.required      = false;
+    a.default_value = vn::appfw::CommandValue(1.0);
+    a.constraint    = vn::appfw::CommandNumberInterval{ vn::appfw::CommandNumberBound{ 0.0, false }, vn::appfw::CommandNumberBound{ 10.0, false } };
+
+    vn::appfw::CommandParameter b;
+    b.name          = u8"b";
+    b.kind          = vn::appfw::CommandParameterKind::Double;
+    b.required      = false;
+    b.default_value = vn::appfw::CommandValue(2.0);
+
+    vn::appfw::CommandParameter c;
+    c.name     = u8"c";
+    c.kind     = vn::appfw::CommandParameterKind::String;
+    c.required = true;
+
+    vn::appfw::CommandParameterSet declaration;
+    declaration.is_default = true;
+    declaration.parameters = { a, b };
+
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id         = u8"read_defaults";
+    format.name            = u8"defaults";
+    format.read            = read;
+    format.read_parameters = declaration;
+    format.read_defaults   = [] {
+        return vn::appfw::CommandArguments::fromValues({
+          { vn::String(u8"a"), vn::appfw::CommandValue(3.5) },
+        });
+    };
+    ASSERT_TRUE(manager.registerFormat(format));
+    const std::optional<vn::appfw::DocumentFormatReader> reader = manager.readerForFormat(u8"read_defaults", u8"defaults");
+    ASSERT_TRUE(reader.has_value());
+
+    const vn::appfw::DocumentReadParameters prepared = manager.prepareReadParameters(*reader);
+    ASSERT_TRUE(prepared.problem.empty()) << prepared.problem.as_std_str();
+    ASSERT_EQ(prepared.parameters.parameters.size(), 2u);
+    ASSERT_TRUE(prepared.parameters.parameters[0].default_value.has_value());
+    EXPECT_EQ(*prepared.parameters.parameters[0].default_value->doubleValue(), 3.5)
+      << "the provider overrides the declared default";
+    EXPECT_EQ(*prepared.parameters.parameters[1].default_value->doubleValue(), 2.0)
+      << "a name the provider omits keeps its static default";
+
+    const vn::appfw::DocumentReadValues values = manager.resolveReadValues(prepared, {});
+    ASSERT_TRUE(values.problem.empty()) << values.problem.as_std_str();
+    EXPECT_EQ(values.values.value<double>(u8"a"), 3.5);
+    EXPECT_EQ(values.values.value<double>(u8"b"), 2.0);
+
+    // Every invalid provider answer is a preparation problem and leaves the declaration empty.
+    const auto expect_provider_refusal = [&](const char8_t* name, std::function<vn::appfw::CommandArguments()> provider,
+                                             const char8_t* needle) {
+        vn::appfw::DocumentFormatRegistration candidate = format;
+        candidate.name                                  = name;
+        candidate.read_defaults                         = std::move(provider);
+        ASSERT_TRUE(manager.registerFormat(candidate)) << reinterpret_cast<const char*>(name);
+        const auto candidate_reader = manager.readerForFormat(u8"read_defaults", vn::String(name));
+        ASSERT_TRUE(candidate_reader.has_value());
+        const vn::appfw::DocumentReadParameters bad = manager.prepareReadParameters(*candidate_reader);
+        EXPECT_FALSE(bad.problem.empty()) << reinterpret_cast<const char*>(name);
+        if (needle != nullptr) {
+            EXPECT_NE(bad.problem.find(vn::String(needle)), vn::String::npos)
+              << reinterpret_cast<const char*>(name) << ": " << bad.problem.as_std_str();
+        }
+        EXPECT_TRUE(bad.parameters.parameters.empty()) << reinterpret_cast<const char*>(name);
+    };
+    expect_provider_refusal(u8"unknown", [] {
+        return vn::appfw::CommandArguments::fromValues({ { vn::String(u8"bogus"), vn::appfw::CommandValue(1.0) } });
+    }, u8"unknown read parameter");
+    expect_provider_refusal(u8"wrong_kind", [] {
+        return vn::appfw::CommandArguments::fromValues({ { vn::String(u8"a"), vn::appfw::CommandValue(u8"text") } });
+    }, u8"parameter --a");
+    expect_provider_refusal(u8"out_of_range", [] {
+        return vn::appfw::CommandArguments::fromValues({ { vn::String(u8"a"), vn::appfw::CommandValue(20.0) } });
+    }, u8"parameter --a");
+    expect_provider_refusal(u8"duplicate", [] {
+        return vn::appfw::CommandArguments::fromValues({
+          { vn::String(u8"a"), vn::appfw::CommandValue(2.0) },
+          { vn::String(u8"a"), vn::appfw::CommandValue(3.0) },
+        });
+    }, u8"duplicate read parameter");
+    expect_provider_refusal(u8"tokens_only", [] {
+        return vn::appfw::CommandArguments(std::vector<vn::String>{ vn::String(u8"--a"), vn::String(u8"2.0") });
+    }, u8"typed values");
+    expect_provider_refusal(u8"throws", [] () -> vn::appfw::CommandArguments { throw std::runtime_error("boom"); }, u8"failed");
+
+    // A required declaration is not a preparation failure: resolution reports it when still missing.
+    vn::appfw::CommandParameterSet required_declaration = declaration;
+    required_declaration.parameters.push_back(c);
+    vn::appfw::DocumentFormatRegistration required_format;
+    required_format.type_id         = u8"read_defaults";
+    required_format.name            = u8"required";
+    required_format.read            = read;
+    required_format.read_parameters = required_declaration;
+    ASSERT_TRUE(manager.registerFormat(required_format));
+    const auto required_reader = manager.readerForFormat(u8"read_defaults", u8"required");
+    ASSERT_TRUE(required_reader.has_value());
+    const vn::appfw::DocumentReadParameters required_prepared = manager.prepareReadParameters(*required_reader);
+    EXPECT_TRUE(required_prepared.problem.empty()) << "an omitted required parameter waits for resolution";
+    const vn::appfw::DocumentReadValues required_missing = manager.resolveReadValues(required_prepared, {});
+    EXPECT_FALSE(required_missing.problem.empty());
+    EXPECT_NE(required_missing.problem.find(vn::String(u8"--c")), vn::String::npos);
+
+    vn::appfw::DocumentFormatRegistration required_with_default = required_format;
+    required_with_default.name                                  = u8"required_default";
+    required_with_default.read_defaults                         = [] {
+        return vn::appfw::CommandArguments::fromValues({ { vn::String(u8"c"), vn::appfw::CommandValue(u8"x") } });
+    };
+    ASSERT_TRUE(manager.registerFormat(required_with_default));
+    const auto bad_required_reader = manager.readerForFormat(u8"read_defaults", u8"required_default");
+    ASSERT_TRUE(bad_required_reader.has_value());
+    const auto bad_required_prepared = manager.prepareReadParameters(*bad_required_reader);
+    EXPECT_FALSE(bad_required_prepared.problem.empty());
+    EXPECT_NE(bad_required_prepared.problem.find(vn::String(u8"required read parameter --c")), vn::String::npos);
+}
+
+TEST(DocumentFormatTest, ResolveReadValuesFillsDefaultsAndRefusesBadInput)
+{
+    vn::appfw::DocumentManager         manager;
+    vn::appfw::DocumentTypeRegistration type;
+    type.type_id = u8"read_resolve";
+    type.content = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<FormatPayload>();
+    };
+    ASSERT_TRUE(manager.registerType(type));
+
+    const auto read = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&,
+                         vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<FormatPayload>();
+    };
+
+    vn::appfw::CommandParameter a;
+    a.name          = u8"a";
+    a.kind          = vn::appfw::CommandParameterKind::Double;
+    a.required      = false;
+    a.default_value = vn::appfw::CommandValue(1.0);
+    a.constraint    = vn::appfw::CommandNumberInterval{ vn::appfw::CommandNumberBound{ 0.0, false }, vn::appfw::CommandNumberBound{ 10.0, false } };
+
+    vn::appfw::CommandParameter b;
+    b.name     = u8"b";
+    b.kind     = vn::appfw::CommandParameterKind::Double;
+    b.required = false;
+
+    vn::appfw::CommandParameter c;
+    c.name     = u8"c";
+    c.kind     = vn::appfw::CommandParameterKind::Integer;
+    c.required = true;
+
+    vn::appfw::CommandParameterSet declaration;
+    declaration.is_default = true;
+    declaration.parameters = { a, b, c };
+
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id         = u8"read_resolve";
+    format.name            = u8"resolve";
+    format.read            = read;
+    format.read_parameters = declaration;
+    ASSERT_TRUE(manager.registerFormat(format));
+    const auto reader = manager.readerForFormat(u8"read_resolve", u8"resolve");
+    ASSERT_TRUE(reader.has_value());
+    const vn::appfw::DocumentReadParameters prepared = manager.prepareReadParameters(*reader);
+    ASSERT_TRUE(prepared.problem.empty());
+
+    // Token-shaped answer: supplied a, omitted b (no default -> absent), required c supplied.
+    const vn::appfw::DocumentReadValues token_values =
+      manager.resolveReadValues(prepared, vn::appfw::CommandArguments(std::vector<vn::String>{
+                                            vn::String(u8"--a"), vn::String(u8"2.5"), vn::String(u8"--c"), vn::String(u8"7") }));
+    ASSERT_TRUE(token_values.problem.empty()) << token_values.problem.as_std_str();
+    EXPECT_EQ(token_values.values.value<double>(u8"a"), 2.5);
+    EXPECT_EQ(token_values.values.value<int>(u8"c"), 7);
+    EXPECT_FALSE(token_values.values.value<double>(u8"b").has_value()) << "no fabricated value for an absent optional";
+
+    // Typed answer through the same resolver.
+    const vn::appfw::DocumentReadValues typed_values = manager.resolveReadValues(
+      prepared, vn::appfw::CommandArguments::fromValues({
+                  { vn::String(u8"c"), vn::appfw::CommandValue(7) },
+                }));
+    ASSERT_TRUE(typed_values.problem.empty()) << typed_values.problem.as_std_str();
+    EXPECT_EQ(typed_values.values.value<double>(u8"a"), 1.0) << "declaration default filled";
+    EXPECT_EQ(typed_values.values.value<int>(u8"c"), 7);
+
+    const auto expect_refusal = [&](const vn::appfw::CommandArguments& supplied, const char8_t* needle) {
+        const vn::appfw::DocumentReadValues refused = manager.resolveReadValues(prepared, supplied);
+        EXPECT_FALSE(refused.problem.empty());
+        if (needle != nullptr) {
+            EXPECT_NE(refused.problem.find(vn::String(needle)), vn::String::npos) << refused.problem.as_std_str();
+        }
+        EXPECT_TRUE(refused.values.tokens().empty());
+    };
+    expect_refusal(vn::appfw::CommandArguments(std::vector<vn::String>{ vn::String(u8"--a"), vn::String(u8"99"),
+                                                                            vn::String(u8"--c"), vn::String(u8"7") }),
+                   u8"parameter --a");
+    expect_refusal(vn::appfw::CommandArguments(std::vector<vn::String>{ vn::String(u8"--a"), vn::String(u8"2"),
+                                                                            vn::String(u8"--a"), vn::String(u8"3"),
+                                                                            vn::String(u8"--c"), vn::String(u8"7") }),
+                   u8"duplicate");
+    expect_refusal(vn::appfw::CommandArguments(std::vector<vn::String>{ vn::String(u8"--bogus"), vn::String(u8"1") }),
+                   u8"unknown parameter");
+    expect_refusal(vn::appfw::CommandArguments(std::vector<vn::String>{ vn::String(u8"--a"), vn::String(u8"2") }),
+                   u8"missing required");
+    expect_refusal(vn::appfw::CommandArguments::fromValues({ { vn::String(u8"x"), vn::appfw::CommandValue(1) } }), u8"unknown");
+
+    // A wrong typed constraint also refuses through the same funnel.
+    expect_refusal(vn::appfw::CommandArguments::fromValues({
+                     { vn::String(u8"a"), vn::appfw::CommandValue(-1.0) },
+                     { vn::String(u8"c"), vn::appfw::CommandValue(7) },
+                   }),
+                   u8"parameter --a");
+    // Missing required in a typed call is refused too (this call supplies only c? no: c is supplied above; omit it).
+    expect_refusal(vn::appfw::CommandArguments::fromValues({ { vn::String(u8"a"), vn::appfw::CommandValue(2.0) } }),
+                   u8"missing required");
+
+    // A format with no declared parameters accepts only an empty carrier.
+    vn::appfw::DocumentFormatRegistration plain;
+    plain.type_id = u8"read_resolve";
+    plain.name    = u8"plain";
+    plain.read    = read;
+    ASSERT_TRUE(manager.registerFormat(plain));
+    const auto plain_reader = manager.readerForFormat(u8"read_resolve", u8"plain");
+    ASSERT_TRUE(plain_reader.has_value());
+    const vn::appfw::DocumentReadParameters plain_prepared = manager.prepareReadParameters(*plain_reader);
+    EXPECT_TRUE(plain_prepared.problem.empty());
+    EXPECT_TRUE(plain_prepared.parameters.parameters.empty());
+    const vn::appfw::DocumentReadValues plain_values = manager.resolveReadValues(plain_prepared, {});
+    EXPECT_TRUE(plain_values.problem.empty());
+    EXPECT_TRUE(plain_values.values.tokens().empty());
+    EXPECT_TRUE(plain_values.values.values().empty());
+    const vn::appfw::DocumentReadValues plain_refused =
+      manager.resolveReadValues(plain_prepared, vn::appfw::CommandArguments::fromValues({ { vn::String(u8"a"), vn::appfw::CommandValue(1.0) } }));
+    EXPECT_FALSE(plain_refused.problem.empty());
+}
+
+TEST(DocumentFormatTest, OpenFormatUsesReadDefaultsAndExplicitOverloadValidates)
+{
+    struct ReadRecord {
+        double a      = 0.0;
+        double b      = 0.0;
+        bool   empty  = false;
+        int    reads  = 0;
+    };
+
+    vn::appfw::DocumentManager         manager;
+    vn::appfw::DocumentTypeRegistration type;
+    type.type_id = u8"open_format_read";
+    type.content = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> {
+        return std::make_unique<FormatPayload>();
+    };
+    ASSERT_TRUE(manager.registerType(type));
+    ASSERT_TRUE(manager.registerOpener<FormatPayload>({
+      .type_id = u8"open_format_read",
+      .open    = [](const FormatPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return std::make_unique<FormatDocument>(u8"open_format_read", payload.title);
+      },
+    }));
+
+    auto record = std::make_shared<ReadRecord>();
+    vn::appfw::CommandParameter a;
+    a.name          = u8"a";
+    a.kind          = vn::appfw::CommandParameterKind::Double;
+    a.default_value = vn::appfw::CommandValue(1.0);
+    a.constraint    = vn::appfw::CommandNumberInterval{ vn::appfw::CommandNumberBound{ 0.0, false }, vn::appfw::CommandNumberBound{ 10.0, false } };
+    vn::appfw::CommandParameter b;
+    b.name          = u8"b";
+    b.kind          = vn::appfw::CommandParameterKind::Double;
+    b.default_value = vn::appfw::CommandValue(2.0);
+    vn::appfw::CommandParameterSet declaration;
+    declaration.is_default = true;
+    declaration.parameters = { a, b };
+
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id         = u8"open_format_read";
+    format.name            = u8"params";
+    format.extensions      = { vn::String(u8"ofr") };
+    format.read_parameters = declaration;
+    format.read_defaults   = [] {
+        return vn::appfw::CommandArguments::fromValues({
+          { vn::String(u8"a"), vn::appfw::CommandValue(4.0) },
+          { vn::String(u8"b"), vn::appfw::CommandValue(5.0) },
+        });
+    };
+    format.read = [record](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments& values,
+                           vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        ++record->reads;
+        record->empty = values.tokens().empty() && values.values().empty();
+        record->a     = values.value<double>(u8"a").value_or(-1.0);
+        record->b     = values.value<double>(u8"b").value_or(-1.0);
+        auto payload   = std::make_unique<FormatPayload>();
+        payload->title = source.address;
+        return payload;
+    };
+    ASSERT_TRUE(manager.registerFormat(format));
+
+    // A format with no read parameters gets an empty canonical record.
+    auto plain_record = std::make_shared<ReadRecord>();
+    vn::appfw::DocumentFormatRegistration plain;
+    plain.type_id    = u8"open_format_read";
+    plain.name       = u8"plain";
+    plain.extensions = { vn::String(u8"ofp") };
+    plain.read       = [plain_record](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments& values,
+                                vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        ++plain_record->reads;
+        plain_record->empty = values.tokens().empty() && values.values().empty();
+        auto payload        = std::make_unique<FormatPayload>();
+        payload->title      = source.address;
+        return payload;
+    };
+    ASSERT_TRUE(manager.registerFormat(plain));
+    const vn::appfw::DocumentSource source{ u8"file", u8"/tmp/read_parameters.ofr" };
+    ASSERT_NE(manager.openFormat(u8"open_format_read", u8"plain", source), nullptr);
+    EXPECT_EQ(plain_record->reads, 1);
+    EXPECT_TRUE(plain_record->empty);
+    EXPECT_EQ(manager.openFormat(u8"open_format_read", u8"plain", source,
+                                 vn::appfw::CommandArguments::fromValues({ { vn::String(u8"a"), vn::appfw::CommandValue(1.0) } })),
+              nullptr)
+      << "a format with no declared parameters refuses supplied values";
+    EXPECT_EQ(plain_record->reads, 1);
+
+    // Defaults-only open uses the provider's runtime defaults.
+    ASSERT_NE(manager.openFormat(u8"open_format_read", u8"params", source), nullptr);
+    EXPECT_EQ(record->reads, 1);
+    EXPECT_FALSE(record->empty);
+    EXPECT_EQ(record->a, 4.0);
+    EXPECT_EQ(record->b, 5.0);
+
+    // Explicit typed values override defaults and are checked through the same validator.
+    ASSERT_NE(manager.openFormat(u8"open_format_read", u8"params", source,
+                                 vn::appfw::CommandArguments::fromValues({ { vn::String(u8"a"), vn::appfw::CommandValue(7.0) } })),
+              nullptr);
+    EXPECT_EQ(record->reads, 2);
+    EXPECT_EQ(record->a, 7.0);
+    EXPECT_EQ(record->b, 5.0);
+
+    // Token-shaped explicit values work through the same overload.
+    ASSERT_NE(manager.openFormat(u8"open_format_read", u8"params", source,
+                                 vn::appfw::CommandArguments(std::vector<vn::String>{ vn::String(u8"--a"), vn::String(u8"8"),
+                                                                                        vn::String(u8"--b"), vn::String(u8"9") })),
+              nullptr);
+    EXPECT_EQ(record->reads, 3);
+    EXPECT_EQ(record->a, 8.0);
+    EXPECT_EQ(record->b, 9.0);
+
+    // Invalid explicit values refuse before the read runs.
+    EXPECT_EQ(manager.openFormat(u8"open_format_read", u8"params", source,
+                                 vn::appfw::CommandArguments::fromValues({ { vn::String(u8"a"), vn::appfw::CommandValue(99.0) } })),
+              nullptr);
+    EXPECT_EQ(record->reads, 3);
+    EXPECT_EQ(manager.openFormat(u8"open_format_read", u8"params", source,
+                                 vn::appfw::CommandArguments(std::vector<vn::String>{ vn::String(u8"--bogus"), vn::String(u8"1") })),
+              nullptr);
+    EXPECT_EQ(record->reads, 3);
 }

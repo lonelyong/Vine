@@ -25,9 +25,9 @@ namespace brepstudio
  * @brief The BrepStudio content plugin: the `brep` document type, formats, view, panels, commands and shell entries.
  *
  * @details
- * - Every host gets the `brep` document surface, readable STEP/IGES/BREP formats (STEP also writable), product
- *   commands (`delete_face`, `modify_face`, undo/redo, reload, frame, export_mesh) and the standalone CLI `convert`
- *   action. A host
+ * - Every host gets the `brep` document surface, readable STEP/IGES/BREP formats (STEP also writable) with the
+ *   product display precision config/read parameters, product commands (`delete_face`, `modify_face`, undo/redo,
+ *   reload, frame, export_mesh) and the standalone CLI `convert` action. A host
  *   with `Widgets`/`Render` also gets the 3D view, structure/information panels, Edit ribbon tab, Export Backstage
  *   page, and the dirty-document close/quit question.
  * - The document, view and panels are plugin-private; the editable source/projection rules live in

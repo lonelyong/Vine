@@ -33,6 +33,9 @@ struct BREPSTUDIO_KIT_API BrepDocumentPayload : public vn::Object {
 
     /// The derived display projection paired with @ref assembly; null means "no projection".
     vn::sptr<const vn::brep::TessellatedAssembly> display;
+
+    /// The exact tessellation options @ref display was projected with; the document pins them for edit/reload.
+    vn::brep::TessellationOptions tessellation_options;
 };
 
 } // namespace brepstudio::kit

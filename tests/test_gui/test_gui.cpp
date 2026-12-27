@@ -15052,7 +15052,7 @@ TEST(DocumentManagerDialogTest, ListsWhatIsRegisteredAndWhatIsOpen)
     creatable_format.type_id    = u8"panel_type";
     creatable_format.name       = u8"pv";
     creatable_format.extensions = { vn::String(u8"pv") };
-    creatable_format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    creatable_format.read       = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return std::make_unique<PanelPayload>();
     };
     creatable_format.write = [](const vn::Object&, const vn::appfw::DocumentSource&) { return true; };

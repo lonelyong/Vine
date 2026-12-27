@@ -10,6 +10,7 @@
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentManager.hpp>
+#include <vine/appfw/ConfigManager.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/brepio/BrepExporter.hpp>
 #include <vine/brepio/BrepFormat.hpp>
@@ -29,7 +30,8 @@ namespace brepstudio
  * @details
  * - This is the single format-`read` implementation for STEP, IGES and BREP formats. A non-file source is refused
  *   before a reader is resolved; a failed read logs the kit's diagnostic and returns null so DocumentManager reports
- *   that no format accepted the source.
+ *   that no format accepted the source. The payload carries the exact options used for its projection so the opener
+ *   and later edit/reload paths keep the same tessellation precision.
  *
  * @param source     Document source to read.
  * @param options    Display tessellation options.
@@ -51,10 +53,11 @@ inline std::unique_ptr<vn::Object> readBrepFormatPayload(const vn::appfw::Docume
         return nullptr;
     }
 
-    auto payload          = std::make_unique<brepstudio::kit::BrepDocumentPayload>();
-    payload->display_name = std::move(read.display_name);
-    payload->assembly     = std::move(read.assembly);
-    payload->display      = std::move(read.display);
+    auto payload                  = std::make_unique<brepstudio::kit::BrepDocumentPayload>();
+    payload->display_name         = std::move(read.display_name);
+    payload->assembly             = std::move(read.assembly);
+    payload->display              = std::move(read.display);
+    payload->tessellation_options = options;
     return payload;
 }
 
@@ -95,18 +98,20 @@ inline bool writeBrepFormatPayload(const vn::Object& content, const vn::appfw::D
  * @brief Builds the format registrations of the `brep` document type.
  *
  * @details
- * - One registration per B-rep format (`step`, `iges`, `brep`), all bound to the same read function and display
- *   options. `step` also registers the source writer (shared assembly/part definitions, names, occurrences and body
+ * - One registration per B-rep format (`step`, `iges`, `brep`), all bound to the same read function and display read
+ *   parameters. Each declares `deflection` / `angle` read parameters, a `read_defaults` provider reading the product
+ *   configuration on the application thread, and a `read` callback that uses only the canonical read values (never
+ *   config). `step` also registers the source writer (shared assembly/part definitions, names, occurrences and body
  *   shapes); `iges` and `brep` stay readable-only because their single-shape writer cannot carry the edited product
  *   graph. A build without the backend registers none, matching `BrepLoader::supportedExtensions()` so the file
  *   picker never offers a file this build would refuse.
  *
  * @param type_id Document type id the formats belong to.
- * @param options Display tessellation options captured by each reader.
+ * @param config  Configuration manager read for the runtime read defaults; null answers the tessellation defaults.
  * @return The format registrations to hand to `DocumentManager::registerFormat()`.
  */
 inline std::vector<vn::appfw::DocumentFormatRegistration> brepFormatRegistrations(
-  const vn::String& type_id, const vn::brep::TessellationOptions& options)
+  const vn::String& type_id, const vn::appfw::ConfigManager* config)
 {
     std::vector<vn::appfw::DocumentFormatRegistration> formats;
     if (vn::brepio::BrepLoader::supportedExtensions().empty()) {
@@ -116,12 +121,15 @@ inline std::vector<vn::appfw::DocumentFormatRegistration> brepFormatRegistration
     const auto make_format = [&](const char8_t* name, std::vector<vn::String> extensions,
                                  const bool writable) {
         vn::appfw::DocumentFormatRegistration format;
-        format.type_id    = type_id;
-        format.name       = name;
-        format.extensions = std::move(extensions);
-        format.read       = [options](const vn::appfw::DocumentSource& source,
-                                vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
-            return readBrepFormatPayload(source, options, std::move(progress));
+        format.type_id         = type_id;
+        format.name            = name;
+        format.extensions      = std::move(extensions);
+        format.read_parameters = brepReadParameters();
+        format.read_defaults   = [config] { return brepReadDefaults(config); };
+        format.read            = [](const vn::appfw::DocumentSource& source,
+                         const vn::appfw::CommandArguments& read_values,
+                         vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
+            return readBrepFormatPayload(source, brepTessellationOptions(read_values), std::move(progress));
         };
         if (writable) {
             format.write = [](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {

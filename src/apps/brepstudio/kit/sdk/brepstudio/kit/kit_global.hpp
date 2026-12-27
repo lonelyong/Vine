@@ -18,5 +18,7 @@
  *   width. Adding a function does not bump it.
  * - Revision 1u is the initial skeleton: the B-rep file read result and the `brep` document payload.
  * - Revision 2u addresses source definitions by stable `PartId`/`BodyId` instead of dense indices.
+ * - Revision 3u adds the projection tessellation options to `BrepDocumentPayload` so a document keeps the precision
+ *   chosen at open through edit re-projection and reload.
  */
-#define BREPSTUDIO_KIT_ABI_VERSION 2u
+#define BREPSTUDIO_KIT_ABI_VERSION 3u

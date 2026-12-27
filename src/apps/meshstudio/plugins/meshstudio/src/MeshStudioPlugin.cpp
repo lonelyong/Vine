@@ -197,7 +197,8 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
         if (extension.size() > 1 && extension.front() == '.') {
             format.extensions.push_back(vn::String::fromUtf8(extension.substr(1)));
         }
-        format.read = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
+        format.read = [](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments&,
+                         vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
             return readMeshFormatPayload(source, std::move(progress));
         };
         format.write = [mesh_format](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {

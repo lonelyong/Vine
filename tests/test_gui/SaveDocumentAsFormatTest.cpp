@@ -120,7 +120,7 @@ TEST(SaveDocumentAsFormatTest, ThePromptListsTheWritableFormatsRecordedFirstAndT
     one.type_id    = kType;
     one.name       = u8"one";
     one.extensions = { vn::String(u8"one") };
-    one.read       = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    one.read       = [](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         auto payload   = std::make_unique<SaveAsFormatPayload>();
         payload->title = source.address;
         return payload;

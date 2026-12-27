@@ -65,7 +65,7 @@ vn::appfw::DocumentFormatRegistration formFormat(const char8_t* type_id, const c
         format.extensions = { vn::String(suffix) };
     }
     if (readable) {
-        format.read = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        format.read = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
             return std::make_unique<OpenFormPayload>();
         };
     }

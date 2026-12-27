@@ -103,7 +103,7 @@ TEST(RecentPageTest, OneItemPerReopenableEntryAndAnEmptyListIsNoPage)
     format.type_id    = kTestType;
     format.name       = u8"rpst";
     format.extensions = { vn::String(u8"rpst") };
-    format.read       = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    format.read       = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return nullptr;
     };
     ASSERT_TRUE(documents->registerFormat(format));
@@ -191,7 +191,7 @@ TEST(RecentPageTest, ARecordedFormatReopensASuffixlessEntryAndAStaleFormatIsNotO
     vn::appfw::DocumentFormatRegistration format;
     format.type_id = kType;
     format.name    = u8"memfmt";
-    format.read    = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    format.read    = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         return nullptr;
     };
     ASSERT_TRUE(documents->registerFormat(format));

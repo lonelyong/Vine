@@ -359,5 +359,41 @@
         <source>The B-rep edit failed</source>
         <translation>B-Rep 编辑失败</translation>
     </message>
+    <message>
+        <source>BRep Studio</source>
+        <translation>BRep Studio</translation>
+    </message>
+    <message>
+        <source>BRep Studio settings</source>
+        <translation>BRep Studio 设置</translation>
+    </message>
+    <message>
+        <source>Display</source>
+        <translation>显示</translation>
+    </message>
+    <message>
+        <source>Tessellation precision used when a B-rep model is opened</source>
+        <translation>打开 B-Rep 模型时使用的细分精度</translation>
+    </message>
+    <message>
+        <source>Linear deflection</source>
+        <translation>线性偏差</translation>
+    </message>
+    <message>
+        <source>Maximum distance between a curved face and its triangles, in model units</source>
+        <translation>曲面与其三角形之间的最大距离，单位为模型单位</translation>
+    </message>
+    <message>
+        <source>Angular deflection</source>
+        <translation>角度偏差</translation>
+    </message>
+    <message>
+        <source>Maximum angle between the normals of adjacent triangles, in radians</source>
+        <translation>相邻三角形法线之间的最大夹角，单位为弧度</translation>
+    </message>
+    <message>
+        <source>Tessellation precision for the opened B-rep document</source>
+        <translation>打开的 B-Rep 文档使用的三角化精度</translation>
+    </message>
 </context>
 </TS>

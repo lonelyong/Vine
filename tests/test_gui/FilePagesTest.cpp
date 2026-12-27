@@ -93,7 +93,7 @@ vn::appfw::DocumentFormatRegistration documentFormat(const char8_t* type_id, con
     format.name       = name;
     format.extensions = std::move(extensions);
     if (readable) {
-        format.read = [](const vn::appfw::DocumentSource&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        format.read = [](const vn::appfw::DocumentSource&, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
             return std::make_unique<FilePagesPayload>();
         };
     }

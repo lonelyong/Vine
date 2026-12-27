@@ -104,7 +104,7 @@ vn::appfw::DocumentFormatRegistration modelStlFormat()
     format.type_id    = kMeshType;
     format.name       = u8"stl";
     format.extensions = { vn::String(u8"stl") };
-    format.read       = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
+    format.read       = [](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments&, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
         return meshstudio::readMeshFormatPayload(source, std::move(progress));
     };
     return format;

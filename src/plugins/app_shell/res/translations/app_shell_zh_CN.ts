@@ -804,6 +804,14 @@
         <translation>从来源打开文档</translation>
     </message>
     <message>
+        <source>Open options</source>
+        <translation>打开选项</translation>
+    </message>
+    <message>
+        <source>Nothing was opened: no open options were confirmed</source>
+        <translation>未打开：没有确认打开选项</translation>
+    </message>
+    <message>
         <source>All files (*)</source>
         <translation>所有文件 (*)</translation>
     </message>

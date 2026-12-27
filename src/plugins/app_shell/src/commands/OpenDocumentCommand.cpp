@@ -3,11 +3,13 @@
 #include <exception>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <utility>
 
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandArguments.hpp>
+#include <vine/appfw/CommandInputRequest.hpp>
 #include <vine/appfw/CommandProgress.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/DocumentFileFlow.hpp>
@@ -230,8 +232,42 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
         }
     }
 
-    const vn::appfw::DocumentFormatReader codec       = *reader;
-    const String                          stage_label = vn::appfw::translate("app_shell", "Opening") + u8" " + sourceDisplayName(*source);
+    const vn::appfw::DocumentFormatReader codec = *reader;
+
+    // READ PARAMETERS (appfw-format-read-parameters.md): prepare one app-thread snapshot, ask the interactive user
+    // through the generated parameter form when the format declares parameters, then resolve the answer (or the
+    // defaults for a non-interactive host) into the canonical values the worker read consumes. A refusal or a
+    // cancelled prompt opens nothing.
+    const vn::appfw::DocumentReadParameters prepared = documents->prepareReadParameters(codec);
+    if (!prepared.problem.empty()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, prepared.problem);
+    }
+    vn::appfw::CommandArguments supplied_read_values;
+    if (!prepared.parameters.parameters.empty()) {
+        auto* io = app->userIO();
+        if (io != nullptr && io->isInteractive()) {
+            vn::appfw::CommandInputRequest request;
+            request.title = vn::appfw::translate("app_shell", "Open options") + u8": " + sourceDisplayName(*source);
+            request.sets  = std::span<const vn::appfw::CommandParameterSet>(&prepared.parameters, 1);
+            // Waiting hides the working bar/cancel while the user answers the modeless parameter form.
+            const vn::appfw::ProgressWait waiting = progress.waiting();
+            const std::optional<vn::appfw::CommandArguments> answer = co_await io->readInputAsync(request);
+            if (!answer.has_value()) {
+                co_return vn::appfw::CommandResult(
+                  vn::appfw::CommandStatus::Cancelled,
+                  vn::appfw::translate("app_shell", "Nothing was opened: no open options were confirmed"));
+            }
+            supplied_read_values = *answer;
+        }
+    }
+    const vn::appfw::DocumentReadValues read_values =
+      documents->resolveReadValues(prepared, supplied_read_values);
+    if (!read_values.problem.empty()) {
+        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, read_values.problem);
+    }
+    const vn::appfw::CommandArguments canonical_values = read_values.values;
+
+    const String stage_label = vn::appfw::translate("app_shell", "Opening") + u8" " + sourceDisplayName(*source);
 
     vn::progress::ProgressScope root       = vn::appfw::beginOperationProgress(progress, stage_label);
     vn::progress::ProgressRange read_stage = vn::appfw::workerStage(root);
@@ -239,10 +275,11 @@ vn::async::Task<vn::appfw::CommandResult> OpenDocumentCommand::execute(vn::appfw
     std::unique_ptr<vn::Object> payload;
     try {
         const auto read = codec.read;
-        payload         = co_await vn::appfw::runOnWorker(progress, std::move(read_stage), stage_label,
-                                                 [read, source](vn::progress::ProgressRange read_progress) {
-                                                     return read(*source, std::move(read_progress));
-                                                 });
+        payload         = co_await vn::appfw::runOnWorker(
+          progress, std::move(read_stage), stage_label,
+          [read, source, canonical_values](vn::progress::ProgressRange read_progress) {
+              return read(*source, canonical_values, std::move(read_progress));
+          });
     }
     catch (const std::exception& e) {
         VN_LOGE("reading {} threw on the worker: {}", sourceDisplayName(*source).as_std_str(), e.what());

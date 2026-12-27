@@ -44,7 +44,15 @@ kit::EditResult WorkcellDocument::reload(vn::appfw::DocumentManager& documents)
     if (!reader.has_value()) {
         return { false, false, vn::String(u8"the document has no readable format to reload from") };
     }
-    std::unique_ptr<vn::Object> payload = reader->read(source, {});
+    const vn::appfw::DocumentReadParameters prepared = documents.prepareReadParameters(*reader);
+    if (!prepared.problem.empty()) {
+        return { false, false, prepared.problem };
+    }
+    const vn::appfw::DocumentReadValues read_values = documents.resolveReadValues(prepared, {});
+    if (!read_values.problem.empty()) {
+        return { false, false, read_values.problem };
+    }
+    std::unique_ptr<vn::Object> payload = reader->read(source, read_values.values, {});
     const auto*                 loaded  = payload != nullptr ? vn::obj_cast<LoadedWorkcellPayload>(payload.get()) : nullptr;
     if (loaded == nullptr || loaded->workcell == nullptr) {
         return { false, false, vn::String(u8"the workcell could not be read") };

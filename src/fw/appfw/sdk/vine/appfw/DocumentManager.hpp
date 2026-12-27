@@ -136,6 +136,41 @@ struct DocumentTypeRegistration {
 };
 
 /**
+ * @brief The effective read parameters of one format for one open preparation (`appfw-format-read-parameters.md` 2.3).
+ *
+ * @details
+ * - `parameters` is a copy of the format's declared set with its runtime defaults overlaid, ready to be shown by a
+ *   prompt and then passed to resolveReadValues(); empty when the format declares no read parameters.
+ * - `problem` is non-empty when the format's defaults provider failed or returned a value that does not fit its
+ *   declaration; the open is then refused with that sentence.
+ */
+struct VN_APPFW_API DocumentReadParameters {
+    /// Effective declaration with runtime defaults resolved; empty = the format declares no read parameters.
+    CommandParameterSet parameters;
+
+    /// Refusal sentence from preparing the runtime defaults; empty when preparation succeeded.
+    String problem;
+};
+
+/**
+ * @brief The canonical read values of one open, or the sentence that refused the supplied values.
+ *
+ * @details
+ * - Produced by DocumentManager::resolveReadValues(); `values` carries validated typed values with defaults filled
+ *   in declaration order, ready for the worker read callback. A format with no read parameters answers an empty
+ *   record.
+ * - `problem` is non-empty when a supplied value does not fit its declaration, a required value is missing or the
+ *   supplied carrier names an undeclared parameter; the open is then refused with that sentence.
+ */
+struct VN_APPFW_API DocumentReadValues {
+    /// Canonical typed values for the read callback; empty on refusal or when the format declares no parameters.
+    CommandArguments values;
+
+    /// Refusal sentence from resolving the read values; empty when resolution succeeded.
+    String problem;
+};
+
+/**
  * @brief What a plugin registers for one format of a document type: its name, its file-suffix hints and its codec.
  *
  * @details
@@ -143,8 +178,13 @@ struct DocumentTypeRegistration {
  *   the callback's presence: `read` set makes the format readable, `write` set makes it writable, and there is no
  *   second boolean to contradict it (`appfw-document-model.md` 2.12).
  * - `read` runs on the caller's thread in openFormat(), and on a worker when the caller takes it through
- *   readerForFormat() / readerForExtension(); it is worker-safe (a value source, a payload result, no manager or
- *   document state). A null payload is a refusal; the callback states why in a log line.
+ *   readerForFormat() / readerForExtension(); it is worker-safe (a value source, canonical read values, a payload
+ *   result, no manager or document state). A null payload is a refusal; the callback states why in a log line.
+ * - `read_parameters` declares optional `write`-independent per-open parameters in the command-parameter vocabulary
+ *   (`appfw-format-read-parameters.md` 2.1); an empty declaration is a format that takes no parameter. `read_defaults`
+ *   optionally supplies typed runtime defaults for those declared names on the application thread when an open
+ *   begins (`2.2`); it needs a non-empty declaration. Both are validated by `DocumentManager::registerFormat()` /
+ *   `prepareReadParameters()` and never by the worker `read`.
  * - `write` runs on the application thread and receives the type's content payload (DocumentTypeRegistration::content),
  *   never a Document; `false` is a refusal. The manager runs it between the content callback and the origin record +
  *   Document::markSaved(), and never hands it out as a value (N16).
@@ -165,8 +205,14 @@ struct DocumentFormatRegistration {
     /// File-suffix hints without the dot, most preferred first; may be empty (no file suffix hint).
     std::vector<String> extensions;
 
-    /// Reads a source into a payload a registered opener of the type accepts; null refuses (worker-safe).
-    std::function<std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)> read;
+    /// Optional per-open read parameters declared in the command-parameter vocabulary; empty = none.
+    CommandParameterSet read_parameters;
+
+    /// Optional application-thread provider of runtime defaults (typed values) for `read_parameters`; empty = declaration defaults only.
+    std::function<CommandArguments()> read_defaults;
+
+    /// Reads a source and canonical read values into a payload a registered opener of the type accepts; null refuses (worker-safe).
+    std::function<std::unique_ptr<vn::Object>(const DocumentSource&, const CommandArguments&, vn::progress::ProgressRange)> read;
 
     /// Writes the type's content payload to a source; true when the source now holds it (application thread).
     std::function<bool(const vn::Object& content, const DocumentSource&)> write;
@@ -201,14 +247,20 @@ struct DocumentFormatInfo {
  * - Returned by readerForFormat() / readerForExtension(); std::nullopt for an unknown or non-readable format. The
  *   caller runs `read` on a worker (worker-safe) and hands this value with the payload to openFormatPayload() on the
  *   application thread.
+ * - The value also carries the format's read-parameter declaration and runtime defaults provider so the open command
+ *   can prepare, prompt and resolve them through the manager (`appfw-format-read-parameters.md` 2.3).
  */
 struct DocumentFormatReader {
     /// Id of the document type the format belongs to.
     String type_id;
     /// The format's name within the type.
     String name;
-    /// The format's read callback (never empty).
-    std::function<std::unique_ptr<vn::Object>(const DocumentSource&, vn::progress::ProgressRange)> read;
+    /// The format's declared read parameters; empty = none.
+    CommandParameterSet read_parameters;
+    /// Optional runtime defaults provider for `read_parameters`; app thread only; empty = declaration defaults only.
+    std::function<CommandArguments()> read_defaults;
+    /// The format's read callback (never empty); consumes canonical values from resolveReadValues().
+    std::function<std::unique_ptr<vn::Object>(const DocumentSource&, const CommandArguments&, vn::progress::ProgressRange)> read;
 };
 
 /**
@@ -421,12 +473,49 @@ class VN_APPFW_API DocumentManager {
      *   registration or claimed by another format of ANY registered type (one file suffix names one format in the
      *   manager - the file-first open flow resolves a source by its suffix alone), a registration with neither `read`
      *   nor `write`, and a writable format whose type registered no `content` callback. The owner is
-     *   Application::registrationOwner().
+     *   Application::registrationOwner(). A non-empty `read_parameters` declaration is checked with the same
+     *   declaration rule as a command's or creation's table; `read_defaults` without a non-empty declaration, or a
+     *   read-parameter declaration on a format with no `read` callback, is refused.
      *
      * @param registration The format's type, name, suffix hints and codec callbacks.
      * @return true when the format was registered; false when one of the rules above refused it.
      */
     bool registerFormat(const DocumentFormatRegistration& registration);
+
+    /**
+     * @brief Prepares one format's read parameters for one open on the application thread.
+     *
+     * @details
+     * - A format with no `read_parameters` answers an empty `parameters` and an empty `problem`.
+     * - Otherwise copies the declared set and calls its `read_defaults` provider once (when present); every value the
+     *   provider returns must name a non-required declared parameter, be unique and fit its kind and constraint with
+     *   the framework's typed-value rule. Valid values replace that parameter's `default_value` on the copy; omitted
+     *   names keep their static declaration default. A provider exception or invalid value answers a non-empty
+     *   `problem` and leaves `parameters` empty. Missing required parameters are NOT a preparation failure - the
+     *   resolution step reports them after the prompt/defaults are applied.
+     *
+     * @param reader Readable codec value from readerForFormat() / readerForExtension(); borrowed.
+     * @return The effective declaration and defaults snapshot, or a refusal sentence.
+     */
+    DocumentReadParameters prepareReadParameters(const DocumentFormatReader& reader) const;
+
+    /**
+     * @brief Resolves supplied values against one prepared read-parameter declaration into canonical typed values.
+     *
+     * @details
+     * - Runs the framework's one invocation validator over the prepared declaration: a carrier holding tokens (the
+     *   answer of UserIO::readInputAsync()) is parsed by the command token grammar; a carrier holding typed values
+     *   (CommandArguments::fromValues()) is checked by checkArguments(); both fill defaults, enforce constraints and
+     *   report missing required parameters with one sentence.
+     * - A format with no declared parameters accepts only an empty carrier and answers an empty record; a supplied
+     *   value for a format with no parameters is refused.
+     *
+     * @param prepared Effective read parameters returned by prepareReadParameters(); borrowed.
+     * @param supplied Values or token-shaped arguments from a prompt or a programmatic caller; borrowed.
+     * @return Canonical typed read values for the worker read, or a refusal sentence.
+     */
+    DocumentReadValues resolveReadValues(const DocumentReadParameters& prepared,
+                                         const CommandArguments& supplied) const;
 
     /**
      * @brief Lists one type's registered formats in registration order.
@@ -606,9 +695,11 @@ class VN_APPFW_API DocumentManager {
      *        through the type's openers, records source + format and returns the document.
      *
      * @details
-     * - Refuses (nullptr, logged) an unknown or unreadable format of the type, an invalid source (see
-     *   `DocumentSource::valid()`), a read that answered null, and a payload no registered opener of the type accepts.
-     *   Does NOT touch current() and fires nothing on a refusal.
+     * - `openFormat()` prepares the format's read parameters (runtime defaults provider included), resolves an empty
+     *   supplied carrier through the one validator and runs `read` with canonical typed values on this thread; it
+     *   never prompts. Refuses (nullptr, logged) an unknown or unreadable format of the type, an invalid source (see
+     *   `DocumentSource::valid()`), a defaults/supplied-value refusal, a read that answered null, and a payload no
+     *   registered opener of the type accepts. Does NOT touch current() and fires nothing on a refusal.
      * - The document's source and format are recorded BEFORE `opened` fires, so a handler sees them. The caller is
      *   the application thread; a UI path takes a DocumentFormatReader from readerForFormat() / readerForExtension()
      *   to a worker and calls openFormatPayload() with that same value back here (`appfw-document-model.md` 2.12).
@@ -620,6 +711,27 @@ class VN_APPFW_API DocumentManager {
      * @return The new document, borrowed (this manager owns it), or nullptr.
      */
     rptr<Document> openFormat(const String& type_id, const String& format, const DocumentSource& source,
+                              vn::progress::ProgressRange progress = {});
+
+    /**
+     * @brief Opens a source through one readable format with caller-supplied read values.
+     *
+     * @details
+     * - Prepares the format's read parameters (including its runtime defaults provider) and resolves the supplied
+     *   carrier through resolveReadValues(); a refusal (unknown format, invalid source, bad default, bad supplied
+     *   value or missing required parameter) logs the reason and returns null without reading. Never prompts.
+     * - Runs the format's `read` with the canonical values on the caller's thread, then installs the payload exactly
+     *   as the defaults-only overload does.
+     *
+     * @param type_id             Id of the registered type.
+     * @param format              Name of a readable format of that type.
+     * @param source              The source to read.
+     * @param supplied_read_values Explicit typed values or token-shaped arguments for the format's read parameters.
+     * @param progress            Portion of the caller's scale the read reports into; empty = unobserved.
+     * @return The new document, borrowed (this manager owns it), or nullptr.
+     */
+    rptr<Document> openFormat(const String& type_id, const String& format, const DocumentSource& source,
+                              const CommandArguments& supplied_read_values,
                               vn::progress::ProgressRange progress = {});
 
     /**

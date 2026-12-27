@@ -432,6 +432,42 @@ flowchart LR
 - **Boundary**: export commands are separate from editing and state their loss of structure; no automatic backend or
   model-level merge enters the shared layers.
 
+### 2.11 Display tessellation precision is a config-backed default and a per-open read parameter pinned on the document (G1, G4, G14)
+
+- **What**: BrepStudio owns its display tessellation policy. It registers `brepstudio.display.deflection` and
+  `brepstudio.display.angle` as product configuration items (product category/group, translated labels and
+  descriptions, defaults from `brep::TessellationOptions` - 1.0 and 0.5 radians - ranges from the product precision
+  constants `[1e-6, 1e6]` and `[1e-6, pi]`, steps; no restart requirement because the values are read when an open
+  begins). Its `step`/`iges`/`brep` format registrations declare optional `Double` read parameters `deflection` and
+  `angle` with the same defaults, constraints and product labels, plus a `read_defaults` provider that reads the two
+  config keys on the application thread once per open and returns typed values; a stored value outside the valid
+  domain falls back to the tessellation default (hand-edited configuration must not break opening). The format `read`
+  consumes the canonical read values only - never the configuration - maps them to `TessellationOptions` with
+  `edges = true`, and calls the existing `readBrepFormatPayload()`; the mechanism is
+  `appfw-format-read-parameters.md`.
+- **Payload and document**: `BrepDocumentPayload` carries the exact `TessellationOptions` used for its projection;
+  `readBrepFormatPayload()` fills them from the read values and the opener passes them into `BrepDocument`, which
+  already stores the options for `editRequest()`, edit re-projection and the revision cache key. The content
+  payload callback copies them with the pair. `reload_document` resolves the document's stored options as read
+  values through the same framework funnel and format read (no prompt; the supplied document values override any
+  provider defaults so current config cannot change the reload); a successful reload keeps the options. Options are
+  fixed for a document's lifetime, so undo/redo snapshots stay source+projection pairs; a future command that changes
+  precision belongs in its own snapshot/undo design (non-goal here).
+- **Interaction**: in an interactive host, `open_document` asks the generated `CommandParameterDialog` after the file
+  and format are resolved, pre-filled from the current config values; accepting applies the values to this open only
+  and does not write config; cancelling cancels the open. Interactive Recent rows and launched files go through the
+  same command path, while non-interactive hosts, programmatic `openFormat()` and reload use the defaults without a
+  prompt. `brepstudio-cli convert` is not a document open and keeps its current default options. This follows the
+  common neutral-format import pattern: choose the file, confirm the format's pre-filled options, then read
+  (`appfw-format-read-parameters.md` 2.7).
+- **Why**: `G1` the framework owns the generic read-parameter mechanism while BrepStudio owns every name, default
+  and constraint; `G4` the values in the dialog are the values the read receives and the accepted range is checked
+  once; `G14` the config value is a default for the next open, while the chosen options describe the open document
+  and live on its payload/document; `G3` open -> display -> edit/reload is one coherent precision state.
+- **Boundary**: no `deflection`/`angle` field enters `open_document`'s declaration or a product-owned second open
+  command; configuration seeds the prompt/next open only; the format read never consults `ConfigManager`; the
+  document does not re-tessellate when config changes mid-session.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -446,6 +482,7 @@ flowchart LR
 | F6 | Modify face edit | `modify_face` (planar normal offset with required `distance`) on the same edit/map/revision/worker contract; arbitrary replace-face is backlog `BS8` | in place |
 | F7 | Reload and truthful save/export | reload source on success; STEP source save/save-as; derived mesh export with all/visible/selected scope; dirty close/quit question | in place (reload, writable `step` format/save baseline, `export_mesh`, close/quit question) |
 | F8 | Console front end and standalone convert action | `brepstudio-cli` declares `convert <input> <output> [--format] [--encoding]` as an explicit standalone product action (not a command); it reads a B-rep file and writes a derived mesh in the resolved format without a document/plugin/GUI host | in place |
+| F9 | Display tessellation precision | product config items supply read defaults; `step`/`iges`/`brep` declare optional `deflection`/`angle` read parameters; interactive open prompts after file selection; chosen options travel in the payload/document and govern edits and reload | in place |
 
 ### 3.2 F1 Product skeleton and test seams
 
@@ -639,6 +676,32 @@ flowchart LR
   `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFile*`; `CliOptionsTest.*ProductAction*`.
 - **Caveats** (N7): `convert` is lossy mesh export; STEP source save is the separate `brep` format/save flow.
 
+### 3.10 F9 Display tessellation precision
+
+- **Behaviour**: BrepStudio registers the display configuration items (`registerBrepDisplayConfig()`), reads the
+  configured defaults through `brepDisplayPrecision()` / `brepReadDefaults()` and converts canonical read values
+  through `brepTessellationOptions()`; `step`/`iges`/`brep` declare `deflection`/`angle` read parameters, their
+  `read` maps canonical values to `TessellationOptions` (`edges = true`) and stores them in
+  `BrepDocumentPayload`. The opener passes the payload options into `BrepDocument`; edit re-projection and
+  `reload_document` use those stored options (reload without prompt and independent of current configuration).
+  Interactive `open_document` shows the generated two-field parameter dialog after file selection, pre-filled from
+  current configuration; accept applies to this open only, cancel opens nothing. Non-interactive/programmatic opens
+  use the configured defaults through the same framework resolution. The framework mechanism is
+  `appfw-format-read-parameters.md`; no product-specific dialog or open command is added.
+- **Constraints** (C1, C5, C8, C10): product vocabulary and config keys stay in BrepStudio; no framework/shell
+  product parameters; read parameters remain the framework's mechanism; document options stay immutable for the
+  document lifetime.
+- **Requirements** (R1, R4, R5, R9, R13): config defaults are read at open preparation, invalid stored values fall
+  back to tessellation defaults, dialog values equal read values, payload/document carry chosen options through
+  edit/reload, cancel/refusal leaves document state unchanged.
+- **Acceptance** (T12):
+  `BrepStudioTest.DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions`,
+  `BrepStudioTest.ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions`,
+  `OpenDocumentTest.ReadParametersArePromptedAfterFileSelectionAndCancelledCleanly` (generated dialog prefill and
+  cancel behavior through the shared mechanism).
+- **Caveats** (N10, N11): precision options are fixed per document; changing them requires a future explicit
+  re-tessellation/undo design. The angle is in radians consistently in config, dialog, declaration and read values.
+
 ## 4. Public Interface
 
 ### 4.1 Existing framework and library contracts
@@ -655,10 +718,13 @@ Full signatures live in the owning headers when implemented; this table records 
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `brepstudio::Kit` | headless product library: `readBrepFile()`, `deleteFacesInAssembly()`/`offsetFaceInAssembly()` by stable ids with progress overloads, `buildMeshExportModel()`/`exportMesh()`, `convertBrepFile()`/`resolveMeshFormat()` | implemented; no Appfw/Graphics; ABI 2u (additive functions/overloads) |
+| `brepstudio::Kit` | headless product library: `readBrepFile()`, `deleteFacesInAssembly()`/`offsetFaceInAssembly()` by stable ids with progress overloads, `buildMeshExportModel()`/`exportMesh()`, `convertBrepFile()`/`resolveMeshFormat()` | implemented; no Appfw/Graphics; ABI 3u (payload carries projection options; prior additions keep existing layouts) |
 | `brepstudio::kit::AssemblyEditResult` | ok/changed/reason + new source snapshot + paired display + `ElementMap` + `PartId`/`BodyId` | implemented in `Editing.hpp`; refusal carries null handles |
-| `BrepDocument` | plugin-private document: source + paired projection + revision + undo/redo/baseline dirty + `DocumentSource` + `lastElementTransition()`; `markSaved()` advances the saved baseline; base close rule refuses dirty; `editRequest()` captures an immutable source/options/cache/revision base and `commitEdit()` installs a validated worker result on the application thread with a revision guard | implemented; type id `brep` |
-| `brepDocumentPayload()` | document -> `BrepDocumentPayload` content payload (paired source+display) for the type's `content` callback and format writers | implemented in `BrepDocumentOpeners.hpp`; inverse of the payload opener |
+| `BrepDocument` | plugin-private document: source + paired projection + revision + undo/redo/baseline dirty + `DocumentSource` + `lastElementTransition()`; `markSaved()` advances the saved baseline; base close rule refuses dirty; `editRequest()` captures an immutable source/options/cache/revision base and `commitEdit()` installs a validated worker result on the application thread with a revision guard; initial options come from the payload and stay pinned for edits/reload | implemented; type id `brep` |
+| `brepDocumentPayload()` | document -> `BrepDocumentPayload` content payload (paired source+display+projection options) for the type's `content` callback and format writers | implemented in `BrepDocumentOpeners.hpp`; inverse of the payload opener |
+| `brepDisplayOptions` | product display-options owner: config items/registration, config-backed read defaults provider, canonical read-argument conversion to `TessellationOptions` with `edges = true` | implemented in `BrepDisplayOptions.hpp` |
+| `BrepDocumentPayload` | carries the exact `TessellationOptions` used for the paired display projection (in addition to display name, assembly and display) | implemented; kit ABI 3u |
+| `read_parameters` / `read_defaults` format declarations | `step`/`iges`/`brep` format registrations declare optional `deflection`/`angle` `Double` parameters, constraints and product labels; defaults provider reads `brepstudio.display.deflection`/`brepstudio.display.angle` | designed (not started; framework mechanism `appfw-format-read-parameters.md`) | <!-- drift-ok -->
 | `step` writer registration | writable `step` format over `brepio::BrepExporter::exportAssembly()`; `iges`/`brep` readable-only | implemented in `BrepRead.hpp`; selected by the shell save/save-as flow |
 | `CloseQuestion` / `closeQuestion()` / `askToQuit()` | product wording over the shared `ProductSession` save/discard/cancel policy for document close and window quit | plugin-private (`BrepCloseQuestion.hpp`); wording in `brepstudio` catalog, policy in `src/apps/common` |
 | `SelectionDomain` / `SelectionMode` | product domain (`Occurrence`/`Body`/element kind) and framework action mode (`Replace`/`Add`/`Remove`/`Toggle`) | `SelectionDomain` in `BrepElements.hpp`; `SelectionMode` aliases `appfw::SelectionMode`; group layout/state/change use `appfw-selection.md` |
@@ -667,7 +733,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | `brepstudio::kit::MeshExportOptions` / `MeshExportSelection` / `MeshExportScope` | derived mesh export scope (`All`/`Visible`/`Selected`) and explicit occurrence/body/face/hidden selection | implemented in `Export.hpp`; product maps view selection to it |
 | `brepstudio::kit::MeshExportModelResult` / `MeshExportResult` | ok/reason/model/counts or ok/reason/counts; refusal carries reason | implemented in `Export.hpp`; derived model never installed |
 | `export_mesh` | command: derive and write a mesh file for `all`/`visible`/`selected` scope; edge-only selection refused | implemented; one parameter set per mesh format; Backstage Export page |
-| `brepstudio::kit::ConvertOptions` / `ConvertResult` | headless one-shot B-rep file -> mesh file options (`input`, `output`, `format`, `text`) and result (`ok`, `reason`, `nodes`, `triangles`) | implemented in `Operations.hpp`; additive, ABI 2u |
+| `brepstudio::kit::ConvertOptions` / `ConvertResult` | headless one-shot B-rep file -> mesh file options (`input`, `output`, `format`, `text`) and result (`ok`, `reason`, `nodes`, `triangles`) | implemented in `Operations.hpp`; additive |
 | `resolveMeshFormat()` / `convertBrepFile()` | resolve explicit format or output extension; read a B-rep file and write the derived mesh with progress/cancellation | implemented in `Operations.hpp`; derived artifact, never a B-rep writer |
 | `convert` | explicit standalone `CliProductAction` (`brepstudio::cli::cliActions()`): declared `input`/`output`/`--format`/`--encoding` parameters and `output`/`format` outputs; typed handler reads a B-rep file and writes the derived mesh; not a `CommandManager` command | implemented in `src/apps/brepstudio/cli/CliActions.*`; shared action/grammar/runner in `appfw-cli.md` |
 | `brepstudio-cli` | console front end: same product plugin for the session, explicit standalone `convert ...` action and version/help/list-commands/REPL; commands via REPL only | implemented in `src/apps/brepstudio/cli/` |
@@ -703,6 +769,10 @@ Full signatures live in the owning headers when implemented; this table records 
 - `C9` A worker edit receives only an immutable `EditRequest` (snapshot, options, synchronized derived cache pointer,
   revision); it never mutates `BrepDocument`, its history, selection or view. Installation happens on the application
   thread through `commitEdit()`, which refuses a stale revision/source or mismatched source/projection pair.
+- `C10` Display tessellation options are product policy: the config keys and defaults are BrepStudio's, format read
+  parameters are declared through the framework mechanism (`appfw-format-read-parameters.md`), and the document
+  payload/document owns the chosen options for its lifetime. No `deflection`/`angle` parameter or config lookup enters
+  appfw, `open_document`'s declaration, or the format `read` callback's config access.
 
 ### 5.2 Requirements (R#)
 
@@ -738,6 +808,11 @@ Full signatures live in the owning headers when implemented; this table records 
   computation on a worker and maps a cancellation to `CommandStatus::Cancelled`; only a revision-matching, valid
   result is committed on the application thread, and a stale/failed/cancelled edit leaves document, view, undo and
   dirty state unchanged.
+- `R13` BrepStudio registers its display config items and format read parameters: interactive open prompts only for
+  B-rep formats with current config defaults pre-filled, accepted values apply to that document only and are not
+  written back to config, cancel/refusal installs nothing, non-interactive/programmatic opens use defaults,
+  invalid stored config falls back to the tessellation defaults, and edit/reload keep the document's stored options
+  (reload never re-reads config or prompts).
 
 ### 5.3 Invariants (N#)
 
@@ -761,6 +836,11 @@ Full signatures live in the owning headers when implemented; this table records 
 - `N9` `modify_face`/`offsetFace` is a one-planar-face signed normal translation with backend coplanar-face
   unification; it is not an arbitrary surface/body replacement (`BS8`), and its rebuilt faces/edges are defined only
   by the returned `ElementMap`, never by old ordinals or face counts.
+- `N10` A document's tessellation options are fixed at open and carried by its payload/document: every later edit
+  re-projection, cache lookup and reload uses the same options; changing config affects the next open only, and
+  undo/redo snapshots carry no options because no current operation changes them.
+- `N11` `TessellationOptions::angle` and the product config/dialog/read parameter `angle` are radians everywhere; the
+  product does not expose a second degree spelling.
 
 ## 6. Caveats and Traps
 
@@ -837,6 +917,17 @@ Full signatures live in the owning headers when implemented; this table records 
   declare edit commands `LongRunning` and use the shared progress/worker/commit bridge; make the cache borrow safe
   with its internal lock and never mutate document state from the worker (2.3, `C9`, `R12`).
 
+### 6.9 P9 Display precision silently switches after an edit or reload
+
+- **How it fails**: the open read uses the chosen deflection/angle, but edit re-projection or reload falls back to
+  `brepDisplayOptions()` or re-reads the current config, so a later face edit or reload changes the triangle count
+  and screen appearance of a document the user did not re-open.
+- **How to detect it**: compare `BrepDocument::tessellationOptions()` with the payload options and the config after
+  config change/reload; triangle counts change after an edit with the same body geometry or after reload.
+- **How to prevent it**: `BrepDocumentPayload` carries the options used for its projection, the opener passes them
+  into `BrepDocument`, reload resolves `document->tessellationOptions()` through the format read (2.11, `N10`);
+  tests assert edit/reload preserve options and config changes do not touch the open document.
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -852,6 +943,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | D9 | Run B-rep edits/projections synchronously on the application thread | UI cannot paint progress or receive Cancel during a long backend operation (`G3`, `G10`) | `../decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md` |
 | D10 | Let a worker mutate `BrepDocument`/history or commit without a revision guard | A stale result could overwrite a newer edit/undo/reload and document mutations would race the view (`G4`, `G11`, `G14`) | `../decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md` |
 | D11 | Add an arbitrary `replace_face`/`replaceFaces` operation before a replacement input exists | No consumer can name a surface/body replacement; invents an unused stitching/replacement contract (`G8`) | `../decisions/ADR-2026-12-27-brep-face-offset-is-a-normal-offset-edit.md` |
+| D12 | Read config inside every edit/reload or re-read config from the format callback instead of pinning options on the document | A config change would silently re-tessellate an open document, changing appearance/triangle count without a user action; the dialog's accepted values could disagree with later edits (`G1`, `G4`, `G14`). The document payload/document carries the chosen options (2.11, `N10`). | — |
 
 ## 8. Tests and Acceptance
 
@@ -868,6 +960,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | T9 | Derived mesh export covers all/visible/selected occurrence/body/face scopes, per-occurrence face selection of a shared part, additive selected scopes, STL writing, command selection mapping and Export Backstage page; edge-only selection and a source/display mismatch are refused | `BrepStudioKitTest.BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries`, `BrepStudioKitTest.BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree`, `BrepStudioKitTest.BuildMeshExportModelSelectedBodyExportsOnlyThatBody`, `BrepStudioKitTest.BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart`, `BrepStudioKitTest.BuildMeshExportModelSelectedScopesCombineAdditively`, `BrepStudioKitTest.BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants`, `BrepStudioKitTest.BuildMeshExportModelRefusesEmptyAndInvalidSelections`, `BrepStudioKitTest.BuildMeshExportModelRefusesMismatchedSourceAndDisplay`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`, `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, `BrepStudioBackstageTest.*` |
 | T10 | Console front end and standalone convert action: version/list session commands, generated action usage/help, STEP->STL by extension, explicit `--format` override, invalid encoding/no-format caller errors write nothing, a stopped kit run writes nothing; convert is not a session command | `brepstudio_cli_version`, `brepstudio_cli_list_commands`, `brepstudio_cli_convert_usage`, `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFileDefaultsFormatToOutputExtensionAndWritesMesh`, `BrepStudioKitTest.ConvertBrepFileHonoursExplicitFormatAndResolvesUnknownExtension`, `BrepStudioKitTest.ConvertBrepFileRefusesMissingPathsUnknownFormatAndUnreadableInput`, `BrepStudioKitTest.ConvertBrepFileRefusesAStoppedRunBeforeWriting` |
 | T11 | A worker edit request commits only against its original revision; a stale result is refused; a cancelled read/edit maps to Cancelled with the document unchanged; projection progress/cancel reaches kit read/edit | `BrepStudioTest.DocumentEditRequestCommitRefusesStaleRevision`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
+| T12 | Display precision config/read parameters: config defaults seed the prepared declaration/dialog, accepted values apply to that document only (config unchanged), cancel opens nothing, invalid stored config falls back, non-interactive/programmatic opens use defaults, edit/reload keep document options and reload does not prompt or take current config | `BrepStudioTest.DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions`, `BrepStudioTest.ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions`, `OpenDocumentTest.ReadParametersArePromptedAfterFileSelectionAndCancelledCleanly` |
 
 ## 9. Status and Evolution
 
@@ -902,31 +995,40 @@ cancellation, offset-face edits, mesh export scopes and headless conversion. STE
 undo/dirty and the dirty close/quit question are covered by GUI tests and `test_brepio` round-trip cases. MeshStudio's
 single-shape B-rep path was removed on 2026-12-27 (`ADR-2026-12-27-meshstudio-is-mesh-only.md`); B-rep formats,
 source and display are BrepStudio's. Projection progress/cancellation (`BS5`) and planar modify-face (F6) are
-landed; arbitrary replace-face remains backlog `BS8`.
+landed; arbitrary replace-face remains backlog `BS8`. Configurable display tessellation precision (config-backed
+defaults, per-open read parameters/dialog, document-pinned options; F9/2.11) is landed through the framework read
+parameters (`appfw-format-read-parameters.md`), with `BrepStudioTest.DisplayPrecisionConfigFeedsReadParametersAndDocumentOptions`
+and `BrepStudioTest.ConfigDefaultsReachPreparedReadParametersAndReloadKeepsDocumentOptions` covering config defaults,
+payload/document options, edit/reload pinning.
 
 ### 9.2 Known Gaps and Backlog
 
-- Remaining gaps: arbitrary replace-face by a named surface/body (`BS8`); planar modify-face, worker progress/cancel
-  and the bounded thread-safe cache are landed. Derived mesh export and STEP save/close are landed.
+- Remaining gaps: arbitrary replace-face by a named surface/body (`BS8`); planar modify-face, worker progress/cancel,
+  the bounded thread-safe cache and configurable display tessellation precision (F9 `/ 2.11`) are landed. Derived
+  mesh export and STEP save/close are landed.
 - Trigger-gated follow-ups are in `../backlog/brepstudio.md`: per-instance unique copy (`BS3`), boolean/body merge
   (`BS4`), XCAF colors/materials (`BS6`), 3D box selection/hover preselection (`BS7`), replace face (`BS8`).
 - Existing `brep.md` backlog remains the home for booleans/sewing and vertex elements.
 
 ### 9.3 Compatibility and Migration
 
-MeshStudio keeps its mesh-only `MeshDocument`, view and generic model contracts (topology-map sidecar and B-rep
-modules removed, `MESHSTUDIO_KIT_ABI_VERSION` 5u; `ADR-2026-12-27-meshstudio-is-mesh-only.md`); BrepStudio adds its
-own document type and view without a dependency between the two product plugins. BrepStudio's selection vocabulary is pre-release: `SelectionDomain`/`SelectionMode` with framework
+Configurable display tessellation precision (2.11, F9) landed: `BrepDocumentPayload` gained the projection options and
+`BREPSTUDIO_KIT_ABI_VERSION` moved from 2u to 3u; the `step`/`iges`/`brep` format registrations declare `deflection` /
+`angle` read parameters, and messages/panels read the same options. Plugin format registrations were updated for the
+framework read-parameter signature (`appfw-format-read-parameters.md` 9.3). MeshStudio keeps its mesh-only
+`MeshDocument`, view and generic model contracts (topology-map sidecar and B-rep modules removed,
+`MESHSTUDIO_KIT_ABI_VERSION` 5u; `ADR-2026-12-27-meshstudio-is-mesh-only.md`); BrepStudio adds its own document type
+and view without a dependency between the two product plugins. BrepStudio's selection vocabulary is pre-release: `SelectionDomain`/`SelectionMode` with framework
 `appfw::SelectionDomainState`/`SelectionSet`/`SelectionChange`, multiple occurrence paths (`selectedOccurrences()`),
 `BrepSelection::selection()` and one `selectionChanged` signal; element
 storage remains addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`, and BrepStudio imports
 `brep::PlacedBody`/`ElementAddress` (`brep-source.md` 9.3) instead of defining product-local owner/address types. The
 bounded `TessellationCache` keeps the same projection answers with a default capacity of 64 body revisions and is
 now internally synchronized. The `brep` source/tessellation/cache/progress additions are additive
-(`brep-source.md` 9.3); the kit commits source edits through `brep::AssemblyEdit`, and
-`BREPSTUDIO_KIT_ABI_VERSION` remains 2u because `AssemblyEditResult`/`deleteFacesInAssembly()` keep their signatures
-and layouts while `offsetFaceInAssembly()` and the progress overloads add functions/symbols; the additive
-`Export.hpp` types/functions and `Operations.hpp` conversion types/functions change no existing layout. The plugin's
+(`brep-source.md` 9.3); the kit commits source edits through `brep::AssemblyEdit`, and kit ABI 3u adds the
+`BrepDocumentPayload::tessellation_options` field (`2.11` / `F9`), while `AssemblyEditResult` / `deleteFacesInAssembly()`
+keep their signatures and layouts and `offsetFaceInAssembly()` / progress overloads add functions/symbols; the
+additive `Export.hpp` types/functions and `Operations.hpp` conversion types/functions change no existing layout. The plugin's
 `LongRunning` edit pipeline and `BrepDocument::editRequest()`/`commitEdit()` split are plugin-private and require
 rebuilding the plugin but change no framework plugin ABI. BrepStudio's `SelectionDomain` adds `Body` (value 5) and
 `SelectionChange` grows from 5 to 6 domains; `Body` is its own exclusive group and the structure panel selects
@@ -966,6 +1068,9 @@ support was removed on 2026-12-27 (`ADR-2026-12-27-meshstudio-is-mesh-only.md`);
 
 ### 10.2 Documents and ADRs
 
+- `appfw-document-model.md` (document identity, formats, open flow).
+- `appfw-format-read-parameters.md` (per-open document format read parameters: declaration, runtime defaults, prompt
+  and canonical values).
 - `brep-source.md` (editable source model, assembly structure, element identity, edit projection).
 - `brep-display.md` (B-rep display foundation and product display boundary).
 - `brep-operations.md` (runtime operations, tessellation, backend capability).

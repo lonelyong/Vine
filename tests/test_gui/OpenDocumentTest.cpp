@@ -5,11 +5,23 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <utility>
 #include <vector>
+
+#include <QApplication>
+#include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QWidget>
 
 #include <vine/Object.hpp>
 #include <vine/String.hpp>
@@ -19,6 +31,7 @@
 #include <vine/appfw/ContentDocument.hpp>
 #include <vine/appfw/DocumentManager.hpp>
 #include <vine/appfw/MainThreadDispatcher.hpp>
+#include <vine/appfw/gui/VisualUserIO.hpp>
 
 #include "commands/OpenDocumentCommand.hpp"
 
@@ -91,7 +104,7 @@ bool registerOpenSourceFormat(vn::appfw::DocumentManager& documents, const char8
     if (suffix != nullptr) {
         format.extensions = { vn::String(suffix) };
     }
-    format.read = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+    format.read = [](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments&, vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
         auto payload   = std::make_unique<OpenSourcePayload>();
         payload->title = source.address;
         return payload;
@@ -301,6 +314,258 @@ TEST(OpenDocumentTest, AnUnknownSuffixANonFileSchemeAndATypeWithoutOpenFlowAreRe
     const vn::appfw::CommandResult unknown_type = runOpen(*app, u8"open_source_absent", {}, u8"file:/tmp/a.abc");
     EXPECT_EQ(vn::appfw::CommandStatus::Failed, unknown_type.status());
     EXPECT_NE(unknown_type.message().find(vn::String(u8"open_source_absent")), vn::String::npos);
+
+    static_cast<void>(commands->unregisterCommand(vn::String(u8"open_document")));
+}
+
+namespace
+{
+
+/// Restores VisualUserIO interactivity when a case changes it.
+class InteractiveGuard {
+  public:
+    explicit InteractiveGuard(vn::appfw::gui::VisualUserIO* io)
+      : io_(io)
+      , previous_(io != nullptr && io->isInteractive())
+    {
+        if (io_ != nullptr) {
+            io_->setNonInteractive(false);
+        }
+    }
+
+    ~InteractiveGuard()
+    {
+        if (io_ != nullptr) {
+            io_->setNonInteractive(!previous_);
+        }
+    }
+
+  private:
+    vn::appfw::gui::VisualUserIO* io_;
+    bool                          previous_;
+};
+
+/// Finds the generated read-parameter form currently shown (its Double rows are two QLineEdit fields).
+QDialog* findParameterDialog()
+{
+    for (QWidget* widget : QApplication::allWidgets()) {
+        auto* dialog = qobject_cast<QDialog*>(widget);
+        if (dialog == nullptr || !dialog->isVisible()) {
+            continue;
+        }
+        if (dialog->findChildren<QLineEdit*>().size() == 2) {
+            return dialog;
+        }
+    }
+    return nullptr;
+}
+
+/// Pumps events and posted calls until @p ready or the timeout expires.
+bool pumpUntilTrue(const std::function<bool()>& ready)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!ready() && std::chrono::steady_clock::now() < deadline) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        if (auto* app = vn::appfw::Application::current(); app != nullptr) {
+            app->mainThreadDispatcher()->deliverPostedCalls();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return ready();
+}
+
+/// Clicks the form's OK button, which runs CommandParameterDialog::confirm().
+void acceptDialog(QDialog* dialog)
+{
+    if (auto* box = dialog->findChild<QDialogButtonBox*>(); box != nullptr) {
+        if (QPushButton* ok = box->button(QDialogButtonBox::Ok); ok != nullptr) {
+            ok->click();
+            return;
+        }
+    }
+    for (QPushButton* button : dialog->findChildren<QPushButton*>()) {
+        if (button->isDefault()) {
+            button->click();
+            return;
+        }
+    }
+    dialog->accept();
+}
+
+/// One format with two optional Double read parameters and typed defaults, recording what its read received.
+struct ReadParameterCalls {
+    double alpha = 0.0;
+    double beta  = 0.0;
+    int    reads = 0;
+};
+
+bool registerReadParameterFormat(vn::appfw::DocumentManager& documents, const char8_t* type_id, const char8_t* name,
+                                const char8_t* suffix, std::shared_ptr<ReadParameterCalls> calls,
+                                const bool required_alpha = false)
+{
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id = type_id;
+    format.name    = name;
+    if (suffix != nullptr) {
+        format.extensions = { vn::String(suffix) };
+    }
+
+    vn::appfw::CommandParameter alpha;
+    alpha.name          = u8"alpha";
+    alpha.kind          = vn::appfw::CommandParameterKind::Double;
+    alpha.required      = required_alpha;
+    if (!required_alpha) {
+        alpha.default_value = vn::appfw::CommandValue(1.0);
+    }
+    vn::appfw::CommandParameter beta;
+    beta.name          = u8"beta";
+    beta.kind          = vn::appfw::CommandParameterKind::Double;
+    beta.default_value = vn::appfw::CommandValue(2.0);
+    format.read_parameters.is_default = true;
+    format.read_parameters.parameters = { alpha, beta };
+    if (!required_alpha) {
+        format.read_defaults = [] {
+            return vn::appfw::CommandArguments::fromValues({
+              { vn::String(u8"alpha"), vn::appfw::CommandValue(1.25) },
+              { vn::String(u8"beta"), vn::appfw::CommandValue(2.25) },
+            });
+        };
+    }
+    format.read = [calls](const vn::appfw::DocumentSource& source, const vn::appfw::CommandArguments& values,
+                          vn::progress::ProgressRange) -> std::unique_ptr<vn::Object> {
+        ++calls->reads;
+        calls->alpha = values.value<double>(u8"alpha").value_or(0.0);
+        calls->beta  = values.value<double>(u8"beta").value_or(0.0);
+        auto payload   = std::make_unique<OpenSourcePayload>();
+        payload->title = source.address;
+        return payload;
+    };
+    return documents.registerFormat(format);
+}
+
+} // namespace
+
+// Interactive open_document: after the source and format resolve, the generated read-parameter form pre-fills the
+// provider defaults; accepting passes those values to the reader, cancelling opens nothing.
+TEST(OpenDocumentTest, ReadParametersArePromptedAfterFileSelectionAndCancelledCleanly)
+{
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(app, nullptr);
+    auto* documents = app->documentManager();
+    auto* commands  = app->commandManager();
+    auto* io        = vn::obj_cast<vn::appfw::gui::VisualUserIO>(app->userIO());
+    ASSERT_NE(documents, nullptr);
+    ASSERT_NE(commands, nullptr);
+    ASSERT_NE(io, nullptr);
+    InteractiveGuard interactive(io);
+
+    constexpr char8_t kType[] = u8"open_read_parameters_prompt";
+    ASSERT_TRUE(registerOpenSourceType(*documents, kType));
+    auto calls = std::make_shared<ReadParameterCalls>();
+    ASSERT_TRUE(registerReadParameterFormat(*documents, kType, u8"paramfmt", u8"oparp", calls));
+    ASSERT_TRUE(registerOpenSourceCommand(*commands));
+
+    const std::filesystem::path path(u8"/tmp/open_parameter_fixture.oparp");
+    const vn::String            input = vn::appfw::sourceText(vn::appfw::fileSource(path));
+
+    std::optional<vn::appfw::CommandResult> result;
+    std::atomic<bool>                       finished{ false };
+    std::thread runner([&] {
+        result = runOpen(*app, {}, {}, input);
+        finished.store(true);
+    });
+
+    QDialog* dialog = nullptr;
+    ASSERT_TRUE(pumpUntilTrue([&] {
+        dialog = findParameterDialog();
+        return dialog != nullptr;
+    })) << "the read-parameter form must appear after the source resolves";
+    const QList<QLineEdit*> fields = dialog->findChildren<QLineEdit*>();
+    ASSERT_EQ(fields.size(), 2);
+    EXPECT_EQ(fields[0]->text(), QStringLiteral("1.25")) << "defaults provider pre-fills the form";
+    EXPECT_EQ(fields[1]->text(), QStringLiteral("2.25"));
+    fields[0]->setText(QStringLiteral("3.5"));
+    fields[1]->setText(QStringLiteral("4.5"));
+    acceptDialog(dialog);
+    ASSERT_TRUE(pumpUntilTrue([&] { return finished.load(); })) << "open_document did not complete";
+    runner.join();
+
+    ASSERT_TRUE(result.has_value());
+    ASSERT_EQ(result->status(), vn::appfw::CommandStatus::Success) << result->message().as_std_str();
+    EXPECT_EQ(calls->reads, 1);
+    EXPECT_DOUBLE_EQ(calls->alpha, 3.5) << "the accepted dialog values are what the reader receives";
+    EXPECT_DOUBLE_EQ(calls->beta, 4.5);
+    vn::appfw::Document* document = documents->current();
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(documents->close(document).isClosed());
+    EXPECT_EQ(documents->current(), nullptr);
+
+    // A second open cancelled at the parameter form installs no document and never calls the reader.
+    finished.store(false);
+    std::thread cancelled_runner([&] {
+        result = runOpen(*app, {}, {}, input);
+        finished.store(true);
+    });
+    dialog = nullptr;
+    ASSERT_TRUE(pumpUntilTrue([&] {
+        dialog = findParameterDialog();
+        return dialog != nullptr;
+    }));
+    dialog->reject();
+    ASSERT_TRUE(pumpUntilTrue([&] { return finished.load(); }));
+    cancelled_runner.join();
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->status(), vn::appfw::CommandStatus::Cancelled);
+    EXPECT_EQ(calls->reads, 1) << "a cancelled prompt must not read";
+    EXPECT_EQ(documents->current(), nullptr);
+
+    static_cast<void>(commands->unregisterCommand(vn::String(u8"open_document")));
+}
+
+// A non-interactive host does not ask: optional defaults resolve silently, while a missing required parameter refuses
+// before the reader runs.
+TEST(OpenDocumentTest, NonInteractiveOpenUsesReadDefaultsWithoutPrompting)
+{
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(app, nullptr);
+    auto* documents = app->documentManager();
+    auto* commands  = app->commandManager();
+    auto* io        = vn::obj_cast<vn::appfw::gui::VisualUserIO>(app->userIO());
+    ASSERT_NE(documents, nullptr);
+    ASSERT_NE(commands, nullptr);
+    ASSERT_NE(io, nullptr);
+    InteractiveGuard interactive(io);
+    io->setNonInteractive(true);
+
+    constexpr char8_t kType[] = u8"open_read_parameters_noninteractive";
+    ASSERT_TRUE(registerOpenSourceType(*documents, kType));
+    auto calls = std::make_shared<ReadParameterCalls>();
+    ASSERT_TRUE(registerReadParameterFormat(*documents, kType, u8"quietfmt", u8"oqet", calls));
+    ASSERT_TRUE(registerOpenSourceCommand(*commands));
+
+    const std::filesystem::path path(u8"/tmp/open_parameter_noninteractive.oqet");
+    const vn::String            input = vn::appfw::sourceText(vn::appfw::fileSource(path));
+    const vn::appfw::CommandResult result = runOpen(*app, {}, {}, input);
+    ASSERT_EQ(vn::appfw::CommandStatus::Success, result.status()) << result.message().as_std_str();
+    EXPECT_EQ(calls->reads, 1);
+    EXPECT_DOUBLE_EQ(calls->alpha, 1.25);
+    EXPECT_DOUBLE_EQ(calls->beta, 2.25);
+    EXPECT_EQ(findParameterDialog(), nullptr) << "a non-interactive host never shows the form";
+    vn::appfw::Document* document = documents->current();
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(documents->close(document).isClosed());
+
+    // A required parameter with no default refuses in a non-interactive host before any read runs.
+    constexpr char8_t kRequiredType[] = u8"open_read_parameters_required";
+    ASSERT_TRUE(registerOpenSourceType(*documents, kRequiredType));
+    auto required_calls = std::make_shared<ReadParameterCalls>();
+    ASSERT_TRUE(registerReadParameterFormat(*documents, kRequiredType, u8"reqfmt", u8"oqer", required_calls, true));
+    const vn::appfw::CommandResult refused =
+      runOpen(*app, {}, {}, vn::appfw::sourceText(vn::appfw::fileSource(std::filesystem::path(u8"/tmp/open_required.oqer"))));
+    EXPECT_EQ(vn::appfw::CommandStatus::Failed, refused.status());
+    EXPECT_NE(refused.message().find(vn::String(u8"--alpha")), vn::String::npos);
+    EXPECT_EQ(required_calls->reads, 0);
+    EXPECT_EQ(documents->current(), nullptr);
 
     static_cast<void>(commands->unregisterCommand(vn::String(u8"open_document")));
 }
