@@ -540,6 +540,10 @@
         <translation>显示正在运行的任务</translation>
     </message>
     <message>
+        <source>What a click selects</source>
+        <translation>单击选择的对象</translation>
+    </message>
+    <message>
         <source>Stage</source>
         <translation>阶段</translation>
     </message>

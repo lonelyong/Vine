@@ -19,6 +19,7 @@ class DocumentViewRegistry;
 class CommandInputFormRegistry;
 class CentralDocumentHost;
 class ProgressPresenter;
+class StatusBarItem;
 class WindowBackgroundRule;
 
 struct GuiApplicationData : public ApplicationData {
@@ -32,13 +33,18 @@ struct GuiApplicationData : public ApplicationData {
      */
     ~GuiApplicationData() override;
 
-    /// The main window: created by the constructor, shown by startupEnd(). Declared FIRST so it is destroyed LAST of
-    /// the widgets below - the document host hands the central slot back through this window's dock manager.
-    std::unique_ptr<MainWindow> main_window;
+    /// Owns the progress presenter wrapper until after the main window and its status bar are destroyed (declared
+    /// before them so destruction releases the item wrapper first, then the presenter wrapper). Exposed borrowed
+    /// through GuiApplication::progressPresenter().
+    std::unique_ptr<ProgressPresenter> progress_presenter_owner;
 
-    /// The status bar's progress presenter; BORROWED (the native widget belongs to the status bar, and the wrapper
-    /// destroys itself with that widget), exposed through GuiApplication::progressPresenter().
-    ProgressPresenter* progress_presenter = nullptr;
+    /// Owns the registered progress item wrapper for the same reason; its native container is the status bar's.
+    std::unique_ptr<StatusBarItem> progress_item_owner;
+
+    /// The main window: created by the constructor, shown by startupEnd(). Declared AFTER the progress wrappers so it is
+    /// destroyed BEFORE them - the progress item and presenter wrappers outlive the status bar that owned their native
+    /// widgets, and the document host hands the central slot back through this window's dock manager.
+    std::unique_ptr<MainWindow> main_window;
 
     /// Which view presents which document type. GUI-only: a view is a UIElement, so a headless run has no views at all.
     std::unique_ptr<DocumentViewRegistry> view_registry;

@@ -257,14 +257,15 @@ src/apps/<id>/
 | Dock panel | panel id (`<product>.dock.<name>`) | `DockPanelManager::createPanel` / `addPanel` on the window (a duplicate id, a missing window or an area that is not one side is refused) | `Widgets` | `removePanel` (a closing panel may veto), otherwise the window |
 | Ribbon tab | tab id (`<product>.tab.<name>`) | `RibbonBar` placement by id and role | `Widgets` | process lifetime |
 | Backstage page | role + provider id (`<product>`) | `Backstage::addPage` / `addItem` | `Widgets` | `removePages(provider)` at unload |
+| Status bar item | item id (`<product>.statusbar.<name>`) with role, side, provider (`<product>`) and one content `Control`; the framework's `SelectionDomains` ability feeds the shared selection presenter | `StatusBar::addItem(StatusBarItem*, placement)` on the window (`appfw-status-bar.md` 2.2-2.6); views that switch selection domains derive `gui::SelectionDomains` (`appfw-selection.md` 2.10) | `Widgets` | `removeItems(provider)` / `removeItem(item)` at unload, then delete item and content wrappers |
 | Settings | item key | `ConfigRegistry::addItem` | every host | `removeItemsForPlugin(owner)` |
 | Translation catalogue | context id | `vn_add_translations` at build; the loader installs it before `load()` | every host | the loader, with the plugin |
 
 - **Load order**: the document surface first (type, then openers, then commands), then the widget contributions under
-  `Widgets` (view under `Render`, then panels, ribbon and Backstage). The order is a dependency, not a style: a ribbon
-  button and a Backstage entry bind a command name, and an opener names a type id, so both must exist before the surface
-  that names them is built. A console host stops after the surface and reaches the same commands through
-  `CommandManager`.
+  `Widgets` (view under `Render`, then panels, ribbon, Backstage and status bar items). The order is a dependency, not
+  a style: a ribbon button and a Backstage entry bind a command name, and an opener names a type id, so both must exist
+  before the surface that names them is built. A console host stops after the surface and reaches the same commands
+  through `CommandManager`.
 - **Why**: `G1` - one extension point per concept, keyed by the identity a reader already names; `G4` - adding a command,
   panel, page or format is a registration, not a new callback shape on the core; `G9` - the next format, operation or
   surface lands beside the existing ones without editing the shell.
@@ -502,8 +503,10 @@ states only what every product has, so one product's vocabulary never becomes pa
   close (`M5`) land, and a product that has not landed it states the same gap (2.8, `P6`).
 - `C13` A plugin's `load()` registers the document surface (type, then openers, then commands) before any widget
   contribution, and passes the window it resolved to the installers; an installer does not look the window up again.
-- `C14` A product-owned contribution id carries the product id (`<product>.tab.<name>`, `<product>.dock.<name>`, the
-  Backstage provider `<product>`); a command name is the CLI grammar and stays unprefixed.
+- `C14` A product-owned contribution id carries the product id (`<product>.tab.<name>`, `<product>.dock.<name>`,
+  `<product>.statusbar.<name>`, the Backstage provider `<product>`); a command name is the CLI grammar and stays
+  unprefixed. A status bar item also sets its `provider` to the contributor id so unload withdraws it by
+  `removeItems(provider)`, and its `role`/`side` are declared before `addItem()` (`appfw-status-bar.md` 2.2-2.6).
 
 ### 5.2 Requirements
 

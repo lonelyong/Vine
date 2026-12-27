@@ -216,10 +216,6 @@
         <translation>节点</translation>
     </message>
     <message>
-        <source>What a click selects (keys 1-2)</source>
-        <translation>点击选中的对象（按键 1-2）</translation>
-    </message>
-    <message>
         <source>triangle selected</source>
         <translation>个三角形已选</translation>
     </message>

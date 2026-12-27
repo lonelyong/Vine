@@ -12,6 +12,7 @@ class ConsoleLogRouter;
 class NavigationPreferenceLink;
 class RecentPage;
 class FilePages;
+class SelectionStatusPresenter;
 
 /**
  * @brief The product's base application: the standard command catalogue, the standard UI and the startup beats.
@@ -80,6 +81,9 @@ class AppShellPlugin : public vn::appfw::Plugin {
 
     /// The Backstage "Open" and "Save" pages: built from the registered document types and rebuilt when one is added.
     std::unique_ptr<FilePages> file_pages_;
+
+    /// The shared status-bar selection-domain picker following the current view; withdrawn on unload.
+    std::unique_ptr<SelectionStatusPresenter> selection_presenter_;
 
     /// Whether the shell registered the `create_document` input form (the type picker); removed on unload.
     bool create_document_form_registered_{ false };

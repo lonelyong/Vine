@@ -19,6 +19,7 @@
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/ProgressPresenter.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/StatusBar.hpp>
 #include <vine/appfw/gui/VisualUserIO.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/logging/Log.hpp>
@@ -30,6 +31,7 @@
 #include "NavigationPreference.hpp"
 #include "OpenDocumentForm.hpp"
 #include "RecentPage.hpp"
+#include "SelectionStatusPresenter.hpp"
 
 namespace
 {
@@ -132,6 +134,7 @@ vn::async::Task<void> AppShellPlugin::load(vn::appfw::PluginLoadContext* context
     }
     buildAppShellRibbon(wnd, app->commandPolicy());
     buildAppShellBackstage(wnd, app->commandPolicy());
+    selection_presenter_ = std::make_unique<SelectionStatusPresenter>(*wnd);
     recent_page_ = std::make_unique<RecentPage>();
     recent_page_->install(*wnd, app->commandPolicy());
     if (auto* documents = app->documentManager(); documents != nullptr) {
@@ -245,8 +248,15 @@ void AppShellPlugin::unload(vn::appfw::PluginLoadContext* context)
         }
     }
 
-    // The Backstage pages hold this plugin's ribbon actions: withdraw them with the plugin, so a reload adds
-    // its own instead of finding pages that point at actions it no longer owns.
+    // Withdraw the shell's status items before releasing the presenter's wrappers, then do the same for the
+    // Backstage pages whose ribbon actions belong to this module.
+    if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
+        if (auto* status = wnd->statusBar(); status != nullptr) {
+            static_cast<void>(status->removeItems(u8"app_shell"));
+        }
+    }
+    selection_presenter_.reset();
+
     file_pages_.reset();
     recent_page_.reset();
     if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {

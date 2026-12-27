@@ -104,6 +104,14 @@
         <translation>面</translation>
     </message>
     <message>
+        <source>Vertex</source>
+        <translation>顶点</translation>
+    </message>
+    <message>
+        <source>Shell</source>
+        <translation>壳面</translation>
+    </message>
+    <message>
         <source>Frame</source>
         <translation>对准</translation>
     </message>
@@ -202,10 +210,6 @@
     <message>
         <source>Undo the last B-rep edit</source>
         <translation>撤销上一次 B-Rep 编辑</translation>
-    </message>
-    <message>
-        <source>What a click selects (keys 1-4; Shift adds, Ctrl toggles, Ctrl+Shift removes)</source>
-        <translation>单击选择的对象（按键 1-4；Shift 追加，Ctrl 切换，Ctrl+Shift 移除）</translation>
     </message>
     <message>
         <source>— (nothing selected)</source>

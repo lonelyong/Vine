@@ -1,6 +1,6 @@
 # appfw's document model
 
-> **Status**: current (the document-format registry 2.12 / F10 landed 2026-12-22; the save-as origin event and dispatch lifetime revised 2026-12-24 as plugin ABI 51u; the current-document window title and source/path command fields landed 2026-12-27)
+> **Status**: current (the document-format registry 2.12 / F10 landed 2026-12-22; the save-as origin event and dispatch lifetime revised 2026-12-24 as plugin ABI 51u; the current-document window title and source/path command fields landed 2026-12-27; the current-view announcement F11 landed 2026-12-27 in plugin ABI 53u)
 > **Last verified**: 2026-12-27
 > **Scope**: document identity and lifetime, document source and storage media, document formats, opening and saving, type metadata, the view layer and the central client area.
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `DocumentView.hpp`, `UserIO.hpp`, `CommandDeclaration.hpp`, `tests/test_appfw` / `tests/test_gui`.
@@ -476,6 +476,32 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   title is re-read on `current_changed` and `saved_as` only: a type whose title changes for another reason
   announces it through no framework event yet (`G8`).
 
+### 2.15 The current view is announced after the host has synced it (G1, G4, G11)
+
+- **What**: `CentralDocumentHost` exposes `Event<CentralDocumentHost, CurrentViewEventArgs> currentViewChanged`
+  (`CurrentViewEventArgs::view()` returns the view borrowed, `nullptr` when there is none). It emits once per actual
+  change of the host's current view identity, from the one sync path after `syncToCurrentDocument()` has resolved
+  (and lazily created) the view, deactivated the previous view, activated the new one and assigned its own
+  `current_view`; the event therefore always carries the view `currentView()` answers. It fires on `current_changed`
+  when the view identity changes and on the host's `closed`-driven replacement switch; it does not fire before a
+  subscriber can exist (the constructor's initial sync establishes the view and `currentView()` answers it), and it
+  does not fire on `saved_as`, on content changes, or when floating/docking keeps the same current view. The event is
+  not replayed: a consumer connects and reads `currentView()` once for the initial state. A view handed out is valid
+  until its document closes (`closed`); closing the current document produces `current_changed(nullptr)` and this
+  event with null before `closed` destroys the view, so a consumer that releases its view connections on every
+  announcement never holds a destroyed view.
+- **Why**: `G1`, `G4` - the host already derives the current view in one place; a status surface or panel that follows
+  the current document needs that derived answer, not a second walk of the layout or a `findView()` call that
+  depends on being subscribed after the host's `current_changed` handler. The lazy view creation is exactly what
+  makes handler order observable: a subscriber connected before the host sees `current_changed` before the view
+  exists, and `appfw-status-bar.md`'s registered items (including framework-owned ones created in
+  `GuiApplication::createWindows()`) can connect before the host is built. One announcement after the sync removes
+  that order contract (`G11`); the no-replay rule plus one initial read removes the opposite order assumption for a
+  subscriber built after the host.
+- **Boundary**: the host still owns view creation and activation; the event is a notification, not a request. It
+  carries no selection/domain state and does not change `Widgets`/headless behaviour (a headless host has no
+  `CentralDocumentHost`). Producers of view state keep their own signals; consumers rebind on the announced view.
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -492,6 +518,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | F8 | Saving as | `save_document_as` offers the type's writable file formats as the dialog's named type list, resolves the picked path's suffix to a writable format and calls `saveAs()`, which records source + format only on success | landed (F10) |
 | F9 | Source text and the Source parameter | `sourceText()` / `sourceFromText()`, `CommandParameterKind::Source`, `UserIO::askSourceAsync()` (the file picker as the base implementation) | landed |
 | F10 | Document formats | a format registered per document type carries its codec (`read` source -> payload; `write` content payload -> source) and file-suffix hints; the readable formats are the type's open door (`can_open`), the writable ones its save facts; the framework's `open_document` flow and the save-as dialog offer them | landed (2026-12-22, plugin ABI 47u) |
+| F11 | Current-view announcement | `CentralDocumentHost::currentViewChanged` fires once after the host syncs a changed current view, carrying the synced view or null; not replayed (consumers read `currentView()` once) | landed |
 
 ### 3.1.1 F1 Document semantics
 
@@ -727,6 +754,26 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   or `open_document` with `type` + `format`, not the suffix flow; a recent entry whose recorded format no longer
   answers a readable codec is not offered (no suffix fallback) - opening the file again records its current format.
 
+### 3.1.11 F11 Current-view announcement
+
+- **Behaviour**: `CentralDocumentHost::currentViewChanged` (`Event<CentralDocumentHost, CurrentViewEventArgs>`,
+  `view()` borrowed or null) is emitted from the host's one sync path after the current view has been resolved, the
+  previous view deactivated, the new view activated and the host's `current_view` assigned. It fires for document
+  open/switch/close/replacement when the view identity changes, carries the new view borrowed (null when none), and
+  stays silent for `saved_as`, content changes, floating/docking with an unchanged view and the constructor's
+  initial sync. The event is not replayed: a consumer connects and reads `currentView()` once for the initial state.
+  A subscriber can immediately bind the announced view's own signals and read its current state. Closing the
+  current document announces null from `current_changed(nullptr)` before `closed` destroys the view.
+- **Constraints** (C5, C7): one event per actual view switch; borrowed pointer; no state or selection knowledge in
+  the host; the announced view always equals `currentView()`.
+- **Requirements** (R18): a consumer of the current view does not depend on subscription order relative to the
+  host's `current_changed` handler and never receives a view before it exists; it reads `currentView()` once after
+  connecting because the event does not replay an already-synced view.
+- **Acceptance** (T20): `DocumentViewTest.CurrentViewChangeIsAnnouncedAfterTheViewIsSynced`.
+- **Caveat** (N17): the announced view is borrowed and dies with its document's `closed`; a subscriber disconnects
+  its view connections on the next announcement or before deleting its widget, and must read `currentView()` for
+  the initial state (the constructor's sync emits no event).
+
 ## 4. Public Interface
 
 ### 4.1 core
@@ -768,6 +815,8 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | `DocumentView` | `document()` / `content()` / `activate()` / `deactivate()` | instantiated per document |
 | `DocumentViewRegistry` | type_id → factory | a duplicate / empty id / empty factory is refused |
 | `CentralDocumentHost` | the central page container + the tab bar | one current, tab / central content / active view / window title agreeing; the contract is in the header |
+| `CentralDocumentHost::currentViewChanged` | `Event<CentralDocumentHost, CurrentViewEventArgs>` whose `view()` carries the newly synced current view (borrowed, null when none) | emitted once after sync on an actual view change; not replayed — consumers read `currentView()` once after connecting and bind view signals on the announcement |
+| `CurrentViewEventArgs` | `DocumentView* view() const`: the newly synced current view, borrowed, or `nullptr` when there is no current document / no view; valid only while the document stays open | emitted payload of `currentViewChanged` |
 | `MainWindow::setDocumentTitle()` / `documentTitle()` | sets the document title this window presents, or clears it; the title is `<document title> — <application name>`, or the application name alone | non-virtual, source-compatible addition (`2.14`); `CentralDocumentHost` sets it from the current document |
 | `MainWindow::centralDocumentHost()` | the host that adopted this window when it installed its central area, or null before | the one answer to "which host presents this window's documents"; `GuiApplication::centralDocumentHost()` answers the host the application built (the same object once installed), not the window's current state |
 | `documentCount()` / `documentAt(i)` | a projection of the open set (one tab per document) | order = the order after opening or dragging |
@@ -817,6 +866,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | R15 | `canSave(document)` is true exactly when `document.format()` names a writable format of its type and `document.source()` is valid; `save()` writes through that format at that source and refuses otherwise; `saveAs()` requires a writable format of the document's type; both call the type's `content` callback and the format's `write`, record source + format (save-as, through `Document::recordOrigin()`) and call `Document::markSaved()` only on a successful write; a successful `saveAs()` then fires `saved_as`, and a failed one fires nothing. |
 | R16 | The ordinary open flow reaches a registered format: `open_document` (`type` optional, `input` optional, `format` optional named only) selects the format through `readerForOpen()` - a named `format` with `type` skips the suffix and hands the source to the format's `read` (any scheme), otherwise a `file` source's suffix resolves (app-wide when `type` is absent, type-scoped when it is named). It asks with `SourceReadOptions.filters = openFilters()` of the same scope (app-wide, one type, or the named format's suffixes), reads on a worker and installs through `openFormatPayload(reader, ...)`, and refuses a source it cannot resolve with a sentence (unknown suffix: the readable suffixes; non-`file` scheme without `format`: the scheme and the `--format` remedy); `FilePages`'s Open page is one file-first entry (`open_document` with no values), the shell's `OpenDocumentForm` presents the file picker with the app-wide filters, and the Recent page lists an entry only when `readerForOpen()` answers a reader (reopening with the entry's recorded `format`, when it has one). |
 | R17 | `save_document_as` offers the type's writable formats as `FileReadOptions.filters` (the recorded format first), resolves the picked path with `writableFormatForPath()` and calls `saveAs()` with that format; an empty candidate list answers `NotApplicable`, and a suffix that names no writable format is refused before anything is written. |
+| R18 | A view-following consumer reads `currentView()` once after connecting for the initial state (the event is not replayed) and then binds the current view from `CentralDocumentHost::currentViewChanged` after the host synced it; it never depends on being subscribed after the host's `DocumentManager::current_changed` handler and never receives an unbuilt view. |
 
 ### 5.3 Invariants (N#)
 
@@ -838,6 +888,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | N14 | A format's `write` receives the type's content payload, never the `Document`; a registered writable format implies the type registered a `content` callback, and a `content` callback that returns nullptr refuses the save. |
 | N15 | The file flow resolves an open request through `readerForOpen()` (a named format first, else a `file` source's path suffix - app-wide or type-scoped; `open_document`, the Recent page and the reloaders all ask it - `reload_document` with the document's recorded `format()`, so a document opened through an explicit format reloads through that codec, and a recorded format that no longer answers a readable codec resolves to nothing rather than falling back to the suffix). A readable format with no suffix list and a non-`file` scheme are reached by NAME - `openFormat()`, or `open_document` with `type` + `format` - never by guessing a format, and a payload already in memory (no source) is opened through `open(payload)`. |
 | N16 | `write` is run only by the manager: `save()` / `saveAs()` run it on the application thread, between the type's `content` callback and the origin record + `Document::markSaved()`; no caller receives the write callback. |
+| N17 | `CentralDocumentHost::currentViewChanged` fires at most once per actual current-view switch, always carries the view `currentView()` answers (null when none), is not emitted by the constructor's sync and is never replayed; its pointer is borrowed and valid only while the document is open; a current document's close announces null before `closed` destroys the view. |
 
 ## 6. Caveats and Traps
 
@@ -987,6 +1038,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | T17 | the open door is a format fact: `DocumentTypeInfo.can_open` follows the readable formats and `open_entry` is gone from `DocumentTypeRegistration` | `DocumentFormatTest.CanOpenFollowsTheReadableFormats` |
 | T18 | the file flow: app-wide and type-scoped open/save filters follow the readable/writable formats with a file suffix (recorded format first for a save; app-wide in registry order), the named-format filter carries only that format's suffixes, a `file` source or picked path resolves by its suffix (app-wide names the type, type-scoped guards it), `readerForOpen()` resolves one open request (named format first, any scheme; otherwise the file suffix; a named format that does not resolve does not fall back), and suffix texts name the same constraints | `DocumentFileFlowTest.FiltersFollowTheFormatsAndCapabilities`, `DocumentFileFlowTest.SourceAndPathResolutionUseTheFileSuffix`, `DocumentFileFlowTest.GlobalFiltersAndReaderFollowEveryType`, `DocumentFileFlowTest.ReaderForOpenPrefersANamedFormatAndOtherwiseReadsTheFileSuffix` |
 | T19 | a document closed during an event dispatch stays alive for the rest of that dispatch; `setCurrent` reports false when a handler closed or replaced the selected document | `DocumentTest.ADocumentClosedDuringOpenedStaysAliveForTheRestOfTheDispatch`, `DocumentTest.ACurrentChangedHandlerClosingTheSelectedDocumentIsReported` |
+| T20 | the host announces a changed current view once after syncing it (open, switch, close, replacement; silent for `saved_as`, unchanged floating state and initial construction), never replays it (the initial state is `currentView()`), announces null before `closed` destroys a closing current view, and a subscriber with no ordering assumption receives the resolved view or null | `DocumentViewTest.CurrentViewChangeIsAnnouncedAfterTheViewIsSynced` |
 
 ## 9. Status and Evolution
 
@@ -1057,6 +1109,11 @@ and has `CentralDocumentHost` derive the title from `Document::title()` on const
 `saved_as`; no class layout or vtable changes. The shell's document rows add `source` and file `path` fields in
 `app-vntest-cli.md` (`documentRowShape()` / `documentRowValue()`), which is a command output schema change, not a
 plugin ABI change.
+
+The current-view announcement (2.15, F11) landed in `VN_APPFW_PLUGIN_ABI_VERSION` 53u together with the
+`SelectionDomains` ability (`appfw-selection.md` 9.3). It adds `CentralDocumentHost::currentViewChanged`,
+`CurrentViewEventArgs` and the host's emitted event to the gui SDK; `CentralDocumentHost` gains an event member and
+new ABI surface, so every plugin is rebuilt.
 
 The source-facts refactor changes the `DocumentTypeRegistration` and `DocumentTypeInfo` layouts, adds
 `DocumentOpenerInfo` / `DocumentManager::openers()`, `sourceText()` / `sourceFromText()`,

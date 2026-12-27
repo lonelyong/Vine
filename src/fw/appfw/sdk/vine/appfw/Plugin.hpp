@@ -353,6 +353,14 @@
  * else the file suffix, with no suffix fallback for a recorded format that no longer resolves). The two struct layouts
  * changed, so every plugin is rebuilt.
  *
+ * 53u: the status bar becomes a registered-item surface and views expose their selection domains as an ability.
+ * `StatusBarItem` (`StatusBarItem.hpp`), `StatusBarPlacement` / `StatusBarPlaceResult` / `StatusBarPlaceStatus`
+ * (`StatusBarPlacement.hpp`), `SelectionDomains` / `SelectionDomainOption` (`SelectionDomains.hpp`),
+ * `CurrentViewEventArgs` and `CentralDocumentHost::currentViewChanged` are added; `StatusBar` replaces its raw
+ * `Control*` overloads with item/placement/query/visibility/provider APIs, and `StatusBarSide` plus the new
+ * `StatusBarItemRole` live in `Gui.hpp`. The new cross-plugin vtables/events and changed public layouts mean every
+ * plugin is rebuilt. Command registrars (`VN_DECLARE_COMMAND` / `VN_DECLARE_COMMAND_ALIAS`) are module-local so two
+ * mapped copies of one plugin cannot share a GNU-unique initialization guard and leave a loaded copy with no commands.
  * 52u: `PipelineRecipe` gains an optional forward-only `transparent` scene so a host can drive the built-in
  * transparent content path from `ViewerOptions`; the struct layout changed, so every plugin is rebuilt.
  * 51u: the manager announces the origin a save-as established and keeps a document closed during an event dispatch
@@ -373,7 +381,7 @@
  * loading it, exactly as before - so no plugin has to be rebuilt for it, and it
  * changed no entry point.
  */
-#define VN_APPFW_PLUGIN_ABI_VERSION 52u
+#define VN_APPFW_PLUGIN_ABI_VERSION 53u
 
 VN_APPFW_NS_BEGIN
 

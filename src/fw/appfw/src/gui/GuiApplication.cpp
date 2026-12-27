@@ -28,6 +28,7 @@
 #include <vine/appfw/gui/ProgressPresenter.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
 #include <vine/appfw/gui/StatusBar.hpp>
+#include <vine/appfw/gui/StatusBarItem.hpp>
 #include <vine/appfw/gui/VisualUserIO.hpp>
 #include <vine/appfw/gui/Window.hpp>
 
@@ -448,16 +449,24 @@ void GuiApplication::createWindows(const SplashConfig& splash)
 
     // The progress cluster is the framework's first status bar ITEM, on the LEFT zone (the normal area beside the
     // transient message): that is where a status readout belongs, and a product's own indicators can take the right.
-    // The bar takes the native widget and the presenter releases itself with it (UIElement ownership model), so nothing
-    // is added to the native bar directly.
+    // It registers through the same item road as every contributor; the data block keeps both wrappers alive until
+    // after the main window and its status bar are destroyed (see GuiApplicationData).
     if (auto* status = d->main_window->statusBar()) {
-        auto* presenter = new ProgressPresenter();
-        if (status->addItem(presenter, StatusBarSide::Left)) {
-            // Borrowed in the data block: the status bar owns the native widget, and the wrapper destroys itself with it.
-            d->progress_presenter = presenter;
-        }
-        else {
-            delete presenter;
+        auto presenter = std::make_unique<ProgressPresenter>();
+        auto item      = std::make_unique<StatusBarItem>();
+        item->setId(u8"appfw.statusbar.progress");
+        item->setRole(StatusBarItemRole::Activity);
+        item->setSide(StatusBarSide::Left);
+        item->setProvider(u8"appfw");
+        if (item->setContent(presenter.get())) {
+            const StatusBarPlaceResult placed = status->addItem(item.get(), StatusBarPlacement::append());
+            if (placed.status == StatusBarPlaceStatus::Placed || placed.status == StatusBarPlaceStatus::PlacedByFallback) {
+                d->progress_presenter_owner = std::move(presenter);
+                d->progress_item_owner      = std::move(item);
+            }
+            else {
+                VN_LOGW("GuiApplication: the progress status item was refused (status {})", static_cast<int>(placed.status));
+            }
         }
     }
 
@@ -544,7 +553,7 @@ rptr<BootSplash> GuiApplication::bootSplash() const
 
 rptr<ProgressPresenter> GuiApplication::progressPresenter() const
 {
-    return static_cast<const GuiApplicationData*>(dptr())->progress_presenter;
+    return static_cast<const GuiApplicationData*>(dptr())->progress_presenter_owner.get();
 }
 
 void GuiApplication::setTheme(Theme theme)

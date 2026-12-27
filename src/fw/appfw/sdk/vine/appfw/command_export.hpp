@@ -134,6 +134,11 @@ VN_APPFW_NS_END
  *
  * @param CommandClass The command class.
  * @param CommandName The command name as a u8"..." literal.
+ *
+ * The registrar is module-local (hidden on ELF) on purpose: GCC gives an inline static member a GNU-unique guard, and
+ * two mapped copies of the same plugin (a source copy used for installation plus the installed copy it later loads)
+ * would otherwise share the first copy's guard, skip the second copy's initialization and leave the loaded copy's
+ * command queue empty.
  */
 #define VN_DECLARE_COMMAND(CommandClass, CommandName)                                                                                                          \
   public:                                                                                                                                                      \
@@ -150,7 +155,7 @@ VN_APPFW_NS_END
                 [](vn::appfw::CommandManager* manager) { return manager->registerCommand<CommandClass>(CommandName); });                                       \
         }                                                                                                                                                      \
     };                                                                                                                                                         \
-    inline static AutoRegistrar s_auto_registrar_{};
+    VN_MODULE_LOCAL inline static AutoRegistrar s_auto_registrar_{};
 
 /**
  * @brief Declares an alias for a command name inside a command class body.
@@ -181,4 +186,4 @@ VN_APPFW_NS_END
                 [](vn::appfw::CommandManager* manager) { return manager->registerAlias(AliasName, TargetName); });                                             \
         }                                                                                                                                                      \
     };                                                                                                                                                         \
-    inline static AutoAliasRegistrar s_auto_alias_registrar_{};
+    VN_MODULE_LOCAL inline static AutoAliasRegistrar s_auto_alias_registrar_{};

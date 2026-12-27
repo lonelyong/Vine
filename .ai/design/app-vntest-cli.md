@@ -484,7 +484,7 @@ Living. The shared framework CLI infrastructure is described and implemented in 
 ### 9.3 Compatibility and Migration
 
 - The console front end is `VnTestCli` / `vntest-cli` and the GUI is `VnTest` / `vntest`; both declare `ID vntest` and share `plugins/vine/vntest`, so a product plugin installed once serves both.
-- The CLI is built with the framework, so it rides the current plugin ABI revision (`VN_APPFW_PLUGIN_ABI_VERSION` = 52u, `Plugin.hpp`), and a plugin it loads must be built for that revision. The declared-action/runner changes (`appfw-cli.md` 9.3) are public CLI SDK changes for front ends but none crosses the plugin boundary, so the plugin ABI is unchanged. The `AppConfig` contract it consumes is `appfw-app-hosts.md` §9.3.
+- The CLI is built with the framework, so it rides the current plugin ABI revision (`VN_APPFW_PLUGIN_ABI_VERSION` = 53u, `Plugin.hpp`), and a plugin it loads must be built for that revision. The declared-action/runner changes (`appfw-cli.md` 9.3) are public CLI SDK changes for front ends but none crosses the plugin boundary, so the plugin ABI is unchanged. The `AppConfig` contract it consumes is `appfw-app-hosts.md` §9.3.
 - `AppInfo::name = "Vine Test CLI"` while `AppConfig::name = "Vine"` keeps the data directory shared; `AppConfig::product_id = "vntest"` selects the product plugin root, and a product that needs isolation declares a different id. The shared identity unit links both front ends; the version is `PROJECT_VERSION`, so a release bump does not edit a source file.
 - If `tools/urdf2vine` is later promoted, its argument handling becomes a command, not a second CLI.
 

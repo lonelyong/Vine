@@ -98,6 +98,41 @@ enum class PlacementWhere : std::uint8_t
 };
 
 /**
+ * @brief Which end of the status bar an item occupies.
+ *
+ * @details
+ * - Left items are in the normal-widget zone beside the transient message area: a transient message hides them while
+ *   it shows.
+ * - Right items are permanent indicators, laid out left to right at the right end of the bar and never hidden by a
+ *   transient message.
+ * - The side is declared on the item and read when it is added; moving an item is remove plus add.
+ */
+enum class StatusBarSide : std::uint8_t
+{
+    Left,
+    Right,
+};
+
+/**
+ * @brief Well-known status bar item roles: what an item is for, not which item it is.
+ *
+ * @details
+ * - A role is a host-independent anchor for contributors and orders role-bearing items appended to the same side;
+ *   the item id stays the identity.
+ * - Values are part of the plugin ABI: they are never renumbered. New named roles take a new value only with a
+ *   consumer; custom host roles start at UserRole + n.
+ * - None means "no semantic role": the item is reachable by id only, appends at the end of its side and never
+ *   matches a role anchor.
+ */
+enum class StatusBarItemRole : std::uint16_t
+{
+    None     = 0,
+    Activity = 100, ///< Framework progress and activity readouts.
+    Document = 200, ///< Current-document state such as the selection-domain switcher.
+    UserRole = 0x8000,
+};
+
+/**
  * @brief Well-known Backstage page roles: what a page is for, not which page it is.
  *
  * @details

@@ -369,7 +369,7 @@ TEST(BrepStudioTest, AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight
     ASSERT_NE(document, nullptr);
     ASSERT_NE(fixture.view_, nullptr);
     ASSERT_EQ(document->faceCount(), 6u);
-    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Face);
 
     BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
     EXPECT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
@@ -452,7 +452,7 @@ TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDoma
     ASSERT_NE(document, nullptr);
     ASSERT_NE(fixture.view_, nullptr);
 
-    fixture.view_->setActiveSelectionDomain(SelectionDomain::Edge);
+    fixture.view_->setActiveDomain(SelectionDomain::Edge);
     BrepStudioFixture::click(*fixture.view_, 117.0, 200.0);
     EXPECT_EQ(fixture.view_->selection().count(ElementKind::Edge), 1u)
       << "edge picking uses the generic line query on the edge scene";
@@ -468,15 +468,15 @@ TEST(BrepStudioTest, EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDoma
     EXPECT_EQ(BrepStudioFixture::geometryCount(*edge_scene), 1u);
 
     BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D2);
-    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Face);
     BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D1);
-    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Occurrence);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Occurrence);
     EXPECT_TRUE(fixture.view_->selection().elementsEmpty());
 
     BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D3);
-    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Edge);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Edge);
     fixture.view_->clearSelection();
-    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Edge) << "clearSelection keeps the active selection domain";
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Edge) << "clearSelection keeps the active selection domain";
 }
 
 TEST(BrepStudioTest, DisplayMapStoresOwnerPerPlacementAndStableElementPerRange)
@@ -527,7 +527,7 @@ TEST(BrepStudioTest, SelectionModesAndModifiersApplyReplaceAddToggleRemove)
     BrepDocument* document = fixture.open(makeBoxScene(1));
     ASSERT_NE(document, nullptr);
     ASSERT_NE(fixture.view_, nullptr);
-    ASSERT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
+    ASSERT_EQ(fixture.view_->activeDomain(), SelectionDomain::Face);
 
     BrepStudioFixture::click(*fixture.view_, 200.0, 200.0);
     ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
@@ -561,7 +561,7 @@ TEST(BrepStudioTest, SelectionModesAndModifiersApplyReplaceAddToggleRemove)
 
     BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::Escape);
     EXPECT_TRUE(fixture.view_->selection().empty());
-    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face)
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Face)
       << "Escape clears selection and keeps the active selection domain";
 }
 
@@ -579,7 +579,7 @@ TEST(BrepStudioTest, MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSe
 
     const vn::brep::OccurrencePath first  = BrepStudioFixture::nodePath(1u);
     const vn::brep::OccurrencePath second = BrepStudioFixture::nodePath(2u);
-    fixture.view_->setActiveSelectionDomain(SelectionDomain::Occurrence);
+    fixture.view_->setActiveDomain(SelectionDomain::Occurrence);
     fixture.view_->selectOccurrence(second, SelectionMode::Replace);
     fixture.view_->selectOccurrence(first, SelectionMode::Add);
     ASSERT_EQ(fixture.view_->selectedOccurrences().size(), 2u);
@@ -660,7 +660,7 @@ TEST(BrepStudioTest, SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibil
     EXPECT_EQ(left->owner.part, right->owner.part);
     EXPECT_EQ(left->owner.body, right->owner.body);
 
-    fixture.view_->setActiveSelectionDomain(SelectionDomain::Face);
+    fixture.view_->setActiveDomain(SelectionDomain::Face);
     fixture.view_->selectElement(*left, SelectionMode::Replace);
     fixture.view_->selectElement(*right, SelectionMode::Add);
     ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 2u);
@@ -795,7 +795,7 @@ TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelect
     EXPECT_EQ(kept_node1->owner.body, removed_node2->owner.body);
     EXPECT_NE(kept_node1->owner.occurrence, removed_node2->owner.occurrence);
 
-    fixture.view_->setActiveSelectionDomain(SelectionDomain::Face);
+    fixture.view_->setActiveDomain(SelectionDomain::Face);
     fixture.view_->selectElement(*kept_node1, SelectionMode::Replace);
     fixture.view_->selectElement(*removed_node2, SelectionMode::Add);
     ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 2u);
@@ -1008,10 +1008,12 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionDomainReadoutAndHidesElemen
     EXPECT_FALSE(panel.rowChecked(2)) << "a shared body row has no independent placement visibility checkbox";
     EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Face"));
 
-    panel.setSelectionDomain(SelectionDomain::Occurrence);
-    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Occurrence);
-    panel.setSelectionDomain(SelectionDomain::Face);
-    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Face);
+    fixture.view_->setActiveDomain(SelectionDomain::Occurrence);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Occurrence);
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Part"));
+    fixture.view_->setActiveDomain(SelectionDomain::Face);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Face);
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Face"));
 
     panel.clickRow(2);
     EXPECT_TRUE(fixture.view_->selectedOccurrences().empty());
@@ -1020,12 +1022,14 @@ TEST(BrepStudioTest, StructurePanelShowsTreeSelectionDomainReadoutAndHidesElemen
                                          vn::brep::BodyId(1u) };
     EXPECT_EQ(fixture.view_->selection().selectedBodies().front(), expected_body)
       << "a body row selects the placed body, not its owning part occurrence";
-    EXPECT_EQ(fixture.view_->activeSelectionDomain(), SelectionDomain::Body);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Body);
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Body"));
     EXPECT_FALSE(panel.rowSelected(1));
     EXPECT_TRUE(panel.rowSelected(2));
     EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 2 bodies selected")))
       << panel.selectedText().toStdString();
-    panel.setSelectionDomain(SelectionDomain::Face);
+    fixture.view_->setActiveDomain(SelectionDomain::Face);
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Face"));
 
     const auto face = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
     ASSERT_TRUE(face.has_value());
@@ -1332,4 +1336,90 @@ TEST(BrepStudioTest, DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides)
     EXPECT_TRUE(discarded.allowed);
     EXPECT_EQ(asked, 2);
     EXPECT_EQ(fixture.documents_.documents().size(), 1u) << "quit asks; it does not itself close the document";
+}
+
+TEST(SelectionDomainsTest, BrepViewOffersOrderedOptionsAndAnnouncesActiveDomain)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    auto* ability = dynamic_cast<vn::appfw::gui::SelectionDomains*>(fixture.view_);
+    ASSERT_NE(ability, nullptr);
+
+    const std::span<const vn::appfw::gui::SelectionDomainOption> options = ability->selectionDomains();
+    ASSERT_EQ(options.size(), 4u);
+    EXPECT_EQ(options[0].id, vn::String(u8"part"));
+    EXPECT_EQ(options[1].id, vn::String(u8"face"));
+    EXPECT_EQ(options[2].id, vn::String(u8"edge"));
+    EXPECT_EQ(options[3].id, vn::String(u8"body"));
+    EXPECT_EQ(options[0].label, vn::appfw::translate("brepstudio", "Part"));
+    EXPECT_EQ(options[1].label, vn::appfw::translate("brepstudio", "Face"));
+    EXPECT_EQ(options[2].label, vn::appfw::translate("brepstudio", "Edge"));
+    EXPECT_EQ(options[3].label, vn::appfw::translate("brepstudio", "Body"));
+
+    // First non-empty display switches from Occurrence to Face, and the ability reports that offered id.
+    EXPECT_EQ(ability->activeSelectionDomain(), vn::String(u8"face"));
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Face);
+
+    std::vector<vn::String> seen;
+    auto connection = ability->activeSelectionDomainChanged.connect(
+      [&seen](vn::appfw::gui::SelectionDomains& sender, vn::EventArgs&) { seen.push_back(sender.activeSelectionDomain()); });
+
+    EXPECT_TRUE(ability->setActiveSelectionDomain(u8"edge"));
+    EXPECT_EQ(ability->activeSelectionDomain(), vn::String(u8"edge"));
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Edge);
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_EQ(seen.back(), vn::String(u8"edge"));
+
+    // Already active is a successful no-op without an event.
+    EXPECT_TRUE(ability->setActiveSelectionDomain(u8"edge"));
+    EXPECT_EQ(seen.size(), 1u);
+
+    // Empty and unknown or unoffered ids are refused and leave state unchanged.
+    EXPECT_FALSE(ability->setActiveSelectionDomain(vn::String()));
+    EXPECT_FALSE(ability->setActiveSelectionDomain(u8"vertex"));
+    EXPECT_FALSE(ability->setActiveSelectionDomain(u8"no-such-domain"));
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Edge);
+    EXPECT_EQ(seen.size(), 1u);
+
+    // An internal unoffered domain reports an empty active id and still announces the state change.
+    fixture.view_->setActiveDomain(SelectionDomain::Vertex);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Vertex);
+    EXPECT_TRUE(ability->activeSelectionDomain().empty());
+    ASSERT_EQ(seen.size(), 2u);
+    EXPECT_TRUE(seen.back().empty());
+
+    EXPECT_TRUE(ability->setActiveSelectionDomain(u8"body"));
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Body);
+    EXPECT_EQ(seen.size(), 3u);
+    EXPECT_EQ(seen.back(), vn::String(u8"body"));
+
+    // Keys 1..N follow the option table order.
+    BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D1);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Occurrence);
+    EXPECT_EQ(seen.size(), 4u);
+    EXPECT_EQ(seen.back(), vn::String(u8"part"));
+    BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D2);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Face);
+    EXPECT_EQ(seen.size(), 5u);
+    EXPECT_EQ(seen.back(), vn::String(u8"face"));
+    BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D3);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Edge);
+    EXPECT_EQ(seen.size(), 6u);
+    EXPECT_EQ(seen.back(), vn::String(u8"edge"));
+    BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D4);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Body);
+    EXPECT_EQ(seen.size(), 7u);
+    EXPECT_EQ(seen.back(), vn::String(u8"body"));
+
+    // A selection click that switches domains announces the one active-domain change through the ability.
+    BrepStudioFixture::pressKey(*fixture.view_, vn::windowing::KeyCode::D2);
+    ASSERT_EQ(fixture.view_->activeDomain(), SelectionDomain::Face);
+    const std::size_t before_click = seen.size();
+    fixture.view_->selectOccurrence(BrepStudioFixture::nodePath(1u), SelectionMode::Replace);
+    EXPECT_EQ(fixture.view_->activeDomain(), SelectionDomain::Occurrence);
+    EXPECT_EQ(seen.size(), before_click + 1u);
+    EXPECT_EQ(seen.back(), vn::String(u8"part"));
 }

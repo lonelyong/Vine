@@ -18,8 +18,10 @@
 #include <vine/Signal.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/appfw/Selection.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/SelectionDomains.hpp>
 #include <vine/appfw/gui/View3D.hpp>
 #include <vine/graphics/BuiltinPipeline.hpp>
 #include <vine/graphics/FpsOverlay.hpp>
@@ -56,7 +58,9 @@ namespace meshstudio
  *   is rebuilt on every content change and the model index survives. Commands and the structure panel read/write
  *   the same view API.
  */
-class MeshRenderView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
+class MeshRenderView final : public vn::appfw::gui::DocumentView,
+                             public vn::appfw::gui::View3D,
+                             public vn::appfw::gui::SelectionDomains {
   public:
     /**
      * @brief Builds a model view with its own render surface.
@@ -70,6 +74,11 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView, public vn::app
           [this](const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event) { handlePick(context, event); },
           [this](const vn::windowing::KeyEvent& event) { return handleKey(event); }))
     {
+        for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
+            selection_domain_options_.push_back(
+              vn::appfw::gui::SelectionDomainOption{ vn::String(spec.id), optionLabelForDomain(spec.domain) });
+        }
+
         control_     = new vn::appfw::gui::RenderControl();
         auto* layout = new QVBoxLayout(impl<QWidget>());
         layout->setContentsMargins(0, 0, 0, 0);
@@ -121,14 +130,14 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         return selection_.selectedNode();
     }
 
-    /// @return Active selection domain (Node or Triangle).
-    SelectionDomain activeSelectionDomain() const noexcept
+    /// @return Active typed selection domain (Node or Triangle).
+    SelectionDomain activeDomain() const noexcept
     {
         return selection_.activeDomain();
     }
 
     /**
-     * @brief Switches the active selection domain and applies the domain-group rules.
+     * @brief Switches the active typed selection domain and applies the domain-group rules.
      *
      * @details
      * - `Node` and `Triangle` are exclusive groups, so switching to one clears the other through the shared
@@ -136,10 +145,43 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView, public vn::app
      *
      * @param domain New active selection domain.
      */
-    void setActiveSelectionDomain(SelectionDomain domain);
+    void setActiveDomain(SelectionDomain domain);
 
-    /// Fires when the active selection domain changes (API, panel or key chord).
-    vn::Signal<MeshRenderView&> activeSelectionDomainChanged;
+    /**
+     * @brief Returns this view's ordered offered selection-domain options (borrowed for the view's lifetime).
+     *
+     * @return The ordered option table `node`/`triangle`.
+     */
+    std::span<const vn::appfw::gui::SelectionDomainOption> selectionDomains() const override
+    {
+        return selection_domain_options_;
+    }
+
+    /**
+     * @brief Returns the offered active selection-domain id.
+     *
+     * @return `node` or `triangle` (both product domains are offered).
+     */
+    vn::String activeSelectionDomain() const override
+    {
+        return optionIdForDomain(selection_.activeDomain());
+    }
+
+    /**
+     * @brief Switches to one offered selection domain by its stable option id.
+     *
+     * @param id Offered option id (`node` or `triangle`).
+     * @return true when @p id is offered and active; false for an empty or unknown id.
+     */
+    bool setActiveSelectionDomain(const vn::String& id) override
+    {
+        const std::optional<SelectionDomain> domain = domainForOptionId(id);
+        if (!domain.has_value()) {
+            return false;
+        }
+        setActiveDomain(*domain);
+        return true;
+    }
 
     /// @return Selected triangles addressed by (entry index, triangle ordinal).
     std::span<const meshstudio::kit::TriangleRef> selectedTriangles() const
@@ -258,8 +300,33 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     /// Applies one selection change: refreshes visuals when needed, emits signals and optionally requests a frame.
     void applySelectionChange(const SelectionChange& change, bool render_frame = true);
 
-    /// Emits the public signals named by @p change.
+    /// Emits the public signals and ability events named by @p change.
     void emitSelectionChange(const SelectionChange& change);
+
+    /// Maps a digit key to a zero-based option index, or -1 for a non-digit.
+    static int digitOptionIndex(vn::windowing::KeyCode code) noexcept;
+
+    /// One offered selection domain: its stable option id and the product domain it activates.
+    struct SelectionDomainSpec
+    {
+        const char8_t* id;
+        SelectionDomain domain;
+    };
+
+    /// The view's one ordered option table: the option vector, keyboard order and id lookup all derive from this.
+    inline static constexpr SelectionDomainSpec kSelectionDomainSpecs[] = {
+        { u8"node", SelectionDomain::Node },
+        { u8"triangle", SelectionDomain::Triangle },
+    };
+
+    /// Maps an offered option id to the product domain, or nullopt for empty/unknown ids.
+    static std::optional<SelectionDomain> domainForOptionId(const vn::String& id);
+
+    /// Maps a product domain to its offered option id.
+    static vn::String optionIdForDomain(SelectionDomain domain);
+
+    /// Returns the translated label of an offered domain.
+    static vn::String optionLabelForDomain(SelectionDomain domain);
 
     /// Installs the studio lighting rig on one scene when it has none.
     static void addLighting(vn::graphics::Scene& scene);
@@ -283,6 +350,8 @@ class MeshRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     bool fitted_ = false;
     /// Hidden model node indices; view state retained across scene rebuilds.
     std::unordered_set<std::uint32_t> hidden_;
+    /// The view's one ordered offered selection-domain option table.
+    std::vector<vn::appfw::gui::SelectionDomainOption> selection_domain_options_;
 };
 
 inline void MeshRenderView::addLighting(vn::graphics::Scene& scene)
@@ -299,7 +368,8 @@ inline void MeshRenderView::emitSelectionChange(const SelectionChange& change)
         selectionChanged.trigger(*this);
     }
     if (change.activeDomainChanged()) {
-        activeSelectionDomainChanged.trigger(*this);
+        vn::EventArgs args;
+        activeSelectionDomainChanged.trigger(*this, args);
     }
     if (hasTriangleSelectionChange(change)) {
         triangleSelectionChanged.trigger(*this);
@@ -330,9 +400,55 @@ inline void MeshRenderView::refreshHighlights()
     highlight_.apply(context);
 }
 
-inline void MeshRenderView::setActiveSelectionDomain(SelectionDomain domain)
+inline void MeshRenderView::setActiveDomain(SelectionDomain domain)
 {
     applySelectionChange(selection_.setActiveDomain(domain));
+}
+
+inline int MeshRenderView::digitOptionIndex(const vn::windowing::KeyCode code) noexcept
+{
+    const int value = static_cast<int>(code);
+    if (value >= static_cast<int>(vn::windowing::KeyCode::D1) &&
+        value <= static_cast<int>(vn::windowing::KeyCode::D9)) {
+        return value - static_cast<int>(vn::windowing::KeyCode::D1);
+    }
+    if (value >= static_cast<int>(vn::windowing::KeyCode::Numpad1) &&
+        value <= static_cast<int>(vn::windowing::KeyCode::Numpad9)) {
+        return value - static_cast<int>(vn::windowing::KeyCode::Numpad1);
+    }
+    return -1;
+}
+
+inline std::optional<SelectionDomain> MeshRenderView::domainForOptionId(const vn::String& id)
+{
+    if (id.empty()) {
+        return std::nullopt;
+    }
+    for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
+        if (id == spec.id) {
+            return spec.domain;
+        }
+    }
+    return std::nullopt;
+}
+
+inline vn::String MeshRenderView::optionIdForDomain(const SelectionDomain domain)
+{
+    for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
+        if (spec.domain == domain) {
+            return vn::String(spec.id);
+        }
+    }
+    return {};
+}
+
+inline vn::String MeshRenderView::optionLabelForDomain(const SelectionDomain domain)
+{
+    switch (domain) {
+    case SelectionDomain::Node: return vn::appfw::translate("meshstudio", "Node");
+    case SelectionDomain::Triangle: return vn::appfw::translate("meshstudio", "Triangle");
+    }
+    return {};
 }
 
 inline void MeshRenderView::selectNode(std::uint32_t index)
@@ -390,17 +506,11 @@ inline bool MeshRenderView::handleKey(const vn::windowing::KeyEvent& event)
     if (event.modifiers != vn::windowing::ModifierKey::None) {
         return false;
     }
-    switch (event.code) {
-    case vn::windowing::KeyCode::D1:
-    case vn::windowing::KeyCode::Numpad1:
-        setActiveSelectionDomain(SelectionDomain::Node);
-        return true;
-    case vn::windowing::KeyCode::D2:
-    case vn::windowing::KeyCode::Numpad2:
-        setActiveSelectionDomain(SelectionDomain::Triangle);
-        return true;
-    default: return false;
+    const int option_index = digitOptionIndex(event.code);
+    if (option_index < 0 || static_cast<std::size_t>(option_index) >= selection_domain_options_.size()) {
+        return false;
     }
+    return setActiveSelectionDomain(selection_domain_options_[static_cast<std::size_t>(option_index)].id);
 }
 
 inline void MeshRenderView::handlePick(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event)

@@ -9,7 +9,6 @@
 
 #include <QAbstractItemView>
 #include <QApplication>
-#include <QComboBox>
 #include <QCoreApplication>
 #include <QGridLayout>
 #include <QHeaderView>
@@ -29,6 +28,7 @@
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/SelectionDomains.hpp>
 #include <vine/models/Model.hpp>
 
 #include "BrepDocument.hpp"
@@ -38,7 +38,7 @@ namespace brepstudio
 {
 
 /**
- * @brief Structure panel: the current `brep` document's product tree, visibility, selection domain and readout.
+ * @brief Structure panel: the current `brep` document's product tree, visibility, selection domain readout and selection.
  *
  * @details
  * - Rows read the generic model's expanded node tree from the document's display projection; assembly/part kinds and
@@ -47,11 +47,13 @@ namespace brepstudio
  * - Row selection and visibility are view state; the panel forwards occurrence paths and placed-body owners to
  *   `BrepRenderView` and never mutates the document. Assembly/part-row clicks select occurrence paths; body-row
  *   clicks select the placed body (`occurrence`, `PartId`, `BodyId`), so a multi-body part can export one body.
- *   Node visibility is per occurrence path, not per shared body definition. The domain combo follows the view's
- *   active selection domain (Occurrence/Body/Face/Edge, UI labels Part/Body/Face/Edge) and the readout shows the
- *   single selected occurrence name or selected/total counts for occurrences, bodies, faces and edges across
- *   projected occurrences. Multiple rows can be selected through the view's selection sets; row clicks apply the
- *   same selection mode modifiers as the view.
+ *   Node visibility is per occurrence path, not per shared body definition.
+ * - The panel owns no selection-domain switcher: the shared status-bar picker and the view's `1`-`4` shortcuts switch
+ *   the domain through the view's `SelectionDomains` ability. The domain readout follows that view's offered option
+ *   table (with product text for an internal unoffered domain), and the selection readout shows the single selected
+ *   occurrence name or selected/total counts for occurrences, bodies, faces and edges across projected occurrences.
+ *   Multiple rows can be selected through the view's selection sets; row clicks apply the same selection mode
+ *   modifiers as the view.
  */
 class BrepStructurePanel : public vn::appfw::gui::Control {
   private:
@@ -97,19 +99,8 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         layout->addWidget(tree_, 1);
         root->addLayout(layout);
 
-        domain_ = new QComboBox(impl<QWidget>());
-        domain_->addItem(textOf(vn::appfw::translate("brepstudio", "Part")),
-                         static_cast<int>(SelectionDomain::Occurrence));
-        domain_->addItem(textOf(vn::appfw::translate("brepstudio", "Face")),
-                         static_cast<int>(SelectionDomain::Face));
-        domain_->addItem(textOf(vn::appfw::translate("brepstudio", "Edge")),
-                         static_cast<int>(SelectionDomain::Edge));
-        domain_->addItem(textOf(vn::appfw::translate("brepstudio", "Body")),
-                         static_cast<int>(SelectionDomain::Body));
-        domain_->setToolTip(textOf(vn::appfw::translate(
-          "brepstudio", "What a click selects (keys 1-4; Shift adds, Ctrl toggles, Ctrl+Shift removes)")));
-        QObject::connect(domain_, QOverload<int>::of(&QComboBox::currentIndexChanged), domain_,
-                         [this](int index) { onSelectionDomainChanged(index); });
+        domain_label_ = new QLabel(impl<QWidget>());
+        domain_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
         selected_label_ = new QLabel(impl<QWidget>());
         selected_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -121,7 +112,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         grid->setVerticalSpacing(6);
         grid->addWidget(new QLabel(textOf(vn::appfw::translate("brepstudio", "Pick")), readout), 0, 0,
                         Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(domain_, 0, 1);
+        grid->addWidget(domain_label_, 0, 1);
         grid->addWidget(new QLabel(textOf(vn::appfw::translate("brepstudio", "Selected")), readout), 1, 0,
                         Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(selected_label_, 1, 1);
@@ -249,23 +240,10 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         return selected_label_->text();
     }
 
-    /// @return Selection-domain combo current text.
+    /// @return Current selection-domain readout text.
     QString selectionDomainText() const
     {
-        return domain_->currentText();
-    }
-
-    /**
-     * @brief Selects a selection domain in the combo through the same path as a user choice.
-     *
-     * @param domain Target selection domain.
-     */
-    void setSelectionDomain(SelectionDomain domain)
-    {
-        const int index = domain_->findData(static_cast<int>(domain));
-        if (index >= 0) {
-            domain_->setCurrentIndex(index);
-        }
+        return domain_label_->text();
     }
 
   private:
@@ -314,8 +292,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
 
         auto* document = dynamic_cast<BrepDocument*>(document_);
         if (document == nullptr || document->model() == nullptr) {
-            domain_->setCurrentIndex(0);
-            domain_->setEnabled(false);
+            domain_label_->setText(QStringLiteral("—"));
             selected_label_->setText(document_ == nullptr ? noneText() : notABrepText());
             rebuilding_ = false;
             return;
@@ -410,7 +387,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
             return nothingSelectedText();
         }
         const BrepSelection& selection = view->selection();
-        switch (view->activeSelectionDomain()) {
+        switch (view->activeDomain()) {
         case SelectionDomain::Occurrence: {
             const std::span<const vn::brep::OccurrencePath> occurrences = selection.selectedOccurrences();
             if (occurrences.empty()) {
@@ -524,20 +501,35 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         return vn::String::fromUtf8(text.toUtf8().constData());
     }
 
+    QString selectionDomainLabel(const BrepRenderView* view) const
+    {
+        if (view == nullptr) {
+            return QStringLiteral("—");
+        }
+
+        const vn::String active = view->activeSelectionDomain();
+        if (!active.empty()) {
+            for (const vn::appfw::gui::SelectionDomainOption& option : view->selectionDomains()) {
+                if (option.id == active) {
+                    return textOf(option.label);
+                }
+            }
+        }
+
+        // The active domain is an internal unoffered one: keep the product's own wording for the readout.
+        switch (view->activeDomain()) {
+        case SelectionDomain::Vertex: return textOf(vn::appfw::translate("brepstudio", "Vertex"));
+        case SelectionDomain::Shell: return textOf(vn::appfw::translate("brepstudio", "Shell"));
+        default: break;
+        }
+        return QStringLiteral("—");
+    }
+
     void syncSelection()
     {
         const auto* view = currentView();
         rebuilding_ = true;
-        domain_->setEnabled(view != nullptr);
-        if (view != nullptr) {
-            const int index = domain_->findData(static_cast<int>(view->activeSelectionDomain()));
-            if (index >= 0) {
-                domain_->setCurrentIndex(index);
-            }
-        }
-        else if (domain_->currentIndex() != 0) {
-            domain_->setCurrentIndex(0);
-        }
+        domain_label_->setText(selectionDomainLabel(view));
         for (const RowInfo& row : rows_) {
             bool selected = false;
             if (view != nullptr) {
@@ -552,19 +544,6 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         }
         rebuilding_ = false;
         selected_label_->setText(textOf(selectionText()));
-    }
-
-    void onSelectionDomainChanged(int index)
-    {
-        if (rebuilding_ || index < 0) {
-            return;
-        }
-        if (auto* view = currentView()) {
-            view->setActiveSelectionDomain(static_cast<SelectionDomain>(domain_->itemData(index).toInt()));
-        }
-        else {
-            syncSelection();
-        }
     }
 
     void onItemClicked(QTreeWidgetItem* item)
@@ -654,8 +633,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
         rebuilding_ = true;
         tree_->clear();
         rows_.clear();
-        domain_->setCurrentIndex(0);
-        domain_->setEnabled(false);
+        domain_label_->setText(QStringLiteral("—"));
         selected_label_->setText(noneText());
         rebuilding_ = false;
     }
@@ -702,7 +680,7 @@ class BrepStructurePanel : public vn::appfw::gui::Control {
 
   private:
     QTreeWidget*                    tree_ = nullptr;
-    QComboBox*                      domain_ = nullptr;
+    QLabel*                         domain_label_ = nullptr;
     QLabel*                         selected_label_ = nullptr;
     vn::appfw::Document*            document_ = nullptr;
     vn::appfw::gui::MainWindow*     window_ = nullptr;

@@ -308,6 +308,16 @@ void closeDocumentFromUi(vn::appfw::DocumentManager& documents, vn::appfw::Docum
 } // namespace
 
 VN_OBJECT_META_IMPL(CentralDocumentHost, Control)
+VN_OBJECT_META_IMPL(CurrentViewEventArgs, EventArgs)
+
+CurrentViewEventArgs::CurrentViewEventArgs(rptr<DocumentView> view)
+  : view_(view)
+{}
+
+rptr<DocumentView> CurrentViewEventArgs::view() const
+{
+    return view_;
+}
 
 struct CentralDocumentHost::Impl : public ControlData {
     /**
@@ -775,7 +785,7 @@ CentralDocumentHost::CentralDocumentHost(vn::appfw::DocumentManager& documents, 
         }
     }
 
-    syncToCurrentDocument();
+    syncToCurrentDocument(false);
 }
 
 CentralDocumentHost::~CentralDocumentHost()
@@ -820,7 +830,7 @@ CentralDocumentHost::~CentralDocumentHost()
     d->central_page = nullptr;
 }
 
-void CentralDocumentHost::syncToCurrentDocument()
+void CentralDocumentHost::syncToCurrentDocument(const bool announce)
 {
     auto* d = dptr();
 
@@ -886,6 +896,11 @@ void CentralDocumentHost::syncToCurrentDocument()
             view->activate();
             d->current_view = view;
         }
+    }
+
+    if (switched && announce) {
+        CurrentViewEventArgs args(d->current_view);
+        currentViewChanged.trigger(*this, args);
     }
 }
 

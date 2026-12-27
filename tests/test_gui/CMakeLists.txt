@@ -129,6 +129,9 @@ target_sources(${TEST_NAME}
             # The shell's catalogue builder: the product command policy and the empty-group/tab rule are pinned
             # by the cases, so the same function the plugin's load() calls is what they exercise.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/AppShellUi.cpp
+            # The shell's shared status-bar selection-domain presenter: the cases drive the same object the plugin
+            # creates and withdraws at unload.
+            ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/SelectionStatusPresenter.cpp
             # The Backstage "Recent" page: built from the recent-documents list and rebuilt when it changes, so the
             # cases drive the same class the plugin's load() installs.
             ${CMAKE_SOURCE_DIR}/src/plugins/app_shell/src/RecentPage.cpp

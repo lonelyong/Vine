@@ -18,8 +18,10 @@
 #include <vine/Ptr.hpp>
 #include <vine/Signal.hpp>
 #include <vine/appfw/Document.hpp>
+#include <vine/appfw/Translation.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/RenderControl.hpp>
+#include <vine/appfw/gui/SelectionDomains.hpp>
 #include <vine/appfw/gui/View3D.hpp>
 #include <vine/graphics/Geometry.hpp>
 #include <vine/graphics/Group.hpp>
@@ -55,14 +57,18 @@ namespace brepstudio
  *   definition under two occurrence paths therefore selects independently, while an edit of one definition affects
  *   both placements.
  * - Selection modes are explicit: click replaces, Shift+click adds, Ctrl+click toggles, Ctrl+Shift+click removes.
- *   Clicking empty space with Replace clears the active domain only; modified empty clicks are no-ops. Keys 1/2/3/4
- *   switch the active selection domain (Occurrence/Face/Edge/Body), Ctrl+A selects every visible item of the active
- *   domain and Escape clears all selection.
+ *   Clicking empty space with Replace clears the active domain only; modified empty clicks are no-ops. Keys 1-4 switch
+ *   the active selection domain through the ordered option table (`part`/`face`/`edge`/`body`), Ctrl+A selects every
+ *   visible item of the active domain and Escape clears all selection. The view exposes that ordered table and the
+ *   active-domain contract through the framework `gui::SelectionDomains` ability; internal `Vertex`/`Shell` domains
+ *   stay unoffered and report an empty ability id.
  * - After a document edit the view applies the document's `lastElementTransition()` (`ElementMap`), drops addresses
  *   no longer present or visible in the new revision, and prunes hidden occurrence/element selections. Undo/redo/reload
  *   reconcile by source identity alone. Selection and visibility stay view state and never enter the document.
  */
-class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
+class BrepRenderView final : public vn::appfw::gui::DocumentView,
+                             public vn::appfw::gui::View3D,
+                             public vn::appfw::gui::SelectionDomains {
   public:
     /**
      * @brief Builds one document's view with its own render control.
@@ -78,6 +84,11 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
           },
           [this](const vn::windowing::KeyEvent& event) { return handleKey(event); }))
     {
+        for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
+            selection_domain_options_.push_back(
+              vn::appfw::gui::SelectionDomainOption{ vn::String(spec.id), optionLabelForDomain(spec.domain) });
+        }
+
         control_     = new vn::appfw::gui::RenderControl();
         auto* layout = new QVBoxLayout(impl<QWidget>());
         layout->setContentsMargins(0, 0, 0, 0);
@@ -155,20 +166,56 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         return selection_.selectedOccurrences();
     }
 
-    /// @return Active selection domain (Occurrence, Vertex, Edge, Face or Shell).
-    SelectionDomain activeSelectionDomain() const noexcept
+    /// @return Active typed selection domain (Occurrence, Vertex, Edge, Face, Shell or Body).
+    SelectionDomain activeDomain() const noexcept
     {
         return selection_.activeDomain();
     }
 
     /**
-     * @brief Switches the active selection domain and applies domain-exclusivity rules.
+     * @brief Switches the active typed selection domain and applies domain-exclusivity rules.
      *
      * @param domain New active selection domain.
      */
-    void setActiveSelectionDomain(SelectionDomain domain)
+    void setActiveDomain(SelectionDomain domain)
     {
         applySelectionChange(selection_.setActiveDomain(domain));
+    }
+
+    /**
+     * @brief Returns this view's ordered offered selection-domain options (borrowed for the view's lifetime).
+     *
+     * @return The ordered option table `part`/`face`/`edge`/`body`.
+     */
+    std::span<const vn::appfw::gui::SelectionDomainOption> selectionDomains() const override
+    {
+        return selection_domain_options_;
+    }
+
+    /**
+     * @brief Returns the offered active selection-domain id, or empty for an unoffered internal domain.
+     *
+     * @return `part`/`face`/`edge`/`body`, or empty when the active domain is `Vertex`/`Shell`.
+     */
+    vn::String activeSelectionDomain() const override
+    {
+        return optionIdForDomain(selection_.activeDomain());
+    }
+
+    /**
+     * @brief Switches to one offered selection domain by its stable option id.
+     *
+     * @param id Offered option id (`part`, `face`, `edge`, `body`).
+     * @return true when @p id is offered and active; false for an empty/unknown/internal id.
+     */
+    bool setActiveSelectionDomain(const vn::String& id) override
+    {
+        const std::optional<SelectionDomain> domain = domainForOptionId(id);
+        if (!domain.has_value()) {
+            return false;
+        }
+        setActiveDomain(*domain);
+        return true;
     }
 
     /// @return Headless view selection state (active domain, occurrence/body sets and element sets).
@@ -488,6 +535,10 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         if (change.any()) {
             selectionChanged.trigger(*this);
         }
+        if (change.activeDomainChanged()) {
+            vn::EventArgs args;
+            activeSelectionDomainChanged.trigger(*this, args);
+        }
     }
 
     void applySelectionChange(const SelectionChange& change, const bool render_frame = true)
@@ -744,31 +795,86 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
         if (event.modifiers != vn::windowing::ModifierKey::None) {
             return false;
         }
-        switch (event.code) {
-        case vn::windowing::KeyCode::Escape:
+        if (event.code == vn::windowing::KeyCode::Escape) {
             clearSelection();
             return true;
-        case vn::windowing::KeyCode::D1:
-        case vn::windowing::KeyCode::Numpad1:
-            setActiveSelectionDomain(SelectionDomain::Occurrence);
-            return true;
-        case vn::windowing::KeyCode::D2:
-        case vn::windowing::KeyCode::Numpad2:
-            setActiveSelectionDomain(SelectionDomain::Face);
-            return true;
-        case vn::windowing::KeyCode::D3:
-        case vn::windowing::KeyCode::Numpad3:
-            setActiveSelectionDomain(SelectionDomain::Edge);
-            return true;
-        case vn::windowing::KeyCode::D4:
-        case vn::windowing::KeyCode::Numpad4:
-            setActiveSelectionDomain(SelectionDomain::Body);
-            return true;
-        default: return false;
         }
+        const int option_index = digitOptionIndex(event.code);
+        if (option_index < 0) {
+            return false;
+        }
+        if (static_cast<std::size_t>(option_index) >= selection_domain_options_.size()) {
+            return false;
+        }
+        return setActiveSelectionDomain(selection_domain_options_[static_cast<std::size_t>(option_index)].id);
     }
 
   private:
+    static int digitOptionIndex(const vn::windowing::KeyCode code) noexcept
+    {
+        const int value = static_cast<int>(code);
+        if (value >= static_cast<int>(vn::windowing::KeyCode::D1) &&
+            value <= static_cast<int>(vn::windowing::KeyCode::D9)) {
+            return value - static_cast<int>(vn::windowing::KeyCode::D1);
+        }
+        if (value >= static_cast<int>(vn::windowing::KeyCode::Numpad1) &&
+            value <= static_cast<int>(vn::windowing::KeyCode::Numpad9)) {
+            return value - static_cast<int>(vn::windowing::KeyCode::Numpad1);
+        }
+        return -1;
+    }
+
+    /// One offered selection domain: its stable option id and the product domain it activates.
+    struct SelectionDomainSpec
+    {
+        const char8_t* id;
+        SelectionDomain domain;
+    };
+
+    /// The view's one ordered option table: the option vector, keyboard order and id lookup all derive from this.
+    inline static constexpr SelectionDomainSpec kSelectionDomainSpecs[] = {
+        { u8"part", SelectionDomain::Occurrence },
+        { u8"face", SelectionDomain::Face },
+        { u8"edge", SelectionDomain::Edge },
+        { u8"body", SelectionDomain::Body },
+    };
+
+    static std::optional<SelectionDomain> domainForOptionId(const vn::String& id)
+    {
+        if (id.empty()) {
+            return std::nullopt;
+        }
+        for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
+            if (id == spec.id) {
+                return spec.domain;
+            }
+        }
+        return std::nullopt;
+    }
+
+    static vn::String optionIdForDomain(const SelectionDomain domain)
+    {
+        for (const SelectionDomainSpec& spec : kSelectionDomainSpecs) {
+            if (spec.domain == domain) {
+                return vn::String(spec.id);
+            }
+        }
+        return {};
+    }
+
+    static vn::String optionLabelForDomain(const SelectionDomain domain)
+    {
+        switch (domain) {
+        case SelectionDomain::Occurrence: return vn::appfw::translate("brepstudio", "Part");
+        case SelectionDomain::Face: return vn::appfw::translate("brepstudio", "Face");
+        case SelectionDomain::Edge: return vn::appfw::translate("brepstudio", "Edge");
+        case SelectionDomain::Body: return vn::appfw::translate("brepstudio", "Body");
+        case SelectionDomain::Vertex:
+        case SelectionDomain::Shell: break;
+        }
+        return {};
+    }
+
     BrepDocument*                                              document_ = nullptr;
     vn::appfw::gui::RenderControl*                             control_ = nullptr;
     std::unique_ptr<BrepPickTool>                              pick_tool_;
@@ -779,6 +885,7 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView, public vn::app
     BrepSelection                                              selection_;
     BrepHighlight                                              highlight_;
     std::unordered_set<vn::brep::OccurrencePath, vn::brep::OccurrencePathHash> hidden_;
+    std::vector<vn::appfw::gui::SelectionDomainOption>          selection_domain_options_;
     bool                                                       fitted_{ false };
     bool                                                       opening_domain_applied_{ false };
 };

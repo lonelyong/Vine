@@ -5,7 +5,6 @@
 #include <optional>
 #include <vector>
 
-#include <QComboBox>
 #include <QCoreApplication>
 #include <QGridLayout>
 #include <QHeaderView>
@@ -26,6 +25,7 @@
 #include <vine/appfw/gui/Control.hpp>
 #include <vine/appfw/gui/DocumentView.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
+#include <vine/appfw/gui/SelectionDomains.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
 #include "MeshDocument.hpp"
@@ -35,15 +35,16 @@ namespace meshstudio
 {
 
 /**
- * @brief Structure panel: the current document's node tree (nodes, visibility, selection), size readout and pick domain.
+ * @brief Structure panel: the current document's node tree (nodes, visibility, selection), size readout and domain readout.
  *
  * @details
  * - It lists the model's own node tree (names, parent/child, each node's triangle entries) instead of a second document
  *   list; the tab strip already owns the open set (`G1`). The panel builds no parallel copy of the model.
- * - The panel owns no selection, visibility or pick-domain state: that state lives in the current document's view
- *   (`MeshRenderView`). The panel is only a reader/writer: clicking a row selects that node, toggling a checkbox hides
- *   or shows its subtree, and the domain combo switches between the `Node` and `Triangle` selection domains. These
- *   actions leave the document clean because they touch no model data.
+ * - The panel owns no selection, visibility or selection-domain state: that state lives in the current document's
+ *   view (`MeshRenderView`). The panel is only a reader/writer: clicking a row selects that node and toggling a
+ *   checkbox hides or shows its subtree. These actions leave the document clean because they touch no model data.
+ * - The panel owns no domain switcher: the shared status-bar picker and the view's `1`-`2` shortcuts switch the domain
+ *   through the view's `SelectionDomains` ability. The domain readout follows the view's offered option table.
  * - Like `MeshInfoPanel` it is a header-only `Control` (no metadata, no signals), so GUI tests can include it.
  */
 class MeshStructurePanel : public vn::appfw::gui::Control {
@@ -71,11 +72,8 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         tree_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
         root->addWidget(tree_, 1);
 
-        selection_domain_ = new QComboBox(impl<QWidget>());
-        selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Node")), static_cast<int>(SelectionDomain::Node));
-        selection_domain_->addItem(textOf(vn::appfw::translate("meshstudio", "Triangle")), static_cast<int>(SelectionDomain::Triangle));
-        selection_domain_->setToolTip(textOf(vn::appfw::translate("meshstudio", "What a click selects (keys 1-2)")));
-        QObject::connect(selection_domain_, QOverload<int>::of(&QComboBox::currentIndexChanged), selection_domain_, [this](int index) { onSelectionDomainChanged(index); });
+        domain_label_ = new QLabel(impl<QWidget>());
+        domain_label_->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
         size_label_     = new QLabel(impl<QWidget>());
         selected_label_ = new QLabel(impl<QWidget>());
@@ -88,7 +86,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         grid->setHorizontalSpacing(12);
         grid->setVerticalSpacing(6);
         grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Pick")), readout), 0, 0, Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(selection_domain_, 0, 1);
+        grid->addWidget(domain_label_, 0, 1);
         grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Size")), readout), 1, 0, Qt::AlignRight | Qt::AlignVCenter);
         grid->addWidget(size_label_, 1, 1);
         grid->addWidget(new QLabel(textOf(vn::appfw::translate("meshstudio", "Selected")), readout), 2, 0, Qt::AlignRight | Qt::AlignVCenter);
@@ -228,23 +226,10 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         return selected_label_->text();
     }
 
-    /// @return The text currently shown in the selection-domain combo.
+    /// @return Current selection-domain readout text.
     QString selectionDomainText() const
     {
-        return selection_domain_->currentText();
-    }
-
-    /**
-     * @brief Simulates choosing a selection domain in the combo (same path as a user click).
-     *
-     * @param domain Target domain.
-     */
-    void setSelectionDomain(SelectionDomain domain)
-    {
-        const int index = selection_domain_->findData(static_cast<int>(domain));
-        if (index >= 0) {
-            selection_domain_->setCurrentIndex(index);
-        }
+        return domain_label_->text();
     }
 
     /// Returns to the "no current document" state.
@@ -253,8 +238,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         rebuilding_ = true;
         tree_->clear();
         rows_.clear();
-        selection_domain_->setCurrentIndex(0);
-        selection_domain_->setEnabled(false);
+        domain_label_->setText(QStringLiteral("—"));
         rebuilding_ = false;
         size_label_->setText(noneText());
         selected_label_->setText(noneText());
@@ -287,8 +271,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         auto* view = currentView();
 
         if (mesh == nullptr || mesh->model() == nullptr) {
-            selection_domain_->setCurrentIndex(0);
-            selection_domain_->setEnabled(false);
+            domain_label_->setText(QStringLiteral("—"));
             rebuilding_ = false;
             size_label_->setText(document_ == nullptr ? noneText() : notAMeshText());
             selected_label_->setText(document_ == nullptr ? noneText() : notAMeshText());
@@ -299,7 +282,8 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         if (view != nullptr) {
             selection_connection_          = view->selectionChanged.connect([this](MeshRenderView&) { syncSelection(); });
             triangle_selection_connection_ = view->triangleSelectionChanged.connect([this](MeshRenderView&) { syncSelection(); });
-            selection_domain_connection_   = view->activeSelectionDomainChanged.connect([this](MeshRenderView&) { syncSelection(); });
+            selection_domain_connection_ =
+              view->activeSelectionDomainChanged.connect([this](vn::appfw::gui::SelectionDomains&, vn::EventArgs&) { syncSelection(); });
         }
 
         const vn::models::Model& source = *mesh->model();
@@ -401,7 +385,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
             return nothingSelectedText();
         }
         const auto* mesh_document = dynamic_cast<const MeshDocument*>(document_);
-        switch (view->activeSelectionDomain()) {
+        switch (view->activeDomain()) {
         case SelectionDomain::Node: {
             const std::optional<std::uint32_t> node = view->selectedNode();
             if (node.has_value() && *node < model.nodes().size()) {
@@ -447,22 +431,27 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         return vn::String::fromUtf8(text.toUtf8().constData());
     }
 
-    /// Syncs row selection and domain combo with the view (after selection, domain or content changes).
+    QString selectionDomainLabel(const MeshRenderView* view) const
+    {
+        if (view == nullptr) {
+            return QStringLiteral("—");
+        }
+        const vn::String active = view->activeSelectionDomain();
+        for (const vn::appfw::gui::SelectionDomainOption& option : view->selectionDomains()) {
+            if (!active.empty() && option.id == active) {
+                return textOf(option.label);
+            }
+        }
+        return QStringLiteral("—");
+    }
+
+    /// Syncs row selection and domain readout with the view (after selection, domain or content changes).
     void syncSelection()
     {
         const auto* view = currentView();
         const auto  node = view != nullptr ? view->selectedNode() : std::nullopt;
         rebuilding_      = true;
-        selection_domain_->setEnabled(view != nullptr);
-        if (view != nullptr) {
-            const int index = selection_domain_->findData(static_cast<int>(view->activeSelectionDomain()));
-            if (index >= 0) {
-                selection_domain_->setCurrentIndex(index);
-            }
-        }
-        else if (selection_domain_->currentIndex() != 0) {
-            selection_domain_->setCurrentIndex(0);
-        }
+        domain_label_->setText(selectionDomainLabel(view));
         for (QTreeWidgetItem* item : rows_) {
             item->setSelected(node.has_value() && item->data(0, Qt::UserRole).toUInt() == *node);
         }
@@ -471,24 +460,6 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
         if (const auto* mesh = dynamic_cast<const MeshDocument*>(document_); mesh != nullptr && mesh->model() != nullptr) {
             selected_label_->setText(textOf(selectionText(*mesh->model())));
         }
-    }
-
-    /**
-     * @brief Forwards the combo's domain choice to the current view.
-     *
-     * @param index New combo index.
-     */
-    void onSelectionDomainChanged(int index)
-    {
-        if (rebuilding_ || index < 0) {
-            return;
-        }
-        auto* view = currentView();
-        if (view == nullptr) {
-            syncSelection();
-            return;
-        }
-        view->setActiveSelectionDomain(static_cast<SelectionDomain>(selection_domain_->itemData(index).toInt()));
     }
 
     void disconnectViewConnections()
@@ -553,7 +524,7 @@ class MeshStructurePanel : public vn::appfw::gui::Control {
     vn::appfw::gui::MainWindow* window_                 = nullptr;
     vn::appfw::Document*        document_               = nullptr;
     QTreeWidget*                tree_                   = nullptr;
-    QComboBox*                  selection_domain_       = nullptr;
+    QLabel*                     domain_label_           = nullptr;
     QLabel*                     size_label_             = nullptr;
     QLabel*                     selected_label_         = nullptr;
     /// Rows in pre-order (tests and selection sync use this index).

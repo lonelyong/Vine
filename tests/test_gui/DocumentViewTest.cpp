@@ -1320,3 +1320,80 @@ TEST(DocumentViewTest, ClosingADocumentThroughTheApiAlsoClosesItsTabAndFloatingW
     EXPECT_TRUE(messageOnPage(host.shownContent()).contains(QStringLiteral("没有当前文档")));
     EXPECT_EQ(book.destroyed, 2) << "两份视图都随文档销毁";
 }
+
+TEST(DocumentViewTest, CurrentViewChangeIsAnnouncedAfterTheViewIsSynced)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ViewBook book;
+    ASSERT_TRUE(registerType(documents, kShownType));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
+
+    // Open and select before the host exists: the constructor's initial sync establishes the view without emitting.
+    vn::appfw::Document* first = openDocument(documents, kShownType);
+    ASSERT_NE(first, nullptr);
+    ASSERT_TRUE(documents.setCurrent(first));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    auto*                               first_view = shownView(host);
+    ASSERT_NE(first_view, nullptr);
+
+    struct Seen {
+        vn::appfw::gui::DocumentView* announced = nullptr;
+        vn::appfw::gui::DocumentView* current    = nullptr;
+    };
+    std::vector<Seen> seen;
+    auto connection = host.currentViewChanged.connect([&seen](vn::appfw::gui::CentralDocumentHost& sender,
+                                                               vn::appfw::gui::CurrentViewEventArgs& args) {
+        seen.push_back({ args.view(), sender.currentView() });
+    });
+
+    // Not replayed: the initial document is read through currentView(), not announced to a late subscriber.
+    EXPECT_TRUE(seen.empty());
+    EXPECT_EQ(host.currentView(), first_view);
+
+    vn::appfw::Document* second = openDocument(documents, kShownType);
+    ASSERT_NE(second, nullptr);
+    EXPECT_TRUE(seen.empty()) << "opening a non-current document does not change the current view";
+
+    ASSERT_TRUE(documents.setCurrent(second));
+    ASSERT_EQ(seen.size(), 1u);
+    auto* second_view = shownView(host);
+    ASSERT_NE(second_view, nullptr);
+    EXPECT_EQ(seen[0].announced, second_view);
+    EXPECT_EQ(seen[0].current, second_view) << "the event fires after the host synced its own current_view";
+    EXPECT_EQ(second_view->activations, 1);
+
+    // Floating/docking keeps the same current view: no announcement.
+    host.setFloating(*second, true);
+    ASSERT_TRUE(host.isFloating(*second));
+    EXPECT_EQ(seen.size(), 1u);
+    host.setFloating(*second, false);
+    EXPECT_EQ(seen.size(), 1u);
+
+    ASSERT_TRUE(documents.setCurrent(first));
+    ASSERT_EQ(seen.size(), 2u);
+    EXPECT_EQ(seen[1].announced, first_view);
+    EXPECT_EQ(seen[1].current, first_view);
+    EXPECT_EQ(first_view->activations, 2);
+
+    // Closing the current document announces null before closed destroys the old view, then announces the replacement.
+    ASSERT_TRUE(documents.close(first).isClosed());
+    ASSERT_EQ(seen.size(), 4u);
+    EXPECT_EQ(seen[2].announced, nullptr);
+    EXPECT_EQ(seen[2].current, nullptr);
+    EXPECT_EQ(seen[3].announced, second_view);
+    EXPECT_EQ(seen[3].current, second_view);
+    EXPECT_EQ(book.destroyed, 1);
+    EXPECT_EQ(documents.current(), second);
+
+    ASSERT_TRUE(documents.close(second).isClosed());
+    ASSERT_EQ(seen.size(), 5u);
+    EXPECT_EQ(seen[4].announced, nullptr);
+    EXPECT_EQ(seen[4].current, nullptr);
+}

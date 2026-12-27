@@ -217,10 +217,16 @@ flowchart LR
 
 - **What**: the view owns one `BrepSelection` with a small, explicit vocabulary:
   - **Selection domain** (`SelectionDomain`): `Occurrence`, `Body`, `Vertex`, `Edge`, `Face`, `Shell`. `Occurrence`
-    is the product placement domain (the UI combo labels it `Part`); `Body` selects a `brep::PlacedBody`
+    is the product placement domain (its option label is `Part`); `Body` selects a `brep::PlacedBody`
     (`occurrence`, `PartId`, `BodyId`); the element domains mirror source `ElementKind`. The current display table
     addresses `Face` and `Edge`; vertex/shell domains already exist in the state machine for source-parity and future
-    display paths.
+    display paths. `BrepRenderView` derives the `SelectionDomains` ability (`appfw-selection.md` 2.10-2.11) with one
+    ordered option table `part`/`face`/`edge`/`body` (labels `Part`, `Face`, `Edge`, `Body`; internal `Vertex`/`Shell`
+    stay unoffered and report an empty active id when active), and its typed state uses `activeDomain()` /
+    `setActiveDomain(SelectionDomain)`. The view's `1`-`4` shortcuts and the structure readout read that same table
+    (the readout may fall back to product text for an internal domain); the structure panel keeps a domain/selection
+    readout with no combo, and the shared right-side `app_shell` status item mirrors the current view's active id
+    across document open/switch/close (the selection state and typed APIs remain product-owned).
   - **Selection mode** (`SelectionMode`, framework `appfw::SelectionMode`): `Replace`, `Add`, `Remove`, `Toggle`.
     Every mutation takes one explicit mode and returns `appfw::SelectionChange<SelectionDomain, 6>` with exact
     active-domain and per-domain content bits describing what actually changed. The shared
@@ -316,8 +322,8 @@ flowchart LR
 
   Open/save/close are the shell's document flow and registered formats, not product-owned duplicate commands. The
   Edit ribbon tab binds these names and the structure panel shows the expanded assembly/occurrence/body rows with
-  occurrence-path visibility, the active selection domain and selection readout; it selects rows/ranges through the
-  view and never mutates the document directly. The body rows are non-checkable leaves under each part occurrence
+  occurrence-path visibility, active selection-domain readout and selection readout; it selects rows/ranges through
+  the view and never mutates the document directly. The body rows are non-checkable leaves under each part occurrence
   (visibility belongs to the occurrence path) and a body-row click selects that placed body (`occurrence`, `PartId`,
   `BodyId`), so a multi-body part can export one body. The product contributes an Export Backstage page bound to
   `export_mesh`; the shell's Open page stays built from the `brep` type's readable formats. `brepstudio-cli` exposes

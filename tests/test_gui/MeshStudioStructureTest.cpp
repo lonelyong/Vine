@@ -206,15 +206,16 @@ TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchNodeAndTriangleDomains)
     panel.follow(documents, window);
     EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Node"));
 
-    panel.setSelectionDomain(meshstudio::SelectionDomain::Triangle);
-    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Triangle);
+    EXPECT_TRUE(view->setActiveSelectionDomain(u8"triangle"));
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Triangle);
     EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Triangle"));
 
     view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
     EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 2 triangles selected"))) << panel.selectedText().toStdString();
 
-    panel.setSelectionDomain(meshstudio::SelectionDomain::Node);
-    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Node);
+    EXPECT_TRUE(view->setActiveSelectionDomain(u8"node"));
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Node);
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Node"));
     EXPECT_TRUE(view->selectedTriangles().empty()) << "switching to the exclusive Node domain clears the triangle set";
     EXPECT_EQ(panel.selectedText(), QStringLiteral("— (nothing selected)"));
 
@@ -224,10 +225,10 @@ TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchNodeAndTriangleDomains)
     key.pressed = true;
     key.code    = vn::windowing::KeyCode::D2;
     scene_view->pushEvent(key);
-    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Triangle);
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Triangle);
     key.code = vn::windowing::KeyCode::D1;
     scene_view->pushEvent(key);
-    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Node);
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Node);
 }
 
 TEST(MeshStudioStructureTest, TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne)
@@ -385,4 +386,77 @@ TEST(MeshStudioStructureTest, MergeTheSelectedNodeAndSelectTheMergedNode)
     // A headless run cannot answer the `selection` scope.
     const auto headless = commands.executeCommandAndWait(vn::String(u8"merge"));
     EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
+}
+
+TEST(SelectionDomainsTest, MeshViewOffersNodeAndTriangleAndUsesTheAbilityEvent)
+{
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    ASSERT_NE(openModel(documents), nullptr);
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
+    ASSERT_NE(view, nullptr);
+    view->activate();
+
+    auto* ability = dynamic_cast<vn::appfw::gui::SelectionDomains*>(view);
+    ASSERT_NE(ability, nullptr);
+
+    const std::span<const vn::appfw::gui::SelectionDomainOption> options = ability->selectionDomains();
+    ASSERT_EQ(options.size(), 2u);
+    EXPECT_EQ(options[0].id, vn::String(u8"node"));
+    EXPECT_EQ(options[1].id, vn::String(u8"triangle"));
+    EXPECT_EQ(options[0].label, vn::appfw::translate("meshstudio", "Node"));
+    EXPECT_EQ(options[1].label, vn::appfw::translate("meshstudio", "Triangle"));
+    EXPECT_EQ(ability->activeSelectionDomain(), vn::String(u8"node"));
+
+    std::vector<vn::String> seen;
+    auto connection = ability->activeSelectionDomainChanged.connect(
+      [&seen](vn::appfw::gui::SelectionDomains& sender, vn::EventArgs&) { seen.push_back(sender.activeSelectionDomain()); });
+
+    EXPECT_FALSE(ability->setActiveSelectionDomain(vn::String()));
+    EXPECT_FALSE(ability->setActiveSelectionDomain(u8"face"));
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Node);
+    EXPECT_TRUE(seen.empty());
+
+    EXPECT_TRUE(ability->setActiveSelectionDomain(u8"triangle"));
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Triangle);
+    EXPECT_EQ(ability->activeSelectionDomain(), vn::String(u8"triangle"));
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_EQ(seen.back(), vn::String(u8"triangle"));
+    EXPECT_TRUE(ability->setActiveSelectionDomain(u8"triangle"));
+    EXPECT_EQ(seen.size(), 1u);
+
+    EXPECT_TRUE(ability->setActiveSelectionDomain(u8"node"));
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Node);
+    EXPECT_EQ(seen.size(), 2u);
+    EXPECT_EQ(seen.back(), vn::String(u8"node"));
+
+    const auto scene_view = view->renderControl()->view();
+    ASSERT_NE(scene_view, nullptr);
+    vn::windowing::KeyEvent key;
+    key.pressed = true;
+    key.code    = vn::windowing::KeyCode::D2;
+    scene_view->pushEvent(key);
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Triangle);
+    EXPECT_EQ(seen.size(), 3u);
+    EXPECT_EQ(seen.back(), vn::String(u8"triangle"));
+    key.code = vn::windowing::KeyCode::D1;
+    scene_view->pushEvent(key);
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Node);
+    EXPECT_EQ(seen.size(), 4u);
+    EXPECT_EQ(seen.back(), vn::String(u8"node"));
+
+    // Selecting a triangle in Node mode switches the active domain through the shared state machine and announces it
+    // once through the ability.
+    const std::size_t before_select = seen.size();
+    view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
+    EXPECT_EQ(view->activeDomain(), meshstudio::SelectionDomain::Triangle);
+    EXPECT_EQ(seen.size(), before_select + 1u);
+    EXPECT_EQ(seen.back(), vn::String(u8"triangle"));
 }

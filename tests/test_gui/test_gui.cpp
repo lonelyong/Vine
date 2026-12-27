@@ -29,9 +29,11 @@
 #include <QJsonParseError>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPixmap>
+#include <QPointer>
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -49,6 +51,7 @@
 
 #include <vine/vn_global.hpp>
 
+#include <vine/Exception.hpp>
 #include <vine/appfw/Command.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/ConfigItem.hpp>
@@ -1642,25 +1645,45 @@ TEST_F(GuiTest, RibbonItemsFollowTheCommandState)
     EXPECT_TRUE(button->isChecked()) << "勾选态只由 provider 回答";
 }
 
-// 状态栏是框架面：条目按 side 放，逻辑顺序是左侧块在前、右侧块在后；名字是稳定 id；移除把原生控件交还调用方。
+// 状态栏是框架面：条目按声明 side 放，逻辑顺序是左侧块在前、右侧块在后；id/role/provider 读入时快照；
+// 移除把原生容器交还调用方。
 TEST_F(GuiTest, StatusBar_PlacesItemsBySideAndHandsThemBack)
 {
     auto* bar = wnd->statusBar();
     ASSERT_NE(bar, nullptr);
 
-    auto* left = new guifw::Control(new QLabel(QStringLiteral("left")));
-    left->setName(u8"test.status.left");
-    auto* right = new guifw::Control(new QLabel(QStringLiteral("right")));
-    right->setName(u8"test.status.right");
+    std::vector<std::unique_ptr<guifw::Control>> contents;
+    auto make_item = [&contents](const char8_t* id, guifw::StatusBarSide side, guifw::StatusBarItemRole role,
+                                 const char8_t* label) {
+        auto item    = std::make_unique<guifw::StatusBarItem>();
+        item->setId(id);
+        item->setSide(side);
+        item->setRole(role);
+        item->setProvider(u8"test");
+        auto content = std::make_unique<guifw::Control>(
+          new QLabel(QString::fromUtf8(reinterpret_cast<const char*>(label))));
+        EXPECT_TRUE(item->setContent(content.get()));
+        contents.push_back(std::move(content));
+        return item;
+    };
 
-    ASSERT_TRUE(bar->addItem(left, guifw::StatusBarSide::Left));
-    ASSERT_TRUE(bar->addItem(right, guifw::StatusBarSide::Right));
+    auto left  = make_item(u8"test.status.left", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::None, u8"left");
+    auto right = make_item(u8"test.status.right", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None, u8"right");
+
+    const auto placed_left  = bar->addItem(left.get(), guifw::StatusBarPlacement::append());
+    const auto placed_right = bar->addItem(right.get(), guifw::StatusBarPlacement::append());
+    ASSERT_EQ(placed_left.status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(placed_left.index, 0);
+    ASSERT_EQ(placed_right.status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(placed_right.index, 1);
     EXPECT_EQ(bar->numItems(), 2);
-    EXPECT_EQ(bar->itemAt(0), left) << "逻辑顺序：左侧块在前";
-    EXPECT_EQ(bar->itemAt(1), right) << "然后是右侧块";
-    EXPECT_EQ(bar->findItem(u8"test.status.right"), right);
+    EXPECT_EQ(bar->itemAt(0), left.get()) << "逻辑顺序：左侧块在前";
+    EXPECT_EQ(bar->itemAt(1), right.get()) << "然后是右侧块";
+    EXPECT_EQ(bar->findItem(u8"test.status.right"), right.get());
+    EXPECT_EQ(bar->findItem(u8"test.status.right")->role(), guifw::StatusBarItemRole::None);
+    EXPECT_EQ(bar->findItem(u8"test.status.right")->side(), guifw::StatusBarSide::Right);
 
-    // side 不只是记录：Left 的原生控件真的排在 Right 的左边。
+    // side 不只是记录：Left 的原生容器真的排在 Right 的左边。
     QCoreApplication::processEvents();
     auto* bar_native = bar->impl<QWidget>();
     ASSERT_NE(bar_native, nullptr);
@@ -1668,26 +1691,408 @@ TEST_F(GuiTest, StatusBar_PlacesItemsBySideAndHandsThemBack)
     const int right_x = right->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x();
     EXPECT_LT(left_x, right_x) << "Left 条目在左侧区，Right 条目在右端";
 
-    // 同一个对象再加一次、或另一个对象拿同样的名字：都拒绝。
-    EXPECT_FALSE(bar->addItem(left, guifw::StatusBarSide::Right));
-    auto* duplicate = new guifw::Control(new QLabel());
-    duplicate->setName(u8"test.status.right");
-    EXPECT_FALSE(bar->addItem(duplicate, guifw::StatusBarSide::Left));
-    delete duplicate;
+    // 同一个对象再加一次：AlreadyAdded 返回已有逻辑下标；另一个对象拿同样的 id：DuplicateId。
+    const auto already = bar->addItem(left.get(), guifw::StatusBarPlacement::after(u8"test.status.right"));
+    EXPECT_EQ(already.status, guifw::StatusBarPlaceStatus::AlreadyAdded);
+    EXPECT_EQ(already.index, 0);
+    auto duplicate = make_item(u8"test.status.right", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::None, u8"dup");
+    const auto refused = bar->addItem(duplicate.get(), guifw::StatusBarPlacement::append());
+    EXPECT_EQ(refused.status, guifw::StatusBarPlaceStatus::DuplicateId);
+    EXPECT_EQ(refused.index, -1);
+    EXPECT_EQ(bar->numItems(), 2);
+    duplicate.reset();
 
-    // 移除：记录消失，原生控件隐藏并交出（包装对象仍是调用方的）。
-    ASSERT_TRUE(bar->removeItem(right));
+    // 元数据只在加入时读取：改 id/side 不影响运行中的条目。
+    right->setId(u8"test.status.changed");
+    right->setSide(guifw::StatusBarSide::Left);
+    EXPECT_EQ(bar->findItem(u8"test.status.right"), right.get());
+    EXPECT_EQ(bar->findItem(u8"test.status.changed"), nullptr);
+    EXPECT_EQ(bar->itemAt(1), right.get());
+
+    // 移除：记录消失，原生容器隐藏并交出，包装对象仍归调用方。
+    ASSERT_TRUE(bar->removeItem(right.get()));
     EXPECT_EQ(bar->numItems(), 1);
     EXPECT_EQ(bar->findItem(u8"test.status.right"), nullptr);
     auto* native = right->impl<QWidget>();
     ASSERT_NE(native, nullptr);
     EXPECT_EQ(native->parentWidget(), nullptr);
     EXPECT_FALSE(native->isVisible());
-    delete right;
 
-    ASSERT_TRUE(bar->removeItem(left));
-    delete left;
+    ASSERT_TRUE(bar->removeItem(left.get()));
     EXPECT_EQ(bar->numItems(), 0);
+    right.reset();
+    left.reset();
+
+    EXPECT_THROW(static_cast<void>(bar->addItem(nullptr, guifw::StatusBarPlacement::append())), vn::Exception);
+}
+
+TEST_F(GuiTest, StatusBar_HostsProgressClusterAsRegisteredItem)
+{
+    auto* app = static_cast<guifw::GuiApplication*>(vn::appfw::Application::current());
+    ASSERT_NE(app, nullptr);
+    auto* window = app->mainWindow();
+    ASSERT_NE(window, nullptr);
+    auto* bar = window->statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    auto* item = bar->findItem(u8"appfw.statusbar.progress");
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->role(), guifw::StatusBarItemRole::Activity);
+    EXPECT_EQ(item->side(), guifw::StatusBarSide::Left);
+    EXPECT_EQ(item->provider(), vn::String(u8"appfw"));
+    auto* presenter = app->progressPresenter();
+    ASSERT_NE(presenter, nullptr);
+    EXPECT_EQ(item->content(), presenter);
+}
+
+TEST_F(GuiTest, StatusBar_RoleOrderIsLoadOrderIndependent)
+{
+    auto* bar = wnd->statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    std::vector<std::unique_ptr<guifw::Control>> contents;
+    auto make_item = [&contents](const char8_t* id, guifw::StatusBarSide side, guifw::StatusBarItemRole role) {
+        auto item = std::make_unique<guifw::StatusBarItem>();
+        item->setId(id);
+        item->setSide(side);
+        item->setRole(role);
+        item->setProvider(u8"test.roles");
+        auto* label = new QLabel(QString::fromUtf8(reinterpret_cast<const char*>(id)));
+        label->setFixedWidth(40);
+        auto content = std::make_unique<guifw::Control>(label);
+        EXPECT_TRUE(item->setContent(content.get()));
+        contents.push_back(std::move(content));
+        return item;
+    };
+
+    // 先加高 role（Document），再加低 role（Activity），最后加 role-less：Activity 必须排到 Document 前。
+    auto right_document = make_item(u8"test.role.document", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::Document);
+    auto right_activity = make_item(u8"test.role.activity", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::Activity);
+    auto right_none     = make_item(u8"test.role.none", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None);
+    auto left_activity  = make_item(u8"test.role.left.activity", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::Activity);
+    auto left_document  = make_item(u8"test.role.left.document", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::Document);
+    auto left_none      = make_item(u8"test.role.left.none", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::None);
+
+    ASSERT_EQ(bar->addItem(right_document.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(right_activity.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(right_none.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(left_document.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(left_activity.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(left_none.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+
+    ASSERT_EQ(bar->numItems(), 6);
+    EXPECT_EQ(bar->itemAt(0), left_activity.get());
+    EXPECT_EQ(bar->itemAt(1), left_document.get());
+    EXPECT_EQ(bar->itemAt(2), left_none.get()) << "role-less 条目落在 side 末尾且不被后续 role 排序移动";
+    EXPECT_EQ(bar->itemAt(3), right_activity.get());
+    EXPECT_EQ(bar->itemAt(4), right_document.get());
+    EXPECT_EQ(bar->itemAt(5), right_none.get());
+
+    // Native mirror: visible widgets follow the logical order within each side, left block before right block.
+    QCoreApplication::processEvents();
+    auto* bar_native = bar->impl<QWidget>();
+    ASSERT_NE(bar_native, nullptr);
+    auto x_of = [bar_native](guifw::StatusBarItem* item) {
+        return item->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x();
+    };
+    EXPECT_LT(x_of(left_activity.get()), x_of(left_document.get()));
+    EXPECT_LT(x_of(left_document.get()), x_of(left_none.get()));
+    EXPECT_LT(x_of(right_activity.get()), x_of(right_document.get()));
+    EXPECT_LT(x_of(right_document.get()), x_of(right_none.get()));
+    EXPECT_LT(x_of(left_none.get()), x_of(right_activity.get())) << "the left block precedes the permanent right block";
+
+    // 相同 role 保持注册顺序。
+    auto right_activity_2 = make_item(u8"test.role.activity2", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::Activity);
+    ASSERT_EQ(bar->addItem(right_activity_2.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    EXPECT_EQ(bar->itemAt(3), right_activity.get());
+    EXPECT_EQ(bar->itemAt(4), right_activity_2.get());
+
+    EXPECT_EQ(bar->removeItems(u8"test.roles"), 7);
+    EXPECT_EQ(bar->numItems(), 0);
+}
+
+TEST_F(GuiTest, StatusBar_PlacementResolvesRolesAndAnchorsWithinOneSide)
+{
+    auto* bar = wnd->statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    std::vector<std::unique_ptr<guifw::Control>> contents;
+    auto make_item = [&contents](const char8_t* id, guifw::StatusBarSide side, guifw::StatusBarItemRole role) {
+        auto item = std::make_unique<guifw::StatusBarItem>();
+        item->setId(id);
+        item->setSide(side);
+        item->setRole(role);
+        item->setProvider(u8"test.placement");
+        auto content = std::make_unique<guifw::Control>(new QLabel());
+        EXPECT_TRUE(item->setContent(content.get()));
+        contents.push_back(std::move(content));
+        return item;
+    };
+
+    auto left       = make_item(u8"test.p.left", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::None);
+    auto right_a    = make_item(u8"test.p.a", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None);
+    auto right_b    = make_item(u8"test.p.b", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None);
+    auto right_c    = make_item(u8"test.p.c", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None);
+    auto right_d    = make_item(u8"test.p.d", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None);
+    auto right_role = make_item(u8"test.p.role", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::Document);
+    auto right_fb   = make_item(u8"test.p.fallback", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::Activity);
+    auto cross_side = make_item(u8"test.p.cross", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None);
+
+    ASSERT_EQ(bar->addItem(left.get(), guifw::StatusBarPlacement::append()).index, 0);
+    ASSERT_EQ(bar->addItem(right_a.get(), guifw::StatusBarPlacement::append()).index, 1);
+    ASSERT_EQ(bar->addItem(right_b.get(), guifw::StatusBarPlacement::append()).index, 2);
+
+    // before/after by id, on the same side.
+    const auto placed_c = bar->addItem(right_c.get(), guifw::StatusBarPlacement::before(u8"test.p.b"));
+    ASSERT_EQ(placed_c.status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(placed_c.index, 2);
+    const auto placed_d = bar->addItem(right_d.get(), guifw::StatusBarPlacement::after(u8"test.p.a"));
+    ASSERT_EQ(placed_d.status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(placed_d.index, 2);
+
+    // Missing role anchor: after(Document) reports fallback and uses this item's append position (end, all roles None).
+    const auto placed_role = bar->addItem(right_role.get(), guifw::StatusBarPlacement::after(guifw::StatusBarItemRole::Document));
+    ASSERT_EQ(placed_role.status, guifw::StatusBarPlaceStatus::PlacedByFallback);
+    ASSERT_EQ(placed_role.index, 5);
+    EXPECT_EQ(bar->itemAt(5), right_role.get());
+
+    // Role anchor present: before(Document) lands before the first same-side Document.
+    const auto placed_activity =
+      bar->addItem(right_fb.get(), guifw::StatusBarPlacement::before(guifw::StatusBarItemRole::Document));
+    ASSERT_EQ(placed_activity.status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(placed_activity.index, 5);
+    EXPECT_EQ(bar->itemAt(5), right_fb.get());
+    EXPECT_EQ(bar->itemAt(6), right_role.get());
+    EXPECT_EQ(bar->findItem(guifw::StatusBarItemRole::Document), right_role.get());
+    EXPECT_EQ(bar->findItem(guifw::StatusBarItemRole::Activity), right_fb.get());
+
+    // Missing id anchor falls back to the item's append position and reports PlacedByFallback.
+    const int before_fallback = bar->numItems();
+    const auto fallback_id = bar->addItem(cross_side.get(), guifw::StatusBarPlacement::before(u8"test.p.left"));
+    ASSERT_EQ(fallback_id.status, guifw::StatusBarPlaceStatus::PlacedByFallback);
+    EXPECT_EQ(fallback_id.index, before_fallback);
+    EXPECT_EQ(bar->itemAt(fallback_id.index), cross_side.get());
+
+    // InvalidAnchor: zero or two anchors; adds nothing and returns -1.
+    const int count_before = bar->numItems();
+    guifw::StatusBarPlacement no_anchor;
+    no_anchor.where = guifw::PlacementWhere::Before;
+    auto invalid_one = make_item(u8"test.p.invalid1", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None);
+    const auto invalid_one_result = bar->addItem(invalid_one.get(), no_anchor);
+    EXPECT_EQ(invalid_one_result.status, guifw::StatusBarPlaceStatus::InvalidAnchor);
+    EXPECT_EQ(invalid_one_result.index, -1);
+
+    guifw::StatusBarPlacement two_anchors;
+    two_anchors.where       = guifw::PlacementWhere::After;
+    two_anchors.anchor_id   = u8"test.p.a";
+    two_anchors.anchor_role = guifw::StatusBarItemRole::Document;
+    auto invalid_two = make_item(u8"test.p.invalid2", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None);
+    const auto invalid_two_result = bar->addItem(invalid_two.get(), two_anchors);
+    EXPECT_EQ(invalid_two_result.status, guifw::StatusBarPlaceStatus::InvalidAnchor);
+    EXPECT_EQ(invalid_two_result.index, -1);
+    EXPECT_EQ(bar->numItems(), count_before);
+
+    // Fixed order after removals: removing an earlier item does not re-resolve the rest, and adding before a later
+    // anchor inserts at that anchor's current position.
+    ASSERT_TRUE(bar->removeItem(right_d.get()));
+    EXPECT_EQ(bar->findItem(u8"test.p.c") != nullptr, true);
+    const int c_index = [&] {
+        for (int i = 0; i < bar->numItems(); ++i) {
+            if (bar->itemAt(i) == right_c.get()) {
+                return i;
+            }
+        }
+        return -1;
+    }();
+    ASSERT_GE(c_index, 0);
+    auto new_before_c = make_item(u8"test.p.new", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None);
+    const auto placed_new = bar->addItem(new_before_c.get(), guifw::StatusBarPlacement::before(u8"test.p.c"));
+    EXPECT_EQ(placed_new.status, guifw::StatusBarPlaceStatus::Placed);
+    EXPECT_EQ(placed_new.index, c_index);
+    EXPECT_EQ(bar->itemAt(c_index), new_before_c.get());
+    EXPECT_EQ(bar->itemAt(c_index + 1), right_c.get());
+
+    EXPECT_EQ(bar->removeItems(u8"test.placement"), 8);
+    EXPECT_EQ(bar->numItems(), 0);
+}
+
+TEST_F(GuiTest, StatusBar_QueriesVisibilityAndWithdrawsByProvider)
+{
+    auto* bar = wnd->statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    std::vector<std::unique_ptr<guifw::Control>> contents;
+    auto make_item = [&contents](const char8_t* id, guifw::StatusBarSide side, guifw::StatusBarItemRole role,
+                                 const char8_t* provider) {
+        auto item = std::make_unique<guifw::StatusBarItem>();
+        item->setId(id);
+        item->setSide(side);
+        item->setRole(role);
+        item->setProvider(provider);
+        auto* label = new QLabel(QString::fromUtf8(reinterpret_cast<const char*>(id)));
+        label->setFixedWidth(40);
+        auto content = std::make_unique<guifw::Control>(label);
+        EXPECT_TRUE(item->setContent(content.get()));
+        contents.push_back(std::move(content));
+        return item;
+    };
+
+    auto first  = make_item(u8"test.v.first", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::Activity, u8"provider.a");
+    auto second = make_item(u8"test.v.second", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::Document, u8"provider.a");
+    auto other  = make_item(u8"test.v.other", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::Document, u8"provider.b");
+    auto third  = make_item(u8"test.v.third", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None, u8"provider.a");
+
+    ASSERT_EQ(bar->addItem(first.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(second.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(other.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+    ASSERT_EQ(bar->addItem(third.get(), guifw::StatusBarPlacement::append()).status, guifw::StatusBarPlaceStatus::Placed);
+
+    EXPECT_EQ(bar->findItem(u8"test.v.first"), first.get());
+    EXPECT_EQ(bar->findItem(u8"test.v.missing"), nullptr);
+    EXPECT_EQ(bar->findItem(vn::String()), nullptr);
+    EXPECT_EQ(bar->findItem(guifw::StatusBarItemRole::Activity), first.get());
+    EXPECT_EQ(bar->findItem(guifw::StatusBarItemRole::Document), second.get());
+    EXPECT_EQ(bar->findItem(guifw::StatusBarItemRole::None), nullptr);
+
+    EXPECT_TRUE(bar->isItemVisible(first.get()));
+    EXPECT_FALSE(bar->isItemVisible(nullptr));
+    bar->setItemVisible(other.get(), false);
+    EXPECT_FALSE(bar->isItemVisible(other.get()));
+    QCoreApplication::processEvents();
+    ASSERT_NE(bar->impl<QWidget>(), nullptr);
+    EXPECT_EQ(other->impl<QWidget>()->parentWidget(), bar->impl<QWidget>())
+      << "a hidden item stays owned by the bar";
+    EXPECT_FALSE(other->impl<QWidget>()->isVisible());
+    // Hidden item stays queryable, counted and at its logical position.
+    EXPECT_EQ(bar->findItem(u8"test.v.other"), other.get());
+    EXPECT_EQ(bar->findItem(guifw::StatusBarItemRole::Document), second.get());
+    EXPECT_EQ(bar->numItems(), 4);
+    EXPECT_EQ(bar->itemAt(2), other.get());
+
+    // Hidden item still resolves anchors: before third (index 3) lands at index 3.
+    auto hidden_anchor = make_item(u8"test.v.anchor", guifw::StatusBarSide::Right, guifw::StatusBarItemRole::None, u8"provider.b");
+    const auto placed_anchor = bar->addItem(hidden_anchor.get(), guifw::StatusBarPlacement::before(u8"test.v.third"));
+    ASSERT_EQ(placed_anchor.status, guifw::StatusBarPlaceStatus::Placed);
+    EXPECT_EQ(placed_anchor.index, 3);
+    EXPECT_EQ(bar->itemAt(3), hidden_anchor.get());
+
+    // Showing reinserts at its logical position; hiding does not reorder.
+    bar->setItemVisible(other.get(), true);
+    EXPECT_TRUE(bar->isItemVisible(other.get()));
+    QCoreApplication::processEvents();
+    auto* bar_native = bar->impl<QWidget>();
+    auto  x_of       = [bar_native](guifw::StatusBarItem* item) {
+        return item->impl<QWidget>()->mapTo(bar_native, QPoint(0, 0)).x();
+    };
+    EXPECT_LT(x_of(first.get()), x_of(second.get()));
+    EXPECT_LT(x_of(second.get()), x_of(other.get()));
+    EXPECT_LT(x_of(other.get()), x_of(third.get()));
+
+    // Removing drops visibility state; re-adding starts visible.
+    bar->setItemVisible(second.get(), false);
+    ASSERT_TRUE(bar->removeItem(second.get()));
+    const auto readded = bar->addItem(second.get(), guifw::StatusBarPlacement::append());
+    ASSERT_EQ(readded.status, guifw::StatusBarPlaceStatus::Placed);
+    EXPECT_TRUE(bar->isItemVisible(second.get()));
+
+    // Unadded item: set ignored, query false.
+    auto unadded = make_item(u8"test.v.unadded", guifw::StatusBarSide::Left, guifw::StatusBarItemRole::None, u8"provider.a");
+    bar->setItemVisible(unadded.get(), false);
+    EXPECT_FALSE(bar->isItemVisible(unadded.get()));
+
+    // Provider withdrawal: empty matches nothing; provider.a removes first, second, third (hidden included).
+    EXPECT_EQ(bar->removeItems(vn::String()), 0);
+    const int removed = bar->removeItems(u8"provider.a");
+    EXPECT_EQ(removed, 3);
+    EXPECT_EQ(bar->findItem(u8"test.v.first"), nullptr);
+    EXPECT_EQ(bar->findItem(u8"test.v.second"), nullptr);
+    EXPECT_EQ(bar->findItem(u8"test.v.third"), nullptr);
+    EXPECT_EQ(bar->findItem(u8"test.v.other"), other.get());
+    EXPECT_EQ(bar->findItem(u8"test.v.anchor"), hidden_anchor.get());
+    EXPECT_EQ(bar->removeItems(u8"provider.b"), 2);
+    EXPECT_EQ(bar->numItems(), 0);
+
+    // Wrappers survived withdrawal and own their containers again.
+    auto* first_native = first->impl<QWidget>();
+    ASSERT_NE(first_native, nullptr);
+    EXPECT_EQ(first_native->parentWidget(), nullptr);
+    EXPECT_FALSE(first_native->isVisible());
+    first.reset();
+    second.reset();
+    third.reset();
+    other.reset();
+    hidden_anchor.reset();
+    unadded.reset();
+}
+
+TEST_F(GuiTest, StatusBar_ItemOwnsContainerAndBorrowsContent)
+{
+    auto* bar = wnd->statusBar();
+    ASSERT_NE(bar, nullptr);
+
+    auto content = std::make_unique<guifw::Control>(new QLabel(QStringLiteral("content")));
+    auto item    = std::make_unique<guifw::StatusBarItem>();
+    item->setId(u8"test.own.item");
+    item->setProvider(u8"test.own");
+
+    QPointer<QWidget> content_native(content->impl<QWidget>());
+    QPointer<QWidget> item_native(item->impl<QWidget>());
+    ASSERT_FALSE(content_native.isNull());
+    ASSERT_FALSE(item_native.isNull());
+    ASSERT_NE(item_native->layout(), nullptr);
+    EXPECT_EQ(item_native->layout()->contentsMargins().left(), 0);
+    EXPECT_EQ(item_native->layout()->contentsMargins().top(), 0);
+    EXPECT_EQ(item_native->layout()->contentsMargins().right(), 0);
+    EXPECT_EQ(item_native->layout()->contentsMargins().bottom(), 0);
+
+    // No content: add returns MissingContent without changing the bar.
+    const auto missing = bar->addItem(item.get(), guifw::StatusBarPlacement::append());
+    EXPECT_EQ(missing.status, guifw::StatusBarPlaceStatus::MissingContent);
+    EXPECT_EQ(missing.index, -1);
+    EXPECT_EQ(bar->numItems(), 0);
+
+    EXPECT_TRUE(item->setContent(content.get()));
+    EXPECT_EQ(item->content(), content.get());
+    EXPECT_EQ(content_native->parentWidget(), item_native.data());
+
+    // Refusals keep the installed content: null, self, and a Control with no native widget.
+    EXPECT_FALSE(item->setContent(nullptr));
+    EXPECT_FALSE(item->setContent(item.get()));
+    auto no_native = std::make_unique<guifw::Control>(static_cast<QWidget*>(nullptr));
+    EXPECT_FALSE(item->setContent(no_native.get()));
+    EXPECT_EQ(item->content(), content.get());
+    EXPECT_TRUE(item->setContent(content.get()));
+
+    const auto placed = bar->addItem(item.get(), guifw::StatusBarPlacement::append());
+    ASSERT_EQ(placed.status, guifw::StatusBarPlaceStatus::Placed);
+    EXPECT_EQ(item_native->parentWidget(), bar->impl<QWidget>());
+    EXPECT_EQ(content_native->parentWidget(), item_native.data());
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(item_native->isVisible());
+    EXPECT_TRUE(content_native->isVisible());
+
+    // Replacement hands the previous content back to its wrapper (hidden, unparented, owns-native restored).
+    auto replacement      = std::make_unique<guifw::Control>(new QLabel(QStringLiteral("replacement")));
+    QPointer<QWidget> replacement_native(replacement->impl<QWidget>());
+    EXPECT_TRUE(item->setContent(replacement.get()));
+    EXPECT_EQ(item->content(), replacement.get());
+    EXPECT_EQ(content_native->parentWidget(), nullptr);
+    EXPECT_FALSE(content_native->isVisible());
+    EXPECT_EQ(replacement_native->parentWidget(), item_native.data());
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(replacement_native->isVisible()) << "content installed into a shown item is shown";
+    content.reset();
+    EXPECT_TRUE(content_native.isNull()) << "the replaced wrapper owns its native widget again";
+
+    // Removal restores the item wrapper's ownership of the container; deleting it destroys container and content.
+    ASSERT_TRUE(bar->removeItem(item.get()));
+    EXPECT_EQ(item_native->parentWidget(), nullptr);
+    EXPECT_FALSE(item_native->isVisible());
+    item.reset();
+    EXPECT_TRUE(item_native.isNull());
+    EXPECT_TRUE(replacement_native.isNull());
+    replacement.reset();
+    no_native.reset();
 }
 
 // NeedsDocument / NeedsView 是对**派发目标**的要求：目标没了，条目就灰显（但那不是持久化禁用）。

@@ -31,8 +31,9 @@ VN_APPFWGUI_NS_BEGIN
  * message changes width, so no control ever moves under the pointer when a stage name changes. A host that has not
  * reported progress (`position == 0`) is drawn as an indeterminate bar - the same rule the task list uses.
  *
- * Add it to the framework's status bar (`StatusBar::addItem(this, StatusBarSide::Right)`): the bar takes the native
- * widget and the presenter releases itself with it (UIElement ownership model).
+ * The framework installs it as the content of the left-side `appfw.statusbar.progress` status item (role `Activity`,
+ * provider `appfw`); the item container owns the presenter's native widget while added, and the presenter wrapper
+ * stays caller-owned (see appfw-status-bar.md F2).
  */
 class VN_APPFW_API ProgressPresenter : public Control {
     VN_OBJECT_META_DECL

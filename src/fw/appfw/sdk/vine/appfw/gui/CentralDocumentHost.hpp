@@ -2,8 +2,9 @@
 
 #include <vine/appfw/gui/Control.hpp>
 
-#include <vine/String.hpp>
+#include <vine/Events.hpp>
 #include <vine/Ptr.hpp>
+#include <vine/String.hpp>
 
 VN_APPFW_NS_BEGIN
 class Document;
@@ -15,6 +16,35 @@ VN_APPFWGUI_NS_BEGIN
 class DocumentView;
 class DocumentViewRegistry;
 class DockPanelManager;
+
+/**
+ * @brief Document event arguments carrying the host's newly synced current view.
+ *
+ * @details
+ * - `view()` is the view the host's `currentView()` answers at the moment the event fires: borrowed, valid until its
+ *   document closes, or nullptr when there is no current document or its type has no view.
+ */
+class VN_APPFW_API CurrentViewEventArgs : public EventArgs {
+    VN_OBJECT_META_DECL;
+
+  public:
+    /**
+     * @brief Wraps the synced current view.
+     *
+     * @param view Current view (borrowed), or nullptr for "no current view".
+     */
+    explicit CurrentViewEventArgs(rptr<DocumentView> view);
+
+    /**
+     * @brief Returns the current view carried by the event.
+     *
+     * @return The view, borrowed and valid while its document stays open; nullptr when there is no current view.
+     */
+    rptr<DocumentView> view() const;
+
+  private:
+    rptr<DocumentView> view_;
+};
 
 /**
  * @brief The central client area as "the current document is what the middle of the window shows" - the GUI host's
@@ -184,6 +214,23 @@ class VN_APPFW_API CentralDocumentHost : public Control {
      */
     bool ownsCentralArea() const;
 
+  public:
+    /**
+     * @brief Fired once after the host syncs an actual change of its current view identity.
+     *
+     * @details
+     * - Fires after `syncToCurrentDocument()` resolved (and lazily created) the view, deactivated the previous view,
+     *   activated the new one and assigned the host's current view; the event therefore always carries the view
+     *   `currentView()` answers (or nullptr for "no current view").
+     * - Fires on `current_changed` when the view identity changes and on the host's `closed`-driven replacement
+     *   selection; it does not fire on `saved_as`, on content changes, or when floating/docking keeps the same view.
+     * - Not replayed: the constructor's initial sync establishes the initial view without emitting, so a consumer
+     *   connects and reads `currentView()` once for the initial state.
+     * - Closing the current document produces `current_changed(nullptr)` and this event with nullptr before `closed`
+     *   destroys the view, so a consumer releasing view connections on every announcement never holds a dead view.
+     */
+    Event<CentralDocumentHost, CurrentViewEventArgs> currentViewChanged;
+
   private:
     /**
      * @brief Derives the screen from the manager's current document: tab selection, central page, active view.
@@ -195,8 +242,12 @@ class VN_APPFW_API CentralDocumentHost : public Control {
      *   central area shows does.
      * - Deriving from `DocumentManager::current()` every time is what keeps the three visible answers (selected tab,
      *   central content, active view) from drifting apart.
+     * - When the current view identity actually changed, announces the synced view through `currentViewChanged`; the
+     *   constructor's initial sync passes `announce = false` because no subscriber can exist yet.
+     *
+     * @param announce true to emit `currentViewChanged` when the current view identity changed.
      */
-    void syncToCurrentDocument();
+    void syncToCurrentDocument(bool announce = true);
 
     void          installIntoCentralArea();
     DocumentView* obtainView(vn::appfw::Document& document);
