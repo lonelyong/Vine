@@ -82,8 +82,9 @@ Three things were decided together because they are one question asked at two sc
 ## Evidence
 
 - The gate composition and the teardown order: `src/fw/appfw/src/Application.cpp` (`setCloseGate()`, `shutdown()`).
-- The unattended cancel path: `src/fw/appfw/src/cli/CliApplication.cpp` (SIGINT watcher) with
-  `tests/test_cli/SigintCancels.cmake`; the exit-code contract is `CliExitCode` in `cli/CliOptions.hpp`.
+- The unattended cancel path: `src/fw/appfw/src/cli/CliApplication.cpp` (SIGINT watcher); the pre-host counterpart is
+  covered by `CliFrontEndTest.ProductActionObservesSigint` and policy selection by `CliOptionsTest`; the host
+  process-level script was retired with the one-shot `exec` action (`ADR-2026-12-27-cli-has-no-one-shot-exec-action.md`). The exit-code contract is `CliExitCode` in `cli/CliOptions.hpp`.
 - The predicate: `src/fw/appfw/src/CommandManager.cpp` `isTargetBusy()`; a probe that runs a `NeedsDocument`
   command closing its own target observes the predicate true and `close()` false, with the document still open.
 - The gate contract and the reason: `src/fw/appfw/sdk/vine/appfw/DocumentManager.hpp`.

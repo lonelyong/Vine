@@ -16,7 +16,7 @@ VN_APPFW_NS_BEGIN
  * - This is the MECHANISM, not the vocabulary. The tokens a consumer reads (`record`, `point3d`, `not_applicable`)
  *   come from the SDK header `CommandDocumentVocabulary.hpp`; here a value or a shape becomes a `QJsonValue` /
  *   `QJsonObject`, and Qt is a host detail that stays out of the SDK.
- * - Two documents read it - the declaration listing (`list-commands --json`) and a result (`exec --format json`) - so
+ * - Two documents read it - the declaration listing (`list-commands --json`) and a result document - so
  *   a shape is rendered one way whichever side of the contract asks: `shapeDeclarationJson()` renders what a command
  *   DECLARED, `shapeValueJson()` renders what the run PRODUCED.
  * - Every function is pure: the DECLARATION decides the output, never the value's own storage, so a Double supplied

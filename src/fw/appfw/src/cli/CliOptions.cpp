@@ -163,7 +163,7 @@ enum class ProcessOptionId : std::uint8_t
  * - `AnyAction` describes the process itself (logging verbosity): it applies to a host action and to a pre-host
  *   standalone product action alike, because both execute inside this process and install the console logger.
  * - `ProductAction` configures a standalone product action's machine result document; a host action already selects
- *   its answer through its own `--json` / `--format`, so accepting the option there would create a second spelling
+ *   its answer through its own `--json`, so accepting the option there would create a second spelling
  *   for one choice.
  * - `HostAction` configures the application host (plugin policy, configuration persistence/path, interaction and quit
  *   policy). A product action answers before that host exists, so accepting the option would silently ignore it; the
@@ -388,8 +388,6 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     bool        any_process_option     = false;
     const char* host_option            = nullptr; // first host-scoped process option, for the product-action refusal
     const char* product_option         = nullptr; // first product-action-scoped option, for the host-action refusal
-    bool        format_seen            = false;   // `exec --format` is a non-repeatable value option
-    bool        format_alias_seen      = false; // `--json` was typed on `exec`, where it spells `--format json`.
     std::array<bool, kProcessOptionCount> option_seen{};
 
     // 1. Process options describe the run. They end at `--`, at the action token, or at the first token that is not an
@@ -494,7 +492,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     }
 
     // 2. The action is the next token: one of the built-in process actions or one of the product actions the front
-    //    end declared explicitly. A command name is NOT an action - session commands run through `exec` or the REPL.
+    //    end declared explicitly. A command name is NOT an action - session commands run in the `repl` action.
     CliAction action         = CliAction::Repl;
     bool      product_action = false;
     if (index < tokens.size()) {
@@ -510,7 +508,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
             ++index;
         }
         else {
-            return fail(String(u8"unknown action '") + name + u8"'; to run a command, use 'exec " + name + u8"'");
+            return fail(String(u8"unknown action '") + name + u8"'; session commands run in the 'repl' action");
         }
     }
     invocation.action = action;
@@ -580,40 +578,12 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         }
 
         if (token == u8"--json") {
-            if (spec.takes_json && spec.takes_format) {
-                // `exec`: the documented alias of the one result format the manager registers by name.
-                invocation.format = String(u8"json");
-                format_alias_seen = true;
-                ++index;
-                continue;
-            }
             if (spec.takes_json) {
                 invocation.json = true;
                 ++index;
                 continue;
             }
             return fail(String(u8"'--json' is not an option of '") + detail::actionName(action) + u8"'");
-        }
-        if (spec.takes_format) {
-            if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--format"); value.matched) {
-                if (format_seen) {
-                    return fail(String(u8"'--format' was given twice"));
-                }
-                format_seen = true;
-                if (!value.ok) {
-                    return fail(String(u8"'--format' needs a format name"));
-                }
-                invocation.format = value.value;
-                index += value.consumed;
-                continue;
-            }
-        }
-        // A query prints exactly one document, so a format name there is not a typo but the wrong vocabulary: say
-        // which one it is instead of only rejecting the token.
-        if (spec.takes_json) {
-            if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--format"); value.matched) {
-                return fail(String(u8"'--format' names a command result; a query prints '--json'"));
-            }
         }
         if (spec.preboot) {
             if (isProcessOptionToken(token)) {
@@ -627,27 +597,13 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
 
     // 4. The action's arguments, per its own rule.
     switch (spec.arguments) {
-    case detail::ActionArguments::Command: {
-        if (index >= tokens.size()) {
-            return fail(String(u8"exec needs a command name"));
-        }
-        invocation.command = tokens[index];
-        ++index;
-        std::vector<String> arguments;
-        arguments.reserve(tokens.size() - index);
-        for (; index < tokens.size(); ++index) {
-            arguments.push_back(tokens[index]);
-        }
-        invocation.arguments = CommandArguments(std::move(arguments));
-        break;
-    }
     case detail::ActionArguments::ActionName: {
         if (index < tokens.size()) {
             const String& action_name = tokens[index];
             if (detail::findBuiltinAction(action_name) == nullptr
                 && detail::findProductAction(action_name, product_actions) == nullptr) {
                 return fail(String(u8"'") + action_name
-                                  + u8"' is not an action; for a command's help, use 'exec help " + action_name + u8"'");
+                                  + u8"' is not an action; session command help is available in the 'repl' action");
             }
             invocation.help_action = action_name;
             ++index;
@@ -673,9 +629,6 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     }
     if (invocation.save_config && (action == CliAction::ListCommands || action == CliAction::ListPlugins)) {
         return fail(String(u8"a list query never writes the configuration; drop '--save-config'"));
-    }
-    if (format_alias_seen && invocation.format != String(u8"json")) {
-        return fail(String(u8"'--json' and '--format ") + invocation.format + u8"' ask for two different documents");
     }
 
     CliParseResult result;
@@ -771,12 +724,7 @@ String cliHelpText(const String& program, const String& action, std::span<const 
         text += "\n\n";
         text += spec->summary;
         text += "\n\nOptions:\n";
-        if (spec->takes_format) {
-            text += "      --format <name>  Print the command result as the document that format defines\n";
-            text += "      --json           The same as '--format json'\n";
-            text += "      --               Let the command name itself start with '-'\n";
-        }
-        else if (spec->takes_json) {
+        if (spec->takes_json) {
             text += "      --json           Print this action's one document\n";
         }
         else {
@@ -854,13 +802,12 @@ String cliHelpText(const String& program, const String& action, std::span<const 
         text += option.description;
         text += "\n";
     }
-    text += "\n'exec' takes --format <name> ('--json' is '--format json'); every token after the command\n";
-    text += "is the command's own. A command is a session operation, usually based on the open document.\n";
+    text += "\nSession commands are not top-level actions: run 'repl' to use them on an open document.\n";
     text += "A product action listed above is a standalone job with its own arguments and configuration.\n";
-    text += "Log options (--quiet/--verbose/--debug) apply to every executing action, including a product action;\n";
-    text += "'--result-format <name>' selects a machine result document for a standalone product action;\n";
-    text += "the other process options configure the application host and are refused with a product action.\n";
-    text += "A query takes '--json' only. '--' right after exec lets a command name itself start with '-'.\n";
+    text += "Log options (--quiet/--verbose/--debug) apply to every executing action.\n";
+    text += "Queries and 'version' take '--json'; a product action selects its machine result document with\n";
+    text += "'--result-format <name>'.\n";
+    text += "The other process options configure the application host and are refused with a product action.\n";
     text += "\nWithout an action, an interactive shell starts when stdin is a terminal.\n";
     text += "\nExit codes: 0 success, 1 failed, 2 usage error, 3 not applicable, 130 cancelled, 143 terminated.\n";
     text += "\nRun '" + name + " help <action>' for an action's options.\n";

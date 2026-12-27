@@ -312,7 +312,7 @@ flowchart LR
 
   `convert` is not a session command: it is a standalone `brepstudio-cli` product action (F8) taking explicit input,
   output and configuration, orchestrating the kit's read-and-export behavior without a document, plugin host or GUI; it
-  is not registered in `CommandManager`, and `exec convert` is an unknown command.
+  is not registered in `CommandManager`; session commands run only in the REPL.
 
   Open/save/close are the shell's document flow and registered formats, not product-owned duplicate commands. The
   Edit ribbon tab binds these names and the structure panel shows the expanded assembly/occurrence/body rows with
@@ -321,7 +321,7 @@ flowchart LR
   (visibility belongs to the occurrence path) and a body-row click selects that placed body (`occurrence`, `PartId`,
   `BodyId`), so a multi-body part can export one body. The product contributes an Export Backstage page bound to
   `export_mesh`; the shell's Open page stays built from the `brep` type's readable formats. `brepstudio-cli` exposes
-  `convert` as an explicit product action (F8) and reaches the session commands only through `exec` or the REPL; no
+  `convert` as an explicit product action (F8) and reaches the session commands only through the REPL; no
   command name is treated as an action. `modify_face`'s `distance` parameter is a declared command parameter; its
   generated form/dialog comes from the declaration, not from a per-command widget. Arbitrary `replace_face` is not a
   current command; it returns through backlog `BS8` when a replacement input exists.
@@ -613,7 +613,7 @@ flowchart LR
   naming no format without `--format` is refused, and unknown/duplicate/missing/out-of-domain arguments are caller
   errors (exit 2) that write nothing; a read/write refusal exits 1. `brepstudio-cli help`/`help convert`/`convert
   --help` expose generated action help; session commands remain in the plugin registry and are reachable only with
-  `exec`/the REPL on an open document (`exec convert` is unknown).
+  the REPL on an open document; `exec` is no longer a CLI action.
 - **Constraints** (C1, C5, C8): thin console leaf; explicit product action, no second command system; conversion is a
   derived mesh artifact, never a B-rep/STEP save.
 - **Requirements** (R1, R6, R11): one product id/plugin root for both front ends; `convert` owns its explicit
@@ -653,7 +653,7 @@ Full signatures live in the owning headers when implemented; this table records 
 | `brepstudio::kit::ConvertOptions` / `ConvertResult` | headless one-shot B-rep file -> mesh file options (`input`, `output`, `format`, `text`) and result (`ok`, `reason`, `nodes`, `triangles`) | implemented in `Operations.hpp`; additive, ABI 2u |
 | `resolveMeshFormat()` / `convertBrepFile()` | resolve explicit format or output extension; read a B-rep file and write the derived mesh with progress/cancellation | implemented in `Operations.hpp`; derived artifact, never a B-rep writer |
 | `convert` | explicit standalone `CliProductAction` (`brepstudio::cli::cliActions()`): declared `input`/`output`/`--format`/`--encoding` parameters and `output`/`format` outputs; typed handler reads a B-rep file and writes the derived mesh; not a `CommandManager` command | implemented in `src/apps/brepstudio/cli/CliActions.*`; shared action/grammar/runner in `appfw-cli.md` |
-| `brepstudio-cli` | console front end: same product plugin for the session, explicit standalone `convert ...` action and version/help/list-commands/REPL; commands via `exec`/REPL only | implemented in `src/apps/brepstudio/cli/` |
+| `brepstudio-cli` | console front end: same product plugin for the session, explicit standalone `convert ...` action and version/help/list-commands/REPL; commands via REPL only | implemented in `src/apps/brepstudio/cli/` |
 | `delete_face` | command: delete selected faces through `brep::deleteFaces` by stable ids, worker compute + main-thread commit, progress/cancel, one atomic document install | implemented; requires one `PartId`/`BodyId` face selection/view |
 | `undo_edit` / `redo_edit` | document commands: restore previous/next paired snapshot | implemented; `NotApplicable` when no history |
 | `modify_face` | command: offset one selected planar face along its outward normal by a signed `distance` through `brep::offsetFace` and `offsetFaceInAssembly`, same worker/commit/edit/map path | implemented; requires one planar face, one `PartId`/`BodyId` body, view and non-zero `distance`; arbitrary replace-face is backlog `BS8` |

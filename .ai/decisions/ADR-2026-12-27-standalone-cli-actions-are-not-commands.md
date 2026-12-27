@@ -76,7 +76,7 @@ implicit consequence of the command registry.
 - `src/apps/brepstudio/cli/CliActions.*` and `src/apps/meshstudio/cli/CliActions.*`: explicit `convert` action tables;
   `BrepConvertCommand` / `ConvertCommand` removed.
 - `tests/test_cli/CliOptionsTest.cpp`, `CliApplicationTest.cpp`, `BrepStudioConvert.cmake`,
-  `MeshstudioConvert.cmake`, `MeshstudioConvertChain.cmake`.
+  `MeshstudioConvert.cmake`, `MeshstudioActions.cmake`.
 
 ## Erratum (2026-12-27)
 
@@ -92,3 +92,11 @@ The clause saying a product action takes no process option is refined by the sam
 scope, the run-wide log options (`--quiet`/`--verbose`/`--debug`) apply to every executing action including a product
 action, and only the host-scoped options (plugin policy, configuration, interaction, quit policy) are refused because
 the product action answers before that host exists.
+
+## Correction (appended 2026-12-27)
+
+The CLI later removed the one-shot `exec` action: session commands remain a distinct concept but run only in the REPL
+(or a GUI host), because most need the open document/view
+(`ADR-2026-12-27-cli-has-no-one-shot-exec-action.md`). MeshStudio's standalone surface is now `convert` (format-only),
+`simplify` and `generate-normals` (`ADR-2026-12-27-convert-is-format-conversion-not-processing.md`). The
+action-vs-command separation and the explicit pre-host product-action table stand.

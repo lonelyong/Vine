@@ -12,7 +12,7 @@
 VN_APPFW_NS_BEGIN
 
 /**
- * @brief The JSON document `--format json` (and `--json`) prints for one command result.
+ * @brief The JSON document of one command/action result.
  *
  * @details
  * - The schema is stable and versioned (`schema`): `status`, `message` and `outputs []`, where an output is

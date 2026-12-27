@@ -18,11 +18,11 @@ class UserIO;
  * @brief The console host leaf: boots the framework and serves one command line.
  *
  * @details
- * - It is a front end to CommandManager, not a second command system: the command name resolves through the registry,
- *   the remaining tokens are carried into CommandArguments, and CommandRequirements decide whether the body runs.
- * - It serves HOST actions only (`exec`, `list-commands`, `list-plugins`, `repl`). Pre-boot answers (`version`,
- *   `help` and standalone product actions) belong to the process runner `runCliFrontEnd()`; constructing the host
- *   directly with one of those invocations is refused as a usage error instead of re-implementing the answer.
+ * - It serves HOST actions only (`list-commands`, `list-plugins`, `repl`). Session commands need the open document and
+ *   view of a running host, so they run only in the host's `repl` command through `CommandManager`, never as a
+ *   top-level action. Pre-boot answers (`version`, `help` and standalone product actions) belong to the process runner
+ *   `runCliFrontEnd()`; constructing the host directly with one of those invocations is refused as a usage error instead
+ *   of re-implementing the answer.
  * - The host declares HostKind::Console and strips `Widgets`: a console process cannot build a widget, while `Render`
  *   stays whatever the product declared (a headless render server is a legal product).
  * - The intent runs in the boot's serving beat (`started()`), not in startup(): the boot's progress sink is a foreground

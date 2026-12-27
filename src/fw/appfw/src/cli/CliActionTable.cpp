@@ -13,18 +13,16 @@ namespace
 {
 
 constexpr BuiltinActionSpec kBuiltinActions[] = {
-    { CliAction::Exec, "exec", "exec <command> [tokens...]", "Run one registered command",
-      true, true, false, ActionArguments::Command },
     { CliAction::ListCommands, "list-commands", "list-commands",
-      "List every registered command and its declaration", true, false, false, ActionArguments::None },
+      "List every registered command and its declaration", true, false, ActionArguments::None },
     { CliAction::ListPlugins, "list-plugins", "list-plugins",
-      "List every discovered plugin with its state and origin", true, false, false, ActionArguments::None },
+      "List every discovered plugin with its state and origin", true, false, ActionArguments::None },
     { CliAction::Repl, "repl", "repl", "Read command lines from the terminal",
-      false, false, false, ActionArguments::None },
+      false, false, ActionArguments::None },
     { CliAction::Version, "version", "version", "Print the product and framework version",
-      true, false, true, ActionArguments::None },
+      true, true, ActionArguments::None },
     { CliAction::Help, "help", "help [action]", "Show this help, or one action's usage",
-      false, false, true, ActionArguments::ActionName },
+      false, true, ActionArguments::ActionName },
 };
 
 constexpr std::size_t kBuiltinActionCount = sizeof(kBuiltinActions) / sizeof(kBuiltinActions[0]);

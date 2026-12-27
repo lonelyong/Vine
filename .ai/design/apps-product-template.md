@@ -439,7 +439,7 @@ src/apps/<id>/
 | `buildFacts` | Qt, compiler and build kind rows | a product may append rows |
 | `runGuiFrontEnd` | config + argc/argv -> exit code | crash, host, file log, boot probe, loop |
 | `runCliFrontEnd` | config + argc/argv + declared actions -> exit code | product crash hook; delegates framework runner (`appfw-cli.md`) for pre-boot, actions, console log, host, exit codes |
-| `meshConvertParameters` / `meshConvertOutputs` / `meshConvertValues` / `meshConvertArgumentProblem` / `meshConvertSuccess` | shared declared block and typed mapping for a product mesh-conversion action | header-only `CliMeshConvert.hpp`; product kit supplies format names and the conversion |
+| `meshFileParameters` / `meshFileOutputs` / `meshFileValues` / `meshFileArgumentProblem` / `meshFileSuccess` | shared declared block and typed mapping for a product mesh file action | header-only `CliMeshFile.hpp`; product kit supplies format names and the conversion/operation |
 | `KeepChangesAnswer` / `CloseQuestion` / `CloseQuestionTexts` / `makeCloseQuestion` / `askToQuit` | shared product-session dirty close/quit policy: product-owned wording, Qt save/discard/cancel dialog, save-in-place/save-as through `DocumentManager`, repeated-pass quit walk over the open set | `ProductSession` static library; wording stays in each product's translation catalog |
 
 ### 4.2 Build contract (`cmake/`)

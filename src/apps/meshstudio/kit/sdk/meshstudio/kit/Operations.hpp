@@ -5,7 +5,6 @@
 #include <compare>
 #include <cstdint>
 #include <filesystem>
-#include <optional>
 #include <span>
 #include <vector>
 
@@ -48,9 +47,9 @@ namespace meshstudio::kit
  * @brief The open lower end of the triangle-ratio domain: a ratio must be GREATER than this.
  *
  * @details
- * - The domain is ONE definition with two readers: the algorithms refuse a value outside it (`simplify()`, and
- *   `convert()` through it), and the `simplify` command declaration states the same interval so a call is refused
- *   before the instance exists (`G1`, `G6`; `.ai/design/appfw-command-constraints.md` 2.10).
+ * - The domain is ONE definition with two readers: `simplify()` refuses a value outside it, and the `simplify`
+ *   command declaration states the same interval so a call is refused before the instance exists (`G1`, `G6`;
+ *   `.ai/design/appfw-command-constraints.md` 2.10).
  * - Removing every triangle is not a simplification, so the lower end is exclusive.
  */
 inline constexpr double kMinimumTriangleRatio{ 0.0 };
@@ -82,22 +81,20 @@ struct GenerateNormalsOptions {
 };
 
 /**
- * @brief Options for the headless one-shot conversion (the standalone CLI `convert` action).
+ * @brief Options for one headless file-to-file mesh job (a standalone CLI product action).
  *
  * @details
- * - This is the only operation that still names files: it is the batch composition "load -> (process) -> export"
- *   used when no document is open (a shell script, CI). The document commands act on an in-memory `Model`.
- * - `simplify` and `normals` name the processing steps of that composition; both are optional, and the fixed
- *   order is simplify first, then normals - a decimated surface needs its normals authored against the
- *   triangles that remain, not the ones that were removed.
+ * - This is the common input/output/format/encoding contract for the file actions `convert`, `simplify` and
+ *   `generate-normals`: where no document is open (a shell script, CI), they compose the kit's load and export around
+ *   one operation. The document commands act on an in-memory `Model` instead.
+ * - It converts format and encoding as part of the job; processing is stated by the operation-specific options beside
+ *   this value (`SimplifyOptions`, `GenerateNormalsOptions`), never as a flag of a conversion.
  */
-struct ConvertOptions {
-    std::filesystem::path         input;
-    std::filesystem::path         output;
-    vn::meshio::MeshFormat        format{ vn::meshio::MeshFormat::Unknown };
-    bool                          text{ false };
-    std::optional<double>         simplify;
-    std::optional<GenerateNormalsOptions> normals;
+struct MeshFileOptions {
+    std::filesystem::path  input;
+    std::filesystem::path  output;
+    vn::meshio::MeshFormat format{ vn::meshio::MeshFormat::Unknown };
+    bool                   text{ false };
 };
 
 /**
@@ -461,41 +458,97 @@ MESHSTUDIO_KIT_API OperationResult runOperations(vn::models::Model& model, std::
  *   format a run writes and the format it names cannot disagree (G1).
  * - `MeshFormat::Unknown` means neither the option nor the extension names a format this build writes.
  *
- * @param options Input, output and format of a conversion; only `output` and `format` are read.
+ * @param options File job options; only `output` and `format` are read.
  * @return The format to write, or `MeshFormat::Unknown`.
  */
-MESHSTUDIO_KIT_API vn::meshio::MeshFormat resolveFormat(const ConvertOptions& options);
+MESHSTUDIO_KIT_API vn::meshio::MeshFormat resolveFormat(const MeshFileOptions& options);
 
 /**
- * @brief The headless one-shot conversion: load a file, optionally process it, and write it back in another
- * format.
+ * @brief The headless one-shot conversion: load a file and write it in another format.
  *
  * @details
- * - This is the standalone CLI `convert` action's orchestration. It is the batch composition of `loadModel()`, the in-memory operations
- *   and `exportModel()`; the document commands call the same functions on the current document instead, so the
+ * - This is the standalone CLI `convert` action's orchestration. It is the batch composition of `loadModel()` and
+ *   `exportModel()`; the document commands call the same functions on the current document instead, so the
  *   conversion has one implementation and the batch path is not a second algorithm.
- * - The processing steps run in a fixed order - simplify, then normals - because authoring normals against the
- *   triangles that survive is the only order that describes the written file.
- * - The run's progress is a three-band scale: the load owns `[0, 0.1]`, the processing chain owns `[0.1, 0.9]` and
- *   the export owns the last `[0.9, 1.0]`, closed after the write returns. Cancellation is observed through the same
- *   range, so a stopped chain stops before the export.
+ * - Conversion is format and encoding only. Processing (`simplify()`, `generateNormals()`) is a separate explicit
+ *   operation and separate file actions; a caller that wants conversion plus processing composes `loadModel()`, the
+ *   operations and `exportModel()` itself rather than extending convert's semantics.
+ * - The run's progress is two bands: the load owns `[0, 0.9]` and the export owns the rest, closed after the write
+ *   returns. Cancellation is observed through the same range, before the export and inside the loader.
  * - A run the caller stops writes nothing and answers `ok == false` with a message saying so. Unlike an in-place edit
  *   - whose stopped run leaves the model exactly as it was, which is a vacuous success - the postcondition here IS the
  *   written file, so a stopped run cannot claim one. The fact is read from the range's own cancellation and not from
  *   the message, so a caller holding the stop source tells a stop from a broken input without comparing prose.
  *
- * @param options  Input, output, format, encoding and the optional processing steps.
+ * @param options  Input, output, format and encoding.
  * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
  * @return `ok` when the file was written; otherwise the diagnostic naming what failed, or that the run was stopped.
  */
-MESHSTUDIO_KIT_API OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRange progress);
+MESHSTUDIO_KIT_API OperationResult convert(const MeshFileOptions& options, vn::progress::ProgressRange progress);
 
 /**
  * @brief The headless conversion with no progress reporting and no cancellation.
  *
- * @param options Input, output, format, encoding and the optional processing steps.
+ * @param options Input, output, format and encoding.
  * @return `ok` on success; otherwise the diagnostic naming what failed.
  */
-MESHSTUDIO_KIT_API OperationResult convert(const ConvertOptions& options);
+MESHSTUDIO_KIT_API OperationResult convert(const MeshFileOptions& options);
+
+/**
+ * @brief The headless one-shot simplification: load a file, simplify its meshes and write the result in another format.
+ *
+ * @details
+ * - This is the standalone CLI `simplify` action's orchestration: `loadModel()`, `simplify()` and `exportModel()` in
+ *   that order, so the file action and the session command leave the same geometry.
+ * - Progress is three bands when the operation runs: the load owns `[0, 0.1]`, simplification owns `[0.1, 0.9]`, and
+ *   the export owns the last `[0.9, 1.0]`, closed after the write returns; cancellation is observed through the same
+ *   range.
+ * - A stopped run writes nothing and answers `ok == false` with the cancellation message.
+ *
+ * @param file     Input, output, format and encoding.
+ * @param options  Simplification ratio; the ratio contract is `simplify()`'s own.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return `ok` when the file was written; otherwise the diagnostic naming what failed or that the run was stopped.
+ */
+MESHSTUDIO_KIT_API OperationResult simplifyFile(const MeshFileOptions& file, const SimplifyOptions& options,
+                                                vn::progress::ProgressRange progress);
+
+/**
+ * @brief The headless simplification with no progress reporting and no cancellation.
+ *
+ * @param file    Input, output, format and encoding.
+ * @param options Simplification ratio.
+ * @return `ok` on success; otherwise the diagnostic naming what failed.
+ */
+MESHSTUDIO_KIT_API OperationResult simplifyFile(const MeshFileOptions& file, const SimplifyOptions& options);
+
+/**
+ * @brief The headless one-shot normal generation: load a file, author normals and write the result in another format.
+ *
+ * @details
+ * - This is the standalone CLI `generate-normals` action's orchestration: `loadModel()`, `generateNormals()` and
+ *   `exportModel()` in that order, so the file action and the session command leave the same normal channel.
+ * - Progress is three bands when the operation runs: the load owns `[0, 0.1]`, normal generation owns `[0.1, 0.9]`,
+ *   and the export owns the last `[0.9, 1.0]`, closed after the write returns; cancellation is observed through the
+ *   same range.
+ * - A stopped run writes nothing and answers `ok == false` with the cancellation message.
+ *
+ * @param file     Input, output, format and encoding.
+ * @param options  Smooth or flat normals.
+ * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
+ * @return `ok` when the file was written; otherwise the diagnostic naming what failed or that the run was stopped.
+ */
+MESHSTUDIO_KIT_API OperationResult generateNormalsFile(const MeshFileOptions& file, const GenerateNormalsOptions& options,
+                                                        vn::progress::ProgressRange progress);
+
+/**
+ * @brief The headless normal generation with no progress reporting and no cancellation.
+ *
+ * @param file    Input, output, format and encoding.
+ * @param options Smooth or flat normals.
+ * @return `ok` on success; otherwise the diagnostic naming what failed.
+ */
+MESHSTUDIO_KIT_API OperationResult generateNormalsFile(const MeshFileOptions& file,
+                                                        const GenerateNormalsOptions& options);
 
 } // namespace meshstudio::kit

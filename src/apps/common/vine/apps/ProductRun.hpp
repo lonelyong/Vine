@@ -48,7 +48,7 @@ int runGuiFrontEnd(const appfw::AppConfig& config, int argc, char** argv);
  * @param argv            Argument vector, as main() received it.
  * @param product_actions Explicit standalone product actions this front end declares (e.g. `convert`). They answer
  *                        before an Application exists and own their declared arguments/outputs; session commands are
- *                        not product actions and still run through `exec` / the REPL.
+ *                        not product actions and still run in the REPL.
  * @return The process exit code from `appfw::runCliFrontEnd`.
  */
 int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv,

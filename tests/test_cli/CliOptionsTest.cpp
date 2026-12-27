@@ -127,20 +127,17 @@ TEST(CliOptionsTest, NoArgumentsStartsTheRepl)
     const CliParseResult result = parse({});
     ASSERT_TRUE(result.ok) << text(result.error);
     EXPECT_EQ(result.invocation.action, CliAction::Repl);
-    EXPECT_TRUE(result.invocation.command.empty());
-    EXPECT_TRUE(result.invocation.arguments.empty());
 }
 
 TEST(CliOptionsTest, TheActionIsTheFirstPositionalToken)
 {
     // The process-action vocabulary, one name each: the first token in the action slot picks a process door.
-    EXPECT_EQ(parse({ "exec", "list_plugins" }).invocation.action, CliAction::Exec);
     EXPECT_EQ(parse({ "list-commands" }).invocation.action, CliAction::ListCommands);
     EXPECT_EQ(parse({ "list-plugins" }).invocation.action, CliAction::ListPlugins);
     EXPECT_EQ(parse({ "repl" }).invocation.action, CliAction::Repl);
     EXPECT_EQ(parse({ "version" }).invocation.action, CliAction::Version);
     EXPECT_EQ(parse({ "help" }).invocation.action, CliAction::Help);
-    EXPECT_EQ(parse({ "help", "exec" }).invocation.action, CliAction::Help);
+    EXPECT_EQ(parse({ "help", "list-plugins" }).invocation.action, CliAction::Help);
 }
 
 TEST(CliOptionsTest, AProductActionIsExplicitAndCarriesItsOwnTokens)
@@ -156,16 +153,20 @@ TEST(CliOptionsTest, AProductActionIsExplicitAndCarriesItsOwnTokens)
     EXPECT_EQ(*result.invocation.product_arguments.value<String>(u8"format"), String(u8"obj"));
     EXPECT_NE(text(result.invocation.product_arguments.toString()).find("--input in.step"), std::string::npos)
         << "the canonical record is generated from the declaration, not the raw argv spelling";
-    EXPECT_TRUE(result.invocation.format.empty());
 }
 
 TEST(CliOptionsTest, ACommandNameIsNotAnAction)
 {
-    // A session command is a CommandManager entry reached through `exec`; it is not a top-level action.
+    // A session command is a CommandManager entry for the open document/view; it is not a top-level action and its
+    // one-shot entry `exec` was removed in favour of the `repl` action.
     const CliParseResult command = parse({ "list_plugins" });
     EXPECT_FALSE(command.ok);
     EXPECT_NE(text(command.error).find("unknown action 'list_plugins'"), std::string::npos);
-    EXPECT_NE(text(command.error).find("'exec list_plugins'"), std::string::npos);
+    EXPECT_NE(text(command.error).find("session commands run in the 'repl' action"), std::string::npos);
+
+    const CliParseResult removed = parse({ "exec", "list_plugins" });
+    EXPECT_FALSE(removed.ok);
+    EXPECT_NE(text(removed.error).find("unknown action 'exec'"), std::string::npos);
 
     // A product action exists only when the front end declares it in its explicit action table.
     const CliParseResult undeclared = parse({ "convert", "in.step", "out.stl" });
@@ -280,54 +281,29 @@ TEST(CliOptionsTest, NoPluginsConflictsWithPluginSelection)
 
 TEST(CliOptionsTest, NoConfigConflictsWithWritingOrAPath)
 {
-    EXPECT_FALSE(parse({ "--no-config", "--save-config", "exec", "list_commands" }).ok);
-    EXPECT_FALSE(parse({ "--no-config", "--config", "/tmp/vine.json", "exec", "list_commands" }).ok);
-    EXPECT_TRUE(parse({ "--no-config", "exec", "list_commands" }).ok);
+    EXPECT_FALSE(parse({ "--no-config", "--save-config", "repl" }).ok);
+    EXPECT_FALSE(parse({ "--no-config", "--config", "/tmp/vine.json", "repl" }).ok);
+    EXPECT_TRUE(parse({ "--no-config", "repl" }).ok);
 }
 
 TEST(CliOptionsTest, SaveConfigConflictsWithListQueries)
 {
     EXPECT_FALSE(parse({ "--save-config", "list-plugins" }).ok);
     EXPECT_FALSE(parse({ "--save-config", "list-commands" }).ok);
-    EXPECT_TRUE(parse({ "--save-config", "exec", "list_commands" }).ok);
+    EXPECT_TRUE(parse({ "--save-config", "repl" }).ok);
 }
 
 TEST(CliOptionsTest, LogLevelsAreExclusive)
 {
-    EXPECT_FALSE(parse({ "--quiet", "--verbose", "exec", "list_commands" }).ok);
-    EXPECT_FALSE(parse({ "--quiet", "--debug", "exec", "list_commands" }).ok);
-    EXPECT_FALSE(parse({ "--verbose", "--debug", "exec", "list_commands" }).ok);
-    EXPECT_TRUE(parse({ "--debug", "exec", "list_commands" }).ok);
-}
-
-TEST(CliOptionsTest, ExecCarriesTheCommandAndEveryTokenVerbatim)
-{
-    const CliParseResult result =
-        parse({ "--plugins", "app_shell", "exec", "test_createbox", "size", "a b", "\"quoted\"", "--not-an-option" });
-    ASSERT_TRUE(result.ok) << text(result.error);
-    EXPECT_EQ(result.invocation.action, CliAction::Exec);
-    EXPECT_EQ(result.invocation.command, String(u8"test_createbox"));
-    ASSERT_EQ(result.invocation.arguments.size(), 4u);
-    EXPECT_EQ(result.invocation.arguments[0], String(u8"size"));
-    EXPECT_EQ(result.invocation.arguments[1], String(u8"a b"));
-    EXPECT_EQ(result.invocation.arguments[2], String(u8"\"quoted\""));
-    EXPECT_EQ(result.invocation.arguments[3], String(u8"--not-an-option"));
-}
-
-TEST(CliOptionsTest, ExecAcceptsACommandNameThatStartsWithADash)
-{
-    const CliParseResult result = parse({ "exec", "--", "--weird-command", "--json" });
-    ASSERT_TRUE(result.ok) << text(result.error);
-    EXPECT_EQ(result.invocation.action, CliAction::Exec);
-    EXPECT_EQ(result.invocation.command, String(u8"--weird-command"));
-    ASSERT_EQ(result.invocation.arguments.size(), 1u);
-    EXPECT_EQ(result.invocation.arguments[0], String(u8"--json"));
-    EXPECT_TRUE(result.invocation.format.empty()) << "a token after the command is the command's own";
+    EXPECT_FALSE(parse({ "--quiet", "--verbose", "repl" }).ok);
+    EXPECT_FALSE(parse({ "--quiet", "--debug", "repl" }).ok);
+    EXPECT_FALSE(parse({ "--verbose", "--debug", "repl" }).ok);
+    EXPECT_TRUE(parse({ "--debug", "repl" }).ok);
 }
 
 TEST(CliOptionsTest, PluginsListIsSplitAndTrimmed)
 {
-    const CliParseResult result = parse({ "--plugins", " app_shell, demo_plugin ", "exec", "list_commands" });
+    const CliParseResult result = parse({ "--plugins", " app_shell, demo_plugin ", "list-plugins" });
     ASSERT_TRUE(result.ok) << text(result.error);
     ASSERT_EQ(result.invocation.allow_plugins.size(), 2u);
     EXPECT_EQ(result.invocation.allow_plugins[0], String(u8"app_shell"));
@@ -336,7 +312,7 @@ TEST(CliOptionsTest, PluginsListIsSplitAndTrimmed)
 
 TEST(CliOptionsTest, EmptyPluginNameIsAUsageError)
 {
-    EXPECT_FALSE(parse({ "--plugins", "app_shell,,demo_plugin", "exec", "list_commands" }).ok);
+    EXPECT_FALSE(parse({ "--plugins", "app_shell,,demo_plugin", "list-plugins" }).ok);
 }
 
 TEST(CliOptionsTest, AnOptionAtTheWrongLevelIsRefusedByItsLevel)
@@ -346,9 +322,14 @@ TEST(CliOptionsTest, AnOptionAtTheWrongLevelIsRefusedByItsLevel)
     EXPECT_FALSE(late.ok);
     EXPECT_NE(text(late.error).find("is not an option of 'list-plugins'"), std::string::npos);
 
-    const CliParseResult early = parse({ "--format", "json", "exec", "list_plugins" });
+    const CliParseResult early = parse({ "--format", "json", "list-plugins" });
     EXPECT_FALSE(early.ok);
     EXPECT_NE(text(early.error).find("process options come before the action"), std::string::npos);
+
+    const CliParseResult product_option = parse({ "--result-format", "json", "repl" });
+    EXPECT_FALSE(product_option.ok);
+    EXPECT_NE(text(product_option.error).find("'--result-format' applies only to a standalone product action"),
+              std::string::npos);
 
     const CliParseResult unknown = parse({ "--not-an-option" });
     EXPECT_FALSE(unknown.ok);
@@ -366,7 +347,7 @@ TEST(CliOptionsTest, ValueOptionsRequireAValue)
 TEST(CliOptionsTest, ApplyToMapsTheRunOverrides)
 {
     const CliParseResult parsed = parse({ "--skip-plugin", "app_shell", "--plugin-dir", "/tmp/plugins", "--config",
-                                          "/tmp/vine.json", "--plugins", "demo_plugin", "exec", "list_commands" });
+                                          "/tmp/vine.json", "--plugins", "demo_plugin", "repl" });
     ASSERT_TRUE(parsed.ok) << text(parsed.error);
 
     AppConfig config;
@@ -385,7 +366,7 @@ TEST(CliOptionsTest, ApplyToMapsTheRunOverrides)
 
 TEST(CliOptionsTest, ApplyToSelectsNoPlugins)
 {
-    const CliParseResult parsed = parse({ "--no-plugins", "--no-config", "exec", "list_commands" });
+    const CliParseResult parsed = parse({ "--no-plugins", "--no-config", "repl" });
     ASSERT_TRUE(parsed.ok) << text(parsed.error);
 
     AppConfig config;
@@ -396,7 +377,7 @@ TEST(CliOptionsTest, ApplyToSelectsNoPlugins)
 
 TEST(CliOptionsTest, ApplyToSelectsReadWriteOnRequest)
 {
-    const CliParseResult parsed = parse({ "--save-config", "exec", "list_commands" });
+    const CliParseResult parsed = parse({ "--save-config", "repl" });
     ASSERT_TRUE(parsed.ok) << text(parsed.error);
 
     AppConfig config;
@@ -450,11 +431,11 @@ TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
     const std::string help = text(vn::appfw::cliHelpText(String(u8"vntest-cli")));
     EXPECT_NE(help.find("Usage: vntest-cli [process options] <action> [action options] [arguments]"),
               std::string::npos);
-    EXPECT_NE(help.find("exec <command> [tokens...]"), std::string::npos);
-    EXPECT_NE(help.find("A command is a session operation, usually based on the open document."), std::string::npos);
-    EXPECT_EQ(help.find("implicit 'exec'"), std::string::npos) << "a command name is never an implicit action";
+    EXPECT_EQ(help.find("exec <command>"), std::string::npos) << "the one-shot command action was removed";
+    EXPECT_NE(help.find("Session commands are not top-level actions: run 'repl'"), std::string::npos);
     EXPECT_NE(help.find("list-commands"), std::string::npos);
     EXPECT_NE(help.find("list-plugins"), std::string::npos);
+    EXPECT_NE(help.find("repl"), std::string::npos);
     EXPECT_NE(help.find("--quiet"), std::string::npos);
     EXPECT_NE(help.find("Log options (--quiet/--verbose/--debug) apply to every executing action"),
               std::string::npos)
@@ -467,9 +448,8 @@ TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
     EXPECT_NE(product_help.find("standalone job"), std::string::npos);
 
     // One action's block comes from the same row the parser reads.
-    const std::string exec = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"exec")));
-    EXPECT_NE(exec.find("Usage: vntest-cli exec <command>"), std::string::npos);
-    EXPECT_NE(exec.find("--format <name>"), std::string::npos);
+    const std::string repl = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"repl")));
+    EXPECT_NE(repl.find("Usage: vntest-cli repl"), std::string::npos);
 
     const std::string version = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"version")));
     EXPECT_NE(version.find("takes no process option"), std::string::npos)
@@ -488,58 +468,16 @@ TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
     EXPECT_EQ(unknown, help) << "an unknown topic asks for the grammar";
 }
 
-TEST(CliOptionsTest, ExecNamesTheDocumentItsCommandResultAsksFor)
-{
-    const CliParseResult separate = parse({ "exec", "--format", "yaml", "list_plugins" });
-    ASSERT_TRUE(separate.ok) << text(separate.error);
-    EXPECT_EQ(separate.invocation.action, CliAction::Exec);
-    EXPECT_EQ(separate.invocation.format, String(u8"yaml"));
-
-    const CliParseResult attached = parse({ "exec", "--format=xml", "list_plugins" });
-    ASSERT_TRUE(attached.ok) << text(attached.error);
-    EXPECT_EQ(attached.invocation.format, String(u8"xml"));
-
-    EXPECT_FALSE(parse({ "exec", "--format", "", "list_plugins" }).ok) << "an empty name is not a format";
-}
-
-TEST(CliOptionsTest, ExecRefusesASecondFormat)
-{
-    const CliParseResult duplicate = parse({ "exec", "--format", "json", "--format", "yaml", "list_plugins" });
-    EXPECT_FALSE(duplicate.ok);
-    EXPECT_NE(text(duplicate.error).find("'--format' was given twice"), std::string::npos);
-
-    const CliParseResult same = parse({ "exec", "--format", "json", "--format=json", "list_plugins" });
-    EXPECT_FALSE(same.ok) << "--format is a non-repeatable value option like the process options";
-}
-
-TEST(CliOptionsTest, ExecJsonIsTheAliasOfTheJsonFormat)
-{
-    const CliParseResult aliased = parse({ "exec", "--json", "list_plugins" });
-    ASSERT_TRUE(aliased.ok) << text(aliased.error);
-    EXPECT_EQ(aliased.invocation.format, String(u8"json"));
-    EXPECT_FALSE(aliased.invocation.json) << "exec's document is a result format, not the action's own";
-
-    const CliParseResult named = parse({ "exec", "--format", "json", "list_plugins" });
-    ASSERT_TRUE(named.ok) << text(named.error);
-    EXPECT_EQ(named.invocation.format, aliased.invocation.format);
-
-    // The two spellings of one document are the same request; two different documents are a usage error.
-    EXPECT_TRUE(parse({ "exec", "--json", "--format", "json", "list_plugins" }).ok);
-    const CliParseResult conflict = parse({ "exec", "--json", "--format", "yaml", "list_plugins" });
-    EXPECT_FALSE(conflict.ok);
-    EXPECT_NE(text(conflict.error).find("two different documents"), std::string::npos);
-}
-
 TEST(CliOptionsTest, AQueryTakesJsonOnly)
 {
-    // A query prints exactly one document and `--json` asks for it; a format names a command result.
+    // A query prints exactly one document and `--json` asks for it; a command result format no longer exists.
     EXPECT_TRUE(parse({ "list-plugins", "--json" }).ok);
     EXPECT_TRUE(parse({ "list-commands", "--json" }).ok);
     EXPECT_TRUE(parse({ "version", "--json" }).ok);
 
     const CliParseResult format = parse({ "list-plugins", "--format", "json" });
     EXPECT_FALSE(format.ok) << "'json' is not a second spelling here";
-    EXPECT_NE(text(format.error).find("names a command result; a query prints '--json'"), std::string::npos);
+    EXPECT_NE(text(format.error).find("'--format' is not an option of 'list-plugins'"), std::string::npos);
 
     EXPECT_FALSE(parse({ "repl", "--json" }).ok) << "the interactive shell is text, not a document";
     EXPECT_FALSE(parse({ "repl", "x" }).ok) << "the shell takes no argument";
@@ -579,9 +517,9 @@ TEST(CliOptionsTest, APreBootActionTakesNoProcessOption)
 
 TEST(CliOptionsTest, HelpTakesOneActionName)
 {
-    const CliParseResult help = parse({ "help", "exec" });
+    const CliParseResult help = parse({ "help", "list-plugins" });
     ASSERT_TRUE(help.ok) << text(help.error);
-    EXPECT_EQ(help.invocation.help_action, String(u8"exec"));
+    EXPECT_EQ(help.invocation.help_action, String(u8"list-plugins"));
 
     const CliParseResult product = parseWithProduct({ "help", "convert" });
     ASSERT_TRUE(product.ok) << text(product.error);
@@ -589,37 +527,30 @@ TEST(CliOptionsTest, HelpTakesOneActionName)
 
     const CliParseResult command = parse({ "help", "test_createbox" });
     EXPECT_FALSE(command.ok);
-    EXPECT_NE(text(command.error).find("use 'exec help test_createbox'"), std::string::npos);
+    EXPECT_NE(text(command.error).find("session command help is available in the 'repl' action"), std::string::npos);
 
-    EXPECT_FALSE(parse({ "help", "exec", "extra" }).ok);
-}
-
-TEST(CliOptionsTest, ExecNeedsACommandName)
-{
-    const CliParseResult outcome = parse({ "exec" });
-    EXPECT_FALSE(outcome.ok);
-    EXPECT_NE(text(outcome.error).find("exec needs a command name"), std::string::npos);
+    EXPECT_FALSE(parse({ "help", "list-plugins", "extra" }).ok);
 }
 
 TEST(CliOptionsTest, OnQuitAcceptsBothValueSpellingsAndHelpMatches)
 {
-    const CliParseResult spaced = parse({ "--on-quit", "wait", "exec", "list_commands" });
+    const CliParseResult spaced = parse({ "--on-quit", "wait", "repl" });
     ASSERT_TRUE(spaced.ok) << text(spaced.error);
     EXPECT_EQ(spaced.invocation.quit_policy, vn::appfw::QuitPolicy::WaitForWork);
 
-    const CliParseResult attached = parse({ "--on-quit=wait", "exec", "list_commands" });
+    const CliParseResult attached = parse({ "--on-quit=wait", "repl" });
     ASSERT_TRUE(attached.ok) << text(attached.error);
     EXPECT_EQ(attached.invocation.quit_policy, vn::appfw::QuitPolicy::WaitForWork);
 
-    const CliParseResult cancel = parse({ "--on-quit", "cancel", "exec", "list_commands" });
+    const CliParseResult cancel = parse({ "--on-quit", "cancel", "repl" });
     ASSERT_TRUE(cancel.ok) << text(cancel.error);
     EXPECT_EQ(cancel.invocation.quit_policy, vn::appfw::QuitPolicy::CancelWork);
 
-    const CliParseResult invalid = parse({ "--on-quit=later", "exec", "list_commands" });
+    const CliParseResult invalid = parse({ "--on-quit=later", "repl" });
     EXPECT_FALSE(invalid.ok);
     EXPECT_NE(text(invalid.error).find("--on-quit takes 'cancel' or 'wait'"), std::string::npos);
 
-    const CliParseResult duplicate = parse({ "--on-quit=wait", "--on-quit=cancel", "exec", "list_commands" });
+    const CliParseResult duplicate = parse({ "--on-quit=wait", "--on-quit=cancel", "repl" });
     EXPECT_FALSE(duplicate.ok);
     EXPECT_NE(text(duplicate.error).find("'--on-quit' was given twice"), std::string::npos);
 
@@ -638,12 +569,12 @@ TEST(CliOptionsTest, ProcessOptionHelpComesFromTheOptionTable)
     }
 
     // A value option that is not repeatable refuses a second spelling instead of silently replacing the first.
-    const CliParseResult duplicate = parse({ "--config", "a.json", "--config=b.json", "exec", "list_commands" });
+    const CliParseResult duplicate = parse({ "--config", "a.json", "--config=b.json", "repl" });
     EXPECT_FALSE(duplicate.ok);
     EXPECT_NE(text(duplicate.error).find("'--config' was given twice"), std::string::npos);
 
     // --skip-plugin is documented repeatable.
-    const CliParseResult repeated = parse({ "--skip-plugin", "a", "--skip-plugin", "b", "exec", "list_commands" });
+    const CliParseResult repeated = parse({ "--skip-plugin", "a", "--skip-plugin", "b", "repl" });
     ASSERT_TRUE(repeated.ok) << text(repeated.error);
     EXPECT_EQ(repeated.invocation.skip_plugins.size(), 2u);
 

@@ -6,7 +6,7 @@
 #include <brepstudio/kit/Export.hpp>
 #include <brepstudio/kit/Operations.hpp>
 #include <vine/String.hpp>
-#include <vine/apps/CliMeshConvert.hpp>
+#include <vine/apps/CliMeshFile.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 
@@ -32,8 +32,8 @@ using vn::appfw::CommandStatus;
 std::vector<CommandParameterSet> convertParameters()
 {
     CommandParameterSet set;
-    set.parameters = vn::apps::meshConvertParameters(u8"Input B-rep file (STEP, IGES or BREP)",
-                                                     brepstudio::kit::meshFormatNames());
+    set.parameters = vn::apps::meshFileParameters(u8"Input B-rep file (STEP, IGES or BREP)",
+                                                  brepstudio::kit::meshFormatNames());
     return { std::move(set) };
 }
 
@@ -52,7 +52,7 @@ std::vector<CommandParameterSet> convertParameters()
  */
 CliActionResult runConvert(const CliActionContext& context, const CommandArguments& arguments)
 {
-    const vn::apps::MeshConvertValues values = vn::apps::meshConvertValues(arguments);
+    const vn::apps::MeshFileValues values = vn::apps::meshFileValues(arguments);
 
     brepstudio::kit::ConvertOptions options;
     options.input  = values.input;
@@ -63,7 +63,7 @@ CliActionResult runConvert(const CliActionContext& context, const CommandArgumen
     }
 
     const vn::meshio::MeshFormat resolved = brepstudio::kit::resolveMeshFormat(options);
-    if (const String problem = vn::apps::meshConvertArgumentProblem(resolved, options.text); !problem.empty()) {
+    if (const String problem = vn::apps::meshFileArgumentProblem(resolved, options.text); !problem.empty()) {
         return CliActionResult(CommandStatus::InvalidArguments, problem);
     }
 
@@ -75,7 +75,7 @@ CliActionResult runConvert(const CliActionContext& context, const CommandArgumen
         return CliActionResult(CommandStatus::Failed, result.reason);
     }
 
-    return vn::apps::meshConvertSuccess(options.output, resolved);
+    return vn::apps::meshFileSuccess(options.output, resolved);
 }
 
 } // namespace
@@ -88,7 +88,7 @@ std::vector<CliProductAction> cliActions()
     convert.description = u8"Read a STEP, IGES or BREP file through the product assembly reader and write its derived "
                           u8"triangle geometry in the chosen mesh format.";
     convert.parameters  = convertParameters();
-    convert.outputs     = vn::apps::meshConvertOutputs();
+    convert.outputs     = vn::apps::meshFileOutputs();
     convert.run         = runConvert;
     return { std::move(convert) };
 }

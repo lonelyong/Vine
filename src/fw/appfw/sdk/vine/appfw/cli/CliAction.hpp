@@ -21,21 +21,21 @@ VN_APPFW_NS_BEGIN
  * @brief What one command line asks the process to do: the action.
  *
  * @details
- * - The built-in process actions are a closed framework vocabulary: `exec`, `list-commands`, `list-plugins`, `repl`,
- *   `version`, `help`. A process runs exactly one action, so the value is a discriminant rather than a flag, and every
+ * - The built-in process actions are a closed framework vocabulary: `list-commands`, `list-plugins`, `repl`, `version`,
+ *   `help`. A process runs exactly one action, so the value is a discriminant rather than a flag, and every
  *   "which door" rule reads one field.
  * - A console front end may explicitly contribute `CliProductAction`s. A product action is a complete standalone job
  *   (`convert <input> <output> [options]`): it owns its inputs, outputs and configuration and runs without a document
  *   or a GUI host. It is not a `CommandManager` command: commands are session operations, generally based on the open
- *   document, and are reached through `exec` or the REPL.
- * - A hyphenated action names a PROCESS operation. An underscored command name (`list_commands`) is a session
- *   operation: it runs through `Exec` and is owned by the command registry, which never contributes an action.
+ *   document, and are reached through the REPL or a GUI host.
+ * - A multi-word hyphenated action names a PROCESS operation (`list-commands`, `generate-normals`). An underscored
+ *   name (`list_commands`) is a session command owned by the command registry: it runs in `repl` on the open
+ *   document/view, and the command registry never contributes an action.
  * - `Version` and `Help` answer before an `Application` exists, which is why the action vocabulary cannot be the
  *   command registry: the registry is filled by plugins that have not loaded yet.
  */
 enum class CliAction : std::uint8_t
 {
-    Exec,          ///< `exec <command> [tokens...]`: run one registered session command.
     ListCommands,  ///< `list-commands`: every registered command with its requirements and declared availability.
     ListPlugins,   ///< `list-plugins`: every discovered plugin with its resolved state, domain and scope.
     Repl,          ///< `repl`: read command lines until `quit`, `exit` or end of input.
@@ -103,8 +103,8 @@ using CliProductActionRunner = std::function<CliActionResult(const CliActionCont
  * @details
  * - An ACTION is a complete standalone job with its own declared inputs, outputs and configuration; the product front
  *   end declares it explicitly, and it orchestrates the product library directly. It is NOT a `Command` registered in
- *   `CommandManager`: commands are session operations, generally based on the open document, and run through `exec` or
- *   the REPL.
+ *   `CommandManager`: commands are session operations, generally based on the open document, and run in `repl` or a
+ *   GUI host.
  * - The parameter declaration is the same `CommandParameterSet` grammar commands use: the framework parses and
  *   validates the tokens before @ref run is called, fills defaults and passes canonical `CommandArguments`. The
  *   handler reads typed values with `arguments.value<T>()`; it never sees raw argv tokens.

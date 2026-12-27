@@ -683,9 +683,9 @@ interrupted status, or let the work finish and report its own outcome - while a 
 | T4 | a window close gate refuses, leaves the window open, and closes once the gate is removed | `GuiTest.AWindowCloseGateCanRefuseTheCloseAndNamesItsReason` (`test_gui`) |
 | T5 | quitting drains within the bound; a chain parked on a read only unblocks when the read is cancelled | `CommandManager_CancelAllAndWaitDrainsChains`, `CommandManager_PendingUserInputBlocksDrainUntilCancelled` (`test_gui`) |
 | T6 | a command still live after the bound is not touched by the framework | planned: a command that ignores its stop token, with the warning asserted |
-| T7 | an unattended cancel: a stop request cancels the live chain and the process exits with the interrupted status | `SigintCancels.cmake` (`test_cli`, `app-vntest-cli.md` `F8` `T11`) |
-| T8 | an unattended wait: a stop request lets the command finish and the process exits with the work's own code | `vntest_cli_stop_policies` (`test_cli`, `StopPolicies.cmake`) |
-| T9 | a second stop request during the wait escalates to cancel; `SIGTERM` cancels and exits 143 | `vntest_cli_stop_policies` (`test_cli`, `StopPolicies.cmake`) |
+| T7 | an unattended cancel: a pre-host action's stop request cancels its work and exits with the interrupted status; the host policy selects cancel and has the same state machine | `CliFrontEndTest.ProductActionObservesSigint` (pre-host); `CliOptionsTest.OnQuitAcceptsBothValueSpellingsAndHelpMatches` (policy selection); the host process-level script was retired with `exec` (`9.2`) |
+| T8 | an unattended wait: the policy lets the work finish and exits with the work's own code, and the REPL releases only its own prompt read | `CliOptionsTest.OnQuitAcceptsBothValueSpellingsAndHelpMatches` (policy selection); the host process-level script was retired with `exec` (`9.2`) |
+| T9 | a second stop request during the wait escalates to cancel; `SIGTERM` cancels and exits 143 | `CliFrontEndTest.ProductActionObservesSigint` (pre-host signal path); the host process-level script was retired with `exec` (`9.2`) |
 | T10 | a top-level-only command refuses a nested run without touching the target, and runs at the top level | `CloseAndQuitTest.ATopLevelOnlyCommandRefusesANestedRun`, `CloseAndQuitTest.AChildsDeclarationOutlivesItsFrame` (`test_appfw`) |
 | T11 | a step that throws is logged and contained, and the run still ends normally | `CloseAndQuitTest.ADeferredStepThatThrowsIsContained` (`test_appfw`) |
 | T12 | a stale id never names a later document, and an id never issued is `NotOpen` | `CloseAndQuitTest.AStaleIdNeverClosesAnotherDocument`, `CloseAndQuitTest.AnIdThatWasNeverIssuedIsNotOpen` (`test_appfw`) |
@@ -715,6 +715,9 @@ residual gaps are behaviours rather than mechanisms - see 9.2.
   helper lands with the first automated GUI product (`P10`).
 - A command that ignores its stop token can outlive the drain bound; the warning is the only signal, and asserting it
   is a backlog test (`T6`).
+- The process-level host signal/quit-policy scripts (`SigintCancels.cmake`, `StopPolicies.cmake`) drove a fixture
+  command through one-shot `exec` and were retired with that action; a TTY-driven console harness for the host path
+  is the trigger (`T7`-`T9` pre-host coverage remains in `CliFrontEndTest`).
 - MeshStudio installs no window gate on purpose: its documents keep no write-back source, so a dirty document may be
   discarded by a quit (`meshstudio.md` `N5`).
 - Item list and triggers: `../backlog/appfw-close-and-quit.md`.
@@ -774,7 +777,7 @@ residual gaps are behaviours rather than mechanisms - see 9.2.
 - `src/fw/appfw/src/cli/CliApplication.cpp` - the stop state machine (`CancelWork` / `WaitForWork` / escalation).
 - `src/fw/appfw/src/cli/CliReplCommand.cpp` - the REPL's `quit` refusal, its `quit!` force and the stop-request hook.
 - `tests/test_appfw/CloseAndQuitTest.cpp` - the close/quit witnesses.
-- `tests/test_cli/StopPolicies.cmake` - wait, escalation and `SIGTERM` at process level.
+- `CliStopWatcher` / `CliActionStopWatcher`, `CliFrontEndTest.ProductActionObservesSigint` and `CliOptionsTest.OnQuitAcceptsBothValueSpellingsAndHelpMatches` - pre-host signal cancellation and the host quit-policy selection.
 
 ### 10.2 Documents and ADRs
 

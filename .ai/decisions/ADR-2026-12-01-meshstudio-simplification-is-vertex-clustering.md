@@ -74,4 +74,12 @@ Two questions had to be answered before writing the bodies:
   channel and the refusals (`SimplificationIsDeterministic`, `SimplificationReducesTheTriangleCount`,
   `SimplificationKeepsTheNormalChannelTheSourceHad`, `SimplificationRefusesARatioOutsideTheRange`,
   `SimplificationOfATwoTriangleQuadChangesNothing`).
-- `tests/test_cli/MeshstudioConvertChain.cmake`: the batch chain writes fewer facets than the source had.
+- `tests/test_cli/MeshstudioActions.cmake` / `MeshstudioConvert.cmake`: standalone processing actions and conversion-only refusal (the old batch-chain harness was removed with the processing chain).
+
+## Erratum (2026-12-27)
+
+The batch-chain clause is withdrawn: `convert` is format/encoding conversion only, and simplification and normal
+generation are separate standalone CLI actions (`simplify`, `generate-normals`) and separate kit file helpers
+(`simplifyFile()`, `generateNormalsFile()`), not options of `convert`
+(`ADR-2026-12-27-convert-is-format-conversion-not-processing.md`). The clustering and normal algorithms themselves
+stand.

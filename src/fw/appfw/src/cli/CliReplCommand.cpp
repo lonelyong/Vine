@@ -150,7 +150,7 @@ vn::async::Task<CommandResult> CliReplCommand::execute(CommandExecutionContext* 
         const std::vector<CommandOutput> declared =
             manager->commandOutputsForLine(*line).value_or(std::vector<CommandOutput>{});
 
-        // The same renderer the one-shot entry uses: the message, the declared outputs, and the stream by status.
+        // The shared result renderer: the message, the declared outputs, and the stream by status.
         // This shell exists only in the console host, whose UserIO is the ConsoleUserIO that owns the streams.
         const CommandResult line_result = co_await manager->executeCommandLineAsync(*line, target);
         cliPrintResult(line_result, declared, static_cast<ConsoleUserIO*>(io)->terminalColumns());

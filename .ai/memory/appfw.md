@@ -172,9 +172,9 @@
   and commands are refused while it is current). The `version` / `help` / product-action pre-boot answers belong to
   `appfw::runCliFrontEnd()` before any `Application`; a directly constructed `CliApplication` with one refuses it as a
   usage error (exit 2). `-v`, `--version`, `-h` and `--help` are refused with the action they now name.
-- Actions vs commands: a top-level CLI action is built-in (`exec`, `list-commands`, `list-plugins`, `repl`, `version`,
+- Actions vs commands: a top-level CLI action is built-in (`list-commands`, `list-plugins`, `repl`, `version`,
   `help`) or an explicit `CliProductAction` declared by the product front end and passed to `runCliFrontEnd()`
-  (`brepstudio-cli convert` / `meshstudio-cli convert`). `CliProductAction` owns `name`, required `summary`,
+  (`brepstudio-cli convert`; `meshstudio-cli convert` / `simplify` / `generate-normals`). `CliProductAction` owns `name`, required `summary`,
   `description`, `parameters` (`CommandParameterSet`), `outputs` (`CommandOutput`) and typed `run(context, arguments)`.
   `cliActionTableProblem()` validates the table before pre-boot answers (process setup failure `Failed` 1; names exact
   lookup, case-insensitive collision refusal against built-ins/siblings; summary/run/parameter/output checks); the parser
@@ -183,22 +183,23 @@
   `selectParameterSet`), help/usage is generated, and handlers return `CliActionResult` (`CommandResult`). An option-word
   `--help` / `-h` before `--` prints generated action help without running the handler; option values and tokens after `--`
   are data; commands keep first-token `--help`. They are NOT `CommandManager` commands. Commands are session operations
-  based on the open document/view and run only through `exec`/REPL; a bare command name is an unknown action. Commands
+  based on the open document/view and run only in the `repl` host command; `exec` is no longer a CLI action and a
+  bare command name is an unknown action. Commands
   were removed from product plugins: `BrepConvertCommand` and `meshstudio::ConvertCommand` no longer exist; each
-  product's declared table lives in `src/apps/<id>/cli/CliActions.cpp` (Brep/Mesh `convert` declares positional
-  input/output, format/encoding choices and Mesh's simplify range/normals, outputs `output`/`format`; handlers check
-  `context.isCancelled()` after kit calls). `help`/`help <action>` cover built-in and declared product actions.
+  product's declared table lives in `src/apps/<id>/cli/CliActions.cpp`: Brep `convert`, and Mesh `convert`
+  (format/encoding only), `simplify` (`--ratio`) and `generate-normals` (`--mode`), all declaring positional
+  input/output plus format/encoding and outputs `output`/`format`; handlers map canonical values through
+  `vine/apps/CliMeshFile.hpp` and check `context.isCancelled()` after kit calls. `help`/`help <action>` cover built-in and declared product actions.
 - Parser/help/version/action/runner SDK: `sdk/vine/appfw/cli/CliAction.hpp` (`CliAction`, `CliProductAction`,
   `CliActionContext`, `CliActionResult`, `CliProductActionRunner`, `cliActionTableProblem`), `CliFrontEnd.hpp`
   (`CliProcessHooks`, `runCliFrontEnd`), `CliOptions.hpp` (`CliExitCode`, `CliInvocation` with canonical
-  `product_arguments` / `action_help`, `CliParseResult` with `usage`, `parseCliInvocation`, `cliHelpText`),
+  `product_arguments` / `action_help` / `result_format`, `CliParseResult` with `usage`, `parseCliInvocation`, `cliHelpText`),
   `CliApplication.hpp` / `CliAppBuilder.hpp`. Implementation:
   `src/cli/CliActionTable.{hpp,cpp}` (built-in action table, lookup, `cliActionTableProblem`), `CliOptions.cpp`
   (private `ProcessOptionSpec` table drives parser + help; each row has a scope: `--quiet`/`--verbose`/`--debug` are
   `AnyAction`, `--result-format` is `ProductAction` and refused with host/pre-boot actions, the other rows are
   `HostAction` and refused with a product action naming host+option; nonrepeatable value options refuse a second
-  spelling, `--skip-plugin`/flags repeatable; `--on-quit wait` and `--on-quit=wait` both work; `exec --format`
-  refuses a second `--format`), `CliFrontEnd.cpp`,
+  spelling, `--skip-plugin`/flags repeatable; `--on-quit wait` and `--on-quit=wait` both work), `CliFrontEnd.cpp`,
   `CliProcess.{hpp,cpp}`, `TerminalColumns.{hpp,cpp}`, `CliResult.{hpp,cpp}`, `CliListing.hpp` (`CliListingText.cpp` /
   `CliListingJson.cpp`), `CliSignalSource.{hpp,cpp}`, `CliActionStopWatcher.{hpp,cpp}`, `CliStopWatcher.{hpp,cpp}`,
   `CliReplCommand.cpp`. `parseCliInvocation` returns `CliParseResult::error` bare for action arg errors plus
@@ -212,9 +213,9 @@
   action `InvalidArguments` gets generated usage and an action-neutral fallback sentence; parse-time action argument
   errors use the same path). `detail::terminalColumns()` owns the TTY/COLUMNS/80 width query shared by CLI/runner; the
   GUI asks `ConsolePanel::columns()`. Config defaults to `ReadOnly`;
-  `--save-config` is the only opt-in. `--json` is a query OR a command result: one document on stdout, human text
-  switched OFF (`ConsoleUserIO::setResultEnabled(false)`), so the document is the run's only output - a command that
-  answers in prose answers a format run with its status only; refused for the REPL and the `help` action.
+  `--save-config` is the only opt-in. `--json` is a query's own document (`list-commands`, `list-plugins`, `version`): one
+  document on stdout with human text switched OFF; refused for the REPL, `help` and a product action (which uses
+  `--result-format <name>`). Command results in the REPL are always rendered text; there is no command-result format flag.
 - Log levels: `appfw::runCliFrontEnd()` installs the console sink/level before a product action or
   `createCliApplication()` (`Application::initialize()` logs the language decision); the one-shot default is `Warn`,
   `--verbose` = `Info`, `--debug` = `Debug`, `--quiet` = `Error`. Product actions accept these run-wide log options
@@ -241,13 +242,17 @@
 - Standalone-action machine result (`ADR-2026-12-27-standalone-action-results-have-a-machine-document.md`):
   process option `--result-format <name>` (scope `ProductAction`, nonrepeatable, validated at parse time against the
   built-in table in `CliResult.*`; `json` = `JsonCommandOutputSerializer::kFormatName`) sets
-  `CliInvocation::result_format`. `CliSerializeResult()` renders the same JSON document as `exec --format json`
+  `CliInvocation::result_format`. `CliSerializeResult()` renders the shared JSON result document
   (schema/status/message/declared outputs in declaration order; `data()` never serialized). With it selected the
   runner writes one document to stdout for every status, starts no progress reporter, and parse-time declared-action
   refusals preserve the partial invocation so they answer one document too; host/pre-boot actions refuse the option.
   Product action handlers read required declared values directly and leave only truly optional parameters optional.
-  BrepStudio/MeshStudio `convert` declarations share the header-only app-support block `vine/apps/CliMeshConvert.hpp`
-  (`meshConvertParameters/Outputs/Values/ArgumentProblem/Success`); each product supplies its format list and kit call.
+  BrepStudio/MeshStudio file actions share the header-only app-support block `vine/apps/CliMeshFile.hpp`
+  (`meshFileParameters/Outputs/Values/ArgumentProblem/Success`); each product supplies its format list and kit call.
+  `CliOptions.cpp` keeps the partial invocation on every parse refusal; `CliFrontEnd.cpp` emits every pre-host result
+  through one machine/text choice. `exec` was removed: session commands need context and run only in `repl`.
+  MeshStudio `convert` is format conversion only; `simplify` and `generate-normals` are separate file actions, and
+  the kit is at `MESHSTUDIO_KIT_ABI_VERSION` 7 (`MeshFileOptions`, `simplifyFile`, `generateNormalsFile`).
 - **The medium states the width** (2.25): `commandResultText(result, declared, columns)` and
   `cliPluginListText(..., columns)`; `detail::terminalColumns()` (`TIOCGWINSZ` / `GetConsoleScreenBufferInfo` on stdout
   then stderr, then `COLUMNS`, then 80) is shared by `ConsoleUserIO::terminalColumns()` and the pre-host runner; the GUI
@@ -268,12 +273,13 @@
   tree) plus the `vntest_cli_*` / `meshstudio_cli_*` / `brepstudio_cli_*` CTest smokes.
 - Trap: a command dispatched from `startup()` is refused by the serialization gate (exit 2 if the host maps it to
   usage, no output); serve from `started()`. See `appfw-startup-phases.md` §6.4 / `appfw-app-hosts.md` §6.21.
-- Signals (F8 / `appfw-cli.md` 2.7): `CliSignalSource` (private `src/cli`) installs the one POSIX self-pipe handler / Windows console-control handler and owns the wait primitive; on POSIX each delivered signal writes one signal-record byte to the process-wide non-blocking pipe and `takePending()` drains/counts records (no shared counter, errno saved/restored around the handler's write); Windows records atomically with a manual-reset event. The host `CliStopWatcher` uses `QSocketNotifier` / `QWinEventNotifier` on the application thread to cancelAll/cancelPendingInput/exit 130; the pre-host `CliActionStopWatcher` runs a watcher thread over the same source (blocking poll/wait until `wake()`) and requests stop on the action's shared `std::stop_source`. A pre-host action gets `CliActionContext{program, stop_token, OperationProgress(&host)}` with `ProgressHost` foreground and `ConsoleProgressReporter` writing stderr (unless `--quiet`); first signal requests cooperative stop, second exits immediately 130/143; watcher joins/restores dispositions before the runner renders result/exit. `CliFrontEndTest.ProductActionObservesSigint`, `ActionProgressIsReportedOnStderr` and `SignalSourceCarriesEveryRequestThroughThePipe` cover it; `vntest_cli_sigint` covers the host path.
+- Signals (F8 / `appfw-cli.md` 2.7): `CliSignalSource` (private `src/cli`) installs the one POSIX self-pipe handler / Windows console-control handler and owns the wait primitive; on POSIX each delivered signal writes one signal-record byte to the process-wide non-blocking pipe and `takePending()` drains/counts records (no shared counter, errno saved/restored around the handler's write); Windows records atomically with a manual-reset event. The host `CliStopWatcher` uses `QSocketNotifier` / `QWinEventNotifier` on the application thread to cancelAll/cancelPendingInput/exit 130; the pre-host `CliActionStopWatcher` runs a watcher thread over the same source (blocking poll/wait until `wake()`) and requests stop on the action's shared `std::stop_source`. A pre-host action gets `CliActionContext{program, stop_token, OperationProgress(&host)}` with `ProgressHost` foreground and `ConsoleProgressReporter` writing stderr (unless `--quiet`); first signal requests cooperative stop, second exits immediately 130/143; watcher joins/restores dispositions before the runner renders result/exit. `CliFrontEndTest.ProductActionObservesSigint`, `ActionProgressIsReportedOnStderr` and `SignalSourceCarriesEveryRequestThroughThePipe` cover it (the host process-level signal scripts were retired with one-shot `exec`).
 - Quit policy (F7, implemented 2026-12-06): the host watcher `CliStopWatcher` delivers both signals per request and the
   answer is `QuitPolicy` - `CancelWork` (default: cancel + 130/143) or `WaitForWork` (let the work finish, exit with its
   own code; a second request escalates). CLI: `--on-quit cancel|wait` or `--on-quit=cancel|wait`, product default
   `AppConfig::quit_policy`. A REPL parked on its own prompt is released by a wait stop; a command's read is not.
-  `vntest_cli_stop_policies` covers wait, escalation and SIGTERM. `DocumentManager::close()` now returns
+  `CliOptionsTest.OnQuitAcceptsBothValueSpellingsAndHelpMatches` covers policy selection; the host process-level wait/
+  escalation/SIGTERM script was retired with one-shot `exec`. `DocumentManager::close()` now returns
   `CloseResult{closed, refusal(Gate|Document|Question|NotOpen), reason}`, `Window` has a close gate, `CommandExecutionContext` has
   `afterExecution()` (plugin ABI 25u) and `CommandManager::busyCommandName()` names the blocking command.
 - `afterExecution()` is ordered against THIS run only, and its step is queued: a nested step may run before or after its
@@ -1006,8 +1012,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   (`fileSourcePath()` only for a `file` source, empty otherwise).
 - Witnesses: `DocumentViewTest.TheWindowTitleFollowsTheCurrentDocument`,
   `DocumentViewTest.ASavedAsTitleChangeReachesTabsAndTheWindowTitle`,
-  `MainWindowTest.TheWindowTitleComposesTheApplicationNameAndTheDocumentTitle`,
-  `CliApplicationTest.CurrentDocumentReportsTheFilePathForAFileSource`.
+  `MainWindowTest.TheWindowTitleComposesTheApplicationNameAndTheDocumentTitle`.
 
 ## Contracts and one-fact answers (2026-12-14)
 

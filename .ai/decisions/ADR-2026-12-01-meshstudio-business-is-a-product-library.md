@@ -136,3 +136,10 @@ is the first half of that bullet - a third-party parser may not become the produ
 grammar, because the declaration already drives dispatch, the generated usage, the GUI's prompts and the
 console completer - and the tree states it by not linking the target: `grep -rn "tp::argparse"` still finds no
 consumer, and `third_party/CMakeLists.txt` adds it for a future `tools/` utility rather than for a shipped path.
+
+## Correction (appended 2026-12-27)
+
+The standalone headless path no longer composes processing inside `convert`; `convert()` loads and exports only, while
+`simplifyFile()` / `generateNormalsFile()` are separate file actions and a C++ caller composes longer sequences with
+`loadModel()` + operations + `exportModel()` (`ADR-2026-12-27-convert-is-format-conversion-not-processing.md`). The
+library boundary and the inability of `executeChild` to hand over a target remain unchanged.

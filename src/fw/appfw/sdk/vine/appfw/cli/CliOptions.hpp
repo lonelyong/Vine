@@ -45,18 +45,18 @@ enum class CliExitCode : int
  * - The grammar is `app [process options] <action> [action options] [arguments]`. Process options describe the run
  *   and end at the action; every token after a built-in action is read under that action's own table, so an option at
  *   the wrong level is a usage error instead of a silent no-op.
- * - `Exec` carries its command name and every token after it verbatim into `arguments`; no other layer re-tokenises
- *   them, and command dispatch is the only validator of what they mean. A command is a session operation, not a
- *   top-level product action.
+ * - Session commands are not top-level actions: they need the open document/view of an application session and run in
+ *   the `repl` host command. The command registry never contributes an action; a standalone file job is an explicitly
+ *   declared `CliProductAction` instead.
  * - `ProductAction` names a declared `CliProductAction` in `product_action`; `product_arguments` holds the canonical
  *   `CommandArguments` its parameter declaration parsed (typed values, defaults filled). An option-word `--help`/`-h`
  *   before `--` sets `action_help` and the runner prints the generated action help without invoking the handler.
  *   `--result-format <name>` before the action selects the built-in machine document the runner prints on stdout for
  *   every status; empty keeps the human text/stream rendering. Once parsed, the selection survives a later parse
  *   refusal through `CliParseResult::invocation` and that refusal answers the same document.
- * - `--format` names a COMMAND RESULT's document, so it belongs to `Exec` alone; a query prints exactly one document
- *   and `json` asks for it. Keeping the two fields apart is what stops one flag meaning two documents depending on an
- *   earlier token.
+ * - A query prints exactly one document and its own `--json` asks for it; a product action selects its machine document
+ *   with the process-level `--result-format`. The two fields stay apart because the options name different documents
+ *   and live at different levels.
  * - The run overrides (plugin policy, persistence, paths) are applied by applyTo(), so no other layer re-reads the
  *   flags.
  */
@@ -64,12 +64,6 @@ struct VN_APPFW_API CliInvocation
 {
     /// Which action this invocation runs.
     CliAction action = CliAction::Repl;
-
-    /// Command to run; `Exec` only.
-    String command;
-
-    /// Tokens after the command name, verbatim; `Exec` only.
-    CommandArguments arguments;
 
     /// Product action name; `ProductAction` only.
     String product_action;
@@ -86,18 +80,13 @@ struct VN_APPFW_API CliInvocation
     /// progress reporter, so stdout is one parseable document and the exit code carries the outcome.
     String result_format;
 
-    /// Document format an `Exec` run asks for (`--format`, or `--json` as its alias); empty = the host's human text.
-    ///
-    /// A format answers the WHOLE result, so the host adds no chrome of its own and the human result channel is off.
-    String format;
-
-    /// Print the action's own one document (`Version`, `ListCommands`, `ListPlugins`); never a command result.
+    /// Print the action's own one document (`Version`, `ListCommands`, `ListPlugins`).
     bool json = false;
 
     /// The action `help` describes; empty asks for the grammar.
     ///
-    /// It is an ACTION name and nothing else: `help` refuses a command name and points at `exec help <command>`, so
-    /// the field carries the grammar's own noun instead of a second word for the same thing.
+    /// It is an ACTION name and nothing else: `help` refuses a command name and points at the `repl` action, so the
+    /// field carries the grammar's own noun instead of a second word for the same thing.
     String help_action;
 
     /// Log errors only; suppress progress lines.
@@ -190,8 +179,8 @@ struct CliParseResult
  *   `ProductAction`, and the tokens after its name are read through the action's declared `CommandParameterSet` grammar
  *   into canonical `product_arguments` (or action help when an option-word `--help`/`-h` appears before `--`). No
  *   `CommandManager` name is consulted here, so a session command cannot become an action implicitly.
- * - Tokens are not re-tokenised: `--` ends process options, inside `exec` it also ends action options, and
- *   everything after a command name is carried into CommandArguments as-is.
+ * - Tokens are not re-tokenised: `--` ends process options and action options; a declared product action receives its
+ *   tokens through its declaration, and session commands are entered in the `repl` action.
  *
  * @param tokens          Command line tokens after argv[0].
  * @param product_actions Product actions this front end exposes; empty for a host with none.
@@ -247,7 +236,7 @@ VN_APPFW_API String cliVersionJson(const AppInfo& info);
  *   options and summary cannot drift from the text a user is shown.
  * - The product actions passed by the front end join the action list and answer their own `help <name>` block; their
  *   usage, argument/option rows and output rows are generated from their declarations, and the shared help states
- *   that they are standalone jobs while commands run through `exec`.
+ *   that they are standalone jobs while session commands run in `repl`.
  * - The text is a process contract read by scripts as much as by people: it names every action, every process option,
  *   where `--` is legal, and every exit code.
  *

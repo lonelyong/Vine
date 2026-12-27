@@ -1,7 +1,25 @@
 # Writes a one-triangle OBJ, runs `meshstudio-cli convert in.obj out.stl --encoding text` as an explicit standalone
 # product action, and fails unless the output is a non-empty ASCII STL. The arguments are the action's explicit
-# input/output/configuration grammar, so this pins both the operation and the way the CLI exposes it.
+# input/output/format/encoding grammar, so this pins both the conversion and the way the CLI exposes it.
 file(WRITE "${IN_OBJ}" "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+
+# `convert` means format conversion only: its generated help names the shared conversion options and never advertises
+# processing switches, which belong to the separate `simplify` and `generate-normals` file actions (and the
+# underscore-named session commands).
+execute_process(
+    COMMAND "${CLI}" convert --help
+    RESULT_VARIABLE help_result
+    OUTPUT_VARIABLE help_output
+    ERROR_VARIABLE help_error)
+if(NOT help_result EQUAL 0)
+    message(FATAL_ERROR "meshstudio-cli convert --help failed (${help_result}): ${help_output}${help_error}")
+endif()
+if(NOT help_output MATCHES "--format" OR NOT help_output MATCHES "--encoding")
+    message(FATAL_ERROR "convert help does not name the shared conversion options: ${help_output}")
+endif()
+if(help_output MATCHES "--simplify" OR help_output MATCHES "--normals")
+    message(FATAL_ERROR "convert help advertises processing options; convert is format conversion only: ${help_output}")
+endif()
 
 execute_process(
     COMMAND "${CLI}" convert "${IN_OBJ}" "${OUT_STL}" --encoding text
@@ -49,22 +67,26 @@ if(NOT machine_output MATCHES "\"name\":\"format\"" OR NOT machine_output MATCHE
     message(FATAL_ERROR "the machine result document lost the declared format output: ${machine_output}")
 endif()
 
-# A parse-time refusal under --result-format json is still one JSON answer on stdout, with the usage error status and
-# no output file.
-set(REFUSED_RATIO_MACHINE "${OUT_STL}.refused_ratio_machine.stl")
+# Processing is not part of conversion: `--simplify` and `--normals` are undeclared options of `convert`, refused at
+# parse time. Under --result-format json that refusal is still one JSON answer on stdout, with the usage error status
+# and no output file.
+set(REFUSED_PROCESSING_MACHINE "${OUT_STL}.refused_processing_machine.stl")
 execute_process(
-    COMMAND "${CLI}" --result-format json convert "${IN_OBJ}" "${REFUSED_RATIO_MACHINE}" --simplify 0
-    RESULT_VARIABLE ratio_machine_result
-    OUTPUT_VARIABLE ratio_machine_output
-    ERROR_VARIABLE ratio_machine_error)
-if(NOT ratio_machine_result EQUAL 2)
-    message(FATAL_ERROR "a machine-result ratio refusal must exit 2 (${ratio_machine_result}): ${ratio_machine_output}${ratio_machine_error}")
+    COMMAND "${CLI}" --result-format json convert "${IN_OBJ}" "${REFUSED_PROCESSING_MACHINE}" --simplify 0
+    RESULT_VARIABLE processing_machine_result
+    OUTPUT_VARIABLE processing_machine_output
+    ERROR_VARIABLE processing_machine_error)
+if(NOT processing_machine_result EQUAL 2)
+    message(FATAL_ERROR "a machine-result processing-option refusal must exit 2 (${processing_machine_result}): ${processing_machine_output}${processing_machine_error}")
 endif()
-if(NOT ratio_machine_output MATCHES "\"status\":\"invalid_arguments\"")
-    message(FATAL_ERROR "the machine refusal document does not carry invalid_arguments: ${ratio_machine_output}")
+if(NOT processing_machine_output MATCHES "\"status\":\"invalid_arguments\"")
+    message(FATAL_ERROR "the machine refusal document does not carry invalid_arguments: ${processing_machine_output}")
 endif()
-if(EXISTS "${REFUSED_RATIO_MACHINE}")
-    message(FATAL_ERROR "a machine-result ratio refusal still wrote its output file")
+if(NOT processing_machine_output MATCHES "unknown parameter --simplify")
+    message(FATAL_ERROR "the machine refusal document does not name the undeclared processing option: ${processing_machine_output}")
+endif()
+if(EXISTS "${REFUSED_PROCESSING_MACHINE}")
+    message(FATAL_ERROR "a machine-result processing-option refusal still wrote its output file")
 endif()
 
 # A value the domain does not have is refused as a caller error: --encoding text on a format with no text variant.
@@ -81,17 +103,20 @@ if(EXISTS "${REFUSED}")
     message(FATAL_ERROR "a refused conversion still wrote its output file")
 endif()
 
-# A batch-processing option is part of the action's own configuration and is validated before any work: the ratio
-# domain is the kit's (0, 1], so zero is a caller error and writes nothing.
-set(REFUSED_RATIO "${OUT_STL}.refused_ratio.stl")
+# The other processing switch is refused the same way in text mode: conversion stays format-only, and processing is
+# the file actions' or session commands' job.
+set(REFUSED_NORMALS "${OUT_STL}.refused_normals.stl")
 execute_process(
-    COMMAND "${CLI}" convert "${IN_OBJ}" "${REFUSED_RATIO}" --simplify 0
-    RESULT_VARIABLE ratio_result
-    OUTPUT_VARIABLE ratio_output
-    ERROR_VARIABLE ratio_error)
-if(NOT ratio_result EQUAL 2)
-    message(FATAL_ERROR "a ratio outside (0, 1] must be a usage error (${ratio_result}): ${ratio_output}${ratio_error}")
+    COMMAND "${CLI}" convert "${IN_OBJ}" "${REFUSED_NORMALS}" --normals smooth
+    RESULT_VARIABLE normals_result
+    OUTPUT_VARIABLE normals_output
+    ERROR_VARIABLE normals_error)
+if(NOT normals_result EQUAL 2)
+    message(FATAL_ERROR "an undeclared --normals option must be a usage error (${normals_result}): ${normals_output}${normals_error}")
 endif()
-if(EXISTS "${REFUSED_RATIO}")
-    message(FATAL_ERROR "a refused ratio still wrote its output file")
+if(NOT normals_error MATCHES "unknown parameter --normals")
+    message(FATAL_ERROR "the refusal did not name the undeclared --normals option: ${normals_error}")
+endif()
+if(EXISTS "${REFUSED_NORMALS}")
+    message(FATAL_ERROR "a refused processing option still wrote its output file")
 endif()

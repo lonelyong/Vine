@@ -18,7 +18,6 @@ namespace detail
 /// How an action reads the tokens that follow its options.
 enum class ActionArguments : std::uint8_t
 {
-    Command,    ///< One command name, then every token verbatim.
     None,       ///< No positional token.
     ActionName, ///< Zero or one action name.
 };
@@ -40,7 +39,6 @@ struct BuiltinActionSpec
     const char*     usage;   ///< The line `help` prints for it, after the program name.
     const char*     summary; ///< One sentence for the action table.
     bool            takes_json;
-    bool            takes_format;
     bool            preboot;
     ActionArguments arguments;
 };

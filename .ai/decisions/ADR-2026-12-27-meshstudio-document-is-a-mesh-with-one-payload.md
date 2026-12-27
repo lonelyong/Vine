@@ -95,4 +95,4 @@ Choose **C**:
   `tests/test_gui/TestMeshData.hpp`.
 - Tests: `tests/test_gui/MeshSceneTest.cpp`, `MeshSelectionTest.cpp`, `MeshStudioTest.cpp`,
   `MeshStudioStructureTest.cpp`, `AppShellDisplayTest.cpp`, `MeshStudioLaunchedFilesTest.cpp`;
-  `tests/test_cli/MeshstudioOpen.cmake`.
+  `tests/test_gui/OpenDocumentTest.cpp`.

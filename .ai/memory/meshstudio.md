@@ -5,6 +5,7 @@
 > `../decisions/ADR-2026-12-27-meshstudio-is-mesh-only.md`,
 > `../decisions/ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`,
 > `../decisions/ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`,
+> `../decisions/ADR-2026-12-27-convert-is-format-conversion-not-processing.md`,
 > `../decisions/ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md`.
 
 - **MeshStudio is mesh-only** (`ADR-2026-12-27-meshstudio-is-mesh-only.md`): the `mesh` document type registers only
@@ -23,11 +24,12 @@
   triangle is an entry-local ordinal. No "part" alias: selection domains are `Node`/`Triangle`
   (`SelectionDomain::Node`), the info panel counts `meshCount()` entries ("Meshes"), and the structure panel labels
   its rows "Node".
-- The kit's binary contract is `MESHSTUDIO_KIT_ABI_VERSION` **6**: revision 2 was the `OperationContext`
+- The kit's binary contract is `MESHSTUDIO_KIT_ABI_VERSION` **7**: revision 2 was the `OperationContext`
   progress/cancellation seam, revision 3 replaced it with `vn::progress::ProgressRange`, revision 4 briefly returned
-  a paired B-rep tessellation result, revision 5 removed MeshStudio's B-rep path, and revision 6 drops
+  a paired B-rep tessellation result, revision 5 removed MeshStudio's B-rep path, revision 6 drops
   `OperationResult::implemented`, renames `NormalsOptions` to `GenerateNormalsOptions`, makes in-place cancellation
-  atomic and names the payload `MeshDocumentPayload`.
+  atomic and names the payload `MeshDocumentPayload`, and revision 7 moves `ConvertOptions` to `MeshFileOptions` and
+  adds `simplifyFile()` / `generateNormalsFile()` while `convert()` stays format-only.
 - **Strict operation contracts** (`ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`):
   `OperationResult` carries `ok`, `changed`, `message` (two-valued outcome, no placeholder third state); a no-op is
   `ok == true, changed == false` (simplify no-reduction, normals already matching) and cancellation is all-or-nothing
@@ -73,15 +75,19 @@
   progress bar, cancel and history - there is no second reader (`meshstudio.md` 2.19 / F17).
 - The arguments come from `appfw::gui::parseGuiInvocation()` (`QCoreApplication::arguments()`, not `argv()`);
   the CLI host must not use them, because `meshstudio-cli open_document ...` would open the file twice.
-- `convert`'s format rule is `kit::resolveFormat()` (option, else the output extension), and its success result
-  declares `output` and `format`. `--encoding text` for a format whose `MeshFormatInfo::has_encoding` is false is
-  `InvalidArguments`, refused before any work. `--json convert` prints one document `{schema,status,message,outputs}`;
-  a text command's `putString` goes to stderr under `--json`. The kit's own "no format" diagnostic names no command
-  flag - the command adds "pass --format" (`meshstudio.md` 2.4 / F6 / C4).
+- MeshStudio's standalone file actions are `convert` (format/encoding only), `simplify` (`--ratio`) and
+  `generate-normals` (`--mode`), sharing `apps::meshFileParameters/Outputs/Values/ArgumentProblem/Success` from
+  `vine/apps/CliMeshFile.hpp`; `--simplify`/`--normals` are NOT options of `convert`. `convert`'s format rule is
+  `kit::resolveFormat()` (option, else the output extension), and every action's success result declares `output` and
+  `format`. `--encoding text` for a format whose `MeshFormatInfo::has_encoding` is false is `InvalidArguments`,
+  refused before any work. `--result-format json <action>` prints one document `{schema,status,message,outputs}`.
+  `convert()`/`simplifyFile()`/`generateNormalsFile()` each own their progress/cancellation boundary; `--quiet` and
+  machine result mode mute progress (`meshstudio.md` 2.4 / 2.7 / F6 / C4).
 - A conversion the caller stops writes NO file: `kit::convert()` reads the stop from the `ProgressScope` it opened
   over the caller's range (never from a step's message, per ADR-2026-12-05 `D14`) and answers not-ok, and the command
-  maps its own `context->isCancelled()` to `Cancelled` (exit 130) before the failure mapping
-  (`meshstudio.md` C16 / T32).
+  maps its own `context->isCancelled()` to `Cancelled` (exit 130) before the failure mapping. The processing file
+  helpers share the same postcondition: `MeshOperationsTest.CancellingASimplificationFileJobWritesNothing` covers the
+  stop inside the operation band (`meshstudio.md` C16 / T32).
 - **Plugin layering (2026-12-27)**: `MeshSelection` owns the headless `Node`/`Triangle` selection state (active
   `SelectionDomain`, node index, `SelectionSet<TriangleRef>`) and composes
   `appfw::SelectionDomainState`/`SelectionMode`/`SelectionChange`; `MeshPickTool` owns click/key routing;

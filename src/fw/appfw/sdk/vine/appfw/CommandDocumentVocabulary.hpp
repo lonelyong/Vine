@@ -14,7 +14,7 @@
 
 VN_APPFW_NS_BEGIN
 
-// The one place a word a COMMAND DOCUMENT carries is spelled: the result document (`exec --format json`) and the
+// The one place a word a COMMAND DOCUMENT carries is spelled: the result document and the
 // declaration listing (`list-commands --json`). A consumer that writes or reads either includes this header and copies
 // no spelling; a front end renders nodes and columns and states no vocabulary of its own.
 //
@@ -31,7 +31,7 @@ VN_APPFW_NS_BEGIN
  *
  * @details
  * - Both command documents carry it: the declaration listing (`list-commands --json`) and a result
- *   (`exec --format json`). One number for the names a consumer may meet in either is the point - two documents that
+ *   document. One number for the names a consumer may meet in either is the point - two documents that
  *   describe one vocabulary must not be versioned apart.
  * - A name is added, renamed or dropped only with a new number. The names are the contract; the prose that explains
  *   them is not.

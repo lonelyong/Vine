@@ -78,6 +78,28 @@ class MeshOperationsTest : public ::testing::Test {
     }
 
     /**
+     * @brief Writes an OBJ grid of @p cells x @p cells quads (two triangles each) and returns its path.
+     */
+    std::filesystem::path writeGridObj(const std::size_t cells) const
+    {
+        const std::filesystem::path path = root_ / ("grid_" + std::to_string(cells) + ".obj");
+        std::ofstream               out(path);
+        for (std::size_t z = 0; z <= cells; ++z) {
+            for (std::size_t x = 0; x <= cells; ++x) {
+                out << "v " << x << " 0 " << z << "\n";
+            }
+        }
+        const auto index = [cells](std::size_t x, std::size_t z) { return z * (cells + 1u) + x + 1u; };
+        for (std::size_t z = 0; z < cells; ++z) {
+            for (std::size_t x = 0; x < cells; ++x) {
+                out << "f " << index(x, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z) << "\n";
+                out << "f " << index(x + 1u, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z + 1u) << "\n";
+            }
+        }
+        return path;
+    }
+
+    /**
      * @brief Writes a binary STL with @p facets (50 bytes each) and returns its path.
      *
      * A binary STL is a plain byte stream the loader reads through assimp's IO proxy, so it is the fixture that makes
@@ -135,7 +157,7 @@ TEST_F(MeshOperationsTest, ConvertsObjToAsciiStl)
     const std::filesystem::path input  = writeTriangleObj();
     const std::filesystem::path output = root_ / "triangle.stl";
 
-    kit::ConvertOptions options;
+    kit::MeshFileOptions options;
     options.input  = input;
     options.output = output;
     options.text   = true;
@@ -151,12 +173,55 @@ TEST_F(MeshOperationsTest, ConvertsObjToAsciiStl)
     EXPECT_EQ(loaded.value()->triangleCount(), 1u);
 }
 
+TEST_F(MeshOperationsTest, SimplifyFileWritesTheReducedMesh)
+{
+    // A 5x5-cell grid OBJ: 25 quads -> 50 triangles, so a halved result is unmistakably smaller.
+    const std::filesystem::path input  = writeGridObj(5);
+    const std::filesystem::path output = root_ / "grid.stl";
+
+    kit::MeshFileOptions file;
+    file.input  = input;
+    file.output = output;
+    file.text   = true;
+
+    const kit::OperationResult result = kit::simplifyFile(file, kit::SimplifyOptions{ 0.5 });
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+
+    vn::meshio::MeshLoader loader(kit::loadOptions());
+    auto                   loaded = loader.loadMerged(output);
+    ASSERT_TRUE(loaded.ok());
+    ASSERT_NE(loaded.value().get(), nullptr);
+    EXPECT_LT(loaded.value()->triangleCount(), 50u);
+    EXPECT_GT(loaded.value()->triangleCount(), 0u);
+}
+
+TEST_F(MeshOperationsTest, GenerateNormalsFileWritesTheOutput)
+{
+    const std::filesystem::path input  = writeTriangleObj();
+    const std::filesystem::path output = root_ / "normals.stl";
+
+    kit::MeshFileOptions file;
+    file.input  = input;
+    file.output = output;
+    file.text   = true;
+
+    const kit::OperationResult result = kit::generateNormalsFile(file, kit::GenerateNormalsOptions{ true });
+    ASSERT_TRUE(result.ok) << result.message.as_std_str();
+    ASSERT_TRUE(std::filesystem::exists(output));
+
+    vn::meshio::MeshLoader loader(kit::loadOptions());
+    auto                   loaded = loader.loadMerged(output);
+    ASSERT_TRUE(loaded.ok());
+    ASSERT_NE(loaded.value().get(), nullptr);
+    EXPECT_EQ(loaded.value()->triangleCount(), 1u);
+}
+
 TEST_F(MeshOperationsTest, DefaultsTheFormatFromTheOutputExtension)
 {
     const std::filesystem::path input  = writeTriangleObj();
     const std::filesystem::path output = root_ / "copy.obj";
 
-    kit::ConvertOptions options;
+    kit::MeshFileOptions options;
     options.input  = input;
     options.output = output;
     // format stays Unknown on purpose: the extension decides.
@@ -172,7 +237,7 @@ TEST_F(MeshOperationsTest, DefaultsTheFormatFromTheOutputExtension)
 
 TEST_F(MeshOperationsTest, ResolvesTheFormatFromTheOptionOrTheExtension)
 {
-    kit::ConvertOptions options;
+    kit::MeshFileOptions options;
     options.output = root_ / "copy.obj";
     EXPECT_EQ(kit::resolveFormat(options), vn::meshio::MeshFormat::Obj) << "the extension answers when --format is absent";
 
@@ -186,7 +251,7 @@ TEST_F(MeshOperationsTest, ResolvesTheFormatFromTheOptionOrTheExtension)
 
 TEST_F(MeshOperationsTest, RefusesAnUnknownOutputFormat)
 {
-    kit::ConvertOptions options;
+    kit::MeshFileOptions options;
     options.input  = writeTriangleObj();
     options.output = root_ / "triangle.nope";
 
@@ -197,7 +262,7 @@ TEST_F(MeshOperationsTest, RefusesAnUnknownOutputFormat)
 
 TEST_F(MeshOperationsTest, RefusesAMissingPath)
 {
-    kit::ConvertOptions options;
+    kit::MeshFileOptions options;
     options.input = writeTriangleObj();
     // No output path.
 
@@ -208,7 +273,7 @@ TEST_F(MeshOperationsTest, RefusesAMissingPath)
 
 TEST_F(MeshOperationsTest, ReportsAnUnreadableInput)
 {
-    kit::ConvertOptions options;
+    kit::MeshFileOptions options;
     options.input  = root_ / "does-not-exist.obj";
     options.output = root_ / "out.stl";
 
@@ -443,63 +508,6 @@ TEST_F(MeshOperationsTest, SimplificationOfATwoTriangleQuadChangesNothing)
     EXPECT_TRUE(result.ok) << result.message.as_std_str();
     EXPECT_FALSE(result.changed) << "a count this small cannot be halved; saying so is the honest answer";
     EXPECT_EQ(firstMesh(*model)->triangleCount(), 2u);
-}
-
-TEST_F(MeshOperationsTest, ConvertSimplifiesAndAuthorsNormalsBeforeWriting)
-{
-    // A 5x5-cell grid as OBJ: 25 quads -> 50 triangles, so a halved result is unmistakably smaller.
-    const std::filesystem::path input = root_ / "grid.obj";
-    {
-        std::ofstream out(input);
-        for (std::size_t z = 0; z <= 5u; ++z) {
-            for (std::size_t x = 0; x <= 5u; ++x) {
-                out << "v " << x << " 0 " << z << "\n";
-            }
-        }
-        const auto index = [](std::size_t x, std::size_t z) { return z * 6u + x + 1u; };
-        for (std::size_t z = 0; z < 5u; ++z) {
-            for (std::size_t x = 0; x < 5u; ++x) {
-                out << "f " << index(x, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z) << "\n";
-                out << "f " << index(x + 1u, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z + 1u) << "\n";
-            }
-        }
-    }
-
-    const std::filesystem::path output = root_ / "grid.stl";
-
-    kit::ConvertOptions options;
-    options.input    = input;
-    options.output   = output;
-    options.text     = true;
-    options.simplify = 0.5;
-    kit::GenerateNormalsOptions normals;
-    normals.smooth  = true;
-    options.normals = normals;
-
-    const kit::OperationResult result = kit::convert(options);
-    ASSERT_TRUE(result.ok) << result.message.as_std_str();
-
-    vn::meshio::MeshLoader loader(kit::loadOptions());
-    auto                   loaded = loader.loadMerged(output);
-    ASSERT_TRUE(loaded.ok());
-    ASSERT_NE(loaded.value().get(), nullptr);
-    EXPECT_LT(loaded.value()->triangleCount(), 50u);
-    EXPECT_GT(loaded.value()->triangleCount(), 0u);
-}
-
-TEST_F(MeshOperationsTest, ConvertRefusesARatioOutsideTheRange)
-{
-    const std::filesystem::path input  = writeTriangleObj();
-    const std::filesystem::path output = root_ / "out.stl";
-
-    kit::ConvertOptions options;
-    options.input    = input;
-    options.output   = output;
-    options.simplify = kit::kMaximumTriangleRatio + 1.0;
-
-    const kit::OperationResult result = kit::convert(options);
-    EXPECT_FALSE(result.ok);
-    EXPECT_FALSE(result.message.empty());
 }
 
 TEST_F(MeshOperationsTest, GeneratingSmoothNormalsTwiceReportsNoChangeOnTheSecondRun)
@@ -1189,44 +1197,50 @@ TEST(MeshOperationsContextTest, AnAlreadyCancelledNormalsRunDoesNothing)
 // (ADR-2026-12-05 D14; meshstudio.md C16 / T32).
 TEST_F(MeshOperationsTest, CancellingAConversionWritesNothingAndAnswersNotOk)
 {
-    // A 12x12-cell grid OBJ (288 triangles in one mesh), so the simplify step reports several passes - which is where
-    // the stop below lands: after the load band ([0, 0.1]) and inside the processing band ([0.1, 0.9]).
-    const std::filesystem::path input = root_ / "cancel_grid.obj";
-    {
-        constexpr std::size_t cells = 12u;
-        std::ofstream         out(input);
-        for (std::size_t z = 0; z <= cells; ++z) {
-            for (std::size_t x = 0; x <= cells; ++x) {
-                out << "v " << x << " 0 " << z << "\n";
-            }
-        }
-        const auto index = [cells](std::size_t x, std::size_t z) { return z * (cells + 1u) + x + 1u; };
-        for (std::size_t z = 0; z < cells; ++z) {
-            for (std::size_t x = 0; x < cells; ++x) {
-                out << "f " << index(x, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z) << "\n";
-                out << "f " << index(x + 1u, z) << " " << index(x, z + 1u) << " " << index(x + 1u, z + 1u) << "\n";
-            }
-        }
-    }
-
+    // The loader owns the first 0.9 of the conversion's scale and reports byte/build progress inside it, so a stop
+    // there lands before the export; the earlier stop check still guards a request that arrives as the read ends.
+    const std::filesystem::path input  = writeBinaryStl(60'000);
     const std::filesystem::path output = root_ / "cancelled.stl";
 
-    kit::ConvertOptions options;
-    options.input    = input;
-    options.output   = output;
-    options.text     = true;
-    options.simplify = 0.5;
+    kit::MeshFileOptions options;
+    options.input  = input;
+    options.output = output;
+    options.text   = true;
 
     ProgressTrace trace;
-    trace.stopAt(0.15); // past the load's share, so the read itself succeeded and the stop hits the chain
+    trace.stopAt(0.15);
 
     const kit::OperationResult result = kit::convert(options, trace.start());
 
     ASSERT_FALSE(trace.positions().empty());
-    EXPECT_GE(trace.positions().back(), 0.15) << "the stop landed after the load band, inside the processing chain";
+    EXPECT_GE(trace.positions().back(), 0.15);
     EXPECT_FALSE(result.ok) << "a stopped conversion did not reach its postcondition";
     EXPECT_NE(result.message.as_std_str().find("cancelled"), std::string::npos) << result.message.as_std_str();
     EXPECT_FALSE(std::filesystem::exists(output)) << "a stopped conversion must not write the output file";
+}
+
+TEST_F(MeshOperationsTest, CancellingASimplificationFileJobWritesNothing)
+{
+    // The load owns [0, 0.1] and simplification owns [0.1, 0.9]; a stop inside the simplification band makes the
+    // operation answer an unchanged success, and the file job turns the run's own stop into a not-ok result.
+    const std::filesystem::path input  = writeGridObj(12);
+    const std::filesystem::path output = root_ / "cancelled_simplify.stl";
+
+    kit::MeshFileOptions file;
+    file.input  = input;
+    file.output = output;
+    file.text   = true;
+
+    ProgressTrace trace;
+    trace.stopAt(0.15);
+
+    const kit::OperationResult result = kit::simplifyFile(file, kit::SimplifyOptions{ 0.5 }, trace.start());
+
+    ASSERT_FALSE(trace.positions().empty());
+    EXPECT_GE(trace.positions().back(), 0.15);
+    EXPECT_FALSE(result.ok) << "a stopped file job did not reach its postcondition";
+    EXPECT_NE(result.message.as_std_str().find("cancelled"), std::string::npos) << result.message.as_std_str();
+    EXPECT_FALSE(std::filesystem::exists(output)) << "a stopped simplification must not write the output file";
 }
 
 // The loader now has a byte-level seam of its own, so a read reports BETWEEN the endpoints rather than only at the end:

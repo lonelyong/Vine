@@ -33,8 +33,7 @@ String serializeJsonResult(const CommandResult& result, std::span<const CommandO
  * @details
  * - A pre-host action has no `CommandManager` or plugin serializer registry, so its machine formats are this closed
  *   table; the name and the document stay beside each other so the option parser, help/refusals and serializer read
- *   one vocabulary. The JSON entry shares `JsonCommandOutputSerializer` with `exec --format json`, so the schema and
- *   value rendering cannot drift between the two surfaces.
+ *   one vocabulary. The JSON entry uses `JsonCommandOutputSerializer`, so its schema and value rendering stay one implementation.
  */
 constexpr ResultFormatSpec kResultFormats[] = {
     { vn::appfw::JsonCommandOutputSerializer::kFormatName, &serializeJsonResult },

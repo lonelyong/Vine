@@ -86,3 +86,10 @@ a second product action duplicated the grammar, and the action result/help/strea
 - `src/apps/common/src/ProductRun.cpp`: thin crash-identity hook wrapper.
 - `src/apps/brepstudio/cli/CliActions.cpp`, `src/apps/meshstudio/cli/CliActions.cpp`: declarations and typed handlers.
 - `tests/test_cli/CliActionTest.cpp`, `CliFrontEndTest.cpp`, `CliOptionsTest.cpp`, and CTest convert smokes.
+
+## Correction (appended 2026-12-27)
+
+MeshStudio `convert` carries only format/encoding; its `simplify` and `generate-normals` actions are separate and use
+the same shared mesh-file declaration (`ADR-2026-12-27-convert-is-format-conversion-not-processing.md`). The CLI no
+longer has a one-shot `exec` action; session commands run only in `repl` or a GUI host
+(`ADR-2026-12-27-cli-has-no-one-shot-exec-action.md`). The declared-action contract and framework runner stand.

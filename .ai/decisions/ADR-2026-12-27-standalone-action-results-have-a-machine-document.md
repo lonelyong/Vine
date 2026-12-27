@@ -37,7 +37,7 @@ registry, while the built-in JSON document vocabulary already exists and is inde
   `CliInvocation::result_format` carries the selection; empty keeps the human rendering.
 - `CliResult.*` keeps a closed built-in format table (name + serializer factory); `cliSerializeResult()` renders a
   declared action result through the same `JsonCommandOutputSerializer` document (`kCommandDocumentSchema`, `status`,
-  `message`, declared `outputs` in declaration order) used by `exec --format json`; `CommandResult::data()` remains
+  `message`, declared `outputs` in declaration order) used by the framework result vocabulary; `CommandResult::data()` remains
   opaque and is never serialized.
 - With a result format selected, the runner writes one document to stdout for every status, starts no progress reporter
   (the same rule as the host's document mode), and the process exit code carries the outcome. `parseCliInvocation()`
@@ -45,7 +45,7 @@ registry, while the built-in JSON document vocabulary already exists and is inde
   one JSON document on stdout; a prepare-hook or process failure while a standalone action is running with the option
   also answers one Failed document. The runner routes action results, parse refusals and action failures through one
   emission choice.
-- Host actions keep their own document choices (`exec --format`, query `--json`); the new option is not a second
+- Host actions keep their own document choices (query/version `--json`); the new option is not a second
   process-level spelling for them.
 
 ## Consequences
@@ -68,3 +68,10 @@ registry, while the built-in JSON document vocabulary already exists and is inde
   serializer.
 - `tests/test_cli/CliOptionsTest.cpp`, `CliFrontEndTest.cpp`, `CliActionTest.cpp`; CTest `meshstudio_cli_convert`,
   `brepstudio_cli_convert` assert the machine document and refusal paths.
+
+## Correction (appended 2026-12-27)
+
+The host's one-shot `exec` action was removed, so host actions have no command-result format choice; a query/version
+action keeps only its own `--json` (`ADR-2026-12-27-cli-has-no-one-shot-exec-action.md`). The shared JSON result
+serializer still backs both the product-action machine document and the framework's result vocabulary. MeshStudio now
+has three product actions (`convert`, `simplify`, `generate-normals`); each gains the same document contract.

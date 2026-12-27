@@ -158,8 +158,7 @@ std::unique_ptr<UserIO> CliApplication::createUserIO()
     // The CLI owns the process streams: a result goes to stdout, a progress line is a diagnostic on stderr. `--quiet`
     // and a document run suppress the progress lines; a document run also switches the human result channel OFF,
     // because its document is the run's answer - a command that answers in text declares that text as an output.
-    // A query's `--json` asks for that action's own document, so it suppresses the progress lines the same way.
-    const bool document = !invocation.format.empty() || invocation.json;
+    const bool document = invocation.json;
     io->setProgressToStderr(true);
     io->setProgressEnabled(!invocation.quiet && !document);
     io->setResultEnabled(!document);
@@ -168,7 +167,7 @@ std::unique_ptr<UserIO> CliApplication::createUserIO()
 
 vn::async::Task<void> CliApplication::started()
 {
-    // The framework's plugin load already ran in startup(); this beat is the first one where a top-level command is
+    // The framework's plugin load already ran in startup(); this beat is the first one where a host action is
     // admitted, because the startup progress sink (a foreground ProgressHost) was closed before it.
     auto* const          data       = static_cast<CliApplicationData*>(dptr());
     const CliInvocation& invocation = data->invocation;
@@ -229,54 +228,6 @@ vn::async::Task<void> CliApplication::started()
         // The REPL renders every line it runs (and owns the quit/EOF diagnostics), so its overall result is only the
         // process outcome here; printing it again would repeat the last line's message or failure sentence.
         const CommandResult result = co_await commandManager()->executeCommandAsync(String(u8"repl"), CommandTarget{});
-        exit(static_cast<int>(detail::cliExitCodeFor(result.status())));
-        co_return;
-    }
-
-    case CliAction::Exec: {
-        // The name is not pre-checked here: the manager answers an unknown name with InvalidArguments, and dispatch
-        // must also be reached for a host query such as `help <command>` (G1: one lookup, one answer).
-        CommandTarget target;
-        target.document = documentManager() != nullptr ? documentManager()->current() : nullptr;
-
-        // The requested document is resolved BEFORE the run, so a name nobody registered refuses the line instead of
-        // running the command for an answer no host can print. The manager owns the format and lends its serializer
-        // for the run.
-        rptr<const ICommandOutputSerializer> serializer = nullptr;
-        if (!invocation.format.empty()) {
-            serializer = commandManager()->commandOutputSerializer(invocation.format);
-            if (serializer == nullptr) {
-                std::string installed;
-                for (const CommandOutputSerializerInfo& row : commandManager()->commandOutputSerializers()) {
-                    if (!installed.empty()) {
-                        installed += ", ";
-                    }
-                    installed += row.name.as_std_str();
-                }
-                detail::cliWriteUsageError(program, String(u8"no output format is named '") + invocation.format + u8"'; installed: "
-                                             + String::fromUtf8(installed));
-                exit(static_cast<int>(CliExitCode::Usage));
-                co_return;
-            }
-        }
-
-        // The declaration is read BEFORE the run: it is what gives the result's shaped outputs their headers, and a
-        // plugin that unloads while the command runs must not change how the answer it already produced is rendered.
-        // A host query such as `help` declares none, which is the empty span a result with no declared outputs renders
-        // with.
-        const std::vector<CommandOutput> declared =
-            commandManager()->commandOutputs(invocation.command).value_or(std::vector<CommandOutput>{});
-
-        const CommandResult result =
-            co_await commandManager()->executeCommandAsync(invocation.command, invocation.arguments, target);
-        if (serializer != nullptr) {
-            // stdout for every status: the document IS the answer, and the process exit code carries the outcome.
-            detail::cliWriteStdout(serializer->serialize(result, declared));
-        }
-        else {
-            // The CLI host's UserIO is the ConsoleUserIO createUserIO() built, so the medium reports its own width.
-            cliPrintResult(result, declared, static_cast<ConsoleUserIO*>(userIO())->terminalColumns());
-        }
         exit(static_cast<int>(detail::cliExitCodeFor(result.status())));
         co_return;
     }

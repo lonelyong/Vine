@@ -103,3 +103,11 @@ repository already spends on render passes.
 `OperationResult::implemented` was removed from the SDK and `runOperations()` now stops only on `ok == false`;
 `NormalsOptions` was renamed `GenerateNormalsOptions` and cancellation is atomic for every built-in operation
 (`ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`). The configured-operation and free-function split is unchanged.
+
+## Correction (appended 2026-12-27)
+
+`convert` no longer composes optional operations through `runOperations()`; it is format/encoding conversion only.
+`simplifyFile()` and `generateNormalsFile()` are the standalone one-operation file helpers, and `runOperations()`
+remains the composition primitive for callers that need a longer sequence
+(`ADR-2026-12-27-convert-is-format-conversion-not-processing.md`). The configured-operation/free-function split
+stands.

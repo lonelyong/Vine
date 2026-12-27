@@ -6,7 +6,7 @@
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets)
 
 add_library(ProductIdentity STATIC
-    vine/apps/CliMeshConvert.hpp
+    vine/apps/CliMeshFile.hpp
     vine/apps/ProductIdentity.hpp
     vine/apps/ProductRun.hpp
     src/ProductIdentity.cpp

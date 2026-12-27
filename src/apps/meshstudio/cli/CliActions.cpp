@@ -1,12 +1,11 @@
 #include "CliActions.hpp"
 
-#include <optional>
 #include <utility>
 #include <vector>
 
 #include <meshstudio/kit/Operations.hpp>
 #include <vine/String.hpp>
-#include <vine/apps/CliMeshConvert.hpp>
+#include <vine/apps/CliMeshFile.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 
@@ -27,45 +26,103 @@ using vn::appfw::CommandParameter;
 using vn::appfw::CommandParameterKind;
 using vn::appfw::CommandParameterSet;
 using vn::appfw::CommandStatus;
+using vn::appfw::CommandValue;
+
+/**
+ * @brief Builds the declared parameter set every MeshStudio file action starts from.
+ *
+ * @return The shared input/output/format/encoding block, ready for an action's own options.
+ */
+CommandParameterSet meshFileParameterSet()
+{
+    CommandParameterSet set;
+    set.parameters = vn::apps::meshFileParameters(u8"Input model file", meshstudio::kit::formatNames());
+    return set;
+}
 
 /**
  * @brief Builds the declared parameter set of the `convert` mesh action.
  *
- * @return The single default parameter set: the shared input/output/format/encoding block followed by the optional
- *         processing options with the kit's own ratio domain.
+ * @return The single default parameter set: the shared input/output/format/encoding block.
  */
 std::vector<CommandParameterSet> convertParameters()
 {
-    CommandParameter simplify;
-    simplify.name        = u8"simplify";
-    simplify.kind        = CommandParameterKind::Double;
-    simplify.description = u8"Ratio of triangles to keep in (0, 1]";
-    CommandNumberInterval ratio_interval;
-    ratio_interval.lower = CommandNumberBound{ meshstudio::kit::kMinimumTriangleRatio, true };
-    ratio_interval.upper = CommandNumberBound{ meshstudio::kit::kMaximumTriangleRatio, false };
-    simplify.constraint  = ratio_interval;
+    return { meshFileParameterSet() };
+}
 
-    CommandParameter normals;
-    normals.name        = u8"normals";
-    normals.kind        = CommandParameterKind::Choice;
-    normals.choices     = { String(u8"none"), String(u8"smooth"), String(u8"flat") };
-    normals.description = u8"Generate normals before exporting: none, smooth or flat";
+/**
+ * @brief Builds the declared parameter set of the `simplify` mesh action.
+ *
+ * @return The single default parameter set: the shared block plus `--ratio`, constrained by the kit's ratio domain.
+ */
+std::vector<CommandParameterSet> simplifyParameters()
+{
+    CommandParameter ratio;
+    ratio.name          = u8"ratio";
+    ratio.kind          = CommandParameterKind::Double;
+    ratio.default_value = CommandValue(0.5);
+    ratio.description   = u8"Fraction of triangles to keep";
+    ratio.constraint    = CommandNumberInterval{ .lower = CommandNumberBound{ meshstudio::kit::kMinimumTriangleRatio, true },
+                                                 .upper = CommandNumberBound{ meshstudio::kit::kMaximumTriangleRatio, false } };
 
-    CommandParameterSet set;
-    set.parameters = vn::apps::meshConvertParameters(u8"Input model file", meshstudio::kit::formatNames());
-    set.parameters.push_back(std::move(simplify));
-    set.parameters.push_back(std::move(normals));
+    CommandParameterSet set = meshFileParameterSet();
+    set.parameters.push_back(std::move(ratio));
     return { std::move(set) };
+}
+
+/**
+ * @brief Builds the declared parameter set of the `generate-normals` mesh action.
+ *
+ * @return The single default parameter set: the shared block plus `--mode` (smooth or flat, default smooth).
+ */
+std::vector<CommandParameterSet> generateNormalsParameters()
+{
+    CommandParameter mode;
+    mode.name          = u8"mode";
+    mode.kind          = CommandParameterKind::Choice;
+    mode.choices       = { String(u8"smooth"), String(u8"flat") };
+    mode.default_value = CommandValue(String(u8"smooth"));
+    mode.description   = u8"Normals across shared vertices (smooth) or per face (flat)";
+
+    CommandParameterSet set = meshFileParameterSet();
+    set.parameters.push_back(std::move(mode));
+    return { std::move(set) };
+}
+
+/**
+ * @brief Maps canonical mesh-file values onto the kit's common file-job options.
+ */
+meshstudio::kit::MeshFileOptions fileOptions(const vn::apps::MeshFileValues& values)
+{
+    meshstudio::kit::MeshFileOptions options;
+    options.input  = values.input;
+    options.output = values.output;
+    options.text   = values.text;
+    if (values.format.has_value()) {
+        options.format = meshstudio::kit::formatFromName(*values.format);
+    }
+    return options;
+}
+
+/**
+ * @brief Maps a failed kit file-job result onto the action status.
+ */
+CliActionResult fileJobFailure(const CliActionContext& context, const meshstudio::kit::OperationResult& result)
+{
+    if (context.isCancelled()) {
+        return CliActionResult(CommandStatus::Cancelled, result.message);
+    }
+    return CliActionResult(CommandStatus::Failed, result.message);
 }
 
 /**
  * @brief Runs the complete mesh file -> mesh file conversion from canonical declared arguments.
  *
  * @details
- * - The framework has already parsed and validated the declared values (including the simplify ratio domain); this
- *   handler maps them to the kit options, keeps the kit-dependent format/encoding checks, then calls the kit with the
- *   action's progress/cancellation range. A caller error returns `InvalidArguments`; the runner appends the generated
- *   usage and maps the status to exit code 2.
+ * - The framework has already parsed and validated the declared values; this handler maps them to the kit options,
+ *   keeps the kit-dependent format/encoding checks, then calls the kit with the action's progress/cancellation range.
+ *   A caller error returns `InvalidArguments`; the runner appends the generated usage and maps the status to exit
+ *   code 2.
  *
  * @param context   Action execution facts, including progress and stop token.
  * @param arguments Canonical declared arguments with defaults filled.
@@ -73,37 +130,81 @@ std::vector<CommandParameterSet> convertParameters()
  */
 CliActionResult runConvert(const CliActionContext& context, const CommandArguments& arguments)
 {
-    const vn::apps::MeshConvertValues values = vn::apps::meshConvertValues(arguments);
-
-    meshstudio::kit::ConvertOptions options;
-    options.input  = values.input;
-    options.output = values.output;
-    options.text   = values.text;
-    if (values.format.has_value()) {
-        options.format = meshstudio::kit::formatFromName(*values.format);
-    }
-    options.simplify = arguments.value<double>(u8"simplify");
-    if (const std::optional<String> normals = arguments.value<String>(u8"normals");
-        normals.has_value() && *normals != u8"none") {
-        meshstudio::kit::GenerateNormalsOptions normals_options;
-        normals_options.smooth = *normals == u8"smooth";
-        options.normals        = normals_options;
-    }
+    const vn::apps::MeshFileValues values = vn::apps::meshFileValues(arguments);
+    const meshstudio::kit::MeshFileOptions options = fileOptions(values);
 
     const vn::meshio::MeshFormat resolved = meshstudio::kit::resolveFormat(options);
-    if (const String problem = vn::apps::meshConvertArgumentProblem(resolved, options.text); !problem.empty()) {
+    if (const String problem = vn::apps::meshFileArgumentProblem(resolved, options.text); !problem.empty()) {
         return CliActionResult(CommandStatus::InvalidArguments, problem);
     }
 
     const meshstudio::kit::OperationResult result = meshstudio::kit::convert(options, context.progress.range());
     if (!result.ok) {
-        if (context.isCancelled()) {
-            return CliActionResult(CommandStatus::Cancelled, result.message);
-        }
-        return CliActionResult(CommandStatus::Failed, result.message);
+        return fileJobFailure(context, result);
+    }
+    return vn::apps::meshFileSuccess(options.output, resolved);
+}
+
+/**
+ * @brief Runs the complete mesh file simplification -> mesh file job from canonical declared arguments.
+ *
+ * @details
+ * - The ratio comes from the action's declaration, whose domain is the kit's `SimplifyOptions::ratio` contract, and
+ *   `kit::simplifyFile()` owns the load -> simplify -> export order and cancellation boundary.
+ *
+ * @param context   Action execution facts, including progress and stop token.
+ * @param arguments Canonical declared arguments with defaults filled.
+ * @return The action result; success declares the written path and resolved format.
+ */
+CliActionResult runSimplify(const CliActionContext& context, const CommandArguments& arguments)
+{
+    const vn::apps::MeshFileValues values = vn::apps::meshFileValues(arguments);
+    const meshstudio::kit::MeshFileOptions file = fileOptions(values);
+
+    const vn::meshio::MeshFormat resolved = meshstudio::kit::resolveFormat(file);
+    if (const String problem = vn::apps::meshFileArgumentProblem(resolved, file.text); !problem.empty()) {
+        return CliActionResult(CommandStatus::InvalidArguments, problem);
     }
 
-    return vn::apps::meshConvertSuccess(options.output, resolved);
+    meshstudio::kit::SimplifyOptions simplify;
+    simplify.ratio = *arguments.value<double>(u8"ratio");
+
+    const meshstudio::kit::OperationResult result = meshstudio::kit::simplifyFile(file, simplify, context.progress.range());
+    if (!result.ok) {
+        return fileJobFailure(context, result);
+    }
+    return vn::apps::meshFileSuccess(file.output, resolved);
+}
+
+/**
+ * @brief Runs the complete mesh file normal generation -> mesh file job from canonical declared arguments.
+ *
+ * @details
+ * - `kit::generateNormalsFile()` owns the load -> generate normals -> export order and cancellation boundary.
+ *
+ * @param context   Action execution facts, including progress and stop token.
+ * @param arguments Canonical declared arguments with defaults filled.
+ * @return The action result; success declares the written path and resolved format.
+ */
+CliActionResult runGenerateNormals(const CliActionContext& context, const CommandArguments& arguments)
+{
+    const vn::apps::MeshFileValues values = vn::apps::meshFileValues(arguments);
+    const meshstudio::kit::MeshFileOptions file = fileOptions(values);
+
+    const vn::meshio::MeshFormat resolved = meshstudio::kit::resolveFormat(file);
+    if (const String problem = vn::apps::meshFileArgumentProblem(resolved, file.text); !problem.empty()) {
+        return CliActionResult(CommandStatus::InvalidArguments, problem);
+    }
+
+    meshstudio::kit::GenerateNormalsOptions normals;
+    normals.smooth = *arguments.value<String>(u8"mode") != u8"flat";
+
+    const meshstudio::kit::OperationResult result =
+      meshstudio::kit::generateNormalsFile(file, normals, context.progress.range());
+    if (!result.ok) {
+        return fileJobFailure(context, result);
+    }
+    return vn::apps::meshFileSuccess(file.output, resolved);
 }
 
 } // namespace
@@ -113,12 +214,35 @@ std::vector<CliProductAction> cliActions()
     CliProductAction convert;
     convert.name        = u8"convert";
     convert.summary     = u8"Convert a mesh file to another format";
-    convert.description = u8"Load a model file, optionally simplify it and author normals, then write it in the chosen "
-                          u8"mesh format.";
+    convert.description = u8"Read a mesh file through the product loader and write its geometry in the chosen mesh "
+                          u8"format.";
     convert.parameters  = convertParameters();
-    convert.outputs     = vn::apps::meshConvertOutputs();
+    convert.outputs     = vn::apps::meshFileOutputs();
     convert.run         = runConvert;
-    return { std::move(convert) };
+
+    CliProductAction simplify;
+    simplify.name        = u8"simplify";
+    simplify.summary     = u8"Simplify a mesh file";
+    simplify.description = u8"Read a mesh file, reduce its triangle count by vertex clustering at the chosen ratio, and "
+                           u8"write the result in the chosen mesh format.";
+    simplify.parameters  = simplifyParameters();
+    simplify.outputs     = vn::apps::meshFileOutputs();
+    simplify.run         = runSimplify;
+
+    CliProductAction generate_normals;
+    generate_normals.name        = u8"generate-normals";
+    generate_normals.summary     = u8"Generate normals for a mesh file";
+    generate_normals.description = u8"Read a mesh file, author smooth or flat vertex normals, and write the result in "
+                                   u8"the chosen mesh format.";
+    generate_normals.parameters  = generateNormalsParameters();
+    generate_normals.outputs     = vn::apps::meshFileOutputs();
+    generate_normals.run         = runGenerateNormals;
+
+    std::vector<CliProductAction> actions;
+    actions.push_back(std::move(convert));
+    actions.push_back(std::move(simplify));
+    actions.push_back(std::move(generate_normals));
+    return actions;
 }
 
 } // namespace meshstudio::cli

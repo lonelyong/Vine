@@ -17,7 +17,7 @@ VN_APPFW_NS_BEGIN
  *
  * @details
  * - The name is the FORMAT's (`json`, `yaml`) and the object writes it: a serializer answers the WHOLE result - the
- *   status, the message and every declared output - so `--format json` and a plugin's `yaml` are the same kind of
+ *   status, the message and every declared output - so the built-in `json` and a plugin's `yaml` are the same kind of
  *   thing: the document IS the answer, and no host adds chrome of its own on top of it.
  * - It is PURE: no environment, no clock, no file and no translation is read, and the same result and declaration
  *   must produce the same bytes. That is what makes a document usable as a script's input (`G4`, `G10`).
@@ -46,7 +46,7 @@ class VN_APPFW_API ICommandOutputSerializer
     virtual ~ICommandOutputSerializer();
 
     /**
-     * @brief The name `--format`, the configuration state and a listing select this format by.
+     * @brief The name a host and its listing select this format by.
      *
      * @details
      * - A lowercase token (`json`, `yaml`), never UI text: it is the registry key and the subject of `list_cmd_formats`.
@@ -91,7 +91,7 @@ class VN_APPFW_API ICommandOutputSerializer
  *   and its consumers must be able to name it without the manager that stores the registry.
  */
 struct CommandOutputSerializerInfo {
-    /// Name `--format` and the configuration state select.
+    /// The name a host and its listing select this format by.
     String name;
 
     /// Name of the plugin that registered the format; empty for the framework's built-ins.

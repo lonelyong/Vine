@@ -92,3 +92,11 @@ The clause that the headless one-shot path is a `Command` named `convert` is sup
 `CliProductAction` in the product CLI's `CliActions` table, not a `CommandManager` command. Its raw-token contract is
 further superseded by `ADR-2026-12-27-cli-actions-are-declared-framework-jobs.md` (declared parameters/outputs, typed
 handler, framework runner). The rest of this decision stands.
+
+## Erratum (2026-12-27)
+
+`convert` is now format/encoding conversion only and is an explicit standalone `CliProductAction`; the headless
+processing path is the separate `simplify` and `generate-normals` file actions
+(`ADR-2026-12-27-convert-is-format-conversion-not-processing.md`). The CLI has no one-shot `exec` action
+(`ADR-2026-12-27-cli-has-no-one-shot-exec-action.md`); session commands run in the REPL. The in-memory command model
+and operations decision below stand.

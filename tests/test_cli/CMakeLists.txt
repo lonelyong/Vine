@@ -58,22 +58,6 @@ add_test(NAME vntest_cli_product_plugin
         -DPRODUCT_ID=$<TARGET_PROPERTY:VnTest,VN_PRODUCT_ID>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/ProductPluginDeploys.cmake)
 
-# T11 (app-vntest-cli.md F8): Ctrl-C cancels the live chain through test_plugin's test_wait and the process exits 130.
-# The script needs a POSIX shell to deliver the signal to a child, so the test exists only on POSIX.
-if(NOT WIN32)
-    add_test(NAME vntest_cli_sigint
-        COMMAND ${CMAKE_COMMAND}
-            -DCLI=$<TARGET_FILE:VnTestCli>
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/SigintCancels.cmake)
-
-    # F7 (appfw-close-and-quit.md): --on-quit=wait lets the work finish, a second request escalates, and SIGTERM is a
-    # quit request too (143). Same POSIX-only reason as the case above.
-    add_test(NAME vntest_cli_stop_policies
-        COMMAND ${CMAKE_COMMAND}
-            -DCLI=$<TARGET_FILE:VnTestCli>
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/StopPolicies.cmake)
-endif()
-
 # T8: the pre-boot answers create no data directory. The script redirects HOME/XDG/APPDATA into one temp root and
 # fails if anything appears below it.
 add_test(NAME vntest_cli_preboot_creates_no_data
@@ -92,14 +76,6 @@ set_tests_properties(meshstudio_cli_version PROPERTIES
 add_test(NAME meshstudio_cli_list_commands COMMAND $<TARGET_FILE:MeshStudioCli> list-commands)
 set_tests_properties(meshstudio_cli_list_commands PROPERTIES PASS_REGULAR_EXPRESSION "simplify")
 
-# A processing command declares the document it acts on: one-shot `simplify` has no current document, so the
-# dispatcher refuses it before the body (NotApplicable, exit 3). The script asserts the exit code and the --json
-# status document; it cannot grep the sentence, because the sentence is translated into the user's UI language.
-add_test(NAME meshstudio_cli_simplify_needs_document
-    COMMAND ${CMAKE_COMMAND}
-        -DCLI=$<TARGET_FILE:MeshStudioCli>
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioNeedsDocument.cmake)
-
 # The conversion itself, end to end: write a triangle OBJ, convert it to an ASCII STL, and check the
 # output is a real STL. The script drives the installed standalone `convert` action, not an internal helper.
 add_test(NAME meshstudio_cli_convert
@@ -109,26 +85,25 @@ add_test(NAME meshstudio_cli_convert
         -DOUT_STL=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_convert_out.stl
         -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioConvert.cmake)
 
-# F2/T6: a successful open names the document it created in the result (`document`, `type` outputs), which is the
-# CLI's answer to "what did the open produce" - the command declares it, the CLI only renders it.
-add_test(NAME meshstudio_cli_open_document_reports_the_document
-    COMMAND ${CMAKE_COMMAND}
-        -DCLI=$<TARGET_FILE:MeshStudioCli>
-        -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_open_in.obj
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioOpen.cmake)
-
-# The action help names its own configuration: this pins that the batch chain is part of what `convert` exposes.
+# The action help names its own configuration: `convert` is format/encoding conversion only, so the help names the
+# shared conversion options and no processing switches.
 add_test(NAME meshstudio_cli_convert_usage COMMAND $<TARGET_FILE:MeshStudioCli> convert --help)
-set_tests_properties(meshstudio_cli_convert_usage PROPERTIES PASS_REGULAR_EXPRESSION "--simplify")
+set_tests_properties(meshstudio_cli_convert_usage PROPERTIES PASS_REGULAR_EXPRESSION "--encoding")
 
-# The batch chain end to end: simplify and normals run before the export, so the written file holds fewer
-# triangles than the source did.
-add_test(NAME meshstudio_cli_convert_chain
+# Simplify and normal generation are standalone file actions beside convert.
+add_test(NAME meshstudio_cli_simplify_usage COMMAND $<TARGET_FILE:MeshStudioCli> simplify --help)
+set_tests_properties(meshstudio_cli_simplify_usage PROPERTIES PASS_REGULAR_EXPRESSION "--ratio")
+
+add_test(NAME meshstudio_cli_generate_normals_usage COMMAND $<TARGET_FILE:MeshStudioCli> generate-normals --help)
+set_tests_properties(meshstudio_cli_generate_normals_usage PROPERTIES PASS_REGULAR_EXPRESSION "--mode")
+
+add_test(NAME meshstudio_cli_process_actions
     COMMAND ${CMAKE_COMMAND}
         -DCLI=$<TARGET_FILE:MeshStudioCli>
-        -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_chain_in.obj
-        -DOUT_STL=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_chain_out.stl
-        -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioConvertChain.cmake)
+        -DIN_OBJ=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_actions_in.obj
+        -DOUT_SIMPLIFY=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_actions_simplify.stl
+        -DOUT_NORMALS=${CMAKE_CURRENT_BINARY_DIR}/meshstudio_actions_normals.stl
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/MeshstudioActions.cmake)
 
 # The brepstudio product's console front end: the same host contract, a third product. Its session command list must
 # include the product document commands; `convert` is an explicit standalone action, not a command.

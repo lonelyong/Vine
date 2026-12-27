@@ -1040,7 +1040,7 @@ struct CommandManager::Impl {
 
     /// Registered output formats, by name; guarded by registry_mutex and sorted like the command registry.
     ///
-    /// A format is not a command: it serves every command and is selected by `--format`, so it lives in its own table
+    /// A format is not a command: it serves every command and is selected through the result format, so it lives in its own table
     /// and is untouched by unregisterCommand().
     std::map<String, RegisteredOutputSerializer> output_serializers;
 

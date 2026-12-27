@@ -15,13 +15,13 @@ namespace vn::apps
 {
 
 /**
- * @brief The canonical values a product's declared mesh conversion action reads.
+ * @brief The canonical values a product's declared mesh file action reads.
  *
  * @details
  * - `input`, `output` and `encoding` are filled by the shared declaration, so a handler receives them by contract;
  *   `format` is optional because an absent explicit choice lets the output path extension decide.
  */
-struct MeshConvertValues
+struct MeshFileValues
 {
     /// Input file selected by the declaration's first positional parameter.
     std::filesystem::path input;
@@ -37,20 +37,20 @@ struct MeshConvertValues
 };
 
 /**
- * @brief Builds the input/output/format/encoding parameters shared by a product's mesh conversion action.
+ * @brief Builds the input/output/format/encoding parameters shared by a product's mesh file action.
  *
  * @details
  * - Declares the two positional paths and the explicit `--format` / `--encoding` choices in the canonical order; a
  *   product with additional options appends them to the returned parameter list after these.
- * - Both BrepStudio and MeshStudio declare `convert` over this block, so their option spellings, choices, default and
- *   descriptions stay one declaration (`G1`, `G5`).
+ * - BrepStudio declares `convert` and MeshStudio declares `convert`, `simplify` and `generate-normals` over this
+ *   block, so their option spellings, choices, default and descriptions stay one declaration (`G1`, `G5`).
  *
  * @param input_description Description of the input positional parameter, naming the product's accepted formats.
  * @param format_choices    Writable mesh format names from the product kit, in its declared order.
  * @return The common parameters, in declaration order.
  */
-inline std::vector<appfw::CommandParameter> meshConvertParameters(const String& input_description,
-                                                                   std::vector<String> format_choices)
+inline std::vector<appfw::CommandParameter> meshFileParameters(const String& input_description,
+                                                               std::vector<String> format_choices)
 {
     appfw::CommandParameter input;
     input.name             = u8"input";
@@ -90,11 +90,11 @@ inline std::vector<appfw::CommandParameter> meshConvertParameters(const String& 
 }
 
 /**
- * @brief Declares the result values every mesh conversion action produces on success.
+ * @brief Declares the result values every mesh file action produces on success.
  *
  * @return `output` and `format` as String leaves, in declaration order.
  */
-inline std::vector<appfw::CommandOutput> meshConvertOutputs()
+inline std::vector<appfw::CommandOutput> meshFileOutputs()
 {
     return {
         appfw::CommandOutput{ String(u8"output"), appfw::CommandShape::leaf(appfw::CommandParameterKind::String) },
@@ -103,18 +103,18 @@ inline std::vector<appfw::CommandOutput> meshConvertOutputs()
 }
 
 /**
- * @brief Reads the canonical arguments of the shared mesh conversion parameters.
+ * @brief Reads the canonical arguments of the shared mesh file parameters.
  *
  * @details
  * - The declaration validates `input`, `output` and fills the `encoding` default before the handler runs, so they
  *   are read by contract; only `format` is optional.
  *
- * @param arguments Canonical arguments of the action, declared over meshConvertParameters().
- * @return The typed values mapped onto the conversion options' common fields.
+ * @param arguments Canonical arguments of the action, declared over meshFileParameters().
+ * @return The typed values mapped onto the file-action options' common fields.
  */
-inline MeshConvertValues meshConvertValues(const appfw::CommandArguments& arguments)
+inline MeshFileValues meshFileValues(const appfw::CommandArguments& arguments)
 {
-    MeshConvertValues values;
+    MeshFileValues values;
     values.input  = std::filesystem::path((*arguments.value<String>(u8"input")).as_std_u8str());
     values.output = std::filesystem::path((*arguments.value<String>(u8"output")).as_std_u8str());
     values.format = arguments.value<String>(u8"format");
@@ -123,17 +123,17 @@ inline MeshConvertValues meshConvertValues(const appfw::CommandArguments& argume
 }
 
 /**
- * @brief Returns the caller-error sentence for a resolved mesh conversion target, or empty when it is usable.
+ * @brief Returns the caller-error sentence for a resolved mesh file target, or empty when it is usable.
  *
  * @details
  * - Both product kits resolve the target format from the explicit choice or the output extension; this function is
  *   the one refusal wording for an unresolved format and a text encoding on a format without that variant.
  *
- * @param resolved Format the conversion would write, or `Unknown`.
+ * @param resolved Format the file action would write, or `Unknown`.
  * @param text     Whether the text encoding variant was requested.
  * @return The refusal sentence, or an empty string when the target is usable.
  */
-inline String meshConvertArgumentProblem(meshio::MeshFormat resolved, bool text)
+inline String meshFileArgumentProblem(meshio::MeshFormat resolved, bool text)
 {
     if (resolved == meshio::MeshFormat::Unknown) {
         return String(u8"no output format: the output path names none; pass --format");
@@ -146,13 +146,13 @@ inline String meshConvertArgumentProblem(meshio::MeshFormat resolved, bool text)
 }
 
 /**
- * @brief Builds the successful result of a mesh conversion action from its written path and resolved format.
+ * @brief Builds the successful result of a mesh file action from its written path and resolved format.
  *
- * @param output   Path the conversion wrote; rendered as the declared `output` value.
+ * @param output   Path the file action wrote; rendered as the declared `output` value.
  * @param resolved Non-`Unknown` format the conversion wrote; rendered as the declared `format` value.
  * @return A Success result carrying the two declared outputs.
  */
-inline appfw::CommandResult meshConvertSuccess(const std::filesystem::path& output, meshio::MeshFormat resolved)
+inline appfw::CommandResult meshFileSuccess(const std::filesystem::path& output, meshio::MeshFormat resolved)
 {
     appfw::CommandResult result(appfw::CommandStatus::Success);
     result.setOutput(u8"output", appfw::CommandValue(String(output.u8string())));

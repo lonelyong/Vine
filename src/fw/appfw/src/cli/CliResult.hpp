@@ -23,8 +23,8 @@ VN_APPFW_NS_BEGIN
  *   chrome: when the result says nothing (its message is empty) and did not succeed, one status line, so a failure
  *   that explains itself in no words still reads as a failure in a script's log. The panel supplies its own
  *   translated sentence there instead, which is why that sentence is not part of the shared renderer.
- * - This is the HUMAN rendering; the machine one is a registered `ICommandOutputSerializer` (`--format json` prints
- *   the `JsonCommandOutputSerializer` document). `CommandResult::data()` is never part of either channel.
+ * - This is the HUMAN rendering; the machine one is a registered `ICommandOutputSerializer` (the built-in
+ *   `JsonCommandOutputSerializer` document). `CommandResult::data()` is never part of either channel.
  *
  * @param result   Result to render.
  * @param declared Outputs the command declares; empty when it declares none.
@@ -71,8 +71,8 @@ VN_APPFW_API String cliResultFormatNames();
  * @brief Serializes a standalone action result as the named built-in machine document.
  *
  * @details
- * - The document is the same one `exec --format <name>` prints: `schema`, `status`, `message` and the declared
- *   outputs in declaration order. `CommandResult::data()` is never part of it.
+ * - The document is the built-in JSON result document: `schema`, `status`, `message` and the declared outputs in
+ *   declaration order. `CommandResult::data()` is never part of it.
  * - The caller validates the format through cliResultFormatKnown(); an unknown name returns an empty string.
  *
  * @param format   Built-in result format name.
