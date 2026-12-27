@@ -172,8 +172,10 @@ void appendFaceNormals(const TopoDS_Face&                     face,
         for (int node = 1; node <= node_count; ++node) {
             gp_Dir estimated;
 
+            // NormEstim answers 0 (D1), 1 (quasi-singular D2 estimate) or >= 2 (undefined): only the first two carry a
+            // usable direction, and a failed status leaves `estimated` untouched.
             if (!surface.IsNull() && triangulation->HasUVNodes() &&
-                GeomLib::NormEstim(surface, triangulation->UVNode(node), Precision::Confusion(), estimated)) {
+                GeomLib::NormEstim(surface, triangulation->UVNode(node), Precision::Confusion(), estimated) <= 1) {
                 append_direction(estimated);
                 continue;
             }

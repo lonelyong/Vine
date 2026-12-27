@@ -18,6 +18,7 @@
 #include <vine/models/Box.hpp>
 #include <vine/models/BrepShape.hpp>
 #include <vine/models/Cylinder.hpp>
+#include <vine/models/Ellipsoid.hpp>
 #include <vine/models/LineMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -122,6 +123,37 @@ TEST(Tessellation, aBoxTessellatesIntoTwelveTrianglesWithUnitNormals)
     for (const auto& normal : mesh->normals()) {
         EXPECT_NEAR(std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z), 1.0f, kUnitNormalTolerance);
     }
+}
+
+TEST(Tessellation, aCurvedFaceNormalFollowsItsSurfaceNotItsTriangles)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    // The ellipsoid is a B-spline face: its exact surface normal is the ellipsoid gradient at the node, and the
+    // triangulation is coarse enough that averaging incident triangle normals would tilt far away from it.
+    constexpr float kA = 10.0f;
+    constexpr float kB = 6.0f;
+    constexpr float kC = 4.0f;
+    const auto      solid = vn::brep::makeBrep(vn::models::Ellipsoid(kA, kB, kC));
+    ASSERT_TRUE(solid);
+
+    const auto mesh = tessellateToMesh(*solid);
+    ASSERT_TRUE(mesh);
+    ASSERT_EQ(mesh->normals().size(), mesh->vertexCount());
+
+    float worst_dot = 1.0f;
+    for (std::size_t vertex = 0u; vertex < mesh->vertexCount(); ++vertex) {
+        const vn::math::Vec3f& position = mesh->positions()[vertex];
+        const vn::math::Vec3f& normal   = mesh->normals()[vertex];
+        vn::math::Vec3f        expected(position.x / (kA * kA), position.y / (kB * kB), position.z / (kC * kC));
+        expected = expected.normalized();
+        const float dot = normal.x * expected.x + normal.y * expected.y + normal.z * expected.z;
+        worst_dot       = std::min(worst_dot, dot);
+    }
+    EXPECT_GE(worst_dot, 0.999f)
+      << "a node normal must come from the surface, not from the incident triangles; worst dot " << worst_dot;
 }
 
 TEST(Tessellation, aBoxProjectsIntoBoundedFaceChunksAndATopologyMap)
