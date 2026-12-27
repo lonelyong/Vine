@@ -10,8 +10,8 @@
 
 #include <meshstudio/kit/Operations.hpp>
 
-#include "ModelCommandSupport.hpp"
-#include "ModelDocument.hpp"
+#include "MeshCommandSupport.hpp"
+#include "MeshDocument.hpp"
 
 namespace meshstudio
 {
@@ -31,7 +31,7 @@ vn::String SimplifyCommand::description() const
 vn::appfw::CommandRequirements SimplifyCommand::requirements() const
 {
     vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(ModelDocument::kTypeId) };
+    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
     return requirements;
 }
 
@@ -64,9 +64,9 @@ std::vector<vn::appfw::CommandParameterSet> SimplifyCommand::parameterSets() con
 
 vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    ModelDocument* document = targetModel(context);
+    MeshDocument* document = targetMeshDocument(context);
     if (document == nullptr || document->model() == nullptr) {
-        co_return noModelDocument();
+        co_return noMeshDocument();
     }
 
     kit::SimplifyOptions options;
@@ -118,7 +118,7 @@ vn::async::Task<vn::appfw::CommandResult> SimplifyCommand::execute(vn::appfw::Co
     // The install stage opens only when there is something to announce: the bar stays below 100 % while the changed
     // model's broadcast rebuilds the view's scene and draws, so it reaches its end WITH the picture - and a run that
     // changed nothing announces nothing, leaving the document clean.
-    co_return commitModelEdit(result, [&progress, &root, document] {
+    co_return commitMeshEdit(result, [&progress, &root, document] {
         vn::progress::ProgressScope installing = vn::appfw::installStage(progress, root, vn::appfw::translate("meshstudio", "Building the scene"));
         document->commitChange();
     });

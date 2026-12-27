@@ -14,7 +14,7 @@
 > `src/viz/graphics/src/Picker.cpp`, `src/viz/graphics/src/OrbitCameraManipulator.cpp`,
 > `src/base/windowing/sdk/vine/windowing/InputEvent.hpp`, `src/fw/appfw/sdk/vine/appfw/UserIO.hpp`,
 > `src/fw/appfw/sdk/vine/appfw/gui/View3D.hpp`, `src/fw/appfw/src/gui/SurfaceWindow.cpp`,
-> `src/apps/meshstudio/plugins/meshstudio/src/ModelRenderView.hpp`
+> `src/apps/meshstudio/plugins/meshstudio/src/MeshRenderView.hpp`
 > **Backlog**: `../backlog/graphics.md` (`T93`-`T94`)
 
 ## 1. Overview
@@ -25,7 +25,7 @@ The view had one input channel: `SceneView` pushes window events to a `CameraMan
 (`appfw-render-view.md` §2.4). That is enough for navigation, and it was enough for a first click-like behaviour,
 because a host can replace the whole manipulator. MeshStudio did exactly that: a picking manipulator forwarded every
 event to an inner orbit manipulator, measured the press/release distance itself, normalized the pixel against a
-viewport it learned in `onResize`, and called back into business code (`ModelRenderView.hpp`).
+viewport it learned in `onResize`, and called back into business code (`MeshRenderView.hpp`).
 
 Three consequences were visible in that one class:
 
@@ -497,7 +497,7 @@ the types above.
 
 Living, 2026-12-04. P1 is in the tree: `Tool` / `ToolContext` (`Tool.hpp`), `Picker` (`Picker.hpp`), the router's
 arbitration state and activation lifecycle (`InputRouter`), the view's tool slot and live adapter (`SceneView`), and
-MeshStudio's selection rebuilt as one release-claiming tool (`ModelPickTool`) on the shared `Picker` - its behaviour
+MeshStudio's selection rebuilt as one release-claiming tool (`MeshPickTool`) on the shared `Picker` - its behaviour
 unchanged (a click still selects, Ctrl+click still toggles a triangle, left-drag still orbits). The one product-side
 simplification: the part and triangle behaviours are ONE tool that reads the Ctrl chord (`2.8`), not two objects,
 because a router holds one active tool and the product has no mode switch. The tool is named for what it DOES (it
@@ -513,7 +513,7 @@ UI in `meshstudio-editing.md`), because one word with two owners is two concepts
 
 ### 9.3 Compatibility and Migration
 
-- `ModelPickManipulator` is gone; the product's selection is one release-claiming `ModelPickTool`, and the view
+- `ModelPickManipulator` is gone; the product's selection is one release-claiming `MeshPickTool`, and the view
   keeps the selection set, the overlay, the commands and the pick's element mapping.
 - A host that installs its own manipulator keeps working: it is the standing fallback. A host that had installed a
   picking manipulator (only MeshStudio did) moves to a tool.
@@ -564,7 +564,7 @@ its commit runs. Each differs per product, so each stays outside the SDK (`G8`).
 - `src/viz/graphics/sdk/vine/graphics/RayIntersection.hpp` - the hit a pick returns.
 - `src/viz/graphics/sdk/vine/graphics/MatrixTransform.hpp` - `setMatrix`, the scene-side transform a preview writes.
 - `src/viz/graphics/sdk/vine/graphics/SceneBuild.hpp` - `nodes` (first placement) and `leaf_entries`.
-- `src/apps/meshstudio/plugins/meshstudio/src/ModelRenderView.hpp` - `ModelPickTool` and `selectAt`, the two
+- `src/apps/meshstudio/plugins/meshstudio/src/MeshRenderView.hpp` - `MeshPickTool` and `selectAt`, the two
   call sites this design replaced.
 - `src/fw/appfw/src/gui/SurfaceWindow.cpp` - the host that states focus loss (`focusOutEvent`).
 - `src/base/windowing/sdk/vine/windowing/InputEvent.hpp` - the event vocabulary.

@@ -31,9 +31,9 @@
 #include <vine/models/TriangleMesh.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
-#include "ModelDocument.hpp"
-#include "ModelRenderView.hpp"
-#include "ModelStructurePanel.hpp"
+#include "MeshDocument.hpp"
+#include "MeshRenderView.hpp"
+#include "MeshStructurePanel.hpp"
 #include "commands/DeleteTrianglesCommand.hpp"
 #include "commands/FrameSelectionCommand.hpp"
 #include "commands/MergeCommand.hpp"
@@ -53,7 +53,7 @@ struct StructureTreePayload : public vn::Object {
 
 VN_OBJECT_META_IMPL(StructureTreePayload, vn::Object)
 
-constexpr const char8_t* kModelType = meshstudio::ModelDocument::kTypeId;
+constexpr const char8_t* kMeshType = meshstudio::MeshDocument::kTypeId;
 
 vn::sptr<vn::models::TriangleMesh> makePartMesh(const char8_t* name, float cx)
 {
@@ -104,12 +104,12 @@ vn::sptr<vn::models::Model> makeTwoNodeModel()
 vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents)
 {
     vn::appfw::DocumentTypeRegistration registration;
-    registration.type_id = kModelType;
+    registration.type_id = kMeshType;
     EXPECT_TRUE(documents.registerType(registration));
     EXPECT_TRUE(documents.registerOpener<StructureTreePayload>({
-      .type_id = kModelType,
+      .type_id = kMeshType,
       .open    = [](const StructureTreePayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          return std::make_unique<meshstudio::ModelDocument>(payload.name, vn::sptr<vn::models::Model>(payload.model));
+          return std::make_unique<meshstudio::MeshDocument>(payload.name, vn::sptr<vn::models::Model>(payload.model));
       },
     }));
 
@@ -134,17 +134,17 @@ TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndReadsTheSelection)
 
     auto* docks = window.dockPanelManager();
     ASSERT_NE(docks, nullptr);
-    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
 
-    meshstudio::ModelStructurePanel panel;
+    meshstudio::MeshStructurePanel panel;
     panel.follow(documents, window);
     EXPECT_EQ(panel.rowCount(), 0) << "没有当前文档：一行也没有";
 
     vn::appfw::Document* document = openModel(documents);
     ASSERT_NE(document, nullptr);
-    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
 
@@ -186,7 +186,7 @@ TEST(MeshStudioStructureTest, ThePanelListsTheNodesAndReadsTheSelection)
     EXPECT_TRUE(view->isNodeVisible(2));
 }
 
-TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchPartAndTriangleDomains)
+TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchNodeAndTriangleDomains)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -194,17 +194,17 @@ TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchPartAndTriangleDomains)
 
     auto* docks = window.dockPanelManager();
     ASSERT_NE(docks, nullptr);
-    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     ASSERT_NE(openModel(documents), nullptr);
-    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
 
-    meshstudio::ModelStructurePanel panel;
+    meshstudio::MeshStructurePanel panel;
     panel.follow(documents, window);
-    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Part"));
+    EXPECT_EQ(panel.selectionDomainText(), QStringLiteral("Node"));
 
     panel.setSelectionDomain(meshstudio::SelectionDomain::Triangle);
     EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Triangle);
@@ -213,9 +213,9 @@ TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchPartAndTriangleDomains)
     view->selectTriangle(0u, 0u, meshstudio::SelectionMode::Replace);
     EXPECT_TRUE(panel.selectedText().contains(QStringLiteral("1 / 2 triangles selected"))) << panel.selectedText().toStdString();
 
-    panel.setSelectionDomain(meshstudio::SelectionDomain::Part);
-    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Part);
-    EXPECT_TRUE(view->selectedTriangles().empty()) << "switching to the exclusive Part domain clears the triangle set";
+    panel.setSelectionDomain(meshstudio::SelectionDomain::Node);
+    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Node);
+    EXPECT_TRUE(view->selectedTriangles().empty()) << "switching to the exclusive Node domain clears the triangle set";
     EXPECT_EQ(panel.selectedText(), QStringLiteral("— (nothing selected)"));
 
     const auto scene_view = view->renderControl()->view();
@@ -227,7 +227,7 @@ TEST(MeshStudioStructureTest, ThePanelAndKeysSwitchPartAndTriangleDomains)
     EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Triangle);
     key.code = vn::windowing::KeyCode::D1;
     scene_view->pushEvent(key);
-    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Part);
+    EXPECT_EQ(view->activeSelectionDomain(), meshstudio::SelectionDomain::Node);
 }
 
 TEST(MeshStudioStructureTest, TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne)
@@ -238,12 +238,12 @@ TEST(MeshStudioStructureTest, TheFrameSelectionCommandRefusesWithoutASelectionAn
 
     auto* docks = window.dockPanelManager();
     ASSERT_NE(docks, nullptr);
-    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     ASSERT_NE(openModel(documents), nullptr);
 
-    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
 
@@ -288,17 +288,17 @@ TEST(MeshStudioStructureTest, DeleteTrianglesConsumesTheViewSelectionAndPrunesTh
 
     auto* docks = window.dockPanelManager();
     ASSERT_NE(docks, nullptr);
-    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     ASSERT_NE(openModel(documents), nullptr);
 
-    auto* document = dynamic_cast<meshstudio::ModelDocument*>(documents.current());
+    auto* document = dynamic_cast<meshstudio::MeshDocument*>(documents.current());
     ASSERT_NE(document, nullptr);
     ASSERT_EQ(document->triangleCount(), 2u);
-    ASSERT_EQ(document->partCount(), 2u);
+    ASSERT_EQ(document->meshCount(), 2u);
 
-    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
 
@@ -320,7 +320,7 @@ TEST(MeshStudioStructureTest, DeleteTrianglesConsumesTheViewSelectionAndPrunesTh
     EXPECT_EQ(ran.status(), vn::appfw::CommandStatus::Success);
     EXPECT_TRUE(document->isDirty());
     EXPECT_EQ(document->triangleCount(), 1u);
-    EXPECT_EQ(document->partCount(), 1u);
+    EXPECT_EQ(document->meshCount(), 1u);
     EXPECT_TRUE(view->selectedTriangles().empty()) << "the ordinals renumbered; the view cleared the selection";
 
     ASSERT_EQ(document->model()->meshes().size(), 1u);
@@ -333,7 +333,7 @@ TEST(MeshStudioStructureTest, DeleteTrianglesConsumesTheViewSelectionAndPrunesTh
     EXPECT_EQ(headless.status(), vn::appfw::CommandStatus::NotApplicable);
 }
 
-TEST(MeshStudioStructureTest, MergeTheSelectedPartAndSelectTheMergedNode)
+TEST(MeshStudioStructureTest, MergeTheSelectedNodeAndSelectTheMergedNode)
 {
     vn::appfw::DocumentManager           documents;
     vn::appfw::gui::DocumentViewRegistry views;
@@ -341,15 +341,15 @@ TEST(MeshStudioStructureTest, MergeTheSelectedPartAndSelectTheMergedNode)
 
     auto* docks = window.dockPanelManager();
     ASSERT_NE(docks, nullptr);
-    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
 
     vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
     ASSERT_NE(openModel(documents), nullptr);
 
-    auto* document = dynamic_cast<meshstudio::ModelDocument*>(documents.current());
+    auto* document = dynamic_cast<meshstudio::MeshDocument*>(documents.current());
     ASSERT_NE(document, nullptr);
 
-    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     view->activate();
 

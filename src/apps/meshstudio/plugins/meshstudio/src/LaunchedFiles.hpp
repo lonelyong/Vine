@@ -45,7 +45,7 @@ inline vn::async::Task<void> openLaunchedFiles(vn::appfw::Application& app, std:
         // spelling the open flow parses back (the address is the path's UTF-8 text).
         const vn::String source_text = vn::appfw::sourceText(vn::appfw::fileSource(file));
         const vn::appfw::CommandArguments arguments = vn::appfw::CommandArguments::fromValues(
-          { { vn::String(u8"type"), vn::appfw::CommandValue(vn::String(u8"model")) },
+          { { vn::String(u8"type"), vn::appfw::CommandValue(vn::String(u8"mesh")) },
             { vn::String(u8"input"), vn::appfw::CommandValue(source_text) } });
 
         const vn::appfw::CommandResult result = co_await commands->executeCommandAsync(

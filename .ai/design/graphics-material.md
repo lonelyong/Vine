@@ -14,7 +14,7 @@
 
 - Before this design `vn::graphics::Material` was "flat Phong + one texture": ambient / diffuse / specular / shininess,
   material alpha was only carried and never read; imported PBR assets were approximated as Phong in `materialFrom`.
-- No instances: per-object highlighting / tint could only replace the whole material (`ModelRenderView::selectAt` clones one),
+- No instances: per-object highlighting / tint could only replace the whole material (`MeshRenderView::selectAt` clones one),
   and a change on a shared material changed every user at once.
 - Both of backlog T16's triggers have appeared: a real PBR need (imported assets carrying metallic/roughness),
   and a second call site for per-object parameters (meshstudio's highlight, test_plugin's animated colour).

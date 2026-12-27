@@ -1021,7 +1021,7 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   take `std::function<std::unique_ptr<Command>()>`, and `DocumentTypeRegistration::create`,
   `DocumentOpenerRegistration::open` and `DocumentViewRegistry::ViewFactory` answer
   `std::function<std::unique_ptr<T>(...)>`. The sentence "ownership passes to the manager" is now the type; the
-  product openers (`openMeshPayload`, `openDeviceFilePayload`, `createRenderView`, `createSceneRenderView`,
+  product openers (`openMeshDocumentPayload`, `openDeviceFilePayload`, `createRenderView`, `createSceneRenderView`,
   `createDemoView`) followed, answering `std::make_unique`.
 - **One answer, not two**: `UserIO::PathCheckResult` / `PathLineCheckResult` dropped the `ok` flag beside fields that
   were only valid "when ok"; they answer `std::optional<path>` / `std::optional<PathList>` plus the refusal message,

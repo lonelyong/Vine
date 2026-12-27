@@ -439,4 +439,4 @@ A host that read `viewerOptions().mode` while a HOST chain was live must read th
 ### 10.3 External material
 
 - Host usage: `docs/guides/render-views.md`
-- The reference picking implementation: `src/apps/meshstudio/plugins/meshstudio/src/ModelRenderView.hpp`
+- The reference picking implementation: `src/apps/meshstudio/plugins/meshstudio/src/MeshRenderView.hpp`

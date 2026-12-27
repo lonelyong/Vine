@@ -4285,7 +4285,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   off the element under the cursor, which is exactly design `P1`. `PickerTest.ThePixelExtentIsTheEventsOwnUnit`
   pins the rule (double both the extent and the pixel, same hit).
 - TRAP (teardown): `~InputRouter` / `~SceneView` report NOTHING to a tool (the router borrows it). An owner with an
-  activation to end calls `deactivateTool()` itself while everything is whole — `ModelRenderView::~ModelRenderView`
+  activation to end calls `deactivateTool()` itself while everything is whole — `MeshRenderView::~MeshRenderView`
   does, and `SceneViewToolTest.TeardownNeverCallsTheTool` pins that the view's own destruction calls nothing.
 - A release whose press a tool claimed never reaches the manipulator: `navigating_buttons_` records the buttons the
   manipulator was actually told about, so an unmatched release is dropped (no phantom `onMouseRelease`).
@@ -4294,10 +4294,10 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   `onCancel(Abandoned)` arrives before that replay, so a tool that painted nothing cannot paint a drag.
 - `SurfaceWindow::focusOutEvent` calls `view->cancelGesture(FocusLost)`; with no tool gesture the router hands the
   manipulator a synthetic release at the last pointer position, or it keeps steering the camera on hover (`Z17`).
-- MeshStudio: `ModelPickManipulator` is deleted. ONE `ModelPickTool` (header-only, `Claim::OnRelease`, left button
+- MeshStudio: `ModelPickManipulator` is deleted. ONE `MeshPickTool` (header-only, `Claim::OnRelease`, left button
   only, `kOverlayLayer` mask) reads the Ctrl chord itself — a router holds ONE active tool and the product has no
   mode switch, so "two tools" became one tool with two selection targets and today's UX is unchanged. It is named
-  for the act (it reports a pick); "selection" stays the view's word. `ModelRenderView::selectAt` now takes the
+  for the act (it reports a pick); "selection" stays the view's word. `MeshRenderView::selectAt` now takes the
   `RayIntersectionResult`, and `frameNode` casts the default `OrbitCameraManipulator` for `fitToBox`.
 - REVIEW (same day): "hover" is a move while NO BUTTON IS DOWN (`buttons_down_`), not "navigation is idle". A press
   nobody owns — no manipulator, or one the tool declined with no fallback — is still a drag, and the first version
@@ -4309,7 +4309,7 @@ The default demo lost its lighting and shadows after W3, and the cause was not t
   is the host saying it no longer knows what the pointer is doing; keeping the bits leaves hover switched off until
   a press that may never come.
 - REVIEW (same day): SWITCHING DOCUMENTS is a focus loss for the hidden page. `CentralDocumentHost` calls exactly one
-  `activate()` / `deactivate()` pair per switch, so MeshStudio's `ModelRenderView::deactivate()` now calls
+  `activate()` / `deactivate()` pair per switch, so MeshStudio's `MeshRenderView::deactivate()` now calls
   `view_->cancelGesture(FocusLost)`; without it a gesture armed on the hidden view stays armed (the release lands on
   the page that replaced it), and the next press on that document is swallowed by "a gesture is already running".
   The activation is NOT dropped: the tool stays the view's, only the gesture ends

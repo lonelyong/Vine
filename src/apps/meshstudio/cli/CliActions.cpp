@@ -130,7 +130,7 @@ CliActionResult runConvert(const CliActionContext& context, const CommandArgumen
     options.simplify      = arguments.value<double>(u8"simplify");
     if (const std::optional<String> normals = arguments.value<String>(u8"normals");
         normals.has_value() && *normals != u8"none") {
-        meshstudio::kit::NormalsOptions normals_options;
+        meshstudio::kit::GenerateNormalsOptions normals_options;
         normals_options.smooth = *normals == u8"smooth";
         options.normals        = normals_options;
     }

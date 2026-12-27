@@ -76,7 +76,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   final and reports the flag. `commitChange()` is virtual so a type that derives facts from its content (a count, a
   flattened view, bounds) recomputes them and then calls the base.
 - **Why**: `Document` deliberately owns no content, but every editable type in this tree had hand-written the same
-  three facts and the same broadcast rule - MeshStudio's model document and now RobotStudio's device and scene
+  three facts and the same broadcast rule - MeshStudio's mesh document and now RobotStudio's device and scene
   documents. Three copies of one rule is the duplication a framework base removes (`G1`), and the "one edit, one
   broadcast" rule is exactly what a view rebuild and a future undo entry depend on (`G5`).
 - **Boundary**: the type still owns its content and its close policy (`canClose()`); the source and the format are the manager's record (`2.12`). The base imposes NO close
@@ -277,7 +277,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   state, no plugin code inside them. A format a plugin adds is registered on the document model
   (`DocumentManager::registerFormat()`, 2.12); its reading and writing are the plugin's own API behind the format's
   `read` / `write` callbacks. A built-in format a product exposes is registered there too, by the product - a
-  MeshStudio plugin registers the meshio formats for the `model` type, RobotStudio registers its `.rsdev` /
+  MeshStudio plugin registers the meshio formats for the `mesh` type, RobotStudio registers its `.rsdev` /
   `.rscell` packages for `device` / `scene`.
 - **Why**: `G13` - parsing and writing belong to whoever implements them; `G1` - one registration point for a type's
   formats (the format registry) instead of a second registry beside it in a loader library (`meshio-brepio-design.md`
@@ -285,7 +285,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - **Boundary**: a format whose content is its own model (not the target type's content) is a document type of its
   own (`DocumentTypeRegistration` + `Document`), not a format of another type. A foreign format for the `model`
   type reads and writes through the one payload the type owner publishes (`meshstudio::Kit`'s
-  `ModelDocumentPayload`, the `read` payload and the `content` payload alike; `meshstudio.md` 2.20) - the type
+  `MeshDocumentPayload`, the `read` payload and the `content` payload alike; `meshstudio.md` 2.20) - the type
   owner's document class stays private and appfw stays out of the SDK. `meshio`'s closed
   table remains the one vocabulary of the built-in mesh formats (`meshio-brepio-design.md` §1).
 
@@ -389,7 +389,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
     `RecentDocuments::reopenFor()` answers the entry's `{type_id, source, format}` for a type with `can_open`, and the
     shell's Recent page lists a row only when `readerForOpen(type_id, source, format)` answers a reader, dispatching
     `{type, format (when recorded), input: sourceText(source)}`; launched files and a CLI dispatch it with both
-    values (`open_document type=model input=file:<path>`), and the CLI/script form `open_document
+    values (`open_document type=mesh input=file:<path>`), and the CLI/script form `open_document
     input=file:<path>` leaves the type to the suffix. No product writes an open command; the product's formats are
     the door.
 
@@ -414,9 +414,9 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   - **Content stays the type owner's**: the framework never learns a content type. `read` returns a payload a
     registered opener of the type accepts (a format never constructs a `Document`); `write` receives the type's
     content payload, never the document. A format for a type its author does not own uses the payloads the type
-    owner publishes for both directions: MeshStudio publishes `ModelDocumentPayload` in `meshstudio::Kit`
+    owner publishes for both directions: MeshStudio publishes `MeshDocumentPayload` in `meshstudio::Kit`
     (`meshstudio.md` 2.20) - its `read` payloads and its `content` payload are that one type - so a foreign plugin
-    writes a `model` document without knowing `ModelDocument` and without appfw entering the SDK.
+    writes a `mesh` document without knowing `MeshDocument` and without appfw entering the SDK.
   - **Threads**: `read` is worker-safe (a value source, a payload result, no manager or document state); `write` runs
     on the application thread, because the content payload comes from the document (callbacks touch no manager
     state), and is not handed out as a value - `save()` / `saveAs()` run it between the type's `content` callback
@@ -620,7 +620,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   the shell's `open_document` declares `type` (optional `String`), `input` (optional `Source`) and `format` (optional
   `String`, named only), takes `sourceFromText()` of `input` when given and asks through `askSourceAsync()`
   otherwise; the shell's Recent page spells `sourceText(entry.source)` into the `input` value; a CLI call spells
-  the source (`open_document type=model input=file:<path>`), and a launched file wraps its path with `fileSource()`
+  the source (`open_document type=mesh input=file:<path>`), and a launched file wraps its path with `fileSource()`
   before `sourceText()` sends it. Without a named `format` the command resolves the request through
   `DocumentFileFlow::readerForOpen()` (a `file` source by its suffix); a non-`file` source needs `type` + `format`.
 - **Constraints** (C11, C12): a source text is parsed at the first colon only; the address is the remainder verbatim;
@@ -891,7 +891,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 - How to detect it: the type's opener stops running for that type; two code paths that build the same document; a
   format callback that mentions a document class.
 - How to prevent it: `read` returns the payload the type's opener accepts, `write` receives the content payload the
-  type's `content` callback produced (the type owner publishes both in its SDK; MeshStudio: `ModelDocumentPayload`),
+  type's `content` callback produced (the type owner publishes both in its SDK; MeshStudio: `MeshDocumentPayload`),
   and `openFormat()` is the only caller that opens a payload.
 
 ### 6.10 A format registered later than the picker's list
@@ -1042,7 +1042,7 @@ removes `ContentDocument::markClean()` (its act is the `markSaved()` override), 
 `readerForExtension()` / `openFormat()` / `openFormatPayload()`, `UserIO::FileFilter` and the `filters` field of
 `FileReadOptions` / `SourceReadOptions`, and derives `DocumentTypeInfo.can_open` / `can_save` / `save_extensions`
 from the formats. `types_changed` also fires on `registerFormat()`. Every product registers its formats and its
-content callback (MeshStudio: the meshio formats for `model`, `content` = `ModelDocumentPayload`; RobotStudio:
+content callback (MeshStudio: the meshio formats for `mesh`, `content` = `MeshDocumentPayload`; RobotStudio:
 `.rsdev` / `.rscell` for `device` / `scene` with a content payload per type) and retires its open commands
 (`open_mesh`, `open_device`, `open_scene`): the shell's `open_document` is the one open flow (its `input` is
 an optional `Source`, so `type=<id> input=<source>` replaces the old command line), the file-flow module

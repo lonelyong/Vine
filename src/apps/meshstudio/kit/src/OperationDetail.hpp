@@ -14,13 +14,41 @@
  *
  * @details
  * - This header is the kit's implementation, not its vocabulary: it is not installed, it carries no stability
- *   promise, and nothing outside `src/apps/meshstudio/kit` includes it.
+ *   promise, and no public header includes it. The kit sources and the algorithm contract tests are its only
+ *   consumers.
  * - The two groups are the ones more than one operation needs - a triangle's corner triple and the double
  *   precision arithmetic that authors normals - plus the "no index" sentinel of the entry/node remap tables.
  *   A helper used by a single translation unit stays there (`G8`).
  */
 namespace meshstudio::kit::detail
 {
+
+
+/// The coarsest clustering grid; fewer cells collapse a whole model to a handful of triangles.
+inline constexpr std::size_t kMinClusterResolution = 2u;
+
+/// The finest clustering grid this implementation searches; a candidate above it is clamped into the legal window.
+inline constexpr std::size_t kMaxClusterResolution = 4096u;
+
+/**
+ * @brief The three grid resolutions the clustering search measures for @p target triangles.
+ *
+ * @details
+ * - The surface estimate `ceil(sqrt(target))` is clamped into `[kMinClusterResolution, kMaxClusterResolution]`
+ *   before the neighbours are formed, so a target above the cap's capacity still yields legal candidates instead
+ *   of skipping every measurement and falling back to the coarsest grid.
+ *
+ * @param target Desired triangle count.
+ * @return Lower, estimated and upper candidate resolutions, in that order.
+ */
+inline std::array<std::size_t, 3> clusterResolutionCandidates(const std::size_t target)
+{
+    const auto estimate = std::clamp(static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(target)))),
+                                     kMinClusterResolution, kMaxClusterResolution);
+    const auto lower = estimate > kMinClusterResolution ? estimate - 1u : kMinClusterResolution;
+    const auto upper = estimate < kMaxClusterResolution ? estimate + 1u : kMaxClusterResolution;
+    return { lower, estimate, upper };
+}
 
 /// One triangle's three corner indices into a mesh's vertex arrays.
 using Corners = std::array<std::uint32_t, 3>;

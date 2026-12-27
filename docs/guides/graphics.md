@@ -1279,14 +1279,14 @@ if (hit.hit) { /* hit.geometry / hit.distance / hit.normal */ }
 - **"选中"不在框架里**：没有选中集合、没有描边/高亮 pass、没有框选 —— picker / intersector 在行业里也是**库**而不是核心
   （VTK 的 `vtkCellPicker` 用的是同一套射线数学、OSG 的 intersector 住在 `osgUtil`、three.js 是 `Raycaster` + 用户代码）。
   "谁被选中、选中长什么样"是业务：参考实现见
-  [ModelRenderView.hpp](../../src/apps/meshstudio/plugins/meshstudio/src/ModelRenderView.hpp)（点击选中 + 换高亮材质）。
+  [MeshRenderView.hpp](../../src/apps/meshstudio/plugins/meshstudio/src/MeshRenderView.hpp)（点击选中 + 换高亮材质）。
 - **落空是一个合法答案**：点空白 = 取消选择。用例若要量"点的是空白"，得先确认那条射线**真的落空**（相机站位留够余量），
   否则量到的是"点中了别的东西"。
 - **换材质不用通知谁**：后端每帧逐条命令重新读材质（比较出差异才重建那份状态），运行期换一次材质不需要 bump revision、
   也不需要额外的"通知渲染器"调用；要让这一笔上屏仍然得走帧驱动（按需出帧的控件是 `RenderControl::renderFrame()`）。
 - **想让它压住共面的内容**：给高亮那件 `Node::setDrawOrder` 一个更高的档，或给那条 pass `DepthPolicy::Disabled`（见 §3.15）。
 - **输入进到视图只有一条通道：操纵器**（`SceneView::setManipulator`）。想在画面上做交互就换一个操纵器，把点击变成上面的射线
-  与拾取：`meshstudio` 的 `ModelPickManipulator` 就是"导航原样转发给轨道操纵器 + 按下与松开落在同一点附近才算点击"。
+  与拾取：`meshstudio` 的 `MeshPickTool` 就是"导航原样转发给轨道操纵器 + 按下与松开落在同一点附近才算点击"。
 
 
 ### 3.17 资产 → 场景：`sceneFromModel`
@@ -1311,7 +1311,7 @@ if (converted.root != nullptr) {
 - **材质按源对象缓存**：同一份 `geometry::Material` 被两个 entry 引用时，只生成一个 `graphics::Material`（后端的批次
   靠这一点才成立）。Color/Phong 直译；PBR 是**显式近似**（详见头文件注释），要真 PBR 需要渲染侧的 PBR 通路。
 - **法线不会被发明出来**：来源带了就用，没带就是没有 —— STL 这类只有面法线的格式要在转换前自己补（查看器的打开器
-  就是这么做的，见 `ModelRead.hpp` 的 `ensureSmoothNormals`）。
+  就是这么做的，见 `MeshRead.hpp` 的 `ensureSmoothNormals`）。
 - **坏模型是计数，不是修复**：`SceneBuild` 回报 `geometries` / `skipped_meshes` / `skipped_nodes`；越界索引、
   没有网格的 entry、成环的引用都被跳过并计数，剩下部分照样转换。
 - **它不做的三件事**：不建 `Scene`（根节点归调用方）、不做单位换算（加载选项已经折进根变换）、不配灯（灯属于场景）。

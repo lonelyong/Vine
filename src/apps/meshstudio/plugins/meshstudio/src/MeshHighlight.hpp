@@ -20,9 +20,9 @@
 #include <vine/graphics/StateNode.hpp>
 #include <vine/models/Model.hpp>
 
-#include "ModelPickTool.hpp"
-#include "ModelScene.hpp"
-#include "ModelSelection.hpp"
+#include "MeshPickTool.hpp"
+#include "MeshScene.hpp"
+#include "MeshSelection.hpp"
 
 namespace meshstudio
 {
@@ -35,10 +35,10 @@ namespace meshstudio
  *   placement tables and writes only view-owned materials and overlay nodes. Overlays and bindings never enter the
  *   document or shared mesh buffers.
  */
-struct ModelHighlightContext {
+struct MeshHighlightContext {
     const vn::models::Model* model{ nullptr };
-    const ModelScene*        scene{ nullptr };
-    const ModelSelection*    selection{ nullptr };
+    const MeshScene*        scene{ nullptr };
+    const MeshSelection*    selection{ nullptr };
 };
 
 /**
@@ -54,9 +54,9 @@ struct ModelHighlightContext {
  * - Overlays carry only the position channel, plus normals when the leaf has them, so meshes without normals still
  *   highlight correctly. Triangle selection overlays use the same wrapper, layer bit and depth policy.
  */
-class ModelHighlight {
+class MeshHighlight {
   public:
-    ModelHighlight() = default;
+    MeshHighlight() = default;
 
     /**
      * @brief Restores every leaf material, removes all view overlays and forgets bindings tied to the old scene.
@@ -68,7 +68,7 @@ class ModelHighlight {
      *
      * @param context Current model, scene, selection and node tables; borrowed.
      */
-    void apply(const ModelHighlightContext& context);
+    void apply(const MeshHighlightContext& context);
 
   private:
     /**
@@ -82,7 +82,7 @@ class ModelHighlight {
      * @param material View-owned highlight material/binding.
      * @return true when the overlay was created and attached.
      */
-    bool addOverlay(const ModelHighlightContext& context,
+    bool addOverlay(const MeshHighlightContext& context,
                     const vn::sptr<vn::graphics::Geometry>& leaf,
                     std::uint32_t node,
                     std::vector<std::uint32_t> indices,
@@ -90,14 +90,14 @@ class ModelHighlight {
                     vn::graphics::MaterialBinding material);
 
     /// Appends triangle-selection overlays: one index buffer per placement, sharing the leaf channels.
-    void appendTriangleOverlays(const ModelHighlightContext& context);
+    void appendTriangleOverlays(const MeshHighlightContext& context);
 
     /// Highlights every leaf owned by one model node through the shared binding path.
-    void applyHighlight(const ModelHighlightContext& context, std::uint32_t node);
+    void applyHighlight(const MeshHighlightContext& context, std::uint32_t node);
 
     /// Collects this model node's own leaves (stopping at another model node's scene node).
     static void collectOwnLeaves(vn::graphics::Node& node,
-                                 const std::unordered_set<const vn::graphics::Node*>* model_nodes,
+                                 const MeshScene* scene,
                                  const std::unordered_set<const vn::graphics::Geometry*>& overlay_leaves,
                                  std::vector<vn::sptr<vn::graphics::Geometry>>& out);
 
@@ -111,9 +111,9 @@ class ModelHighlight {
     void setLeafHighlighted(const vn::sptr<vn::graphics::Geometry>& leaf, vn::graphics::MaterialBinding material);
 
     /// Returns the parent group an overlay for @p leaf should attach to.
-    [[nodiscard]] vn::graphics::Group* overlayParent(const ModelHighlightContext& context,
-                                                     const vn::graphics::Geometry* leaf,
-                                                     std::uint32_t node) const;
+    vn::graphics::Group* overlayParent(const MeshHighlightContext& context,
+                                       const vn::graphics::Geometry* leaf,
+                                       std::uint32_t node) const;
 
     /// Returns the shared highlight material, creating it once.
     vn::sptr<vn::graphics::Material> ensureHighlightMaterial();
@@ -124,6 +124,12 @@ class ModelHighlight {
   public:
     /// Polygon offset of an overlay drawing over the base geometry.
     inline static constexpr vn::graphics::PolygonOffset kOverlayDepthOffset{ 1.0F, 1.0F };
+
+    /// Base colour of the highlight surface (warm orange so it reads against the neutral grey mesh material).
+    inline static constexpr vn::Colorf kHighlightColor{ 1.0f, 0.55f, 0.12f, 1.0f };
+
+    /// Roughness of the highlight surface: the shininess 16 this replaced mapped through sqrt(2 / (n + 2)).
+    inline static constexpr float kHighlightRoughness{ 0.333f };
 
   private:
     /// Overlay wrapper nodes created by this view; removal detaches them from their parents.
@@ -140,14 +146,14 @@ class ModelHighlight {
     vn::sptr<vn::graphics::Material> highlight_;
 };
 
-inline void ModelHighlight::clearScene()
+inline void MeshHighlight::clearScene()
 {
     removeHighlight();
     removeOverlays();
     highlight_bindings_.clear();
 }
 
-inline void ModelHighlight::apply(const ModelHighlightContext& context)
+inline void MeshHighlight::apply(const MeshHighlightContext& context)
 {
     removeHighlight();
     removeOverlays();
@@ -162,7 +168,7 @@ inline void ModelHighlight::apply(const ModelHighlightContext& context)
     }
 }
 
-inline void ModelHighlight::removeHighlight()
+inline void MeshHighlight::removeHighlight()
 {
     // Put the original binding back instead of rebuilding an equal one: material is content, the view only swaps it.
     for (auto& [geometry, original] : highlighted_) {
@@ -174,7 +180,7 @@ inline void ModelHighlight::removeHighlight()
     highlighted_leaves_.clear();
 }
 
-inline void ModelHighlight::removeOverlays()
+inline void MeshHighlight::removeOverlays()
 {
     for (const auto& node : overlay_nodes_) {
         auto* group = node != nullptr ? dynamic_cast<vn::graphics::Group*>(node->parent()) : nullptr;
@@ -186,8 +192,8 @@ inline void ModelHighlight::removeOverlays()
     overlay_leaves_.clear();
 }
 
-inline void ModelHighlight::collectOwnLeaves(vn::graphics::Node& node,
-                                             const std::unordered_set<const vn::graphics::Node*>* model_nodes,
+inline void MeshHighlight::collectOwnLeaves(vn::graphics::Node& node,
+                                             const MeshScene* scene,
                                              const std::unordered_set<const vn::graphics::Geometry*>& overlay_leaves,
                                              std::vector<vn::sptr<vn::graphics::Geometry>>& out)
 {
@@ -204,15 +210,15 @@ inline void ModelHighlight::collectOwnLeaves(vn::graphics::Node& node,
                 out.push_back(geometry);
             }
         }
-        else if (model_nodes == nullptr || !model_nodes->contains(child.get())) {
+        else if (scene == nullptr || !scene->isModelNode(child.get())) {
             // A StateNode (or any non-model wrapper) belongs to THIS node; another model node's scene node is a
-            // different part and stops the walk.
-            collectOwnLeaves(*child, model_nodes, overlay_leaves, out);
+            // different model node and stops the walk.
+            collectOwnLeaves(*child, scene, overlay_leaves, out);
         }
     }
 }
 
-inline void ModelHighlight::applyHighlight(const ModelHighlightContext& context, const std::uint32_t node)
+inline void MeshHighlight::applyHighlight(const MeshHighlightContext& context, const std::uint32_t node)
 {
     const vn::sptr<vn::graphics::Node>& scene_node = context.scene->nodeAt(node);
     if (scene_node == nullptr) {
@@ -220,7 +226,7 @@ inline void ModelHighlight::applyHighlight(const ModelHighlightContext& context,
     }
 
     std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
-    collectOwnLeaves(*scene_node, &context.scene->modelNodes(), overlay_leaves_, leaves);
+    collectOwnLeaves(*scene_node, context.scene, overlay_leaves_, leaves);
     // One highlight rule for node and triangle selection: a per-leaf instance preserves the base material's culling
     // and alpha instead of replacing them with a bare highlight asset.
     for (const vn::sptr<vn::graphics::Geometry>& leaf : leaves) {
@@ -228,7 +234,7 @@ inline void ModelHighlight::applyHighlight(const ModelHighlightContext& context,
     }
 }
 
-inline void ModelHighlight::setLeafHighlighted(const vn::sptr<vn::graphics::Geometry>& leaf,
+inline void MeshHighlight::setLeafHighlighted(const vn::sptr<vn::graphics::Geometry>& leaf,
                                                vn::graphics::MaterialBinding material)
 {
     if (leaf == nullptr) {
@@ -241,18 +247,17 @@ inline void ModelHighlight::setLeafHighlighted(const vn::sptr<vn::graphics::Geom
     leaf->setMaterial(std::move(material));
 }
 
-inline vn::sptr<vn::graphics::Material> ModelHighlight::ensureHighlightMaterial()
+inline vn::sptr<vn::graphics::Material> MeshHighlight::ensureHighlightMaterial()
 {
     if (highlight_ == nullptr) {
         highlight_ = vn::make_shared<vn::graphics::Material>();
-        // Roughness from the shininess this highlight used to state (16), by sqrt(2 / (n + 2)).
-        highlight_->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
-        highlight_->setRoughness(0.333f);
+        highlight_->setBaseColor(kHighlightColor);
+        highlight_->setRoughness(kHighlightRoughness);
     }
     return highlight_;
 }
 
-inline vn::graphics::MaterialBinding ModelHighlight::highlightBinding(const vn::graphics::Geometry& leaf)
+inline vn::graphics::MaterialBinding MeshHighlight::highlightBinding(const vn::graphics::Geometry& leaf)
 {
     if (const auto cached = highlight_bindings_.find(&leaf); cached != highlight_bindings_.end()) {
         return cached->second;
@@ -261,8 +266,8 @@ inline vn::graphics::MaterialBinding ModelHighlight::highlightBinding(const vn::
     vn::graphics::MaterialBinding        binding;
     if (const auto asset = original.asset(); asset != nullptr) {
         auto instance = vn::make_shared<vn::graphics::MaterialInstance>(asset);
-        instance->setBaseColor(vn::Colorf(1.0f, 0.55f, 0.12f, 1.0f));
-        instance->setRoughness(0.333f);
+        instance->setBaseColor(kHighlightColor);
+        instance->setRoughness(kHighlightRoughness);
         binding = vn::graphics::MaterialBinding(std::move(instance));
     }
     else {
@@ -272,7 +277,7 @@ inline vn::graphics::MaterialBinding ModelHighlight::highlightBinding(const vn::
     return binding;
 }
 
-inline vn::graphics::Group* ModelHighlight::overlayParent(const ModelHighlightContext& context,
+inline vn::graphics::Group* MeshHighlight::overlayParent(const MeshHighlightContext& context,
                                                           const vn::graphics::Geometry* leaf,
                                                           const std::uint32_t node) const
 {
@@ -287,7 +292,7 @@ inline vn::graphics::Group* ModelHighlight::overlayParent(const ModelHighlightCo
     return scene_node != nullptr ? dynamic_cast<vn::graphics::Group*>(scene_node.get()) : nullptr;
 }
 
-inline bool ModelHighlight::addOverlay(const ModelHighlightContext& context,
+inline bool MeshHighlight::addOverlay(const MeshHighlightContext& context,
                                        const vn::sptr<vn::graphics::Geometry>& leaf,
                                        const std::uint32_t node,
                                        std::vector<std::uint32_t> indices,
@@ -324,7 +329,7 @@ inline bool ModelHighlight::addOverlay(const ModelHighlightContext& context,
     overlay->setMaterial(std::move(material));
 
     auto state = vn::make_shared<vn::graphics::StateNode>();
-    state->setLayers(ModelPickTool::kOverlayLayer);
+    state->setLayers(MeshPickTool::kOverlayLayer);
     state->setPolygonOffset(kOverlayDepthOffset);
     state->addChild(overlay);
 
@@ -334,7 +339,7 @@ inline bool ModelHighlight::addOverlay(const ModelHighlightContext& context,
     return true;
 }
 
-inline void ModelHighlight::appendTriangleOverlays(const ModelHighlightContext& context)
+inline void MeshHighlight::appendTriangleOverlays(const MeshHighlightContext& context)
 {
     const std::span<const kit::TriangleRef> selected = context.selection->selectedTriangles();
     if (selected.empty() || context.model == nullptr || context.scene == nullptr) {
@@ -346,7 +351,7 @@ inline void ModelHighlight::appendTriangleOverlays(const ModelHighlightContext& 
         by_entry[ref.entry].push_back(ref.triangle);
     }
 
-    for (const ModelPlacement& placement : context.scene->placements()) {
+    for (const MeshPlacement& placement : context.scene->placements()) {
         const auto found = by_entry.find(placement.entry);
         if (found == by_entry.end() || placement.entry >= context.model->meshes().size()) {
             continue;

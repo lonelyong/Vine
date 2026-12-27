@@ -8,16 +8,16 @@ namespace meshstudio
 {
 
 /**
- * @brief Re-reads the current model document's source and installs the model it produced.
+ * @brief Re-reads the current mesh document's source and installs the model it produced.
  *
  * @details
  * - It acts on the document the dispatch resolved and on that document's recorded source (`Document::source()`),
  *   never on a path parameter: "reload" means "read where this content came from", so the target names both the
  *   document and the file (`meshstudio-reload.md` 2.6 / `C1`).
- * - Availability is "a model document", not "a dirty one": a clean document still reloads, because the file may have
+ * - Availability is "a mesh document", not "a dirty one": a clean document still reloads, because the file may have
  *   changed outside the application (`N5`). A document with no source - one opened from memory - answers
  *   `NotApplicable` and says so.
- * - It reads first and installs second (`readModelFile()`, then `ModelDocument::adoptSourceModel()`), so a failed
+ * - It reads first and installs second (`readMeshFormatPayload()`, then `MeshDocument::adoptSourceModel()`), so a failed
  *   read leaves the model, the dirty flag and the source exactly as they were (`C3`).
  * - It is `LongRunning`, like the shell's open flow: the format `read` is the slow half, so it runs on a worker
  *   while the bar reports and offers cancel, and the model is installed back on the application thread. The worker

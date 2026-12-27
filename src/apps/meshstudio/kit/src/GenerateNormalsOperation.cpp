@@ -5,7 +5,7 @@
 namespace meshstudio::kit
 {
 
-GenerateNormalsOperation::GenerateNormalsOperation(const NormalsOptions& options) noexcept
+GenerateNormalsOperation::GenerateNormalsOperation(const GenerateNormalsOptions& options) noexcept
     : options_(options)
 {
 }

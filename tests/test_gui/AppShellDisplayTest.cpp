@@ -35,10 +35,10 @@
 #include <vine/graphics/ShadingPath.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
-#include "ModelDocument.hpp"
-#include "ModelDocumentOpeners.hpp"
-#include "ModelRenderView.hpp"
-#include "TestModelData.hpp"
+#include "MeshDocument.hpp"
+#include "MeshDocumentOpeners.hpp"
+#include "MeshRenderView.hpp"
+#include "TestMeshData.hpp"
 #include "commands/ShadingModeCommands.hpp"
 
 // The commands are declared with VN_DECLARE_COMMAND, whose registrars queue into the calling MODULE's queue. A plugin
@@ -50,42 +50,30 @@ VN_DEFINE_MODULE_COMMAND_QUEUE()
 namespace
 {
 
-/**
- * @brief The payload this case opens a model with; its opener goes through the product's one document door.
- */
-struct DisplayMeshPayload : public vn::Object {
-    VN_OBJECT_META_DECL;
-
-    vn::String                                  name;
-    vn::sptr<vn::models::TriangleMesh> mesh;
-};
-
-VN_OBJECT_META_IMPL(DisplayMeshPayload, vn::Object)
-
-constexpr const char8_t* kModelType = meshstudio::ModelDocument::kTypeId;
+constexpr const char8_t* kMeshType = meshstudio::MeshDocument::kTypeId;
 
 bool registerModelType(vn::appfw::DocumentManager& documents)
 {
     vn::appfw::DocumentTypeRegistration registration;
-    registration.type_id = kModelType;
+    registration.type_id = kMeshType;
     return documents.registerType(registration);
 }
 
 bool registerModelOpener(vn::appfw::DocumentManager& documents)
 {
-    return documents.registerOpener<DisplayMeshPayload>({
-      .type_id = kModelType,
-      .open    = [](const DisplayMeshPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          return meshstudio::openModelDocument(payload.name, {}, meshstudio::singleMeshModel(payload.name, payload.mesh));
+    return documents.registerOpener<meshstudio::kit::MeshDocumentPayload>({
+      .type_id = kMeshType,
+      .open    = [](const meshstudio::kit::MeshDocumentPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return meshstudio::openMeshDocumentPayload(payload);
       },
     });
 }
 
 vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String name, vn::sptr<vn::models::TriangleMesh> mesh)
 {
-    DisplayMeshPayload payload;
-    payload.name = std::move(name);
-    payload.mesh = std::move(mesh);
+    meshstudio::kit::MeshDocumentPayload payload;
+    payload.display_name = name;
+    payload.model        = meshstudio::singleMeshModel(name, std::move(mesh));
 
     vn::appfw::Document* document = documents.open(&payload);
     if (document != nullptr) {
@@ -95,7 +83,7 @@ vn::appfw::Document* openModel(vn::appfw::DocumentManager& documents, vn::String
 }
 
 /**
- * @brief A document whose view has NO 3D area: the type is deliberately not "model", and the view is a plain DocumentView.
+ * @brief A document whose view has NO 3D area: the type is deliberately not "mesh", and the view is a plain DocumentView.
  */
 class PlainDocument : public vn::appfw::Document {
   public:
@@ -157,11 +145,11 @@ TEST(AppShellDisplayTest, AShadingCommandDrivesTheTargetViews3DArea)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
 
     // Open and show a model: the host shows it, the view activates, and it becomes the window's current view.
     ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
-    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
@@ -278,10 +266,10 @@ TEST(AppShellDisplayTest, ARecipeButtonIsGreyedWhileTheHostOwnsThePicture)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
 
     ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
-    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
@@ -369,10 +357,10 @@ TEST(AppShellDisplayTest, ThePipelineAndItsFeaturesAreSeparateSwitches)
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
 
     ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
-    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);
@@ -478,10 +466,10 @@ TEST(AppShellDisplayTest, TheBackfaceCullingCommandTogglesTheStyleAndNeverRebuil
 
     ASSERT_TRUE(registerModelType(documents));
     ASSERT_TRUE(registerModelOpener(documents));
-    ASSERT_TRUE(views.registerView(kModelType, meshstudio::createRenderView));
+    ASSERT_TRUE(views.registerView(kMeshType, meshstudio::createRenderView));
 
     ASSERT_NE(openModel(documents, u8"cube", meshstudio::makeBoxMesh()), nullptr);
-    auto* view = dynamic_cast<meshstudio::ModelRenderView*>(host.currentView());
+    auto* view = dynamic_cast<meshstudio::MeshRenderView*>(host.currentView());
     ASSERT_NE(view, nullptr);
     auto*      control = view->renderControl();
     ASSERT_NE(control, nullptr);

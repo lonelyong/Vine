@@ -7,91 +7,44 @@
 #include <vine/String.hpp>
 #include <vine/appfw/ContentDocument.hpp>
 #include <vine/appfw/Document.hpp>
-#include <vine/models/MixedMesh.hpp>
 #include <vine/models/Model.hpp>
-#include <vine/models/QuadMesh.hpp>
-#include <vine/models/TriangleMesh.hpp>
 
 namespace meshstudio
 {
 
 /**
- * @brief The triangles one mesh draws, whatever its face layout.
+ * @brief The MeshStudio document: one parsed generic model plus the identity that says where it came from.
  *
  * @details
- * - A triangle mesh answers its own count; a quad or mixed mesh is triangulated first (the same conversion the
- *   renderer and the exporter apply), because "triangles" is the number the panel and the size readout mean.
- * - One implementation: `ModelDocument`'s totals and the structure panel's per-part row both call this, so a new
- *   face layout changes one place.
- *
- * @param mesh Mesh to count; borrowed.
- * @return The triangle count, 0 for a mesh with no face layout.
- */
-inline std::size_t meshTriangleCount(const vn::models::Mesh& mesh)
-{
-    if (const auto* triangle = vn::obj_cast<vn::models::TriangleMesh>(&mesh)) {
-        return triangle->triangleCount();
-    }
-    if (const auto* quad = vn::obj_cast<vn::models::QuadMesh>(&mesh)) {
-        return quad->toTriangleMesh()->triangleCount();
-    }
-    if (const auto* mixed = vn::obj_cast<vn::models::MixedMesh>(&mesh)) {
-        return mixed->toTriangleMesh()->triangleCount();
-    }
-    return 0;
-}
-
-/**
- * @brief The Mesh Studio document: one parsed generic model plus the identity that says where it came from.
- *
- * @details
- * - The document owns data only and never touches rendering: a view is its consumer and is created by the host
+ * - The document owns content only and never touches rendering: a view is its consumer and is created by the host
  *   after the window is ready (`appfw-document-model.md` 3.1.5). The opener turns a payload into this object.
  * - It holds `models::Model` rather than a flattened mesh because structure is part of the model (node transforms,
- *   multiple parts, per-part materials); flattening is the view's decision, not the document's. An in-memory mesh
- *   payload is wrapped as a single-node model by `singleMeshModel()`, so every payload has one shape here and
- *   `openModelDocument()` is the one document door.
- * - Its type id is `"model"` (`kTypeId`): MeshStudio has one document type for its mesh formats and in-memory
- *   payloads. B-rep files are a separate document type owned by BrepStudio.
- * - The source (`Document::source()`) is written by the opener at construction. The document stores it but does not
- *   interpret it; reload and future save follow the same source, so the document holds no second pristine copy of
- *   the model (`meshstudio-reload.md` 2.2).
+ *   multiple nodes, entries pairing a mesh with its material); flattening is the view's decision, not the document's.
+ *   The vocabulary is the model's own: a **node** is one structural part/placement, an **entry** is one mesh plus its
+ *   material, and a **triangle** is an entry-local ordinal. No "part" alias is used for either.
+ * - Its type id is `"mesh"` (`kTypeId`): MeshStudio owns the mesh document type and its meshio formats. B-rep files
+ *   are a separate document type owned by BrepStudio.
+ * - The source (`Document::source()`) is recorded by the framework when a format opens the document; the document
+ *   stores it but does not interpret it. Reload and save follow the same source, so the document holds no second
+ *   pristine copy of the model (`meshstudio-reload.md` 2.2).
  */
-class ModelDocument : public vn::appfw::ContentDocument {
+class MeshDocument : public vn::appfw::ContentDocument {
   public:
     /// The type id used for registration, `typeId()`, and panel recognition.
-    static constexpr const char8_t* kTypeId = u8"model";
+    static constexpr const char8_t* kTypeId = u8"mesh";
 
   public:
     /**
-     * @brief Builds a model document around a structured model.
+     * @brief Builds a mesh document around a structured model.
      *
      * @param name  Display name shown by panels and tabs.
      * @param model Parsed model; may be null (an empty document with zero counts).
      */
-    ModelDocument(vn::String name, vn::sptr<vn::models::Model> model)
+    MeshDocument(vn::String name, vn::sptr<vn::models::Model> model)
       : name_(std::move(name))
       , model_(std::move(model))
     {
         recount();
-    }
-
-    /**
-     * @brief Builds a model document read from a source.
-     *
-     * @details
-     * - The source is the framework value (scheme plus address); the opener knows where the content came from and
-     *   writes that source, while the document only stores it. It is the single answer for reload and save; export
-     *   and edits do not change it (`meshstudio-reload.md` 2.2 / C4).
-     *
-     * @param name   Display name (the file name for a file open).
-     * @param source Content source; an invalid source means no origin.
-     * @param model  Parsed model; may be null.
-     */
-    ModelDocument(vn::String name, vn::appfw::DocumentSource source, vn::sptr<vn::models::Model> model)
-      : ModelDocument(std::move(name), std::move(model))
-    {
-        setSource(std::move(source));
     }
 
   public:
@@ -129,6 +82,9 @@ class ModelDocument : public vn::appfw::ContentDocument {
     /**
      * @brief Returns the vertex total across all mesh entries.
      *
+     * @details
+     * - Counts each entry once, whether or not several nodes reference it; this is the model's stored channel total.
+     *
      * @return Vertex count; 0 for an empty document.
      */
     std::size_t vertexCount() const
@@ -137,7 +93,11 @@ class ModelDocument : public vn::appfw::ContentDocument {
     }
 
     /**
-     * @brief Returns the triangle total across all triangle-bearing entries.
+     * @brief Returns the triangle total across all mesh entries.
+     *
+     * @details
+     * - Counts each entry once, whether or not several nodes reference it; quad and mixed meshes answer through the
+     *   one `Mesh::triangleCount()` rule.
      *
      * @return Triangle count; 0 for an empty document.
      */
@@ -147,17 +107,17 @@ class ModelDocument : public vn::appfw::ContentDocument {
     }
 
     /**
-     * @brief Returns the part count, one per mesh entry.
+     * @brief Returns the mesh-entry count, one per non-null entry.
      *
      * @details
-     * - A topology-free model counts entries: two nodes referencing one shared entry count one part. Entries with a
-     *   null mesh are skipped.
+     * - An entry is a mesh plus its material, not a structural part: two nodes referencing one shared entry count
+     *   one mesh. Entries with a null mesh are skipped.
      *
-     * @return Part count; 0 for an empty document.
+     * @return Mesh count; 0 for an empty document.
      */
-    std::size_t partCount() const
+    std::size_t meshCount() const
     {
-        return parts_;
+        return meshes_;
     }
 
     /**
@@ -204,7 +164,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
     }
 
     /**
-     * @brief Replaces the model and announce the replacement through `commitChange()`.
+     * @brief Replaces the model and announces the replacement through `commitChange()`.
      *
      * @param model New model; may be null (an empty model).
      */
@@ -236,7 +196,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
     {
         vertices_  = 0;
         triangles_ = 0;
-        parts_     = 0;
+        meshes_    = 0;
         if (model_ == nullptr) {
             return;
         }
@@ -244,10 +204,10 @@ class ModelDocument : public vn::appfw::ContentDocument {
             if (entry.mesh == nullptr) {
                 continue;
             }
-            ++parts_;
+            ++meshes_;
             if (const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get())) {
                 vertices_ += mesh->vertexCount();
-                triangles_ += meshTriangleCount(*mesh);
+                triangles_ += mesh->triangleCount();
             }
         }
     }
@@ -257,7 +217,7 @@ class ModelDocument : public vn::appfw::ContentDocument {
     vn::sptr<vn::models::Model> model_;
     std::size_t                 vertices_{ 0 };
     std::size_t                 triangles_{ 0 };
-    std::size_t                 parts_{ 0 };
+    std::size_t                 meshes_{ 0 };
 };
 
 } // namespace meshstudio

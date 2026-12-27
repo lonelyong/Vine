@@ -109,7 +109,8 @@ OperationResult convert(const ConvertOptions& options, vn::progress::ProgressRan
         return result;
     }
 
-    result.ok = true;
+    result.ok      = true;
+    result.changed = true;
     return result;
 }
 

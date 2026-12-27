@@ -10,10 +10,10 @@ namespace meshstudio
 {
 
 /**
- * @brief Frames the part the view has selected (`frame_selection`).
+ * @brief Frames the node the view has selected (`frame_selection`).
  *
  * @details
- * - The selection is VIEW state addressed by model index (`ModelRenderView::selectedNode()`), so this command
+ * - The selection is VIEW state addressed by model index (`MeshRenderView::selectedNode()`), so this command
  *   declares `needs_view` and reads the view the dispatch resolved - never the document. It refuses with
  *   `NotApplicable` when the target view is not a model view, or when nothing is selected.
  * - The framing rule itself belongs to the manipulator (`OrbitCameraManipulator::fitToBox`); this command only

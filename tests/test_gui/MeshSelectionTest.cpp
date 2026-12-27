@@ -6,7 +6,7 @@
 
 #include <vine/appfw/Selection.hpp>
 
-#include "ModelSelection.hpp"
+#include "MeshSelection.hpp"
 
 namespace
 {
@@ -15,10 +15,10 @@ using namespace meshstudio;
 
 } // namespace
 
-TEST(ModelSelectionTest, PartAndTriangleDomainsStayExclusive)
+TEST(MeshSelectionTest, NodeAndTriangleDomainsStayExclusive)
 {
-    ModelSelection selection;
-    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Part);
+    MeshSelection selection;
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Node);
 
     const SelectionChange node_selected = selection.selectNode(0u);
     EXPECT_TRUE(hasNodeSelectionChange(node_selected));
@@ -47,12 +47,12 @@ TEST(ModelSelectionTest, PartAndTriangleDomainsStayExclusive)
     (void)selection.selectTriangle(0u, 5u, SelectionMode::Toggle);
     EXPECT_EQ(selection.selectedTriangles().size(), 1u);
 
-    // Selecting a node clears the triangle set and makes Part active again.
+    // Selecting a node clears the triangle set and makes Node active again.
     const SelectionChange node_again = selection.selectNode(1u);
     EXPECT_TRUE(hasNodeSelectionChange(node_again));
     EXPECT_TRUE(node_again.activeDomainChanged());
     EXPECT_TRUE(hasTriangleSelectionChange(node_again));
-    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Part);
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Node);
     EXPECT_EQ(selection.selectedNode(), std::optional<std::uint32_t>(1u));
     EXPECT_TRUE(selection.selectedTriangles().empty());
 
@@ -66,22 +66,22 @@ TEST(ModelSelectionTest, PartAndTriangleDomainsStayExclusive)
     EXPECT_EQ(selection.activeDomain(), SelectionDomain::Triangle);
 }
 
-TEST(ModelSelectionTest, RemoveIsPureAndTheTriangleChordKeepsTheActiveDomain)
+TEST(MeshSelectionTest, RemoveIsPureAndTheTriangleChordKeepsTheActiveDomain)
 {
-    ModelSelection selection;
+    MeshSelection selection;
 
-    // Remove of an absent triangle reports no change and keeps Part active.
+    // Remove of an absent triangle reports no change and keeps Node active.
     const SelectionChange remove_absent = selection.selectTriangle(0u, 7u, SelectionMode::Remove);
     EXPECT_FALSE(remove_absent.any());
-    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Part);
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Node);
 
-    // A Part-mode Ctrl-click chord clears the node selection, edits the triangle set and keeps Part active.
+    // A Part-mode Ctrl-click chord clears the node selection, edits the triangle set and keeps Node active.
     selection.selectNode(0u);
     const SelectionChange chord = selection.selectTriangleChord(0u, 4u, SelectionMode::Toggle);
     EXPECT_FALSE(chord.activeDomainChanged());
     EXPECT_TRUE(hasNodeSelectionChange(chord));
     EXPECT_TRUE(hasTriangleSelectionChange(chord));
-    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Part);
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Node);
     EXPECT_FALSE(selection.selectedNode().has_value());
     EXPECT_EQ(selection.selectedTriangles().size(), 1u);
 
@@ -95,6 +95,6 @@ TEST(ModelSelectionTest, RemoveIsPureAndTheTriangleChordKeepsTheActiveDomain)
     EXPECT_FALSE(remove_chord.activeDomainChanged());
     EXPECT_FALSE(hasNodeSelectionChange(remove_chord));
     EXPECT_TRUE(hasTriangleSelectionChange(remove_chord));
-    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Part);
+    EXPECT_EQ(selection.activeDomain(), SelectionDomain::Node);
     EXPECT_EQ(selection.selectedTriangles().size(), 1u);
 }

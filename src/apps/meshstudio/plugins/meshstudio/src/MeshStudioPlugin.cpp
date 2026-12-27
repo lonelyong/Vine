@@ -7,7 +7,7 @@
 
 #include <QFile>
 
-#include <meshstudio/kit/ModelDocumentPayload.hpp>
+#include <meshstudio/kit/MeshDocumentPayload.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandManager.hpp>
 #include <vine/appfw/Document.hpp>
@@ -15,11 +15,10 @@
 #include <vine/appfw/PluginLoadContext.hpp>
 #include <vine/appfw/StartupProgress.hpp>
 #include <vine/appfw/Translation.hpp>
-#include <vine/appfw/gui/DockPanel.hpp>
-#include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/DocumentViewRegistry.hpp>
-#include <vine/appfw/gui/GuiApplication.hpp>
 #include <vine/appfw/gui/GuiOptions.hpp>
+#include <vine/appfw/gui/GuiApplication.hpp>
+#include <vine/appfw/gui/DockPanelManager.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/plugin_export.hpp>
 #include <vine/async/DetachedTask.hpp>
@@ -28,14 +27,14 @@
 #include <vine/meshio/MeshFormat.hpp>
 
 #include "LaunchedFiles.hpp"
+#include "MeshDocument.hpp"
+#include "MeshDocumentOpeners.hpp"
+#include "MeshInfoPanel.hpp"
+#include "MeshRenderView.hpp"
+#include "MeshStructurePanel.hpp"
 #include "MeshStudioBackstage.hpp"
 #include "MeshStudioRibbon.hpp"
-#include "ModelDocument.hpp"
-#include "ModelDocumentOpeners.hpp"
-#include "ModelInfoPanel.hpp"
-#include "ModelPayloads.hpp"
-#include "ModelRenderView.hpp"
-#include "ModelStructurePanel.hpp"
+#include "MeshRead.hpp"
 
 namespace meshstudio
 {
@@ -44,7 +43,7 @@ namespace
 {
 
 /**
- * @brief The text of one of this product's resource SVG files (a document type's inline-SVG icon).
+ * @brief Reads one of this product's SVG resource files (a document type's inline-SVG icon).
  *
  * @param path Qt resource path.
  * @return The SVG text, or an empty string when the resource is missing.
@@ -61,11 +60,9 @@ vn::String resourceSvg(const QString& path)
 
 } // namespace
 
-/// Dock-panel identities are looked up by `DockPanelManager::findPanel()` and are the slot a persisted layout would
-/// key on, so they carry the product id like the ribbon tab and the Backstage provider: two products' panels cannot
-/// land in one slot (apps-product-template.md 2.11).
-constexpr const char8_t* kModelInfoPanelId      = u8"meshstudio.dock.model_info";
-constexpr const char8_t* kModelStructurePanelId = u8"meshstudio.dock.model_structure";
+/// Dock-panel identities keyed by `DockPanelManager::findPanel()` and persisted layout slots; they carry the product id.
+constexpr const char8_t* kMeshInfoPanelId      = u8"meshstudio.dock.info";
+constexpr const char8_t* kMeshStructurePanelId = u8"meshstudio.dock.structure";
 
 MeshStudioPlugin::MeshStudioPlugin() = default;
 
@@ -83,20 +80,15 @@ vn::async::Task<void> MeshStudioPlugin::load(vn::appfw::PluginLoadContext* conte
     }
 
     // A capability is a fact about the process, not a test on the objects it happened to build
-    // (appfw-app-hosts.md 2.4). The document surface and the commands exist in every host; a view, a panel, a ribbon
-    // tab and a Backstage page need widgets, and the view additionally needs a render backend because it builds its
-    // own RenderControl. A console run therefore registers the same commands and reaches them through CommandManager.
+    // (appfw-app-hosts.md 2.4). The document surface and commands exist in every host; the view additionally
+    // needs a render backend, and panels/ribbon/Backstage need widgets.
     if (app->hasCapability(vn::appfw::HostCapability::Widgets)) {
         if (app->hasCapability(vn::appfw::HostCapability::Render)) {
             registerView(*app);
         }
-        // The window is resolved once, here, and handed to the contributions: an installer that looked it up again
-        // would depend on ambient state instead of on the window this load found (apps-product-template.md 2.11).
-        // A widget-capable host with no current window yet (a test, an early load) installs no widget contribution.
         if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
             installGuiContributions(*app, *wnd);
         }
-        // The files this process was launched with are opened once the boot is over (see subscribeLaunchedFiles).
         subscribeLaunchedFiles(*app);
     }
 
@@ -107,8 +99,8 @@ void MeshStudioPlugin::unload(vn::appfw::PluginLoadContext* context)
 {
     static_cast<void>(context);
 
-    // The boot notification is one shot, but a reloaded plugin must add its own instead of leaving a connection that
-    // names this instance's state.
+    // The boot notification is one shot, but a reloaded plugin must add its own instead of leaving a connection
+    // that names this instance's state.
     boot_finished_.disconnect();
 
     if (auto* wnd = vn::appfw::gui::MainWindow::current(); wnd != nullptr) {
@@ -132,8 +124,8 @@ void MeshStudioPlugin::subscribeLaunchedFiles(vn::appfw::Application& app)
             return;
         }
 
-        // Detached on purpose: this handler runs from the boot driver, the application is already serving, and the
-        // files are opened by their own coroutine (one `open_document` per file, with the command's progress
+        // Detached on purpose: this handler runs from the boot driver, the application is already serving, and
+        // the files are opened by their own coroutine (one `open_document` per file, with the command's progress
         // and cancel) rather than by holding the boot open.
         [](vn::appfw::Application& app, std::vector<std::filesystem::path> files) -> vn::async::DetachedTask {
             co_await openLaunchedFiles(app, files);
@@ -143,21 +135,17 @@ void MeshStudioPlugin::subscribeLaunchedFiles(vn::appfw::Application& app)
 
 void MeshStudioPlugin::registerView(vn::appfw::Application& app)
 {
-    // 视图注册表只有 GUI 宿主才有（视图就是 UIElement）：无头运行里根本没有"中央区显示什么"这件事。
     auto* gui_app = dynamic_cast<vn::appfw::gui::GuiApplication*>(&app);
     if (gui_app == nullptr) {
         return;
     }
-
     auto* views = gui_app->viewRegistry();
     if (views == nullptr) {
         return;
     }
 
-    // 一类型一份视图：`"model"` 的**渲染方式**登记在这里（视图就是渲染器，见 ModelRenderView），
-    // 谁来登记不受限制（可以是拥有这个类型的插件，也可以不是）。
-    if (!views->registerView(ModelDocument::kTypeId, &createRenderView)) {
-        VN_LOGW("meshstudio: the view for '{}' was not registered (taken, or empty id)", "model");
+    if (!views->registerView(MeshDocument::kTypeId, &createRenderView)) {
+        VN_LOGW("meshstudio: the view for '{}' was not registered (taken, or empty id)", "mesh");
     }
 }
 
@@ -169,80 +157,51 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
     }
 
     vn::appfw::DocumentTypeRegistration registration;
-    registration.type_id      = ModelDocument::kTypeId;
-    registration.display_name = vn::appfw::translate("meshstudio", "Model");
-    registration.description  = vn::appfw::translate("meshstudio", "Mesh Studio document: a parsed mesh");
-    // 没有 create 工厂是**合法**的：模型只能从载荷打开（can_create == false，面板会如实说"否（只能打开）"）。
+    registration.type_id      = MeshDocument::kTypeId;
+    registration.display_name = vn::appfw::translate("meshstudio", "Mesh");
+    registration.description  = vn::appfw::translate("meshstudio", "Mesh document: a parsed mesh");
     registration.icon         = resourceSvg(QStringLiteral(":/meshstudio/icons/open.svg"));
-    // The type's content payload: a format's write receives this (never the ModelDocument). The kit's payload is the
+    // The type's content payload: a format's write receives this (never the MeshDocument). The kit's payload is the
     // one value both directions share (`meshstudio.md` 2.20). It carries the generic model alone; MeshStudio's
     // document is mesh-only.
-    registration.content      = [](const vn::appfw::Document& document) -> std::unique_ptr<vn::Object> {
-        const auto* model_document = dynamic_cast<const ModelDocument*>(&document);
-        if (model_document == nullptr || model_document->model() == nullptr) {
+    registration.content = [](const vn::appfw::Document& document) -> std::unique_ptr<vn::Object> {
+        const auto* mesh = dynamic_cast<const MeshDocument*>(&document);
+        if (mesh == nullptr || mesh->model() == nullptr) {
             return nullptr;
         }
-        auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
-        payload->display_name = model_document->title();
-        payload->model        = model_document->sharedModel();
+        auto payload          = std::make_unique<meshstudio::kit::MeshDocumentPayload>();
+        payload->display_name = mesh->title();
+        payload->model        = mesh->sharedModel();
         return payload;
     };
     documents->registerType(registration);
 
-    documents->registerOpener<MeshPayload>({
-      .type_id = ModelDocument::kTypeId,
-      .open    = [](const MeshPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          // 怎么读、补不补法线，都在这里（header-only，所以用例可以直接拿同一段代码验）。
-          return openMeshPayload(payload);
-      },
-      // A memory payload is not a location, so the document it builds records no source and cannot be reloaded
-      // (`meshstudio-reload.md` 3.3).
-    });
-
-    documents->registerOpener<MeshFilePayload>({
-      .type_id = ModelDocument::kTypeId,
-      .open    = [](const MeshFilePayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          // 怎么读、用什么选项读，都在这里（header-only，所以用例可以直接拿同一段代码验）。
-          return openMeshFilePayload(payload);
+    // The ONE payload opener: a plugin hands over a Model through MeshDocumentPayload and gets the ordinary mesh
+    // document; the opener applies the viewer acceptance rule and builds the document with no source.
+    documents->registerOpener<meshstudio::kit::MeshDocumentPayload>({
+      .type_id = MeshDocument::kTypeId,
+      .open    = [](const meshstudio::kit::MeshDocumentPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return openMeshDocumentPayload(payload);
       },
     });
 
-    documents->registerOpener<LoadedModelPayload>({
-      .type_id = ModelDocument::kTypeId,
-      .open    = [](const LoadedModelPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          // The half that reads already happened on a worker; this opener only turns the result into a document, so
-          // the document door stays one door.
-          return openLoadedModelPayload(payload);
-      },
-      // The payload carries whatever source its producer read from; this opener copies it into the document.
-    });
-
-    // The kit's payload is the public creation entry and the type's content payload: a plugin opens a Model through
-    // it, and a format's read returns it.
-    documents->registerOpener<meshstudio::kit::ModelDocumentPayload>({
-      .type_id = ModelDocument::kTypeId,
-      .open    = [](const meshstudio::kit::ModelDocumentPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
-          return openModelDocumentPayload(payload);
-      },
-    });
-
-    // The meshio formats, registered through the one format registry: read -> readModelFile() -> ModelDocumentPayload;
+    // The meshio formats, registered through the one format registry: read -> readMeshFile() -> MeshDocumentPayload;
     // write -> kit::exportModel() over the content payload. A format the registry holds reaches the shell's open
     // flow, the Open/Save pages and the save-as flow without a product command (`appfw-document-model.md` 2.12).
     for (const vn::meshio::MeshFormat mesh_format : vn::meshio::allFormats()) {
         const vn::meshio::MeshFormatInfo& info = vn::meshio::formatInfo(mesh_format);
         const std::string_view            extension(info.extension);
         vn::appfw::DocumentFormatRegistration format;
-        format.type_id = ModelDocument::kTypeId;
+        format.type_id = MeshDocument::kTypeId;
         format.name    = vn::String::fromUtf8(vn::meshio::formatName(mesh_format));
         if (extension.size() > 1 && extension.front() == '.') {
             format.extensions.push_back(vn::String::fromUtf8(extension.substr(1)));
         }
         format.read = [](const vn::appfw::DocumentSource& source, vn::progress::ProgressRange progress) -> std::unique_ptr<vn::Object> {
-            return readModelFormatPayload(source, std::move(progress));
+            return readMeshFormatPayload(source, std::move(progress));
         };
         format.write = [mesh_format](const vn::Object& content, const vn::appfw::DocumentSource& source) -> bool {
-            const auto* payload = vn::obj_cast<meshstudio::kit::ModelDocumentPayload>(&content);
+            const auto* payload = vn::obj_cast<meshstudio::kit::MeshDocumentPayload>(&content);
             if (payload == nullptr || payload->model == nullptr || !vn::appfw::isFileSource(source)) {
                 return false;
             }
@@ -254,7 +213,7 @@ void MeshStudioPlugin::registerDocumentSurface(vn::appfw::Application& app)
             return true;
         };
         if (!documents->registerFormat(format)) {
-            VN_LOGW("meshstudio: the '{}' format for 'model' was not registered", format.name.as_std_str());
+            VN_LOGW("meshstudio: the '{}' format for 'mesh' was not registered", format.name.as_std_str());
         }
     }
 
@@ -267,8 +226,8 @@ void MeshStudioPlugin::installGuiContributions(vn::appfw::Application& app, vn::
     // The product's whole widget contribution, in one place: two docking panels, one ribbon tab and the file pages.
     // The order is not arbitrary - the ribbon and the pages bind command names, and the commands were registered with
     // the document surface above, before this runs (apps-product-template.md 2.11).
-    installModelInfoPanel(app, window);
-    installModelStructurePanel(app, window);
+    installMeshInfoPanel(app, window);
+    installMeshStructurePanel(app, window);
     installRibbon(app, window);
     installBackstage(app, window);
 }
@@ -286,7 +245,7 @@ void MeshStudioPlugin::installBackstage(vn::appfw::Application& app, vn::appfw::
     backstage_pages_ = installMeshStudioBackstage(window, app.commandPolicy());
 }
 
-void MeshStudioPlugin::installModelInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+void MeshStudioPlugin::installMeshInfoPanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
     auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
@@ -294,22 +253,21 @@ void MeshStudioPlugin::installModelInfoPanel(vn::appfw::Application& app, vn::ap
         return;
     }
 
-    auto* panel = new ModelInfoPanel();
+    auto* panel = new MeshInfoPanel();
     // The id is claimed by the registration itself: a duplicate is refused, and the panel cannot be renamed afterwards
     // (DockPanel::setId), so the identity findById() answers is the one registration was given.
-    if (docks->createPanel(kModelInfoPanelId, vn::appfw::translate("meshstudio", "Model information"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
-        // 没挂上就自己删：dock 面板接管内容所有权（DockPanel::setContent），没接管就不能留一个没人拥有的控件。
+    if (docks->createPanel(kMeshInfoPanelId, vn::appfw::translate("meshstudio", "Information"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
+        // If docking did not take ownership, delete the panel rather than leak an unowned widget.
         delete panel;
         return;
     }
 
-    // 挂上之后再接线：面板跟着**当前文档**走，它自己听事件（"面板自己的内容自己听"）。
     if (auto* documents = app.documentManager(); documents != nullptr) {
         panel->followDocumentManager(*documents);
     }
 }
 
-void MeshStudioPlugin::installModelStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
+void MeshStudioPlugin::installMeshStructurePanel(vn::appfw::Application& app, vn::appfw::gui::MainWindow& window)
 {
     auto* docks = window.dockPanelManager();
     if (docks == nullptr) {
@@ -322,31 +280,32 @@ void MeshStudioPlugin::installModelStructurePanel(vn::appfw::Application& app, v
         return;
     }
 
-    auto* panel = new ModelStructurePanel();
-    if (docks->createPanel(kModelStructurePanelId, vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
-        delete panel; // 没接管就不能留一个没人拥有的控件（见 installModelInfoPanel）。
+    auto* panel = new MeshStructurePanel();
+    if (docks->createPanel(kMeshStructurePanelId, vn::appfw::translate("meshstudio", "Structure"), panel, vn::appfw::gui::DockAreas::Right) == nullptr) {
+        delete panel; // Not adopted means no owner remains (see installMeshInfoPanel).
         return;
     }
 
-    // 面板从窗口找回当前文档的视图：选择与显隐是视图状态，面板只是读写它（见 ModelStructurePanel）。
+    // The panel finds the current document's view through the window: selection and visibility are view state.
     panel->follow(*documents, window);
 }
 
 } // namespace meshstudio
 
-/// 插件图标（内联 SVG）。含逗号的 SVG 要放在命名常量里：VN_DECLARE_PLUGIN 是宏，圆括号外层的逗号会把参数切开。
+/// The plugin icon (inline SVG). An SVG containing commas lives in a named constant: VN_DECLARE_PLUGIN is a macro,
+/// and a bare comma inside its arguments splits the parameter list.
 constexpr const char8_t* kPluginIcon =
     u8R"SVG(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="#2a7ac9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 20 7.6v8.8L12 20.8 4 16.4V7.6z"/><path d="M4 16.4 12 12l8 4.4"/><path d="M12 3.2V12"/></g></svg>)SVG";
 
-// 宏在**全局命名空间**展开（VN_DEFINE_MODULE_COMMAND_QUEUE() 在 vn::appfw::detail 里定义函数，要求展开位置必须
-// 包着那个命名空间），所以类名写成全限定名 —— 同 gfx_backend_vk 与 demo_plugin。
+// The macro expands in the global namespace (VN_DEFINE_MODULE_COMMAND_QUEUE() defines functions in vn::appfw::detail,
+// so the class name is qualified, as with gfx_backend_vk and demo_plugin).
 VN_DECLARE_PLUGIN(meshstudio::MeshStudioPlugin,
                   u8"6d1f3b90-7c4e-4a2f-9d38-5e2b8a4c1f77",
                   u8"meshstudio",
                   u8"Mesh Studio",
                   u8"1.0.0",
                   u8"1.0.0",
-                  u8"Mesh Studio: mesh inspection and model information",
+                  u8"Mesh Studio: mesh inspection and processing",
                   u8"Vine",
                   u8"dev@vine.example",
                   u8"https://github.com/vine/meshstudio",

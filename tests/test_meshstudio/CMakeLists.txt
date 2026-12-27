@@ -9,5 +9,8 @@ set_target_properties(${TEST_NAME} PROPERTIES FOLDER test)
 # directory (G2), so this link line is the test of it.
 # MeshStudio is mesh-only: the kit links no B-rep module and the suite needs none.
 target_link_libraries(${TEST_NAME} meshstudio::Kit)
+# The resolution-search boundary test pins the private candidate helper directly rather than materialising an
+# 18-million-triangle mesh; this include edge is test-only and changes no link dependency.
+target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/kit/src)
 
 add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})

@@ -17,18 +17,17 @@ namespace meshstudio::kit
  * @brief What one in-memory operation produced.
  *
  * @details
- * - `implemented` is false for an operation this build DECLARES but has not built yet: the command layer
- *   answers `NotApplicable` with `message` instead of pretending the request failed, so the skeleton is
- *   visible in `--list-commands` and the GUI without lying about a working feature.
+ * - `ok` says whether the request ran; it is false for a refused input or a real failure.
  * - `changed` says whether the model is different: a successful operation that found nothing to do (a model
- *   already at the requested ratio) reports `ok` with `changed == false`, and the caller then leaves the
- *   document alone instead of marking it dirty for a no-op.
+ *   already at the requested ratio, or already carrying the requested normals) reports `ok` with
+ *   `changed == false`, and the caller then leaves the document alone instead of marking it dirty for a no-op.
+ * - A cancelled in-place operation is not a failure: it reports `ok == true`, `changed == false` and a
+ *   cancellation message, and leaves the model exactly as it was.
  * - `message` is a diagnostic (English, never translated): the CLI prints it and the GUI shows it.
  */
 struct OperationResult {
     bool       ok{ false };
-    bool       implemented{ true };
-    bool       changed{ true };
+    bool       changed{ false };
     vn::String message;
 };
 

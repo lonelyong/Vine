@@ -30,43 +30,43 @@
 #include <vine/graphics/SceneView.hpp>
 #include <vine/windowing/InputEvent.hpp>
 
-#include "ModelDocument.hpp"
-#include "ModelHighlight.hpp"
-#include "ModelPickTool.hpp"
-#include "ModelScene.hpp"
-#include "ModelSelection.hpp"
+#include "MeshDocument.hpp"
+#include "MeshHighlight.hpp"
+#include "MeshPickTool.hpp"
+#include "MeshScene.hpp"
+#include "MeshSelection.hpp"
 
 namespace meshstudio
 {
 
 /**
- * @brief One model document's view: render surface, camera/framing and the thin wiring of interaction to state.
+ * @brief One mesh document's view: render surface, camera/framing and the thin wiring of interaction to state.
  *
  * @details
  * - One document has one view and its own resources: render control, `SceneView`, camera and scene. A view builds
  *   its scene lazily on first activation, keeps the camera across tab switches, and owns the click/key tool
- *   (`ModelPickTool`) that turns a released click or product chord back into selection.
+ *   (`MeshPickTool`) that turns a released click or product chord back into selection.
  * - The view delegates the three non-render concerns to the product modules:
- *   - `ModelScene` builds the scene root, model node table and leaf placements;
- *   - `ModelSelection` owns the typed selection sets and active `SelectionDomain`;
- *   - `ModelHighlight` applies the selection to the scene through cached material bindings and overlays.
+ *   - `MeshScene` builds the scene root, model node table and leaf placements;
+ *   - `MeshSelection` owns the typed selection sets and active `SelectionDomain`;
+ *   - `MeshHighlight` applies the selection to the scene through cached material bindings and overlays.
  *   The view itself holds only what depends on the render control (scene, recipe, lighting, camera) plus node
  *   visibility, and it translates `SelectionChange` into its public signals.
  * - Selection and visibility are view state addressed by model indices/addresses, never scene pointers: the scene
  *   is rebuilt on every content change and the model index survives. Commands and the structure panel read/write
  *   the same view API.
  */
-class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
+class MeshRenderView final : public vn::appfw::gui::DocumentView, public vn::appfw::gui::View3D {
   public:
     /**
      * @brief Builds a model view with its own render surface.
      *
-     * @param document Model document to present; its lifetime outlives the view.
+     * @param document Mesh document to present; its lifetime outlives the view.
      */
-    explicit ModelRenderView(ModelDocument& document)
+    explicit MeshRenderView(MeshDocument& document)
       : DocumentView(document, new QWidget())
-      , model_(&document)
-      , pick_tool_(std::make_unique<ModelPickTool>(
+      , document_(&document)
+      , pick_tool_(std::make_unique<MeshPickTool>(
           [this](const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event) { handlePick(context, event); },
           [this](const vn::windowing::KeyEvent& event) { return handleKey(event); }))
     {
@@ -74,10 +74,10 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
         auto* layout = new QVBoxLayout(impl<QWidget>());
         layout->setContentsMargins(0, 0, 0, 0);
         layout->addWidget(control_->impl<QWidget>());
-        model_connection_ = model_->changed.connect([this](vn::appfw::ContentDocument&) { onModelChanged(); });
+        document_connection_ = document_->changed.connect([this](vn::appfw::ContentDocument&) { onDocumentChanged(); });
     }
 
-    ~ModelRenderView() override
+    ~MeshRenderView() override
     {
         // The tool is only borrowed by the input router; cancel the running gesture and deactivate it while the
         // tool, callbacks and view are still whole (a destructor never invokes client code).
@@ -121,7 +121,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
         return selection_.selectedNode();
     }
 
-    /// @return Active selection domain (Part or Triangle).
+    /// @return Active selection domain (Node or Triangle).
     SelectionDomain activeSelectionDomain() const noexcept
     {
         return selection_.activeDomain();
@@ -131,7 +131,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @brief Switches the active selection domain and applies the domain-group rules.
      *
      * @details
-     * - `Part` and `Triangle` are exclusive groups, so switching to one clears the other through the shared
+     * - `Node` and `Triangle` are exclusive groups, so switching to one clears the other through the shared
      *   framework rule.
      *
      * @param domain New active selection domain.
@@ -139,7 +139,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void setActiveSelectionDomain(SelectionDomain domain);
 
     /// Fires when the active selection domain changes (API, panel or key chord).
-    vn::Signal<ModelRenderView&> activeSelectionDomainChanged;
+    vn::Signal<MeshRenderView&> activeSelectionDomainChanged;
 
     /// @return Selected triangles addressed by (entry index, triangle ordinal).
     std::span<const meshstudio::kit::TriangleRef> selectedTriangles() const
@@ -160,15 +160,15 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void clearTriangleSelection();
 
     /// Fires when triangle selection changes (pick, clear or content rebuild).
-    vn::Signal<ModelRenderView&> triangleSelectionChanged;
+    vn::Signal<MeshRenderView&> triangleSelectionChanged;
 
     /**
      * @brief Selects one model node and highlights every leaf it draws.
      *
      * @details
-     * - Selecting a node is a `Part`-domain act: it clears the triangle selection and selects `Part`.
+     * - Selecting a node is a `Node`-domain act: it clears the triangle selection and selects `Node`.
      * - A node with no scene node clears the selection instead; the node selection survives a rebuild by model index
-     *   and is dropped only when the part disappears.
+     *   and is dropped only when the node disappears.
      *
      * @param index Model node index.
      */
@@ -210,7 +210,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     bool frameNode(std::uint32_t index);
 
     /// Fires when node selection changes (selection, clear or rebuild drop).
-    vn::Signal<ModelRenderView&> selectionChanged;
+    vn::Signal<MeshRenderView&> selectionChanged;
 
     /// Sentinel for "no selected node".
     static constexpr std::uint32_t kNoNode = 0xFFFFFFFFu;
@@ -231,7 +231,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     void buildScene();
 
     /// Document content changed: cancel gestures, drop old highlight state, rebuild and redraw.
-    void onModelChanged();
+    void onDocumentChanged();
 
     /**
      * @brief Resolves one click through the active selection domain and updates selection.
@@ -245,7 +245,7 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
      * @brief Handles product key chords while the view is active.
      *
      * @details
-     * - Bare 1/2 (top row or numpad) switch Part/Triangle; modified digits stay with the host.
+     * - Bare 1/2 (top row or numpad) switch Node/Triangle; modified digits stay with the host.
      *
      * @param event Key event.
      * @return true when consumed.
@@ -265,27 +265,27 @@ class ModelRenderView final : public vn::appfw::gui::DocumentView, public vn::ap
     static void addLighting(vn::graphics::Scene& scene);
 
   private:
-    ModelDocument*                 model_   = nullptr;
+    MeshDocument*                 document_   = nullptr;
     vn::appfw::gui::RenderControl* control_ = nullptr;
     /// Click/key tool owned by the view and borrowed by the input router.
-    std::unique_ptr<ModelPickTool> pick_tool_;
+    std::unique_ptr<MeshPickTool> pick_tool_;
     /// Document content subscription; freed with this view.
-    vn::Connection model_connection_;
+    vn::Connection document_connection_;
     /// The control's SceneView (owned by the render control), used to install the scene/tool.
     vn::sptr<vn::graphics::SceneView> view_;
     /// Built scene facts: root, node table and placements.
-    ModelScene scene_;
+    MeshScene scene_;
     /// Complete selection state and domain rules.
-    ModelSelection selection_;
+    MeshSelection selection_;
     /// View-owned highlight scene resources and apply pass.
-    ModelHighlight highlight_;
+    MeshHighlight highlight_;
     /// Camera fitted to the whole model once after first activation.
     bool fitted_ = false;
     /// Hidden model node indices; view state retained across scene rebuilds.
     std::unordered_set<std::uint32_t> hidden_;
 };
 
-inline void ModelRenderView::addLighting(vn::graphics::Scene& scene)
+inline void MeshRenderView::addLighting(vn::graphics::Scene& scene)
 {
     if (scene.hasLights()) {
         return; // The scene is this view's, but building retries until the control is laid out: install once.
@@ -293,7 +293,7 @@ inline void ModelRenderView::addLighting(vn::graphics::Scene& scene)
     scene.addLighting(vn::graphics::LightRig::studio().castShadow());
 }
 
-inline void ModelRenderView::emitSelectionChange(const SelectionChange& change)
+inline void MeshRenderView::emitSelectionChange(const SelectionChange& change)
 {
     if (hasNodeSelectionChange(change)) {
         selectionChanged.trigger(*this);
@@ -306,7 +306,7 @@ inline void ModelRenderView::emitSelectionChange(const SelectionChange& change)
     }
 }
 
-inline void ModelRenderView::applySelectionChange(const SelectionChange& change, const bool render_frame)
+inline void MeshRenderView::applySelectionChange(const SelectionChange& change, const bool render_frame)
 {
     if (!change.any()) {
         return;
@@ -321,31 +321,31 @@ inline void ModelRenderView::applySelectionChange(const SelectionChange& change,
     }
 }
 
-inline void ModelRenderView::refreshHighlights()
+inline void MeshRenderView::refreshHighlights()
 {
-    ModelHighlightContext context;
-    context.model     = model_ != nullptr ? model_->model() : nullptr;
+    MeshHighlightContext context;
+    context.model     = document_ != nullptr ? document_->model() : nullptr;
     context.scene     = &scene_;
     context.selection = &selection_;
     highlight_.apply(context);
 }
 
-inline void ModelRenderView::setActiveSelectionDomain(SelectionDomain domain)
+inline void MeshRenderView::setActiveSelectionDomain(SelectionDomain domain)
 {
     applySelectionChange(selection_.setActiveDomain(domain));
 }
 
-inline void ModelRenderView::selectNode(std::uint32_t index)
+inline void MeshRenderView::selectNode(std::uint32_t index)
 {
     applySelectionChange(selection_.selectNode(scene_.hasNode(index) ? std::optional<std::uint32_t>(index) : std::nullopt));
 }
 
-inline void ModelRenderView::clearSelection()
+inline void MeshRenderView::clearSelection()
 {
     applySelectionChange(selection_.clearAll());
 }
 
-inline void ModelRenderView::setNodeVisible(std::uint32_t index, bool visible)
+inline void MeshRenderView::setNodeVisible(std::uint32_t index, bool visible)
 {
     if (index >= scene_.nodeCount() || !scene_.hasNode(index)) {
         return;
@@ -363,7 +363,7 @@ inline void ModelRenderView::setNodeVisible(std::uint32_t index, bool visible)
     }
 }
 
-inline bool ModelRenderView::frameNode(std::uint32_t index)
+inline bool MeshRenderView::frameNode(std::uint32_t index)
 {
     if (view_ == nullptr) {
         return false;
@@ -382,7 +382,7 @@ inline bool ModelRenderView::frameNode(std::uint32_t index)
     return true;
 }
 
-inline bool ModelRenderView::handleKey(const vn::windowing::KeyEvent& event)
+inline bool MeshRenderView::handleKey(const vn::windowing::KeyEvent& event)
 {
     if (!event.pressed || event.repeat) {
         return false;
@@ -393,7 +393,7 @@ inline bool ModelRenderView::handleKey(const vn::windowing::KeyEvent& event)
     switch (event.code) {
     case vn::windowing::KeyCode::D1:
     case vn::windowing::KeyCode::Numpad1:
-        setActiveSelectionDomain(SelectionDomain::Part);
+        setActiveSelectionDomain(SelectionDomain::Node);
         return true;
     case vn::windowing::KeyCode::D2:
     case vn::windowing::KeyCode::Numpad2:
@@ -403,7 +403,7 @@ inline bool ModelRenderView::handleKey(const vn::windowing::KeyEvent& event)
     }
 }
 
-inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event)
+inline void MeshRenderView::handlePick(const vn::graphics::ToolContext& context, const vn::windowing::MouseEvent& event)
 {
     if (view_ == nullptr || control_ == nullptr) {
         return;
@@ -411,7 +411,7 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
 
     const SelectionMode mode = vn::appfw::selectionModeFor(event.modifiers);
     const SelectionDomain domain = selection_.activeDomain();
-    const std::uint32_t mask = vn::graphics::kAllLayers & ~ModelPickTool::kOverlayLayer;
+    const std::uint32_t mask = vn::graphics::kAllLayers & ~MeshPickTool::kOverlayLayer;
 
     const vn::graphics::RayIntersectionResult hit = context.picker().pick(event.x, event.y, mask);
     if (!hit.hit || hit.geometry == nullptr) {
@@ -421,7 +421,7 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
         return;
     }
 
-    const ModelPlacement* const placement = scene_.placementOf(hit.geometry.get());
+    const MeshPlacement* const placement = scene_.placementOf(hit.geometry.get());
     const bool triangle_target = domain == SelectionDomain::Triangle || mode != SelectionMode::Replace;
     if (triangle_target && placement != nullptr && hit.triangleIndex != std::numeric_limits<std::size_t>::max()) {
         if (domain == SelectionDomain::Triangle) {
@@ -429,8 +429,8 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
                                                             static_cast<std::uint32_t>(hit.triangleIndex), mode));
         }
         else {
-            // Part-mode modified clicks target the triangle under the cursor through the product chord; the active
-            // domain (Part) stays unchanged so a following plain click still selects the part.
+            // Node-mode modified clicks target the triangle under the cursor through the product chord; the active
+            // domain (Node) stays unchanged so a following plain click still selects a node.
             applySelectionChange(selection_.selectTriangleChord(
               placement->entry, static_cast<std::uint32_t>(hit.triangleIndex), mode));
         }
@@ -447,19 +447,19 @@ inline void ModelRenderView::handlePick(const vn::graphics::ToolContext& context
     applySelectionChange(change);
 }
 
-inline void ModelRenderView::selectTriangle(std::uint32_t entry, std::uint32_t triangle, SelectionMode mode)
+inline void MeshRenderView::selectTriangle(std::uint32_t entry, std::uint32_t triangle, SelectionMode mode)
 {
     applySelectionChange(selection_.selectTriangle(entry, triangle, mode));
 }
 
-inline void ModelRenderView::clearTriangleSelection()
+inline void MeshRenderView::clearTriangleSelection()
 {
     applySelectionChange(selection_.clearTriangleSelection());
 }
 
-inline void ModelRenderView::buildScene()
+inline void MeshRenderView::buildScene()
 {
-    const vn::models::Model* source = model_ != nullptr ? model_->model() : nullptr;
+    const vn::models::Model* source = document_ != nullptr ? document_->model() : nullptr;
     if (source == nullptr) {
         scene_.clear();
         emitSelectionChange(selection_.clearAll());
@@ -468,7 +468,7 @@ inline void ModelRenderView::buildScene()
 
     scene_.build(*source);
     SelectionChange pending;
-    if (!scene_.hasRoots()) {
+    if (!scene_.hasRoot()) {
         // Nothing draws in this model, so no selection can address something that exists.
         pending |= selection_.clearAll();
         emitSelectionChange(pending);
@@ -484,8 +484,8 @@ inline void ModelRenderView::buildScene()
     view_->activateTool(pick_tool_.get());
 
     auto main_scene = view_->scene();
-    main_scene->setName(model_ != nullptr ? model_->title() : vn::String());
-    main_scene->setRoot(scene_.mainRoot());
+    main_scene->setName(document_ != nullptr ? document_->title() : vn::String());
+    main_scene->setRoot(scene_.root());
     addLighting(*main_scene);
 
     // Retained view state: hidden node indices are re-applied to the new scene table.
@@ -507,7 +507,7 @@ inline void ModelRenderView::buildScene()
     emitSelectionChange(pending);
 }
 
-inline void ModelRenderView::onModelChanged()
+inline void MeshRenderView::onDocumentChanged()
 {
     // Content is about to be replaced: cancel the running gesture before its geometry disappears.
     if (view_ != nullptr) {
@@ -529,7 +529,7 @@ inline void ModelRenderView::onModelChanged()
     control_->renderFrame();
 }
 
-inline void ModelRenderView::activate()
+inline void MeshRenderView::activate()
 {
     if (view_ == nullptr) {
         buildScene();
@@ -546,7 +546,7 @@ inline void ModelRenderView::activate()
     control_->renderFrame();
 }
 
-inline void ModelRenderView::deactivate()
+inline void MeshRenderView::deactivate()
 {
     // Switching documents is a focus loss for this 3D surface: end the running gesture without committing anything.
     if (view_ != nullptr) {
@@ -558,15 +558,15 @@ inline void ModelRenderView::deactivate()
  * @brief View factory registered for the `"model"` type.
  *
  * @param document Document to present.
- * @return A new view (caller owns it), or null when @p document is not a ModelDocument.
+ * @return A new view (caller owns it), or null when @p document is not a MeshDocument.
  */
 inline std::unique_ptr<vn::appfw::gui::DocumentView> createRenderView(vn::appfw::Document& document)
 {
-    auto* model = dynamic_cast<ModelDocument*>(&document);
-    if (model == nullptr) {
+    auto* mesh_document = dynamic_cast<MeshDocument*>(&document);
+    if (mesh_document == nullptr) {
         return nullptr;
     }
-    return std::make_unique<ModelRenderView>(*model);
+    return std::make_unique<MeshRenderView>(*mesh_document);
 }
 
 } // namespace meshstudio

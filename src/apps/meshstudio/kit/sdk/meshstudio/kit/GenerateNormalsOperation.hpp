@@ -6,7 +6,7 @@ namespace meshstudio::kit
 {
 
 /**
- * @brief `kit::generateNormals()` with its `NormalsOptions` bound to an object.
+ * @brief `kit::generateNormals()` with its `GenerateNormalsOptions` bound to an object.
  *
  * @details
  * - Smooth mode keeps the vertex set; flat mode rebuilds each mesh as a triangle soup; see `kit::generateNormals()`.
@@ -24,19 +24,19 @@ class MESHSTUDIO_KIT_API GenerateNormalsOperation final : public Operation
      * @brief Creates the operation with @p options.
      * @param options Configuration the operation applies.
      */
-    explicit GenerateNormalsOperation(const NormalsOptions& options) noexcept;
+    explicit GenerateNormalsOperation(const GenerateNormalsOptions& options) noexcept;
 
     /**
      * @brief The configuration this operation applies.
      * @return The stored options, by reference; borrowed, valid while the operation is alive.
      */
-    const NormalsOptions& options() const noexcept { return options_; }
+    const GenerateNormalsOptions& options() const noexcept { return options_; }
 
     /**
      * @brief Replaces the configuration.
      * @param options New configuration; copied.
      */
-    void setOptions(const NormalsOptions& options) noexcept { options_ = options; }
+    void setOptions(const GenerateNormalsOptions& options) noexcept { options_ = options; }
 
     /**
      * @brief Whether the normals are smooth or flat.
@@ -63,13 +63,13 @@ class MESHSTUDIO_KIT_API GenerateNormalsOperation final : public Operation
      * @brief Applies `kit::generateNormals()` with the stored options.
      *
      * @param model   Model to transform; borrowed for the call.
-     * @param context Progress and cancellation of this run, forwarded to `kit::generateNormals()`.
+     * @param progress Progress and cancellation of this run, forwarded to `kit::generateNormals()`.
      * @return What the operation produced.
      */
     OperationResult apply(vn::models::Model& model, vn::progress::ProgressRange progress) const override;
 
   private:
-    NormalsOptions options_{};
+    GenerateNormalsOptions options_{};
 };
 
 } // namespace meshstudio::kit

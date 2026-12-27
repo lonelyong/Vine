@@ -38,7 +38,7 @@
  *   object, so a caller can configure a step once and apply it to several models; `runOperations()` applies a list
  *   of them in order. An operation calls its function and does not reimplement it (`G1`).
  * - The functions do not broadcast: a caller that owns a document decides when to announce the change
- *   (`ModelDocument::commitChange()` in the plugin). That split is what lets the kit be linked by a test or a
+ *   (`MeshDocument::commitChange()` in the plugin). That split is what lets the kit be linked by a test or a
  *   tool that has no document at all.
  */
 namespace meshstudio::kit
@@ -77,7 +77,7 @@ struct SimplifyOptions {
  * - `smooth` asks for one normal per shared vertex (area-weighted across the faces that meet there); `false`
  *   asks for a flat normal per face, which duplicates each corner because one vertex cannot carry two normals.
  */
-struct NormalsOptions {
+struct GenerateNormalsOptions {
     bool smooth{ true };
 };
 
@@ -97,7 +97,7 @@ struct ConvertOptions {
     vn::meshio::MeshFormat        format{ vn::meshio::MeshFormat::Unknown };
     bool                          text{ false };
     std::optional<double>         simplify;
-    std::optional<NormalsOptions> normals;
+    std::optional<GenerateNormalsOptions> normals;
 };
 
 /**
@@ -106,7 +106,7 @@ struct ConvertOptions {
  * @details
  * - The walk applies every node's transform on the way down, so the answer is the box of what is DRAWN, not the
  *   union of the meshes' local boxes: a node that scales its child changes the child's extent.
- * - It is the viewer's read-only query (the structure panel shows the size and a part's figures). Where the box of
+ * - It is the viewer's read-only query (the structure panel shows the size and a node's figures). Where the box of
  *   a built scene lives is `graphics::Scene::boundingBox()`; this one works without a scene, on the model alone.
  *
  * @note
@@ -257,7 +257,9 @@ MESHSTUDIO_KIT_API void smoothNormals(vn::models::Mesh& mesh);
  *   `ratio * triangleCount()`, so the ratio is a target the geometry can actually reach.
  * - The approach is deliberately the robust one: a vertex clustering cannot produce a non-manifold result or a
  *   self-intersection that was not there before, which a greedy edge collapse can, and it is deterministic -
- *   the same input and ratio always produce the same mesh.
+ *   the same input and ratio always produce the same mesh. The resolution search clamps its candidate grid to the
+ *   implementation's resolution cap, so a target above the cap's triangle capacity still measures the closest legal
+ *   grid instead of falling back to the coarsest one.
  * - A mesh the grid cannot reduce without destroying it is left untouched, and the model is not marked changed
  *   when nothing at all was reduced: a caller then has nothing to announce.
  * - Progress is reported per mesh, weighted by its triangle count, and per pass within a mesh (each resolution
@@ -290,30 +292,34 @@ MESHSTUDIO_KIT_API OperationResult simplify(vn::models::Model& model, const Simp
  *
  * @details
  * - Smooth mode replaces the normal channel of every mesh that states faces, with area-weighted per-vertex
- *   normals; it adds no vertex, so the counts the panel shows do not move.
+ *   normals; it adds no vertex, so the counts the panel shows do not move. A mesh whose normals already match the
+ *   computed values is left alone, and a run that changes no mesh reports `changed == false`.
  * - Flat mode rebuilds each such mesh as a triangle soup with one normal per corner, because one vertex cannot
  *   carry two face normals. That is a geometry change (more vertices, no indices), and it is what makes the
- *   faces visibly flat.
+ *   faces visibly flat. A source channel whose length disagrees with the positions is dropped from the result
+ *   (the mesh consumers' own channel rule); a quad or mixed mesh is normalized to its triangle soup.
  * - A model with no mesh stating faces is a genuine refusal, not an empty success: there is nothing to author.
- * - Progress is reported per mesh (one item per mesh with faces); cancellation is polled between meshes. A run
- *   cancelled part-way keeps the meshes it already authored - each is internally consistent, and the entries it did
- *   not reach are untouched - so the model is always a valid mesh set, never a half-written one.
+ * - Progress is reported per mesh (one item per mesh with faces); cancellation is polled between meshes, and the
+ *   result is staged until the whole run completes. A cancelled run returns `ok` with `changed == false` and leaves
+ *   the model untouched.
  *
  * @param model    Model to transform in place; borrowed for the call.
  * @param options  Smoothing choice.
  * @param progress Portion of the caller's scale this run reports into, consumed; empty = unobserved.
- * @return `ok` on success; `ok == false` with a diagnostic when there was no face to author a normal for.
+ * @return `ok` on success (with `changed` telling whether any mesh changed); `ok == false` with a diagnostic when
+ *         there was no face to author a normal for.
  */
-MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options, vn::progress::ProgressRange progress);
+MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsOptions& options, vn::progress::ProgressRange progress);
 
 /**
  * @brief Authors normals with no progress reporting and no cancellation.
  *
  * @param model   Model to transform; borrowed for the call.
  * @param options Smoothing choice.
- * @return `ok` on success; `ok == false` with a diagnostic when there was no face to author a normal for.
+ * @return `ok` on success (with `changed` telling whether any mesh changed); `ok == false` with a diagnostic when
+ *         there was no face to author a normal for.
  */
-MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const NormalsOptions& options);
+MESHSTUDIO_KIT_API OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsOptions& options);
 
 /**
  * @brief One triangle of a model, as an element edit addresses it.
@@ -371,7 +377,7 @@ enum class MergeScope : std::uint8_t
 };
 
 /**
- * @brief Options for flattening a model's parts.
+ * @brief Options for flattening a model's node subtrees.
  */
 struct MergeOptions {
     /// Which scope the merge uses; `Selection` reads the roots the caller passes.
@@ -391,7 +397,7 @@ struct MergeResult {
 };
 
 /**
- * @brief Flattens the named parts (or the whole model) into one node, preserving materials and world geometry.
+ * @brief Flattens the named node subtrees (or the whole model) into one node, preserving materials and world geometry.
  *
  * @details
  * - Every selected subtree is walked with its accumulated transform; a node referenced twice contributes two
@@ -404,7 +410,7 @@ struct MergeResult {
  *   pruned, so no orphan reaches the exporter.
  * - A subtree that contains a node a surviving parent outside the selection also draws is REFUSED: removing
  *   the node would silently remove that outside placement.
- * - A single part with nothing to bake (no children, one entry, identity placement) reports `changed == false`.
+ * - A single node with nothing to bake (no children, one entry, identity placement) reports `changed == false`.
  *
  * @param model   Model to transform in place; borrowed for the call.
  * @param roots   Node indices to flatten; empty means the model root.
@@ -418,15 +424,15 @@ MESHSTUDIO_KIT_API MergeResult mergeNodes(vn::models::Model& model, std::span<co
  *
  * @details
  * - Each operation is applied to the same model, in the order given: a step sees what the steps before it left.
- * - The run STOPS at the first operation that answers `ok == false` or `implemented == false`; the later steps do
- *   not run, and the message names the step that stopped it (`"<name>: <reason>"`).
+ * - The run STOPS at the first operation that answers `ok == false`; the later steps do not run, and the message
+ *   names the step that stopped it (`"<name>: <reason>"`).
  * - `changed` is the logical or of the steps that ran, so a chain whose later step fails still reports that an
  *   earlier one modified the model.
  * - An empty list is an unchanged success. A null pointer in @p operations is refused before it is called.
  * - The range is SHARED out as one scale: step `i` of `n` reports into `[i/n, (i+1)/n]`, so the composite fraction
  *   stays monotonic. Each step is handed its own sub-range carved from it, and the cancellation of the run is observed
  *   before the next step; a cancelled step stops the chain with that step's result (its `changed == false`; earlier
- *   steps' changes stay, because they already happened).
+ *   steps' changes stay, because each completed step is a whole atomic operation).
  * - Like every function here it does not broadcast: the caller that owns a document decides when to announce the
  *   summed change, once.
  *

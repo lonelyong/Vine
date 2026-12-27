@@ -461,7 +461,7 @@ flowchart LR
 | `brep` | `Assembly`/`AssemblyDefinition`/`Occurrence`/`OccurrencePath`/`Part`/`Body`/`Topology`, stable ids (`PartId`, `BodyId`, `AssemblyId`, `OccurrenceId`, `ElementId`), edit operations, `TessellatedAssembly`/`AssemblyTopology` and per-body topology maps, tessellation, construction | files, product documents, Qt, selection/highlight, undo | optional, PRIVATE |
 | `brepio` | STEP/IGES/BREP reading and writing, including the XCAF assembly reader | document, source ownership after load, editing | optional, PRIVATE |
 | `brepstudio` | `BrepDocument` (source snapshot + derived display pair + undo), commands, panels, view, selection | OCCT algorithms, generic model/display contracts | through `brep`/`brepio` only |
-| `meshstudio` | its mesh `ModelDocument`, view, selection/highlight and mesh commands | B-rep source editing, assembly product structure, B-rep formats/display | none (mesh-only) |
+| `meshstudio` | its mesh `MeshDocument`, view, selection/highlight and mesh commands | B-rep source editing, assembly product structure, B-rep formats/display | none (mesh-only) |
 | `graphics` | generic scene, geometry, picking, material bindings | B-rep types, topology, assembly semantics | none |
 
 - **What**: the table is the ownership rule for this design. `brepstudio` is a product root (`src/apps/brepstudio/`)
@@ -1080,7 +1080,7 @@ signatures and documentation become the contract when they land.
 | T5 | XCAF reader maps free shapes, assembly/part definitions, occurrences, names and transforms without expanding shared subassemblies; absent backend returns a failure value; file cache returns one immutable snapshot per content | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `AssemblyLoadTest.FileEntryReadsAndCachesImmutableAssembly`, `AssemblyLoadTest.LoadAssemblyRefusesMissingOrUnknownSources` |
 | T6 | Editing one body reuses unchanged bodies' derived projection; bounded cache evicts least-recently-used revisions, respects capacity changes, stays safe across concurrent projections and changes no projection answer; projection reports progress and stops on cancellation; model/revision sidecar pair remains valid | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepSourceTest.TessellationCacheTracksCapacityWithoutRequiringABackend`, `BrepSourceTest.TessellationCacheIsBoundedAndEvictsLeastRecentlyUsed`, `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection` |
 | T7 | Merely displaying or tessellating an assembly leaves source bodies and ids unchanged | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (input body revision/ids unchanged) and existing `BrepSourceTest` projection cases |
-| T8 | Existing single-shape `BrepLoader`/tessellation library tests remain unchanged; MeshStudio is mesh-only and links no B-rep module | existing `test_brep`, `test_brepio` suites continue to pass; `MeshOperationsTest.DoesNotClaimBrepFileExtensions`, `test_gui/ModelSceneTest.cpp` |
+| T8 | Existing single-shape `BrepLoader`/tessellation library tests remain unchanged; MeshStudio is mesh-only and links no B-rep module | existing `test_brep`, `test_brepio` suites continue to pass; `MeshOperationsTest.DoesNotClaimBrepFileExtensions`, `test_gui/MeshSceneTest.cpp` |
 | T9 | Staged assembly transactions commit multi-body/structural changes atomically, share unchanged definitions/parts/bodies and refuse invalid graphs without mutation | `BrepSourceTest.AssemblyEditReplacesMultipleBodiesInOneSnapshot`, `BrepSourceTest.AssemblyEditStagesPartAndDefinitionStructureChanges`, `BrepSourceTest.AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation` |
 | T10 | STEP assembly writing preserves reachable shared part/subassembly definitions, names, occurrence transforms and bodies; an edited body saves its edited faces; non-STEP/invalid/non-affine inputs refuse without bytes | `AssemblyLoadTest.StepAssemblyExportPreservesSharedPartDefinitionsNamesAndTransforms`, `AssemblyLoadTest.StepAssemblyExportPreservesSharedSubassembliesAndMultipleBodies`, `AssemblyLoadTest.ExportedEditedAssemblyReloadsTheEditedBody`, `AssemblyLoadTest.AssemblyExportRefusesInvalidInputsAndNonProductFormats` |
 | T11 | A cancelled projection/edit returns null/refusal with unchanged input; kit read/edit forwards its progress range into `brep` and reports cancellation; a shared cache is safe across concurrent projections | `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `BrepSourceTest.DeleteFaceStopsOnCancellationWithoutMutation`, `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation` |
@@ -1185,8 +1185,8 @@ layer rather than replacing it.
   `TopologyOrder.cpp`, `TopologyBuild.hpp`, `TopologyBuild.cpp`, and tests `tests/test_brep/BrepSourceTest.cpp`,
   `tests/test_brepio/AssemblyLoadTest.cpp`.
 - B-rep display/selection consumer: `src/apps/brepstudio/plugins/brepstudio/src/BrepElements.hpp`, `BrepScene.hpp`,
-  `BrepSelection`/`BrepHighlight` modules; MeshStudio is mesh-only (`src/apps/meshstudio/plugins/meshstudio/src/ModelScene.hpp`,
-  `ModelSelection.hpp`).
+  `BrepSelection`/`BrepHighlight` modules; MeshStudio is mesh-only (`src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp`,
+  `MeshSelection.hpp`).
 
 ### 10.2 Documents and ADRs
 

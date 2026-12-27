@@ -18,7 +18,7 @@ framework.
 
 Two different things were being copied as one:
 
-- The **business** - mesh operations, `ModelDocument`, the view and the panels. That is MeshStudio's own vocabulary and
+- The **business** - mesh operations, `MeshDocument`, the view and the panels. That is MeshStudio's own vocabulary and
   must be replaced by the next product's vocabulary.
 - The **mechanism** - the product manifest, the boot sequence, the plugin registration order, the capability guards,
   the document session and the test seams. That is the same for every product and must be reused, not copied.
@@ -211,7 +211,7 @@ src/apps/<id>/
   session in the shell would make every document type adapt to one editor policy, and putting it in a command would
   duplicate the document's state (`appfw-document-model.md` §2.1).
 - **Boundary**: this is the contract a product with an editable document follows; a product whose documents are
-  read-only states that instead. The reference implementation is `partial` (`F7`): `ModelDocument` has open through
+  read-only states that instead. The reference implementation is `partial` (`F7`): `MeshDocument` has open through
   its registered formats, content change, dirty, save/save-as and export today, while undo and a refusing
   `canClose()` (with a product close question) are `M5` in `../backlog/meshstudio.md`. A product that has not landed
   that batch states the same gap rather than claiming a complete session (`P6`).
@@ -221,7 +221,7 @@ src/apps/<id>/
 - **What**: `test_meshstudio` links `meshstudio::Kit` and drives the algorithms without a window - and without
   `vn::Appfw` on its link line, which is what proves the split is a boundary rather than a directory. `test_gui`
   compiles the product plugin's sources (the plugin is not `dlopen`ed in-process; that also brings the plugin's own
-  `ModelDocument` header) and drives the ribbon, Backstage, panels, selection and framing. `test_cli` runs an in-process console host
+  `MeshDocument` header) and drives the ribbon, Backstage, panels, selection and framing. `test_cli` runs an in-process console host
   against the real plugin tree, and the CTest smokes run the installed binaries and assert the product's command set,
   version line and plugin layout.
 - **Why**: a business bug must fail without a display, and a surface bug must fail without a real device; one suite for
@@ -251,7 +251,7 @@ src/apps/<id>/
 | Contribution | Key | Registered with | Present in | Released by |
 | --- | --- | --- | --- | --- |
 | Command | command name (also the CLI token) | `VN_DECLARE_COMMAND`; the plugin context flushes the module's queue | every host | process lifetime |
-| Document type | type id (`model`), with its creation declaration | `DocumentManager::registerType` | every host | process lifetime |
+| Document type | type id (`mesh`), with its creation declaration | `DocumentManager::registerType` | every host | process lifetime |
 | Opener | payload type, then priority | `DocumentManager::registerOpener<T>` | every host | process lifetime |
 | View | document type id | `DocumentViewRegistry::registerView` | a GUI host that declares `Render` | process lifetime |
 | Dock panel | panel id (`<product>.dock.<name>`) | `DockPanelManager::createPanel` / `addPanel` on the window (a duplicate id, a missing window or an area that is not one side is refused) | `Widgets` | `removePanel` (a closing panel may veto), otherwise the window |
@@ -341,7 +341,7 @@ src/apps/<id>/
 
 ### 3.5 F5 Content plugin
 
-- **Behaviour**: `MeshStudioPlugin::load()` registers the `model` document type, the memory and file openers and the
+- **Behaviour**: `MeshStudioPlugin::load()` registers the `mesh` document type, its one payload opener and the
   view under `Widgets`/`Render`, builds the info and structure panels, the Edit tab and the Open/Export pages under
   `Widgets`, and lets `VN_DECLARE_COMMAND` register each command. `unload()` withdraws the Backstage pages by provider.
 - **Constraints**: `C5`, `C6`, `N4`.
@@ -360,7 +360,7 @@ src/apps/<id>/
 
 ### 3.7 F7 Document session
 
-- **Behaviour**: `open_document type=model input=file:<path>` opens a `model` document through the type's
+- **Behaviour**: `open_document type=mesh input=file:<path>` opens a `mesh` document through the type's
   registered formats; `simplify` and `generate_normals` transform it in memory and announce one content change;
   `save_document` / `save_document_as` write through the formats and record the source; `export` writes a new file
   and leaves the document's source alone. The session contract is `C12`: a source, `save` back to it, undo as
@@ -459,7 +459,7 @@ interface ends; they differ only in what they PUBLISH (an export set and an inst
 ### 4.3 The reference product's own interfaces
 
 The product-specific interfaces (`meshstudio::Kit`, `meshstudio::MeshStudioPlugin`, `installMeshStudioRibbon`,
-`installMeshStudioBackstage`, `meshstudio::ModelDocument`, `ModelStructurePanel`) are stated in `meshstudio.md` §4. This page
+`installMeshStudioBackstage`, `meshstudio::MeshDocument`, `MeshStructurePanel`) are stated in `meshstudio.md` §4. This page
 states only what every product has, so one product's vocabulary never becomes part of the template.
 
 ## 5. Constraints, Requirements and Invariants
@@ -490,7 +490,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 - `C7` A product contributes to the shell by tab id / page role and provider; it does not copy, replace or clear the
   shell's own tabs and pages.
 - `C8` A ribbon button and a Backstage item bind a command name and carry no logic of their own.
-- `C9` A successful in-memory change calls `ModelDocument::commitChange()` exactly once; save and undo are the
+- `C9` A successful in-memory change calls `MeshDocument::commitChange()` exactly once; save and undo are the
   document's, not the shell's or a command's.
 - `C10` A test links the product library or compiles the product plugin sources; it never re-implements an operation
   and never asserts a copy of a constant the build owns.
@@ -516,7 +516,7 @@ states only what every product has, so one product's vocabulary never becomes pa
 - `R6` `MeshStudioPlugin` builds no view, panel, tab or page in a console host; it registers the same commands there.
 - `R7` The Edit tab is placed after `vine.tab.render`; the shell's Open/Save pages and the product's Export page
   are role-ordered, and the product's page is withdrawn by the `meshstudio` provider.
-- `R8` `open_document` opens a `model` document; `simplify` and `generate_normals` announce one change;
+- `R8` `open_document` opens a `mesh` document; `simplify` and `generate_normals` announce one change;
   `export` writes a new file without changing the source; the shell's save writes through the registered formats,
   while undo and a refusing close are `M5`.
 - `R9` The three test seams run in CI: the library suite without a display, the GUI suite under the test platform, and

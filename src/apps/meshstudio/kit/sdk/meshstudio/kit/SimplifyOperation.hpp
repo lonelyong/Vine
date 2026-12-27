@@ -63,7 +63,7 @@ class MESHSTUDIO_KIT_API SimplifyOperation final : public Operation
      * @brief Applies `kit::simplify()` with the stored options.
      *
      * @param model   Model to transform; borrowed for the call.
-     * @param context Progress and cancellation of this run, forwarded to `kit::simplify()`.
+     * @param progress Progress and cancellation of this run, forwarded to `kit::simplify()`.
      * @return What the operation produced.
      */
     OperationResult apply(vn::models::Model& model, vn::progress::ProgressRange progress) const override;

@@ -17,17 +17,18 @@
  *
  * @details
  * - Bumped by a change a compiler cannot absorb from the header alone: a signature, a struct's layout
- *   (`OperationResult`, `SimplifyOptions`, `NormalsOptions`, `ConvertOptions`, `ModelBounds`,
+ *   (`OperationResult`, `SimplifyOptions`, `GenerateNormalsOptions`, `ConvertOptions`, `ModelBounds`,
  *   `TriangleRef`, `MergeOptions`, `MergeResult`) or an enum's width (`MergeScope`, whose `std::uint8_t` is part of
  *   the layout). Adding a function or a class does not bump it: an old plugin never calls one it does not know.
  * - `Operation`'s vtable is a contract too, because a consumer may derive from it: a virtual added to that class
  *   goes at the END, and a change to the existing order bumps this number. Revision 2 replaced `apply(Model&)` with
  *   `apply(Model&, const OperationContext&)`; revision 3 replaced that context with the standard
  *   `vn::progress::ProgressRange`; revision 4 briefly returned a paired B-rep tessellation result from `loadModel()`;
- *   revision 5 removes MeshStudio's B-rep path, so `loadModel()` returns the mesh model alone and
- *   `ModelDocumentPayload` carries no topology-map sidecar.
+ *   revision 5 removed MeshStudio's B-rep path, so `loadModel()` returns the mesh model alone and
+ *   `MeshDocumentPayload` carries no topology-map sidecar; revision 6 drops the hollow `implemented` result flag,
+ *   makes every in-place operation's cancellation atomic and renames `NormalsOptions` to `GenerateNormalsOptions`.
  * - The package's `MeshStudioConfigVersion.cmake` refuses a mismatched major at configure time; this number is
  *   what states the binary contract a plugin and its host share, the role `VN_APPFW_PLUGIN_ABI_VERSION` plays for a
  *   content plugin.
  */
-#define MESHSTUDIO_KIT_ABI_VERSION 5u
+#define MESHSTUDIO_KIT_ABI_VERSION 6u

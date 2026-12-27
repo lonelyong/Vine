@@ -28,6 +28,7 @@
 #include <meshstudio/kit/GenerateNormalsOperation.hpp>
 #include <meshstudio/kit/MergeOperation.hpp>
 #include <meshstudio/kit/Operations.hpp>
+#include "OperationDetail.hpp"
 #include <meshstudio/kit/SimplifyOperation.hpp>
 #include <vine/models/ColorMaterial.hpp>
 #include <vine/models/Model.hpp>
@@ -283,7 +284,7 @@ TEST_F(MeshOperationsTest, SmoothNormalsPointOutOfThePlaneWithoutMovingTheCounts
     const std::size_t triangles = firstMesh(*model)->triangleCount();
     ASSERT_EQ(triangles, 32u);
 
-    kit::NormalsOptions options;
+    kit::GenerateNormalsOptions options;
     options.smooth                    = true;
     const kit::OperationResult result = kit::generateNormals(*model, options);
 
@@ -306,7 +307,7 @@ TEST_F(MeshOperationsTest, FlatNormalsGiveEveryCornerItsOwnFaceNormal)
     auto model = makePlaneModel(2);
     ASSERT_EQ(firstMesh(*model)->triangleCount(), 8u);
 
-    kit::NormalsOptions options;
+    kit::GenerateNormalsOptions options;
     options.smooth                    = false;
     const kit::OperationResult result = kit::generateNormals(*model, options);
 
@@ -332,7 +333,7 @@ TEST_F(MeshOperationsTest, NormalGenerationRefusesAModelWithoutFaces)
     model->setMeshes({ std::move(entry) });
     model->setRoot(0U);
 
-    kit::NormalsOptions        options;
+    kit::GenerateNormalsOptions        options;
     const kit::OperationResult result = kit::generateNormals(*model, options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
@@ -380,7 +381,7 @@ TEST_F(MeshOperationsTest, SimplificationKeepsTheNormalChannelTheSourceHad)
 {
     auto model = makePlaneModel(8);
 
-    kit::NormalsOptions normals;
+    kit::GenerateNormalsOptions normals;
     normals.smooth = true;
     ASSERT_TRUE(kit::generateNormals(*model, normals).ok);
 
@@ -470,7 +471,7 @@ TEST_F(MeshOperationsTest, ConvertSimplifiesAndAuthorsNormalsBeforeWriting)
     options.output   = output;
     options.text     = true;
     options.simplify = 0.5;
-    kit::NormalsOptions normals;
+    kit::GenerateNormalsOptions normals;
     normals.smooth  = true;
     options.normals = normals;
 
@@ -498,6 +499,30 @@ TEST_F(MeshOperationsTest, ConvertRefusesARatioOutsideTheRange)
     const kit::OperationResult result = kit::convert(options);
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.message.empty());
+}
+
+TEST_F(MeshOperationsTest, GeneratingSmoothNormalsTwiceReportsNoChangeOnTheSecondRun)
+{
+    auto model = makePlaneModel(4);
+    ASSERT_TRUE(kit::generateNormals(*model, kit::GenerateNormalsOptions{ true }).changed);
+    const auto second = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true });
+    EXPECT_TRUE(second.ok);
+    EXPECT_FALSE(second.changed) << "the normal channel already holds the computed smooth values";
+    EXPECT_FALSE(second.message.empty());
+}
+
+TEST(MeshOperationsSimplifyTest, ResolutionCandidatesClampToTheGridCapForHugeTargets)
+{
+    const auto normal = kit::detail::clusterResolutionCandidates(500000u);
+    EXPECT_EQ(normal[0], 707u);
+    EXPECT_EQ(normal[1], 708u);
+    EXPECT_EQ(normal[2], 709u);
+
+    // A target above the cap's capacity used to skip all candidates and fall back to resolution 2.
+    const auto huge = kit::detail::clusterResolutionCandidates(20000000u);
+    EXPECT_LE(huge[0], kit::detail::kMaxClusterResolution);
+    EXPECT_EQ(huge[1], kit::detail::kMaxClusterResolution);
+    EXPECT_EQ(huge[2], kit::detail::kMaxClusterResolution);
 }
 
 // 尺寸读数：节点变换要作用到叶子盒子上（"画出来的是多大"，不是"本地盒子叠在一起"）。
@@ -938,7 +963,7 @@ TEST(MeshOperationsOperationTest, RunOperationsAppliesEveryStepInOrderAndReports
     ASSERT_EQ(firstMesh(*model)->triangleCount(), 128u);
 
     kit::SimplifyOperation                     simplify(kit::SimplifyOptions{ 0.5 });
-    kit::GenerateNormalsOperation              normals(kit::NormalsOptions{ true });
+    kit::GenerateNormalsOperation              normals(kit::GenerateNormalsOptions{ true });
     const std::array<const kit::Operation*, 2> chain{ &simplify, &normals };
 
     const kit::OperationResult result = kit::runOperations(*model, chain);
@@ -973,7 +998,6 @@ TEST(MeshOperationsOperationTest, AnEmptyOperationListIsAnUnchangedSuccess)
     auto                       model  = makePlaneModel(2);
     const kit::OperationResult result = kit::runOperations(*model, std::span<const kit::Operation*>{});
     EXPECT_TRUE(result.ok);
-    EXPECT_TRUE(result.implemented);
     EXPECT_FALSE(result.changed);
     EXPECT_TRUE(result.message.empty());
 }
@@ -1131,6 +1155,21 @@ TEST(MeshOperationsContextTest, RunOperationsReportsOneMonotonicScaleAcrossItsSt
     EXPECT_DOUBLE_EQ(positions.back(), 1.0);
 }
 
+TEST(MeshOperationsContextTest, CancellingNormalsMidRunLeavesTheModelUntouched)
+{
+    auto model = makePlaneModel(4);
+    ProgressTrace trace;
+    trace.stopOnFirstReport(); // stop on the mesh's progress report, before the staged normals are written back
+    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true }, trace.start());
+    EXPECT_TRUE(result.ok);
+    EXPECT_FALSE(result.changed);
+    for (const vn::models::Model::Entry& entry : model->meshes()) {
+        const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        ASSERT_NE(mesh, nullptr);
+        EXPECT_TRUE(mesh->normals().empty()) << "a stopped run must not leave any mesh re-authored";
+    }
+}
+
 TEST(MeshOperationsContextTest, AnAlreadyCancelledNormalsRunDoesNothing)
 {
     auto model = makePlaneModel(8);
@@ -1138,7 +1177,7 @@ TEST(MeshOperationsContextTest, AnAlreadyCancelledNormalsRunDoesNothing)
     ProgressTrace trace;
     trace.source().request_stop();
 
-    const kit::OperationResult result = kit::generateNormals(*model, kit::NormalsOptions{ true }, trace.start());
+    const kit::OperationResult result = kit::generateNormals(*model, kit::GenerateNormalsOptions{ true }, trace.start());
     EXPECT_TRUE(result.ok);
     EXPECT_FALSE(result.changed);
     EXPECT_TRUE(firstMesh(*model)->normals().empty()) << "a run cancelled before it started authors nothing";

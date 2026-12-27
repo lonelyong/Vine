@@ -21,20 +21,20 @@ using vn::appfw::SelectionMode;
  * @brief Which selection set a click or selection action targets.
  *
  * @details
- * - `Part` is the model-node placement domain (one selected node in this product) and `Triangle` is the
+ * - `Node` is the model's structural-node domain (one selected node in this product) and `Triangle` is the
  *   triangle-address domain `(entry, triangle)`. MeshStudio is a mesh product; B-rep element domains belong to
  *   BrepStudio and are not part of this enum.
  */
 enum class SelectionDomain : std::uint8_t
 {
-    Part     = 0,
+    Node     = 0,
     Triangle = 1,
 };
 
 /// Retention group of one selection domain: domains in one group retain their selections when the active domain moves.
 enum class SelectionGroup : std::uint8_t
 {
-    Part     = 0,
+    Node     = 0,
     Triangle = 1,
 };
 
@@ -44,16 +44,16 @@ inline constexpr std::size_t kSelectionDomainCount = 2u;
 /// Selection change facts over the product's domains.
 using SelectionChange = vn::appfw::SelectionChange<SelectionDomain, kSelectionDomainCount>;
 
-/// Domain layout: Part and Triangle are exclusive groups, so selecting in one clears the other.
+/// Domain layout: Node and Triangle are exclusive groups, so selecting in one clears the other.
 inline constexpr vn::appfw::SelectionDomainLayout<SelectionDomain, SelectionGroup, kSelectionDomainCount>
-  kModelSelectionDomainLayout{
-      std::array{ SelectionGroup::Part, SelectionGroup::Triangle }
+  kMeshSelectionDomainLayout{
+      std::array{ SelectionGroup::Node, SelectionGroup::Triangle }
   };
 
-/// @return True when @p change touched the node/part domain.
+/// @return True when @p change touched the node domain.
 inline constexpr bool hasNodeSelectionChange(const SelectionChange& change) noexcept
 {
-    return change.domainChanged(SelectionDomain::Part);
+    return change.domainChanged(SelectionDomain::Node);
 }
 
 /// @return True when @p change touched the triangle domain.
@@ -67,33 +67,33 @@ inline constexpr bool hasTriangleSelectionChange(const SelectionChange& change) 
  *
  * @details
  * - One owner for everything a click, chord, structure-panel row or selection command changes. The framework
- *   `SelectionDomainState` applies the product layout once: `Part` and `Triangle` are exclusive groups, so
+ *   `SelectionDomainState` applies the product layout once: `Node` and `Triangle` are exclusive groups, so
  *   selecting or activating a domain clears the other group.
  * - `Replace`/`Add`/`Toggle` address a domain and clear the other group; `Remove` is a pure deletion from its
- *   domain and never switches the active domain. The `Part`-mode triangle chord (`selectTriangleChord`) is a
+ *   domain and never switches the active domain. The `Node`-mode triangle chord (`selectTriangleChord`) is a
  *   product shortcut: it clears the node selection but deliberately keeps the active domain unchanged so a
- *   following plain click still selects a part.
+ *   following plain click still selects a node.
  * - Every mutating method returns a `SelectionChange` whose domain bits name exactly which sets changed; the view
  *   maps that value to its public signals, highlight refresh and frame request. Nothing else writes the state.
  */
-class ModelSelection {
+class MeshSelection {
   public:
-    ModelSelection() = default;
+    MeshSelection() = default;
 
     /// @return The active selection domain.
-    [[nodiscard]] SelectionDomain activeDomain() const noexcept
+    SelectionDomain activeDomain() const noexcept
     {
         return domains_.activeDomain();
     }
 
     /// @return The selected model node index, or null when no node is selected.
-    [[nodiscard]] std::optional<std::uint32_t> selectedNode() const noexcept
+    std::optional<std::uint32_t> selectedNode() const noexcept
     {
         return selected_node_;
     }
 
     /// @return The selected triangles in ascending `(entry, triangle)` order.
-    [[nodiscard]] std::span<const kit::TriangleRef> selectedTriangles() const noexcept
+    std::span<const kit::TriangleRef> selectedTriangles() const noexcept
     {
         return selected_triangles_.values();
     }
@@ -113,7 +113,7 @@ class ModelSelection {
      * @brief Selects one model node, or clears the node selection with an empty optional.
      *
      * @details
-     * - A node selection is a `Part`-domain act: it clears the triangle selection and makes `Part` active.
+     * - A node selection is a `Node`-domain act: it clears the triangle selection and makes `Node` active.
      *
      * @param index Model node index, or null to clear.
      * @return What changed.
@@ -121,12 +121,12 @@ class ModelSelection {
     SelectionChange selectNode(std::optional<std::uint32_t> index)
     {
         SelectionChange change = domains_.prepareSelection(
-          SelectionDomain::Part, SelectionMode::Replace, [this](const SelectionDomain other) {
+          SelectionDomain::Node, SelectionMode::Replace, [this](const SelectionDomain other) {
               return clearDomainStorage(other);
           });
         if (selected_node_ != index) {
             selected_node_ = index;
-            change.markDomainChanged(SelectionDomain::Part);
+            change.markDomainChanged(SelectionDomain::Node);
         }
         return change;
     }
@@ -137,7 +137,7 @@ class ModelSelection {
         SelectionChange change;
         if (selected_node_.has_value()) {
             selected_node_.reset();
-            change.markDomainChanged(SelectionDomain::Part);
+            change.markDomainChanged(SelectionDomain::Node);
         }
         return change;
     }
@@ -168,9 +168,9 @@ class ModelSelection {
      * @brief Applies one selection mode to the triangle chord while keeping the active domain unchanged.
      *
      * @details
-     * - This is the product's `Part`-mode Control-click shortcut: the triangle set is edited and the node selection
+     * - This is the product's `Node`-mode Control-click shortcut: the triangle set is edited and the node selection
      *   is cleared, but the active domain stays whatever the user had selected. A following plain click therefore
-     *   still selects a part. Switching the active domain later clears the chord selection through the normal
+     *   still selects a node. Switching the active domain later clears the chord selection through the normal
      *   group rule; `Remove` on the chord does not clear other domains.
      *
      * @param entry    Entry index into the model's meshes.
@@ -183,8 +183,8 @@ class ModelSelection {
     {
         SelectionChange change;
         if (mode != SelectionMode::Remove) {
-            if (clearDomainStorage(SelectionDomain::Part)) {
-                change.markDomainChanged(SelectionDomain::Part);
+            if (clearDomainStorage(SelectionDomain::Node)) {
+                change.markDomainChanged(SelectionDomain::Node);
             }
         }
         if (selected_triangles_.apply(mode, kit::TriangleRef{ entry, triangle })) {
@@ -207,8 +207,8 @@ class ModelSelection {
     SelectionChange clearAll()
     {
         SelectionChange change;
-        if (clearDomainStorage(SelectionDomain::Part)) {
-            change.markDomainChanged(SelectionDomain::Part);
+        if (clearDomainStorage(SelectionDomain::Node)) {
+            change.markDomainChanged(SelectionDomain::Node);
         }
         if (clearDomainStorage(SelectionDomain::Triangle)) {
             change.markDomainChanged(SelectionDomain::Triangle);
@@ -220,7 +220,7 @@ class ModelSelection {
     bool clearDomainStorage(SelectionDomain domain)
     {
         switch (domain) {
-        case SelectionDomain::Part:
+        case SelectionDomain::Node:
             if (!selected_node_.has_value()) {
                 return false;
             }
@@ -235,7 +235,7 @@ class ModelSelection {
     std::optional<std::uint32_t>              selected_node_;
     vn::appfw::SelectionSet<kit::TriangleRef> selected_triangles_;
     vn::appfw::SelectionDomainState<SelectionDomain, SelectionGroup, kSelectionDomainCount> domains_{
-        kModelSelectionDomainLayout, SelectionDomain::Part
+        kMeshSelectionDomainLayout, SelectionDomain::Node
     };
 };
 

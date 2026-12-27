@@ -5,66 +5,65 @@
 #include <vine/appfw/gui/CommandTarget.hpp>
 #include <meshstudio/kit/Operation.hpp>
 
-#include "ModelDocument.hpp"
-#include "ModelRenderView.hpp"
+#include "MeshDocument.hpp"
+#include "MeshRenderView.hpp"
 
 namespace meshstudio
 {
 
 /**
- * @brief The execution's resolved target as a model document, or nullptr.
+ * @brief The execution's resolved target as a mesh document, or nullptr.
  *
  * @details
- * - A document command declares `document_types = { ModelDocument::kTypeId }`, so the dispatcher has already
- *   refused a context without a model document and this cast is the typed read of the same fact.
+ * - A document command declares `document_types = { MeshDocument::kTypeId }`, so the dispatcher has already
+ *   refused a context without a mesh document and this cast is the typed read of the same fact.
  * - nullptr therefore means the context was built by hand (a fixture) or the type registration drifted; the
  *   command answers `NotApplicable` with a diagnostic instead of dereferencing it.
  *
  * @param context Execution context; may be null in a fixture.
- * @return The model document, or nullptr.
+ * @return The mesh document, or nullptr.
  */
-inline ModelDocument* targetModel(vn::appfw::CommandExecutionContext* context)
+inline MeshDocument* targetMeshDocument(vn::appfw::CommandExecutionContext* context)
 {
     auto* document = context != nullptr ? context->target().document : nullptr;
-    return dynamic_cast<ModelDocument*>(document);
+    return dynamic_cast<MeshDocument*>(document);
 }
 
 /**
- * @brief The execution's resolved target view as a `ModelRenderView`, or nullptr.
+ * @brief The execution's resolved target view as a `MeshRenderView`, or nullptr.
  *
  * @details
  * - Commands that read or restore view state (selection, framing) use this instead of each repeating the ability cast
- *   `gui::targetView(target)` plus `dynamic_cast<ModelRenderView*>`. A console host has no target view and gets
+ *   `gui::targetView(target)` plus `dynamic_cast<MeshRenderView*>`. A console host has no target view and gets
  *   nullptr, which the command maps to `NotApplicable`.
  *
  * @param context Execution context; may be null in a fixture.
- * @return The model view, or nullptr.
+ * @return The mesh view, or nullptr.
  */
-inline ModelRenderView* targetRenderView(vn::appfw::CommandExecutionContext* context)
+inline MeshRenderView* targetMeshView(vn::appfw::CommandExecutionContext* context)
 {
-    return context != nullptr ? dynamic_cast<ModelRenderView*>(vn::appfw::gui::targetView(context->target())) : nullptr;
+    return context != nullptr ? dynamic_cast<MeshRenderView*>(vn::appfw::gui::targetView(context->target())) : nullptr;
 }
 
 /**
- * @brief The standard refusal for a command that needs an open model document with a model.
+ * @brief The standard refusal for a command that needs an open mesh document with a model.
  *
- * @return A `NotApplicable` result with the product's "No model document is open" sentence.
+ * @return A `NotApplicable` result with the product's "No mesh document is open" sentence.
  */
-inline vn::appfw::CommandResult noModelDocument()
+inline vn::appfw::CommandResult noMeshDocument()
 {
     return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                    vn::appfw::translate("meshstudio", "No model document is open"));
+                                    vn::appfw::translate("meshstudio", "No mesh document is open"));
 }
 
 /**
  * @brief Answers an in-place edit's outcome and announces a changed model exactly once.
  *
  * @details
- * - This is the ONE reading of `kit::OperationResult` as a command answer: not implemented is `NotApplicable`,
- *   a refusal is `Failed`, `ok` with nothing done is `Success` carrying the kit's message, and a changed model is
- *   `Success` after its one announcement (`meshstudio.md` 2.5). Four commands transform the model in place
- *   (`simplify`, `generate_normals`, `delete_triangles`, `merge`), so a copy of this mapping in each is a second
- *   answer waiting to drift (`G1`, `G5`).
+ * - This is the ONE reading of `kit::OperationResult` as a command answer: a refusal is `Failed`, `ok` with nothing
+ *   done is `Success` carrying the kit's message, and a changed model is `Success` after its one announcement
+ *   (`meshstudio.md` 2.5). Four commands transform the model in place (`simplify`, `generate_normals`,
+ *   `delete_triangles`, `merge`), so a copy of this mapping in each is a second answer waiting to drift (`G1`, `G5`).
  * - The announcement is the caller's, so a command that has extra work to do WITH the announced model - keep the bar
  *   below 100 % while the view rebuilds its scene, select the node a merge produced - passes its own @p announce
  *   instead of copying the mapping.
@@ -79,11 +78,8 @@ inline vn::appfw::CommandResult noModelDocument()
  * @return The command's answer for @p result.
  */
 template <typename Announce>
-vn::appfw::CommandResult commitModelEdit(const kit::OperationResult& result, Announce announce)
+vn::appfw::CommandResult commitMeshEdit(const kit::OperationResult& result, Announce announce)
 {
-    if (!result.implemented) {
-        return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable, result.message);
-    }
     if (!result.ok) {
         return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.message);
     }
@@ -96,7 +92,7 @@ vn::appfw::CommandResult commitModelEdit(const kit::OperationResult& result, Ann
 }
 
 /**
- * @brief Answers an in-place edit's outcome, announcing a changed model through `ModelDocument::commitChange()`.
+ * @brief Answers an in-place edit's outcome, announcing a changed model through `MeshDocument::commitChange()`.
  *
  * @details
  * - The document's own verb is the default announcement, so the ordinary command never says how a change is
@@ -106,9 +102,9 @@ vn::appfw::CommandResult commitModelEdit(const kit::OperationResult& result, Ann
  * @param result   What the kit operation reported.
  * @return The command's answer for @p result.
  */
-inline vn::appfw::CommandResult commitModelEdit(ModelDocument& document, const kit::OperationResult& result)
+inline vn::appfw::CommandResult commitMeshEdit(MeshDocument& document, const kit::OperationResult& result)
 {
-    return commitModelEdit(result, [&document] { document.commitChange(); });
+    return commitMeshEdit(result, [&document] { document.commitChange(); });
 }
 
 } // namespace meshstudio

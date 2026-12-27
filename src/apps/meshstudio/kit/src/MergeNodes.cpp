@@ -262,19 +262,21 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
             if (outside_parents > 1) {
                 out.result.ok      = false;
                 out.result.changed = false;
-                out.result.message = vn::String(u8"the selected part is drawn from more than one parent; nothing was merged");
+                out.result.message = vn::String(u8"the selected node is drawn from more than one parent; nothing was merged");
                 return out;
             }
         }
         else if (outside_parents > 0) {
             out.result.ok      = false;
             out.result.changed = false;
-            out.result.message = vn::String(u8"the selection shares a node with a part outside it; nothing was merged");
+            out.result.message = vn::String(u8"the selection shares a node with a node outside it; nothing was merged");
             return out;
         }
     }
 
-    // The model's first-parent tree, its world transforms and the roots' nearest common ancestor.
+    // The model's first-parent tree and world transforms. The safety check above used the FULL parent table, which is
+    // conservative and never drops a placement; this first-parent world is only the reference frame for the bake,
+    // while walk_geometry below revisits every placement from each effective root.
     std::vector<std::uint32_t>  first_parent(count, detail::kNoIndex);
     std::vector<vn::math::Mat4d> world(count, vn::math::Mat4d{});
     std::vector<bool>            seen(count, false);
@@ -330,7 +332,7 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
         attachment = first_parent[attachment];
     }
     if (attachment >= count && !selected[model.root()]) {
-        attachment = model.root(); // a malformed tree: keep the merged part under the surviving root
+        attachment = model.root(); // a malformed tree: keep the merged node under the surviving root
     }
     if (attachment < count && !seen[attachment]) {
         attachment = detail::kNoIndex;
@@ -345,7 +347,7 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
     }
     const vn::math::Mat4d attach_inverse = attach_world.inverted();
 
-    // A single part with nothing to bake is content-identical: report it and leave the model alone.
+    // A single node with nothing to bake is content-identical: report it and leave the model alone.
     if (effective.size() == 1) {
         const vn::models::Model::Node& only = nodes[effective.front()];
         if (only.children.empty() && only.meshes.size() == 1) {
@@ -353,7 +355,7 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
             if (relative.isIdentity()) {
                 out.result.ok      = true;
                 out.result.changed = false;
-                out.result.message = vn::String(u8"the selection is already one part with nothing to bake");
+                out.result.message = vn::String(u8"the selection is already one node with nothing to bake");
                 out.node           = effective.front();
                 return out;
             }
@@ -535,8 +537,9 @@ MergeResult mergeNodes(vn::models::Model& model, std::span<const std::uint32_t> 
     model.setMeshes(std::move(new_entries));
     model.setRoot(new_root);
 
-    out.result.ok = true;
-    out.node      = merged_index;
+    out.result.ok      = true;
+    out.result.changed = true;
+    out.node           = merged_index;
     return out;
 }
 

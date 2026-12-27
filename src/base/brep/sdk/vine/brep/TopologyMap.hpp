@@ -129,8 +129,8 @@ class VN_BREP_API TopologyMap {
      *   and lie inside that entry's mesh: `first_ordinal + count` must not exceed the entry's triangle count for a
      *   face or its segment count for an edge.
      * - This is a structural fit check, not an identity check: a map from another solid with the same entry counts
-     *   still fits. Pairing a map with the one model revision it was built for stays the owner's job (`ModelDocument`'s
-     *   paired slot).
+     *   still fits. Pairing a map with the one model revision it was built for stays the owner's job
+     *   (`AssemblyTopology`'s per-body pairing in BrepStudio).
      *
      * @param model Model to test against; borrowed.
      * @return true when every tessellated record resolves inside the entry it names; false otherwise.

@@ -8,7 +8,7 @@
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
 
-#include "ModelScene.hpp"
+#include "MeshScene.hpp"
 
 namespace
 {
@@ -39,14 +39,14 @@ vn::sptr<vn::models::Model> makeSceneModel()
 
 } // namespace
 
-TEST(ModelSceneTest, BuildsNodesPlacementsAndDefaultMaterialFromTheGenericModel)
+TEST(MeshSceneTest, BuildsNodesPlacementsAndDefaultMaterialFromTheGenericModel)
 {
     const auto model = makeSceneModel();
-    ModelScene scene;
+    MeshScene scene;
     scene.build(*model);
 
-    ASSERT_TRUE(scene.hasRoots());
-    EXPECT_NE(scene.mainRoot(), nullptr);
+    ASSERT_TRUE(scene.hasRoot());
+    EXPECT_NE(scene.root(), nullptr);
     EXPECT_EQ(scene.nodeCount(), 2u);
     EXPECT_TRUE(scene.hasNode(0u));
     EXPECT_TRUE(scene.hasNode(1u));
@@ -54,10 +54,11 @@ TEST(ModelSceneTest, BuildsNodesPlacementsAndDefaultMaterialFromTheGenericModel)
     EXPECT_NE(scene.nodeAt(0u), nullptr);
     EXPECT_NE(scene.nodeAt(1u), nullptr);
     EXPECT_EQ(scene.nodeAt(99u), nullptr);
-    EXPECT_TRUE(scene.modelNodes().contains(scene.nodeAt(1u).get()));
+    EXPECT_TRUE(scene.isModelNode(scene.nodeAt(1u).get()));
+    EXPECT_FALSE(scene.isModelNode(nullptr));
 
     ASSERT_EQ(scene.placements().size(), 1u);
-    const ModelPlacement& placement = scene.placements()[0];
+    const MeshPlacement& placement = scene.placements()[0];
     ASSERT_NE(placement.geometry, nullptr);
     EXPECT_EQ(placement.node, 1u);
     EXPECT_EQ(placement.entry, 0u);
@@ -68,10 +69,10 @@ TEST(ModelSceneTest, BuildsNodesPlacementsAndDefaultMaterialFromTheGenericModel)
     EXPECT_FALSE(placement.geometry->material().empty()) << "the scene applies its neutral material to leaves without one";
 }
 
-TEST(ModelSceneTest, VisibilityAndFramingAddressModelNodesById)
+TEST(MeshSceneTest, VisibilityAndFramingAddressModelNodesById)
 {
     const auto model = makeSceneModel();
-    ModelScene scene;
+    MeshScene scene;
     scene.build(*model);
 
     ASSERT_NE(scene.nodeAt(1u), nullptr);
@@ -85,7 +86,7 @@ TEST(ModelSceneTest, VisibilityAndFramingAddressModelNodesById)
     EXPECT_EQ(scene.nodeForFrame(99u), nullptr);
 
     scene.clear();
-    EXPECT_FALSE(scene.hasRoots());
+    EXPECT_FALSE(scene.hasRoot());
     EXPECT_EQ(scene.nodeCount(), 0u);
     EXPECT_TRUE(scene.placements().empty());
     EXPECT_EQ(scene.placementOf(nullptr), nullptr);

@@ -163,7 +163,8 @@ OperationResult deleteTriangles(vn::models::Model& model, std::span<const Triang
 
     model.setNodes(std::move(nodes));
     model.setMeshes(std::move(kept_entries));
-    result.ok = true;
+    result.ok      = true;
+    result.changed = true;
     return result;
 }
 

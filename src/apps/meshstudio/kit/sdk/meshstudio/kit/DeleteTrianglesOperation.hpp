@@ -51,7 +51,7 @@ class MESHSTUDIO_KIT_API DeleteTrianglesOperation final : public Operation
      * @brief Applies `kit::deleteTriangles()` with the stored references.
      *
      * @param model   Model to transform; borrowed for the call.
-     * @param context Progress and cancellation of this run; the edit has no long pass to report, so it observes only
+     * @param progress Progress and cancellation of this run; the edit has no long pass to report, so it observes only
      *                the token the caller will read back, and the work any function does with it.
      * @return What the operation produced.
      */

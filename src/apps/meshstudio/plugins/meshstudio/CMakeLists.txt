@@ -9,7 +9,7 @@ vn_add_plugin(MESHSTUDIO_TARGET meshstudio)
 
 # The plugin registers what makes this product a product - the document type, the openers, the view, the panels and
 # the ribbon - and declares the commands (src/commands/) that give the GUI and meshstudio-cli the same entry points.
-# The algorithms they call are meshstudio::Kit; the document those algorithms transform (ModelDocument) is this
+# The algorithms they call are meshstudio::Kit; the document those algorithms transform (MeshDocument) is this
 # plugin's own header, because nothing outside the plugin needs a document type - so an algorithm exists once and the
 # plugin states registration rather than geometry.
 
@@ -25,9 +25,9 @@ set_target_properties(${MESHSTUDIO_TARGET} PROPERTIES
 
 # meshstudio::Kit: the algorithms the commands run; the document they transform is this plugin's own header.
 # vn::Appfw: the plugin base, the document surface (Document / DocumentManager) and the dock panel API (Control).
-# vn::Geom: the mesh a model document holds. TriangleMesh is where the two numbers the info panel shows
+# vn::Geom: the mesh a mesh document holds. TriangleMesh is where the two numbers the info panel shows
 #               come from (vertexCount / triangleCount) - not a re-count of something we built ourselves.
-# vn::Graphics: the view IS the renderer (ModelRenderView): its own render control and its own SceneView on it,
+# vn::Graphics: the view IS the renderer (MeshRenderView): its own render control and its own SceneView on it,
 #               and the Geometry/Scene/Material a mesh becomes. Not a second render session - see the class note.
 # vn::MeshIO: MeshLoader, for the opener that reads a mesh file (the "parsed from disk" half of the payload story).
 # vn::Logging: VN_LOGW for the "opener refused" paths.

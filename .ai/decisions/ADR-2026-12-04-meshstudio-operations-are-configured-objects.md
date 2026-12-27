@@ -97,3 +97,9 @@ repository already spends on render passes.
   `meshstudio::Kit` and `MESHSTUDIO_KIT_ABI_VERSION`: a product package names its own targets
   (`ADR-2026-12-04-a-package-names-its-own-targets`). The operation classes, `runOperations` and the ABI rule are
   unchanged.
+
+## Correction (appended 2026-12-27)
+
+`OperationResult::implemented` was removed from the SDK and `runOperations()` now stops only on `ok == false`;
+`NormalsOptions` was renamed `GenerateNormalsOptions` and cancellation is atomic for every built-in operation
+(`ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`). The configured-operation and free-function split is unchanged.

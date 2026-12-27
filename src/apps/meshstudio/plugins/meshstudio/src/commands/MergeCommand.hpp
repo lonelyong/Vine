@@ -10,11 +10,11 @@ namespace meshstudio
 {
 
 /**
- * @brief Flattens the selected part, or the whole model, into one part (`merge`).
+ * @brief Flattens the selected node subtree, or the whole model, into one node (`merge`).
  *
  * @details
- * - `--scope model` flattens the root and needs no view; `--scope selection` (the default) flattens the part
- *   the view has selected, so it declares `needs_view` and refuses without one.
+ * - `--scope model` flattens the root and needs no view; `--scope selection` (the default) flattens the node
+ *   subtree the view has selected, so it declares `needs_view` and refuses without one.
  * - The operation bakes each placement's transform into the vertices, groups triangles by material identity,
  *   and writes one entry per material. This command announces the change once and selects the merged node.
  * - `CommandFlags::None` until the document's undo stack lands (`M5`), for the same reason as deleting

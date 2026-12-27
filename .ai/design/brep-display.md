@@ -15,8 +15,8 @@
 > `TopologyMap.cpp`; `src/viz/graphics/sdk/vine/graphics/Geometry.hpp`, `Primitive.hpp`, `SceneBuild.hpp`,
 > `src/viz/graphics/src/SceneBuild.cpp`, `src/viz/graphics/src/RayIntersection.cpp`;
 > `src/apps/brepstudio/plugins/brepstudio/src/BrepScene.hpp`, `BrepElements.hpp`, `BrepRenderView.hpp`,
-> `BrepStructurePanel.hpp`, `src/apps/brepstudio/kit/`; `src/apps/meshstudio/plugins/meshstudio/src/ModelScene.hpp`,
-> `ModelHighlight.hpp`.
+> `BrepStructurePanel.hpp`, `src/apps/brepstudio/kit/`; `src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp`,
+> `MeshHighlight.hpp`.
 > **Backlog**: `../backlog/brep.md`, `../backlog/brepstudio.md`, `../backlog/graphics.md` (`T121`).
 
 ## 1. Overview
@@ -153,7 +153,7 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   display ordinals are revision-local; sharing mechanics avoids duplicated `Remove`/retention bugs without inventing
   a type-erased selection service.
 - **Boundary**: no selection state enters `graphics`, `models`, `brep` source or a document. MeshStudio's remaining
-  view state is `Part`/`Triangle` over its mesh model (`meshstudio-editing.md` 2.2); it has no B-rep element domains.
+  view state is `Node`/`Triangle` over its mesh model (`meshstudio-editing.md` 2.2); it has no B-rep element domains.
 
 ### 2.7 Highlight is a per-placement product decision
 
@@ -170,7 +170,7 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 - **What**: `graphics::Picker` resolves ordinary scene hits (with lazy per-draw triangle BVHs built on demand) and
   exposes a generic line/segment query (`pickLine` / `LineIntersectionResult`). BrepStudio's pick tool maps the hit
-  through its display map to a source element address; MeshStudio maps its hits through `ModelScene`'s placement
+  through its display map to a source element address; MeshStudio maps its hits through `MeshScene`'s placement
   table to `(node, entry)`/triangle.
 - **Why**: `G2`, `G10`, `G1` - ray/line intersection stays in graphics; product picking policy stays in the product;
   opening a large model does not build a whole-model triangle BVH.
@@ -186,7 +186,7 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
   new source+projection pair atomically.
 - **Why**: `G4`, `G11` - a stale element record must never resolve to unrelated triangles; pairing the revision and
   map makes "which model does this span describe" one value.
-- **Boundary**: no paired topology-map slot exists in MeshStudio's `ModelDocument` or payloads
+- **Boundary**: no paired topology-map slot exists in MeshStudio's `MeshDocument` or payloads
   (`ADR-2026-12-27-meshstudio-is-mesh-only.md`). Generic mesh edits carry only `changed`; B-rep source edits produce
   explicit new revisions/maps, never in-place mutation of a live shape or map.
 
@@ -204,7 +204,7 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 - **What**: BrepStudio's `BrepScene`, `BrepDisplayMap` (`BrepElements.hpp`), `BrepSelection`, `BrepHighlight` and
   `BrepPickTool` are plugin-private headers over `brep`/`graphics`/`appfw` contracts. MeshStudio's former
   `ModelDisplay`/`ModelElements` and face/edge selection modules were deleted with its B-rep path; its
-  `ModelScene`/`ModelSelection`/`ModelHighlight` cover only its mesh model.
+  `MeshScene`/`MeshSelection`/`MeshHighlight` cover only its mesh model.
 - **Why**: `G5`, `G8`, `G12` - the each product's address model (occurrence-qualified stable source ids versus mesh
   node/entry) stays with that product; generic layers keep only contracts both products can share.
 - **Boundary**: these are plugin-private headers, not framework types. A second B-rep product viewer would be a new
@@ -219,9 +219,9 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 | F1 | Generic topology-free model | `models::Model`/`Node`/`Entry`/`Mesh` carry no face/edge vocabulary; a solid/body node refers to bounded chunk entries | in place |
 | F2 | B-rep topology-map sidecar | `brep::TopologyMap` owns ordered face/edge records with optional `ElementSpan`s and `matchesModel()` | in place |
 | F3 | Chunked face/edge tessellation | `tessellateToAssembly()` emits bounded face chunks and optional `LineMesh` edge chunks with per-body `TopologyMap`s | in place |
-| F4 | Display placements and element mapping | ordinary `Geometry` placements; BrepStudio's display map resolves hits to occurrence/part/body/element addresses; MeshStudio's `ModelScene` maps its mesh leaves to `(node, entry)` | in place (BrepStudio product mapping; MeshStudio mesh mapping) |
+| F4 | Display placements and element mapping | ordinary `Geometry` placements; BrepStudio's display map resolves hits to occurrence/part/body/element addresses; MeshStudio's `MeshScene` maps its mesh leaves to `(node, entry)` | in place (BrepStudio product mapping; MeshStudio mesh mapping) |
 | F5 | Face/edge picking | generic lazy-BVH triangle picking and generic line picking; product pick tools map hits through their display maps | in place |
-| F6 | Element selection and select-all | BrepStudio `BrepSelection` domains over source addresses and `appfw` mechanics; MeshStudio's mesh selection has only `Part`/`Triangle` | in place |
+| F6 | Element selection and select-all | BrepStudio `BrepSelection` domains over source addresses and `appfw` mechanics; MeshStudio's mesh selection has only `Node`/`Triangle` | in place |
 | F7 | Three-state highlight and recolour | BrepStudio per-placement highlight planner/apply pass; node placeholders switch material and partial placements get one overlay | in place |
 | F8 | Edit/reload topology consistency | BrepStudio source edits return new revisions + `ElementMap` and install source/projection atomically; no MeshStudio topology sidecar | in place |
 
@@ -266,7 +266,7 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 
 - **Behaviour**: `graphics::Picker` resolves hits on ordinary geometries with lazy per-draw triangle BVHs; edge
   selection uses the generic line/segment query (`Picker::pickLine` / `LineIntersectionResult` with a segment
-  ordinal). BrepStudio maps the hit through its display map; MeshStudio maps mesh hits through `ModelScene` to
+  ordinal). BrepStudio maps the hit through its display map; MeshStudio maps mesh hits through `MeshScene` to
   `(node, entry)`/triangle.
 - **Constraints**: `C6`, `C7`.
 - **Requirements**: `R4`.
@@ -277,7 +277,7 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 - **Behaviour**: BrepStudio's `BrepSelection` owns occurrence/body/vertex/edge/face/shell domains over stable source
   addresses and uses `appfw::SelectionMode`/`SelectionDomainState`/`SelectionChange`, with pure `Remove`, hidden
   pruning and edit retargeting. Selection over visible elements and select-all are product operations over the
-  display map and placement visibility. MeshStudio's selection is `Part`/`Triangle` only.
+  display map and placement visibility. MeshStudio's selection is `Node`/`Triangle` only.
 - **Constraints**: `C6`, `C8`.
 - **Requirements**: `R2`, `R3`, `R5`.
 - **Acceptance**: `T5`.
@@ -317,8 +317,8 @@ the generic model: BrepStudio owns occurrence paths, placed-body and stable sour
 | `graphics::SceneBuild` / `sceneFromModel` | model -> scene node tree; `leaf_entries` maps leaves to `(node, entry)` | one `Geometry` leaf (placement) per node reference to a chunk entry |
 | `graphics::Picker` / `RayIntersectionResult` / `pickLine` | triangle hit or line/segment hit with primitive/ordinal facts | lazy per-draw BVH and generic line query; no selection state |
 | `brepstudio::BrepScene` / `BrepDisplayMap` / `BrepSelection` / `BrepHighlight` / `BrepPickTool` | BrepStudio product display, source-address mapping, selection domains, highlight and picking | product-private headers; design in `brepstudio.md` 2.4 and `brep-source.md` 2.4-2.6 |
-| `meshstudio::ModelScene` / `ModelSelection` / `ModelHighlight` | MeshStudio mesh scene placements, `Part`/`Triangle` selection and node/triangle highlight | MeshStudio is mesh-only; no topology map or B-rep element domain |
-| `meshstudio::ModelDocument` / `ModelDocumentPayload` | mutable mesh model, counts, change broadcast; payload `display_name` + `Model` | no topology-map field or slot revision |
+| `meshstudio::MeshScene` / `MeshSelection` / `MeshHighlight` | MeshStudio mesh scene placements, `Node`/`Triangle` selection and node/triangle highlight | MeshStudio is mesh-only; no topology map or B-rep element domain |
+| `meshstudio::MeshDocument` / `MeshDocumentPayload` | mutable mesh model, counts, change broadcast; payload `display_name` + `Model` | no topology-map field or slot revision |
 
 The complete signatures and contracts live in the headers; this page records ownership and boundaries only.
 
@@ -462,8 +462,8 @@ The complete signatures and contracts live in the headers; this page records own
   dozens/hundreds of parts; or product structure is encoded in chunk order.
 - **How to detect it**: part counts change when chunk budgets change; structure rows follow entries rather than
   source parts/bodies.
-- **How to prevent it**: product structure comes from the B-rep source graph (BrepStudio); MeshStudio counts entries
-  of its generic mesh model as parts and has no B-rep chunks (`meshstudio.md` 2.21, `brep-source.md` 2.3).
+- **How to prevent it**: product structure comes from the B-rep source graph (BrepStudio); MeshStudio counts entries and nodes of its generic mesh model
+  without a part alias and has no B-rep chunks (`meshstudio.md` 2.21, `brep-source.md` 2.3).
 
 ## 7. Rejected Options
 
@@ -492,7 +492,7 @@ must not include a triangle BVH build.
 
 | # | Criterion | Case / command |
 | --- | --- | --- |
-| T1 | Generic `Model` stays topology-free; mesh loaders/exporters/`SceneBuild` tests unchanged; MeshStudio is mesh-only with no B-rep dependency | `tests/test_meshio`, `tests/test_graphics/SceneBuildTest.cpp`, `tests/test_meshstudio` (`MeshOperationsTest.DoesNotClaimBrepFileExtensions`), `tests/test_gui/ModelSceneTest.cpp` |
+| T1 | Generic `Model` stays topology-free; mesh loaders/exporters/`SceneBuild` tests unchanged; MeshStudio is mesh-only with no B-rep dependency | `tests/test_meshio`, `tests/test_graphics/SceneBuildTest.cpp`, `tests/test_meshstudio` (`MeshOperationsTest.DoesNotClaimBrepFileExtensions`), `tests/test_gui/MeshSceneTest.cpp` |
 | T2 | Topology map covers all face/edge ordinals, `matchesModel()` checks span ranges against the paired model, and untessellated records carry no span | `tests/test_brep/TessellationTest.cpp` (`TopologyMapTest.MatchesSpanRangesAgainstThePairedModel`) |
 | T3 | B-rep tessellation emits one solid node and bounded chunk entries; no per-face node/mesh; per-face triangle counts match the direct mesh; edge chunks use `Lines` pairs and coincide with face boundaries when both families are tessellated | `tests/test_brep/TessellationTest.cpp` (`Tessellation.edgesCoincideWithTessellatedFaceBoundaries`) |
 | T4 | Chunk placements map leaves to model entries and element records; BrepStudio's `BrepDisplayMap` resolves hits to occurrence/part/body/element addresses and back to placements; per-body topology maps come from the assembly projection | `tests/test_gui/BrepSelectionModelTest.cpp`, `tests/test_gui/BrepStudioTest.cpp`, `tests/test_brepstudio/BrepStudioKitTest.cpp` |
@@ -516,7 +516,7 @@ scenes with a forward-only edge scene, `BrepDisplayMap` maps hits to occurrence/
 `AssemblyTopology` and per-body `TopologyMap`s, and `BrepSelection`/`BrepHighlight`/`BrepPickTool` implement selection,
 highlight and picking over the shared `appfw` selection mechanics and the generic picker. MeshStudio's former B-rep
 read path and ordinal element-display modules were removed on 2026-12-27
-(`ADR-2026-12-27-meshstudio-is-mesh-only.md`); its `ModelScene`/`ModelSelection`/`ModelHighlight` now cover only its
+(`ADR-2026-12-27-meshstudio-is-mesh-only.md`); its `MeshScene`/`MeshSelection`/`MeshHighlight` now cover only its
 mesh model.
 
 ### 9.2 Known gaps and backlog
@@ -544,10 +544,10 @@ The temporary single-shape `TessellatedModel`/`tessellateToModel()` pair was rem
 conversion and `TopologyMap` stays as the per-body sidecar.
 
 On 2026-12-27 MeshStudio became mesh-only (`ADR-2026-12-27-meshstudio-is-mesh-only.md`,
-`MESHSTUDIO_KIT_ABI_VERSION` 5u): its `ModelDocument`/payloads no longer carry a topology-map sidecar or slot
+`MESHSTUDIO_KIT_ABI_VERSION` 5u): its `MeshDocument`/payloads no longer carry a topology-map sidecar or slot
 revision; `kit::loadModel()` returns `Result<sptr<Model>>`; its B-rep read path, display map/partition and
 face/edge display/selection modules were deleted with their suites, replaced by MeshStudio's mesh-only
-`ModelSceneTest`/`ModelSelectionTest` and BrepStudio's B-rep suites. B-rep formats and product display belong to
+`MeshSceneTest`/`MeshSelectionTest` and BrepStudio's B-rep suites. B-rep formats and product display belong to
 BrepStudio (`brepstudio.md`, `brep-source.md`). The changed installed headers (`brep::TopologyMap`,
 `models::LineMesh`, `models::Mesh::triangleAt`/`segmentAt`, picker line query) are part of the same rebuild set as the
 framework's existing public API change rule; `meshstudio::Kit` consumers rebuild for its own ABI revision.
@@ -566,9 +566,9 @@ framework's existing public API change rule; `meshstudio::Kit` consumers rebuild
 - BrepStudio product display: `src/apps/brepstudio/plugins/brepstudio/src/BrepElements.hpp`, `BrepScene.hpp`,
   `BrepHighlight.hpp`, `BrepPickTool.hpp`, `BrepRenderView.hpp`, `BrepStructurePanel.hpp`,
   `src/apps/brepstudio/kit/src/`.
-- MeshStudio mesh-only display/selection: `src/apps/meshstudio/plugins/meshstudio/src/ModelScene.hpp`,
-  `ModelSelection.hpp`, `ModelHighlight.hpp`, `ModelPickTool.hpp`, `ModelRenderView.hpp`, `ModelDocument.hpp`,
-  `ModelRead.hpp`; `src/apps/meshstudio/kit/src/ModelIO.cpp`.
+- MeshStudio mesh-only display/selection: `src/apps/meshstudio/plugins/meshstudio/src/MeshScene.hpp`,
+  `MeshSelection.hpp`, `MeshHighlight.hpp`, `MeshPickTool.hpp`, `MeshRenderView.hpp`, `MeshDocument.hpp`,
+  `MeshRead.hpp`; `src/apps/meshstudio/kit/src/ModelIO.cpp`.
 - Mesh export and line-entry handling: `src/loaders/meshio/src/MeshExporter.cpp`,
   `src/apps/brepstudio/kit/src/Export.cpp`.
 - Per-draw backend path evidence: `src/plugins/gfx_backend_vk/src/internal/ContentDraw.cpp`,

@@ -1,19 +1,23 @@
 # Mesh Studio — the mesh inspection and processing product
 
-> **Status**: current (mesh-only: the shell's format flow reads meshio formats, simplify, generate_normals, export and
-> the standalone CLI convert action work; triangle selection/deletion and part merging work; the GUI carries editing
-> and reload on an Edit ribbon tab and file operations on the shell's Backstage; B-rep formats and views belong to
-> BrepStudio)
+> **Status**: current (mesh-only: the `mesh` document type registers meshio formats, has one content payload/opener,
+> and the shell's format flow reads meshio files; simplify, generate_normals, export and the standalone CLI convert
+> action work; node/triangle selection, triangle deletion and node merging work; the GUI carries editing and reload on
+> an Edit ribbon tab and file operations on the shell's Backstage; B-rep formats and views belong to BrepStudio)
 > **Last verified**: 2026-12-27
 > **Scope**: the `meshstudio` product: its two front ends (`meshstudio`, `meshstudio-cli`), the algorithm library
 > (`meshstudio::Kit`) they link, the Edit ribbon tab and the Export Backstage page (Open/Save are the shell's
-> `FilePages`), the document-centric commands (`simplify`, `generate_normals`, `export`), the `model` type's
-> registered meshio formats and payload, and the standalone `convert` CLI action with its processing chain. It
-> excludes mesh I/O itself (see `meshio-brepio-design.md`), B-rep source/display (BrepStudio owns it, see
-> `brepstudio.md` and `brep-source.md`) and the host contract (see `appfw-app-hosts.md`).
+> `FilePages`), the document-centric commands (`simplify`, `generate_normals`, `export`), the `mesh` type's
+> registered meshio formats and one content payload (`MeshDocumentPayload`), and the standalone `convert` CLI action
+> with its processing chain. Its vocabulary is the model's own: a node is one structural part/placement, an entry is
+> a mesh plus its material, and a triangle is an entry-local ordinal. It excludes mesh I/O itself (see
+> `meshio-brepio-design.md`), B-rep source/display (BrepStudio owns it, see `brepstudio.md` and `brep-source.md`)
+> and the host contract (see `appfw-app-hosts.md`).
 > **Sources**: `src/apps/meshstudio/`, `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`,
-> `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md` and
-> `.ai/decisions/ADR-2026-12-27-meshstudio-is-mesh-only.md`.
+> `.ai/decisions/ADR-2026-12-01-meshstudio-cli-and-operations.md`,
+> `.ai/decisions/ADR-2026-12-27-meshstudio-is-mesh-only.md`,
+> `.ai/decisions/ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md` and
+> `.ai/decisions/ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`.
 
 ## 1. Overview
 
@@ -39,7 +43,7 @@ The pieces that already exist and must not be duplicated:
 
 ### 1.2 Goals
 
-- Processing commands act on the current `model` document and change it in memory; they never name a file.
+- Processing commands act on the current `mesh` document and change it in memory; they never name a file.
 - One `export` command serializes the current model, and the FORMAT is chosen there.
 - Simplification reduces a model's triangle count towards a ratio, and normal generation authors a smooth or a
   flat normal channel - both as in-memory operations on the current document.
@@ -79,9 +83,10 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   `plugins/vine/meshstudio`. Each front end is a declaration over the shared app-support unit
   (`apps::productConfig`, `apps::runGuiFrontEnd` / `apps::runCliFrontEnd`), so its `main` states only what that front
   end is; the composition contract is `apps-product-template.md` and MeshStudio is its reference implementation. The
-  plugin uses every extension point that contract lists (one document type, two openers, one view, two dock panels with
-  `meshstudio.dock.*` ids, one tab, its `Export` Backstage page (the shell's `FilePages` builds `Open` from the model
-  type's registration) and the model commands) and edits no shell code to do it.
+  plugin uses every extension point that contract lists (one `mesh` document type with one content payload/opener,
+  one view, two dock panels with `meshstudio.dock.*` ids, one tab, its `Export` Backstage page (the shell's
+  `FilePages` builds `Open` from the mesh type's registration) and the mesh commands) and edits no shell code to do
+  it.
 - **Why**: `G1`, `G5` — a command must reach both front ends, so the plugin that registers it cannot belong to one
   executable; and the algorithms both of them run have to be linkable by both, so they cannot live in the plugin
   either (§2.11). The product id is the domain, the executable name is the front end, and the CLI passes only `NAME`.
@@ -91,20 +96,20 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 
 ### 2.2 The document owns the model; a command transforms it in memory
 
-- **What**: `simplify` and `generate_normals` declare `document_types = { ModelDocument::kTypeId }`, read the
-  document the dispatch resolved (`CommandExecutionContext::target()`), transform its `Model` through
-  `<meshstudio/kit/Operations.hpp>`, and call `ModelDocument::commitChange()`.
+- **What**: `simplify` and `generate_normals` declare `document_types = { MeshDocument::kTypeId }`, read the
+  mesh document the dispatch resolved (`CommandExecutionContext::target()`), transform its `models::Model` through
+  `<meshstudio/kit/Operations.hpp>`, and call `MeshDocument::commitChange()`.
 - **Why**: `G1`, `G4`, `G12` — the document is the one owner of the open model; a command that took paths would
   duplicate the open/export boundary and could act on a file nobody has open. Typed requirements make "this command
-  needs a model document" a fact the UI and CLI can see before the click.
+  needs a mesh document" a fact the UI and CLI can see before the click.
 - **Boundary**: the kit takes a `vn::models::Model&`; it does not know about documents, views or files.
   A command that needs more than the resolved target refuses with `NotApplicable`.
 
 ### 2.3 A content change is announced by the document, once
 
-- **What**: `ModelDocument::commitChange()` recomputes the counts, sets the dirty flag and triggers
-  `ModelDocument::changed`; `replaceModel()` replaces the model and then calls it. `ModelRenderView` rebuilds its
-  scene and `ModelInfoPanel` re-reads the counts by subscribing to that signal.
+- **What**: `MeshDocument::commitChange()` recomputes the counts, sets the dirty flag and triggers
+  `MeshDocument::changed`; `replaceModel()` replaces the model and then calls it. `MeshRenderView` rebuilds its
+  scene and `MeshInfoPanel` re-reads the counts by subscribing to that signal.
 - **Why**: `G1`, `G11` — "the document changed" has one publisher and one meaning. The framework deliberately keeps
   no `dirtyChanged` event (`appfw-document-model.md` D5): a document type raises its own change event and the host
   subscribes, so the product owns the vocabulary and the framework owns only the lifecycle.
@@ -129,25 +134,27 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   the `--format` choice without an edit here. Selection stays view state; the command maps it to `ModelSubset` calls
   and leaves the document source/dirty state untouched.
 
-### 2.5 An operation answers success, change and availability separately
+### 2.5 An operation answers success and change, not availability
 
-- **What**: `kit::OperationResult` carries three facts: `ok` (it ran), `changed` (the model is different) and
-  `implemented` (this build has the algorithm). ONE function reads them into a command answer -
-  `commitModelEdit()` (`commands/ModelCommandSupport.hpp`) - as `Success` + `commitChange()`, `Success` without a
-  change announcement, `NotApplicable` (not implemented here) and `Failed` (a real refusal). The four in-place
-  commands call it; a command whose announcement is more than the commit (a progress band, a selection on the
-  rebuilt scene) passes its own `announce` instead of copying the mapping.
-- **Why**: `G4` — "nothing to do" is not a failure and not an edit. A model already at the requested ratio, or
-  one whose grid cannot remove a triangle without destroying it, answers `ok` with `changed == false`, so the
-  document is not marked dirty for an edit that did not happen; `implemented` keeps the "declared but not built"
-  answer available for the next operation without inventing a command status.
-- **Boundary**: `changed` is a fact of the kit, not a new command status; `NotApplicable` still means
-  "understood, nothing went wrong, not available here" and the CLI still maps it to exit code 3.
+- **What**: `kit::OperationResult` carries two facts and a diagnostic: `ok` (the request ran or was refused) and
+  `changed` (the model is different), plus `message`. ONE function reads them into a command answer -
+  `commitMeshEdit()` (`commands/MeshCommandSupport.hpp`) - as `Success` + `commitChange()`, `Success` without a
+  change announcement, and `Failed` (a real refusal). The four in-place commands call it; a command whose
+  announcement is more than the commit (a progress band, a selection on the rebuilt scene) passes its own `announce`
+  instead of copying the mapping.
+- **Why**: `G4`, `G8` — "nothing to do" is not a failure and not an edit. A model already at the requested ratio,
+  one whose grid cannot remove a triangle without destroying it, or one whose normals already match the request
+  answers `ok == true` with `changed == false`, so the document is not marked dirty for an edit that did not happen.
+  The former third state (`implemented == false`) had no in-tree producer: a feature is either in the catalogue and
+  works, or it is not registered. Removing it leaves one two-valued result the kit and commands can agree on.
+- **Boundary**: `changed` is a fact of the kit, not a command status; a refusal is `ok == false` and maps to
+  `Failed`; `NotApplicable` remains the command layer's "understood, nothing went wrong, not available here" (exit
+  code 3) for missing targets or selections.
 
 ### 2.6 The kit does not rescale geometry
 
-- **What**: `kit::loadOptions()` sets `ScaleMode::Disabled`; the one loader (`kit::loadModel()`) and the opener both
-  use it.
+- **What**: `kit::loadOptions()` sets `ScaleMode::Disabled`; the one loader (`kit::loadModel()`) uses it, and the
+  format-read path calls that loader.
 - **Why**: `G4`, `G10` — the loader's default `Auto` mode infers millimetres from the AABB and rescales, which is
   right for a robot package and wrong for an editor: a command must not change a vertex as a side effect.
 - **Boundary**: an operation that genuinely needs unit conversion takes it as an explicit option, not as a side
@@ -155,7 +162,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 
 ### 2.7 Orchestration is a session command, the REPL, or the explicit standalone convert action
 
-- **What**: interactive sequences are the REPL (`open_document type=model input=file:a.obj` → `simplify
+- **What**: interactive sequences are the REPL (`open_document type=mesh input=file:a.obj` → `simplify
   --ratio 0.5` → `export b.stl`), whose dispatcher re-resolves the current document per line. The one-shot path is
   `convert`, an explicit standalone `CliProductAction` in `src/apps/meshstudio/cli/CliActions.cpp` (not a
   `CommandManager` command): `meshstudio-cli convert <input> <output> [--format] [--encoding] [--simplify <ratio>]
@@ -205,7 +212,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   `frame_selection`).
   `installMeshStudioBackstage()` adds ONE page to the shell's Backstage - `Export` (role `Export`, `export`) - with a
   command-bound entry; the page carries provider `meshstudio` and is withdrawn in the plugin's `unload()`. The `Open`
-  page beside it are the shell's (`app_shell::FilePages`): they are built from the model type's readable/writable
+  page beside it are the shell's (`app_shell::FilePages`): they are built from the mesh type's readable/writable
   formats (`DocumentFileFlow::openFilters()` / `saveFilters()`) and its inline-SVG icon
   (`DocumentTypeRegistration`), so this product contributes no Open or Save page of its own.
 - **Why**: `G4`, `G12` — a command already carries its own name, description and requirement; a button or a Backstage
@@ -228,7 +235,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 ### 2.11 The algorithms are a library; a command is only an entry point
 
 - **What**: the mesh algorithms are compiled into `meshstudio::Kit` (`src/apps/meshstudio/kit`), which the content
-  plugin, both front ends and the suites link. `ModelDocument` is NOT part of it: the document type belongs to the
+  plugin, both front ends and the suites link. `MeshDocument` is NOT part of it: the document type belongs to the
   plugin that registers it, because it exists only as a document of this host. A command keeps the declaration
   (name, parameters, requirements), the history/cancellation identity and the ribbon/CLI binding; its body calls the
   kit.
@@ -255,37 +262,37 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 
 ### 2.12 Selection and visibility are view state addressed by a model index
 
-- **What**: `ModelRenderView` holds `selectedNode()` (a `Model` node index, or none) and the set of hidden node
-  indices. A click maps the hit geometry to the model node that draws it and selects the whole part; the view
-  highlights every leaf of that node, and re-applies the highlight after a rebuild. The structure panel reads and
+- **What**: `MeshRenderView` holds `selectedNode()` (a `models::Model` node index, or none) and the set of hidden
+  node indices. A click maps the hit geometry to the model node that draws it and selects that node; the view
+  highlights every leaf that node draws, and re-applies the highlight after a rebuild. The structure panel reads and
   writes the same state. `graphics::SceneBuild::nodes` is the table that makes the mapping possible: one scene
   node per model node, by the model's own index.
-- **Why**: `G4`, `G11` — the scene is rebuilt on every content change, so a scene-node pointer held as "the
-  selection" would dangle; the model index survives, and the view re-resolves it (clearing it when that part is
+- **Why**: `G4`, `G11`, `G12` — the scene is rebuilt on every content change, so a scene-node pointer held as "the
+  selection" would dangle; the model index survives, and the view re-resolves it (clearing it when that node is
   gone). `G13` — clicking, hiding and framing are "how the model is looked at", not "what the model is": the
   document stays clean and no undo entry is spent on them.
 - **Boundary**: no selection state enters `graphics`, `models` or the document. Domain-agnostic mechanics live in
   `appfw` (`appfw-selection.md`): `SelectionMode`, the shared modifier mapping, `SelectionDomainLayout`/
   `SelectionDomainState`, `SelectionSet` and `SelectionChange`. A command obtains the view as an ability
-  (`gui::targetView(target)` then `dynamic_cast<ModelRenderView*>`) and refuses with `NotApplicable` when the target
+  (`gui::targetView(target)` then `dynamic_cast<MeshRenderView*>`) and refuses with `NotApplicable` when the target
   is not one. Triangle selection is designed in `meshstudio-editing.md` 2.2 (`(entry index, triangle ordinal)`);
   B-rep face/edge selection belongs to BrepStudio (`brepstudio.md` 2.4, `brep-source.md` 2.4) and is not a
-  MeshStudio domain. `ModelSelection` uses the framework domain layout with two exclusive groups: `Part` and
+  MeshStudio domain. `MeshSelection` uses the framework domain layout with two exclusive groups: `Node` and
   `Triangle`. `Replace`/`Add`/`Toggle` clear the other group and activate their domain, `Remove` only deletes from its
-  domain, and the explicit `selectTriangleChord()` keeps `Part` active for Control-click; the domain is switchable by
+  domain, and the explicit `selectTriangleChord()` keeps `Node` active for Control-click; the domain is switchable by
   the structure panel's combo, keys `1`-`2`, or `setActiveSelectionDomain()`.
 
 ### 2.13 The structure panel reads the model's own node tree
 
-- **What**: `ModelStructurePanel` is a dock `Control` (panel id `meshstudio.dock.model_structure`, registered with the
-  window's `DockPanelManager`) that lists the CURRENT document's node tree in pre-order — the
-  node's name, the triangles that node itself draws, and a visibility checkbox — plus readouts for the model's box
-  size in the source's units (`kit::modelBounds`), the active selection domain (`Part`/`Triangle` combo) and the
-  active domain's selection (part name, or the selected/total triangle count). Clicking a row selects the node,
-  toggling a checkbox hides or shows it, choosing a selection domain switches the view's active domain, and the
-  panel re-reads on `changed` and on the view's selection/triangle/selection-domain signals.
-- **Why**: `G1` — the open set already has its UI (the tab strip) and the parts already have their owner (the
-  model's node tree), so a second list of documents or a scene-derived parts list would be a copy. `G11`, `G12` —
+- **What**: `MeshStructurePanel` is a dock `Control` (panel id `meshstudio.dock.structure`, registered with the
+  window's `DockPanelManager`) that lists the CURRENT document's node tree in pre-order — the node's name, the
+  triangles that node itself draws, and a visibility checkbox — plus readouts for the model's box size in the
+  source's units (`kit::modelBounds`), the active selection domain (`Node`/`Triangle` combo) and the active domain's
+  selection (node name, or the selected/total triangle count). Clicking a row selects the node, toggling a checkbox
+  hides or shows it, choosing a selection domain switches the view's active domain, and the panel re-reads on
+  `changed` and on the view's selection/triangle/selection-domain signals.
+- **Why**: `G1` — the open set already has its UI (the tab strip) and the structure already has its owner (the
+  model's node tree), so a second list of documents or a scene-derived node list would be a copy. `G11`, `G12` —
   the panel is where "what is this file made of" is answered, and it is the first reader of `model->nodes()` and
   of the picker.
 - **Boundary**: the panel owns no state. It resolves the current view through the window on every refresh (it
@@ -310,7 +317,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   bounds, and a bound such as `ratio` in (0, 1] stays in the command body, where it answers `InvalidArguments`.
   `frame_selection` declares no parameters, so it runs without a form. The shell's `open_document` is reached
   from the Backstage's Open page rather than a ribbon button, where the shell's `OpenDocumentForm` (the file picker
-  with the app-wide readable formats) answers `--input file:<path>` and the suffix selects the `model` type and
+  with the app-wide readable formats) answers `--input file:<path>` and the suffix selects the `mesh` type and
   format; `export` is reached from the Export page — the generated form is the same one a ribbon button would have
   opened (§2.10). There is ONE open command: a second command that asked for the path itself would be a second
   declaration of the same parameter collection, so the Open page binds `open_document` with no values.
@@ -347,7 +354,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   kit's `isCancelled()` IS the command's Cancel button, with no token handed in beside it. An empty range means "not
   observed" - the scope is detached and every report is a no-op - so a caller with no host still runs one code path.
 - **Why**: `G1`, `G6` - one progress vocabulary, not two: the four hand-written "slice a fraction into a band"
-  helpers (the band lambda in `runOperations`, another in `convert`, `readModelFile`'s `×0.8`, `runOnWorker`'s
+  helpers (the band lambda in `runOperations`, another in `convert`, `readMeshFile`'s `×0.8`, `runOnWorker`'s
   monotonic clamp) all re-derived what `ProgressScope::next()` already owns. `G10` - the reader is the one that knows
   where it is, so it owns the split: `MeshLoader` reports byte-level read progress and reports its build per mesh,
   while `simplify` and `generateNormals` weight their work by triangles.
@@ -357,23 +364,26 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   directly (`base-progress.md` 2.7 names a loader and a kernel as consumers); `MESHSTUDIO_KIT_ABI_VERSION` 3 marked
   the change from the previous `OperationContext` (revision 2); revision 4 briefly returned a paired B-rep
   tessellation result; revision 5 removes MeshStudio's B-rep path, so `loadModel()` returns the model handle
-  alone and payloads carry no topology-map sidecar (`ADR-2026-12-27-meshstudio-is-mesh-only.md`). `export` stays
-  non-`LongRunning` until meshio's exporter grows a seam of its own.
+  alone and payloads carry no topology-map sidecar (`ADR-2026-12-27-meshstudio-is-mesh-only.md`); revision 6 drops
+  the hollow `implemented` result flag, renames `NormalsOptions` to `GenerateNormalsOptions`, and makes every
+  in-place operation's cancellation atomic (`ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`). `export`
+  stays non-`LongRunning` until meshio's exporter grows a seam of its own.
 
 ### 2.17 Opening a model: read on a worker, create the document on the application thread
 
 - **What**: the shell's `open_document` is `LongRunning`. It resolves the source's readable format
   (`DocumentFileFlow::readerForOpen()`, the type's registered meshio format selected by a named format or the file
   suffix) and runs that format's `read` on a
-  worker (`MeshStudioPlugin.cpp`: `readModelFile(path, ProgressRange)` - the kit's `loadModel(path, range)` plus the
-  viewer's read rules: the triangle-mesh acceptance and the smooth-normal fill), and then resumes on the application
+  worker (`MeshRead.hpp`: `readMeshFormatPayload(source, range)` calls `readMeshFile(path, range)` - the kit's
+  `loadModel(path, range)` plus the viewer's read rules: the triangle-mesh acceptance and the smooth-normal fill),
+  and then resumes on the application
   thread to install the document through `openFormatPayload()`. The payload that carries the result is
-  `ModelDocumentPayload` (`ModelDocumentPayload.hpp`): the already-read `Model` plus the display name the read
+  `MeshDocumentPayload` (`MeshDocumentPayload.hpp`): the already-read `Model` plus the display name the read
   computed, opened by its registered opener. `reload_document` resolves the same reader through
   `DocumentFileFlow::readerForOpen()` with the document's recorded format (falling back to the type-scoped suffix when
   none was recorded) and runs the same `read`, so opening and reloading cannot disagree about the
   slow half (`G1`, `G5`). A successful open reports the document it created as two declared outputs - `document`
-  (title) and `type` (type id) - so `meshstudio-cli open_document model bunny.obj` prints `document: ...` /
+  (title) and `type` (type id) - so `meshstudio-cli open_document mesh bunny.obj` prints `document: ...` /
   `type: ...`, and a parent command can read them by name (`appfw-command-arguments.md` F15). The CLI has no special case for opening: it renders the
   command's own result (`app-vntest-cli.md` 2.8). The run is ONE scale with two stages
   (`appfw/CommandProgress.hpp`): the worker stage owns `kWorkerStageShare` of it - the loader owns its first `0.9`, inside
@@ -386,10 +396,10 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   moves off the thread; the document, the open set and the events a view subscribes to are application-thread
   state, so they stay on it (`appfw-command-manager.md` 2.9). Splitting it this way makes the bar actually paint:
   a synchronous load on the application thread would keep the event loop from drawing the bar it is reporting
-  into. The read rules are NOT duplicated for the worker: `readModelFile()` is the one implementation, shared with
-  the file payload's opener and with `reload_document`, and the loaded payload only carries its result (`G1`). The
-  acceptance rule itself (`prepareModelForViewer()`, `ModelRead.hpp`) is enforced at every document door, so no
-  payload can carry a model the viewer cannot draw, whatever produced it (`G1`, `G4`).
+  into. The read rules are NOT duplicated for the worker: `readMeshFile()` is the one implementation, shared by the
+  format `read` and `reload_document`, and the payload only carries its result (`G1`). The acceptance rule itself
+  (`prepareModelForViewer()`, `MeshRead.hpp`) is enforced at every document door, so no payload can carry a model the
+  viewer cannot draw, whatever produced it (`G1`, `G4`).
   `G4` is why the install gets a band of its own: 100 % means the work is done, so the bar must not report it while
   the scene is still being built on the application thread - before the split a large model's bar reached 100 % and
   then sat there, which reads as a hang.
@@ -428,7 +438,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   per file, in command-line order, after the boot ended. `MeshStudioPlugin::subscribeLaunchedFiles()` connects to
   `Application::bootFinished()`; the handler reads `parseGuiInvocation().files` and starts `openLaunchedFiles()`
   (`LaunchedFiles.hpp`), a coroutine that awaits each `executeCommandAsync(u8"open_document",
-  {type = "model", input = sourceText(fileSource(path))})` and shows a non-success answer through
+  {type = "mesh", input = sourceText(fileSource(path))})` and shows a non-success answer through
   `presentCommandResult()`. The last file that opened stays current; a failed file does not stop the rest; a
   cancelled run does.
 - **Why**: a launched file must get what a click in the Open page gets - the worker read, the two-stage progress bar,
@@ -442,47 +452,49 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   and the subscription helper does not re-ask a capability its caller already established. The launch has no
   separate "recent files" or single-instance behaviour - a second launch is a second process.
 
-### 2.20 A plugin's `Model` becomes a `model` document through the kit's published payload (G1, G5, G9, G13)
+### 2.20 A plugin's `Model` becomes a `mesh` document through the kit's one payload (G1, G5, G9, G13)
 
-- **What**: `meshstudio::Kit` publishes `ModelDocumentPayload` (`<meshstudio/kit/ModelDocumentPayload.hpp>`, in
+- **What**: `meshstudio::Kit` publishes `MeshDocumentPayload` (`<meshstudio/kit/MeshDocumentPayload.hpp>`, in
   `meshstudio::kit`): a `vn::Object` payload carrying `display_name` and `vn::sptr<vn::models::Model> model`. It is
-  the `model` type's **one content payload**, used in both directions: the meshstudio plugin registers the opener for
-  it (`openModelDocumentPayload()`, beside `openLoadedModelPayload()`: a null model is refused, the model goes
-  through the ONE viewer acceptance rule `prepareModelForViewer()`, and the opener builds the `ModelDocument` with no
+  the `mesh` type's **one content payload** and its **one opener**: the plugin registers the opener
+  (`openMeshDocumentPayload()` -> `openMeshDocument(display_name, model)`: a null model is refused, the model goes
+  through the ONE viewer acceptance rule `prepareModelForViewer()`, and the opener builds the `MeshDocument` with no
   source) and registers the type's `content` callback (`DocumentTypeRegistration::content`) returning a payload
   wrapping the document's current `Model`. A plugin that read a `Model` with its own API opens it with
   `DocumentManager::open(&payload)` and, when it wants the new document selected, `setCurrent()`; a plugin that
-  writes a format for `model` registers it through `DocumentManager::registerFormat()` with `read` returning a
-  `ModelDocumentPayload` and `write` receiving one (appfw-document-model.md 2.12). MeshStudio registers the meshio
-  formats for `model` the same way (`read` = `readModelFormatPayload()` -> `ModelDocumentPayload`; `write` =
-  `kit::exportModel` over the content payload); the shell's `open_document` is the open flow (suffix -> `readerForExtension()`,
-  worker read, `openFormatPayload()` + `setCurrent()`), and `reload_document` resolves the format by the document
-  source's suffix (`readerForExtension()`), reads on a worker and adopts the payload's model into the existing
-  document.
-- **Why**: `G13` - the format implementation stays the plugin's, but "a `Model` becomes a `model` document" is the
+  writes a format for `mesh` registers it through `DocumentManager::registerFormat()` with `read` returning a
+  `MeshDocumentPayload` and `write` receiving one (`appfw-document-model.md` 2.12). MeshStudio registers the meshio
+  formats for `mesh` the same way (`read` = `readMeshFormatPayload()` -> `MeshDocumentPayload`; `write` =
+  `kit::exportModel` over the content payload); the shell's `open_document` is the open flow (suffix ->
+  `readerForExtension()`, worker read, `openFormatPayload()` + `setCurrent()`), and `reload_document` resolves the
+  format through the document source, reads on a worker and adopts the payload's model into the existing document.
+  There are no separate memory/file/already-read payload types: the format registry owns file reading, and the kit
+  payload owns both in-memory hand-over and format content.
+- **Why**: `G13` - the format implementation stays the plugin's, but "a `Model` becomes a `mesh` document" is the
   type owner's question and the owner is MeshStudio; publishing the payload in the product's SDK (`meshstudio::Kit`,
   which a plugin already links for the algorithms) is the one seam that lets another plugin hand over a `Model` or
-  take one for writing without learning `ModelDocument`, without appfw learning a format, and without meshio becoming
-  a plugin registry. `G1` - the opener stays the only door that builds a `ModelDocument` and
-  `prepareModelForViewer()` stays the one acceptance rule; `G9` - the SDK gains a value type, not a format list.
-- **Boundary**: the payload carries NO source: a format-opened document records the source in `openFormat()`
-  (`meshstudio-reload.md` 2.2), and a document built from the bare payload has no origin, like the in-memory
-  `MeshPayload` door; a plugin whose format owns its save/reload runs those as its own commands with its own API
-  (reading again and opening again through this payload). The kit stays appfw-free: the payload is a plain `Object`
-  value and the open/format registration is appfw on the application thread - no appfw header in the kit and no
-  document class in the SDK; `open()` does not change `current()`, so the caller decides whether to select.
-  `ModelDocumentPayload` carries one content value (a `models::Model`) for one document type - it is not a registry:
-  no extension, no format id, no reader or writer.
+  take one for writing without learning `MeshDocument`, without appfw learning a format, and without meshio becoming
+  a plugin registry. `G1` - the opener stays the only door that builds a `MeshDocument` and
+  `prepareModelForViewer()` stays the one acceptance rule; `G9` - the SDK gains a value type, not a format list. The
+  old `MeshPayload`/`MeshFilePayload`/`LoadedModelPayload` trio duplicated that door and is removed
+  (`ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`).
+- **Boundary**: the payload carries NO source: a format-opened document records its origin in `openFormat()`
+  (`meshstudio-reload.md` 2.2), and a document built from the bare payload has no origin; a plugin whose format owns
+  its save/reload runs those as its own commands with its own API (reading again and opening again through this
+  payload). The kit stays appfw-free: the payload is a plain `Object` value and the open/format registration is appfw
+  on the application thread - no appfw header in the kit and no document class in the SDK; `open()` does not change
+  `current()`, so the caller decides whether to select. `MeshDocumentPayload` carries one content value (a
+  `models::Model`) for one document type - it is not a registry: no extension, no format id, no reader or writer.
 - **Price**: `G10` - one `Object` type, one opener registration and one `content` callback; nothing per format.
   `G14` - the type carries its own metadata (`VN_OBJECT_META_DECL` in the SDK header, `VN_OBJECT_META_IMPL` in one
-  kit translation unit) so the opener and every caller see the one `Type` it was registered under; adding a class
-  changes no existing layout, so `MESHSTUDIO_KIT_ABI_VERSION` does not move.
+  kit translation unit) so the opener and every caller see the one `Type` it was registered under; revision 6
+  carries the payload rename and the field-free result cleanup.
 
 ### 2.21 MeshStudio registers mesh formats only; B-rep formats belong to BrepStudio
 
-- **What**: the `model` type registers only `vn::meshio`'s formats. Their `read` runs `readModelFile()`, which calls
-  `kit::loadModel()` (meshio only) and applies the viewer acceptance rule; their `write` runs `kit::exportModel()`
-  over the content payload. MeshStudio registers no `step`/`stp`/`igs`/`iges`/`brep` format, owns no STEP precision
+- **What**: the `mesh` type registers only `vn::meshio`'s formats. Their `read` runs `readMeshFormatPayload()`,
+  which calls `readMeshFile()` -> `kit::loadModel()` (meshio only) and applies the viewer acceptance rule; their
+  `write` runs `kit::exportModel()` over the content payload. MeshStudio registers no `step`/`stp`/`igs`/`iges`/`brep` format, owns no STEP precision
   settings, and links no `vn::Brep` or `vn::BrepIO`. `kit::loadModel()` answers `IoError::Unsupported` for a B-rep
   suffix before any file work. STEP/IGES/BREP opening, saving and B-rep display are BrepStudio's `brep` document type
   and source layer (`brepstudio.md` 2.3, `brep-source.md` 2.7-2.8).
@@ -494,39 +506,39 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   `brep::TopologyMap` and the `tessellateToAssembly()`/`TessellatedAssembly` projection remain `brep` capabilities
   consumed by BrepStudio); MeshStudio simply does not consume them. A B-rep file opened through the shell resolves to
   BrepStudio's registered
-  `brep` type; if only MeshStudio is installed, the suffix is not claimable by the `model` type.
+  `brep` type; if only MeshStudio is installed, the suffix is not claimable by the `mesh` type.
 
 ### 2.22 The product plugin is layered by subject: document, selection, scene, highlight, view
 
 - **What**: the meshstudio plugin keeps one owner per subject, all header-only product code:
-  - **Data**: `ModelDocument` is the only content owner (model plus counts, change broadcast); `ModelRead` owns the
-    single "a mesh file becomes a viewer model" rule (`readModelFile()`), the viewer acceptance rule
-    (`prepareModelForViewer()`) and the one format-read packaging (`readModelFormatPayload()`);
-    `ModelDocumentOpeners.hpp` exposes the one document door `openModelDocument()`, which every payload opener and
-    format payload passes through (`singleMeshModel()` wraps a memory mesh into the one model shape).
-    `ModelPayloads.hpp` carries values only.
-  - **Interaction**: `ModelSelection` owns the complete headless selection state (`SelectionDomain` `Part`/
+  - **Data**: `MeshDocument` is the only content owner (model plus counts, change broadcast); `MeshRead` owns the
+    single "a mesh file becomes a viewer model" rule (`readMeshFile()`), the viewer acceptance rule
+    (`prepareModelForViewer()`) and the one format-read packaging (`readMeshFormatPayload()`);
+    `MeshDocumentOpeners.hpp` exposes the one document door `openMeshDocument()`, through which the one payload
+    opener passes (`singleMeshModel()` wraps a memory mesh into the one model shape). There is no separate payload
+    header: the payload ships in the kit as `MeshDocumentPayload`.
+  - **Interaction**: `MeshSelection` owns the complete headless selection state (`SelectionDomain` `Node`/
     `Triangle`, node, `SelectionSet<TriangleRef>`), composing the shared `appfw::SelectionDomainState`/
-    `SelectionMode`/`SelectionChange` mechanics (`appfw-selection.md`); `ModelPickTool` owns click/key routing.
-    `ModelRenderView` only installs the tool, resolves a hit through the scene placement table, forwards selection
+    `SelectionMode`/`SelectionChange` mechanics (`appfw-selection.md`); `MeshPickTool` owns click/key routing.
+    `MeshRenderView` only installs the tool, resolves a hit through the scene placement table, forwards selection
     operations, and turns `SelectionChange` into its public signals, highlight refresh and frame request.
-  - **Rendering**: `ModelScene` builds the single generic scene root from `graphics::sceneFromModel()`, its model
-    node table and `{geometry, node, entry}` placements, and applies the neutral material; `ModelHighlight` owns
+  - **Rendering**: `MeshScene` builds the single generic scene root from `graphics::sceneFromModel()`, its model
+    node table and `{geometry, node, entry}` placements, and applies the neutral material; `MeshHighlight` owns
     every scene mutation of highlighting (node bindings, triangle overlays, restore) and its caches.
-  - **Editing**: `ModelCommandSupport.hpp` owns the command-side target casts (`targetModel()`,
-    `targetRenderView()`), the standard no-document refusal (`noModelDocument()`) and the one
-    `OperationResult` -> command-answer mapping `commitModelEdit()`; commands keep only their declaration,
-    parameters and kit call.
+  - **Editing**: `MeshCommandSupport.hpp` owns the command-side target casts (`targetMeshDocument()`,
+    `targetMeshView()`), the standard no-document refusal (`noMeshDocument()`) and the one
+    `OperationResult` -> command-answer mapping `commitMeshEdit()`; commands keep only their declaration,
+    parameters and kit call. Each command is a thin entry point over `meshstudio::Kit`.
 - **Why**: `G1`, `G5`, `G11`, `G12` - before this split one 1,800-line view owned scene construction, material
   policy, selection state, domain transitions, highlight overlays and signal interpretation, while document creation
   and format reading each repeated the acceptance and payload steps. One subject per type makes a change land in one
   file, makes the headless rules testable without Qt or a render backend, and makes the view a presentation adapter
   rather than a second state owner.
-- **Boundary**: these are product-internal headers, not framework types (`G8`); `ModelSelection` is headless and
-  knows neither Qt nor graphics, `ModelHighlight`/`ModelScene` know graphics scene facts but not documents or
-  widgets, and only `ModelRenderView` touches the render control and emits view signals. Selection mechanics come
+- **Boundary**: these are product-internal headers, not framework types (`G8`); `MeshSelection` is headless and
+  knows neither Qt nor graphics, `MeshHighlight`/`MeshScene` know graphics scene facts but not documents or
+  widgets, and only `MeshRenderView` touches the render control and emits view signals. Selection mechanics come
   from `appfw::Selection.hpp`; MeshStudio owns no B-rep element domains, display map or edge scene
-  (`ADR-2026-12-27-meshstudio-is-mesh-only.md`). `ModelRenderView`'s selection API is
+  (`ADR-2026-12-27-meshstudio-is-mesh-only.md`). `MeshRenderView`'s selection API is
   `activeSelectionDomain`/`setActiveSelectionDomain`/`activeSelectionDomainChanged`,
   `selectTriangle(entry, triangle, SelectionMode)` and `clearSelection()`, which clears every selection fact and
   keeps the active domain.
@@ -538,23 +550,23 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
 | F1 | Console front end | `meshstudio-cli` declares its standalone `convert` product action explicitly, runs it before the host, and boots the framework/plugin/`CommandManager` for session commands | in place |
-| F2 | Open a document | `open_document type=model input=file:<path>` opens a mesh file through the `model` type's registered formats as the current `model` document | in place |
+| F2 | Open a document | `open_document type=mesh input=file:<path>` opens a mesh file through the `mesh` type's registered formats as the current `mesh` document | in place |
 | F3 | Simplify the current model | `simplify [--ratio]` clusters the current document's triangles towards the ratio | in place |
 | F4 | Generate normals | `generate_normals [--mode]` authors smooth or flat normals on the current document | in place |
 | F5 | Export the current model | `export <output> [--format] [--encoding] [--scope all\|selected]` serializes the current document or its selection | in place |
 | F6 | Standalone convert action and chain | `convert <input> <output> [--format] [--encoding] [--simplify] [--normals]` is an explicit declared `CliProductAction` (not a command) composing load → (simplify → normals) → export with framework parsing/help/result/lifecycle (`appfw-cli.md`) | in place |
 | F7 | Content-change broadcast | `commitChange()` recounts, marks dirty, triggers `changed`; view rebuilds, panel refreshes | in place |
 | F8 | Algorithm kit and registration | `kit::loadModel` / `exportModel` / `simplify` / `generateNormals` / `smoothNormals`; `VN_DECLARE_COMMAND` registers each session command | in place |
-| F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Document` (reload) and `Mesh` (simplify / normals / delete / merge / frame) groups and its `Export` Backstage page; the shell's `FilePages` builds `Open` from the model type's readable formats with a file suffix | in place |
-| F10 | Structure panel | the current document's node tree with per-part visibility, the model's size, the selection-domain combo and the active-domain selection readout | in place |
-| F11 | Frame the selection | `frame_selection` aims the camera at the selected part's world box | in place |
+| F9 | Edit ribbon tab and file Backstage | the product adds an Edit tab with `Document` (reload) and `Mesh` (simplify / normals / delete / merge / frame) groups and its `Export` Backstage page; the shell's `FilePages` builds `Open` from the mesh type's readable formats with a file suffix | in place |
+| F10 | Structure panel | the current document's node tree with per-node visibility, the model's size, the selection-domain combo and the active-domain selection readout | in place |
+| F11 | Frame the selection | `frame_selection` aims the camera at the selected node's world box | in place |
 | F12 | Select and delete triangles | Ctrl+click toggles a triangle in the view; `delete_triangles` rebuilds each affected entry from its survivors and prunes an entry whose last triangle went | in place |
-| F13 | Merge parts | `merge --scope selection\|model` flattens the selected part or the whole model into one node with one entry per material | in place |
+| F13 | Merge nodes | `merge --scope selection\|model` flattens the selected node subtree or the whole model into one node with one entry per material | in place |
 | F14 | Composable operations | `kit::Operation` and its four concrete classes hold their parameters and apply the free functions; `kit::runOperations` runs an ordered list and names the step that refused | in place |
 | F15 | Simplification progress and cancellation | `simplify` reports per-mesh/per-pass progress and honours the ambient host's cancel token; `SimplifyCommand` is `LongRunning` | landed |
-| F16 | Opening progress | `open_document` reads through the type's format on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from the format's `ModelDocumentPayload` | landed |
-| F17 | Files launched with the process | the GUI opens each positional file by running `open_document` once (type `model`), in order, from `Application::bootFinished()`; the command supplies progress, cancel, history and the failure sentence | landed |
-| F18 | Plugin model payload | `meshstudio::kit::ModelDocumentPayload` + the `model` type's opener and `content` callback: a plugin hands over a `Model` and gets the ordinary `model` document, or takes the `Model` of one to write its own format | landed (2026-12-22) |
+| F16 | Opening progress | `open_document` reads through the type's format on a worker into the first stage of one scale (loader, validation, normals) and installs the document, its scene and the first frame in the second, so the bar reaches 100 % with the picture; the document is created back on the application thread from the format's `MeshDocumentPayload` | landed |
+| F17 | Files launched with the process | the GUI opens each positional file by running `open_document` once (type `mesh`), in order, from `Application::bootFinished()`; the command supplies progress, cancel, history and the failure sentence | landed |
+| F18 | Plugin mesh payload | `meshstudio::kit::MeshDocumentPayload` + the `mesh` type's only opener and `content` callback: a plugin hands over a `Model` and gets the ordinary mesh document, or takes the `Model` of one to write its own format | landed; revision 6 consolidated it as the one payload |
 
 ### 3.2 F1 Console front end
 
@@ -570,9 +582,9 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 
 ### 3.3 F2 Open a document
 
-- **Behaviour**: `open_document type=model input=file:<path>` reads the file (on a worker through the model
+- **Behaviour**: `open_document type=mesh input=file:<path>` reads the file (on a worker through the model
   type's format `read`, reporting progress - `2.17`, F16), opens the payload through the type's registered opener
-  (`ModelDocumentPayload`) and sets the document current (`openFormatPayload()` + `setCurrent()`). The command
+  (`MeshDocumentPayload`) and sets the document current (`openFormatPayload()` + `setCurrent()`). The command
   declares no document requirement. The success result names what it created: `document` (title) and `type` (type
   id) declared outputs.
 - **Constraints**: `C6`, `C17`.
@@ -583,8 +595,10 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 
 - **Behaviour**: `simplify [--ratio]` clusters the current document's meshes towards `ratio`; `generate_normals
   [--mode]` replaces each mesh's normal channel (smooth) or rebuilds it as a flat-normal triangle soup (flat).
-  Both declare `document_types = { "model" }`, read the resolved document, call the operation on its `Model`, and
-  call `commitChange()` only when the operation reports `changed`.
+  Both declare `document_types = { "mesh" }`, read the resolved mesh document, call the operation on its
+  `models::Model`, and call `commitChange()` only when the operation reports `changed`. `simplify` leaves the model
+  untouched when cancelled and reports no change on a no-op; `generate_normals` stages its normals and commits only a
+  complete, unstopped run (`ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`).
 - **Constraints**: `C3`, `C4`, `C9`.
 - **Requirements**: `R4`, `R5`, `R10`, `R11`.
 - **Acceptance**: `T4`, `T5`, `T7`, `T11`, `T12`, `T13`.
@@ -619,8 +633,8 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 
 ### 3.7 F7 Content-change broadcast
 
-- **Behaviour**: `ModelDocument::commitChange()` recounts the model, sets dirty, and triggers `changed`;
-  `ModelRenderView` clears its selection, clears the scene root and rebuilds; `ModelInfoPanel` re-reads the counts.
+- **Behaviour**: `MeshDocument::commitChange()` recounts the model, sets dirty, and triggers `changed`;
+  `MeshRenderView` clears its selection, clears the scene root and rebuilds; `MeshInfoPanel` re-reads the counts.
 - **Constraints**: `C7`.
 - **Requirements**: `R7`.
 - **Acceptance**: `T5`, `T9`
@@ -628,15 +642,16 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 ### 3.8 F8 Algorithm kit and registration
 
 - **Behaviour**: `meshstudio/kit/Operations.hpp` is the API of `meshstudio::Kit` (§2.11), compiled once and
-  linked by the commands, the opener and the suites; `ModelDocument.hpp` is the plugin's own header, beside the
+  linked by the commands, the opener and the suites; `MeshDocument.hpp` is the plugin's own header, beside the
   files that construct it. Each command registers itself through `VN_DECLARE_COMMAND`, so the plugin manager flushes
   the module's queue when the product plugin loads. `smoothNormals()` is the one implementation of the smooth-normal channel: `generate_normals`, the
   reduced result of `simplify` and the document door's "a source without normals still needs some to be drawn" all
-  call it. The file payload (`openMeshFilePayload`) and the memory payload (`openMeshPayload`) are two payload
-  openers that both delegate to `openModelDocument()` (`ModelDocumentOpeners.hpp`), the one door applying the viewer
-  acceptance and normal rule, because the built-in SMOOTH content stage reads vertex location 1 unconditionally: a
-  mesh without normals would leave the stage with an input the geometry cannot satisfy, and the Vulkan pipeline would
-  not be created.
+  call it. There is ONE content payload opener (`openMeshDocumentPayload()` -> `openMeshDocument()`,
+  `MeshDocumentOpeners.hpp`), which applies the viewer acceptance and normal rule, because the built-in SMOOTH
+  content stage reads vertex location 1 unconditionally: a mesh without normals would leave the stage with an input
+  the geometry cannot satisfy, and the Vulkan pipeline would not be created. File reading belongs to the registered
+  meshio formats, not to a second payload type; `singleMeshModel()` wraps a memory mesh into the same single-node
+  model shape. The test-only `open_test_model` command was removed (`ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`).
 - **Constraints**: `C8`.
 - **Requirements**: `R8`.
 - **Acceptance**: `T4`, `T5`, `T10`.
@@ -646,7 +661,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 - **Behaviour**: `installMeshStudioRibbon()` adds an Edit tab after the shell's View tab with two groups:
   `Document` (`Reload`) first, then `Mesh` (`Simplify`, `Normals`, `Delete`, `Merge`, `Frame`).
   `installMeshStudioBackstage()` adds the `Export` page to the shell's Backstage; the `Open` and `Save` pages beside
-  it are the shell's `FilePages`, built from the model type's readable and writable formats with a file suffix (and
+  it are the shell's `FilePages`, built from the mesh type's readable and writable formats with a file suffix (and
   its inline-SVG icon). Every button
   and entry binds a command name, so its enabled state and tooltip come from the command registry, and clicking it
   runs the command through the framework's GUI entry: a command that declares parameters is asked for them first (the
@@ -660,23 +675,23 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 ### 3.10 F10 Structure panel
 
 - **Behaviour**: the panel lists the current document's nodes in pre-order (the root first, then its children), one
-  row each: the node's name (`(unnamed part)` when the source named none), the triangles that node itself draws,
+  row each: the node's name (`(unnamed node)` when the source named none), the triangles that node itself draws,
   and a checkbox stating that node's own visibility. Three readouts sit under the tree: the model's box size in the
-  source's units (three numbers, or `— (empty)`), the selection-domain combo (`Part`, `Triangle`, mirrored with keys
-  `1`-`2`), and the active domain's selection readout (`— (nothing selected)` when empty, the selected part's name in
-  Part domain, or the selected/total triangle count in Triangle domain).
+  source's units (three numbers, or `— (empty)`), the selection-domain combo (`Node`, `Triangle`, mirrored with keys
+  `1`-`2`), and the active domain's selection readout (`— (nothing selected)` when empty, the selected node's name in
+  Node domain, or the selected/total triangle count in Triangle domain).
   `follow()` binds it to the document manager's current document; a content change rebuilds the rows, and node,
   triangle and selection-domain changes update the matching row/readout.
 - **Constraints**: `C12`, `C13`.
 - **Requirements**: `R14`, `R15`.
-- **Acceptance**: `T17`, `T18`, `ModelSelectionTest.*`, `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`.
+- **Acceptance**: `T17`, `T18`, `MeshSelectionTest.*`, `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`.
 
 ### 3.11 F11 Frame the selection
 
-- **Behaviour**: `frame_selection` reads the selection from the resolved view and aims the camera at that part's
+- **Behaviour**: `frame_selection` reads the selection from the resolved view and aims the camera at that node's
   world box (`Node::boundingBox()` fed to `OrbitCameraManipulator::fitToBox`, the same rule `fitToScreen()` uses
-  for the scene). It declares `needs_view` beside the model document type, refuses with `NotApplicable` when the
-  target view is not a model view, when nothing is selected, or when the index outlived its part, and answers
+  for the scene). It declares `needs_view` beside the mesh document type, refuses with `NotApplicable` when the
+  target view is not a mesh view, when nothing is selected, or when the index outlived its node, and answers
   `Success` otherwise.
 - **Constraints**: `C14`.
 - **Requirements**: `R16`.
@@ -684,9 +699,9 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 
 ### 3.12 F12 Select and delete triangles
 
-- **Behaviour**: Ctrl+click toggles the triangle under the cursor; a plain click still selects its part. The view
+- **Behaviour**: Ctrl+click toggles the triangle under the cursor; a plain click still selects its node. The view
   keeps a `(entry index, triangle ordinal)` set and draws it as an overlay that shares the leaf geometry's
-  channels, on its own layer with a polygon offset. `delete_triangles` (group `Mesh`, the model document type,
+  channels, on its own layer with a polygon offset. `delete_triangles` (group `Mesh`, the mesh document type,
   `needs_view`) calls `kit::deleteTriangles()`, prunes an entry whose last triangle went and remaps the node
   references; the view clears the selection in the rebuild the change causes.
 - **Constraints**: `meshstudio-editing.md` `C1`-`C3`, `C5`.
@@ -694,10 +709,10 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 - **Acceptance**: `meshstudio-editing.md` `T1`-`T5`, `T8`.
 - **Caveats**: `meshstudio-editing.md` `P1`-`P3`, `P5`, `P7`.
 
-### 3.13 F13 Merge parts
+### 3.13 F13 Merge nodes
 
 - **Behaviour**: `merge` declares a `Choice` parameter `scope` (`selection` default, `model`). `selection`
-  flattens the part the view has selected and needs a view; `model` flattens the root. `kit::mergeNodes()` bakes
+  flattens the selected node subtree and needs a view; `model` flattens the root. `kit::mergeNodes()` bakes
   each placement's transform, groups triangles by material identity, compacts each group's vertices, prunes
   entries no surviving node references, and answers the merged node's index; the command selects it when a view
   is present.
@@ -712,8 +727,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
   `kit::MergeOperation` each hold their parameters (a constructor, `options()`, and typed setters such as
   `setRatio()` and `setSmooth()`), and `apply(Model&)` runs the corresponding free function. A caller composes a
   sequence with `kit::runOperations(Model&, std::span<const Operation* const>)`, which applies the steps in order,
-  stops at the first `ok == false` or `implemented == false`, prefixes the message with the step's name and ORs
-  `changed`. The standalone `convert` CLI action builds its optional steps as operations and runs them through the same function.
+  stops at the first `ok == false`, prefixes the message with the step's name and ORs `changed`. The standalone `convert` CLI action builds its optional steps as operations and runs them through the same function.
 - **Constraints**: `C15`.
 - **Requirements**: `R17`.
 - **Acceptance**: `T21`, `T22`, `T23`.
@@ -735,9 +749,9 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 ### 3.16 F16 Opening progress
 
 - **Behaviour**: the shell's `open_document` declares `LongRunning`. It resolves the source's readable format
-  (`DocumentFileFlow::readerForOpen()`) and runs that format's `read` (`readModelFile(path, range)`) on a worker;
+  (`DocumentFileFlow::readerForOpen()`) and runs that format's `read` (`readMeshFile(path, range)`) on a worker;
   back on the application thread after `MainThreadDispatcher::resumeOnMainThread()`, `openFormatPayload()` opens the
-  returned `ModelDocumentPayload` through the type's registered opener and `setCurrent()` selects the document. The
+  returned `MeshDocumentPayload` through the type's registered opener and `setCurrent()` selects the document. The
   opener stays the one door into a document. The run is one scale in two stages: the loader owns its first `0.9` of
   the worker stage (byte-level read progress and a per-mesh build), validation and normal authoring own the last
   `0.1`, and the install stage closes when the document is shown, the view's scene built and its first frame drawn -
@@ -753,7 +767,7 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 
 - **Behaviour**: in a windowed host the plugin connects to `Application::bootFinished()`. The handler parses the GUI
   command line (`parseGuiInvocation()`), and for each file starts `openLaunchedFiles()`, which awaits one
-  `executeCommandAsync("open_document", {type = "model", input = sourceText(fileSource(path))})` per file in
+  `executeCommandAsync("open_document", {type = "mesh", input = sourceText(fileSource(path))})` per file in
   argument order, shows a non-success answer through `presentCommandResult()`, and returns when the list ends or a
   run is cancelled. Each successful open already makes its document current, so the last file opened is the one on
   screen.
@@ -762,17 +776,17 @@ that model with a format chosen at export time, and the GUI's Mesh tab, the CLI'
 - **Acceptance**: `T30`, `T31`.
 - **Caveats**: `N14`.
 
-### 3.18 F18 Plugin model payload
+### 3.18 F18 Plugin mesh payload
 
-- **Behaviour**: a plugin that links `meshstudio::Kit` fills `kit::ModelDocumentPayload` (`display_name`, `model`),
+- **Behaviour**: a plugin that links `meshstudio::Kit` fills `kit::MeshDocumentPayload` (`display_name`, `model`),
   calls `DocumentManager::open(&payload)` on the application thread and `setCurrent()` when it wants the document
-  shown; the `model` type's registered opener applies `prepareModelForViewer()` and creates the `ModelDocument` with
-  no source. A null model, or a model the viewer refuses, answers nullptr (the reason is logged). The document is an
-  ordinary `model` document - the MeshStudio view, commands and export work on it; `reload_document` refuses it (no
-  source). The same payload is the type's content payload: the `model` type registers a `content` callback returning
-  it for the document's current `Model`, so a `model` format's `read` returns this payload and a format's `write`
-  receives it (appfw-document-model.md 2.12) - a plugin's own format reads and writes a `model` document without
-  knowing `ModelDocument`.
+  shown; the `mesh` type's one registered opener applies `prepareModelForViewer()` and creates the `MeshDocument`
+  with no source. A null model, or a model the viewer refuses, answers nullptr (the reason is logged). The document
+  is an ordinary `mesh` document - the MeshStudio view, commands and export work on it; `reload_document` refuses it
+  (no source). The same payload is the type's content payload: the `mesh` type registers a `content` callback
+  returning it for the document's current `Model`, so a `mesh` format's `read` returns this payload and a format's
+  `write` receives it (`appfw-document-model.md` 2.12) - a plugin's own format reads and writes a `mesh` document
+  without knowing `MeshDocument`.
 - **Constraints**: `C19`.
 - **Requirements**: `R21`.
 - **Acceptance**: `T33`.
@@ -789,18 +803,18 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `MESHSTUDIO_KIT_ABI_VERSION` | 5 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not; revision 3 was the `vn::progress::ProgressRange` seam; revision 4 briefly returned a paired B-rep tessellation result; revision 5 makes `loadModel()` return `Result<sptr<Model>>` and removes the topology-map field from `ModelDocumentPayload` |
+| `MESHSTUDIO_KIT_ABI_VERSION` | 6 (`std::uint32_t` literal) | bumped by a signature, a struct layout or an enum width; adding a function does not; revision 3 was the `vn::progress::ProgressRange` seam; revision 4 briefly returned a paired B-rep tessellation result; revision 5 made `loadModel()` return `Result<sptr<Model>>` and removed the topology-map field from `MeshDocumentPayload`; revision 6 drops `OperationResult::implemented`, makes cancellation atomic across built-in operations and renames `NormalsOptions` to `GenerateNormalsOptions` |
 | `vn::progress::ProgressRange` | a move-only portion of the caller's scale, consumed by the call; `isCancelled()` forwards the indicator's stop state | the run-scoped seam; an empty range = unobserved (detached scope, every report a no-op); comes from the base `vn::Progress` module (`base-progress.md`) |
-| `OperationResult` | `ok`, `implemented`, `changed`, `message` | `ok` ran; `changed` the model differs; `implemented` this build has the algorithm |
+| `OperationResult` | `ok`, `changed`, `message` | `ok` requested operation ran; `changed` the model differs; a cancelled in-place run answers `ok == true`, `changed == false` |
 | `SimplifyOptions` | `ratio` in (0, 1] | a target the grid approximates |
-| `NormalsOptions` | `smooth` | smooth keeps the vertex set; flat rebuilds as a soup |
+| `GenerateNormalsOptions` | `smooth` | smooth keeps the vertex set; flat rebuilds as a soup |
 | `ConvertOptions` | input, output, format (`Unknown` = from extension), `text`, optional `simplify` and `normals` | the batch entry; steps run simplify then normals |
 | `loadModel` | path (+ a `ProgressRange`) -> `Result<sptr<Model>>`, scaling disabled; a meshio format goes through `MeshLoader` (byte progress + cancellation forwarded); a B-rep suffix is unclaimed and answers `IoError::Unsupported` | one mesh loader; a stopped read answers `IoError::Cancelled`; no `Brep`/`BrepIO` dependency |
 | `exportModel` | `Model` + path + format + text -> `IoError` | the serialization |
 | `ModelBounds` | `minimum`, `maximum`, `empty`, `size()` | the world-space extent of what the model draws |
 | `modelBounds` | `Model` -> `ModelBounds` | walks the node transforms; read-only, cyclic references cut |
 | `simplify` | `Model&` + options (+ a `ProgressRange`) -> `OperationResult` | vertex clustering, deterministic; a cancelled run leaves the model untouched |
-| `generateNormals` | `Model&` + options (+ a `ProgressRange`) -> `OperationResult` | smooth or flat channel; a cancelled run stops between meshes |
+| `generateNormals` | `Model&` + `GenerateNormalsOptions` (+ a `ProgressRange`) -> `OperationResult` | smooth or flat channel; a run that changes nothing reports `changed == false`; cancellation stages the result and leaves the model untouched |
 | `smoothNormals` | `Mesh&` -> replaces the normal channel | the one smooth-normal implementation |
 | `TriangleRef` | entry index + triangle ordinal | the triangle address |
 | `deleteTriangles` | `Model&` + refs -> `OperationResult` | rebuilds each affected entry's index stream; prunes empty entries |
@@ -814,43 +828,41 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | `formatFromName` | name -> `MeshFormat`, `Unknown` when absent | the inverse of `formatName` |
 | `pathText` | path -> `vn::String` in the platform's local encoding | the diagnostic text an operation result carries |
 | `loadOptions` | loader options with scaling disabled and the content cache off | a read never rescales, and it answers a model of its own (`2.18`) |
-| `ModelDocumentPayload` | `display_name` + `vn::sptr<vn::models::Model>`; the payload a plugin hands to `DocumentManager::open()` to get the ordinary `model` document, and the `model` type's content payload a format's `write` receives | `meshstudio/kit/ModelDocumentPayload.hpp` (new SDK header); the type's own metadata (`VN_OBJECT_META_DECL` + one kit `VN_OBJECT_META_IMPL`); no source (`2.20`) | <!-- drift-ok -->
+| `MeshDocumentPayload` | `display_name` + `vn::sptr<vn::models::Model>`; the payload a plugin hands to `DocumentManager::open()` to get the ordinary mesh document, and the `mesh` type's content payload a format's `write` receives | `meshstudio/kit/MeshDocumentPayload.hpp`; own metadata (`VN_OBJECT_META_DECL` + one kit `VN_OBJECT_META_IMPL`); no source (`2.20`) |
 
 ### 4.2 Commands
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `open_document` (app_shell) | `open_document`, group `Document`, the shell's one open flow: `type` optional `String`, `input` optional `Source`, `format` optional `String` (named only) | no target requirement; the file suffix (or the shell's `OpenDocumentForm` file picker) selects the `model` type and format, and the launched-file flow dispatches `{type: model, input: sourceText(fileSource(path))}` |
-| `ReloadDocumentCommand` | `reload_document`, group `Model`, `document_types = {"model"}` | re-reads the document's source into the same document; `meshstudio-reload.md` |
-| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"model"}`, `LongRunning` | `--ratio` in (0, 1]; runs on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
-| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"model"}` | `--mode smooth\|flat` |
-| `ExportCommand` | `export`, group `Mesh`, `document_types = {"model"}` | serialization, not save |
-| `FrameSelectionCommand` | `frame_selection`, group `Mesh`, `needs_view = true` | frames the part the view has selected |
-| `DeleteTrianglesCommand` | `delete_triangles`, group `Mesh`, `document_types = {"model"}`, `needs_view = true` | removes the view's triangle selection |
-| `MergeCommand` | `merge`, group `Mesh`, `document_types = {"model"}`, `Choice` `scope` | `selection` needs a view; `model` flattens the root |
+| `open_document` (app_shell) | `open_document`, group `Document`, the shell's one open flow: `type` optional `String`, `input` optional `Source`, `format` optional `String` (named only) | no target requirement; the file suffix (or the shell's `OpenDocumentForm` file picker) selects the `mesh` type and format, and the launched-file flow dispatches `{type: mesh, input: sourceText(fileSource(path))}` |
+| `ReloadDocumentCommand` | `reload_document`, group `Document`, `document_types = {"mesh"}` | re-reads the document's source into the same document; `meshstudio-reload.md` |
+| `SimplifyCommand` | `simplify`, group `Mesh`, `document_types = {"mesh"}`, `LongRunning` | `--ratio` in (0, 1]; runs on a worker, reports through one `ProgressScope`, maps a stop to `Cancelled` (§3.15) |
+| `GenerateNormalsCommand` | `generate_normals`, group `Mesh`, `document_types = {"mesh"}` | `--mode smooth\|flat` |
+| `ExportCommand` | `export`, group `Mesh`, `document_types = {"mesh"}` | serialization, not save |
+| `FrameSelectionCommand` | `frame_selection`, group `Mesh`, `needs_view = true` | frames the node the view has selected |
+| `DeleteTrianglesCommand` | `delete_triangles`, group `Mesh`, `document_types = {"mesh"}`, `needs_view = true` | removes the view's triangle selection |
+| `MergeCommand` | `merge`, group `Mesh`, `document_types = {"mesh"}`, `Choice` `scope` | `selection` needs a view; `model` flattens the root |
 
 ### 4.3 Document and view
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `ModelDocument` | mutable model, counts, `commitChange()`, `replaceModel`, `adoptSourceModel`, dirty state | the one mesh content owner; no topology-map sidecar or slot revision; `ModelDocument.hpp` beside the plugin's sources (the kit does not know a document) |
-| `openModelDocument` / `singleMeshModel` | `(name, source, model)` or a memory mesh -> `ModelDocument` through the one acceptance door | every payload opener and format payload calls `openModelDocument()`, which applies `prepareModelForViewer()` once; `ModelDocumentOpeners.hpp` |
-| `readModelFormatPayload` | `(source, progress)` -> the `model` type's kit payload | the single format-`read` implementation for meshio; `ModelRead.hpp` |
-| `ModelSelection` / `SelectionChange` | headless selection state: active `SelectionDomain` (`Part`/`Triangle`), node, `SelectionSet<TriangleRef>`; composes `appfw::SelectionDomainState`/`SelectionChange` (`appfw-selection.md`) | every mutator returns domain-exact changed facts; `ModelSelection.hpp`; no Qt or graphics dependency |
-| `ModelScene` / `ModelHighlight` | single generic scene builder (root, node table, `{geometry, node, entry}` placements, neutral material) and highlight pass (node material bindings, triangle overlays, restore) | product rendering internals split out of the view; `ModelScene.hpp`, `ModelHighlight.hpp` |
-| `meshTriangleCount` | `Mesh&` -> triangles it draws (quad/mixed triangulated first) | the one face-layout answer; document totals and per-row counts call it |
-| `LoadedModelPayload` + `openLoadedModelPayload` | an already-read model, its display name and its source; the opener re-applies the viewer's acceptance rule and creates the `ModelDocument` without touching a file | the earlier worker-half payload; the open flow's format `read` returns `ModelDocumentPayload` instead |
-| `ModelDocumentPayload` + `openModelDocumentPayload` | a plugin's `Model` and its display name; the opener refuses a null model, applies `prepareModelForViewer()` and builds the `ModelDocument` with no source | the public creation entry (`2.20`), opened by `DocumentManager::open(&payload)`; the same payload is what the `model` type's `content` callback returns | <!-- drift-ok -->
-| `ModelRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state owned by `ModelSelection`; survives a rebuild, cleared when the part is gone; `clearSelection()` clears node and triangles and keeps the active domain |
-| `ModelRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a sorted `(entry, triangle)` set, or empty; `selectTriangle(entry, triangle, SelectionMode)` | view state owned by `ModelSelection`; cleared on every content change |
-| `ModelRenderView::triangleSelectionChanged` | `Signal<ModelRenderView&>` | the triangle selection changed |
-| `ModelRenderView::activeSelectionDomain` / `setActiveSelectionDomain` / `activeSelectionDomainChanged` | one active `SelectionDomain` (`Part`/`Triangle`) and its change signal | keys `1`-`2` and the panel combo switch domains; exclusive groups (`appfw-selection.md`) |
-| `ModelRenderView::setNodeVisible` / `isNodeVisible` | hide or show a node's subtree | view state; never dirties the document |
-| `ModelRenderView::frameNode` | index -> bool | aims the camera at that node's world box |
-| `ModelRenderView::selectionChanged` | `Signal<ModelRenderView&>` | the panel follows the selection through it |
-| `ModelRenderView` | rebuilds its scene on `changed`; wires `ModelPickTool`, `ModelScene`, `ModelSelection` and `ModelHighlight` to render control and public signals | one view per document; thin presentation adapter for the product modules (`2.22`) |
-| `ModelCommandSupport.hpp` | `targetModel` / `targetRenderView` / `noModelDocument` / `commitModelEdit` | one command-side target and outcome vocabulary (`2.22`) |
-| `ModelInfoPanel` | re-reads counts on `changed` | follows the current document |
+| `MeshDocument` | mutable model, counts, `commitChange()`, `replaceModel`, `adoptSourceModel`, dirty state | the one mesh content owner; no topology-map sidecar or slot revision; `MeshDocument.hpp` beside the plugin's sources (the kit does not know a document) |
+| `openMeshDocument` / `singleMeshModel` | `(display_name, model)` or a memory mesh -> `MeshDocument` through the one acceptance door | the one payload opener calls `openMeshDocument()`, which applies `prepareModelForViewer()` once; `MeshDocumentOpeners.hpp` |
+| `readMeshFormatPayload` | `(source, progress)` -> `MeshDocumentPayload` | the single format-`read` implementation for meshio; `MeshRead.hpp` |
+| `MeshSelection` / `SelectionChange` | headless selection state: active `SelectionDomain` (`Node`/`Triangle`), node, `SelectionSet<TriangleRef>`; composes `appfw::SelectionDomainState`/`SelectionChange` (`appfw-selection.md`) | every mutator returns domain-exact changed facts; `MeshSelection.hpp`; no Qt or graphics dependency |
+| `MeshScene` / `MeshHighlight` | single generic scene builder (root, node table, `{geometry, node, entry}` placements, neutral material) and highlight pass (node material bindings, triangle overlays, restore) | product rendering internals split out of the view; `MeshScene.hpp`, `MeshHighlight.hpp` |
+| `MeshDocumentPayload` + `openMeshDocumentPayload` | a plugin's `Model` and its display name; the only payload opener refuses a null model, applies `prepareModelForViewer()` and builds the `MeshDocument` with no source | the public creation entry (`2.20`), opened by `DocumentManager::open(&payload)`; the same payload is what the `mesh` type's `content` callback returns |
+| `MeshRenderView::selectedNode` / `selectNode` / `clearSelection` | a model node index, or none | selection is view state owned by `MeshSelection`; survives a rebuild, cleared when the node is gone; `clearSelection()` clears node and triangles and keeps the active domain |
+| `MeshRenderView::selectedTriangles` / `selectTriangle` / `clearTriangleSelection` | a sorted `(entry, triangle)` set, or empty; `selectTriangle(entry, triangle, SelectionMode)` | view state owned by `MeshSelection`; cleared on every content change |
+| `MeshRenderView::triangleSelectionChanged` | `Signal<MeshRenderView&>` | the triangle selection changed |
+| `MeshRenderView::activeSelectionDomain` / `setActiveSelectionDomain` / `activeSelectionDomainChanged` | one active `SelectionDomain` (`Node`/`Triangle`) and its change signal | keys `1`-`2` and the panel combo switch domains; exclusive groups (`appfw-selection.md`) |
+| `MeshRenderView::setNodeVisible` / `isNodeVisible` | hide or show a node's subtree | view state; never dirties the document |
+| `MeshRenderView::frameNode` | index -> bool | aims the camera at that node's world box |
+| `MeshRenderView::selectionChanged` | `Signal<MeshRenderView&>` | the panel follows the selection through it |
+| `MeshRenderView` | rebuilds its scene on `changed`; wires `MeshPickTool`, `MeshScene`, `MeshSelection` and `MeshHighlight` to render control and public signals | one view per document; thin presentation adapter for the product modules (`2.22`) |
+| `MeshCommandSupport.hpp` | `targetMeshDocument` / `targetMeshView` / `noMeshDocument` / `commitMeshEdit` | one command-side target and outcome vocabulary (`2.22`) |
+| `MeshInfoPanel` | re-reads counts on `changed` | follows the current document |
 
 ### 4.4 Console front end
 
@@ -865,7 +877,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | --- | --- | --- |
 | `installMeshStudioRibbon` | adds the Edit tab after `vine.tab.render`; `Document` and `Mesh` bind command names | called from the plugin's `load()`, only with a main window; the tab is editing only - the camera preference is the shell's |
 | `installMeshStudioBackstage` / `removeMeshStudioBackstage` | adds the Export page (role Export) with one command-bound entry; withdraws it by provider `meshstudio` | the plugin holds the page and action owners; `unload()` removes the page before releasing them; the Open page is the shell's `FilePages` |
-| `ModelStructurePanel` | the current document's node tree, per-part visibility, size, selection-domain combo and active-domain selection readout | a `Control`; resolves the current view through the window, owns no state |
+| `MeshStructurePanel` | the current document's node tree, per-node visibility, size, selection-domain combo and active-domain selection readout | a `Control`; resolves the current view through the window, owns no state |
 | `res/res.qrc` | the product's icons at `:/meshstudio/icons` | a product-owned prefix, so app_shell's `/icons` cannot collide |
 
 ## 5. Constraints, Requirements and Invariants
@@ -874,7 +886,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 
 - `C1` `meshstudio-cli` is a console target (`WIN32_EXECUTABLE FALSE`) so stdout/stderr stay attached on Windows.
 - `C2` `--version`, `--help` and the standalone `convert` product action construct no application, create no data directory and read no configuration; `convert` also loads no plugin and builds no QCoreApplication.
-- `C3` A processing command declares `document_types = { "model" }` and acts on `CommandExecutionContext::target()`;
+- `C3` A processing command declares `document_types = { "mesh" }` and acts on `CommandExecutionContext::target()`;
   it never takes an input or output path.
 - `C4` `export` and the standalone `convert` action take the format from `--format`, else the output extension
   (`kit::resolveFormat()`); a path that names neither is refused before anything is written, `--encoding text` is
@@ -883,7 +895,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   product action (not a command), because a one-shot batch job has no document to act on.
 - `C6` `open_document` opens through the type's registered format and opener, so "what a file becomes"
   has one answer.
-- `C7` A successful in-place change calls `ModelDocument::commitChange()` exactly once; that call is the only
+- `C7` A successful in-place change calls `MeshDocument::commitChange()` exactly once; that call is the only
   broadcaster of "the document changed".
 - `C8` `meshstudio/kit/Operations.hpp` includes base-module headers only (meshio, models, progress, io) and states no
   GUI or document type; the library it ships in therefore links no `vn::Appfw`, no `vn::Graphics`, no `vn::Brep` and
@@ -895,8 +907,8 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   needs no pre-existing file, and a host that asks (a save dialog) asks because the declaration says so.
 - `C11` The product's ribbon contribution is placed by id after `vine.tab.render` and the plugin declares
   `app_shell` as a dependency; a command button binds a command name and carries no logic of its own.
-- `C12` A selection is a MODEL node index held by the view, never a scene-node pointer: the view re-resolves it
-  after every rebuild and clears it when that part is gone (`SceneBuild::nodes` is the table it resolves through).
+- `C12` A selection is a model node index held by the view, never a scene-node pointer: the view re-resolves it
+  after every rebuild and clears it when that node is gone (`SceneBuild::nodes` is the table it resolves through).
 - `C13` Selecting, hiding and framing never dirty the document: they change what is looked at, not the model.
 - `C14` `frame_selection` declares `needs_view` and answers `NotApplicable` when the target view is not a model
   view, when nothing is selected, or when the selected index has no scene node.
@@ -905,27 +917,28 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   per-`Mesh` helper (`smoothNormals`) and I/O (`loadModel` / `exportModel` / `convert`) are not operations.
 - `C16` A kit algorithm reads progress and cancellation only through the `vn::progress::ProgressRange` it is handed
   (consumed by the call); the kit never includes appfw or graphics and never requests a stop (it observes the
-  range's cancellation), and a command maps cancellation by reading its own stop source after the call.
-  `convert()` is I/O, so a run the caller stops writes nothing and answers `ok == false` with a message - its
-  postcondition is the file, unlike an in-place edit whose stopped run leaves the model exactly as it was - and the
+  range's cancellation), and a command maps cancellation by reading its own stop source after the call. Every
+  in-place operation is atomic on cancellation: a stopped run answers `ok == true`, `changed == false` and leaves
+  the model exactly as it was, including `generate_normals`. `convert()` is I/O, so a run the caller stops writes
+  nothing and answers `ok == false` with a message - its postcondition is the file, unlike an in-place edit - and the
   fact is read from the range's own cancellation, never from a step's message.
 - `C17` Opening reads on a worker and creates the document on the application thread: after the hop the body awaits
   `MainThreadDispatcher::resumeOnMainThread()` before it touches the document manager, and the format `read`
-  (`readModelFile()`) stays the one read rule (its payload carries the result and display name, never a second
+  (`readMeshFile()`) stays the one read rule (its payload carries the result and display name, never a second
   parse).
-- `C18` A launched file is opened by the `open_document` command (with `type` `model`), one top-level run per
+- `C18` A launched file is opened by the `open_document` command (with `type` `mesh`), one top-level run per
   file in argument order, started from `Application::bootFinished()`; the product adds no second reader, no second
   progress surface and no single-instance forwarding. `load()` subscribes only in a host with
   `HostCapability::Widgets`, and the subscription helper does not re-ask that capability.
-- `C19` A plugin hands a `Model` to the `model` document, and takes one from it, only through
-  `meshstudio::kit::ModelDocumentPayload` (display name + `sptr<vn::models::Model>`, no source): the type registers an
-  opener for it (the only door that builds a `ModelDocument` and applies `prepareModelForViewer()`) and a `content`
-  callback returning it; the kit names no appfw type.
-- `C20` MeshStudio registers only `vn::meshio` formats for the `model` document type: it claims no STEP/IGES/BREP
+- `C19` A plugin hands a `Model` to the `mesh` document, and takes one from it, only through
+  `meshstudio::kit::MeshDocumentPayload` (display name + `sptr<vn::models::Model>`, no source): the type registers
+  that payload's ONE opener (the only door that builds a `MeshDocument` and applies `prepareModelForViewer()`) and a
+  `content` callback returning it; the kit names no appfw type, and MeshStudio registers no second payload type.
+- `C20` MeshStudio registers only `vn::meshio` formats for the `mesh` document type: it claims no STEP/IGES/BREP
   suffix, registers no B-rep reader or precision settings, and `kit::loadModel()` answers `IoError::Unsupported` for
   a B-rep suffix before any file work.
 - `C21` MeshStudio's kit, plugin and document carry no B-rep state: no `vn::Brep`/`vn::BrepIO` link dependency, no
-  `brep::TopologyMap` sidecar or slot revision, and `ModelDocument`/`ModelDocumentPayload` carry the generic
+  `brep::TopologyMap` sidecar or slot revision, and `MeshDocument`/`MeshDocumentPayload` carry the generic
   `models::Model` alone.
 
 ### 5.2 Requirements
@@ -933,9 +946,10 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R1` `meshstudio-cli --version` prints the display name and exits 0; `--help` prints the grammar and exits 0.
 - `R2` Both front ends provide the shell's `open_document`; the product plugin registers session commands
   `simplify`, `generate_normals` and `export`; `meshstudio-cli` explicitly declares the standalone `convert` action.
-- `R3` `open_document type=model input=file:<file>` opens a `model` document and makes it current.
-- `R4` `simplify` / `generate_normals` with no current model document answer `NotApplicable` (exit 3).
-- `R5` `simplify` / `generate_normals` on a model document run their operation and announce the change once.
+- `R3` `open_document type=mesh input=file:<file>` opens a `mesh` document and makes it current.
+- `R4` `simplify` / `generate_normals` with no current mesh document answer `NotApplicable` (exit 3).
+- `R5` `simplify` / `generate_normals` on a mesh document run their operation and announce the change once; a
+  cancelled normals run leaves the model untouched and a second smooth run reports no change (`T39`).
 - `R6` `export` writes the current model in the chosen format; `convert a.obj b.stl` writes a real STL and reports
   `output` and `format`.
 - `R7` A content change marks the document dirty and triggers `changed` once; the view rebuilds and the panel
@@ -948,14 +962,14 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R11` `generate_normals --mode smooth` replaces the channel without changing the counts; `--mode flat` gives one
   vertex per corner with that face's normal.
 - `R12` `convert --simplify <r> --normals <mode>` writes a file whose triangle count is below the source's.
-- `R13` The GUI shows a Mesh tab whose processing buttons are greyed out (with the refusal reason) while no model
+- `R13` The GUI shows an Edit tab whose processing buttons are greyed out (with the refusal reason) while no mesh
   document is current.
 - `R14` The structure panel lists the current document's nodes in pre-order with each node's own triangle count,
   shows the model's box size in the source's units, mirrors/switches the active selection domain, and reports the active
   domain's selection.
 - `R15` Clicking a row selects that node in the view (highlighting every leaf it draws); toggling a row's checkbox
   hides or shows the node's subtree.
-- `R16` `frame_selection` puts the camera in front of the selected part's world box, and keeps it still on refusal.
+- `R16` `frame_selection` puts the camera in front of the selected node's world box, and keeps it still on refusal.
 - `R17` A caller with no command layer composes steps: `kit::runOperations` applies an ordered list to one model,
   stops at the first refusal, and its message names the step that refused.
 - `R18` `simplify` reports a monotonic fraction in [0, 1] and stops early when the range's cancellation is
@@ -964,15 +978,15 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `R19` `open_document` is `LongRunning`, reports its format `read` as real byte progress inside the worker
   stage (then validation and normals inside the same stage), answers `Cancelled` when the range's cancellation was
   requested even mid-read or mid-build, and leaves the open set unchanged on every refusal or cancellation.
-- `R20` Each file named on the GUI command line becomes exactly one `open_document` run (type `model`); a
+- `R20` Each file named on the GUI command line becomes exactly one `open_document` run (type `mesh`); a
   failed file does not stop the rest, a cancelled run stops the sequence, and the last file that opened is the
   current document.
-- `R21` A plugin that links `meshstudio::Kit` and has a `Model` opens it as the ordinary `model` document through
+- `R21` A plugin that links `meshstudio::Kit` and has a `Model` opens it as the ordinary `mesh` document through
   `DocumentManager::open(&payload)` (and `setCurrent()` when it wants it selected): the document records no source,
   MeshStudio's view and commands accept it, and a model the viewer refuses answers nullptr; a format registered for
-  `model` reads a `ModelDocumentPayload` and writes the one the type's `content` callback returns.
+  `mesh` reads a `MeshDocumentPayload` and writes the one the type's `content` callback returns.
 - `R22` `kit::loadModel()` on a `.step` / `.stp` / `.igs` / `.iges` / `.brep` path answers `IoError::Unsupported`,
-  and MeshStudio's `model` type registers no format with those suffixes; BrepStudio owns those formats.
+  and MeshStudio's `mesh` type registers no format with those suffixes; BrepStudio owns those formats.
 - `R23` MeshStudio's plugin and kit link no `vn::Brep`/`vn::BrepIO`, and its document/payload values carry only the
   mesh model (no topology-map sidecar, revision or element selection).
 
@@ -1017,7 +1031,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - `N14` The launch files are opened after the boot, so a second launch while the first process runs opens its own
   process and its own documents; there is no single-instance hand-off. The files are read while the window paints,
   not before it is shown (no off-screen pre-warm for a launched file - that is `--open`'s).
-- `N15` A model document created from `kit::ModelDocumentPayload` records no source: the payload states none, so
+- `N15` A mesh document created from `kit::MeshDocumentPayload` records no source: the payload states none, so
   `reload_document` refuses it and Save requires a Save As into a registered format; a document opened through
   `openFormat()` records the source and the format.
 - `N16` No B-rep state returns to MeshStudio through a side door: a B-rep format, topology-map field, face/edge
@@ -1033,7 +1047,7 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
   `current()` in its body would crash or silently do nothing.
 - **How to detect it**: the command's `requirements()` names the type; `--list-commands` shows it, and running it
   answers `NotApplicable` with the reason.
-- **How to prevent it**: declare `document_types` and answer `NotApplicable` when `targetModel()` is null.
+- **How to prevent it**: declare `document_types` and answer `NotApplicable` when `targetMeshDocument()` is null.
 
 ### 6.2 P2 The view keeps the old picture
 
@@ -1043,13 +1057,15 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 - **How to prevent it**: every successful in-place change calls `commitChange()` once; the view/panel subscribe to
   `changed` rather than polling.
 
-### 6.3 P3 A declared operation that reads as a failure
+### 6.3 P3 A cancelled edit that leaves half a model rewritten
 
-- **How it fails**: an operation this build does not implement (`implemented == false`) is reported as `Failed`,
-  the CLI exits 1, and a script treats a declared-but-unbuilt feature as a broken one.
-- **How to detect it**: the exit code is 1 rather than 3, and the log carries an error.
-- **How to prevent it**: map `implemented == false` to `NotApplicable`; only a real refusal is `Failed`. The same
-  care applies to `changed == false`: that is a `Success` with a reason, not a failure.
+- **How it fails**: `generate_normals` or `simplify` observes a stop after authoring the first mesh and writes the
+  entries it reached, so the document is marked dirty by a run the user asked to cancel.
+- **How to detect it**: a stop before the last mesh leaves the first mesh's normals changed, or a second command sees
+  a partially simplified model; the `Cancelled` result and document dirty state disagree.
+- **How to prevent it**: every in-place operation stages its result and writes it back only after an unstopped,
+  complete run; `generate_normals` compares computed normals before claiming a change, and a no-op is a `Success`
+  with `changed == false`, not a failure or a dirty edit.
 
 ### 6.4 P4 A conversion that silently rescales
 
@@ -1103,10 +1119,10 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 ### 6.10 P10 A B-rep format or topology sidecar drifts back into MeshStudio
 
 - **How it fails**: a later change links `vn::BrepIO` in the MeshStudio kit or adds a `brep::TopologyMap` field to
-  `ModelDocument`/`ModelDocumentPayload` "to support one STEP file"; MeshStudio then owns a second B-rep format path
+  `MeshDocument`/`MeshDocumentPayload` "to support one STEP file"; MeshStudio then owns a second B-rep format path
   and a topology sidecar whose lifecycle competes with BrepStudio's source revisions.
 - **How to detect it**: `rg 'vn::Brep|topology_map|TopologyMap' src/apps/meshstudio` finds a dependency or field; a
-  `.step` suffix resolves to the `model` type; `MESHSTUDIO_KIT_ABI_VERSION` changes without an ADR.
+  `.step` suffix resolves to the `mesh` type; `MESHSTUDIO_KIT_ABI_VERSION` changes without an ADR.
 - **How to prevent it**: keep B-rep formats and topology in BrepStudio (`brepstudio.md`, `brep-source.md`); use the
   generic mesh model for mesh features. If a mesh feature needs a topology sidecar, design that mesh contract rather
   than restoring B-rep vocabulary (`ADR-2026-12-27-meshstudio-is-mesh-only.md`).
@@ -1126,11 +1142,13 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | D9 | One class per algorithm as the ONLY API (remove the free functions) | `G1`/`G8`: the function is what the class calls, and a one-shot call would need an object it never reuses; the function stays the algorithm | `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` |
 | D10 | `std::function` as the step type | `G10`: the callable type would cross the installed ABI, pinning an STL type in a product package, and a third-party algorithm could not carry its own options as a type | `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` |
 | D11 | `Step` / `Pass` / `Filter` / `Pipeline` as the operation's name | `G1`/`G6`: `Step` names a position in a process, and the other three already mean a render pass, a sampler/file filter and a compiled pipeline in this repository | `ADR-2026-12-04-meshstudio-operations-are-configured-objects.md` |
-| D12 | Progress and cancellation folded into `SimplifyOptions` / `NormalsOptions` | `G14`: the run lives for one call, the options live for the operation's lifetime; mixing them leaves a configured operation carrying a dead sink | `ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md` |
+| D12 | Progress and cancellation folded into `SimplifyOptions` / `GenerateNormalsOptions` | `G14`: the run lives for one call, the options live for the operation's lifetime; mixing them leaves a configured operation carrying a dead sink | `ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md` |
 | D13 | The kit links `vn::progress` and borrows a `ProgressIndicator` | `G8`/`G10`: a whole module edge for a leaf callback; `geometry.md` G14 already said try a dependency-free callback first | `ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md` |
 | D14 | `cancelled` added to `OperationResult` | `G4`: the command owns the shared stop source and reads its own token; a second status vocabulary is two answers to one question | `ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md` |
 | D15 | A second open command or a per-open B-rep precision dialog in MeshStudio | `G1`/`G8`: the shell's `open_document` is the one open flow and the format's `read` is its slow half; a product command naming the path would duplicate it, and B-rep precision belongs to BrepStudio, not to a mesh product | `ADR-2026-12-27-meshstudio-is-mesh-only.md` |
 | D16 | Keeping MeshStudio's single-shape B-rep read path and topology-map display modules after BrepStudio owns B-rep | `G1`/`G5`/`G8`/`G13`: two owners of B-rep formats and two B-rep viewers with incompatible address models; a dead capability and backend dependency in a mesh product | `ADR-2026-12-27-meshstudio-is-mesh-only.md` |
+| D17 | Keeping the legacy `MeshPayload`/`MeshFilePayload`/`LoadedModelPayload` doors beside the kit payload | `G1`/`G8`: three extra payload types and openers duplicate "a model becomes a document" and keep dead paths alive after the format registry owns file reading; one payload and one opener state the contract once | `ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md` |
+| D18 | Keeping `OperationResult::implemented` as a three-state placeholder and partial cancellation for normals | `G4`/`G8`: no built-in producer for the third state and a base `Operation` cancel rule that the normals operation contradicted; two facts (`ok`, `changed`) plus strict atomic cancellation give every caller one rule | `ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md` |
 
 ## 8. Tests and Acceptance
 
@@ -1147,33 +1165,36 @@ target is exported as `meshstudio::Kit` in the product's package `lib/cmake/Mesh
 | T9 | The `--format` choices are the exporter's vocabulary | `MeshOperationsVocabularyTest.TheFormatChoicesAreTheExporterVocabulary` |
 | T10 | Flat normals give one vertex per corner with that face's normal | `MeshOperationsTest.FlatNormalsGiveEveryCornerItsOwnFaceNormal` |
 | T11 | Simplification lowers the triangle count, stays in the source's box and is deterministic | `MeshOperationsTest.SimplificationReducesTheTriangleCount`, `MeshOperationsTest.SimplificationIsDeterministic` |
-| T12 | A ratio outside (0, 1] is refused and a mesh the grid cannot reduce answers `changed == false` | `MeshOperationsTest.SimplificationRefusesARatioOutsideTheRange`, `MeshOperationsTest.SimplificationOfATwoTriangleQuadChangesNothing` |
+| T12 | A ratio outside (0, 1] is refused and a mesh the grid cannot reduce answers `changed == false` | `MeshOperationsTest.SimplificationRefusesARatioOutsideTheRange`, `MeshOperationsTest.SimplificationOfATwoTriangleQuadChangesNothing`, `MeshOperationsSimplifyTest.ResolutionCandidatesClampToTheGridCapForHugeTargets` |
 | T13 | A reduced mesh whose source had normals is re-authored | `MeshOperationsTest.SimplificationKeepsTheNormalChannelTheSourceHad` |
 | T14 | `convert --simplify --normals` writes fewer triangles than the source had | `MeshOperationsTest.ConvertSimplifiesAndAuthorsNormalsBeforeWriting`, `meshstudio_cli_convert_chain` |
 | T15 | The chain is part of the action usage/help | `meshstudio_cli_convert_usage` |
-| T16 | The Edit tab exists after the View tab with `Document` and `Mesh` groups; the camera preference is the application's, not a group this product contributes; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the model type's readable formats with a file suffix | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
+| T16 | The Edit tab exists after the View tab with `Document` and `Mesh` groups; the camera preference is the application's, not a group this product contributes; the Export page carries `export`, is role-placed and withdraws by provider, while Open is the shell's page built from the mesh type's readable formats with a file suffix | `MeshStudioRibbonTest.AddsTheEditTabAfterTheShellsViewTab`, `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther`, `MeshStudioBackstageTest.AddsTheExportPageWithACommandBoundEntry`, `MeshStudioBackstageTest.WithdrawsOnlyItsOwnPage` |
 | T17 | The panel lists the nodes in pre-order with their own triangle counts, the size and the selection | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection` |
-| T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioTest.HidingAPartIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
-| T19 | A selection survives a content rebuild and is cleared when its part disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
-| T20 | `frame_selection` refuses without a selection and aims the camera at the part's box with one | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioTest.FramingAPartAimsTheCameraAtItsBox`, `CameraManipulatorTest.FittingABoxFramesThatBoxNotTheScene` |
+| T18 | Clicking a row selects that node and ticking a row hides it without dirtying the document | `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioTest.HidingANodeIsViewStateThatOutlivesARebuildAndLeavesTheDocumentClean` |
+| T19 | A selection survives a content rebuild and is cleared when its node disappears | `MeshStudioTest.SelectionIsAModelIndexAndSurvivesAContentChange` |
+| T20 | `frame_selection` refuses without a selection and aims the camera at the part's box with one | `MeshStudioStructureTest.TheFrameSelectionCommandRefusesWithoutASelectionAndFramesWithOne`, `MeshStudioTest.FramingANodeAimsTheCameraAtItsBox`, `CameraManipulatorTest.FittingABoxFramesThatBoxNotTheScene` |
 | T21 | An operation applies the same algorithm its function runs, with its parameters settable | `MeshOperationsOperationTest.AnOperationRunsTheSameAlgorithmItsFunctionRuns`, `MeshOperationsOperationTest.ANormalsOperationKeepsItsSettingBetweenRuns` |
 | T22 | A set-taking operation keeps the references after the caller drops them | `MeshOperationsOperationTest.ADeleteOperationKeepsTheReferencesAfterTheCallerDropsThem` |
 | T23 | A chain applies in order, stops at the first refusal and names it; an empty list is an unchanged success | `MeshOperationsOperationTest.RunOperationsAppliesEveryStepInOrderAndReportsTheSummedChange`, `MeshOperationsOperationTest.RunOperationsStopsAtTheFirstRefusalAndNamesTheStep`, `MeshOperationsOperationTest.AnEmptyOperationListIsAnUnchangedSuccess` |
 | T24 | The navigation preference reaches a document view's manipulator: the picture opens in it, a change reaches a live picture at once, and neither dirties the document | `MeshStudioTest.TheNavigationPreferenceReachesTheViewsManipulator` |
-| T25 | `simplify` reports a monotonic fraction that reaches 1.0 and stops early when the context's token is requested | `MeshOperationsContextTest.SimplifyReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.CancellingSimplifyLeavesTheModelUntouched`, `MeshOperationsContextTest.AnAlreadyCancelledSimplifyReturnsWithoutTouchingTheModel` |
-| T26 | a chain is one monotonic scale across its steps, and normals observe an empty context | `MeshOperationsContextTest.RunOperationsReportsOneMonotonicScaleAcrossItsSteps`, `MeshOperationsContextTest.AnAlreadyCancelledNormalsRunDoesNothing`; the command half is not automated (the plugin is not loaded by `test_gui`) |
+| T25 | `simplify` reports a monotonic fraction that reaches 1.0 and stops early when the context's token is requested, leaving the model untouched | `MeshOperationsContextTest.SimplifyReportsAMonotonicFractionThatReachesOne`, `MeshOperationsContextTest.CancellingSimplifyLeavesTheModelUntouched`, `MeshOperationsContextTest.AnAlreadyCancelledSimplifyReturnsWithoutTouchingTheModel` |
+| T26 | a chain is one monotonic scale across its steps, and normals observe an empty context | `MeshOperationsContextTest.RunOperationsReportsOneMonotonicScaleAcrossItsSteps`, `MeshOperationsContextTest.AnAlreadyCancelledNormalsRunDoesNothing`, `MeshOperationsContextTest.CancellingNormalsMidRunLeavesTheModelUntouched`; the command half is not automated (the plugin is not loaded by `test_gui`) |
 | T27 | reading a model reports byte-level progress between the endpoints and answers `Cancelled` when stopped before the read, during it or during the build | `MeshOperationsTest.LoadingABinaryStlReportsByteLevelProgress`, `MeshOperationsTest.CancellingALoadAnswersCancelledAndReturnsNoModel`, `MeshOperationsTest.CancellingALoadMidReadStopsBeforeTheWholeFileIsRead`, `MeshOperationsTest.CancellingALoadDuringTheBuildAnswersCancelledAndReturnsNoModel` (`test_meshstudio`); the command half is not automated for the T26 reason |
 | T28 | one command's scale reserves its install stage: the worker stage closes at `kWorkerStageShare`, the install stage takes the scale to 1.0, and both are inert when there is no host | `MeshStudioTest.ACommandScaleKeepsItsInstallStageBelowTheWorkerStage` |
-| T29 | an in-place edit's four outcomes answer from one place, and a model that changed is announced exactly once while a no-op is not announced at all | `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
-| T30 | every launched file becomes one `open_document` run (type `model`) in argument order; a failed file does not stop the rest; a cancelled run stops the sequence | `MeshStudioLaunchedFilesTest.*` (`test_gui`) |
+| T29 | an in-place edit's outcomes answer from one place, and a model that changed is announced exactly once while a no-op is not announced at all | `MeshStudioTest.AModelEditAnswersAndAnnouncesFromOnePlace` |
+| T30 | every launched file becomes one `open_document` run (type `mesh`) in argument order; a failed file does not stop the rest; a cancelled run stops the sequence | `MeshStudioLaunchedFilesTest.*` (`test_gui`) |
 | T31 | the launch subscription is made only in a windowed host, so a console run's `open_document ...` command line is not read as files | `MeshStudioPlugin::load()` (`subscribeLaunchedFiles()` is called only inside its `Widgets` branch); the console front end is covered by `test_cli` |
 | T32 | a conversion the caller stops writes no output, answers not-ok with the cancellation message, and reads that fact from the run's range rather than from a step's message | `MeshOperationsTest.CancellingAConversionWritesNothingAndAnswersNotOk` |
-| T33 | a plugin-built `Model` opens as the ordinary `model` document through `kit::ModelDocumentPayload` and the `model` type's opener; a null model and a model with no triangle mesh are refused with nullptr; the document records no source; the type's `content` callback returns a payload carrying the document's current model | planned - `MeshStudioTest.APluginModelPayloadOpensAModelDocument` |
+| T33 | a plugin-built `Model` opens as the ordinary `mesh` document through `kit::MeshDocumentPayload` and the `mesh` type's one opener; a null model and a model with no triangle mesh are refused with nullptr; the document records no source; the type's `content` callback returns a payload carrying the document's current model | `MeshStudioTest.AFilePayloadReachesTheRenderSceneInTheSourceUnits`, `MeshStudioTest.AMemoryPayloadGetsTheVertexNormalsTheForwardStageReads`, `MeshStudioTest.ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor`, `MeshStudioTest.ALoadedQuadModelPassesTheSameViewerDoorAsATriangleMesh` |
 | T34 | MeshStudio is mesh-only: `kit::loadModel()` answers `Unsupported` for a `.step` path and the product registers no B-rep format or dependency | `MeshOperationsTest.DoesNotClaimBrepFileExtensions`; build link lines in `src/apps/meshstudio/kit/CMakeLists.txt` and `plugins/meshstudio/CMakeLists.txt` |
-| T35 | `ModelScene` builds one generic root from `sceneFromModel()`, maps leaves to `(node, entry)` placements, applies the neutral material, addresses node visibility/framing by model index and clears cleanly | `ModelSceneTest.BuildsNodesPlacementsAndDefaultMaterialFromTheGenericModel`, `ModelSceneTest.VisibilityAndFramingAddressModelNodesById` |
-| T36 | MeshStudio selection state has Part/Triangle exclusive domains, applies the shared selection modes with one change value, keeps `Remove` pure and keeps Part active for the triangle chord | `ModelSelectionTest.PartAndTriangleDomainsStayExclusive`, `ModelSelectionTest.RemoveIsPureAndTheTriangleChordKeepsTheActiveDomain` |
-| T37 | triangle selection/highlight and the structure panel's Part/Triangle domain combo and keys 1-2 work without B-rep element domains | `MeshStudioTest.CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick`, `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioStructureTest.ThePanelAndKeysSwitchPartAndTriangleDomains`, `ModelSelectionTest.*` |
+| T35 | `MeshScene` builds one generic root from `sceneFromModel()`, maps leaves to `(node, entry)` placements, applies the neutral material, addresses node visibility/framing by model index and clears cleanly | `MeshSceneTest.BuildsNodesPlacementsAndDefaultMaterialFromTheGenericModel`, `MeshSceneTest.VisibilityAndFramingAddressModelNodesById` |
+| T36 | MeshStudio selection state has Node/Triangle exclusive domains, applies the shared selection modes with one change value, keeps `Remove` pure and keeps Node active for the triangle chord | `MeshSelectionTest.NodeAndTriangleDomainsStayExclusive`, `MeshSelectionTest.RemoveIsPureAndTheTriangleChordKeepsTheActiveDomain` |
+| T37 | triangle selection/highlight and the structure panel's Node/Triangle domain combo and keys 1-2 work without B-rep element domains | `MeshStudioTest.CtrlClickSelectsATriangleAndTheOverlayDoesNotStealThePick`, `MeshStudioStructureTest.ThePanelListsTheNodesAndReadsTheSelection`, `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshSelectionTest.*` |
 | T38 | `export --scope selected` writes only the selected node subtree or selected triangles and refuses an empty selection | `MeshStudioTest.ExportCommandExportsSelectedNodeAndTriangle` |
+| T39 | `generate_normals` reports `changed == false` when smooth normals already match and leaves every mesh untouched on cancellation | `MeshOperationsTest.GeneratingSmoothNormalsTwiceReportsNoChangeOnTheSecondRun`, `MeshOperationsContextTest.CancellingNormalsMidRunLeavesTheModelUntouched` |
+| T40 | the clustering resolution search clamps candidates into the legal grid cap instead of collapsing a huge target to resolution 2 | `MeshOperationsSimplifyTest.ResolutionCandidatesClampToTheGridCapForHugeTargets` |
+| T41 | node vocabulary and one-payload door: the structure panel's Node/Triangle combo, node selection/highlight and the single `MeshDocumentPayload` opener work without the retired payload types | `MeshStudioStructureTest.ThePanelAndKeysSwitchNodeAndTriangleDomains`, `MeshSceneTest.*`, `MeshSelectionTest.*`, `MeshStudioTest.ALoadedPayloadIsHeldToTheViewerRulesAtTheDocumentDoor` |
 
 ## 9. Status and Evolution
 
@@ -1190,30 +1211,30 @@ as the document commands, in the fixed order simplify then normals, before the h
 progress/cancellation when a caller supplies a range.
 The standalone `convert` action and a C++ consumer compose through `kit::runOperations()` over `Operation` objects (§2.15); the free
 functions remain the algorithms.
-The algorithms those commands call are the library `meshstudio::Kit` (§2.11); `ModelDocument` is the plugin's own
+The algorithms those commands call are the library `meshstudio::Kit` (§2.11); `MeshDocument` is the plugin's own
 header, because a document type exists only inside this host. The plugin registers and the suites link the same
 compiled image. The GUI reads the model's
-structure: a Structure panel lists the current document's nodes with per-part visibility, the selection domain and the
+structure: a Structure panel lists the current document's nodes with per-node visibility, the selection domain and the
 selection readout, shows the model's size, and selection is view state addressed by model index (§2.12, §2.13);
-`frame_selection` aims the camera at the selected part. The Edit tab also selects and deletes triangles (Ctrl+click) and merges
-parts; both operations rewrite the model's own arrays and are specified in `meshstudio-editing.md`. The ribbon reaches every declared parameter through the framework's
+`frame_selection` aims the camera at the selected node. The Edit tab also selects and deletes triangles (Ctrl+click) and merges
+node subtrees; both operations rewrite the model's own arrays and are specified in `meshstudio-editing.md`. The ribbon reaches every declared parameter through the framework's
 generated form (§2.14), so a GUI run and a CLI run send the same values. Progress and cancellation are the
 `vn::progress::ProgressRange` seam (§2.16, F15), landed with `simplify` as the reference implementation: the command
 is `LongRunning`, hops to a worker, hands the worker stage's range to the kit and maps a stop request it reads back
 to `Cancelled`; the ambient bar and cancel button it reports into are `appfw-progress.md`. Opening a model takes the
 same shape through the shell's format flow (§2.17, F16): the format `read` runs on the worker, reports real byte
 progress through that range, and the document is created back on the application thread from the read's
-`ModelDocumentPayload`, so the opener stays the only door into a `ModelDocument`. Progress and cancellation now have ONE vocabulary end to end: the loader,
+`MeshDocumentPayload`, so the opener stays the only door into a `MeshDocument`. Progress and cancellation now have ONE vocabulary end to end: the loader,
 the kit and the commands all speak `ProgressRange`. Every command that hops reports into ONE scale with two stages - the worker stage
 and the install stage that covers the application-thread half - so 100 % is reached with the picture, not with the
-parsed bytes (§2.17, `N12`). MeshStudio is mesh-only: the `model` type registers the meshio formats and links no
+parsed bytes (§2.17, `N12`). MeshStudio is mesh-only: the `mesh` type registers the meshio formats and links no
 B-rep module; STEP/IGES/BREP opening, saving and B-rep display belong to BrepStudio (`2.21`,
 `ADR-2026-12-27-meshstudio-is-mesh-only.md`).
 
-The product plugin is layered by subject (`2.22`): `ModelDocument`/`ModelRead`/`ModelDocumentOpeners.hpp` own data and
-one document door, `ModelSelection` owns all headless selection state and domain rules, `ModelScene`/`ModelHighlight`
-own scene building and highlight resources, `ModelPickTool` owns click/key routing, and `ModelRenderView` only wires
-the render control and public signals; `ModelCommandSupport.hpp` gives commands one target/refusal/commit vocabulary.
+The product plugin is layered by subject (`2.22`): `MeshDocument`/`MeshRead`/`MeshDocumentOpeners.hpp` own data and
+one document door, `MeshSelection` owns all headless selection state and domain rules, `MeshScene`/`MeshHighlight`
+own scene building and highlight resources, `MeshPickTool` owns click/key routing, and `MeshRenderView` only wires
+the render control and public signals; `MeshCommandSupport.hpp` gives commands one target/refusal/commit vocabulary.
 
 ### 9.2 Known gaps
 
@@ -1231,22 +1252,23 @@ the render control and public signals; `ModelCommandSupport.hpp` gives commands 
   `save_document_as` write through the registered formats and record the source. There is no undo and no close
   question yet, so a dirty document still closes freely (`N5`, `../backlog/meshstudio.md` M5). The workbench
   decision (`ADR-2026-12-01-meshstudio-workbench-and-editing-direction.md` 4) fixes the shape: a bounded stack of
-  shallow models in `ModelDocument`, snapshot at the start of an Undoable command's body, and the rule that such a
+  shallow models in `MeshDocument`, snapshot at the start of an Undoable command's body, and the rule that such a
   command replaces entries instead of mutating a mesh a snapshot shares.
-- Element editing is in place: triangle selection/deletion and part merging are specified in
+- Element editing is in place: triangle selection/deletion and node merging are specified in
   `meshstudio-editing.md`; undo and a close question are still `M5`, so an edit is not undoable yet and a dirty
   document still closes freely (`N5`).
-- Reload from the document's source is implemented (`meshstudio-reload.md`): a file-opened document records
-  `DocumentSource{u8"file", <path>}`, `reload_document` resolves the readable format by the source's suffix and
-  re-reads it through the same `read` the open flow uses, and the memory opener records no source.
-- The plugin model payload (`2.20`, F18) and the mesh formats registered through the document-format registry
-  (appfw-document-model.md 2.12) are in the tree (2026-12-22): the `content` callback returns a `ModelDocumentPayload`
-  for the document's current model, so a foreign format reads and writes a `model` document without an appfw-aware
-  accessor, and `open_document` is the open flow (`open_mesh` is retired).
+- Reload from the document's source is implemented (`meshstudio-reload.md`): a format-opened document records
+  `DocumentSource{u8"file", <path>}` (recorded by the framework), `reload_document` resolves the readable format
+  through the document source and re-reads it through the same `read` the open flow uses, and an in-memory payload
+  records no source.
+- The plugin mesh payload (`2.20`, F18) and the mesh formats registered through the document-format registry
+  (`appfw-document-model.md` 2.12) are in the tree: the `content` callback returns the one `MeshDocumentPayload` for
+  the document's current model, so a foreign format reads and writes a `mesh` document without an appfw-aware
+  accessor, and `open_document` is the open flow (`open_mesh`, `open_test_model` and the legacy payloads are retired).
 - B-rep support was removed from MeshStudio on 2026-12-27 (`ADR-2026-12-27-meshstudio-is-mesh-only.md`): B-rep
   formats, topology-map payloads and B-rep element display/selection now live only in BrepStudio and the `brep`/`brepio`
   libraries (`brepstudio.md`, `brep-source.md`). MeshStudio's remaining scene/selection modules cover only its generic
-  mesh model (`ModelScene.hpp`, `ModelSelection.hpp`).
+  mesh model (`MeshScene.hpp`, `MeshSelection.hpp`).
 
 ### 9.3 Compatibility / migration
 
@@ -1267,31 +1289,45 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
 `MESHSTUDIO_KIT_ABI_VERSION`.
 
 - Landed 2026-12-22 (plugin ABI 47u): the document-format registry (`appfw-document-model.md` 2.12) makes the
-  plugin payload the type's content payload (`DocumentTypeRegistration::content`), registers the meshio formats for
-  `model` (read -> `ModelDocumentPayload`, write -> `kit::exportModel` over the content payload), retires `open_mesh`
-  (the shell's `open_document type=model input=file:<path>` is the open flow; `LaunchedFiles` dispatches it
-  with `{type, input: sourceText}`), moves `reload_document` onto `readerForExtension()` + `read` + the document's
-  adopt path, and removes the type's `open_entry` (the readable formats are its open door - the shell's Open page
-  lists it while it has a readable format with a file suffix).
+  plugin payload the type's content payload (`DocumentTypeRegistration::content`), registers the meshio formats
+  (read -> `MeshDocumentPayload`, write -> `kit::exportModel` over the content payload), retires `open_mesh`
+  (the shell's `open_document type=mesh input=file:<path>` is the open flow; `LaunchedFiles` dispatches it with
+  `{type, input: sourceText}`), moves `reload_document` onto `readerForExtension()` + `read` + the document's adopt
+  path, and removes the type's `open_entry` (the readable formats are its open door - the shell's Open page lists it
+  while it has a readable format with a file suffix).
 
-- Product-internal module split (2026-12-26): `ModelSelection.hpp`, `ModelScene.hpp`, `ModelHighlight.hpp` and
-  `ModelPickTool.hpp` were extracted from `ModelRenderView.hpp`; `openModelDocument()` and
-  `readModelFormatPayload()` became the single document-creation and format-read doors. These are header-only
+- Product-internal module split (2026-12-26): `MeshSelection.hpp`, `MeshScene.hpp`, `MeshHighlight.hpp` and
+  `MeshPickTool.hpp` were extracted from `MeshRenderView.hpp`; `openMeshDocument()` and
+  `readMeshFormatPayload()` became the single document-creation and format-read doors. These are header-only
   product modules: no framework, kit ABI, payload or command declaration changed.
 
 - MeshStudio mesh-only boundary (2026-12-27, `ADR-2026-12-27-meshstudio-is-mesh-only.md`,
   `MESHSTUDIO_KIT_ABI_VERSION` 5u): removed the STEP/IGES/BREP read path, STEP precision settings, `vn::Brep`/`vn::BrepIO`
-  links, `brep::TopologyMap` sidecar/revision from `ModelDocument` and payloads, and the product-private B-rep
+  links, `brep::TopologyMap` sidecar/revision from `MeshDocument` and payloads, and the product-private B-rep
   display/selection modules (display map/partition, face/edge domains, edge scene, `Ctrl+A`). `kit::loadModel()`
-  returns `Result<sptr<Model>>`; `ModelDocumentPayload` carries `display_name` + `Model`;
-  `ModelScene`/`ModelSelection`/`ModelHighlight` handle mesh root, Part/Triangle selection and node/triangle
-  highlight only. The deleted B-rep suites were replaced by `ModelSceneTest.cpp`, Part/Triangle
-  `ModelSelectionTest.cpp` and the mesh-only format rejection case in `MeshOperationsTest.cpp`.
+  returns `Result<sptr<Model>>`; `MeshDocumentPayload` carries `display_name` + `Model`;
+  `MeshScene`/`MeshSelection`/`MeshHighlight` handle mesh root, Node/Triangle selection and node/triangle
+  highlight only. The deleted B-rep suites were replaced by `MeshSceneTest.cpp`, Node/Triangle
+  `MeshSelectionTest.cpp` and the mesh-only format rejection case in `MeshOperationsTest.cpp`.
+
+- MeshStudio vocabulary and one-payload iteration (2026-12-27,
+  `ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`,
+  `ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`, `MESHSTUDIO_KIT_ABI_VERSION` 6u):
+  the document type id is `mesh`, the product types carry the `Mesh*` subject prefix (`MeshDocument`,
+  `MeshScene`, `MeshSelection`, `MeshHighlight`, `MeshPickTool`, `MeshRenderView`, `MeshInfoPanel`,
+  `MeshStructurePanel`, `MeshRead`, `MeshDocumentOpeners`, `MeshCommandSupport`), the model's node/entry/triangle
+  vocabulary replaces the overloaded "part" alias (`SelectionDomain::Node`, `meshCount()`, `MeshStructurePanel`
+  Node/Triangle combo), the single `MeshDocumentPayload` + one opener replaces `MeshPayload`/`MeshFilePayload`/
+  `LoadedModelPayload`, and the test-only `open_test_model` command is removed. `OperationResult` drops the hollow
+  `implemented` flag, `NormalsOptions` becomes `GenerateNormalsOptions`, `generateNormals()` stages normals for
+  atomic cancellation and no-op reporting, and the clustering search clamps its candidate grid to the legal cap
+  instead of collapsing huge targets to resolution 2. The product plugin comments/UI strings are English only and
+  the test mesh generator lives under `tests/test_gui/TestMeshData.hpp`.
 
 ## 10. References
 
 - Product source: `src/apps/meshstudio/` (`kit/`, `gui/`, `cli/` including `cli/CliActions.*`, `plugins/meshstudio/`).
-- Mesh read/format boundary: `src/apps/meshstudio/plugins/meshstudio/src/ModelRead.hpp`,
+- Mesh read/format boundary: `src/apps/meshstudio/plugins/meshstudio/src/MeshRead.hpp`,
   `src/apps/meshstudio/kit/src/ModelIO.cpp`; B-rep stays in `src/apps/brepstudio/`, `src/base/brep/` and
   `src/loaders/brepio/` (`brepstudio.md`, `brep-source.md`).
 - Ribbon contribution: `src/apps/meshstudio/plugins/meshstudio/src/MeshStudioRibbon.cpp`, `res/res.qrc`.
@@ -1300,7 +1336,7 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   `.../Operations.hpp`, `.../SimplifyOperation.hpp`, `.../GenerateNormalsOperation.hpp`,
   `.../DeleteTrianglesOperation.hpp`, `.../MergeOperation.hpp`, `src/apps/meshstudio/kit/src/`,
   `src/apps/meshstudio/plugins/meshstudio/src/commands/`.
-- Workbench: `src/apps/meshstudio/plugins/meshstudio/src/ModelStructurePanel.hpp`, `ModelRenderView.hpp`,
+- Workbench: `src/apps/meshstudio/plugins/meshstudio/src/MeshStructurePanel.hpp`, `MeshRenderView.hpp`,
   `commands/FrameSelectionCommand.cpp`; the model-node table is `graphics::SceneBuild::nodes` (`graphics-scene.md`)
   and the framing rule is `OrbitCameraManipulator::fitToBox` (`graphics-navigation.md` F8).
 - Mesh I/O: `src/loaders/meshio/sdk/vine/meshio/`; design in `meshio-brepio-design.md`.
@@ -1317,6 +1353,8 @@ so an existing plugin keeps loading; `Operation`'s vtable is append-only, and a 
   `../decisions/ADR-2026-12-04-meshstudio-editing-addresses-model-elements.md`.
 - Operation objects: `../decisions/ADR-2026-12-04-meshstudio-operations-are-configured-objects.md`.
 - Progress and cancellation: `../decisions/ADR-2026-12-05-meshstudio-progress-and-cancellation-seam.md`.
+- Mesh document vocabulary and one payload: `../decisions/ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`.
+- Strict operation result and atomic cancellation: `../decisions/ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`.
 - Open work: `.ai/backlog/meshstudio.md` (a flow composed of child commands, edge-collapse simplification, undo
   and a refusing close).
 - Tests: `tests/test_meshstudio`, `tests/test_gui`, `tests/test_cli`, `tests/test_graphics` (the conversion's node

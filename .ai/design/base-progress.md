@@ -187,7 +187,7 @@ A caller that owns a visit does not hand a `ProgressScope` to the next layer: it
 the caller states only how much of its scale the call owns and the callee states where inside its own work it is -
 `G1`/`G4`, and it is why a `ProgressRange` appears in a public signature where a `ProgressScope` would not.
 
-`meshio::MeshLoader`, `brep`'s tessellation/edit entries and meshstudio's kit are the reference consumers: `readModelFile()` carves `kLoaderShare` (`0.9`)
+`meshio::MeshLoader`, `brep`'s tessellation/edit entries and meshstudio's kit are the reference consumers: `readMeshFile()` carves `kLoaderShare` (`0.9`)
 for the loader and the rest for validation plus normal authoring; `MeshLoader` carves `kReadShare` for the byte read
 (through its assimp IO proxy) and the rest for the model build; `runOperations` carves one step per configured
 operation. An

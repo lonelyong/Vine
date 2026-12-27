@@ -125,3 +125,11 @@ Choose **D**:
 - Replacement coverage: `tests/test_meshstudio/MeshOperationsTest.cpp`
   (`DoesNotClaimBrepFileExtensions`), `tests/test_gui/ModelSceneTest.cpp`, `tests/test_gui/ModelSelectionTest.cpp`,
   MeshStudio suites in `tests/test_gui/MeshStudio*Test.cpp`.
+
+## Correction (appended 2026-12-27)
+
+The mesh-only boundary stands. Two implementation details in point 3 and the consequences above were superseded the same day:
+`MeshDocumentPayload` is now `meshstudio::kit::MeshDocumentPayload`, the one content payload and opener for the `mesh`
+document type, and the plugin-private `LoadedModelPayload` plus the other legacy payloads are removed; the document
+type id is `mesh` and the product types use the `Mesh*` prefix (`ADR-2026-12-27-meshstudio-document-is-a-mesh-with-one-payload.md`).
+`OperationResult::implemented` was also removed and cancellation made atomic (`ADR-2026-12-27-meshstudio-operation-contracts-are-strict.md`).

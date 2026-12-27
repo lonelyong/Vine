@@ -31,13 +31,13 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # (it lives in the plugin's src/, like the private appfw
                                              # header below) so its unit test can include it directly.
                                              ${CMAKE_SOURCE_DIR}/src/apps/vntest/plugins/demo_plugin/src
-                                             # ModelInfoPanel.hpp / TestModelData.hpp / ModelDocumentOpeners.hpp of the
-                                             # meshstudio plugin: the info panel is a header-only Control (no
-                                             # metadata, no signals) and the file opener is a header-only function
-                                             # precisely so this test can drive them without loading the plugin -
-                                             # the plugin's load() registers exactly those functions. The document
-                                             # they speak (ModelDocument.hpp) sits beside them in that same
-                                             # directory, so it is found through the include path above.
+                                             # MeshInfoPanel.hpp / MeshDocumentOpeners.hpp of the meshstudio plugin:
+                                             # the info panel is a header-only Control (no metadata, no signals) and
+                                             # the payload opener is a header-only function precisely so this test
+                                             # can drive them without loading the plugin - the plugin's load() registers
+                                             # exactly those functions. The document they speak (MeshDocument.hpp)
+                                             # sits beside them in that same directory, so it is found through the
+                                             # include path above.
                                              ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src
                                              # BrepStudio's plugin headers: the document, view, panels and commands
                                              # are header/unit compiled into this suite so its cases drive the same code
@@ -65,15 +65,12 @@ target_include_directories(${TEST_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/third_party/
                                              # includes the private Qt coroutine glue.
                                              ${CMAKE_SOURCE_DIR}/src/fw/appfw/src)
 
-# The meshstudio cases register the plugin's OWN openers, and registerOpener<T> needs T's metadata
-# (it reads the Type to bind the payload to a document type). A payload type's metadata must exist
-# exactly once per process - a second Type for the same C++ type throws ITEM_ALREADY_EXISTS - so the
-# case takes it from the plugin's source rather than loading the plugin. That is only safe because
-# nothing here dlopens meshstudio (the sandbox cases load app_shell / test_plugin): if one ever
-# does, the payload metadata has to move out of this target again.
+# The meshstudio cases register the plugin's OWN payload opener, and registerOpener<T> needs T's metadata
+# (it reads the Type to bind the payload to a document type). `MeshDocumentPayload` lives in
+# meshstudio::Kit, which this target links, so its single metadata definition comes from the shipped
+# library rather than from a second plugin-local copy.
 target_sources(${TEST_NAME}
-    PRIVATE ${CMAKE_SOURCE_DIR}/src/apps/meshstudio/plugins/meshstudio/src/ModelPayloads.cpp
-            # Every RobotStudio plugin source: the cases drive the SAME code the plugin's load() registers (payload
+    PRIVATE             # Every RobotStudio plugin source: the cases drive the SAME code the plugin's load() registers (payload
             # metadata, document types, commands, panels and the view), and nothing here dlopens the robotstudio
             # module, so each metadata exists exactly once in this target. One glob rather than a list, because a new
             # plugin .cpp used to be added here by hand and the omission only showed up as an undefined symbol at

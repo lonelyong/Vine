@@ -7,10 +7,9 @@
 #include <span>
 #include <utility>
 
-#include <meshstudio/kit/ModelDocumentPayload.hpp>
+#include <meshstudio/kit/MeshDocumentPayload.hpp>
 #include <meshstudio/kit/Operations.hpp>
 #include <vine/Ptr.hpp>
-#include <vine/Object.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Document.hpp>
 #include <vine/io/IoError.hpp>
@@ -25,7 +24,7 @@ namespace meshstudio
 {
 
 /**
- * @brief Share of readModelFile()'s scale the loader owns; validation and normals own the rest.
+ * @brief Share of readMeshFile()'s scale the loader owns; validation and normals own the rest.
  *
  * @details
  * - The loader is the slow half (`MeshLoader` reports its byte-level read and its build), so it takes the larger share;
@@ -68,12 +67,11 @@ inline void ensureSmoothNormals(vn::models::Mesh& mesh)
  * - Two facts make a model viewable, and they live here once: at least one entry draws triangles (a point cloud or
  *   a `LineMesh` alone has nothing the viewer draws), and every mesh that carries no normal channel gets one
  *   (`ensureSmoothNormals`).
- * - The triangle test asks the mesh's own `triangleCount()`, the same answer the document totals and the row counts
- *   use (`meshTriangleCount()`), so a `QuadMesh` or `MixedMesh` is accepted through the same rule as a
- *   `TriangleMesh` instead of a shape-type list drifting beside the geometry rule (`G1`).
- * - Every door into a `ModelDocument` calls it - the file read, the file payload, the in-memory mesh payload and the
- *   already-read payload - so a payload producer cannot hand the document a model the viewer cannot draw, whatever it
- *   read the model from (`G1`, `G4`).
+ * - The triangle test asks the mesh's own `triangleCount()`, the same virtual answer the document totals and the
+ *   structure rows use, so a `QuadMesh` or `MixedMesh` is accepted through the same rule as a `TriangleMesh`
+ *   instead of a shape-type list drifting beside the geometry rule (`G1`).
+ * - Every door into a `MeshDocument` calls it - the file read and the payload opener - so a payload producer cannot
+ *   hand the document a model the viewer cannot draw, whatever it read the model from (`G1`, `G4`).
  * - It is idempotent: a model a read already prepared passes through a door unchanged, so applying it twice costs a
  *   scan and never authors a second set of normals.
  *
@@ -102,26 +100,24 @@ inline std::optional<vn::String> prepareModelForViewer(vn::models::Model& model)
 }
 
 /**
- * @brief What one model file read produced: the model with the identity a document needs, or why there is none.
+ * @brief What one mesh file read produced: the model with the display name a document needs, or why there is none.
  *
  * @details
- * - The `model` type's format reads (`MeshStudioPlugin::registerDocumentSurface`) and `reload_document` call
- *   `readModelFile()`, so "what a model file becomes" has a single answer (`meshstudio-reload.md` 2.3).
- * - `display_name` and `source` are the document's identity, computed by the reader (the file name, and the `file`
- *   scheme with the path) because the reader is what knows the file. A command that reads on a worker therefore needs
- *   no second naming rule when it builds the document back on the application thread.
- * - `reason` is a DIAGNOSTIC (English, never translated): the opener writes it to the log and a command puts it in the
- *   `Failed` message, so a refusal travels with its result instead of existing only in a log line.
+ * - The `mesh` type's format reads (`MeshStudioPlugin::registerDocumentSurface`) and `reload_document` call
+ *   `readMeshFile()`, so "what a mesh file becomes" has a single answer (`meshstudio-reload.md` 2.3).
+ * - `display_name` is the document's identity, computed by the reader (the file name) because the reader is what
+ *   knows the file. The source itself is supplied by the framework's format-open flow (`DocumentManager`), not by
+ *   the payload, so a worker read needs no appfw source value.
+ * - `reason` is a DIAGNOSTIC (English, never translated): the opener writes it to the log and a command puts it in
+ *   the `Failed` message, so a refusal travels with its result instead of existing only in a log line.
  * - The two fields are exclusive: a non-null `model` means the read succeeded (`reason` is empty), otherwise `reason`
- *   states why not, and the identity fields are empty.
+ *   states why not, and the display name is empty.
  */
-struct ModelFileReadResult {
+struct MeshFileReadResult {
     /// The read model, or null when the read was refused or cancelled.
     vn::sptr<vn::models::Model> model;
     /// The document's display name; the file name on success.
     vn::String display_name;
-    /// The document's source (`file` scheme plus the path); empty when the read did not succeed.
-    vn::appfw::DocumentSource source;
     /// Why there is no model; empty on success.
     vn::String reason;
 };
@@ -135,19 +131,19 @@ struct ModelFileReadResult {
  * - The read is one scale in two bands: the loader owns `kLoaderShare` (its own byte-level read and per-mesh build),
  *   validation and normal authoring own the rest. A cancelled run stops at the band boundary the loader reports through
  *   the same range.
- * - A fresh loader per call: its content cache is not thread-safe and a long-lived one would retain every model
- *   it read, while a document-reader read is a click (`G10`).
+ * - A fresh loader per call: its content cache is off and a long-lived one would retain every model it read, while a
+ *   document-reader read is a click (`G10`).
  * - It knows mesh files and models; it knows no document, view or command. B-rep files are not a MeshStudio format:
  *   the shell's reader resolution does not claim their suffixes, and `kit::loadModel` answers `Unsupported` for one.
  *   The normal fill is `kit::smoothNormals()` - this function decides WHEN, never HOW.
  *
  * @param path     The file to read.
  * @param progress Portion of the caller's scale this read reports into, consumed by the call; empty = unobserved.
- * @return The model and its identity, or the sentence that says why there is none.
+ * @return The model and its display name, or the sentence that says why there is none.
  */
-inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
+inline MeshFileReadResult readMeshFile(const std::filesystem::path& path, vn::progress::ProgressRange progress)
 {
-    ModelFileReadResult read;
+    MeshFileReadResult read;
     if (path.empty()) {
         read.reason = vn::String(u8"no file was named");
         return read;
@@ -186,53 +182,51 @@ inline ModelFileReadResult readModelFile(const std::filesystem::path& path, vn::
         return read;
     }
 
-    // The name is the file name, and the source (`file` plus the path) is what a reload reads again
-    // (`meshstudio-reload.md` 2.2). The pair comes from the framework so both products spell a file source once.
     read.display_name = vn::String::fromLocal8Bit(path.filename().string().c_str());
-    read.source       = vn::appfw::fileSource(path);
     read.model        = std::move(model);
     return read;
 }
 
 /**
- * @brief readModelFile() with nothing observing it.
+ * @brief readMeshFile() with nothing observing it.
  *
  * @param path The file to read.
- * @return The model and its identity, or the sentence that says why there is none.
+ * @return The model and its display name, or the sentence that says why there is none.
  */
-inline ModelFileReadResult readModelFile(const std::filesystem::path& path)
+inline MeshFileReadResult readMeshFile(const std::filesystem::path& path)
 {
-    return readModelFile(path, vn::progress::ProgressRange{});
+    return readMeshFile(path, vn::progress::ProgressRange{});
 }
 
 /**
- * @brief Reads one file-format source and packages the result as the `model` type's kit payload.
+ * @brief Reads one file-format source and packages the result as the `mesh` type's kit payload.
  *
  * @details
  * - This is the single format-`read` implementation: every meshio format turns a file source into the kit payload
- *   through this call, so "a model file becomes a payload" has one spelling and one log policy (`meshstudio.md` 2.17).
+ *   through this call, so "a mesh file becomes a payload" has one spelling and one log policy (`meshstudio.md` 2.17).
  *   A refusal logs the read diagnostic and returns null so the shell reports that no format accepted the source.
- * - The source must be a `file` source; another scheme is refused before any reader is resolved.
+ * - The source must be a `file` source; another scheme is refused before any reader is resolved. The framework records
+ *   that source as the opened document's origin after the opener builds it.
  *
  * @param source   Document source to read.
  * @param progress Portion of the caller's progress scale; consumed by the call.
  * @return The kit payload, or null when the source is unreadable or the read succeeded with no model.
  */
-inline std::unique_ptr<vn::Object> readModelFormatPayload(const vn::appfw::DocumentSource& source,
-                                                          vn::progress::ProgressRange progress)
+inline std::unique_ptr<vn::Object> readMeshFormatPayload(const vn::appfw::DocumentSource& source,
+                                                         vn::progress::ProgressRange progress)
 {
     if (!vn::appfw::isFileSource(source)) {
-        VN_LOGW("meshstudio: a model format reads file: sources only");
+        VN_LOGW("meshstudio: a mesh format reads file: sources only");
         return nullptr;
     }
 
-    ModelFileReadResult read = readModelFile(vn::appfw::fileSourcePath(source), std::move(progress));
+    MeshFileReadResult read = readMeshFile(vn::appfw::fileSourcePath(source), std::move(progress));
     if (read.model == nullptr) {
         VN_LOGW("meshstudio: {}", read.reason.as_std_str());
         return nullptr;
     }
 
-    auto payload          = std::make_unique<meshstudio::kit::ModelDocumentPayload>();
+    auto payload          = std::make_unique<meshstudio::kit::MeshDocumentPayload>();
     payload->display_name = std::move(read.display_name);
     payload->model        = std::move(read.model);
     return payload;

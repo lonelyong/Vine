@@ -409,7 +409,7 @@ Compatibility is answered in two steps: the ABI handshake decides whether this h
 
 A plugin's own vocabulary lives in its owner's namespace, never in the framework SDK's: the plugins the framework
 ships declare `vn::app_shell` and `vn::test_plugin`, a product's plugin lives under the product's root
-(`meshstudio::ModelDocument`), and the test harness's sample plugins keep `vn::demo`. `vn::appfw` holds only the SDK
+(`meshstudio::MeshDocument`), and the test harness's sample plugins keep `vn::demo`. `vn::appfw` holds only the SDK
 vocabulary a plugin derives from (`Plugin`, `Command`, `PluginLoadContext`, `gui::*`), so a reader can tell the
 plugin's classes from the framework's by the namespace alone (`G1`; a package names its own targets,
 `ADR-2026-12-04-a-package-names-its-own-targets`). The entry points `VN_DECLARE_PLUGIN` defines stay at **global

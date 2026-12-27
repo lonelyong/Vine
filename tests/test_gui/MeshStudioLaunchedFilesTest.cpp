@@ -176,8 +176,8 @@ TEST_F(MeshStudioLaunchedFilesTest, EachFileBecomesOneOpenCommandInCommandLineOr
     openFiles({ pathOf(u8"b.obj"), pathOf(u8"a.stl") });
 
     ASSERT_EQ(OpenDocumentProbe::s_inputs.size(), 2u);
-    EXPECT_EQ(OpenDocumentProbe::s_types[0], vn::String(u8"model"));
-    EXPECT_EQ(OpenDocumentProbe::s_types[1], vn::String(u8"model"));
+    EXPECT_EQ(OpenDocumentProbe::s_types[0], vn::String(u8"mesh"));
+    EXPECT_EQ(OpenDocumentProbe::s_types[1], vn::String(u8"mesh"));
     EXPECT_EQ(OpenDocumentProbe::s_inputs[0], sourceOf(u8"b.obj")) << "argument order decides which document wins";
     EXPECT_EQ(OpenDocumentProbe::s_inputs[1], sourceOf(u8"a.stl"));
 }

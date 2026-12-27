@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <utility>
 
@@ -22,7 +23,7 @@ namespace meshstudio
  * - Left button only: other buttons answer `Claim::None` and remain available to the window and navigation.
  * - Press changes nothing (`P2`): the gesture may still become a navigation drag and then it was never a click.
  */
-class ModelPickTool final : public vn::graphics::Tool {
+class MeshPickTool final : public vn::graphics::Tool {
   public:
     /// Dedicated layer bit of selection highlight overlays: the pick mask excludes it so a highlight cannot steal a hit.
     static constexpr std::uint32_t kOverlayLayer = 1u << 31;
@@ -37,9 +38,9 @@ class ModelPickTool final : public vn::graphics::Tool {
      * @brief Constructs the click tool.
      *
      * @param on_click Click callback; the view turns the live pick hit into selection.
-     * @param on_key   Key callback; the view owns its product chords (Ctrl+A, selection-domain digits). May be empty.
+     * @param on_key   Key callback; the view owns its product chords (selection-domain digits). May be empty.
      */
-    explicit ModelPickTool(Click on_click, Key on_key = {})
+    explicit MeshPickTool(Click on_click, Key on_key = {})
       : on_click_(std::move(on_click))
       , on_key_(std::move(on_key))
     {}

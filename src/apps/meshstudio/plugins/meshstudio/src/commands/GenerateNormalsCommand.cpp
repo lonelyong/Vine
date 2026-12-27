@@ -3,8 +3,8 @@
 #include <vine/appfw/Translation.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
-#include "ModelCommandSupport.hpp"
-#include "ModelDocument.hpp"
+#include "MeshCommandSupport.hpp"
+#include "MeshDocument.hpp"
 
 namespace meshstudio
 {
@@ -24,7 +24,7 @@ vn::String GenerateNormalsCommand::description() const
 vn::appfw::CommandRequirements GenerateNormalsCommand::requirements() const
 {
     vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(ModelDocument::kTypeId) };
+    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
     return requirements;
 }
 
@@ -52,17 +52,17 @@ std::vector<vn::appfw::CommandParameterSet> GenerateNormalsCommand::parameterSet
 
 vn::async::Task<vn::appfw::CommandResult> GenerateNormalsCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    ModelDocument* document = targetModel(context);
+    MeshDocument* document = targetMeshDocument(context);
     if (document == nullptr || document->model() == nullptr) {
-        co_return noModelDocument();
+        co_return noMeshDocument();
     }
 
-    kit::NormalsOptions options;
+    kit::GenerateNormalsOptions options;
     if (const auto mode = context->arguments().value<vn::String>(u8"mode"); mode.has_value()) {
         options.smooth = mode->as_std_u8str() != u8"flat";
     }
 
-    co_return commitModelEdit(*document, kit::generateNormals(*document->model(), options));
+    co_return commitMeshEdit(*document, kit::generateNormals(*document->model(), options));
 }
 
 } // namespace meshstudio

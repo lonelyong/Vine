@@ -30,14 +30,14 @@ namespace meshstudio
  *   from `graphics::SceneBuild::leaf_entries` in creation order, so picking can turn a geometry hit back into the
  *   model's own `(node, entry)` address without a scene-pointer selection.
  */
-struct ModelPlacement {
+struct MeshPlacement {
     vn::sptr<vn::graphics::Geometry> geometry; ///< Drawn geometry leaf.
     std::uint32_t                    node{ 0 }; ///< Model node that placed the entry.
     std::uint32_t                    entry{ 0 }; ///< Model entry index the leaf draws.
 };
 
 /**
- * @brief One model's built display scene: root, model-node table, placements and leaf-to-placement lookup.
+ * @brief One mesh model's built display scene: root, model-node table, placements and leaf-to-placement lookup.
  *
  * @details
  * - `build()` converts the model through `graphics::sceneFromModel()`, applies the view's neutral material to leaves
@@ -48,15 +48,15 @@ struct ModelPlacement {
  * - The scene owns only scene construction and node/placement tables; installing the root into the render view,
  *   lighting and highlight stay with the view.
  */
-class ModelScene {
+class MeshScene {
   public:
-    ModelScene() = default;
+    MeshScene() = default;
 
     /**
      * @brief Builds the scene root, node table and placements for @p model.
      *
      * @details
-     * - Replaces any previous scene tables. When the model produces no drawable root, `hasRoots()` is false and the
+     * - Replaces any previous scene tables. When the model produces no drawable root, `hasRoot()` is false and the
      *   tables are empty.
      *
      * @param model Model to convert; borrowed and not modified.
@@ -67,19 +67,19 @@ class ModelScene {
     void clear();
 
     /// @return True when a scene root was built.
-    [[nodiscard]] bool hasRoots() const noexcept
+    bool hasRoot() const noexcept
     {
         return root_ != nullptr;
     }
 
     /// @return The scene root installed as the view's main scene.
-    [[nodiscard]] const vn::sptr<vn::graphics::Node>& mainRoot() const noexcept
+    const vn::sptr<vn::graphics::Node>& root() const noexcept
     {
         return root_;
     }
 
     /// @return Model node index -> scene node.
-    [[nodiscard]] std::span<const vn::sptr<vn::graphics::Node>> nodes() const noexcept
+    std::span<const vn::sptr<vn::graphics::Node>> nodes() const noexcept
     {
         return nodes_;
     }
@@ -90,16 +90,16 @@ class ModelScene {
      * @param index Model node index.
      * @return Scene node, or an empty handle when the index is absent or skipped.
      */
-    [[nodiscard]] const vn::sptr<vn::graphics::Node>& nodeAt(std::uint32_t index) const noexcept;
+    const vn::sptr<vn::graphics::Node>& nodeAt(std::uint32_t index) const noexcept;
 
-    /// @return Scene nodes of every model node, keyed by raw pointer for leaf-ownership tests.
-    [[nodiscard]] const std::unordered_set<const vn::graphics::Node*>& modelNodes() const noexcept
+    /// @return True when @p node is one of this scene's model-node scene nodes.
+    bool isModelNode(const vn::graphics::Node* node) const noexcept
     {
-        return model_nodes_;
+        return node != nullptr && model_nodes_.contains(node);
     }
 
     /// @return One placement per built geometry leaf, in creation order.
-    [[nodiscard]] std::span<const ModelPlacement> placements() const noexcept
+    std::span<const MeshPlacement> placements() const noexcept
     {
         return placements_;
     }
@@ -110,10 +110,10 @@ class ModelScene {
      * @param geometry Hit geometry leaf; may be null.
      * @return The placement, or null when @p geometry is not a leaf of this scene.
      */
-    [[nodiscard]] const ModelPlacement* placementOf(const vn::graphics::Geometry* geometry) const noexcept;
+    const MeshPlacement* placementOf(const vn::graphics::Geometry* geometry) const noexcept;
 
     /// @return Number of model node slots in the scene table.
-    [[nodiscard]] std::size_t nodeCount() const noexcept
+    std::size_t nodeCount() const noexcept
     {
         return nodes_.size();
     }
@@ -124,7 +124,7 @@ class ModelScene {
      * @param index Model node index.
      * @return true when the node is present and reachable from the root.
      */
-    [[nodiscard]] bool hasNode(std::uint32_t index) const noexcept;
+    bool hasNode(std::uint32_t index) const noexcept;
 
     /**
      * @brief Applies one node's visibility to its scene node.
@@ -140,7 +140,7 @@ class ModelScene {
      * @param index Model node index.
      * @return The scene node, or empty when the node is absent.
      */
-    [[nodiscard]] vn::sptr<vn::graphics::Node> nodeForFrame(std::uint32_t index) const;
+    vn::sptr<vn::graphics::Node> nodeForFrame(std::uint32_t index) const;
 
   private:
     /// Ensures the shared default material exists.
@@ -156,12 +156,12 @@ class ModelScene {
     vn::sptr<vn::graphics::Node>                  root_;
     std::vector<vn::sptr<vn::graphics::Node>>     nodes_;
     std::unordered_set<const vn::graphics::Node*> model_nodes_;
-    std::vector<ModelPlacement>                   placements_;
+    std::vector<MeshPlacement>                    placements_;
     std::unordered_map<const vn::graphics::Geometry*, std::size_t> placement_index_;
     vn::sptr<vn::graphics::Material>              default_material_;
 };
 
-inline void ModelScene::ensureMaterial()
+inline void MeshScene::ensureMaterial()
 {
     if (default_material_ == nullptr) {
         default_material_ = vn::make_shared<vn::graphics::Material>();
@@ -170,7 +170,7 @@ inline void ModelScene::ensureMaterial()
     }
 }
 
-inline void ModelScene::applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared)
+inline void MeshScene::applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared)
 {
     if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(&node)) {
         if (geometry->material().empty()) {
@@ -187,8 +187,8 @@ inline void ModelScene::applyDefaultMaterials(vn::graphics::Node& node, const vn
     }
 }
 
-inline void ModelScene::collectLeaves(const vn::sptr<vn::graphics::Node>& node,
-                                      std::vector<vn::sptr<vn::graphics::Geometry>>& out)
+inline void MeshScene::collectLeaves(const vn::sptr<vn::graphics::Node>& node,
+                                     std::vector<vn::sptr<vn::graphics::Geometry>>& out)
 {
     if (node == nullptr) {
         return;
@@ -206,7 +206,7 @@ inline void ModelScene::collectLeaves(const vn::sptr<vn::graphics::Node>& node,
     }
 }
 
-inline void ModelScene::clear()
+inline void MeshScene::clear()
 {
     root_.reset();
     nodes_.clear();
@@ -215,7 +215,7 @@ inline void ModelScene::clear()
     placement_index_.clear();
 }
 
-inline void ModelScene::build(const vn::models::Model& model)
+inline void MeshScene::build(const vn::models::Model& model)
 {
     clear();
 
@@ -240,7 +240,7 @@ inline void ModelScene::build(const vn::models::Model& model)
     placement_index_.reserve(row_count);
     for (std::size_t row = 0u; row < row_count; ++row) {
         const vn::graphics::SceneBuild::LeafEntry& leaf = build.leaf_entries[row];
-        ModelPlacement placement;
+        MeshPlacement placement;
         placement.geometry = std::move(leaves[row]);
         placement.node     = leaf.node;
         placement.entry    = leaf.entry;
@@ -250,13 +250,13 @@ inline void ModelScene::build(const vn::models::Model& model)
     root_ = std::move(build.root);
 }
 
-inline const vn::sptr<vn::graphics::Node>& ModelScene::nodeAt(const std::uint32_t index) const noexcept
+inline const vn::sptr<vn::graphics::Node>& MeshScene::nodeAt(const std::uint32_t index) const noexcept
 {
     static const vn::sptr<vn::graphics::Node> empty;
     return index < nodes_.size() ? nodes_[index] : empty;
 }
 
-inline const ModelPlacement* ModelScene::placementOf(const vn::graphics::Geometry* geometry) const noexcept
+inline const MeshPlacement* MeshScene::placementOf(const vn::graphics::Geometry* geometry) const noexcept
 {
     if (geometry == nullptr) {
         return nullptr;
@@ -265,19 +265,19 @@ inline const ModelPlacement* ModelScene::placementOf(const vn::graphics::Geometr
     return found != placement_index_.end() ? &placements_[found->second] : nullptr;
 }
 
-inline bool ModelScene::hasNode(const std::uint32_t index) const noexcept
+inline bool MeshScene::hasNode(const std::uint32_t index) const noexcept
 {
     return index < nodes_.size() && nodes_[index] != nullptr;
 }
 
-inline void ModelScene::setNodeVisible(const std::uint32_t index, const bool visible)
+inline void MeshScene::setNodeVisible(const std::uint32_t index, const bool visible)
 {
     if (hasNode(index)) {
         nodes_[index]->setVisible(visible);
     }
 }
 
-inline vn::sptr<vn::graphics::Node> ModelScene::nodeForFrame(const std::uint32_t index) const
+inline vn::sptr<vn::graphics::Node> MeshScene::nodeForFrame(const std::uint32_t index) const
 {
     return hasNode(index) ? nodes_[index] : vn::sptr<vn::graphics::Node>{};
 }

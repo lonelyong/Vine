@@ -11,9 +11,9 @@
 #include <vine/models/ModelSubset.hpp>
 #include <meshstudio/kit/Operations.hpp>
 
-#include "ModelCommandSupport.hpp"
-#include "ModelDocument.hpp"
-#include "ModelRenderView.hpp"
+#include "MeshCommandSupport.hpp"
+#include "MeshDocument.hpp"
+#include "MeshRenderView.hpp"
 
 namespace meshstudio
 {
@@ -66,7 +66,7 @@ vn::String ExportCommand::description() const
 vn::appfw::CommandRequirements ExportCommand::requirements() const
 {
     vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(ModelDocument::kTypeId) };
+    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
     return requirements;
 }
 
@@ -120,9 +120,9 @@ std::vector<vn::appfw::CommandOutput> ExportCommand::outputs() const
 
 vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::CommandExecutionContext* context)
 {
-    ModelDocument* document = targetModel(context);
+    MeshDocument* document = targetMeshDocument(context);
     if (document == nullptr || document->model() == nullptr) {
-        co_return noModelDocument();
+        co_return noMeshDocument();
     }
 
     const vn::appfw::CommandArguments& args = context->arguments();
@@ -150,7 +150,7 @@ vn::async::Task<vn::appfw::CommandResult> ExportCommand::execute(vn::appfw::Comm
     const vn::String scope = args.value<vn::String>(u8"scope").value_or(vn::String(u8"all"));
     vn::sptr<vn::models::Model> export_model = document->sharedModel();
     if (scope.as_std_u8str() == u8"selected") {
-        ModelRenderView* view = targetRenderView(context);
+        MeshRenderView* view = targetMeshView(context);
         if (view == nullptr) {
             co_return vn::appfw::CommandResult(
               vn::appfw::CommandStatus::NotApplicable,

@@ -1,6 +1,7 @@
 #include <meshstudio/kit/Operations.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -49,12 +50,6 @@ struct CornersHash {
         return hash;
     }
 };
-
-/// Fewer cells than this merge a whole model into a handful of triangles, which is not a simplification.
-constexpr std::size_t kMinClusterResolution = 2;
-
-/// Beyond this the grid is finer than any saved mesh needs, and the cell table would only cost memory.
-constexpr std::size_t kMaxClusterResolution = 4096;
 
 /**
  * @brief The box a clustering grid divides, and how many cells per axis it uses.
@@ -220,21 +215,22 @@ inline std::size_t countClusteredTriangles(const vn::models::Mesh& mesh, std::si
  */
 inline std::optional<std::size_t> chooseResolution(const vn::models::Mesh& mesh, std::size_t target, const std::function<bool()>& after_measurement)
 {
-    // A surface covers about resolution² cells and each cell about two triangles, so sqrt(target) is the estimate;
-    // the neighbours are measured because that relation is only rough.
-    const auto        estimate = static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(target))));
-    const std::size_t lower    = estimate > kMinClusterResolution + 1u ? estimate - 1u : kMinClusterResolution;
+    // The candidates are clamped into the legal grid window before the search, so a target above the cap's
+    // capacity still measures the finest legal grid instead of skipping every candidate and collapsing to resolution 2.
+    const std::array<std::size_t, 3> candidates = clusterResolutionCandidates(target);
 
-    std::size_t best_resolution = kMinClusterResolution;
-    std::size_t best_distance   = std::numeric_limits<std::size_t>::max();
-    std::size_t best_count      = 0;
-    for (const std::size_t resolution : { lower, estimate, estimate + 1u }) {
-        if (resolution > kMaxClusterResolution) {
-            continue;
+    std::optional<std::size_t> best_resolution;
+    std::size_t                best_distance = std::numeric_limits<std::size_t>::max();
+    std::size_t                best_count    = 0;
+    std::size_t                measured      = 0;
+    for (const std::size_t resolution : candidates) {
+        if (resolution == measured && best_resolution.has_value()) {
+            continue; // The clamp can make two candidates equal.
         }
-        const std::size_t count    = countClusteredTriangles(mesh, resolution);
+        measured                = resolution;
+        const std::size_t count = countClusteredTriangles(mesh, resolution);
         const std::size_t distance = count > target ? count - target : target - count;
-        if (distance < best_distance || (distance == best_distance && count > best_count)) {
+        if (!best_resolution.has_value() || distance < best_distance || (distance == best_distance && count > best_count)) {
             best_resolution = resolution;
             best_distance   = distance;
             best_count      = count;
@@ -448,7 +444,8 @@ OperationResult simplify(vn::models::Model& model, const SimplifyOptions& option
     }
 
     model.setMeshes(std::move(entries));
-    result.ok = true;
+    result.ok      = true;
+    result.changed = true;
     return result;
 }
 

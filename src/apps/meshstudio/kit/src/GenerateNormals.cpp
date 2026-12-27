@@ -1,0 +1,275 @@
+#include <meshstudio/kit/Operations.hpp>
+
+#include <cstddef>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include <vine/models/TriangleMesh.hpp>
+#include <vine/progress/ProgressScope.hpp>
+
+#include "OperationDetail.hpp"
+
+namespace meshstudio::kit
+{
+
+namespace detail
+{
+
+/// Computes the smooth normal channel without writing it back, so a run can stage or cancel atomically.
+inline vn::models::Vec3fArray computeSmoothNormals(const vn::models::Mesh& mesh)
+{
+    const std::size_t            vertices = mesh.vertexCount();
+    std::vector<vn::math::Vec3d> accumulated(vertices, vn::math::Vec3d{});
+
+    const std::size_t triangles = mesh.triangleCount();
+    for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+        const auto corners = mesh.triangleAt(triangle);
+        if (!corners) {
+            continue;
+        }
+        const vn::math::Vec3d area = areaVector(mesh, *corners);
+        for (const std::uint32_t corner : *corners) {
+            accumulated[corner] += area;
+        }
+    }
+
+    vn::models::Vec3fArray normals;
+    normals.reserve(vertices);
+    for (const vn::math::Vec3d& sum : accumulated) {
+        normals.push_back(unitNormal(sum));
+    }
+    return normals;
+}
+
+/// @return True when two Vec3 spans hold identical bytes.
+inline bool sameVec3(const std::span<const vn::math::Vec3f> left, const std::span<const vn::math::Vec3f> right)
+{
+    if (left.size() != right.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        if (left[index].x != right[index].x || left[index].y != right[index].y || left[index].z != right[index].z) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// @return True when two Vec2 spans hold identical values.
+inline bool sameVec2(const std::span<const vn::math::Vec2f> left, const std::span<const vn::math::Vec2f> right)
+{
+    if (left.size() != right.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        if (left[index].x != right[index].x || left[index].y != right[index].y) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// @return True when two Vec4 spans hold identical values.
+inline bool sameVec4(const std::span<const vn::math::Vec4f> left, const std::span<const vn::math::Vec4f> right)
+{
+    if (left.size() != right.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < left.size(); ++index) {
+        if (left[index].x != right[index].x || left[index].y != right[index].y || left[index].z != right[index].z ||
+            left[index].w != right[index].w) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/**
+ * @brief Builds a triangle soup whose corners each carry their own face normal.
+ *
+ * @details
+ * - One vertex cannot hold two normals, so a flat normal needs one vertex per corner. The corner attributes move
+ *   with the position, so a textured or coloured mesh keeps its values; a channel whose length disagrees with the
+ *   positions is dropped, exactly as the consumers would drop it.
+ *
+ * @param mesh Mesh to author; must state a triangle topology.
+ * @return A new non-indexed triangle mesh carrying flat normals.
+ */
+inline vn::sptr<vn::models::TriangleMesh> flatNormalMesh(const vn::models::Mesh& mesh)
+{
+    const auto positions = mesh.positions();
+    const auto texcoords = mesh.texcoords();
+    const auto colors    = mesh.colors();
+
+    const bool carry_texcoords = texcoords.size() == positions.size();
+    const bool carry_colors    = colors.size() == positions.size();
+
+    vn::models::Vec3fArray new_positions;
+    vn::models::Vec3fArray new_normals;
+    vn::models::Vec2fArray new_texcoords;
+    vn::models::Vec4fArray new_colors;
+
+    const std::size_t triangles = mesh.triangleCount();
+    new_positions.reserve(triangles * 3u);
+    new_normals.reserve(triangles * 3u);
+    if (carry_texcoords) {
+        new_texcoords.reserve(triangles * 3u);
+    }
+    if (carry_colors) {
+        new_colors.reserve(triangles * 3u);
+    }
+
+    for (std::size_t triangle = 0; triangle < triangles; ++triangle) {
+        const auto corners = mesh.triangleAt(triangle);
+        if (!corners) {
+            continue;
+        }
+        const vn::math::Vec3f normal = unitNormal(areaVector(mesh, *corners));
+        for (const std::uint32_t corner : *corners) {
+            new_positions.push_back(positions[corner]);
+            new_normals.push_back(normal);
+            if (carry_texcoords) {
+                new_texcoords.push_back(texcoords[corner]);
+            }
+            if (carry_colors) {
+                new_colors.push_back(colors[corner]);
+            }
+        }
+    }
+
+    auto result = vn::make_shared<vn::models::TriangleMesh>();
+    result->setPositions(std::move(new_positions));
+    result->setNormals(std::move(new_normals));
+    if (carry_texcoords) {
+        result->setTexcoords(std::move(new_texcoords));
+    }
+    if (carry_colors) {
+        result->setColors(std::move(new_colors));
+    }
+    result->setName(mesh.name());
+    return result;
+}
+
+/// @return True when the flat-normal rebuild stores the same channels as @p source (so the edit is a no-op).
+inline bool sameFlatMesh(const vn::models::Mesh& source, const vn::models::TriangleMesh& candidate)
+{
+    // Flat mode always normalizes to a non-indexed TriangleMesh; any other source layout is a real change.
+    if (dynamic_cast<const vn::models::TriangleMesh*>(&source) == nullptr || source.hasIndices()) {
+        return false;
+    }
+    return sameVec3(source.positions(), candidate.positions()) && sameVec3(source.normals(), candidate.normals()) &&
+           sameVec2(source.texcoords(), candidate.texcoords()) && sameVec4(source.colors(), candidate.colors());
+}
+
+} // namespace detail
+
+void smoothNormals(vn::models::Mesh& mesh)
+{
+    mesh.setNormals(detail::computeSmoothNormals(mesh));
+}
+
+OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsOptions& options, vn::progress::ProgressRange progress)
+{
+    OperationResult result;
+    if (model.meshes().empty()) {
+        result.ok      = false;
+        result.changed = false;
+        result.message = vn::String(u8"the model holds no mesh to give normals to");
+        return result;
+    }
+
+    std::vector<vn::models::Model::Entry> entries(model.meshes().begin(), model.meshes().end());
+
+    // The run's work is one item per mesh that has faces, so the fraction weights a big mesh more than a small one and
+    // a cancellation is observed between meshes rather than only at the end.
+    std::size_t items = 0;
+    for (const vn::models::Model::Entry& entry : entries) {
+        const auto* mesh = vn::obj_cast<vn::models::Mesh>(entry.mesh.get());
+        if (mesh != nullptr && mesh->triangleCount() > 0u) {
+            ++items;
+        }
+    }
+    if (items == 0u) {
+        result.ok      = false;
+        result.changed = false;
+        result.message = vn::String(u8"the model holds no mesh with faces to give normals to");
+        return result;
+    }
+
+    // One stage, one step per mesh with faces; the local length is that count, so no fraction is computed by hand.
+    vn::progress::ProgressScope scope(std::move(progress), {}, static_cast<double>(items));
+
+    // Smooth mode writes only the normal channel, so it stages the computed arrays instead of mutating shared meshes.
+    // Flat mode replaces entries wholesale; the staged entry list is installed only after a complete, unstopped run.
+    struct PendingNormals {
+        std::size_t            entry{ 0 };
+        vn::models::Vec3fArray normals;
+    };
+    std::vector<PendingNormals> smooth_pending;
+    bool                        flat_changed  = false;
+    bool                        cancelled     = false;
+
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        auto* mesh = vn::obj_cast<vn::models::Mesh>(entries[index].mesh.get());
+        if (mesh == nullptr || mesh->triangleCount() == 0u) {
+            continue; // A point cloud, or a mesh without faces, has no normal to author.
+        }
+        if (scope.isCancelled()) {
+            cancelled = true;
+            break;
+        }
+        if (options.smooth) {
+            vn::models::Vec3fArray normals = detail::computeSmoothNormals(*mesh);
+            if (!detail::sameVec3(mesh->normals(), normals)) {
+                smooth_pending.push_back(PendingNormals{ index, std::move(normals) });
+            }
+        }
+        else {
+            auto flat = detail::flatNormalMesh(*mesh);
+            if (!detail::sameFlatMesh(*mesh, *flat)) {
+                entries[index].mesh = std::move(flat);
+                flat_changed        = true;
+            }
+        }
+        scope.next(1.0);
+    }
+    if (!cancelled && scope.isCancelled()) {
+        cancelled = true; // A stop requested on the last report still cancels the whole run.
+    }
+    if (cancelled) {
+        result.ok      = true;
+        result.changed = false;
+        result.message = vn::String(u8"the operation was cancelled");
+        return result;
+    }
+
+    if (options.smooth) {
+        for (PendingNormals& pending : smooth_pending) {
+            auto* mesh = vn::obj_cast<vn::models::Mesh>(entries[pending.entry].mesh.get());
+            if (mesh != nullptr) {
+                mesh->setNormals(std::move(pending.normals));
+            }
+        }
+        result.ok      = true;
+        result.changed = !smooth_pending.empty();
+    }
+    else {
+        if (flat_changed) {
+            model.setMeshes(std::move(entries));
+        }
+        result.ok      = true;
+        result.changed = flat_changed;
+    }
+    if (!result.changed) {
+        result.message = vn::String(u8"the normals already match the model");
+    }
+    return result;
+}
+
+OperationResult generateNormals(vn::models::Model& model, const GenerateNormalsOptions& options)
+{
+    return generateNormals(model, options, vn::progress::ProgressRange{});
+}
+
+} // namespace meshstudio::kit

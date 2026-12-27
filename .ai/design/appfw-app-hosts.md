@@ -151,7 +151,7 @@ The resolved profiles today and next:
 
 ### 2.12 Conditional contributions first, split only when a contribution cannot be optional (G5, G8, G9)
 
-- What: `app_shell`, `meshstudio` and `demo_plugin` stay one plugin each. `meshstudio` is a product plugin of `meshstudio` (§2.14): it registers `ModelDocument`, its openers and its commands there, and only `registerView` / the model info panel are guarded by `Widgets` / `Render`. `demo_plugin` registers its document type and commands in every host and builds its view only with `Widgets` / `Render`. A split into `model_core` / `demo_core` is not required.
+- What: `app_shell`, `meshstudio` and `demo_plugin` stay one plugin each. `meshstudio` is a product plugin of `meshstudio` (§2.14): it registers `MeshDocument`, its openers and its commands there, and only `registerView` / the model info panel are guarded by `Widgets` / `Render`. `demo_plugin` registers its document type and commands in every host and builds its view only with `Widgets` / `Render`. A split into `model_core` / `demo_core` is not required.
 - Why: inside its product, the content and its GUI half are one artefact; in the shared domain, `demo_plugin` still shows why conditional contributions beat a whole-plugin gate. A split adds plugin identities, dependencies and migration for no availability gain.
 - Boundary: split when a GUI half has a hard load-time dependency, when deployment needs a separate artefact, or when the headless half has a different owner. The split then renames the plugins in the same batch (§9.3).
 

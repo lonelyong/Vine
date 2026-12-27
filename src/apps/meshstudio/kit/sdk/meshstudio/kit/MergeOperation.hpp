@@ -76,7 +76,7 @@ class MESHSTUDIO_KIT_API MergeOperation final : public Operation
      * @brief Applies `kit::mergeNodes()` with the stored roots and options.
      *
      * @param model   Model to transform; borrowed for the call.
-     * @param context Progress and cancellation of this run; the merge has no long pass to report, so it observes only
+     * @param progress Progress and cancellation of this run; the merge has no long pass to report, so it observes only
      *                the token the caller will read back, and the work any function does with it.
      * @return What the operation produced; the merged node's index is not reported.
      */

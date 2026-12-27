@@ -6,7 +6,7 @@
 #include <optional>
 #include <utility>
 
-#include <meshstudio/kit/ModelDocumentPayload.hpp>
+#include <meshstudio/kit/MeshDocumentPayload.hpp>
 #include <vine/String.hpp>
 #include <vine/appfw/Application.hpp>
 #include <vine/appfw/CommandProgress.hpp>
@@ -20,8 +20,8 @@
 #include <vine/progress/ProgressRange.hpp>
 #include <vine/progress/ProgressScope.hpp>
 
-#include "ModelCommandSupport.hpp"
-#include "ModelDocument.hpp"
+#include "MeshCommandSupport.hpp"
+#include "MeshDocument.hpp"
 
 namespace meshstudio
 {
@@ -41,7 +41,7 @@ vn::String fileNameText(const std::filesystem::path& path)
 
 vn::String ReloadDocumentCommand::group() const
 {
-    return vn::appfw::translate("meshstudio", "Model");
+    return vn::appfw::translate("meshstudio", "Document");
 }
 
 vn::String ReloadDocumentCommand::description() const
@@ -52,7 +52,7 @@ vn::String ReloadDocumentCommand::description() const
 vn::appfw::CommandRequirements ReloadDocumentCommand::requirements() const
 {
     vn::appfw::CommandRequirements requirements;
-    requirements.document_types = { vn::String(ModelDocument::kTypeId) };
+    requirements.document_types = { vn::String(MeshDocument::kTypeId) };
     return requirements;
 }
 
@@ -65,9 +65,9 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
                                            vn::appfw::translate("meshstudio", "The application is not ready"));
     }
 
-    ModelDocument* document = targetModel(context);
+    MeshDocument* document = targetMeshDocument(context);
     if (document == nullptr) {
-        co_return noModelDocument();
+        co_return noMeshDocument();
     }
 
     const vn::appfw::DocumentSource source = document->source();
@@ -90,7 +90,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
     // its `read` is the one reading rule (`meshstudio.md` 2.20, `appfw-document-model.md` N15).
     const std::filesystem::path path = vn::appfw::fileSourcePath(source);
     const std::optional<vn::appfw::DocumentFormatReader> reader =
-      vn::appfw::DocumentFileFlow::readerForOpen(*documents, source, vn::String(ModelDocument::kTypeId), document->format());
+      vn::appfw::DocumentFileFlow::readerForOpen(*documents, source, vn::String(MeshDocument::kTypeId), document->format());
     if (!reader.has_value()) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
                                            vn::appfw::translate("meshstudio", "This document's source cannot be read: no readable format for the file name"));
@@ -128,7 +128,7 @@ vn::async::Task<vn::appfw::CommandResult> ReloadDocumentCommand::execute(vn::app
     }
 
     auto* model_payload =
-      payload != nullptr ? vn::obj_cast<meshstudio::kit::ModelDocumentPayload>(payload.get()) : nullptr;
+      payload != nullptr ? vn::obj_cast<meshstudio::kit::MeshDocumentPayload>(payload.get()) : nullptr;
     if (model_payload == nullptr || model_payload->model == nullptr) {
         co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed,
                                            vn::appfw::translate("meshstudio", "The file could not be read"));
