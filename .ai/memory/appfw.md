@@ -503,7 +503,9 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   dispatches it synchronously, and when queued the two windows are one frame apart.
 - The status bar is a framework surface (`appfw-status-bar.md`): registered `StatusBarItem`s carry
   id/title/role/side/provider/overflowPriority and one borrowed content `Control`; `title` (translated, empty = omitted)
-  and `overflowPriority` (higher survives longer, default 0) are snapshotted at `addItem()` like id/role/side/provider; `addItem(item, StatusBarPlacement)` resolves same-side order (append/role order or
+  and `overflowPriority` (higher survives longer, default 0; presets `StatusBarItem::kOverflowPriorityAction = 100`
+  for stable action controls and `kOverflowPriorityReadout = -100` for passive variable readouts) are snapshotted at
+  `addItem()` like id/role/side/provider; `addItem(item, StatusBarPlacement)` resolves same-side order (append/role order or
   before/after id or role, missing anchor falls back), and returns a `StatusBarPlaceResult` (`AlreadyAdded` carries the
   existing index; duplicate id/missing content/invalid anchor add nothing). Visibility has three independent facts:
   owner availability `setItemVisible()`, user choice `setItemUserVisible()` (menu-toggled), and computed overflow-hidden;
@@ -527,10 +529,15 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   appends). `GuiApplicationData` keeps the progress item/presenter wrappers until after the main window and status bar
   are destroyed. The bar's row height is fixed from its font metrics (`font height + 14 px`), so adding/hiding/removing
   items never resizes the bar or moves the central area; each `StatusBarItem` container keeps 6 px horizontal padding,
-  zero vertical inset and vertically centres its content. One user-facing cluster (e.g. selection mode button +
-  summary readout) is ONE `StatusBarItem` whose content is a composite control; never split a cluster across sibling
-  items because side/placement/visibility/add-remove are item-level (the selection cluster is ONE left-side item,
-  `app_shell.statusbar.selection`). Do not derive bar height from the tallest item.
+  zero vertical inset and vertically centres its content. Two zones divide by lifetime/role: Left is the variable/status
+  zone (progress readout, selection summary; transient `showMessage()` replaces them), Right is the stable/action zone
+  (anchored right: selection mode button and future action controls; right items laid left-to-right, a variable item
+  that must outlast messages goes leftmost before fixed buttons and grows leftward). `overflowPriority` policy:
+  action controls 100, default/neutral 0 (progress), variable readouts -100; on narrow bars passive readouts hide
+  first, then neutral items, while action buttons stay. Controls that must move/hide/withdraw atomically stay in ONE
+  `StatusBarItem` content (e.g. progress cluster); a stable action and a variable readout with different zone/
+  lifetime are separate items coordinated by one presenter/provider (selection mode item on Right and selection
+  summary item on Left). Do not derive bar height from the tallest item.
   The progress cluster is the first left-side item and reads slim square-cornered track (108 x 10 px, no border
   radius on track or chunk, no text painted on the chunk), fixed-width percentage readout (right-aligned, blank but
   space-reserved while indeterminate), close-glyph cancel control (18 x 18 px palette-painted glyph with translated
@@ -563,19 +570,18 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
   readouts are gone (panels keep tree/visibility; Mesh keeps size). `CentralDocumentHost::currentViewChanged`
   carries `CurrentViewEventArgs::view()` and is not replayed (read `currentView()` once after connecting); closing the
   current document announces null before `closed` destroys the view. `app_shell`'s `SelectionStatusPresenter` owns
-  ONE left-side `StatusBarItem` (`app_shell.statusbar.selection`, translated title `Selection`, role `Document`,
-  provider `app_shell`, Qt-free
-  Pimpl) whose composite content is a `QWidget`/`QHBoxLayout` (0 margins, 4 px spacing, vertical centring) holding
-  the plain `QLabel` `selectionSummary` on the left (hidden when empty, elided at 280 px, full tooltip) immediately
-  followed by the icon-only mode button (`QToolButton` `selectionModeButton`, 22 x 22, InstantPopup,
-  `::menu-indicator` and `::menu-button` suppressed to no arrow/0 width so the icon stays centred; popup `QMenu` of
-  option icon+label checkable actions, NO combobox). One item keeps the cluster atomic: other status items can never be inserted
-  between them and placement/visibility/withdrawal act on the whole unit. The button mirrors the active option
-  icon/tooltip (fallback `:/icons/select_mode.svg`), the menu checks the active id, user picks call the ability,
-  external changes mirror silently, refused picks re-mirror; summary changes update the label. The presenter probes
-  both abilities independently: the item is hidden when neither options nor summary exist; without domain options
-  only the mode button hides (summary-only view), without summary only the label hides; the item is registered
-  hidden until content exists. Unload withdraws via `StatusBar::removeItems("app_shell")` before deleting wrappers.
+  TWO `StatusBarItem`s (both role `Document`, provider `app_shell`, Qt-free Pimpl), each with one direct content control:
+  `app_shell.statusbar.selection_mode` on Right (title `Selection mode`, `kOverflowPriorityAction`) holds the icon-only
+  `QToolButton` `selectionModeButton` (22 x 22, InstantPopup, `::menu-indicator` and `::menu-button` suppressed to no
+  arrow/0 width so the icon stays centred; popup `QMenu` of option icon+label checkable actions, NO combobox);
+  `app_shell.statusbar.selection_summary` on Left (title `Selection info`, `kOverflowPriorityReadout`) holds the plain
+  `QLabel` `selectionSummary` (hidden when empty, elided at 280 px, full tooltip). The right action stays anchored
+  while the left summary grows or a transient message replaces left items; each item is offered only while its own
+  content exists (mode while options exist, summary while text non-empty), so a summary-only view shows the summary
+  item alone and a domains-only view shows the mode item alone. The button mirrors the active option icon/tooltip
+  (fallback `:/icons/select_mode.svg`), the menu checks the active id, user picks call the ability, external changes
+  mirror silently, refused picks re-mirror; summary changes update the label and summary item. Unload withdraws both
+  via `StatusBar::removeItems("app_shell")` before deleting wrappers.
   Teardown guards the native bar with `QPointer<QWidget>` (window destroyed first or the item removed externally then
   window destroyed) before dereferencing the borrowed `StatusBar*`.
 

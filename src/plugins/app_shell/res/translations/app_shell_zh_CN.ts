@@ -544,8 +544,12 @@
         <translation>单击选择的对象</translation>
     </message>
     <message>
-        <source>Selection</source>
-        <translation>选择</translation>
+        <source>Selection info</source>
+        <translation>选择信息</translation>
+    </message>
+    <message>
+        <source>Selection mode</source>
+        <translation>选择模式</translation>
     </message>
     <message>
         <source>Stage</source>

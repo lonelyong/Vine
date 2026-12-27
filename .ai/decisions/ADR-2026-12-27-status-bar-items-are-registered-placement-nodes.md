@@ -102,3 +102,14 @@ Choose **B**:
 > cluster is one left-side `StatusBarItem` (`app_shell.statusbar.selection`) whose composite content holds the mode
 > button and summary readout together. One user-facing cluster is one item so placement, visibility, add/remove and
 > provider withdrawal stay atomic (`../design/appfw-status-bar.md` 2.3/P8; `../design/appfw-selection.md` 2.11/P10).
+
+> **Correction (2026-12-27, right-side placement)**: the one-unit selection cluster sits in the right zone
+> (`StatusBarSide::Right`) with the summary label to the left of the icon-only mode button
+> (`../design/appfw-selection.md` 2.11). Presentation only; no ABI change.
+
+> **Correction (2026-12-27, separate zone items)**: superseding the one-unit/right-side presentation correction
+> above, the selection status is two registered items from one presenter - right-side `Selection mode` action item
+> (`app_shell.statusbar.selection_mode`, `kOverflowPriorityAction`) and left-side `Selection info` summary readout
+> item (`app_shell.statusbar.selection_summary`, `kOverflowPriorityReadout`) - withdrawn by provider `app_shell`.
+> The item registration/placement/ownership model is unchanged; the action/readout zone policy is
+> `ADR-2026-12-27-status-bar-actions-and-readouts-are-separate-items.md`.

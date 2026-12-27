@@ -40,8 +40,8 @@ progress cluster and a regression test, but not for a shared tool surface:
 - A plugin that contributes more than one item cannot withdraw them as a group on unload; it must remember each
   controller wrapper.
 - Hiding an item is only the widget's own visibility, with no bar-level state to restore it or report it.
-- The first real shared consumer is the selection status (`appfw-selection.md` 2.11): one left-side composite item
-  holding the summary readout left of the mode button from one presenter, and AutoCAD-style status bars carry several
+- The first real shared consumer is the selection status (`appfw-selection.md` 2.11): one presenter contributes a
+  right-side mode action item and a left-side summary readout item, while AutoCAD-style status bars carry several
   independent tools; a flat list of raw `Control*` + side cannot carry that.
 
 The ribbon and Backstage already solved the same class of problem with an explicit registration model: stable id,
@@ -52,7 +52,7 @@ two-zone geometry.
 The registered model still left two desktop status-bar behaviours unspecified: the user had no way to show or hide
 contributed items, and a bar with more item width than the window either squeezed items or demanded more room than
 the window had. Adding both exposed two distinct subjects that must not share one flag: a producer's availability
-("this view currently has selection content") and the user's visibility choice ("show the selection cluster"), plus
+("this view currently has selection content") and the user's visibility choice ("show the selection items"), plus
 the width budget that decides which whole items fit. Content also owns its own elision and tooltip for expanding
 text; a generic item-level maximum width would only clip that text a second time.
 
@@ -103,17 +103,27 @@ width/elision, and the framework's progress cluster is simply the first register
 
 ### 2.1 Two zones, one logical order, side fixed at registration (G1, G4)
 
-- **What**: `StatusBarSide::Left` is the normal-widget zone beside the transient message area; `StatusBarSide::Right`
-  is the permanent indicator zone. Within one side the resolved placement order is the display order, read left to
-  right. `numItems()` / `itemAt()` read one logical order: the left block first, then the right block, each in
-  resolved visual order (left to right). The side is the item's own declaration (`StatusBarItem::setSide`) read when
-  it is added; moving an item to another side is `removeItem()` then `addItem()`, never an in-place move.
+- **What**: the two zones divide by content lifetime and role, not by screen position:
+  - `StatusBarSide::Left` is the variable/status zone: normal widgets beside the transient message area. Variable
+    readouts (the selection summary, the progress cluster) live here; `showMessage()` temporarily replaces them
+    (`6.2 P2`). Items are left-aligned and take their natural width.
+  - `StatusBarSide::Right` is the stable/action zone: permanent widgets anchored to the right edge. Action controls
+    and fixed indicators live here; a transient message never hides them. Items are laid left to right as a group
+    ending at the right edge, so a variable-width item that must outlast messages (if any) is ordered before the
+    fixed controls; its growth extends leftwards and never moves the controls to its right.
+  Within one side the resolved placement order is the display order, read left to right. `numItems()` / `itemAt()`
+  read one logical order: the left block first, then the right block, each in resolved visual order (left to right).
+  The side is the item's own declaration (`StatusBarItem::setSide`) read when it is added; moving an item to another
+  side is `removeItem()` then `addItem()`, never an in-place move.
 - **Why**: `G1` - one order vocabulary for a caller walking the bar, while the two zones stay distinct because the
   message area and Qt's permanent widgets are distinct. `G4` - the side is a property of what the item is for ("a
-  status readout beside the message" vs "a permanent right-side indicator"), not an argument threaded through every
-  query.
-- **Boundary**: no third zone; no in-place side change. Qt's left and right widget groups mirror the logical order
-  and are never edited directly (`2.5`).
+  variable status readout beside the message" vs "a stable right-anchored action control"), not an argument threaded
+  through every query. `G14` - variable readouts and stable actions have different lifetimes under messages and
+  width pressure, so the boundary follows those facts. An action and a readout belonging to one feature are still
+  separate items when they belong to different zones (`ADR-2026-12-27-status-bar-actions-and-readouts-are-separate-items.md`).
+- **Boundary**: no third middle zone; no in-place side change. The gap between the left and right groups is free
+  stretch, not an item region. Qt's left and right widget groups mirror the logical order and are never edited
+  directly (`2.5`).
 
 ### 2.2 An item is a registered contribution with an explicit identity, role, side and provider (G1, G4, G12)
 
@@ -130,8 +140,11 @@ width/elision, and the framework's progress cluster is simply the first register
   - `provider`: contributor id (a plugin or host id) for group withdrawal; empty never matches removal.
   - `title`: producer-translated UI label shown in the right-click visibility menu; empty omits the item from the menu
     (as does an empty id). The bar never translates it.
-  - `overflowPriority`: survival priority for width overflow, higher stays visible longer. It is not placement order:
-    `role` and placement own where the item sits; the priority only chooses which items yield when room runs out.
+  - `overflowPriority`: survival priority for width overflow, higher stays visible longer (default 0). It is not
+    placement order: `role` and placement own where the item sits; the priority only chooses which items yield when
+    room runs out. Use `kOverflowPriorityAction` for stable action controls (right-side buttons) and
+    `kOverflowPriorityReadout` for passive variable readouts; default 0 sits between them (for example the progress
+    cluster).
 - **Why**: `G1` - identity (`id`), semantic slot (`role`), owner (`provider`), menu label (`title`) and overflow
   survival (`overflowPriority`) were previously conflated with
   `Control::name()` or not representable at all. `G4` - a producer declares what an item is before adding it; the bar
@@ -152,16 +165,17 @@ width/elision, and the framework's progress cluster is simply the first register
   then installs the new one; the installed widget is shown whenever the container is shown. `setContent()` may be
   called before or after `addItem()` and the container updates in place. Content stays caller-owned and must stay alive
   while installed; a control is installed in at most one item at a time, and moving one out of its current item
-  requires replacing it there first (which returns it, N7). **One user-facing cluster is one item**: controls that
-  must stay together (for example the selection mode button and its summary label) are children of one content
-  `Control`, never sibling `StatusBarItem`s. Side, role, placement and visibility are item-level facts; internal
-  layout, spacing and alignment belong to the content widget. Adding, hiding, removing or anchoring other items can
-  therefore never split or reorder a cluster's controls.
+  requires replacing it there first (which returns it, N7). **One atomic control group is one item**: controls that
+  must always move, hide and withdraw together are children of one content `Control`, never sibling `StatusBarItem`s.
+  Side, role, placement and visibility are item-level facts; internal layout, alignment and spacing belong to the
+  content widget. Conversely, controls that have different zone, lifetime or overflow roles - a stable right-side
+  action and a variable left-side readout such as the selection mode button and selection summary - are separate
+  items coordinated by one presenter and provider; placing them in one composite would force the wrong side and
+  hide the readout or action together (`ADR-2026-12-27-status-bar-actions-and-readouts-are-separate-items.md`).
 - **Why**: `G10` - one wrapper around one widget with one owner per fact. Letting callers add arbitrary widgets
   directly to a `QStatusBar` or pass a `Control*` with no item record is what forced the old API to borrow
-  `Control::name()` as metadata. An item that needs several controls builds them inside one content `Control`; the
-  composite keeps one placement/visibility/withdrawal unit instead of turning layout position into a second
-  ownership fact (`G1`).
+  `Control::name()` as metadata. An atomic group builds several controls inside one content `Control`; keeping it
+  one placement/visibility/withdrawal unit avoids turning layout position into a second ownership fact (`G1`).
 - **Boundary**: while added, the bar's native widget owns the item container (Qt parent) and destroys it with the
   window; the container owns the installed content's native widget. The container is the framework's item cell:
   a layout with 6 px horizontal padding and zero vertical inset holds the content, centres it vertically
@@ -345,6 +359,10 @@ width/elision, and the framework's progress cluster is simply the first register
   considered in descending `overflowPriority()` and then ascending logical order; an item is kept only when its full
   natural width fits the remaining budget. Anything left over is `overflow_hidden = true` (including a single item
   wider than the bar). Kept items remain in logical order and at natural width.
+- **Priority policy**: stable action controls (for example the selection mode button and future right-side buttons)
+  set `kOverflowPriorityAction`; passive variable readouts (for example the selection summary) set
+  `kOverflowPriorityReadout`; default 0 (the progress cluster) sits between. The bar therefore keeps right-side
+  buttons when the window narrows, drops passive readouts first, and never squeezes any item.
 - **Triggers**: the overflow set is recomputed whenever items are added/removed, offered or user visibility changes,
   the native bar is shown or resized, or an item container receives a layout request (content size changed).
   `QStatusBar::messageChanged` also schedules a relayout so left-item container visibility is reapplied after a
@@ -492,7 +510,7 @@ includes both, so including it alone suffices.
 | `StatusBarItemRole` | `None = 0`, `Activity = 100`, `Document = 200`, `UserRole = 0x8000` (`std::uint16_t`; values stable ABI; custom roles `UserRole + n`) | semantic slot and append order only; new named roles need a consumer | <!-- drift-ok -->
 | `StatusBarItem` | `Control` container with `id()/setId()`, `title()/setTitle()`, `role()/setRole()`, `side()/setSide()`, `provider()/setProvider()`, `overflowPriority()/setOverflowPriority(int)`, `content()/setContent(Control*)` | defaults: empty id/provider/title, `None`, `Left`, priority 0; metadata read at add time; one borrowed content control; ownership follows `2.3` | <!-- drift-ok -->
 | `setTitle(const String&)` / `title()` | producer-translated label shown in the visibility menu; empty (or empty id) omits the item from the menu | read at add time; bar never translates it | <!-- drift-ok -->
-| `setOverflowPriority(int)` / `overflowPriority()` | survival priority under width pressure; higher survives longer, default 0 | read at add time; independent of placement order | <!-- drift-ok -->
+| `setOverflowPriority(int)` / `overflowPriority()` | survival priority under width pressure; higher survives longer, default 0; presets `StatusBarItem::kOverflowPriorityAction` and `StatusBarItem::kOverflowPriorityReadout` | read at add time; independent of placement order; presets are header constants (no ABI change) | <!-- drift-ok -->
 | `setContent(Control*)` / `content()` | installs one content control into the container; false for null, the item itself or no native widget (existing content stays); true for accepted/re-installed; replacing hands the prior widget back to its wrapper | may be called before or after add; content wrapper does not own its native widget while installed; caller keeps it alive | <!-- drift-ok -->
 
 ### 4.2 Placement (`StatusBarPlacement`, beside `RibbonPlacement` / `BackstagePlacement` conventions)
@@ -630,9 +648,10 @@ includes both, so including it alone suffices.
   sitting beside them.
 - **How to detect it**: call `showMessage()` while a foreground operation runs; the cluster disappears until the
   message times out.
-- **How to prevent it**: keep transient messages short (`showMessage()` with a timeout); a persistent readout that
-  must outlast a message belongs on the right (`StatusBarSide::Right`). The selection cluster (summary readout +
-  mode button) deliberately sits together on the left and yields as one unit while a transient message shows.
+- **How to prevent it**: keep transient messages short (`showMessage()` with a timeout); a control that must
+  outlast a message belongs on the right (`StatusBarSide::Right`). The progress cluster and the selection summary
+  readout deliberately sit on the left and yield while a transient message shows; the selection mode button and
+  other right-side actions stay anchored and visible.
 
 ### 6.3 P3 A product item whose content is taller than the compact row
 
@@ -683,16 +702,18 @@ includes both, so including it alone suffices.
 - **How to detect it**: `removeItems(plugin_id)` returns 0 while `findItem(id)` still resolves after unload.
 - **How to prevent it**: set provider to the contributor id for every contributed item and test unload withdrawal.
 
-### 6.8 P8 Splitting one visible cluster across sibling items
+### 6.8 P8 Splitting one atomic control group across sibling items
 
-- **How it fails**: a cluster's controls are registered as separate `StatusBarItem`s with different sides or
-  visibility; the bar places and hides them independently, so other items separate them or they drift to opposite
-  ends even though they form one user-facing unit.
-- **How to detect it**: one presenter registers more than one item for one cluster; the controls have different
-  parent item containers, sides or visibility flags.
-- **How to prevent it**: put every control of one cluster inside one content `Control` on one item (`2.3`); choose
-  the item's side/role/placement once and let the content own internal layout. `appfw-selection.md` 2.11/P10 is the
-  worked example.
+- **How it fails**: controls that must always travel together are registered as separate `StatusBarItem`s with
+  different sides or visibility; the bar places, hides and withdraws them independently, so other items separate
+  them or they drift to opposite ends even though they form one control group (for example the progress track,
+  percentage, cancel button, badge and stage label).
+- **How to detect it**: one presenter registers more than one item for one atomic control group; the controls have
+  different parent item containers, sides or visibility flags.
+- **How to prevent it**: put every control of one atomic group inside one content `Control` on one item (`2.3`); choose
+  the item's side/role/placement once and let the content own internal layout. Different roles are not one group: a
+  stable right-side action and a variable left-side readout are deliberately separate items owned by one presenter
+  (`appfw-selection.md` 2.11/P10; `ADR-2026-12-27-status-bar-actions-and-readouts-are-separate-items.md`).
 
 ### 6.9 P9 Treating user visibility and owner availability as one flag
 
@@ -731,6 +752,8 @@ includes both, so including it alone suffices.
 | D8 | One shared visibility flag for owner availability, user choice and overflow | A presenter's next show/hide clobbers the user's menu choice and makes the check state lie about a different fact (`G1`, `G14`) | `../decisions/ADR-2026-12-27-status-bar-user-visibility-and-overflow.md` |
 | D9 | Let QStatusBar squeeze items or clip the bar | Items shrink below natural width, clipping labels and controls or forcing a minimum window width (`G4`, `G11`) | `../decisions/ADR-2026-12-27-status-bar-user-visibility-and-overflow.md` |
 | D10 | Persist user visibility or add an overflow drawer now | No consumer asks for either yet; in-memory visibility plus automatic restoration on room satisfies the current requirement (`G8`) | `../decisions/ADR-2026-12-27-status-bar-user-visibility-and-overflow.md` |
+| D11 | Put a mode action and its variable summary readout in one composite item | Different zones and lifetimes: the action must stay anchored and survive messages/width pressure while the readout is variable and yields first (`G1`, `G14`) | `../decisions/ADR-2026-12-27-status-bar-actions-and-readouts-are-separate-items.md` |
+| D12 | Add a third middle status-bar zone for variable messages | A middle region has no separate owner or lifetime; the left variable zone plus a right-anchored action group already keep buttons fixed without a new zone model (`G1`, `G8`) | `../decisions/ADR-2026-12-27-status-bar-actions-and-readouts-are-separate-items.md` |
 
 ## 8. Tests and Acceptance
 
@@ -744,7 +767,7 @@ includes both, so including it alone suffices.
 | T6 | `findItem(id/role)`, `setItemVisible`/`isItemVisible` (default visible; unadded ignored/false), `setItemUserVisible`/`isItemUserVisible`, `removeItem`, `removeItems(provider)` behave as specified; hidden items stay queryable, anchorable and at their order and both removals restore wrapper ownership | `GuiTest.StatusBar_QueriesVisibilityAndWithdrawsByProvider` |
 | T7 | `StatusBarItem` content ownership, null/self/no-native refusal, 6 px horizontal padding and replacement follow the body rule; installed/replaced content is shown in a shown item and centred in the fixed row; no-content add returns `MissingContent`; the item container is parented and destroyed with the bar, wrappers stay alive and removable | `GuiTest.StatusBar_ItemOwnsContainerAndBorrowsContent`, `GuiTest.StatusBar_ItemChangesKeepHeightAndRowAlignmentStable` |
 | T8 | Right-clicking the bar or item content opens the visibility menu with offered titled items in logical order (separator between sides), checked by user visibility; toggling changes only user visibility, survives owner hide/show, resets on remove/re-add, and omits untitled items | `GuiTest.StatusBar_ContextMenuTogglesUserVisibilityIndependentlyOfOwner` |
-| T9 | Under width pressure whole items hide by descending overflow priority then ascending logical order (ties keep earlier), oversized items hide rather than squeeze, visible items keep natural width and order, and room/removal restores overflowed items in logical order | `GuiTest.StatusBar_HidesLowestPriorityItemsWhenWidthRunsOutAndRestoresThem` |
+| T9 | Under width pressure whole items hide by descending overflow priority then ascending logical order (ties keep earlier), oversized items hide rather than squeeze, visible items keep natural width and order, and room/removal restores overflowed items in logical order; the action/readout presets rank stable actions above default items above passive readouts | `GuiTest.StatusBar_HidesLowestPriorityItemsWhenWidthRunsOutAndRestoresThem`; preset values asserted by `SelectionStatusPresenterTest.FollowsTheCurrentViewAndMirrorsBothDirections` |
 
 ## 9. Status and Evolution
 
@@ -759,9 +782,10 @@ elided message) and restyled; `showMessage()` honours its timeout, the size grip
 fixed from the font metrics, item cells carry horizontal padding and vertical centring, and the hairline separator
 is in place. `GuiApplication` owns the progress item and presenter wrappers until after the main window and status
 bar are destroyed. The old raw `Control*` item API is gone; the header comments in `ProgressPresenter.hpp` and
-`StatusBar.hpp` describe the left-side item registration, and the progress/selection items carry translated titles
-for the visibility menu. The selection presenter keeps one item and one composite content; its title is `Selection`
-and its producer availability remains `setItemVisible()`.
+`StatusBar.hpp` describe the item registration, and the progress/selection items carry translated titles
+for the visibility menu. The selection presenter keeps two items - right-side `Selection mode` action and left-side
+`Selection info` readout - each with its own content and producer availability; the two zones separate stable
+actions (right) from variable readouts (left) and overflow keeps whole items by priority.
 
 ### 9.2 Known gaps and backlog
 
@@ -771,8 +795,8 @@ and its producer availability remains `setItemVisible()`.
 - No persistence: user visibility lives in memory and resets when the item is removed/re-added or the process exits;
   the bar has no user-reorderable items, so there is no saved layout yet.
 - No context-dependent item binding on the bar itself: an item's content decides its own producer availability from
-  its state owner (for example the selection presenter hides its single item with `setItemVisible(false)` when
-  neither selection ability supplies content), independent of the user's menu choice and overflow.
+  its state owner (for example the selection presenter offers its mode item only while domain options exist and its
+  summary item only while summary text is non-empty), independent of the user's menu choice and overflow.
 
 ### 9.3 Compatibility and migration
 
@@ -792,9 +816,11 @@ and its producer availability remains `setItemVisible()`.
   plugin ABI is 56u after `SelectionDomainOption` gained its optional `Icon` (54u), `SelectionSummary` was added
   (55u, `appfw-selection.md` 9.3), and the status bar gained the visibility menu and width-aware overflow
   (`title()`/`setTitle()`, `overflowPriority()`/`setOverflowPriority()`, `setItemUserVisible()`/
-  `isItemUserVisible()`, effective `isItemVisible()`; 56u). `StatusBarSide` keeps its values (`Left`/`Right`) and
-  lives in `Gui.hpp` beside `StatusBarItemRole`; `StatusBarItem.hpp` and `StatusBarPlacement.hpp` sit beside
-  `StatusBar.hpp`, which includes both.
+  `isItemUserVisible()`, effective `isItemVisible()`; 56u). `StatusBarItem` also exposes the header-only overflow
+  priority presets `kOverflowPriorityAction` and `kOverflowPriorityReadout`; they add no layout or vtable change and
+  leave the ABI at 56u. `StatusBarSide` keeps its values (`Left`/`Right`) and lives in `Gui.hpp` beside
+  `StatusBarItemRole`; `StatusBarItem.hpp` and `StatusBarPlacement.hpp` sit beside `StatusBar.hpp`, which includes
+  both.
 - Existing status items stay source-compatible: `title` and `overflowPriority` default to empty/0; a title-less item
   behaves as before and is simply omitted from the visibility menu; `setItemVisible(false/true)` still controls
   producer availability and `isItemVisible()` returns effective visibility (identical to offered state when no user
@@ -822,7 +848,8 @@ and its producer availability remains `setItemVisible()`.
 - `appfw-progress.md` (the registry and the presenters)
 - `appfw-ribbon.md` (the placement vocabulary this page mirrors)
 - `appfw-backstage.md` (page visibility, provider withdrawal and the body ownership rule)
-- `appfw-selection.md` (the selection-domain view ability and its status-bar presenter)
+- `appfw-selection.md` (the selection-domain view ability and its status-bar presenter),
+  `../decisions/ADR-2026-12-27-status-bar-actions-and-readouts-are-separate-items.md`
 - `apps-product-template.md` 2.11 (the product contribution row added for status-bar items)
 - `../decisions/ADR-2026-12-27-status-bar-items-are-registered-placement-nodes.md`
 - `../decisions/ADR-2026-12-27-status-bar-user-visibility-and-overflow.md`

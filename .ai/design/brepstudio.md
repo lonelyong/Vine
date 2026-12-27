@@ -229,10 +229,10 @@ flowchart LR
     `SelectionSummary`: the active domain's translated selection summary (single occurrence name, or a short
     count-and-noun form such as `3 faces` / `3面` from a singular/plural `%1` translation template with no total,
     empty when nothing selected) is computed in the view and shown in the shared `app_shell` left-side selection
-    item, whose composite content places the summary readout to the left of the icon-only mode button that opens a
-    popup list of the offered options; the structure panel keeps only the tree, visibility and row-selection mirror with no
-    mode/selection readout, and the status item follows the current view across document open/switch/close (the
-    selection state and typed APIs remain product-owned).
+    summary readout; the icon-only mode button that opens a popup list of the offered options is a separate
+    right-side action item from the same presenter. The structure panel keeps only the tree, visibility and
+    row-selection mirror with no mode/selection readout, and both status items follow the current view across
+    document open/switch/close (the selection state and typed APIs remain product-owned).
   - **Selection mode** (`SelectionMode`, framework `appfw::SelectionMode`): `Replace`, `Add`, `Remove`, `Toggle`.
     Every mutation takes one explicit mode and returns `appfw::SelectionChange<SelectionDomain, 6>` with exact
     active-domain and per-domain content bits describing what actually changed. The shared

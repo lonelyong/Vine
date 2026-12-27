@@ -86,3 +86,9 @@ Choose **B**:
   `GuiTest.StatusBar_HidesLowestPriorityItemsWhenWidthRunsOutAndRestoresThem`.
 - Precedent: `../design/appfw-status-bar.md` 2.6 (visibility separate from registration), `appfw-selection.md` 2.11
   (producer-driven hide/show of the selection cluster).
+
+> **Correction (2026-12-27, separate zone items)**: the selection status is now two items - the right-side mode
+> action (`app_shell.statusbar.selection_mode`, `kOverflowPriorityAction`) and the left-side summary readout
+> (`app_shell.statusbar.selection_summary`, `kOverflowPriorityReadout`); producer availability, user visibility and
+> overflow apply to each item independently and the split follows
+> `ADR-2026-12-27-status-bar-actions-and-readouts-are-separate-items.md`.

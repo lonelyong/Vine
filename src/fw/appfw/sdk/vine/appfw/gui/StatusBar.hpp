@@ -15,7 +15,10 @@ VN_APPFWGUI_NS_BEGIN
  * @details
  * - An item is a `StatusBarItem` declaring a stable id, a semantic role, a side, a provider and one content control.
  *   The bar keeps one logical order (left block, then right block, each in resolved order) and mirrors it into Qt's
- *   normal-widget (left) and permanent-widget (right) zones.
+ *   normal-widget (left) and permanent-widget (right) zones: Left is the variable/status zone whose widgets a
+ *   transient message temporarily replaces; Right is the stable/action zone anchored to the right edge. Stable
+ *   action controls use `StatusBarItem::kOverflowPriorityAction` and passive variable readouts use
+ *   `StatusBarItem::kOverflowPriorityReadout`; width overflow drops readouts before neutral items and actions.
  * - Registration goes through `addItem(item, placement)`: placement resolves order against already-registered items on
  *   the same side, a missing anchor falls back to the item's append position, and every outcome is a status.
  * - The bar BORROWS an item wrapper: its native container becomes a Qt child of the bar from `addItem()` on, and the

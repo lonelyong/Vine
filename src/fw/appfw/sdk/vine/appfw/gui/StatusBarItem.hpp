@@ -31,6 +31,12 @@ class VN_APPFW_API StatusBarItem : public Control {
     VN_OBJECT_META_DECL
 
   public:
+    /// Overflow priority preset for a passive variable readout: it yields before default-priority items.
+    static constexpr int kOverflowPriorityReadout = -100;
+    /// Overflow priority preset for a stable action control: it outlives default-priority variable content.
+    static constexpr int kOverflowPriorityAction = 100;
+
+  public:
     /**
      * @brief Creates an empty item; set id, role, side, provider, title, overflowPriority and content before adding it.
      */
@@ -122,6 +128,8 @@ class VN_APPFW_API StatusBarItem : public Control {
      *   the width budget cannot fit all of them.
      * - Read when the item is added, like every other metadata field. This is not placement order: `role()` and
      *   `StatusBarPlacement` own where the item sits; the priority only chooses which items yield under space pressure.
+     * - Use `kOverflowPriorityAction` for stable action controls and `kOverflowPriorityReadout` for passive variable
+     *   readouts; the default 0 leaves an item between the two.
      *
      * @param priority Survival priority; larger values survive longer.
      */

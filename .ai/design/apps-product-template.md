@@ -507,8 +507,9 @@ states only what every product has, so one product's vocabulary never becomes pa
   `<product>.statusbar.<name>`, the Backstage provider `<product>`); a command name is the CLI grammar and stays
   unprefixed. A status bar item also sets its `provider` to the contributor id so unload withdraws it by
   `removeItems(provider)`, sets a translated `title` when it should appear in the user visibility menu, sets
-  `overflowPriority()` only when its survival under width pressure should differ from the default, and declares
-  `role`/`side` before `addItem()` (`appfw-status-bar.md` 2.2-2.12).
+  `overflowPriority()` when its survival under width pressure differs from the default (use
+  `StatusBarItem::kOverflowPriorityAction` for stable action controls and `kOverflowPriorityReadout` for variable
+  readouts), and declares `role`/`side` before `addItem()` (`appfw-status-bar.md` 2.2-2.12).
 
 ### 5.2 Requirements
 

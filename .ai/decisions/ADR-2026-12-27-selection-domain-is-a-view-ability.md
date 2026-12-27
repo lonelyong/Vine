@@ -139,3 +139,14 @@ Choose **B**:
 > icon-only mode button and the summary readout together (`../design/appfw-selection.md` 2.11). Placement,
 > visibility, add/remove and withdrawal are item-level; splitting a cluster across sibling items is rejected
 > (`../design/appfw-status-bar.md` 2.3/P8). Presentation only; no ABI change.
+
+> **Correction (2026-12-27, right-side placement)**: the one-unit selection cluster sits in the right zone
+> (`StatusBarSide::Right`) with the summary label to the left of the icon-only mode button
+> (`../design/appfw-selection.md` 2.11). Presentation only; no ABI change.
+
+> **Correction (2026-12-27, separate zone items)**: superseding the one-unit/right-side presentation corrections
+> above, the selection presentation is again two items from one presenter: the right-side
+> `app_shell.statusbar.selection_mode` action (`kOverflowPriorityAction`, icon-only mode button) and the left-side
+> `app_shell.statusbar.selection_summary` readout (`kOverflowPriorityReadout`, summary label), withdrawn together by
+> provider `app_shell`. The action/readout and two-zone rules are in
+> `ADR-2026-12-27-status-bar-actions-and-readouts-are-separate-items.md`; presentation only, no ABI change.
