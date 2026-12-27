@@ -19,6 +19,7 @@
 
 #include <memory>
 
+#include <vine/appfw/Application.hpp>
 #include <vine/appfw/gui/MainWindow.hpp>
 #include <vine/appfw/gui/RibbonBar.hpp>
 
@@ -50,4 +51,23 @@ TEST(MainWindowTest, TheApplicationButtonSpeaksTheUiLanguage)
     ASSERT_NE(bar, nullptr);
 
     EXPECT_TRUE(bar->applicationText() == u8"文件") << "应用按钮的默认文字属于界面文案";
+}
+
+TEST(MainWindowTest, TheWindowTitleComposesTheApplicationNameAndTheDocumentTitle)
+{
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(app, nullptr);
+    const vn::String application_name = app->appInfo().name;
+
+    auto wnd = std::make_unique<guifw::MainWindow>();
+    EXPECT_EQ(wnd->documentTitle(), vn::String());
+    EXPECT_EQ(wnd->windowTitle(), application_name);
+
+    wnd->setDocumentTitle(u8"cube.step");
+    EXPECT_EQ(wnd->documentTitle(), vn::String(u8"cube.step"));
+    EXPECT_EQ(wnd->windowTitle(), vn::String(u8"cube.step — ") + application_name);
+
+    wnd->setDocumentTitle(u8"");
+    EXPECT_EQ(wnd->documentTitle(), vn::String());
+    EXPECT_EQ(wnd->windowTitle(), application_name) << "清空文档标题恢复应用名";
 }

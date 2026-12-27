@@ -21,6 +21,7 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <filesystem>
 #include <memory>
 #include <vector>
 
@@ -43,16 +44,18 @@
 namespace
 {
 
-constexpr const char8_t* kShownType = u8"view_test";       // 登记了视图的类型
-constexpr const char8_t* kBlindType = u8"view_test_blind"; // 没登记视图的类型
+constexpr const char8_t* kShownType  = u8"view_test";         // 登记了视图的类型
+constexpr const char8_t* kBlindType  = u8"view_test_blind";   // 没登记视图的类型
+constexpr const char8_t* kSavingType = u8"view_test_saving";  // 保存后改标题的类型
 
 /**
- * @brief 用例文档：报一个类型 id，标题固定，方便断言"显示的是哪一份"。
+ * @brief 用例文档：报一个类型 id，标题可设（默认固定），方便断言"显示的是哪一份"。
  */
 class TestDocument : public vn::appfw::Document {
   public:
-    explicit TestDocument(vn::String type_id)
+    explicit TestDocument(vn::String type_id, vn::String title = u8"用例文档")
       : type_id_(std::move(type_id))
+      , title_(std::move(title))
     {}
 
     vn::String typeId() const override
@@ -62,7 +65,7 @@ class TestDocument : public vn::appfw::Document {
 
     vn::String title() const override
     {
-        return u8"用例文档";
+        return title_;
     }
 
     bool isDirty() const override
@@ -72,6 +75,40 @@ class TestDocument : public vn::appfw::Document {
 
   private:
     vn::String type_id_;
+    vn::String title_;
+};
+
+/**
+ * @brief 保存后跟随来源改标题的用例文档：标题从 markSaved() 中的 source() 重读。
+ */
+class SavingDocument final : public vn::appfw::Document {
+  public:
+    vn::String title_text = u8"Untitled";
+    bool       dirty      = true;
+
+    vn::String typeId() const override
+    {
+        return kSavingType;
+    }
+
+    vn::String title() const override
+    {
+        return title_text;
+    }
+
+    bool isDirty() const override
+    {
+        return dirty;
+    }
+
+  protected:
+    void markSaved() override
+    {
+        dirty = false;
+        if (vn::appfw::isFileSource(source())) {
+            title_text = vn::String(vn::appfw::fileSourcePath(source()).filename().u8string());
+        }
+    }
 };
 
 /**
@@ -96,6 +133,7 @@ struct TestPayload final : public vn::Object {
     VN_OBJECT_META_DECL;
 
     vn::String type_id;
+    vn::String title;
 };
 
 VN_OBJECT_META_IMPL(TestPayload, vn::Object)
@@ -155,18 +193,24 @@ bool registerType(vn::appfw::DocumentManager& documents, const char8_t* type_id)
 
     return documents.registerOpener<TestPayload>({
       .type_id = type_id,
-      .open    = [type_id](const TestPayload&) -> std::unique_ptr<vn::appfw::Document> { return std::make_unique<TestDocument>(type_id); },
+      .open    = [type_id](const TestPayload& payload) -> std::unique_ptr<vn::appfw::Document> {
+          return std::make_unique<TestDocument>(type_id, payload.title.empty() ? vn::String(u8"用例文档") : payload.title);
+      },
       .refine  = [type_id](const TestPayload& payload) { return payload.type_id == vn::String(type_id) ? 1 : 0; },
     });
 }
 
 /**
- * @brief 打开一份文档（类型由载荷里的 id 决定）。
+ * @brief 打开一份文档（类型由载荷里的 id 决定，标题由载荷给出或保持默认）。
  */
-vn::appfw::Document* openDocument(vn::appfw::DocumentManager& documents, const char8_t* type_id)
+vn::appfw::Document* openDocument(vn::appfw::DocumentManager& documents, const char8_t* type_id,
+                                  const char8_t* title = nullptr)
 {
     TestPayload payload;
     payload.type_id = type_id;
+    if (title != nullptr) {
+        payload.title = title;
+    }
     return documents.open(&payload);
 }
 
@@ -604,6 +648,94 @@ TEST(DocumentViewTest, NoActiveDocumentMeansNoCommandTarget)
     EXPECT_EQ(host.currentView(), nullptr);
     EXPECT_EQ(book.destroyed, 0) << "下屏不是销毁";
     EXPECT_TRUE(vn::appfw::gui::resolveCommandTarget(&window).isEmpty());
+}
+
+TEST(DocumentViewTest, TheWindowTitleFollowsTheCurrentDocument)
+{
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(app, nullptr);
+    const vn::String application_name = app->appInfo().name;
+
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    ViewBook book;
+    ASSERT_TRUE(registerType(documents, kShownType));
+    ASSERT_TRUE(views.registerView(kShownType, [&book](vn::appfw::Document& document) { return std::make_unique<TestView>(document, book); }));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    EXPECT_EQ(window.windowTitle(), application_name) << "没有当前文档时窗口标题是应用名";
+    EXPECT_TRUE(window.documentTitle().empty());
+
+    vn::appfw::Document* first  = openDocument(documents, kShownType, u8"first.step");
+    vn::appfw::Document* second = openDocument(documents, kShownType, u8"second.step");
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+
+    ASSERT_TRUE(documents.setCurrent(first));
+    EXPECT_EQ(window.documentTitle(), vn::String(u8"first.step"));
+    EXPECT_EQ(window.windowTitle(), vn::String(u8"first.step — ") + application_name);
+
+    ASSERT_TRUE(documents.setCurrent(second));
+    EXPECT_EQ(window.documentTitle(), vn::String(u8"second.step"));
+    EXPECT_EQ(window.windowTitle(), vn::String(u8"second.step — ") + application_name);
+
+    ASSERT_TRUE(documents.setCurrent(nullptr));
+    EXPECT_EQ(window.windowTitle(), application_name) << "清除当前文档回到应用名";
+
+    ASSERT_TRUE(documents.setCurrent(first));
+    ASSERT_TRUE(documents.close(first).isClosed());
+    EXPECT_EQ(window.documentTitle(), vn::String(u8"second.step")) << "关闭当前文档后接替的标签成为当前文档";
+    ASSERT_TRUE(documents.close(second).isClosed());
+    EXPECT_EQ(window.windowTitle(), application_name) << "文档全部关闭后回到应用名";
+}
+
+TEST(DocumentViewTest, ASavedAsTitleChangeReachesTabsAndTheWindowTitle)
+{
+    auto* app = vn::appfw::Application::current();
+    ASSERT_NE(app, nullptr);
+    const vn::String application_name = app->appInfo().name;
+
+    vn::appfw::DocumentManager           documents;
+    vn::appfw::gui::DocumentViewRegistry views;
+    vn::appfw::gui::MainWindow           window;
+
+    auto* docks = window.dockPanelManager();
+    ASSERT_NE(docks, nullptr);
+
+    // A document whose title follows its source on save, the contract `markSaved()` states for a type.
+    vn::appfw::DocumentTypeRegistration registration;
+    registration.type_id = kSavingType;
+    registration.create  = [](const vn::appfw::CommandArguments&) { return std::make_unique<SavingDocument>(); };
+    registration.content = [](const vn::appfw::Document&) -> std::unique_ptr<vn::Object> { return std::make_unique<TestPayload>(); };
+    ASSERT_TRUE(documents.registerType(registration));
+
+    vn::appfw::DocumentFormatRegistration format;
+    format.type_id = kSavingType;
+    format.name    = u8"viewtest";
+    format.write   = [](const vn::Object&, const vn::appfw::DocumentSource&) { return true; };
+    ASSERT_TRUE(documents.registerFormat(format));
+
+    vn::appfw::gui::CentralDocumentHost host(documents, views, *docks);
+    vn::appfw::Document* const           document = documents.create(kSavingType);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(documents.setCurrent(document));
+    EXPECT_EQ(window.windowTitle(), vn::String(u8"Untitled — ") + application_name);
+
+    const std::filesystem::path path(u8"/tmp/renamed_by_save.viewtest");
+    ASSERT_TRUE(documents.saveAs(*document, vn::appfw::fileSource(path), u8"viewtest"));
+    EXPECT_EQ(document->title(), vn::String(u8"renamed_by_save.viewtest"));
+    EXPECT_EQ(window.documentTitle(), vn::String(u8"renamed_by_save.viewtest"));
+    EXPECT_EQ(window.windowTitle(), vn::String(u8"renamed_by_save.viewtest — ") + application_name);
+
+    auto* const strip = tabStrip(host);
+    ASSERT_NE(strip, nullptr);
+    ASSERT_EQ(strip->count(), 1);
+    EXPECT_EQ(strip->tabText(0), QStringLiteral("renamed_by_save.viewtest"));
 }
 
 TEST(DocumentViewTest, AViewWithTwoPanesAnswersForTheOneTheUserWorkedInLast)

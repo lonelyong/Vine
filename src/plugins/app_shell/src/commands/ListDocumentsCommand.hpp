@@ -14,7 +14,8 @@ namespace vn::app_shell
  * - The text counterpart of the document list in `show_document_types`: `switch_document` and `close_document`
  *   name a document, and a console caller needs a way to see which names exist and which one a bare command acts on.
  * - Each row carries its 1-based position in the manager's open order; `switch_document` resolves the same number, so
- *   a listed row is a copyable argument. The current document is marked with `*`; a dirty one carries `[modified]`.
+ *   a listed row is a copyable argument. The row also carries the document's `source` and file `path` (the path is
+ *   empty for a non-file source), so a listing and `current_document` answer the same document facts.
  * - `--filter` matches a document title or type id, case-insensitively; the number stays the full-set position, so a
  *   filtered row still names the document the switch command will select.
  */

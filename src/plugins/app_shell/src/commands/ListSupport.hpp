@@ -113,6 +113,63 @@ inline vn::appfw::CommandValue rowValue(std::initializer_list<vn::appfw::Command
 }
 
 /**
+ * @brief The one record shape a document row carries: its numbered identity, state, source and file path.
+ *
+ * @details
+ * - ONE DECLARATION for `list_documents` rows and the `current_document` record, so the console query and the listing
+ *   cannot state the same document two ways (`G1`).
+ * - `source` is the canonical `scheme:address` text; `path` is the file path when the source is a `file` source and
+ *   empty otherwise - the source stays medium-neutral while a file caller gets the path it asks for.
+ *
+ * @return The declared record shape, in field order.
+ */
+inline vn::appfw::CommandShape documentRowShape()
+{
+    using vn::appfw::CommandParameterKind;
+
+    return rowShape({ { u8"number", CommandParameterKind::Integer },
+                      { u8"title", CommandParameterKind::String },
+                      { u8"type_id", CommandParameterKind::String },
+                      { u8"current", CommandParameterKind::Integer },
+                      { u8"modified", CommandParameterKind::Integer },
+                      { u8"source", CommandParameterKind::String },
+                      { u8"path", CommandParameterKind::String } });
+}
+
+/**
+ * @brief The declared `rows` shape for a document listing: a list of documentRowShape() records.
+ *
+ * @return The declared list shape.
+ */
+inline vn::appfw::CommandShape documentRowsShape()
+{
+    return vn::appfw::CommandShape::list(documentRowShape());
+}
+
+/**
+ * @brief One document as a row value, in the order documentRowShape() declares.
+ *
+ * @param document   Document to summarize.
+ * @param index      Zero-based position in the manager's open set (the row carries @p index + 1).
+ * @param is_current Whether @p document is the manager's current document.
+ * @return The record value with the same fields the listing and current-document query declare.
+ */
+inline vn::appfw::CommandValue documentRowValue(const vn::appfw::Document& document, std::size_t index, bool is_current)
+{
+    const vn::appfw::DocumentSource source = document.source();
+    const vn::String               path =
+      vn::appfw::isFileSource(source) ? vn::String(vn::appfw::fileSourcePath(source).u8string()) : vn::String{};
+
+    return rowValue({ vn::appfw::CommandValue(static_cast<int>(index + 1)),
+                      vn::appfw::CommandValue(document.title()),
+                      vn::appfw::CommandValue(document.typeId()),
+                      vn::appfw::CommandValue(is_current ? 1 : 0),
+                      vn::appfw::CommandValue(document.isDirty() ? 1 : 0),
+                      vn::appfw::CommandValue(vn::appfw::sourceText(source)),
+                      vn::appfw::CommandValue(path) });
+}
+
+/**
  * @brief One document as a numbered entry: `1. Title (type id)`.
  *
  * @details

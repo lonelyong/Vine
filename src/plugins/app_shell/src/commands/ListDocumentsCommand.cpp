@@ -25,15 +25,7 @@ std::vector<vn::appfw::CommandParameterSet> ListDocumentsCommand::parameterSets(
 
 std::vector<vn::appfw::CommandOutput> ListDocumentsCommand::outputs() const
 {
-    using vn::appfw::CommandOutput;
-    using vn::appfw::CommandParameterKind;
-
-    return { CommandOutput{ .name  = u8"rows",
-                            .shape = detail::rowsShape({ { u8"number", CommandParameterKind::Integer },
-                                                         { u8"title", CommandParameterKind::String },
-                                                         { u8"type_id", CommandParameterKind::String },
-                                                         { u8"current", CommandParameterKind::Integer },
-                                                         { u8"modified", CommandParameterKind::Integer } }) } };
+    return { vn::appfw::CommandOutput{ .name = u8"rows", .shape = detail::documentRowsShape() } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -59,12 +51,8 @@ vn::async::Task<vn::appfw::CommandResult> ListDocumentsCommand::execute(vn::appf
         }
 
         // `number` is the 1-based number switch_document accepts; the row carries it, not the row's position, and the
-        // two flags are 1/0 facts - the host draws its own current/modified markers from them.
-        rows.push_back(detail::rowValue({ vn::appfw::CommandValue(static_cast<int>(number + 1)),
-                                          vn::appfw::CommandValue(document->title()),
-                                          vn::appfw::CommandValue(document->typeId()),
-                                          vn::appfw::CommandValue(document == current ? 1 : 0),
-                                          vn::appfw::CommandValue(document->isDirty() ? 1 : 0) }));
+        // flags and source/path facts come from the one row helper the current-document query also uses.
+        rows.push_back(detail::documentRowValue(*document, number, document == current));
     }
 
     const String message =

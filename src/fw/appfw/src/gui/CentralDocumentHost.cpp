@@ -515,9 +515,10 @@ struct CentralDocumentHost::Impl : public ControlData {
     }
 
     /**
-     * @brief Keeps every surface that shows a title in step with the document: the tab text and a floating window's bar.
+     * @brief Keeps every surface that shows a document title in step with the document: the tab text, a floating
+     *        window's bar and the main window title of the current document.
      */
-    void syncTabTitles()
+    void syncTitles()
     {
         for (std::size_t i = 0; i < entries.size(); ++i) {
             Entry& entry = entries[i];
@@ -535,6 +536,14 @@ struct CentralDocumentHost::Impl : public ControlData {
             if (entry.window != nullptr) {
                 entry.window->setTitle(title);
             }
+        }
+
+        if (docks == nullptr) {
+            return;
+        }
+        if (auto* window = docks->window(); window != nullptr) {
+            const vn::appfw::Document* const current = documents != nullptr ? documents->current() : nullptr;
+            window->setDocumentTitle(current != nullptr ? current->title() : vn::String{});
         }
     }
 
@@ -746,6 +755,10 @@ CentralDocumentHost::CentralDocumentHost(vn::appfw::DocumentManager& documents, 
     // `current_changed` drives the screen and the strip: selecting a document shows it and selects its tab.
     d->connections.push_back(documents.current_changed.connect([this](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs&) { syncToCurrentDocument(); }));
 
+    // A save-as may change the document's title (a type that follows its source in markSaved()): the tab, a floating
+    // window and the main window re-read it from the same single source as every other title surface.
+    d->connections.push_back(documents.saved_as.connect([this](vn::appfw::DocumentManager&, vn::appfw::DocumentEventArgs&) { dptr()->syncTitles(); }));
+
     // `closed` is where the view and the tab of that document go: one view per instance means it dies with it. The
     // replacement selection belongs to removing the tab (see Impl::removeTab): a QTabBar cannot render "nothing is
     // selected", so the tab that takes the closed one's place is REQUESTED as current and the manager decides.
@@ -789,6 +802,7 @@ CentralDocumentHost::~CentralDocumentHost()
     // the shell's area with it.
     if (d->docks != nullptr) {
         if (auto* window = d->docks->window(); window != nullptr) {
+            window->setDocumentTitle(vn::String{});
             window->adoptDocumentHost(nullptr);
         }
     }
@@ -813,7 +827,7 @@ void CentralDocumentHost::syncToCurrentDocument()
     vn::appfw::Document* const document = d->documents != nullptr ? d->documents->current() : nullptr;
 
     d->syncTabSelection(document);
-    d->syncTabTitles();
+    d->syncTitles();
 
     DocumentView* const view = document != nullptr ? obtainView(*document) : nullptr;
 

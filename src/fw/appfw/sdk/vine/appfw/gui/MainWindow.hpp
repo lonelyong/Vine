@@ -40,6 +40,30 @@ class VN_APPFW_API MainWindow : public Window {
     rptr<DockPanelManager> dockPanelManager() const;
 
     /**
+     * @brief Sets the title of the document this window presents, or clears it.
+     *
+     * @details
+     * - The window title is the application name when no document title is set, and `<document title> — <application
+     *   name>` when one is. The application name is `Application::appInfo().name`, the same fact the about content
+     *   reads (`appfw-app-info.md` 2.4).
+     * - The framework's default document host calls this from `DocumentManager::current()` on `current_changed` and
+     *   `saved_as`, so opening, switching and closing a document keep the title in step without product code
+     *   (`appfw-document-model.md` 2.14).
+     * - A custom host that presents documents sets it from the document it shows; an empty title restores the
+     *   application name.
+     *
+     * @param title Document title to show; empty restores the application title.
+     */
+    void setDocumentTitle(const String& title);
+
+    /**
+     * @brief Returns the document title this window presents.
+     *
+     * @return The title set by setDocumentTitle(); empty when no document title is set.
+     */
+    String documentTitle() const;
+
+    /**
      * @brief Returns the document host this window presents its documents in, or nullptr before one has installed.
      *
      * @details

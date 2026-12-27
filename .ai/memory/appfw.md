@@ -1,6 +1,6 @@
 # appfw notes (`src/fw/appfw`)
 
-> **Last verified**: 2026-12-24.
+> **Last verified**: 2026-12-27.
 > The current design is split by module across the appfw pages under `.ai/design/`; this file holds only
 > the cross-module rules a working session must recall immediately.
 > History, rejected options and round-by-round review records are in git; open items are in
@@ -993,6 +993,21 @@ own content plugins (`plugins/<short_name>/`); plugins every product loads stay 
 - No plugin ABI bump: a signal member's NAME is source-level; its layout is unchanged, so an existing binary keeps the
   offset, but every plugin is rebuilt to compile the new spelling. `CommandManager`/`DocumentManager`/`DockPanel`/
   `ConsolePanel`/`RibbonComboBox`/`ProgressPresenter` are the renamed declarations.
+
+## Window title and document rows (2026-12-27)
+
+- The main window title is composed by `MainWindow` from `Application::appInfo().name` and the presented document
+  title (`MainWindow::setDocumentTitle()` / `documentTitle()`); `CentralDocumentHost::Impl::syncTitles()` is the only
+  caller, updating tabs, floating windows and the main window title on construction, `current_changed` and
+  `saved_as`. Empty restores the application name; a custom host sets it itself. New non-virtual methods only, so no
+  plugin ABI bump (still 52u).
+- `current_document` and `list_documents` share `documentRowShape()` / `documentRowValue()` in
+  `src/plugins/app_shell/src/commands/ListSupport.hpp`; rows carry `source` (`sourceText()`) and `path`
+  (`fileSourcePath()` only for a `file` source, empty otherwise).
+- Witnesses: `DocumentViewTest.TheWindowTitleFollowsTheCurrentDocument`,
+  `DocumentViewTest.ASavedAsTitleChangeReachesTabsAndTheWindowTitle`,
+  `MainWindowTest.TheWindowTitleComposesTheApplicationNameAndTheDocumentTitle`,
+  `CliApplicationTest.CurrentDocumentReportsTheFilePathForAFileSource`.
 
 ## Contracts and one-fact answers (2026-12-14)
 

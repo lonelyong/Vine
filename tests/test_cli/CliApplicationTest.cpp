@@ -250,7 +250,8 @@ class TestDocument final : public fw::Document
  * @param save_calls    Counts the format's write calls; must outlive the application.
  * @return true when the type was registered and a document was created and selected.
  */
-bool installTestDocument(fw::Application& app, bool has_source, bool save_succeeds, bool dirty, int& save_calls)
+bool installTestDocument(fw::Application& app, bool has_source, bool save_succeeds, bool dirty, int& save_calls,
+                         const fw::DocumentSource& source = fw::DocumentSource{ String(u8"test"), String(u8"memory") })
 {
     fw::DocumentManager* const  documents = app.documentManager();
     fw::DocumentTypeRegistration registration;
@@ -286,7 +287,7 @@ bool installTestDocument(fw::Application& app, bool has_source, bool save_succee
     }
 
     fw::Document* const document =
-      has_source ? documents->openFormat(u8"test_document", u8"test", fw::DocumentSource{ u8"test", u8"memory" })
+      has_source ? documents->openFormat(u8"test_document", u8"test", source)
                  : documents->create(u8"test_document");
     return document != nullptr && documents->setCurrent(document);
 }
@@ -615,6 +616,29 @@ TEST(CliApplicationTest, AJsonRunAnswersNoCurrentDocumentAsAnAbsentValue)
     EXPECT_EQ(row.value("type_id").toString(), QStringLiteral("test_document"));
     EXPECT_EQ(row.value("current").toInt(), 1);
     EXPECT_TRUE(row.contains("modified")) << "the row carries the same fields list_documents rows do";
+    EXPECT_EQ(row.value("source").toString(), QStringLiteral("test:memory"));
+    EXPECT_TRUE(row.contains("path")) << "a non-file source has no file path";
+    EXPECT_EQ(row.value("path").toString(), QString());
+}
+
+TEST(CliApplicationTest, CurrentDocumentReportsTheFilePathForAFileSource)
+{
+    QStandardPaths::setTestModeEnabled(true);
+
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "current_document_source.viewtest";
+    int                         save_calls = 0;
+    const RunOutcome            outcome =
+      runCli({ "--no-config", "exec", "--format", "json", "current_document" }, [&save_calls, &file](fw::Application& app) {
+          ASSERT_TRUE(installTestDocument(app, /*has_source=*/true, /*save_succeeds=*/true, /*dirty=*/false, save_calls,
+                                          fw::fileSource(file)));
+      });
+    ASSERT_EQ(outcome.code, static_cast<int>(fw::CliExitCode::Success));
+
+    const QJsonArray outputs = parseJson(outcome.out).value("outputs").toArray();
+    ASSERT_EQ(outputs.size(), 1);
+    const QJsonObject row = outputs.at(0).toObject().value("value").toObject();
+    EXPECT_EQ(row.value("source").toString(), QString::fromStdString(fw::sourceText(fw::fileSource(file)).as_std_str()));
+    EXPECT_EQ(row.value("path").toString(), QString::fromStdString(vn::String(file.u8string()).as_std_str()));
 }
 
 TEST(CliApplicationTest, ListDocumentsReportsTheCurrentDocument)
@@ -630,8 +654,11 @@ TEST(CliApplicationTest, ListDocumentsReportsTheCurrentDocument)
     // One row per open document, in the declared columns: the number switch_document accepts, the title, the type id
     // and the two flags - no hand-drawn `*` marker, because the host owns the drawing now.
     EXPECT_NE(outcome.out.find("NUMBER  TITLE"), std::string::npos) << "the headers are the declared field names";
+    EXPECT_NE(outcome.out.find("SOURCE"), std::string::npos) << "the row carries the source and path columns";
+    EXPECT_NE(outcome.out.find("PATH"), std::string::npos);
     EXPECT_NE(outcome.out.find("Test document"), std::string::npos);
     EXPECT_NE(outcome.out.find("test_document"), std::string::npos);
+    EXPECT_NE(outcome.out.find("test:memory"), std::string::npos);
     EXPECT_EQ(outcome.out.find("1. Test document"), std::string::npos) << "the listing is a table, not numbered prose";
 }
 
@@ -649,6 +676,8 @@ TEST(CliApplicationTest, CurrentDocumentReportsTheNumberedCurrentOne)
     EXPECT_NE(with_one.out.find("  number: 1"), std::string::npos) << "the number switch_document accepts";
     EXPECT_NE(with_one.out.find("  title: Test document"), std::string::npos);
     EXPECT_NE(with_one.out.find("  type_id: test_document"), std::string::npos);
+    EXPECT_NE(with_one.out.find("  source: test:memory"), std::string::npos) << "the current document's source";
+    EXPECT_NE(with_one.out.find("  path:"), std::string::npos) << "the path field is declared even when it is empty";
 
     const RunOutcome none = runCli({ "--no-config", "exec", "current_document" });
     EXPECT_EQ(none.code, static_cast<int>(fw::CliExitCode::Success));

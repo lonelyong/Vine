@@ -17,16 +17,8 @@ VN_OBJECT_META_IMPL(CurrentDocumentCommand, vn::appfw::Command)
 
 std::vector<vn::appfw::CommandOutput> CurrentDocumentCommand::outputs() const
 {
-    using vn::appfw::CommandOutput;
-    using vn::appfw::CommandParameterKind;
-
     // The SAME record shape list_documents rows use, so a caller reads the current document as one of those rows.
-    return { CommandOutput{ .name  = u8"document",
-                            .shape = detail::rowShape({ { u8"number", CommandParameterKind::Integer },
-                                                        { u8"title", CommandParameterKind::String },
-                                                        { u8"type_id", CommandParameterKind::String },
-                                                        { u8"current", CommandParameterKind::Integer },
-                                                        { u8"modified", CommandParameterKind::Integer } }) } };
+    return { vn::appfw::CommandOutput{ .name = u8"document", .shape = detail::documentRowShape() } };
 }
 
 vn::async::Task<vn::appfw::CommandResult> CurrentDocumentCommand::execute(vn::appfw::CommandExecutionContext* context)
@@ -51,12 +43,7 @@ vn::async::Task<vn::appfw::CommandResult> CurrentDocumentCommand::execute(vn::ap
     for (const vn::appfw::Document* document : dm->documents()) {
         if (document == current) {
             vn::appfw::CommandResult result(vn::appfw::CommandStatus::Success);
-            result.setOutput(u8"document",
-                             detail::rowValue({ vn::appfw::CommandValue(static_cast<int>(index + 1)),
-                                                 vn::appfw::CommandValue(document->title()),
-                                                 vn::appfw::CommandValue(document->typeId()),
-                                                 vn::appfw::CommandValue(1),
-                                                 vn::appfw::CommandValue(document->isDirty() ? 1 : 0) }));
+            result.setOutput(u8"document", detail::documentRowValue(*document, index, true));
             co_return result;
         }
         ++index;

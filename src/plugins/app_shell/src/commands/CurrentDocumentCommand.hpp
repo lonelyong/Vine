@@ -13,7 +13,8 @@ namespace vn::app_shell
  * @brief Prints the current document as the same numbered row `list_documents` shows.
  *
  * @details
- * - "Which document is current" is the fact a command without a target acts on; this is the console query for it.
+ * - "Which document is current" is the fact a command without a target acts on; this is the console query for it,
+ *   including the current document's source and file path.
  * - The row carries the list's number, so its answer can be passed straight to `switch_document <number>`.
  * - No document selected answers `No document is current` and succeeds: an empty selection is a legal state, not a
  *   failure.

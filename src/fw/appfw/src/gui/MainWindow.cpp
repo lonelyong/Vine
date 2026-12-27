@@ -38,8 +38,33 @@ struct MainWindow::Impl : public WindowData {
     std::unique_ptr<DockPanelManager> dock_panel_mgr;
     std::unique_ptr<Backstage>        backstage;
 
+    /// The host's application name; the title falls back to it when no document is presented.
+    String application_title;
+
+    /// The title of the document currently presented; empty means no document.
+    String document_title;
+
     /// The document host that installed itself into this window's central area; borrowed, null until it does.
     CentralDocumentHost* central_host = nullptr;
+
+    /**
+     * @brief Applies the composed title to the native window: the document title beside the application name, or the
+     *        application name alone when no document is presented.
+     *
+     * @param window The window whose native title is updated.
+     */
+    void applyTitle(MainWindow& window) const
+    {
+        String title = document_title;
+        if (title.empty()) {
+            title = application_title;
+        }
+        else if (!application_title.empty()) {
+            title += u8" — ";
+            title += application_title;
+        }
+        window.setWindowTitle(title);
+    }
 
     ~Impl();
 };
@@ -96,15 +121,16 @@ MainWindow::MainWindow()
     dptr()->dock_panel_mgr = std::make_unique<DockPanelManager>();
     dptr()->dock_panel_mgr->setWindow(this);
 
-    // The title is the application's, not the framework's: it is the name the host declared in AppConfig, which
+    // The base title is the application's, not the framework's: it is the name the host declared in AppConfig, which
     // Application::appInfo() carries, so the title bar and the about content cannot disagree. A window built without
-    // an application keeps the framework name.
+    // an application keeps the framework name. The document host adds the current document's title on top of it.
     if (const auto* application = Application::current(); application != nullptr && !application->appInfo().name.empty()) {
-        impl<itype>()->setWindowTitle(vn::appfw::detail::toQString(application->appInfo().name));
+        dptr()->application_title = application->appInfo().name;
     }
     else {
-        impl<itype>()->setWindowTitle(QStringLiteral("Vine"));
+        dptr()->application_title = u8"Vine";
     }
+    dptr()->applyTitle(*this);
     impl<itype>()->setMinimumSize(QSize(800, 600));
     // The opening size is STATED, not inherited from the dock layout. Without an explicit size Qt sizes
     // the first show from the layout's size hint, which follows the dock contents: a start whose console
@@ -163,6 +189,20 @@ rptr<StatusBar> MainWindow::statusBar() const
 rptr<DockPanelManager> MainWindow::dockPanelManager() const
 {
     return dptr()->dock_panel_mgr.get();
+}
+
+void MainWindow::setDocumentTitle(const String& title)
+{
+    if (dptr()->document_title == title) {
+        return;
+    }
+    dptr()->document_title = title;
+    dptr()->applyTitle(*this);
+}
+
+String MainWindow::documentTitle() const
+{
+    return dptr()->document_title;
 }
 
 rptr<CentralDocumentHost> MainWindow::centralDocumentHost() const

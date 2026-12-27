@@ -1,7 +1,7 @@
 # appfw's document model
 
-> **Status**: current (the document-format registry 2.12 / F10 landed 2026-12-22; the save-as origin event and dispatch lifetime revised 2026-12-24 as plugin ABI 51u)
-> **Last verified**: 2026-12-24
+> **Status**: current (the document-format registry 2.12 / F10 landed 2026-12-22; the save-as origin event and dispatch lifetime revised 2026-12-24 as plugin ABI 51u; the current-document window title and source/path command fields landed 2026-12-27)
+> **Last verified**: 2026-12-27
 > **Scope**: document identity and lifetime, document source and storage media, document formats, opening and saving, type metadata, the view layer and the central client area.
 > **Sources**: `Document.hpp`, `DocumentManager.hpp`, `DocumentView.hpp`, `UserIO.hpp`, `CommandDeclaration.hpp`, `tests/test_appfw` / `tests/test_gui`.
 > **Backlog**: none (open items are in `../backlog/`)
@@ -452,6 +452,30 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
   the document finds it gone. The deferral queue is drained at the outermost dispatch; a close from a destructor or a
   handler invoked outside dispatch is not deferred.
 
+### 2.14 The window title is the current document's title beside the application name (G1, G4, G12)
+
+- **What**: `MainWindow` owns the composition rule: its title is `Application::appInfo().name` when no document title
+  is set, and `<document title> — <application name>` when one is (`MainWindow::setDocumentTitle()` /
+  `MainWindow::documentTitle()`). `CentralDocumentHost` derives the presented title from
+  `DocumentManager::current()->title()` in its one sync path (`current_changed`, construction, `setFloating`) and
+  re-reads it on `saved_as`, so opening, switching, closing and a title that follows a save-as update the main
+  window title without product code. Tabs and floating windows re-read the same `Document::title()` source; the
+  document type remains the one owner of "what this document is called" (file name for a file-opened document,
+  document name for a created one). The document model keeps the medium-neutral `source()` as the location fact;
+  a consumer that needs a file path derives it with `fileSourcePath()` (`2.8`), never a second path field on
+  `Document`.
+- **Why**: the title bar, the tab strip and a floating window are three presentations of one document identity; if
+  each derived a name, one would show a stale path or a product-specific label (`G1`, `G12`). The application name
+  stays the one `appInfo().name` fact (`appfw-app-info.md` 2.4), and the document title stays the type's
+  `Document::title()` (`G4`). The host already owns the current-document derivation loop, so moving the title into
+  the same sync keeps it in step with the selected tab and the shown view.
+- **Boundary**: `MainWindow` formats the title and owns no document knowledge; `CentralDocumentHost` selects the
+  current document and calls the window setter, never composing display text itself. A custom document host sets
+  the document title itself, and an empty title restores the application name. The title shows no side facts such
+  as the dirty flag; those stay in the document's own surfaces until a consumer states their presentation. The
+  title is re-read on `current_changed` and `saved_as` only: a type whose title changes for another reason
+  announces it through no framework event yet (`G8`).
+
 ## 3. Features
 
 ### 3.1 Feature index
@@ -462,7 +486,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | F2 | Type registration | `registerType()` states a type's identity, creation declaration and optional content callback (document -> payload); a duplicate or an invalid declaration is refused; the open door and the save facts come from the formats (F10) | landed |
 | F3 | Opening | `open(payload)` routes by the payload's C++ type | landed |
 | F4 | Saving | `DocumentManager::save()` writes the document back through its recorded format at its recorded source | landed (F10) |
-| F5 | The view layer | `DocumentView` + the registry + the central host (tab bar, floating windows) | landed |
+| F5 | The view layer | `DocumentView` + the registry + the central host (tab bar, floating windows, current-document window title) | landed |
 | F6 | Type metadata / panel | `DocumentTypeInfo` is the registered type's fact snapshot; opener facts come from `DocumentManager::openers()`; `DocumentManagerDialog` lists both | landed |
 | F7 | Content document | `ContentDocument`: dirty flag + `changed` + `commitChange` / `adoptContent` (+ the `markSaved()` override with F10) for an in-memory editable type | landed |
 | F8 | Saving as | `save_document_as` offers the type's writable file formats as the dialog's named type list, resolves the picked path's suffix to a writable format and calls `saveAs()`, which records source + format only on success | landed (F10) |
@@ -528,7 +552,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 
 - **Behaviour**: `gui::DocumentView` (a thin `Control` wrapper + `document()` + `content()` + `activate()` / `deactivate()`); `DocumentViewRegistry` (type_id → factory, one per type); `gui::CentralDocumentHost`.
   The host gives each open document one tab (order = the order of opening or dragging, and the bar is hidden when there is only one); `setFloating()` moves the page widget into a top-level window of its own, and `setFloating(..., false)` takes it back.
-  **The three places that show something have one source**: `DocumentManager::current()` ⇒ the selected tab / the central content / the view that is `activate()`d, all derived in one place, `syncToCurrentDocument()`. The central area is either the current document's page or an explanation page (no current document / the current document is in its own window / the type has no view), and it never shows a non-current document's page. The tab's context menu offers float / dock / close, and all three are only requests to the manager.
+  **The places that show something have one source**: `DocumentManager::current()` ⇒ the selected tab / the central content / the view that is `activate()`d / the main window title `<document title> — <application name>`, all derived in one place, `syncToCurrentDocument()`, and the titles re-read on `saved_as`. The central area is either the current document's page or an explanation page (no current document / the current document is in its own window / the type has no view), and it never shows a non-current document's page. The tab's context menu offers float / dock / close, and all three are only requests to the manager.
   After the current document closes, the host requests the successor tab in `closed` (a non-empty `QTabBar` cannot express "nothing selected", so this is the only way to keep the two in step).
   The host ADOPTS its window when it installs into that window's central slot, so `MainWindow::centralDocumentHost()` answers the host itself (nil before adoption) instead of casting the docking layout at every call site (`2.7`).
   A page that moves between the tab stack and its floating window is detached while hidden (`6.7` below): Qt hides a
@@ -744,7 +768,8 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | --- | --- | --- |
 | `DocumentView` | `document()` / `content()` / `activate()` / `deactivate()` | instantiated per document |
 | `DocumentViewRegistry` | type_id → factory | a duplicate / empty id / empty factory is refused |
-| `CentralDocumentHost` | the central page container + the tab bar | one current, three places agreeing; the contract is in the header |
+| `CentralDocumentHost` | the central page container + the tab bar | one current, tab / central content / active view / window title agreeing; the contract is in the header |
+| `MainWindow::setDocumentTitle()` / `documentTitle()` | sets the document title this window presents, or clears it; the title is `<document title> — <application name>`, or the application name alone | non-virtual, source-compatible addition (`2.14`); `CentralDocumentHost` sets it from the current document |
 | `MainWindow::centralDocumentHost()` | the host that adopted this window when it installed its central area, or null before | the one answer to "which host presents this window's documents"; `GuiApplication::centralDocumentHost()` answers the host the application built (the same object once installed), not the window's current state |
 | `documentCount()` / `documentAt(i)` | a projection of the open set (one tab per document) | order = the order after opening or dragging |
 | `isFloating(doc)` / `setFloating(doc, bool)` | float into its own top-level window / dock back into the central area | not docking: the window has no dock target |
@@ -948,7 +973,7 @@ One criterion: an app that only opens table documents should not pay for 3D; a m
 | T2 | type registration / duplicate / empty; creation validation | `tests/test_appfw/DocumentTest.cpp` (registration, duplicate and creation cases) |
 | T3 | opener selection / no copy | `AnOpenerBuildsADocumentFromAPayload…`, `TheFrameworkDoesNotCopyAPayload` |
 | T4 | saving / source | `DocumentTest.ADocumentWithoutAFormatCannotBeSaved`, `DocumentTest.ASaveAsRecordsTheNewSourceAndThenSaveWritesThere`, `DocumentTest.AFailedSaveAsKeepsTheSourceItAlreadyHad`, `DocumentTest.ASuccessfulSaveAsAnnouncesItsEstablishedOrigin`, `DocumentTest.ATypeWithNoSaveFormatOffersNothingToSaveAs` |
-| T5 | the view layer / the central host | `tests/test_gui/DocumentViewTest.cpp` (17 cases) |
+| T5 | the view layer / the central host / the current-document window title | `tests/test_gui/DocumentViewTest.cpp` (including `TheWindowTitleFollowsTheCurrentDocument`, `ASavedAsTitleChangeReachesTabsAndTheWindowTitle`), `MainWindowTest.TheWindowTitleComposesTheApplicationNameAndTheDocumentTitle` |
 | T6 | the type metadata panel | `DocumentManagerDialogTest` |
 | T7 | a content document: clean start, one commit = dirty + one announcement, adoption = clean + one announcement, a save = clean + silence | `tests/test_appfw/ContentDocumentTest.cpp` |
 | T8 | saving as a new source, a refused save-as, the `saved_as` event and the recent entry it feeds, the file suffix hints, the `can_save` capability and the file-source spelling | `DocumentTest.ASaveAsRecordsTheNewSourceAndThenSaveWritesThere`, `DocumentTest.AFailedSaveAsKeepsTheSourceItAlreadyHad`, `DocumentTest.ASuccessfulSaveAsAnnouncesItsEstablishedOrigin`, `DocumentTest.ATypeWithNoSaveFormatOffersNothingToSaveAs`, `DocumentFormatTest.SaveFactsFollowTheFormats`, `RecentDocumentsTest.ASuccessfulSaveAsIsRecordedFromTheManagerEvent`, `CliApplicationTest.SaveDocumentAsWithoutASaveFormatIsNotApplicable`, `CliApplicationTest.SaveDocumentAsIsCancelledWhenNoFileIsChosen` |
@@ -1026,6 +1051,13 @@ the named-format `openFilters(documents, type_id, format)`; and `create()` names
 
 `DocumentSource` is a value type; a save names no path or stream (`2.6`); new code uses the interface of §4.
 `fileSource()` / `fileSourcePath()` name the `file` scheme's one spelling.
+
+The current-document window-title revision (2026-12-27) is source-compatible and keeps
+`VN_APPFW_PLUGIN_ABI_VERSION` 52u: it adds the non-virtual `MainWindow::setDocumentTitle()` / `documentTitle()`
+and has `CentralDocumentHost` derive the title from `Document::title()` on construction, `current_changed` and
+`saved_as`; no class layout or vtable changes. The shell's document rows add `source` and file `path` fields in
+`app-vntest-cli.md` (`documentRowShape()` / `documentRowValue()`), which is a command output schema change, not a
+plugin ABI change.
 
 The source-facts refactor changes the `DocumentTypeRegistration` and `DocumentTypeInfo` layouts, adds
 `DocumentOpenerInfo` / `DocumentManager::openers()`, `sourceText()` / `sourceFromText()`,

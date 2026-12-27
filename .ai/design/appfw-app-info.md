@@ -56,8 +56,8 @@ One declaration, one owner, and several consumers that only read. The applicatio
 
 ### 2.4 The title and the about page read the same thing (G6)
 
-- What it is: `MainWindow`'s title comes from `Application::appInfo().name` (falling back to the framework name when there is no application).
-- Why: the title bar and the about page each writing their own name is the commonest source of inconsistency; one value makes them impossible to diverge.
+- What it is: `MainWindow`'s application title comes from `Application::appInfo().name` (falling back to the framework name when there is no application); the document host composes the current document's title beside it, and no document falls back to the application name alone (`appfw-document-model.md` 2.14).
+- Why: the title bar and the about page each writing their own name is the commonest source of inconsistency; one value makes them impossible to diverge. A presented document adds its own `Document::title()` without a second application name.
 
 ## 3. Features
 
@@ -68,7 +68,7 @@ One declaration, one owner, and several consumers that only read. The applicatio
 | F1 | Application information | `AppInfo` + `AppConfig::info` + `Application::appInfo()` | landed |
 | F2 | The about panel | `AboutPanel::setAppInfo()`; reads the application info by default | landed |
 | F3 | The about dialog | `AboutDialog`, a thin shell around the same panel | landed |
-| F4 | The window title | takes `appInfo().name` | landed |
+| F4 | The window title | takes `appInfo().name` as the application title and lets the document host add the current document title | landed |
 | F5 | The version comes from the build system | `project()` → a generated header | not done, see the backlog |
 | F6 | The manifest file / generated third-party credits | `appinfo.json` → generated at build time | not done, see the backlog |
 
@@ -88,8 +88,8 @@ One declaration, one owner, and several consumers that only read. The applicatio
 
 ### 3.1.3 F4 The window title
 
-- **Behaviour**: `MainWindow`'s title = `appInfo().name`; `"Vine"` when there is no application.
-- **Constraints** (C3): the title reads the application info only, never a plugin or the window itself.
+- **Behaviour**: `MainWindow`'s title = `appInfo().name` when no document is presented, and `<document title> — <appInfo().name>` when the document host sets a current document title; `"Vine"` when there is no application.
+- **Constraints** (C3): the application half of the title reads `Application::appInfo()` only, never a plugin or the window itself; the document half reads `Document::title()` through the document host, which never invents a name.
 
 ## 4. Public Interface
 
@@ -115,7 +115,7 @@ One declaration, one owner, and several consumers that only read. The applicatio
 
 - C1: `AppInfo` is pure data, with no Qt type and no I/O.
 - C2: about content is coloured only through `palette(...)` roles, so it follows the light and dark themes.
-- C3: the window title reads `Application::appInfo()` only, never a plugin or the window itself.
+- C3: the application half of the window title reads `Application::appInfo()` only, never a plugin or the window itself; the document half is the current document's `Document::title()`.
 
 ### 5.2 Requirements (R#)
 
@@ -162,7 +162,7 @@ One declaration, one owner, and several consumers that only read. The applicatio
 ### 9.1 Current status
 
 F1–F4 are landed: `app_shell`'s "about" page is `setBody(AboutPanel)`, the `about` command opens that page (falling back to the dialog when there is no Backstage),
-and `MainWindow`'s title takes `appInfo().name`.
+and `MainWindow`'s application title takes `appInfo().name`, with the document host composing the current document title beside it.
 
 ### 9.2 Known gaps / backlog
 

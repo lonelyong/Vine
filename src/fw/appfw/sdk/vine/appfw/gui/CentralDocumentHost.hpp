@@ -43,7 +43,9 @@ class DockPanelManager;
  *   - the tab strip selects the current document's tab;
  *   - the central area shows the current document's page, or a message page that says why it cannot (no current
  *     document, the current document is floating in its own window, or its type has no view);
- *   - the current document's view is the one whose activate() is in effect (see DocumentView).
+ *   - the current document's view is the one whose activate() is in effect (see DocumentView);
+ *   - the window title presents the current document's title beside the application name (or the application name
+ *     alone when no document is current); `saved_as` re-reads titles for a document whose title follows its source.
  * Because the central area never shows a document that is not current, the tab highlight, the visible page and the
  * command target (`resolveCommandTarget()`) always agree.
  *
