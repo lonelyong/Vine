@@ -631,7 +631,8 @@ flowchart LR
 ### 2.39 Two pages, two subjects: the shell RENDERS, the product shows the WINDOW (G1, G12)
 
 - **What**: the shell's `vine.tab.render` page is the RENDER page - `Pipeline` (Forward / Deferred) and `Features` (the
-  shading modes, Shadows, Anti-aliasing) - and its title says so (`Render`). The product's panel toggles - one
+  shading modes, then Backface culling, Shadows and Anti-aliasing as independent switches) - and its title says so
+  (`Render`). The product's panel toggles - one
   checked toggle per product dock, grouped by the subject each panel shows (`2.26`) - live on a page of their own,
   `robotstudio.tab.view`, titled `View` (视图) and placed after the editing tab.
 - **Why**: both pages answer "what do I see", at two different levels - rendering decides how the picture is MADE, a dock
