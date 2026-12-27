@@ -8,6 +8,7 @@
 #include <vine/brep/Tessellation.hpp>
 #include <vine/models/Array.hpp>
 #include <vine/models/BrepShape.hpp>
+#include <vine/progress/ProgressRange.hpp>
 
 VN_BREP_NS_BEGIN
 
@@ -40,11 +41,13 @@ struct FaceTriangulation {
  *   meshing; a failure in one task marks the run failed, stops tasks that have not started and returns an empty
  *   vector once every running task has drained.
  *
- * @param shape   The solid to triangulate.
- * @param options Deflection, angular tolerance and whether normals are produced.
- * @return One block per face with triangles, or an empty vector when nothing was produced.
+ * @param shape    The solid to triangulate.
+ * @param options  Deflection, angular tolerance and whether normals are produced.
+ * @param progress Caller-owned progress portion for the mesher and extraction; empty = unobserved.
+ * @return One block per face with triangles, or an empty vector when nothing was produced or the run was cancelled.
  */
-std::vector<FaceTriangulation> tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& options);
+std::vector<FaceTriangulation> tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& options,
+                                               vn::progress::ProgressRange progress = {});
 
 } // namespace detail
 

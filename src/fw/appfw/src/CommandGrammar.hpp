@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include <vine/String.hpp>
@@ -442,6 +443,76 @@ struct AssembledCall
  * @return The canonical record, or the missing-parameter sentence with `canonical` left empty.
  */
 VN_APPFW_API AssembledCall assembleCall(const CommandParameterSet& declaration, std::span<const ProvidedArgument> provided);
+
+
+/**
+ * @brief What one invocation's token validation produced.
+ *
+ * @details
+ * - `ok` is true when the tokens fit the declaration; `canonical` then carries the converted values and defaults in
+ *   declaration order.
+ * - When `ok` is false, `problem` is the bare refusal sentence; each surface appends the usage it renders for its
+ *   subject (`CommandManager` for a command, the CLI runner for a declared action). `missing_required` and `set_index`
+ *   let the interactive dispatch ask for what the text entry can still supply.
+ */
+struct VN_APPFW_API DeclarationValidation
+{
+    /// Whether the invocation fits the declaration.
+    bool ok{ true };
+
+    /// The canonical arguments (valid only when ok).
+    CommandArguments canonical;
+
+    /// Set the call selected, or -1 when none could be selected.
+    int set_index{ -1 };
+
+    /// Required parameters the call did not provide, in declaration order (the text entry asks for them).
+    std::vector<String> missing_required;
+
+    /// Candidate discriminants when `set_index` is -1.
+    std::vector<String> set_names;
+
+    /// Bare problem sentence (valid only when !ok); the caller appends its generated usage.
+    String problem;
+};
+
+/**
+ * @brief Validates one invocation against a declaration: the ONE function every token/typed carrier goes through.
+ *
+ * @details
+ * - Selects the parameter set (an explicit discriminant, then the default set, then the only set).
+ * - Reads the words the token list spells through CommandArgumentReading - named tokens (`--name value`,
+ *   `--name=value`, `-s value`), positional tokens and `--` - converts each value, fills defaults and refuses whatever
+ *   remains invalid.
+ * - A typed call (`CommandArguments::fromValues()`) skips the token grammar; its values are checked through the same
+ *   checkArguments() rule.
+ *
+ * @param command_name Name used in the set-selection wording when several sets need a discriminant.
+ * @param sets         Declaration to validate against; must not be empty.
+ * @param input        What the entry point carried.
+ * @return The outcome; canonical arguments when ok, a bare problem otherwise.
+ */
+VN_APPFW_API DeclarationValidation validateInvocation(const String&                     command_name,
+                                                      std::span<const CommandParameterSet> sets,
+                                                      const CommandArguments&            input);
+
+/**
+ * @brief Checks a command/action output declaration: the static half of a result contract.
+ *
+ * @param outputs Declaration to check.
+ * @return What is wrong, or an empty string when the declaration is valid.
+ */
+VN_APPFW_API String outputDeclarationProblem(std::span<const CommandOutput> outputs);
+
+/**
+ * @brief Checks one run's result against the declared outputs.
+ *
+ * @param declared Outputs the declaration states.
+ * @param produced Values the result carries.
+ * @return What is wrong, or an empty string when declaration and result agree.
+ */
+VN_APPFW_API String outputsProblem(std::span<const CommandOutput> declared,
+                                   std::span<const std::pair<String, CommandValue>> produced);
 
 } // namespace detail
 

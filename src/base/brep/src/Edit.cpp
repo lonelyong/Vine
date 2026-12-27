@@ -1,6 +1,7 @@
 #include <vine/brep/Edit.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -11,11 +12,19 @@
 #include <vector>
 
 #include <vine/Format.hpp>
+#include <vine/progress/ProgressScope.hpp>
 
 #if defined(VN_BREP_HAS_OCCT)
+#    include <BRepAdaptor_Surface.hxx>
+#    include <BRepFeat_MakePrism.hxx>
 #    include <BRepTools_ReShape.hxx>
+#    include <GeomAbs_SurfaceType.hxx>
+#    include <ShapeUpgrade_UnifySameDomain.hxx>
 #    include <Standard_Failure.hxx>
+#    include <TopAbs_Orientation.hxx>
+#    include <TopoDS_Face.hxx>
 #    include <TopoDS_Shape.hxx>
+#    include <gp_Dir.hxx>
 #endif
 
 #include "TopologyBuild.hpp"
@@ -68,9 +77,27 @@ bool ElementMap::wasDeleted(ElementId old_id) const noexcept
     return std::binary_search(deleted_.begin(), deleted_.end(), old_id);
 }
 
+namespace
+{
+
+constexpr const char kCancelledReason[] = "the operation was cancelled";
+
+} // namespace
+
 EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
 {
-    EditResult result;
+    return deleteFaces(body, face_ids, {});
+}
+
+EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids,
+                       vn::progress::ProgressRange progress)
+{
+    EditResult                     result;
+    vn::progress::ProgressScope    scope(std::move(progress), {}, 1.0);
+    if (scope.isCancelled()) {
+        result.reason = vn::String::fromUtf8(kCancelledReason);
+        return result;
+    }
     if (face_ids.empty()) {
         result.reason = vn::String::fromUtf8("no face was named");
         return result;
@@ -125,12 +152,21 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
             }
         }
         TopoDS_Shape edited_shape = reshaper.Apply(source_shape);
+        if (scope.isCancelled()) {
+            result.reason = vn::String::fromUtf8(kCancelledReason);
+            return result;
+        }
+        (void)scope.next(0.7);
         if (edited_shape.IsNull()) {
             result.reason = vn::String::fromUtf8("the backend produced no shape for the face deletion");
             return result;
         }
 
         std::optional<detail::RebuiltTopology> rebuilt = detail::rebuildTopology(edited_shape, previous);
+        if (scope.isCancelled()) {
+            result.reason = vn::String::fromUtf8(kCancelledReason);
+            return result;
+        }
         if (!rebuilt.has_value()) {
             result.reason = vn::String::fromUtf8("the backend produced no indexable topology for the face deletion");
             return result;
@@ -145,6 +181,7 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
                 return result;
             }
         }
+        (void)scope.next(0.3);
 
         auto edited_shape_handle = vn::make_shared<vn::models::BrepShape>();
         edited_shape_handle->setName(shape_handle->name());
@@ -165,6 +202,149 @@ EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids)
     }
     catch (const std::exception&) {
         result.reason = vn::String::fromUtf8("the face deletion failed");
+        return result;
+    }
+#endif
+}
+
+EditResult offsetFace(const Body& body, const ElementId face_id, const double distance)
+{
+    return offsetFace(body, face_id, distance, {});
+}
+
+EditResult offsetFace(const Body& body, const ElementId face_id, const double distance,
+                      vn::progress::ProgressRange progress)
+{
+    EditResult                  result;
+    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
+    if (scope.isCancelled()) {
+        result.reason = vn::String::fromUtf8(kCancelledReason);
+        return result;
+    }
+    if (!std::isfinite(distance)) {
+        result.reason = vn::String::fromUtf8("the offset distance must be finite");
+        return result;
+    }
+    const vn::rptr<const vn::models::BrepShape> shape_handle = body.shape();
+    if (shape_handle == nullptr || !shape_handle->isValid() || shape_handle->shape() == nullptr) {
+        result.reason = vn::String::fromUtf8("the body has no B-rep shape");
+        return result;
+    }
+
+#if !defined(VN_BREP_HAS_OCCT)
+    result.reason = vn::String::fromUtf8("this build has no B-rep backend");
+    return result;
+#else
+    if (shape_handle->shape()->IsNull()) {
+        result.reason = vn::String::fromUtf8("the body has no B-rep shape");
+        return result;
+    }
+    try {
+        const Topology& topology = body.topology();
+        const std::optional<std::uint32_t> ordinal = topology.ordinalOf(ElementKind::Face, face_id);
+        if (!ordinal.has_value()) {
+            result.reason = vn::String::fromUtf8("the selected element is not a face of this body revision");
+            return result;
+        }
+        if (distance == 0.0) {
+            result.ok      = true;
+            result.changed = false;
+            return result;
+        }
+
+        const TopoDS_Shape&         source_shape = *shape_handle->shape();
+        detail::ShapeElementBinding previous;
+        vn::String                  binding_reason;
+        if (!detail::bindShapeElements(source_shape, topology, previous, binding_reason)) {
+            result.reason = std::move(binding_reason);
+            return result;
+        }
+        if (*ordinal >= previous.faces.size()) {
+            result.reason = vn::String::fromUtf8("the body topology does not match its shape");
+            return result;
+        }
+
+        const TopoDS_Face& face = previous.faces[*ordinal];
+        BRepAdaptor_Surface surface(face);
+        if (surface.GetType() != GeomAbs_Plane) {
+            result.reason = vn::String::fromUtf8("the face offset supports only a planar face");
+            return result;
+        }
+        gp_Dir outward = surface.Plane().Axis().Direction();
+        if (face.Orientation() == TopAbs_REVERSED) {
+            outward.Reverse();
+        }
+
+        if (scope.isCancelled()) {
+            result.reason = vn::String::fromUtf8(kCancelledReason);
+            return result;
+        }
+        TopoDS_Shape edited_shape;
+        try {
+            const int fuse = distance > 0.0 ? 1 : 0;
+            BRepFeat_MakePrism prism(source_shape, face, face, outward, fuse, true);
+            prism.Perform(distance);
+            if (!prism.IsDone()) {
+                result.reason = vn::String::fromUtf8("the backend refused the face offset");
+                return result;
+            }
+            edited_shape = prism.Shape();
+        }
+        catch (const Standard_Failure&) {
+            result.reason = vn::String::fromUtf8("the backend refused the face offset");
+            return result;
+        }
+        if (edited_shape.IsNull()) {
+            result.reason = vn::String::fromUtf8("the backend produced no shape for the face offset");
+            return result;
+        }
+        if (scope.isCancelled()) {
+            result.reason = vn::String::fromUtf8(kCancelledReason);
+            return result;
+        }
+        // The feature prism may split adjacent faces at the new face boundary; merging same-domain faces keeps the
+        // result a clean box-like solid while the element map below still reports the backend's identity truthfully.
+        ShapeUpgrade_UnifySameDomain unify(edited_shape, true, true, false);
+        unify.Build();
+        if (!unify.Shape().IsNull()) {
+            edited_shape = unify.Shape();
+        }
+        (void)scope.next(0.7);
+        if (scope.isCancelled()) {
+            result.reason = vn::String::fromUtf8(kCancelledReason);
+            return result;
+        }
+
+        std::optional<detail::RebuiltTopology> rebuilt = detail::rebuildTopology(edited_shape, previous);
+        if (scope.isCancelled()) {
+            result.reason = vn::String::fromUtf8(kCancelledReason);
+            return result;
+        }
+        if (!rebuilt.has_value() || rebuilt->topology.elementCount(ElementKind::Face) == 0u) {
+            result.reason = vn::String::fromUtf8("the backend produced no indexable topology for the face offset");
+            return result;
+        }
+        (void)scope.next(0.3);
+
+        auto edited_shape_handle = vn::make_shared<vn::models::BrepShape>();
+        edited_shape_handle->setName(shape_handle->name());
+        edited_shape_handle->setRevision(shape_handle->revision() + 1u);
+        edited_shape_handle->setShape(std::make_shared<const TopoDS_Shape>(std::move(edited_shape)));
+
+        result.body = vn::make_shared<Body>(
+          body.id(), body.name(), vn::sptr<const vn::models::BrepShape>(edited_shape_handle),
+          std::move(rebuilt->topology));
+        result.elements = std::move(rebuilt->elements);
+        result.ok       = true;
+        result.changed  = true;
+        return result;
+    }
+    catch (const Standard_Failure&) {
+        result.reason = vn::String::fromUtf8("the backend refused the face offset");
+        return result;
+    }
+    catch (const std::exception&) {
+        result.reason = vn::String::fromUtf8("the face offset failed");
         return result;
     }
 #endif

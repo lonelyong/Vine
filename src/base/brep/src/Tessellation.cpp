@@ -13,6 +13,7 @@
 #include <future>
 #include <list>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -27,6 +28,7 @@
 #    include <GeomLib.hxx>
 #    include <Geom_Surface.hxx>
 #    include <IMeshTools_Parameters.hxx>
+#    include <Message_ProgressIndicator.hxx>
 #    include <Poly_Connect.hxx>
 #    include <Poly_PolygonOnTriangulation.hxx>
 #    include <Poly_Triangulation.hxx>
@@ -47,6 +49,7 @@
 
 #include <vine/ThreadPool.hpp>
 #include <vine/geom/spatial/Aabb.hpp>
+#include <vine/progress/ProgressScope.hpp>
 #include <vine/models/LineMesh.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
@@ -73,6 +76,42 @@ constexpr std::size_t kExtractionElementsPerTask = 128u;
 #if defined(VN_BREP_HAS_OCCT)
 
 namespace {
+
+/**
+ * @brief Bridges OpenCASCADE's progress indicator to a Vine progress scope for the mesher.
+ *
+ * @details
+ * - `Show()` adopts OCCT's position delta into @p stage; `Show()` runs under OCCT's own indicator lock, so the scope
+ *   sees one call at a time. `UserBreak()` forwards the stage's cancellation and may be polled concurrently.
+ */
+class OcctProgress final : public Message_ProgressIndicator {
+  public:
+    explicit OcctProgress(vn::progress::ProgressScope& stage) noexcept
+      : stage_(stage)
+    {}
+
+  protected:
+    void Show(const Message_ProgressScope& theScope, const bool isForce) override
+    {
+        (void)theScope;
+        (void)isForce;
+        const double position = GetPosition();
+        const double delta    = position - reported_;
+        if (delta > 0.0) {
+            reported_ = position;
+            (void)stage_.next(delta);
+        }
+    }
+
+    bool UserBreak() override
+    {
+        return stage_.isCancelled();
+    }
+
+  private:
+    vn::progress::ProgressScope& stage_;
+    double                       reported_{ 0.0 };
+};
 
 /**
  * @brief Appends one normal per node of @p triangulation, in the solid's own space.
@@ -221,8 +260,9 @@ void appendFaceNormals(const TopoDS_Face&                     face,
  *
  * @param solid   Solid to mesh; borrowed.
  * @param options Deflection and angular tolerance.
+ * @param stage   Progress/cancellation scope for this mesher call.
  */
-void runMesher(const TopoDS_Shape& solid, const TessellationOptions& options)
+void runMesher(const TopoDS_Shape& solid, const TessellationOptions& options, vn::progress::ProgressScope& stage)
 {
     IMeshTools_Parameters parameters;
     parameters.Deflection           = options.deflection;
@@ -232,8 +272,11 @@ void runMesher(const TopoDS_Shape& solid, const TessellationOptions& options)
     parameters.InternalVerticesMode = false;
     parameters.CleanModel           = true;
 
-    BRepMesh_IncrementalMesh mesher(solid, parameters);
-    mesher.Perform();
+    BRepMesh_IncrementalMesh mesher;
+    mesher.ChangeParameters() = parameters;
+    mesher.SetShape(solid);
+    OcctProgress indicator(stage);
+    mesher.Perform(indicator.Start());
 }
 
 /**
@@ -246,11 +289,13 @@ void runMesher(const TopoDS_Shape& solid, const TessellationOptions& options)
  *   while a queued task can still write into them.
  *
  * @tparam Task Callable accepting one task index; concurrent calls write disjoint results.
- * @param task_count Number of tasks to enqueue.
- * @param task       Work executed for one task index.
+ * @param task_count    Number of tasks to enqueue.
+ * @param task          Work executed for one task index.
+ * @param cancel_scope  Optional progress scope whose cancellation skips queued tasks; borrowed.
  */
 template <typename Task>
-void runExtractionTasks(std::size_t task_count, Task&& task)
+void runExtractionTasks(std::size_t task_count, Task&& task,
+                        const vn::progress::ProgressScope* cancel_scope = nullptr)
 {
     if (task_count == 0u) {
         return;
@@ -264,8 +309,9 @@ void runExtractionTasks(std::size_t task_count, Task&& task)
     std::exception_ptr failure;
     try {
         for (std::size_t task_index = 0u; task_index < task_count; ++task_index) {
-            tasks.push_back(pool.enqueue([&task, &failed, task_index]() {
-                if (failed.load(std::memory_order_acquire)) {
+            tasks.push_back(pool.enqueue([&task, &failed, cancel_scope, task_index]() {
+                if (failed.load(std::memory_order_acquire) ||
+                    (cancel_scope != nullptr && cancel_scope->isCancelled())) {
                     return;
                 }
                 try {
@@ -311,7 +357,8 @@ void runExtractionTasks(std::size_t task_count, Task&& task)
  * @param compute_normals Whether one normal per vertex is produced.
  * @return One block per face that produced triangles, in the order of @p faces.
  */
-std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoDS_Face>& faces, bool compute_normals)
+std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoDS_Face>& faces, bool compute_normals,
+                                                          const vn::progress::ProgressScope* cancel_scope = nullptr)
 {
     std::vector<std::optional<detail::FaceTriangulation>> slots(faces.size());
     const std::size_t task_count = (faces.size() + kExtractionElementsPerTask - 1u) / kExtractionElementsPerTask;
@@ -319,9 +366,12 @@ std::vector<detail::FaceTriangulation> extractFaceBlocks(const std::vector<TopoD
         const std::size_t begin = task_index * kExtractionElementsPerTask;
         const std::size_t end   = std::min(begin + kExtractionElementsPerTask, faces.size());
         for (std::size_t face_index = begin; face_index < end; ++face_index) {
+            if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
+                return;
+            }
             slots[face_index] = extractFace(faces[face_index], compute_normals);
         }
-    });
+    }, cancel_scope);
 
     std::vector<detail::FaceTriangulation> blocks;
     blocks.reserve(faces.size());
@@ -436,7 +486,8 @@ struct EdgePolyline {
  */
 std::vector<EdgePolyline> extractEdgePolylines(const std::vector<TopoDS_Edge>& edges,
                                                const TessellationOptions&      options,
-                                               bool                            use_face_mesh)
+                                               bool                            use_face_mesh,
+                                               const vn::progress::ProgressScope* cancel_scope = nullptr)
 {
     std::vector<EdgePolyline> polylines(edges.size());
     const std::size_t task_count = (edges.size() + kExtractionElementsPerTask - 1u) / kExtractionElementsPerTask;
@@ -444,9 +495,12 @@ std::vector<EdgePolyline> extractEdgePolylines(const std::vector<TopoDS_Edge>& e
         const std::size_t begin = task_index * kExtractionElementsPerTask;
         const std::size_t end   = std::min(begin + kExtractionElementsPerTask, edges.size());
         for (std::size_t edge_index = begin; edge_index < end; ++edge_index) {
+            if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
+                return;
+            }
             polylines[edge_index] = extractEdgePolyline(edges[edge_index], options.deflection, use_face_mesh);
         }
-    });
+    }, cancel_scope);
     return polylines;
 }
 
@@ -526,9 +580,13 @@ void fillFaceChunkRange(const std::vector<TopoDS_Face>& faces,
                         const std::vector<FacePlacement>& placements,
                         bool                            compute_normals,
                         std::size_t                     begin,
-                        std::size_t                     end)
+                        std::size_t                     end,
+                        const vn::progress::ProgressScope* cancel_scope = nullptr)
 {
     for (std::size_t slot = begin; slot < end; ++slot) {
+        if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
+            return;
+        }
         const std::uint32_t face_index = chunk.face_indices[slot];
         const FacePlacement& placement = placements[face_index];
         const std::optional<detail::FaceTriangulation> block = extractFace(faces[face_index], compute_normals);
@@ -579,12 +637,17 @@ struct BodyTessellation {
  * @param out     Receives the body's entries and face/edge records on success.
  * @return true when the shape was valid and tessellation ran; false on a backend/input failure.
  */
-bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& options, BodyTessellation& out)
+bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& options, BodyTessellation& out,
+                         vn::progress::ProgressRange progress)
 {
     if (solid.IsNull() || (!options.faces && !options.edges)) {
         return false;
     }
 
+    vn::progress::ProgressScope stage(std::move(progress), {}, 1.0);
+    if (stage.isCancelled()) {
+        return false;
+    }
     try {
         std::vector<TopoDS_Face> faces = detail::mapFaces(solid);
         std::vector<TopoDS_Edge> edges = detail::mapEdges(solid);
@@ -593,10 +656,22 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
         std::vector<ElementRecord> edge_records(edges.size());
         std::vector<vn::models::Model::Entry> entries;
 
+        const double face_share = options.edges ? 0.6 : 1.0;
+        const double edge_share = options.faces ? 0.4 : 1.0;
+
         // Face path: query counts, plan bounded chunks, then fill chunk buffers with range tasks.
         bool face_mesh_ran = false;
         if (options.faces && !faces.empty()) {
-            runMesher(solid, options);
+            vn::progress::ProgressScope faces_stage(stage.next(face_share), {}, 1.0);
+            vn::progress::ProgressScope mesher_stage(faces_stage.next(0.55), {}, 1.0);
+            runMesher(solid, options, mesher_stage);
+            if (mesher_stage.isCancelled()) {
+                return false;
+            }
+            mesher_stage.complete();
+            if (stage.isCancelled()) {
+                return false;
+            }
             face_mesh_ran = true;
 
             struct FaceCounts {
@@ -605,6 +680,9 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
             };
             std::vector<FaceCounts> counts(faces.size());
             for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
+                if ((face_index & 0xFFu) == 0u && faces_stage.isCancelled()) {
+                    return false;
+                }
                 TopLoc_Location location;
                 const Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(faces[face_index], location);
                 if (!triangulation.IsNull() && triangulation->NbTriangles() > 0) {
@@ -642,6 +720,9 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
             };
 
             for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
+                if (faces_stage.isCancelled()) {
+                    return false;
+                }
                 if (counts[face_index].triangles == 0u) {
                     continue;
                 }
@@ -687,13 +768,21 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                         });
                     }
                 }
+                vn::progress::ProgressScope extract_stage(faces_stage.next(0.35), {}, 1.0);
                 runExtractionTasks(chunk_tasks.size(), [&](const std::size_t task_index) {
                     const FaceChunkTask& task = chunk_tasks[task_index];
                     fillFaceChunkRange(faces, chunks[task.chunk_index], placements, options.compute_normals,
-                                       task.begin, task.end);
-                });
+                                       task.begin, task.end, &extract_stage);
+                }, &extract_stage);
+                if (extract_stage.isCancelled() || faces_stage.isCancelled()) {
+                    return false;
+                }
+                extract_stage.complete();
 
                 for (std::size_t chunk_index = 0u; chunk_index < chunks.size(); ++chunk_index) {
+                    if (faces_stage.isCancelled()) {
+                        return false;
+                    }
                     FaceChunkBuild& chunk = chunks[chunk_index];
                     if (chunk.indices.empty()) {
                         continue;
@@ -719,12 +808,20 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                     }
                 }
             }
+            faces_stage.complete();
         }
 
         // Edge path: copy face-mesh boundary polygons when faces were meshed, else discretize curves; then pack
         // bounded line-pair chunks.
         if (options.edges && !edges.empty()) {
-            const std::vector<EdgePolyline> polylines = extractEdgePolylines(edges, options, face_mesh_ran);
+            vn::progress::ProgressScope edges_stage(stage.next(edge_share), {}, 1.0);
+            vn::progress::ProgressScope extract_stage(edges_stage.next(0.6), {}, 1.0);
+            const std::vector<EdgePolyline> polylines =
+              extractEdgePolylines(edges, options, face_mesh_ran, &extract_stage);
+            if (extract_stage.isCancelled() || stage.isCancelled()) {
+                return false;
+            }
+            extract_stage.complete();
             const auto face_chunk_count = static_cast<std::uint32_t>(entries.size());
 
             struct EdgeChunk {
@@ -755,6 +852,9 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
             };
 
             for (std::size_t edge_index = 0u; edge_index < edges.size(); ++edge_index) {
+                if (edges_stage.isCancelled()) {
+                    return false;
+                }
                 const EdgePolyline& polyline = polylines[edge_index];
                 if (polyline.points.size() < 2u) {
                     continue;
@@ -793,6 +893,9 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
             closeEdgeChunk();
 
             for (std::size_t chunk_index = 0u; chunk_index < chunks.size(); ++chunk_index) {
+                if (edges_stage.isCancelled()) {
+                    return false;
+                }
                 EdgeChunk& chunk = chunks[chunk_index];
                 if (chunk.indices.empty()) {
                     continue;
@@ -812,8 +915,13 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                     edge_records[edge_ordinal].span = span;
                 }
             }
+            edges_stage.complete();
         }
 
+        if (stage.isCancelled()) {
+            return false;
+        }
+        stage.complete();
         out.entries      = std::move(entries);
         out.face_records = std::move(face_records);
         out.edge_records = std::move(edge_records);
@@ -834,7 +942,8 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
 namespace detail {
 
 std::vector<FaceTriangulation>
-tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& options)
+tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& options,
+                vn::progress::ProgressRange progress)
 {
 #if defined(VN_BREP_HAS_OCCT)
     const TopoDS_Shape* const solid = shape.shape();
@@ -842,9 +951,25 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
         return {};
     }
 
+    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
+    if (scope.isCancelled()) {
+        return {};
+    }
     try {
-        runMesher(*solid, options);
-        return extractFaceBlocks(detail::mapFaces(*solid), options.compute_normals);
+        vn::progress::ProgressScope mesher_stage(scope.next(0.55), {}, 1.0);
+        runMesher(*solid, options, mesher_stage);
+        if (mesher_stage.isCancelled()) {
+            return {};
+        }
+        mesher_stage.complete();
+        vn::progress::ProgressScope extract_stage(scope.next(0.45), {}, 1.0);
+        std::vector<FaceTriangulation> blocks =
+          extractFaceBlocks(detail::mapFaces(*solid), options.compute_normals, &extract_stage);
+        if (extract_stage.isCancelled()) {
+            return {};
+        }
+        extract_stage.complete();
+        return blocks;
     }
     catch (const Standard_Failure&) {
         return {}; // a backend failure is "no mesh", the same answer as no backend
@@ -855,6 +980,7 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
 #else
     (void)shape;
     (void)options;
+    (void)progress;
 
     // Nothing is produced without the backend. hasBackend() tells a build-level cause from an input-level one.
     return {};
@@ -865,6 +991,7 @@ tessellateFaces(const vn::models::BrepShape& shape, const TessellationOptions& o
 
 struct TessellationCache::Impl {
     std::size_t capacity{ TessellationCache::kDefaultCapacity };
+    mutable std::mutex mutex; ///< Guards capacity and the OCCT entry/LRU tables for cross-thread projection use.
 
 #if defined(VN_BREP_HAS_OCCT)
     struct Entry {
@@ -916,6 +1043,7 @@ void TessellationCache::clear() noexcept
 {
 #if defined(VN_BREP_HAS_OCCT)
     if (impl_ != nullptr) {
+        const std::lock_guard<std::mutex> lock(impl_->mutex);
         impl_->entries.clear();
         impl_->lru.clear();
     }
@@ -924,7 +1052,11 @@ void TessellationCache::clear() noexcept
 
 std::size_t TessellationCache::capacity() const noexcept
 {
-    return impl_ != nullptr ? impl_->capacity : 0u;
+    if (impl_ == nullptr) {
+        return 0u;
+    }
+    const std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->capacity;
 }
 
 void TessellationCache::setCapacity(const std::size_t capacity)
@@ -932,6 +1064,7 @@ void TessellationCache::setCapacity(const std::size_t capacity)
     if (impl_ == nullptr) {
         return;
     }
+    const std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->capacity = capacity;
     impl_->evictOverflow();
 }
@@ -939,7 +1072,11 @@ void TessellationCache::setCapacity(const std::size_t capacity)
 std::size_t TessellationCache::size() const noexcept
 {
 #if defined(VN_BREP_HAS_OCCT)
-    return impl_ != nullptr ? impl_->entries.size() : 0u;
+    if (impl_ == nullptr) {
+        return 0u;
+    }
+    const std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->entries.size();
 #else
     return 0u;
 #endif
@@ -978,8 +1115,9 @@ class TessellationCacheAccess {
         if (cache.impl_ == nullptr) {
             return false;
         }
-        auto&      impl  = *cache.impl_;
-        const auto found = impl.entries.find(&body);
+        auto&                              impl = *cache.impl_;
+        const std::lock_guard<std::mutex>  lock(impl.mutex);
+        const auto                         found = impl.entries.find(&body);
         if (found == impl.entries.end() || !sameOptions(found->second.entry.options, options)) {
             return false;
         }
@@ -1004,7 +1142,8 @@ class TessellationCacheAccess {
         if (cache.impl_ == nullptr || body == nullptr) {
             return;
         }
-        auto& impl = *cache.impl_;
+        auto&                             impl = *cache.impl_;
+        const std::lock_guard<std::mutex> lock(impl.mutex);
         if (impl.capacity == 0u) {
             return;
         }
@@ -1027,16 +1166,29 @@ class TessellationCacheAccess {
 vn::sptr<TessellatedModel>
 tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options)
 {
+    return tessellateToModel(shape, options, {});
+}
+
+vn::sptr<TessellatedModel>
+tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options,
+                  vn::progress::ProgressRange progress)
+{
 #if defined(VN_BREP_HAS_OCCT)
+    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
+    if (scope.isCancelled()) {
+        return {};
+    }
     const TopoDS_Shape* const solid = shape.shape();
     if (solid == nullptr || solid->IsNull() || (!options.faces && !options.edges)) {
         return {};
     }
 
     BodyTessellation body;
-    if (!tessellateShapeBody(*solid, options, body) || body.entries.empty()) {
+    if (!tessellateShapeBody(*solid, options, body, scope.next(1.0)) || body.entries.empty() ||
+        scope.isCancelled()) {
         return {};
     }
+    scope.complete();
 
     std::vector<vn::models::Model::Node> nodes(1u);
     nodes.front().name = shape.name();
@@ -1058,6 +1210,7 @@ tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions&
 #else
     (void)shape;
     (void)options;
+    (void)progress;
     return {};
 #endif
 }
@@ -1343,19 +1496,36 @@ bool TessellatedAssembly::matches(const Assembly& assembly) const
 
 vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, const TessellationOptions& options)
 {
-    return tessellateToAssembly(assembly, options, nullptr);
+    return tessellateToAssembly(assembly, options, nullptr, {});
 }
 
 vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, const TessellationOptions& options,
                                                    TessellationCache* cache)
 {
+    return tessellateToAssembly(assembly, options, cache, {});
+}
+
+vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, const TessellationOptions& options,
+                                                   TessellationCache* cache,
+                                                   vn::progress::ProgressRange progress)
+{
 #if defined(VN_BREP_HAS_OCCT)
+    vn::progress::ProgressScope scope(std::move(progress), {}, 1.0);
+    if (scope.isCancelled()) {
+        return {};
+    }
     if ((!options.faces && !options.edges) || !validateAssembly(assembly).empty()) {
         return {};
     }
     const std::span<const vn::sptr<const AssemblyDefinition>> definitions = assembly.definitions();
     const std::span<const vn::sptr<const Part>>               parts       = assembly.parts();
     const vn::rptr<const AssemblyDefinition>                   root_definition = assembly.definition(assembly.root());
+
+    std::size_t total_bodies = 0u;
+    for (const vn::sptr<const Part>& part : parts) {
+        total_bodies += part->bodies().size();
+    }
+    const double body_step = total_bodies > 0u ? 1.0 / static_cast<double>(total_bodies) : 1.0;
 
     try {
         std::vector<vn::models::Model::Entry> entries;
@@ -1366,6 +1536,10 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
             const Part&                    part = *part_pointer;
             std::vector<std::uint32_t>     part_entries;
             for (const vn::sptr<const Body>& body_pointer : part.bodies()) {
+                if (scope.isCancelled()) {
+                    return {};
+                }
+                vn::progress::ProgressRange body_progress = scope.next(body_step);
                 const Body& body = *body_pointer;
                 const vn::rptr<const vn::models::BrepShape> shape = body.shape();
                 if (shape == nullptr || !shape->isValid() || shape->shape() == nullptr || shape->shape()->IsNull()) {
@@ -1377,8 +1551,14 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                 if (cache != nullptr) {
                     cached = TessellationCacheAccess::lookup(*cache, body, options, body_tessellation);
                 }
+                if (cached) {
+                    body_progress.complete();
+                }
                 if (!cached) {
-                    if (!tessellateShapeBody(*shape->shape(), options, body_tessellation)) {
+                    if (!tessellateShapeBody(*shape->shape(), options, body_tessellation, std::move(body_progress))) {
+                        return {};
+                    }
+                    if (scope.isCancelled()) {
                         return {};
                     }
                     if (body_tessellation.face_records.size() !=
@@ -1421,10 +1601,13 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
                 }
                 body_records.push_back(std::move(body_record));
             }
+            if (scope.isCancelled()) {
+                return {};
+            }
             part_entries_by_id.emplace(part.id().value(), std::move(part_entries));
         }
 
-        if (entries.empty()) {
+        if (entries.empty() || scope.isCancelled()) {
             return {};
         }
 
@@ -1469,9 +1652,10 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
             }
             return true;
         };
-        if (!expand(expand, assembly.root(), OccurrencePath{}, 0u)) {
+        if (!expand(expand, assembly.root(), OccurrencePath{}, 0u) || scope.isCancelled()) {
             return {};
         }
+        scope.complete();
 
         auto model = vn::make_shared<vn::models::Model>();
         model->setRoot(0u);
@@ -1491,6 +1675,7 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
     (void)assembly;
     (void)options;
     (void)cache;
+    (void)progress;
     return {};
 #endif
 }
@@ -1498,11 +1683,19 @@ vn::sptr<TessellatedAssembly> tessellateToAssembly(const Assembly& assembly, con
 vn::sptr<vn::models::TriangleMesh>
 tessellateToMesh(const vn::models::BrepShape& shape, const TessellationOptions& options)
 {
+    return tessellateToMesh(shape, options, {});
+}
+
+vn::sptr<vn::models::TriangleMesh>
+tessellateToMesh(const vn::models::BrepShape& shape, const TessellationOptions& options,
+                 vn::progress::ProgressRange progress)
+{
     try {
         if (!options.faces) {
             return {};
         }
-        const std::vector<detail::FaceTriangulation> faces = detail::tessellateFaces(shape, options);
+        const std::vector<detail::FaceTriangulation> faces =
+          detail::tessellateFaces(shape, options, std::move(progress));
 
         std::size_t position_count = 0u;
         std::size_t index_count    = 0u;

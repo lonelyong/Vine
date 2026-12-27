@@ -32,6 +32,7 @@ void installBrepStudioRibbon(vn::appfw::gui::MainWindow& window, const vn::appfw
       u8"brepstudio.edit", vn::appfw::translate("brepstudio", "B-Rep"),
       {
         { vn::appfw::translate("brepstudio", "Delete Face"), u8":/brepstudio/icons/delete.svg", u8"delete_face" },
+        { vn::appfw::translate("brepstudio", "Modify Face"), u8":/brepstudio/icons/modify.svg", u8"modify_face" },
         { vn::appfw::translate("brepstudio", "Frame"), u8":/brepstudio/icons/frame.svg", u8"frame_selection" },
       },
       policy);

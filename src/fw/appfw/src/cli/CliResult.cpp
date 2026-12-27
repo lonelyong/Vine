@@ -1,7 +1,6 @@
 #include "CliResult.hpp"
 
-#include <iostream>
-
+#include "CliProcess.hpp"
 #include "CommandResultText.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -36,9 +35,12 @@ void cliPrintResult(const CommandResult& result, std::span<const CommandOutput> 
 
     // The stream follows the status exactly as the message always did: a result the shell can consume goes to stdout,
     // a result that explains why the work did not happen goes to stderr.
-    std::ostream& stream = result.status() == CommandStatus::Success ? std::cout : std::cerr;
-    stream << text.as_std_str();
-    stream.flush();
+    if (result.status() == CommandStatus::Success) {
+        detail::cliWriteStdout(text);
+    }
+    else {
+        detail::cliWriteStderr(text);
+    }
 }
 
 VN_APPFW_NS_END

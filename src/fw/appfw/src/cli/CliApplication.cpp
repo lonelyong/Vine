@@ -1,8 +1,6 @@
 #include <vine/appfw/cli/CliApplication.hpp>
 
-#include <filesystem>
 #include <atomic>
-#include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -21,6 +19,7 @@
 #include "../ApplicationData.hpp"
 #include "../ConsoleUserIO.hpp"
 #include "CliListing.hpp"
+#include "CliProcess.hpp"
 #include "CliReplCommand.hpp"
 #include "CliResult.hpp"
 #include "CliStopWatcher.hpp"
@@ -62,56 +61,6 @@ VN_OBJECT_META_IMPL(CliApplication, Application)
 
 namespace
 {
-
-/**
- * @brief Returns the executable name for usage messages; a fixture without argv[0] falls back to the product's display name.
- */
-String programName(const ApplicationData& data, const String& fallback)
-{
-    if (data.argc <= 0 || data.argv == nullptr || data.argv[0] == nullptr) {
-        return fallback;
-    }
-
-    const std::filesystem::path path(String::fromUtf8(data.argv[0]).as_std_u8str());
-    const String                name(path.filename().u8string());
-    return name.empty() ? fallback : name;
-}
-
-/**
- * @brief Writes one result text to stdout, adding the newline the caller may have omitted.
- */
-void writeStdout(const String& text)
-{
-    std::cout << text.as_std_str();
-    if (text.as_std_str().empty() || text.as_std_str().back() != '\n') {
-        std::cout << '\n';
-    }
-    std::cout.flush();
-}
-
-/**
- * @brief Writes a usage diagnostic and the hint, as the process contract expects (exit code 2 follows).
- */
-void writeUsageError(const String& program, const String& error)
-{
-    std::cerr << program.as_std_str() << ": " << error.as_std_str() << '\n';
-    std::cerr << "Run '" << program.as_std_str() << " help' for the actions." << std::endl;
-}
-
-/**
- * @brief Maps a command result to the process exit code (R8).
- */
-CliExitCode exitCodeFor(CommandStatus status)
-{
-    switch (status) {
-    case CommandStatus::Success: return CliExitCode::Success;
-    case CommandStatus::Failed: return CliExitCode::Failed;
-    case CommandStatus::NotApplicable: return CliExitCode::NotApplicable;
-    case CommandStatus::Cancelled: return CliExitCode::Cancelled;
-    case CommandStatus::InvalidArguments: return CliExitCode::Usage;
-    }
-    return CliExitCode::Failed;
-}
 
 /**
  * @brief Builds the listing header facts from the running application.
@@ -223,23 +172,15 @@ vn::async::Task<void> CliApplication::started()
     // admitted, because the startup progress sink (a foreground ProgressHost) was closed before it.
     auto* const          data       = static_cast<CliApplicationData*>(dptr());
     const CliInvocation& invocation = data->invocation;
-    const String         program    = programName(*dptr(), appInfo().name);
+    const String         program    = detail::cliProgramName(data->argc, data->argv, appInfo().name);
 
     switch (invocation.action) {
     case CliAction::Help:
-        writeStdout(cliHelpText(program, invocation.help_action));
-        exit(static_cast<int>(CliExitCode::Success));
-        co_return;
-
     case CliAction::Version:
-        writeStdout(invocation.json ? cliVersionJson(appInfo()) : cliVersionText(appInfo()));
-        exit(static_cast<int>(CliExitCode::Success));
-        co_return;
-
     case CliAction::ProductAction:
-        // A product action is a complete standalone job served by the product front end before the host exists; a
-        // host constructed with one is a caller error rather than a command to dispatch.
-        writeUsageError(program, String(u8"a product action is served before the application host exists"));
+        // Pre-boot actions are answered by the process runner before a host exists; a host constructed directly with
+        // one is a caller error rather than a second implementation of the answer.
+        detail::cliWriteUsageError(program, String(u8"this action is served before the application host exists"));
         exit(static_cast<int>(CliExitCode::Usage));
         co_return;
 
@@ -249,7 +190,7 @@ vn::async::Task<void> CliApplication::started()
         pluginManager()->rescan();
         const std::vector<PluginEntry> entries = pluginManager()->pluginEntries();
         const CliListingContext        context = listingContext(*this);
-        writeStdout(invocation.json ? cliPluginListJson(context, entries)
+        detail::cliWriteStdout(invocation.json ? cliPluginListJson(context, entries)
                                    : cliPluginListText(context, entries, static_cast<ConsoleUserIO*>(userIO())->terminalColumns()));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
@@ -274,20 +215,20 @@ vn::async::Task<void> CliApplication::started()
         }
 
         const CliListingContext context = listingContext(*this);
-        writeStdout(invocation.json ? cliCommandListJson(context, rows) : cliCommandListText(context, rows));
+        detail::cliWriteStdout(invocation.json ? cliCommandListJson(context, rows) : cliCommandListText(context, rows));
         exit(static_cast<int>(CliExitCode::Success));
         co_return;
     }
 
     case CliAction::Repl: {
         if (userIO() == nullptr || !userIO()->isInteractive()) {
-            writeUsageError(program, String(u8"no action given and stdin is not a terminal"));
+            detail::cliWriteUsageError(program, String(u8"no action given and stdin is not a terminal"));
             exit(static_cast<int>(CliExitCode::Usage));
             co_return;
         }
         const CommandResult result = co_await commandManager()->executeCommandAsync(String(u8"repl"), CommandTarget{});
         cliPrintResult(result, {}, static_cast<ConsoleUserIO*>(userIO())->terminalColumns());
-        exit(static_cast<int>(exitCodeFor(result.status())));
+        exit(static_cast<int>(detail::cliExitCodeFor(result.status())));
         co_return;
     }
 
@@ -311,7 +252,7 @@ vn::async::Task<void> CliApplication::started()
                     }
                     installed += row.name.as_std_str();
                 }
-                writeUsageError(program, String(u8"no output format is named '") + invocation.format + u8"'; installed: "
+                detail::cliWriteUsageError(program, String(u8"no output format is named '") + invocation.format + u8"'; installed: "
                                              + String::fromUtf8(installed));
                 exit(static_cast<int>(CliExitCode::Usage));
                 co_return;
@@ -329,13 +270,13 @@ vn::async::Task<void> CliApplication::started()
             co_await commandManager()->executeCommandAsync(invocation.command, invocation.arguments, target);
         if (serializer != nullptr) {
             // stdout for every status: the document IS the answer, and the process exit code carries the outcome.
-            writeStdout(serializer->serialize(result, declared));
+            detail::cliWriteStdout(serializer->serialize(result, declared));
         }
         else {
             // The CLI host's UserIO is the ConsoleUserIO createUserIO() built, so the medium reports its own width.
             cliPrintResult(result, declared, static_cast<ConsoleUserIO*>(userIO())->terminalColumns());
         }
-        exit(static_cast<int>(exitCodeFor(result.status())));
+        exit(static_cast<int>(detail::cliExitCodeFor(result.status())));
         co_return;
     }
     }

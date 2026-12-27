@@ -1,15 +1,14 @@
 #include "CliActions.hpp"
 
-#include <cstddef>
 #include <filesystem>
 #include <optional>
-#include <span>
 #include <utility>
 #include <vector>
 
 #include <brepstudio/kit/Export.hpp>
 #include <brepstudio/kit/Operations.hpp>
 #include <vine/String.hpp>
+#include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/meshio/MeshFormat.hpp>
 
 namespace brepstudio::cli
@@ -19,189 +18,120 @@ namespace
 {
 
 using vn::String;
-using vn::appfw::CliExitCode;
+using vn::appfw::CliActionContext;
+using vn::appfw::CliActionResult;
 using vn::appfw::CliProductAction;
-using vn::appfw::CliProductActionOutcome;
-
-constexpr const char8_t* kConvertUsage =
-  u8"convert <input> <output> [--format <name>] [--encoding <binary|text>]";
+using vn::appfw::CommandArguments;
+using vn::appfw::CommandOutput;
+using vn::appfw::CommandParameter;
+using vn::appfw::CommandParameterKind;
+using vn::appfw::CommandParameterSet;
+using vn::appfw::CommandShape;
+using vn::appfw::CommandStatus;
+using vn::appfw::CommandValue;
 
 /**
- * @brief Builds a caller-error answer for the convert action, with the action usage line.
+ * @brief Builds the declared parameter set of the `convert` B-rep to mesh action.
  *
- * @param message Diagnostic naming the bad argument or combination.
- * @return A `Usage` outcome carrying the message and one usage line on stderr.
+ * @return The single default parameter set: positional input/output paths and the explicit format/encoding options.
  */
-CliProductActionOutcome usageFailure(String message)
+std::vector<CommandParameterSet> convertParameters()
 {
-    CliProductActionOutcome outcome;
-    outcome.code       = CliExitCode::Usage;
-    outcome.diagnostic = message + u8"\nusage: " + String(kConvertUsage);
-    return outcome;
+    CommandParameter input;
+    input.name            = u8"input";
+    input.kind            = CommandParameterKind::File;
+    input.position        = 0;
+    input.required        = true;
+    input.require_existing = true;
+    input.description     = u8"Input B-rep file (STEP, IGES or BREP)";
+
+    CommandParameter output;
+    output.name             = u8"output";
+    output.kind             = CommandParameterKind::File;
+    output.position         = 1;
+    output.required         = true;
+    output.require_existing = false;
+    output.description      = u8"Output mesh file";
+
+    CommandParameter format;
+    format.name        = u8"format";
+    format.kind        = CommandParameterKind::Choice;
+    format.choices     = brepstudio::kit::meshFormatNames();
+    format.description = u8"Output mesh format (default: the output path extension)";
+
+    CommandParameter encoding;
+    encoding.name          = u8"encoding";
+    encoding.kind          = CommandParameterKind::Choice;
+    encoding.choices       = { String(u8"binary"), String(u8"text") };
+    encoding.default_value = CommandValue(String(u8"binary"));
+    encoding.description   = u8"Encoding variant for formats that offer both";
+
+    CommandParameterSet set;
+    set.parameters = { std::move(input), std::move(output), std::move(format), std::move(encoding) };
+    std::vector<CommandParameterSet> sets;
+    sets.push_back(std::move(set));
+    return sets;
 }
 
 /**
- * @brief Joins the mesh format names the exporter offers, for one diagnostic.
+ * @brief Declares the successful result values of the `convert` action.
  *
- * @return Comma-separated format names.
+ * @return The output path and resolved mesh format names.
  */
-String formatChoices()
+std::vector<CommandOutput> convertOutputs()
 {
-    String text;
-    for (const String& name : brepstudio::kit::meshFormatNames()) {
-        if (!text.empty()) {
-            text += u8", ";
-        }
-        text += name;
-    }
-    return text;
+    return {
+        CommandOutput{ String(u8"output"), CommandShape::leaf(CommandParameterKind::String) },
+        CommandOutput{ String(u8"format"), CommandShape::leaf(CommandParameterKind::String) },
+    };
 }
 
 /**
- * @brief Parses the convert action's explicit input, output and configuration tokens.
+ * @brief Runs the complete B-rep file -> mesh file conversion from canonical declared arguments.
  *
  * @details
- * - Two positionals are the input and output paths. `--format` and `--encoding` may appear before or after them;
- *   `--` ends option parsing so a path can start with '-'. The action owns this grammar because it is a complete
- *   standalone job, not a session command declaration.
- * - The result carries the caller error when a token is missing, duplicated, or outside the kit's vocabulary; it
- *   never writes anything.
+ * - The framework has already converted and validated the declared values; this handler maps them to the kit options,
+ *   keeps only kit-dependent semantic checks (resolved target format and text-variant support), then calls the kit
+ *   with the action's progress/cancellation range. A caller error returns `InvalidArguments` without the usage line -
+ *   the runner appends the generated usage and maps the status to exit code 2.
  *
- * @param arguments Tokens after the `convert` action name, verbatim.
- * @param failure   Receives the usage diagnostic on failure.
- * @return The parsed options, or std::nullopt when the invocation is not a valid convert invocation.
+ * @param context   Action execution facts, including progress and stop token.
+ * @param arguments Canonical declared arguments with defaults filled.
+ * @return The action result; success declares the written path and resolved format.
  */
-std::optional<brepstudio::kit::ConvertOptions> parseConvertArguments(std::span<const String> arguments, String& failure)
+CliActionResult runConvert(const CliActionContext& context, const CommandArguments& arguments)
 {
     brepstudio::kit::ConvertOptions options;
-    std::vector<String>             positional;
-    bool                            literal         = false;
-    bool                            format_seen     = false;
-    bool                            encoding_seen   = false;
-
-    for (std::size_t index = 0; index < arguments.size(); ++index) {
-        const String& token = arguments[index];
-        if (!literal && token == u8"--") {
-            literal = true;
-            continue;
-        }
-        if (!literal && token != u8"-" && token.startsWith(u8"-")) {
-            if (!token.startsWith(u8"--")) {
-                failure = String(u8"unknown option '") + token + u8"'";
-                return std::nullopt;
-            }
-
-            String name = token;
-            String value;
-            bool   attached = false;
-            if (const auto equals = token.find(u8'='); equals != String::npos) {
-                name     = token.substr(0, equals);
-                value    = token.substr(equals + 1);
-                attached = true;
-            }
-            if (name != u8"--format" && name != u8"--encoding") {
-                failure = String(u8"unknown option '") + name + u8"'";
-                return std::nullopt;
-            }
-            if (!attached) {
-                if (index + 1 >= arguments.size()) {
-                    failure = String(u8"'") + name + u8"' needs a value";
-                    return std::nullopt;
-                }
-                value = arguments[++index];
-            }
-            if (value.empty()) {
-                failure = String(u8"'") + name + u8"' needs a value";
-                return std::nullopt;
-            }
-
-            if (name == u8"--format") {
-                if (format_seen) {
-                    failure = u8"'--format' was given twice";
-                    return std::nullopt;
-                }
-                format_seen = true;
-                const vn::meshio::MeshFormat format = brepstudio::kit::meshFormatFromName(value);
-                if (format == vn::meshio::MeshFormat::Unknown) {
-                    failure = String(u8"unknown format '") + value + u8"'; expected one of: " + formatChoices();
-                    return std::nullopt;
-                }
-                options.format = format;
-            }
-            else {
-                if (encoding_seen) {
-                    failure = u8"'--encoding' was given twice";
-                    return std::nullopt;
-                }
-                encoding_seen = true;
-                if (value == u8"binary") {
-                    options.text = false;
-                }
-                else if (value == u8"text") {
-                    options.text = true;
-                }
-                else {
-                    failure = String(u8"unknown encoding '") + value + u8"'; expected 'binary' or 'text'";
-                    return std::nullopt;
-                }
-            }
-            continue;
-        }
-        positional.push_back(token);
+    options.input  = std::filesystem::path(arguments.value<String>(u8"input").value_or(String{}).as_std_u8str());
+    options.output = std::filesystem::path(arguments.value<String>(u8"output").value_or(String{}).as_std_u8str());
+    if (const std::optional<String> format = arguments.value<String>(u8"format"); format.has_value()) {
+        options.format = brepstudio::kit::meshFormatFromName(*format);
     }
+    const String encoding = arguments.value<String>(u8"encoding").value_or(String(u8"binary"));
+    options.text          = encoding == u8"text";
 
-    if (positional.size() != 2u) {
-        failure = u8"convert needs an input path and an output path";
-        return std::nullopt;
-    }
-    if (positional[0].empty() || positional[1].empty()) {
-        failure = u8"convert needs non-empty input and output paths";
-        return std::nullopt;
-    }
-    options.input  = std::filesystem::path(positional[0].as_std_u8str());
-    options.output = std::filesystem::path(positional[1].as_std_u8str());
-    return options;
-}
-
-/**
- * @brief Runs the complete B-rep file -> mesh file conversion action.
- *
- * @details
- * - The action explicitly validates the caller's format/encoding configuration, resolves the output format through
- *   the kit's one rule, and then invokes the kit's read-and-export composition. A caller error exits 2 and writes
- *   nothing; a read or write refusal exits 1 with the kit reason.
- *
- * @param arguments Tokens after the `convert` action name.
- * @return The process outcome with stdout result lines or stderr diagnostic.
- */
-CliProductActionOutcome runConvert(std::span<const String> arguments)
-{
-    String failure;
-    const std::optional<brepstudio::kit::ConvertOptions> options = parseConvertArguments(arguments, failure);
-    if (!options.has_value()) {
-        return usageFailure(std::move(failure));
-    }
-
-    const vn::meshio::MeshFormat resolved = brepstudio::kit::resolveMeshFormat(*options);
+    const vn::meshio::MeshFormat resolved = brepstudio::kit::resolveMeshFormat(options);
     if (resolved == vn::meshio::MeshFormat::Unknown) {
-        return usageFailure(u8"No output format: the output path names none; pass --format");
+        return CliActionResult(CommandStatus::InvalidArguments,
+                               String(u8"No output format: the output path names none; pass --format"));
     }
-    if (options->text && !vn::meshio::formatInfo(resolved).has_encoding) {
-        return usageFailure(String(u8"This format has no text variant: ")
-                            + String::fromUtf8(vn::meshio::formatName(resolved)));
+    if (options.text && !vn::meshio::formatInfo(resolved).has_encoding) {
+        return CliActionResult(CommandStatus::InvalidArguments,
+                               String(u8"This format has no text variant: ")
+                                 + String::fromUtf8(vn::meshio::formatName(resolved)));
     }
 
-    const brepstudio::kit::ConvertResult result = brepstudio::kit::convertBrepFile(*options);
+    const brepstudio::kit::ConvertResult result = brepstudio::kit::convertBrepFile(options, context.progress.range());
     if (!result.ok) {
-        CliProductActionOutcome outcome;
-        outcome.code       = CliExitCode::Failed;
-        outcome.diagnostic = result.reason;
-        return outcome;
+        if (context.isCancelled()) {
+            return CliActionResult(CommandStatus::Cancelled, result.reason);
+        }
+        return CliActionResult(CommandStatus::Failed, result.reason);
     }
 
-    CliProductActionOutcome outcome;
-    outcome.output = String(u8"output: ") + String(options->output.u8string()) + String(u8"\nformat: ")
-                     + String::fromUtf8(vn::meshio::formatName(resolved));
+    CliActionResult outcome(CommandStatus::Success);
+    outcome.setOutput(u8"output", CommandValue(String(options.output.u8string())));
+    outcome.setOutput(u8"format", CommandValue(String::fromUtf8(vn::meshio::formatName(resolved))));
     return outcome;
 }
 
@@ -210,10 +140,13 @@ CliProductActionOutcome runConvert(std::span<const String> arguments)
 std::vector<CliProductAction> cliActions()
 {
     CliProductAction convert;
-    convert.name    = u8"convert";
-    convert.usage   = String(kConvertUsage);
-    convert.summary = u8"Convert a B-rep file to a mesh file";
-    convert.run     = runConvert;
+    convert.name        = u8"convert";
+    convert.summary     = u8"Convert a B-rep file to a mesh file";
+    convert.description = u8"Read a STEP, IGES or BREP file through the product assembly reader and write its derived "
+                          u8"triangle geometry in the chosen mesh format.";
+    convert.parameters  = convertParameters();
+    convert.outputs     = convertOutputs();
+    convert.run         = runConvert;
     return { std::move(convert) };
 }
 

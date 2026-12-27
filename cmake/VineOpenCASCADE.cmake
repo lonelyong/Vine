@@ -83,6 +83,14 @@ function(vn_link_opencascade target module_macro)
         target_link_libraries(${target} PRIVATE TKBO TKBool)
     endif()
 
+    # FACE_EDIT adds the feature-modeling and healing modules used by the direct planar face offset edit
+    # (`BRepFeat_MakePrism` / `ShapeUpgrade_UnifySameDomain`). TKFeat itself links against the boolean modules, so
+    # they are named explicitly for linkers that do not resolve shared-library DT_NEEDED transitively; all stay
+    # PRIVATE to the target that opts in.
+    if("FACE_EDIT" IN_LIST ARGN)
+        target_link_libraries(${target} PRIVATE TKFeat TKShHealing TKBO TKBool)
+    endif()
+
     # XCAF adds the product-structure document tools used by the assembly reader (XCAFDoc_ShapeTool,
     # TDocStd_Document and TDataStd_Name). They stay optional because only a caller that reads product trees needs
     # them, and the modules are linked PRIVATE like the rest of the backend.

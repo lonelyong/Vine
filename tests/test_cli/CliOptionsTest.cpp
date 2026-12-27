@@ -24,8 +24,16 @@ using vn::appfw::AppInfo;
 using vn::appfw::CliAction;
 using vn::appfw::CliInvocation;
 using vn::appfw::CliParseResult;
+using vn::appfw::CliActionContext;
+using vn::appfw::CliActionResult;
 using vn::appfw::CliProductAction;
-using vn::appfw::CliProductActionOutcome;
+using vn::appfw::CommandArguments;
+using vn::appfw::CommandOutput;
+using vn::appfw::CommandParameter;
+using vn::appfw::CommandParameterKind;
+using vn::appfw::CommandParameterSet;
+using vn::appfw::CommandShape;
+using vn::appfw::CommandValue;
 using vn::appfw::ConfigPersistence;
 
 /**
@@ -54,11 +62,39 @@ std::string text(const String& value)
  */
 CliProductAction convertAction()
 {
+    CommandParameter input;
+    input.name             = u8"input";
+    input.kind             = CommandParameterKind::File;
+    input.position         = 0;
+    input.required         = true;
+    input.require_existing = true;
+    input.description      = u8"Input file";
+
+    CommandParameter output;
+    output.name             = u8"output";
+    output.kind             = CommandParameterKind::File;
+    output.position         = 1;
+    output.required         = true;
+    output.require_existing = false;
+    output.description      = u8"Output file";
+
+    CommandParameter format;
+    format.name        = u8"format";
+    format.kind        = CommandParameterKind::Choice;
+    format.choices     = { String(u8"obj"), String(u8"stl") };
+    format.description = u8"Output format";
+
+    CommandParameterSet set;
+    set.is_default = true;
+    set.parameters = { input, output, format };
+
     CliProductAction action;
-    action.name    = u8"convert";
-    action.usage   = u8"convert <input> <output> [--format <name>]";
-    action.summary = u8"Convert a file";
-    action.run     = [](std::span<const String>) { return CliProductActionOutcome{}; };
+    action.name        = u8"convert";
+    action.summary     = u8"Convert a file";
+    action.description = u8"Convert an input file to an output format";
+    action.parameters  = { set };
+    action.outputs     = { CommandOutput{ String(u8"format"), CommandShape::leaf(CommandParameterKind::String) } };
+    action.run         = [](const CliActionContext&, const CommandArguments&) { return CliActionResult{}; };
     return action;
 }
 
@@ -109,17 +145,17 @@ TEST(CliOptionsTest, TheActionIsTheFirstPositionalToken)
 
 TEST(CliOptionsTest, AProductActionIsExplicitAndCarriesItsOwnTokens)
 {
-    const CliParseResult result = parseWithProduct({ "convert", "in.step", "out.stl", "--format", "obj", "--json" });
+    const CliParseResult result = parseWithProduct({ "convert", "in.step", "out.stl", "--format", "obj" });
     ASSERT_TRUE(result.ok) << text(result.error);
     EXPECT_EQ(result.invocation.action, CliAction::ProductAction);
     EXPECT_EQ(result.invocation.product_action, String(u8"convert"));
-    ASSERT_EQ(result.invocation.product_arguments.size(), 5u);
-    EXPECT_EQ(result.invocation.product_arguments[0], String(u8"in.step"));
-    EXPECT_EQ(result.invocation.product_arguments[1], String(u8"out.stl"));
-    EXPECT_EQ(result.invocation.product_arguments[2], String(u8"--format"));
-    EXPECT_EQ(result.invocation.product_arguments[3], String(u8"obj"));
-    EXPECT_EQ(result.invocation.product_arguments[4], String(u8"--json"))
-        << "tokens after a product action are its own, not host action options";
+    ASSERT_TRUE(result.invocation.product_arguments.value<String>(u8"input").has_value());
+    ASSERT_TRUE(result.invocation.product_arguments.value<String>(u8"output").has_value());
+    EXPECT_EQ(*result.invocation.product_arguments.value<String>(u8"input"), String(u8"in.step"));
+    EXPECT_EQ(*result.invocation.product_arguments.value<String>(u8"output"), String(u8"out.stl"));
+    EXPECT_EQ(*result.invocation.product_arguments.value<String>(u8"format"), String(u8"obj"));
+    EXPECT_NE(text(result.invocation.product_arguments.toString()).find("--input in.step"), std::string::npos)
+        << "the canonical record is generated from the declaration, not the raw argv spelling";
     EXPECT_TRUE(result.invocation.format.empty());
 }
 
@@ -146,12 +182,11 @@ TEST(CliOptionsTest, AProductActionTakesNoProcessOption)
 
 TEST(CliOptionsTest, AProcessSeparatorReachesAProductAction)
 {
-    const CliParseResult result = parseWithProduct({ "--", "convert", "--", "-input.step" });
+    const CliParseResult result = parseWithProduct({ "--", "convert", "--", "-input.step", "out.stl" });
     ASSERT_TRUE(result.ok) << text(result.error);
     EXPECT_EQ(result.invocation.action, CliAction::ProductAction);
-    ASSERT_EQ(result.invocation.product_arguments.size(), 2u);
-    EXPECT_EQ(result.invocation.product_arguments[0], String(u8"--"));
-    EXPECT_EQ(result.invocation.product_arguments[1], String(u8"-input.step"));
+    EXPECT_EQ(*result.invocation.product_arguments.value<String>(u8"input"), String(u8"-input.step"));
+    EXPECT_EQ(*result.invocation.product_arguments.value<String>(u8"output"), String(u8"out.stl"));
 }
 
 TEST(CliOptionsTest, RemovedOptionSpellingsNameTheGrammarThatReplacesThem)
@@ -355,7 +390,7 @@ TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
     EXPECT_NE(help.find("143"), std::string::npos) << "a script reads every exit code here";
 
     const std::string product_help = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), {}, product_actions));
-    EXPECT_NE(product_help.find("convert <input> <output>"), std::string::npos);
+    EXPECT_NE(product_help.find("convert <input:"), std::string::npos);
     EXPECT_NE(product_help.find("Convert a file"), std::string::npos);
     EXPECT_NE(product_help.find("standalone job"), std::string::npos);
 
@@ -372,7 +407,9 @@ TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
 
     const std::string product_block =
         text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"convert"), product_actions));
-    EXPECT_NE(product_block.find("Usage: vntest-cli convert <input> <output>"), std::string::npos);
+    EXPECT_NE(product_block.find("Usage: vntest-cli convert <input:"), std::string::npos);
+    EXPECT_NE(product_block.find("Convert an input file to an output format"), std::string::npos);
+    EXPECT_NE(product_block.find("--format <one of obj, stl>"), std::string::npos);
     EXPECT_NE(product_block.find("standalone product action"), std::string::npos);
 
     const std::string unknown = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), String(u8"nope")));
@@ -480,4 +517,59 @@ TEST(CliOptionsTest, ExecNeedsACommandName)
     const CliParseResult outcome = parse({ "exec" });
     EXPECT_FALSE(outcome.ok);
     EXPECT_NE(text(outcome.error).find("exec needs a command name"), std::string::npos);
+}
+
+TEST(CliOptionsTest, OnQuitAcceptsBothValueSpellingsAndHelpMatches)
+{
+    const CliParseResult spaced = parse({ "--on-quit", "wait", "exec", "list_commands" });
+    ASSERT_TRUE(spaced.ok) << text(spaced.error);
+    EXPECT_EQ(spaced.invocation.quit_policy, vn::appfw::QuitPolicy::WaitForWork);
+
+    const CliParseResult attached = parse({ "--on-quit=wait", "exec", "list_commands" });
+    ASSERT_TRUE(attached.ok) << text(attached.error);
+    EXPECT_EQ(attached.invocation.quit_policy, vn::appfw::QuitPolicy::WaitForWork);
+
+    const CliParseResult cancel = parse({ "--on-quit", "cancel", "exec", "list_commands" });
+    ASSERT_TRUE(cancel.ok) << text(cancel.error);
+    EXPECT_EQ(cancel.invocation.quit_policy, vn::appfw::QuitPolicy::CancelWork);
+
+    const CliParseResult invalid = parse({ "--on-quit=later", "exec", "list_commands" });
+    EXPECT_FALSE(invalid.ok);
+    EXPECT_NE(text(invalid.error).find("--on-quit takes 'cancel' or 'wait'"), std::string::npos);
+
+    const CliParseResult duplicate = parse({ "--on-quit=wait", "--on-quit=cancel", "exec", "list_commands" });
+    EXPECT_FALSE(duplicate.ok);
+    EXPECT_NE(text(duplicate.error).find("'--on-quit' was given twice"), std::string::npos);
+
+    const std::string help = text(vn::appfw::cliHelpText(String(u8"vntest-cli")));
+    EXPECT_NE(help.find("--on-quit <when>"), std::string::npos);
+    EXPECT_NE(help.find("What a quit request does while work runs"), std::string::npos);
+}
+
+TEST(CliOptionsTest, ProcessOptionHelpComesFromTheOptionTable)
+{
+    const std::string help = text(vn::appfw::cliHelpText(String(u8"vntest-cli")));
+    for (const char* option : { "--quiet", "--verbose", "--debug", "--no-plugins", "--plugins <names>",
+                                "--skip-plugin <name>", "--plugin-dir <dir>", "--config <file>", "--no-config",
+                                "--save-config", "--non-interactive", "--on-quit <when>" }) {
+        EXPECT_NE(help.find(option), std::string::npos) << option;
+    }
+
+    // A value option that is not repeatable refuses a second spelling instead of silently replacing the first.
+    const CliParseResult duplicate = parse({ "--config", "a.json", "--config=b.json", "exec", "list_commands" });
+    EXPECT_FALSE(duplicate.ok);
+    EXPECT_NE(text(duplicate.error).find("'--config' was given twice"), std::string::npos);
+
+    // --skip-plugin is documented repeatable.
+    const CliParseResult repeated = parse({ "--skip-plugin", "a", "--skip-plugin", "b", "exec", "list_commands" });
+    ASSERT_TRUE(repeated.ok) << text(repeated.error);
+    EXPECT_EQ(repeated.invocation.skip_plugins.size(), 2u);
+
+    // A pre-boot action rejects a process option by its pre-boot rule and an unknown option as its own defect.
+    const CliParseResult preboot = parse({ "version", "--no-config" });
+    EXPECT_FALSE(preboot.ok);
+    EXPECT_NE(text(preboot.error).find("version takes no process option"), std::string::npos);
+    const CliParseResult unknown = parse({ "version", "--bogus" });
+    EXPECT_FALSE(unknown.ok);
+    EXPECT_NE(text(unknown.error).find("'--bogus' is not an option of 'version'"), std::string::npos);
 }

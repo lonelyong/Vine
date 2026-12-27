@@ -35,21 +35,21 @@ int runGuiFrontEnd(const appfw::AppConfig& config, int argc, char** argv);
  * @brief Runs a console product front end: the pre-boot answers, process services, the host leaf and the event loop.
  *
  * @details
+ * - Delegates to `appfw::runCliFrontEnd`: the framework owns parsing, pre-boot answers, standalone product actions,
+ *   the process runner, console logging, streams and exit codes. This wrapper supplies the product's crash identity
+ *   as a `CliProcessHooks::prepare` callback (no host, configuration read or data directory).
  * - `--version` and `--help` are answered before an application exists: no `QCoreApplication`, no configuration read,
  *   no data directory and no crash handler (appfw-app-hosts.md C6 / R1).
- * - Every other invocation installs the crash identity, builds the console host through
- *   `createCliApplication()` and logs to the console only; diagnostics go to stderr while a query's result or a
- *   command's output stays on stdout.
  * - A usage error, an uncaught exception and the host's own result all map to the framework's exit codes.
  *
  * @param config          Product manifest; `AppInfo::name` is both the `--version` line and the fallback program name
  *                        when `argv[0]` carries none.
  * @param argc            Argument count, as main() received it.
  * @param argv            Argument vector, as main() received it.
- * @param product_actions Explicit standalone product actions this front end exposes (e.g. `convert`). They answer
- *                        before an Application exists and own their arguments/configuration; session commands are not
- *                        product actions and still run through `exec` / the REPL.
- * @return The process exit code: the host's result, or `CliExitCode::Usage` / `CliExitCode::Failed`.
+ * @param product_actions Explicit standalone product actions this front end declares (e.g. `convert`). They answer
+ *                        before an Application exists and own their declared arguments/outputs; session commands are
+ *                        not product actions and still run through `exec` / the REPL.
+ * @return The process exit code from `appfw::runCliFrontEnd`.
  */
 int runCliFrontEnd(const appfw::AppConfig& config, int argc, char** argv,
                    std::span<const appfw::CliProductAction> product_actions = {});

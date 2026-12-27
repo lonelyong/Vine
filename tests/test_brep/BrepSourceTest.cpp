@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <set>
+#include <stop_token>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -25,6 +28,8 @@
 #include <vine/models/Ellipsoid.hpp>
 #include <vine/models/Sphere.hpp>
 #include <vine/models/Model.hpp>
+#include <vine/progress/ProgressIndicator.hpp>
+#include <vine/progress/ProgressRange.hpp>
 
 using vn::brep::Assembly;
 using vn::brep::AssemblyDefinition;
@@ -53,6 +58,7 @@ using vn::brep::deleteFaces;
 using vn::brep::hasBackend;
 using vn::brep::makeBrep;
 using vn::brep::makeBody;
+using vn::brep::offsetFace;
 using vn::brep::tessellateToAssembly;
 using vn::brep::TessellationCache;
 using vn::brep::validateAssembly;
@@ -1248,4 +1254,207 @@ TEST(BrepSourceTest, ValidateAssemblyAcceptsAValidSnapshotAndRefusesACycle)
     std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root, sub };
     const auto cycle = vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
     EXPECT_FALSE(validateAssembly(*cycle).empty()) << "a definition cycle is not a valid source snapshot";
+}
+
+
+TEST(BrepSourceTest, OffsetFaceMovesAPlanarFaceAndReportsAnElementMap)
+{
+    const vn::sptr<const Body> body = boxBody();
+    if (body == nullptr) {
+        GTEST_SKIP() << "a box body needs the backend";
+    }
+
+    const ElementId face_id = body->topology().element(ElementKind::Face, 0u);
+    const EditResult noop = offsetFace(*body, face_id, 0.0);
+    EXPECT_TRUE(noop.ok);
+    EXPECT_FALSE(noop.changed);
+    EXPECT_EQ(noop.body, nullptr);
+
+    const std::uint32_t old_revision = body->shape()->revision();
+    const EditResult edited = offsetFace(*body, face_id, 1.0);
+    ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+    ASSERT_TRUE(edited.changed);
+    ASSERT_NE(edited.body, nullptr);
+    EXPECT_EQ(edited.body->id(), body->id());
+    EXPECT_EQ(edited.body->shape()->revision(), old_revision + 1u);
+    EXPECT_EQ(edited.body->topology().elementCount(ElementKind::Face), 6u);
+    EXPECT_EQ(edited.body->topology().elementCount(ElementKind::Edge), 12u);
+    EXPECT_EQ(edited.body->topology().elementCount(ElementKind::Vertex), 8u);
+    EXPECT_EQ(body->topology().elementCount(ElementKind::Face), 6u) << "the input body revision must not change";
+
+    std::vector<ElementId> old_ids;
+    for (const ElementKind kind : vn::brep::kElementKinds) {
+        for (const ElementId id : body->topology().elements(kind)) {
+            old_ids.push_back(id);
+        }
+    }
+    for (const ElementId id : old_ids) {
+        const std::optional<ElementId> mapped = edited.elements.mapped(id);
+        const bool deleted = edited.elements.wasDeleted(id);
+        EXPECT_NE(mapped.has_value(), deleted) << "every old element id is either kept or deleted exactly once";
+        if (mapped.has_value()) {
+            EXPECT_EQ(*mapped, id) << "a proven survivor keeps its stable id";
+        }
+    }
+    EXPECT_FALSE(edited.elements.created().empty()) << "the moved face/adjacent rebuild produces fresh ids";
+
+    const auto extent_sum = [](const Body& revision) {
+        const auto mesh = vn::brep::tessellateToMesh(*revision.shape());
+        if (mesh == nullptr || mesh->positions().empty()) {
+            return 0.0f;
+        }
+        vn::math::Vec3f low = mesh->positions().front();
+        vn::math::Vec3f high = low;
+        for (const vn::math::Vec3f& point : mesh->positions()) {
+            low.x  = std::min(low.x, point.x);
+            low.y  = std::min(low.y, point.y);
+            low.z  = std::min(low.z, point.z);
+            high.x = std::max(high.x, point.x);
+            high.y = std::max(high.y, point.y);
+            high.z = std::max(high.z, point.z);
+        }
+        return (high.x - low.x) + (high.y - low.y) + (high.z - low.z);
+    };
+    const float original_extents = extent_sum(*body);
+    const float edited_extents   = extent_sum(*edited.body);
+    EXPECT_NEAR(edited_extents, original_extents + 1.0f, 1.0e-3f) << "the +1 offset grows one axis by one unit";
+    EXPECT_GT(edited.body->shape()->revision(), old_revision);
+
+    const vn::sptr<const Body> second = boxBody(BodyId(2u));
+    ASSERT_NE(second, nullptr);
+    const EditResult recessed = offsetFace(*second, second->topology().element(ElementKind::Face, 0u), -1.0);
+    ASSERT_TRUE(recessed.ok) << recessed.reason.as_std_str();
+    ASSERT_TRUE(recessed.changed);
+    ASSERT_NE(recessed.body, nullptr);
+    EXPECT_EQ(recessed.body->topology().elementCount(ElementKind::Face), 6u);
+    EXPECT_NEAR(extent_sum(*recessed.body), extent_sum(*second) - 1.0f, 1.0e-3f)
+      << "the -1 offset recesses one axis by one unit";
+}
+
+TEST(BrepSourceTest, OffsetFaceRefusesUnknownNonPlanarAndInvalidRequests)
+{
+    const vn::sptr<const Body> body = boxBody();
+    if (body == nullptr) {
+        GTEST_SKIP() << "a box body needs the backend";
+    }
+    const ElementId face_id = body->topology().element(ElementKind::Face, 0u);
+
+    const EditResult unknown = offsetFace(*body, ElementId(999999u), 1.0);
+    EXPECT_FALSE(unknown.ok);
+    EXPECT_FALSE(unknown.changed);
+    EXPECT_EQ(unknown.body, nullptr);
+    EXPECT_FALSE(unknown.reason.empty());
+
+    const EditResult infinite = offsetFace(*body, face_id, std::numeric_limits<double>::infinity());
+    EXPECT_FALSE(infinite.ok);
+    EXPECT_FALSE(infinite.changed);
+    EXPECT_EQ(infinite.body, nullptr);
+
+    const EditResult nan = offsetFace(*body, face_id, std::numeric_limits<double>::quiet_NaN());
+    EXPECT_FALSE(nan.ok);
+    EXPECT_FALSE(nan.changed);
+
+    vn::models::Sphere sphere(2.0f);
+    const vn::sptr<vn::models::BrepShape> sphere_shape = makeBrep(sphere);
+    ASSERT_NE(sphere_shape, nullptr);
+    const vn::sptr<const Body> curved = makeBody(BodyId(3u), sphere_shape);
+    ASSERT_NE(curved, nullptr);
+    const ElementId curved_face = curved->topology().element(ElementKind::Face, 0u);
+    const EditResult non_planar = offsetFace(*curved, curved_face, 1.0);
+    EXPECT_FALSE(non_planar.ok);
+    EXPECT_FALSE(non_planar.changed);
+    EXPECT_EQ(non_planar.body, nullptr);
+    EXPECT_NE(non_planar.reason.as_std_str().find("planar"), std::string::npos);
+    EXPECT_EQ(curved->topology().elementCount(ElementKind::Face), 1u);
+    EXPECT_EQ(body->topology().elementCount(ElementKind::Face), 6u);
+}
+
+TEST(BrepSourceTest, DeleteFaceStopsOnCancellationWithoutMutation)
+{
+    const vn::sptr<const Body> body = boxBody();
+    if (body == nullptr) {
+        GTEST_SKIP() << "a box body needs the backend";
+    }
+    const ElementId face_id = body->topology().element(ElementKind::Face, 0u);
+
+    std::stop_source stop_source;
+    stop_source.request_stop();
+    vn::progress::ProgressIndicator indicator(stop_source.get_token());
+    const EditResult cancelled_delete =
+      deleteFaces(*body, std::span<const ElementId>(&face_id, 1u), indicator.start());
+    EXPECT_FALSE(cancelled_delete.ok);
+    EXPECT_FALSE(cancelled_delete.changed);
+    EXPECT_EQ(cancelled_delete.body, nullptr);
+    EXPECT_FALSE(cancelled_delete.reason.empty());
+    EXPECT_EQ(body->topology().elementCount(ElementKind::Face), 6u);
+
+    std::stop_source offset_source;
+    offset_source.request_stop();
+    vn::progress::ProgressIndicator offset_indicator(offset_source.get_token());
+    const EditResult cancelled_offset = offsetFace(*body, face_id, 1.0, offset_indicator.start());
+    EXPECT_FALSE(cancelled_offset.ok);
+    EXPECT_FALSE(cancelled_offset.changed);
+    EXPECT_EQ(cancelled_offset.body, nullptr);
+    EXPECT_EQ(body->topology().elementCount(ElementKind::Face), 6u);
+}
+
+TEST(BrepSourceTest, TessellationReportsProgressAndStopsOnCancellation)
+{
+    const vn::sptr<const Body> body = boxBody();
+    if (body == nullptr) {
+        GTEST_SKIP() << "a box body needs the backend";
+    }
+    const vn::sptr<const Assembly> assembly = singleBodyAssembly(body, PartId(1u));
+    ASSERT_NE(assembly, nullptr);
+
+    vn::progress::ProgressIndicator indicator;
+    int                             announcements = 0;
+    indicator.setPositionCallback([&announcements] { ++announcements; });
+    vn::brep::TessellationOptions options;
+    options.edges = true;
+    const auto projected = tessellateToAssembly(*assembly, options, nullptr, indicator.start());
+    ASSERT_NE(projected, nullptr);
+    EXPECT_NEAR(indicator.position(), 1.0, 1e-9);
+    EXPECT_GE(announcements, 2) << "projection reports intermediate progress before completion";
+
+    std::stop_source stop_source;
+    stop_source.request_stop();
+    vn::progress::ProgressIndicator stopped(stop_source.get_token());
+    const auto cancelled = tessellateToAssembly(*assembly, options, nullptr, stopped.start());
+    EXPECT_EQ(cancelled, nullptr);
+}
+
+TEST(BrepSourceTest, TessellationCacheIsSafeAcrossConcurrentProjections)
+{
+    const vn::sptr<const Body> body = boxBody();
+    if (body == nullptr) {
+        GTEST_SKIP() << "a box body needs the backend";
+    }
+    const vn::sptr<const Assembly> assembly = twoInstanceAssembly(body);
+    ASSERT_NE(assembly, nullptr);
+
+    TessellationCache cache(2u);
+    vn::brep::TessellationOptions options;
+    options.edges = true;
+
+    constexpr int kWorkers = 4;
+    std::vector<vn::sptr<vn::brep::TessellatedAssembly>> results(static_cast<std::size_t>(kWorkers));
+    std::vector<std::thread> threads;
+    threads.reserve(static_cast<std::size_t>(kWorkers));
+    for (int worker = 0; worker < kWorkers; ++worker) {
+        threads.emplace_back([&, worker] {
+            for (int iteration = 0; iteration < 4; ++iteration) {
+                results[static_cast<std::size_t>(worker)] =
+                  tessellateToAssembly(*assembly, options, &cache);
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    for (const auto& result : results) {
+        ASSERT_NE(result, nullptr);
+        EXPECT_TRUE(result->matches(*assembly));
+    }
+    EXPECT_LE(cache.size(), cache.capacity());
 }

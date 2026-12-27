@@ -35,6 +35,9 @@ therefore never see them and are never forced to build them.
 - `MeshSource` and `BinStlSource` / `AsciiStlSource` / `ObjSource` are gone: `createSource()` is the only lazy
   entry, its content is produced by `exportAs(stream)` (**the whole thing in memory**, generated on first
   pull, `rewind()` replays it).
+- `vn_link_opencascade()` options: `BOOLEANS` adds `TKBO`/`TKBool`; `FACE_EDIT` (used by `brep` for `offsetFace()`) adds
+  `TKFeat`/`TKShHealing` plus their boolean dependencies; `XCAF` adds the STEP product-structure modules. All stay
+  PRIVATE to the opting target. `brep` also links `vn::Progress` PUBLIC for its progress-aware runtime entries.
 - brepio: `find_package(OpenCASCADE CONFIG QUIET)` links optionally (PRIVATE: `TKDESTEP` `TKDEIGES` `TKXSBase` `TKBRep`
 - **brepio depends on `vn::Brep` (PUBLIC) for `Assembly`**, and its XCAF assembly reader needs
   `vn_link_opencascade(... XCAF)` (`TKXCAF` `TKCAF` `TKLCAF` `TKCDF`, all PRIVATE). The read creates/transfers/closes

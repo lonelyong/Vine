@@ -67,7 +67,7 @@ bool buildRelations(const ShapeElementBinding& elements, TopologyData& data)
     for (const TopoDS_Face& face : elements.faces) {
         const TopoDS_Face canonical_face = TopoDS::Face(face.Oriented(TopAbs_FORWARD));
         const TopoDS_Wire outer          = BRepTools::OuterWire(canonical_face);
-        for (TopoDS_Iterator wire_it(canonical_face, false, false); wire_it.More(); wire_it.Next()) {
+        for (TopoDS_Iterator wire_it(canonical_face, false, true); wire_it.More(); wire_it.Next()) {
             const TopoDS_Shape& wire_value = wire_it.Value();
             if (wire_value.IsNull() || wire_value.ShapeType() != TopAbs_WIRE) {
                 return false;
@@ -96,7 +96,7 @@ bool buildRelations(const ShapeElementBinding& elements, TopologyData& data)
     data.shell_face_offsets.push_back(0u);
     data.shell_face_uses.clear();
     for (const TopoDS_Shell& shell : elements.shells) {
-        for (TopoDS_Iterator face_it(shell, true, false); face_it.More(); face_it.Next()) {
+        for (TopoDS_Iterator face_it(shell, true, true); face_it.More(); face_it.Next()) {
             const TopoDS_Shape& face_shape = face_it.Value();
             if (face_shape.IsNull() || face_shape.ShapeType() != TopAbs_FACE) {
                 return false;

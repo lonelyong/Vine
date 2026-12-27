@@ -13,6 +13,7 @@
 #include <vine/brep/Part.hpp>
 #include <vine/brep/Tessellation.hpp>
 #include <vine/brep/Topology.hpp>
+#include <vine/progress/ProgressRange.hpp>
 
 namespace brepstudio::kit
 {
@@ -90,5 +91,65 @@ struct BREPSTUDIO_KIT_API AssemblyEditResult {
   std::span<const vn::brep::ElementId> face_ids,
   const vn::brep::TessellationOptions& options = {},
   vn::brep::TessellationCache* cache = nullptr);
+
+/**
+ * @brief Deletes faces from one body definition while reporting progress and observing cancellation.
+ *
+ * @details
+ * - Same source/edit/projection contract as `deleteFacesInAssembly(assembly, part, body, face_ids, options, cache)`.
+ *   @p progress is consumed by the call: the edit owns a small share and the paired projection owns the rest, with
+ *   cancellation returning a refusal and no new source/projection handles.
+ *
+ * @param assembly Source assembly snapshot; borrowed and not modified.
+ * @param part     Stable part definition id to edit.
+ * @param body     Stable body definition id inside that part.
+ * @param face_ids Face element ids of that body to delete.
+ * @param options  Projection options for the edited assembly.
+ * @param cache    Optional derived body cache; may be null.
+ * @param progress Caller-owned progress portion for this edit; empty = unobserved.
+ * @return The edit result; `ok && changed` carries both new source and paired projection.
+ */
+[[nodiscard]] BREPSTUDIO_KIT_API AssemblyEditResult deleteFacesInAssembly(
+  const vn::brep::Assembly& assembly,
+  vn::brep::PartId part,
+  vn::brep::BodyId body,
+  std::span<const vn::brep::ElementId> face_ids,
+  const vn::brep::TessellationOptions& options,
+  vn::brep::TessellationCache* cache,
+  vn::progress::ProgressRange progress);
+
+/**
+ * @brief Offsets one planar face of a body definition inside an assembly snapshot and projects the new snapshot.
+ *
+ * @details
+ * - Resolves stable @p part and @p body ids in @p assembly, calls `vn::brep::offsetFace()` on that immutable body
+ *   revision with @p face_id and signed @p distance, commits one `vn::brep::AssemblyEdit` transaction replacing only
+ *   that body within a new part definition carrying the same ids, and projects the new snapshot through
+ *   `tessellateToAssembly(new_assembly, options, cache, progress)`. Every unchanged definition, part, body and
+ *   occurrence stays shared with @p assembly.
+ * - Positive @p distance moves the planar face along its outward normal (adds material), negative removes it; zero is
+ *   an accepted no-op (`ok && !changed`). Unknown part/body/face ids, non-planar faces, non-finite @p distance, a
+ *   backend refusal or cancellation return `ok == false` with the reason and do not mutate @p assembly or install any
+ *   handles. Editing a shared part definition changes every placement that reaches it.
+ *
+ * @param assembly Source assembly snapshot; borrowed and not modified.
+ * @param part     Stable part definition id to edit.
+ * @param body     Stable body definition id inside that part.
+ * @param face_id  Stable face element id to move; must be planar.
+ * @param distance Signed distance along the face's outward normal; finite.
+ * @param options  Projection options for the edited assembly.
+ * @param cache    Optional derived body cache; may be null.
+ * @param progress Caller-owned progress portion for this edit; empty = unobserved.
+ * @return The edit result; `ok && changed` carries both new source and paired projection.
+ */
+[[nodiscard]] BREPSTUDIO_KIT_API AssemblyEditResult offsetFaceInAssembly(
+  const vn::brep::Assembly& assembly,
+  vn::brep::PartId part,
+  vn::brep::BodyId body,
+  vn::brep::ElementId face_id,
+  double distance,
+  const vn::brep::TessellationOptions& options = {},
+  vn::brep::TessellationCache* cache = nullptr,
+  vn::progress::ProgressRange progress = {});
 
 } // namespace brepstudio::kit

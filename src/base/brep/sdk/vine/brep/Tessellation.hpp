@@ -14,6 +14,7 @@
 #include <vine/models/BrepShape.hpp>
 #include <vine/models/Model.hpp>
 #include <vine/models/TriangleMesh.hpp>
+#include <vine/progress/ProgressRange.hpp>
 
 #include "Assembly.hpp"
 #include "Backend.hpp"
@@ -208,7 +209,9 @@ class TessellationCacheAccess;
  * - The cache holds at most `capacity()` body revisions. When a store would exceed it, the least recently used
  *   revision (lookup or store refreshes recency) is evicted; eviction only drops a derived entry, so a later
  *   projection recomputes it and answers identically. A capacity of zero stores nothing.
- * - It is not thread-safe; an owner uses it from one thread (typically the document's application thread).
+ * - Entry lookup/store/eviction are internally synchronized, so a document may own one cache while a worker
+ *   projection borrows it. The lock guards only the derived-map bookkeeping; backend tessellation runs outside it.
+ *   Source bodies are immutable, so concurrent projections that share a cache observe the same answers.
  */
 class VN_BREP_API TessellationCache {
   public:
@@ -333,6 +336,26 @@ struct TessellatedAssembly {
 tessellateToAssembly(const Assembly& assembly, const TessellationOptions& options = {});
 
 /**
+ * @brief Tessellates a B-rep assembly into a generic model plus its assembly topology sidecar while reporting
+ *        progress and observing cancellation.
+ *
+ * @details
+ * - Same projection and pairing contract as `tessellateToAssembly(assembly, options, cache)`.
+ * - @p progress is consumed by the call: each body gets a portion, the OCCT mesher reports its own progress through
+ *   a private adapter, and extraction phases observe the range's cancellation. A cancelled projection returns null
+ *   and never mutates the source or cache entries for an unfinished body.
+ *
+ * @param assembly Source assembly snapshot; borrowed.
+ * @param options  Deflection, angle, normal and face/edge selection options.
+ * @param cache    Optional derived body cache owned outside the source; may be null.
+ * @param progress Caller-owned progress portion for this projection; empty = unobserved.
+ * @return The paired projection, or null when nothing could be produced or the run was cancelled.
+ */
+[[nodiscard]] VN_BREP_API vn::sptr<TessellatedAssembly> tessellateToAssembly(
+  const Assembly& assembly, const TessellationOptions& options, TessellationCache* cache,
+  vn::progress::ProgressRange progress);
+
+/**
  * @brief Tessellates a B-rep assembly while reusing per-body projections from @p cache when their revision and
  *        options match.
  *
@@ -391,6 +414,22 @@ tessellateToAssembly(const Assembly& assembly, const TessellationOptions& option
 tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions& options = {});
 
 /**
+ * @brief Tessellates one B-rep solid into a paired model and topology map while reporting progress and observing
+ *        cancellation.
+ *
+ * @details
+ * - Same result contract as `tessellateToModel(shape, options)`.
+ * - @p progress is consumed by the call; a cancelled request returns null without mutating the solid.
+ *
+ * @param shape    The solid to tessellate.
+ * @param options  Deflection, angular tolerance, normal production and which parts of the solid to convert.
+ * @param progress Caller-owned progress portion for this projection; empty = unobserved.
+ * @return The paired model and topology map, or null when nothing was produced or the run was cancelled.
+ */
+[[nodiscard]] VN_BREP_API vn::sptr<TessellatedModel> tessellateToModel(
+  const vn::models::BrepShape& shape, const TessellationOptions& options, vn::progress::ProgressRange progress);
+
+/**
  * @brief Triangulates a B-rep solid into one triangle mesh: the direct serialization of its tessellation.
  *
  * @details
@@ -417,5 +456,20 @@ tessellateToModel(const vn::models::BrepShape& shape, const TessellationOptions&
  */
 [[nodiscard]] VN_BREP_API vn::sptr<vn::models::TriangleMesh>
 tessellateToMesh(const vn::models::BrepShape& shape, const TessellationOptions& options = {});
+
+/**
+ * @brief Triangulates one B-rep solid into one triangle mesh while reporting progress and observing cancellation.
+ *
+ * @details
+ * - Same result contract as `tessellateToMesh(shape, options)`.
+ * - @p progress is consumed by the call; a cancelled request returns null without mutating the solid.
+ *
+ * @param shape    The solid to triangulate.
+ * @param options  Deflection, angular tolerance, normal production and which parts of the solid to convert.
+ * @param progress Caller-owned progress portion for this projection; empty = unobserved.
+ * @return The triangle mesh, or null when nothing was produced or the run was cancelled.
+ */
+[[nodiscard]] VN_BREP_API vn::sptr<vn::models::TriangleMesh> tessellateToMesh(
+  const vn::models::BrepShape& shape, const TessellationOptions& options, vn::progress::ProgressRange progress);
 
 VN_BREP_NS_END

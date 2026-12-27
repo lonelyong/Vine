@@ -1,9 +1,9 @@
 # vntest-cli
 
-> **Status**: draft
+> **Status**: living
 > **Last verified**: 2026-12-27
-> **Scope**: `vntest-cli`, the console front end of the `vntest` test-harness product: console target, identity, invocation grammar, options, exit codes, command dispatch, REPL, configuration and output streams. The host contract it consumes is `appfw-app-hosts.md`.
-> **Sources**: `src/apps/vntest/cli/main.cpp`, `src/apps/vntest/cli/CMakeLists.txt`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `CommandManager.hpp`, `CommandArguments.hpp`, `UserIO.hpp`, `ConsoleUserIO.cpp`, `ConfigManager.cpp`, `src/apps/common/src/ProductRun.cpp`, `tests/test_appfw`, `tests/test_cli`.
+> **Scope**: `vntest-cli`, the console front end of the `vntest` test-harness product: console target, identity, invocation grammar, options, exit codes, command dispatch, REPL, configuration and output streams. The shared framework CLI infrastructure (declared standalone actions, parameter grammar, process runner/hooks, pre-host lifecycle) is `appfw-cli.md`; the host contract it consumes is `appfw-app-hosts.md`.
+> **Sources**: `src/apps/vntest/cli/main.cpp`, `src/apps/vntest/cli/CMakeLists.txt`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `CommandManager.hpp`, `CommandArguments.hpp`, `UserIO.hpp`, `ConsoleUserIO.cpp`, `ConfigManager.cpp`, `src/apps/common/src/ProductRun.cpp`, `src/fw/appfw/sdk/vine/appfw/cli/`, `tests/test_appfw`, `tests/test_cli`.
 > **Backlog**: `../backlog/appfw-cli.md`
 
 ## 1. Overview
@@ -45,7 +45,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 1.4 One-paragraph conclusion
 
-`vntest-cli` is a separate console product that declares `HostKind::Console`, loads every plugin, and dispatches `argv` through the existing `CommandManager` from the boot's `started()` beat. A command declares its requirements; GUI-only commands declare `host_capabilities = Widgets` and refuse with `NotApplicable` and a reason, while text and document commands run. Its `main` parses one explicit process action - a built-in action or a standalone product action its front end declares (for example `brepstudio-cli convert ...`) - prints `version` / `help` without constructing an application, runs a declared product action before the host exists, otherwise boots the headless host, runs one command or the REPL, maps the result to an explicit exit code, and exits. A command registered in `CommandManager` is a session operation, not a top-level action: it runs only through `exec` or the REPL.
+`vntest-cli` is a separate console product that declares `HostKind::Console`, loads every plugin, and dispatches `argv` through the existing `CommandManager` from the boot's `started()` beat. A command declares its requirements; GUI-only commands declare `host_capabilities = Widgets` and refuse with `NotApplicable` and a reason, while text and document commands run. Its `main` calls `apps::runCliFrontEnd()`, which delegates to the framework runner `appfw::runCliFrontEnd()`: it parses one explicit process action - a built-in action or a declared product action (for example `brepstudio-cli convert ...`) - answers `version` / `help` without constructing an application, runs a declared product action through its declared grammar/result before the host exists, otherwise boots the headless host, runs one command or the REPL, maps the result to an explicit exit code, and exits (`appfw-cli.md`). A command registered in `CommandManager` is a session operation, not a top-level action: it runs only through `exec` or the REPL.
 
 ## 2. Design Points
 
@@ -55,11 +55,11 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 - Why: a plugin cannot own `argv`, the exit code, the process identity or the decision not to create a `QApplication`. A `--headless` mode on `vntest` would still carry the GUI's identity, arguments and startup frame into every console run.
 - Boundary: the CLI shares libraries and plugins with the GUI; it does not share the GUI's process or its shell. The id is the product (one plugin domain), the name is the front end (one executable).
 
-### 2.2 A thin main: parse, declare, run (G3, G7)
+### 2.2 A thin main: declare and run (G3, G7)
 
-- What: `main` calls the invocation parser, returns early for the `version` and `help` actions, builds `AppConfig`, installs diagnostics, calls `createCliApplication()`, and returns `run()`.
-- Why: the boot sequence already exists; a second copy in an app is where the next product diverges.
-- Boundary: process identity and product policy are declarations in `main`; dispatch, boot and teardown belong to the host leaf.
+- What: `main` builds the product identity with `apps::productConfig()`, passes any declared product action table and calls `apps::runCliFrontEnd()`. That wrapper delegates to `appfw::runCliFrontEnd()`, which owns parsing, pre-boot answers, product actions, the console host and exit codes; the product wrapper supplies only the crash-identity hook.
+- Why: the boot sequence already exists; a second copy in an app is where the next product diverges (`appfw-cli.md` 2.6).
+- Boundary: process identity and product policy are declarations in `main`; dispatch, boot and teardown belong to the framework runner and the host leaf.
 
 ### 2.3 One product identity, two display names (G1, G6)
 
@@ -81,7 +81,7 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 2.6 Exit codes are a process contract (G4)
 
-- What: `Success` → 0, `Failed` → 1, usage error → 2, `NotApplicable` → 3, `Cancelled` → 130. A command line that does not match the command's declaration answers `InvalidArguments`, which maps to 2 like the CLI's own grammar errors, so a malformed invocation never reads as a command that ran. The mapping is explicit code, not the `CommandStatus` value.
+- What: `Success` → 0, `Failed` → 1, usage error → 2, `NotApplicable` → 3, `Cancelled` → 130; SIGTERM termination reports 143 from the signal path, not a command status. A command line that does not match the command's (or declared action's) declaration answers `InvalidArguments`, which maps to 2 like the CLI's own grammar errors, so a malformed invocation never reads as an operation that ran. The mapping is explicit code (`detail::cliExitCodeFor()`), not the `CommandStatus` value.
 - Why: scripts read the number; an enum value is not a process ABI, and `NotApplicable` must not look like a failure or like success.
 - Boundary: the CLI maps a command result; a command does not know process exit codes. A TEST of the CLI asserts this number and, where a sentence would be the only evidence, the `--json` document's `status` - never the human sentence itself: the sentence follows the user's UI language, so a case that greps its English words passes only on an English machine.
 
@@ -108,9 +108,9 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 2.10 SIGINT cancels and exits 130 (G10, G11)
 
-- What: a POSIX signal handler writes one byte to a process-wide self-pipe (a Windows console control handler sets an event); a `QSocketNotifier` / `QWinEventNotifier` on the application thread calls `commandManager()->cancelAll()`, `userIO()->cancelPendingInput()` (a REPL parks in a read that holds no token) and `exit(130)`. `CliApplication` owns the watcher for its lifetime and restores the previous SIGINT disposition when it is destroyed.
+- What: the shared platform `CliSignalSource` installs the POSIX self-pipe handler or the Windows console control handler and owns the wait primitive; the host's `CliStopWatcher` uses a `QSocketNotifier` / `QWinEventNotifier` on the application thread to call `commandManager()->cancelAll()`, `userIO()->cancelPendingInput()` (a REPL parks in a read that holds no token) and `exit(130)`. `CliApplication` owns the watcher for its lifetime, and the watcher restores the previous signal dispositions when it is destroyed. A pre-host product action uses the same source through `CliActionStopWatcher` and its own stop token/progress context before any host exists (`appfw-cli.md` 2.7).
 - Why: a console user expects Ctrl-C to stop the work, and a shell expects 130. Calling framework code from a signal handler is undefined, so the handler only wakes the application thread; the pending read is unblocked through the same call shutdown uses, because a read owns its wait and holds no cancellation token.
-- Boundary: `exit()` stops the loop; `run()` still owns teardown. The callback runs once; later signals are drained and change nothing. The pipe/event is process-wide and never closed, so a handler that was already running cannot write into a closed descriptor.
+- Boundary: `exit()` stops the loop; `run()` still owns teardown. In the host the callback is replayed per request and the resolved `QuitPolicy` decides cancel/wait/escalation; in a pre-host action the first request stops the action token and a second exits immediately with 130/143. The pipe/event is process-wide and never closed, so a handler that was already running cannot write into a closed descriptor.
 
 ### 2.11 Prompts require a TTY (G4, G11)
 
@@ -140,9 +140,9 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 
 ### 2.15 Product actions are standalone jobs; commands are session operations (G1, G4, G12)
 
-- What: a top-level CLI action is either a built-in process action or a `CliProductAction` the product front end declares explicitly in its boot file. A product action is a complete standalone job with its own inputs, outputs and configuration (for example `brepstudio-cli convert <input> <output> [--format <name>] [--encoding binary|text]`) and orchestrates the product library directly; it runs before `Application` construction, with no QCoreApplication, plugin load, document, view or configuration read, and owns its argument validation and result text. A `CommandManager::Command` is a session operation, generally based on the currently open document/view, and is reached through `exec <command>` or the REPL; no command name ever selects a top-level action implicitly.
+- What: a top-level CLI action is either a built-in process action or a `CliProductAction` the product front end declares explicitly in its boot file (the shared declaration, grammar, runner and lifecycle are `appfw-cli.md`, not this product page). A product action is a complete standalone job with declared `CommandParameterSet` inputs, declared outputs and a typed handler receiving canonical `CommandArguments`; for example `brepstudio-cli convert <input> <output> [--format <name>] [--encoding binary|text]` orchestrates the product library directly. It runs before `Application` construction, with no QCoreApplication, plugin load, document, view or configuration read; the framework parses its arguments, answers help, validates its result and maps its status to an exit code. A `CommandManager::Command` is a session operation, generally based on the currently open document/view, and is reached through `exec <command>` or the REPL; no command name ever selects a top-level action implicitly.
 - Why: `G4`, `G12` - "convert a file" and "delete the selected face of the open document" have different subjects and inputs. A standalone job must name its input/output/configuration explicitly and work headless; a session command reads the open document's state. Mapping command names to actions advertises document/GUI commands as CLI jobs and forces a document-less action to masquerade as a command. Explicit action declarations keep each front end's standalone surface visible in one place while the command registry owns only session operations.
-- Boundary: product actions do not enter the command registry, requirements, history or command result document; their runner owns the action's grammar and returns a process exit code plus output text. Session commands do not become product actions; a product with a standalone operation declares it in its own CLI action table.
+- Boundary: product actions do not enter the command registry, requirements, history or command result document; the framework CLI runner owns their grammar/help/result/exit contract and pre-host stop/progress lifecycle, while the product supplies the declaration and kit handler. Session commands do not become product actions; a product with a standalone operation declares it in its own CLI action table (`ADR-2026-12-27-cli-actions-are-declared-framework-jobs.md`).
 
 
 ## 3. Features
@@ -152,13 +152,13 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 | # | Feature | Behaviour | Status |
 | --- | --- | --- | --- |
 | F1 | Console target | `VnTestCli` target, `vntest-cli` output name, console subsystem, install to `bin` | implemented |
-| F2 | Invocation parsing | One explicit action per process (`exec`, `list-commands`, `list-plugins`, `repl`, `version`, `help`, or a product action such as `convert` declared by the front end), process options before it, `--`, usage errors | implemented |
+| F2 | Invocation parsing | One explicit action per process (`exec`, `list-commands`, `list-plugins`, `repl`, `version`, `help`, or a declared product action such as `convert` whose parameters parse through the shared grammar), process options before it, `--`, usage errors | implemented |
 | F3 | Pre-boot version/help | Print and return without constructing an application | implemented |
 | F4 | Plugin and command listing | The `list-plugins` / `list-commands` actions with requirements, availability and the generated usage, table and JSON | implemented |
 | F5 | Command dispatch | One command, target `{document, no view}`, requirements pre-check, result to exit code | implemented |
 | F6 | REPL | Host command, line tokenising, `quit` / EOF | implemented |
 | F7 | Configuration persistence | ReadOnly default, `--save-config`, `--no-config` | implemented |
-| F8 | Signals and prompts | `QuitPolicy` on a stop request (`cancel` 130/143, `wait` its own code, second request escalates); non-interactive reads fail | implemented |
+| F8 | Signals and prompts | `QuitPolicy` on a host stop request (`cancel` 130/143, `wait` its own code, second request escalates); pre-host product actions observe the same signal source through a stop token/progress context; non-interactive reads fail | implemented |
 | F9 | Logging and crash identity | stderr logging, `vntest-cli` crash name, shared product data | implemented |
 | F10 | Shell and content plugins | Load `app_shell` / `demo_plugin`; text commands run, GUI commands refuse by requirement; `meshstudio` belongs to the meshstudio product | implemented |
 
@@ -177,22 +177,22 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 | Action | Arguments | Action options |
 | --- | --- | --- |
 | `exec <command> [tokens...]` | the command name and every token after it, verbatim | `--format <name>`, `--json` (= `--format json`); `--` before the command name |
-| product action `<name> [tokens...]` (e.g. `convert ...`) | every token after the action name, verbatim; the action's own inputs, outputs and configuration | none at the process level |
+| product action `<name> [tokens...]` (e.g. `convert ...`) | the action's declared `CommandParameterSet` arguments/options; parsed into canonical typed values, generated help/usage, output/configuration declared by the action | none at the process level |
 | `list-commands` | none | `--json` |
 | `list-plugins` | none | `--json` |
 | `repl` | none | none |
 | `version` | none | `--json` |
 | `help [action]` | zero or one action name (built-in or declared product action) | none |
 
-- **Behaviour**: process options come **before** the action and describe the run: `--quiet` / `--verbose` / `--debug` (exclusive), `--no-plugins`, `--plugins a,b`, `--skip-plugin <name>`, `--plugin-dir <dir>`, `--config <file>`, `--no-config`, `--save-config`, `--non-interactive`, `--on-quit=cancel|wait`, and `--` to end them. The help text, the refusals and the parser read one built-in action table plus the front end's explicit product-action table, so a built-in action's name, usage line, options and summary cannot disagree, and a product action appears only where its front end declared it. A product action takes no process option; every token after its name belongs to the action. `CommandManager` remains the one resolver of session command names when `exec` runs.
-- **Constraints** (C3, C7, C11): no re-tokenisation; `--` ends process options and inside `exec` ends action options so a command name may start with `-`; a product action owns every token after its name; a token at the wrong level is refused with that level named; `version` and `help` take no PROCESS option (`version --json` picks which of its two documents to print and is an action option); `help <name>` names built-in or declared product actions only (a command's help is `exec help <command>` or `exec <command> --help`).
+- **Behaviour**: process options come **before** the action and describe the run: `--quiet` / `--verbose` / `--debug` (exclusive), `--no-plugins`, `--plugins a,b`, `--skip-plugin <name>`, `--plugin-dir <dir>`, `--config <file>`, `--no-config`, `--save-config`, `--non-interactive`, `--on-quit cancel|wait` or `--on-quit=cancel|wait`, and `--` to end them. The help text, the refusals and the parser read one private process-option table plus the built-in action table and the front end's explicit product-action declarations (`appfw-cli.md` 2.3/2.4), so an option/action spelling cannot disagree with help, and a product action appears only where its front end declared it. A product action takes no process option; every token after its name belongs to its declared grammar. `CommandManager` remains the one resolver of session command names when `exec` runs.
+- **Constraints** (C3, C7, C11): no re-tokenisation; `--` ends process options and inside `exec` ends action options so a command name may start with `-`; a declared product action owns every token after its name through its declared `CommandParameterSet` grammar; a token at the wrong level is refused with that level named; `version` and `help` take no PROCESS option (`version --json` picks which of its two documents to print and is an action option); `help <name>` names built-in or declared product actions only (a command's help is `exec help <command>` or `exec <command> --help`).
 - **Requirements** (R8, R9, R21, R22): exit 2 for every usage error or unknown action/command; a non-TTY with no action prints the hint and exits 2; a removed spelling (`--list-plugins`, `--version`, `-h`, ...) is refused with the spelling that works; a command name is not an action and resolves only through `CommandManager` under `exec` (unknown command -> `InvalidArguments`, exit 2).
 - **Acceptance** (T5, T7, T35): `CliOptionsTest` parser cases; `CliApplicationTest.ACommandNameIsNotATopLevelAction`.
 - **Caveats**: built-in actions are hyphenated and session commands are underscored (`list-commands` vs `list_commands`); a product action such as `convert` is a standalone declared job, never a command. `help` answers about actions (built-in or product); `exec help <command>` / `exec <command> --help` answer about a session command; the tokenisation rule is §6.3.
 
 ### 3.1.3 F3 Pre-boot version/help
 
-- **Behaviour**: the `version` action prints `Vine Test CLI <product version> (framework <framework version>, plugin ABI <n>)`, or one JSON object under `--json`; the `help` action prints the grammar and `help <action>` one action's block. Both return before `Application` exists and take no process option: one given with either is a usage error, because an option that cannot be acted on is not silently ignored. `version --json` is the one option either takes, and it is the action's own (which of its two documents to print), not a statement about the run.
+- **Behaviour**: the `version` action prints `Vine Test CLI <product version> (framework <framework version>, plugin ABI <n>)`, or one JSON object under `--json`; the `help` action prints the grammar and `help <action>` one action's block (including generated declared-action help from `CommandParameterSet` parameters/outputs). Both are answered by `appfw::runCliFrontEnd()` before `Application`/hook/logging exists and take no process option: one given with either is a usage error, because an option that cannot be acted on is not silently ignored. `version --json` is the one option either takes, and it is the action's own (which of its two documents to print), not a statement about the run.
 - **Constraints** (C2, C4): no Qt application, no config read, no plugin load.
 - **Requirements** (R1, R2): no data directory is created.
 - **Acceptance** (T1, T2, T8).
@@ -236,8 +236,11 @@ Answering them inside `vntest` would mean a GUI process pretending to be a conso
 default `cancel` cancels the live chain, unblocks a read parked on stdin, and exits with the signal's status (130 for
 `SIGINT`, 143 for `SIGTERM`); `--on-quit=wait` lets the work finish and exits with the work's own outcome, and a
 second request escalates. A non-interactive read returns `nullopt`; `--non-interactive` forces it. `CliApplication`
-installs a `CliStopWatcher` (self-pipe + `QSocketNotifier` on POSIX, console control handler + `QWinEventNotifier` on
-Windows), which delivers one callback per request; `test_plugin`'s `test_wait` is the cancellation-aware fixture.
+installs a `CliStopWatcher` over the shared `CliSignalSource` (`QSocketNotifier` on POSIX, `QWinEventNotifier` on
+Windows), which delivers one callback per request; `test_plugin`'s `test_wait` is the cancellation-aware fixture. A
+pre-host product action uses the same source via `CliActionStopWatcher`, a `stop_token` and `OperationProgress` in
+`CliActionContext`; its first signal requests cooperative stop and a second exits immediately with 130/143
+(`appfw-cli.md` 2.7).
 - **Constraints** (C6): no complex work in the signal handler.
 - **Requirements** (R7): a missing argument fails instead of hanging.
 - **Acceptance** (T9, T11).
@@ -245,7 +248,7 @@ Windows), which delivers one callback per request; `test_plugin`'s `test_wait` i
 
 ### 3.1.9 F9 Logging and crash identity
 
-- **Behaviour**: console logging to stderr. The sink and level are installed by the process front end BEFORE `createCliApplication()`: `Application::initialize()` already logs the language decision, and a sink installed after the constructor cannot filter a line already written. A one-shot run is a filter, so it is quiet on success - the default level is `Warn`; `--verbose` raises it to `Info`, `--debug` to `Debug`, `--quiet` lowers it to `Error`. The crash handler uses `vntest-cli` as the file stem and the display identity in the context line.
+- **Behaviour**: console logging to stderr. The framework `runCliFrontEnd()` installs the sink and level BEFORE a product action or `createCliApplication()`: `Application::initialize()` already logs the language decision, and a sink installed after the constructor cannot filter a line already written. A one-shot run is a filter, so it is quiet on success - the default level is `Warn`; `--verbose` raises it to `Info`, `--debug` to `Debug`, `--quiet` lowers it to `Error`. The product hook installs only the crash identity; the crash handler uses `vntest-cli` as the file stem and the display identity in the context line. Pre-boot answers (`version`/`help`/product-action help) install neither logging nor crash identity.
 - **Constraints** (C2): the `version` / `help` actions install no logging and create no directory.
 - **Requirements** (R2): stdout stays clean for `--json`.
 - **Acceptance** (T8, T15, T32).
@@ -271,9 +274,9 @@ Windows), which delivers one callback per request; `test_plugin`'s `test_wait` i
 | `ConsoleUserIO` | Console output and input | thread-safe output; the prompt path needs the TTY rule |
 | `UserIO` | Command interaction | `putString`, reads, `cancelPendingInput` |
 
-### 4.2 Proposed additions
+### 4.2 Shared CLI interface
 
-The host types are specified once in `appfw-app-hosts.md` §4.2: `CliAction`, `CliInvocation`, `CliExitCode`, `CliApplication` and `createCliApplication`. This product fixes the values:
+The shared CLI action/invocation/types are specified in `appfw-cli.md` §4 (`CliProductAction`, `CliActionContext`, `CliActionResult`, `CliProcessHooks`, `runCliFrontEnd`, `CliInvocation`, `CliParseResult`, `cliActionTableProblem`, `cliHelpText`, `createCliApplication`, `CliApplication`) and the host leaf in `appfw-app-hosts.md`. This product fixes the values:
 
 - `HostKind::Console`, `HostCapability::None`.
 - `AppConfig::product_id = "vntest"`; plugins this product owns live in `plugins/vine/vntest`, next to the GUI front end's.
@@ -285,8 +288,8 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliAction`, `C
 ### 5.1 Constraints (C#)
 
 - **C1** The executable uses the console subsystem on Windows; it is not a `WIN32_EXECUTABLE`.
-- **C2** The `version`, `help` and product actions construct no `Application`, no `QCoreApplication`, no logger file and no data directory; product actions also load no plugin and read no configuration.
-- **C3** `argv` tokens enter `CommandArguments` verbatim (a product action receives its tokens verbatim in `product_arguments`); only a REPL line is tokenised.
+- **C2** The `version`, `help` and product actions construct no `Application`, no `QCoreApplication`, no logger file and no data directory; product actions also load no plugin and read no configuration. Pre-boot answers and product-action help call no process hook or logging installation.
+- **C3** `argv` tokens are not re-tokenised; `exec` carries them into `CommandArguments` verbatim, and a product action receives canonical `CommandArguments` parsed from its declared `CommandParameterSet` grammar. Only a REPL line is tokenised.
 - **C4** `--json` is valid for `list-commands`, `list-plugins`, `version` and `exec`; `repl` and `help` reject it, and `--format` is an `exec` option only.
 - **C5** The default persistence is `ReadOnly`; `--save-config` is the only opt-in to writing.
 - **C6** The SIGINT path does no allocation, logging or framework call inside the signal handler.
@@ -294,7 +297,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliAction`, `C
 - **C8** The REPL is a host command registered by the CLI host; it is not a second command type.
 - **C9** `list-plugins --json` emits one JSON document on stdout; logs and progress stay on stderr.
 - **C10** The CLI declares neither `Widgets` nor `Render` in this revision; `AppConfig::product_id` is `vntest`, and the product plugin root is `plugins/vine/vntest`.
-- **C11** A token at the wrong level is a usage error: a process option after the action is not an action option, `--format` is never accepted by a query, and `version` / `help` read no option at all. A removed spelling is refused with the spelling that works, never rewritten; a command name is not an action (use `exec`), and `exec --format` remains the host result-format spelling.
+- **C11** A token at the wrong level is a usage error: a process option after the action is not an action option, `--format` is never accepted by a query, and `version` / `help` read no option at all. A removed spelling is refused with the spelling that works, never rewritten; a command name is not an action (use `exec`), and `exec --format` remains the host result-format spelling. A malformed product action table is a setup error (`Failed` 1) checked before pre-boot answers; a declared action's argument error carries generated action usage and exits 2.
 
 ### 5.2 Requirements (R#)
 
@@ -305,7 +308,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliAction`, `C
 - **R5** A ReadOnly run leaves the configuration file byte-identical.
 - **R6** `NeedsView` commands return `NotApplicable` and exit 3; `NeedsDocument` commands run when a document is current.
 - **R7** A non-interactive read returns `std::nullopt` and the command fails with a usage or cancellation message instead of blocking.
-- **R8** An unknown option, an unknown action name (built-in or declared product action), an unknown command name under `exec`, or a command line that does not match the command's declaration (a missing required parameter, an unknown or duplicated parameter, a value of the wrong kind) exits 2; a first argument token `--help` / `-h` of an `exec` command prints the generated usage and exits 0, and a product action's first `--help` / `-h` prints the action's usage and exits 0.
+- **R8** An unknown option, an unknown action name (built-in or declared product action), an unknown command name under `exec`, or a command line that does not match the command's/declared action's declaration (missing required, unknown or duplicated, wrong kind) exits 2; a first argument token `--help` / `-h` of an `exec` command prints generated usage and exits 0, and an option-word `--help` / `-h` before `--` of a declared product action prints generated action help and exits 0 without running the handler; after `--` it is positional data.
 - **R9** An invocation with no action enters the REPL on a TTY and prints the hint and exits 2 without one.
 - **R10** `--plugins` selects roots; their compatible dependencies load unless denied.
 - **R11** A command result maps to the explicit exit code in §2.6.
@@ -434,7 +437,7 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliAction`, `C
 | T4 | `list-commands` shows requirements, declared availability and the generated usage | `vntest-cli list-commands` |
 | T5 | An unknown option, action or command name exits 2; a command name is not a top-level action | `vntest-cli --nope`, `vntest-cli nosuchaction`, `vntest-cli list_plugins`, `CliApplicationTest.ACommandNameIsNotATopLevelAction` |
 | T6 | Command results map to 0/1/3 | fixture commands in `test_cli` |
-| T7 | `argv` is not re-tokenised; `--` inside `exec` lets a command name start with `-`, and a product action receives every following token verbatim | `CliOptionsTest.ExecCarriesTheCommandAndEveryTokenVerbatim`, `CliOptionsTest.ExecAcceptsACommandNameThatStartsWithADash`, `CliOptionsTest.AProductActionIsExplicitAndCarriesItsOwnTokens` |
+| T7 | `argv` is not re-tokenised; `--` inside `exec` lets a command name start with `-`, and a product action parses its declared parameters into canonical typed values/help | `CliOptionsTest.ExecCarriesTheCommandAndEveryTokenVerbatim`, `CliOptionsTest.ExecAcceptsACommandNameThatStartsWithADash`, `CliOptionsTest.AProductActionIsExplicitAndCarriesItsOwnTokens`, `CliOptionsTest.AProcessSeparatorReachesAProductAction`, `CliActionTest.ParsesDeclaredArgumentsIntoCanonicalValues`, `CliActionTest.ActionHelpIsAnOptionAnywhereBeforeTheTerminator` |
 | T8 | ReadOnly leaves the config unchanged; `version` creates no data directory | temporary `HOME` |
 | T9 | A non-interactive read does not block | fixture command with a missing argument |
 | T10 | The REPL dispatches a line and exits on EOF | `test_cli` REPL case |
@@ -463,13 +466,13 @@ The host types are specified once in `appfw-app-hosts.md` §4.2: `CliAction`, `C
 | T32 | `exec --json <command>` prints one document on stdout for every status (declared outputs, declared kinds) and prints no human text on either stream; a command's `putString` text is off in a format run, and prose it answers with travels in `message` | `CliResultTest.ResultJsonUsesTheDeclaredKindsAndOrder`, `CliApplicationTest.AJsonRunCarriesTheAnswerAsOneDocument` |
 | T33 | An unknown name is `InvalidArguments` at every entry (command, `exec help <command>`, policy-excluded name), never `Failed` | `CliApplicationTest.UnknownCommandIsAUsageError`, `CommandPolicyTest.*`, `CommandArgumentsManagerTest.HelpLineAnswersTheUsageOrTheIndex` |
 | T34 | A process-level CLI case asserts the exit code and (where a sentence would be the only evidence) the `--json` status, so it passes whatever UI language the machine runs in | `meshstudio_cli_simplify_needs_document` (`MeshstudioNeedsDocument.cmake`: exit 3 plus `"status":"not_applicable"`), the refusal cases of `meshstudio_cli_convert` (exit 2, writes nothing) |
-| T35 | The grammar's explicit product actions and refusals: a product action carries its tokens verbatim, a command name is not an action, a product action takes no process option, a removed spelling is refused, a query takes only `--json`, an option at the wrong level is refused, and a pre-boot action takes no process option | `CliOptionsTest.AProductActionIsExplicitAndCarriesItsOwnTokens`, `CliOptionsTest.ACommandNameIsNotAnAction`, `CliOptionsTest.AProductActionTakesNoProcessOption`, `CliOptionsTest.AProcessSeparatorReachesAProductAction`, `CliOptionsTest.RemovedOptionSpellingsNameTheGrammarThatReplacesThem`, `CliOptionsTest.AQueryTakesJsonOnly`, `CliOptionsTest.AQueryTakesNoArguments`, `CliOptionsTest.AnOptionAtTheWrongLevelIsRefusedByItsLevel`, `CliOptionsTest.APreBootActionTakesNoProcessOption`, `CliOptionsTest.HelpTakesOneActionName`, `CliOptionsTest.ExecNeedsACommandName`, `CliApplicationTest.AQueryTakesAJsonDocumentAndNoFormat` |
+| T35 | The grammar's explicit product actions and refusals: a product action parses its declared parameters/outputs through the shared grammar (or reports generated usage), a command name is not an action, a product action takes no process option, a removed spelling is refused, a query takes only `--json`, an option at the wrong level is refused, and a pre-boot action takes no process option | `CliOptionsTest.AProductActionIsExplicitAndCarriesItsOwnTokens`, `CliOptionsTest.ACommandNameIsNotAnAction`, `CliOptionsTest.AProductActionTakesNoProcessOption`, `CliOptionsTest.AProcessSeparatorReachesAProductAction`, `CliOptionsTest.RemovedOptionSpellingsNameTheGrammarThatReplacesThem`, `CliOptionsTest.AQueryTakesJsonOnly`, `CliOptionsTest.AQueryTakesNoArguments`, `CliOptionsTest.AnOptionAtTheWrongLevelIsRefusedByItsLevel`, `CliOptionsTest.APreBootActionTakesNoProcessOption`, `CliOptionsTest.HelpTakesOneActionName`, `CliOptionsTest.ExecNeedsACommandName`, `CliApplicationTest.AQueryTakesAJsonDocumentAndNoFormat` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
-Draft. The `vntest-cli` target, the action grammar (`exec`, `list-commands`, `list-plugins`, `repl`, `version`, `help`) plus explicit product actions declared by a front end, the pre-boot answers, the two query actions, command dispatch, the REPL, ReadOnly configuration, the host's prompts and SIGINT cancellation are implemented. A result now prints its message and every declared output through the shared `commandResultText()` renderer with the terminal's width (the console panel calls the same one and states its own), the REPL refuses a quit that would discard documents (`quit!` forces), and `app_shell`'s `create_document` / `save_document` give the session its open/save loop; `test_cli` and the `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` / `vntest_cli_sigint` CTest smokes pass. The product id is `vntest` and both front ends declare it, so the console half loads the GUI's product tree plus the shared root. The build contract (F8 in `appfw-app-hosts.md`) is implemented: `vn_add_product(VnTestCli CONSOLE NAME vntest-cli)` under the root's `vn_begin_product(vntest)` writes the executable contract, `vn_add_plugin(... PRODUCT vntest)` writes the product domain for `demo_plugin` and `test_plugin`, and the shared identity unit under `src/apps/common` carries the version, links and credits.
+Living. The shared framework CLI infrastructure is described and implemented in `appfw-cli.md`: declared product actions over the shared parameter grammar, table validation, framework process runner/hooks, structured results/exit mapping and the pre-host stop/progress lifecycle. The `vntest-cli` target, the action grammar (`exec`, `list-commands`, `list-plugins`, `repl`, `version`, `help`) plus explicit product actions declared by a front end, the pre-boot answers, the two query actions, command dispatch, the REPL, ReadOnly configuration, the host's prompts and SIGINT cancellation are implemented. A result now prints its message and every declared output through the shared `commandResultText()` renderer with the terminal's width (the console panel calls the same one and states its own), the REPL refuses a quit that would discard documents (`quit!` forces), and `app_shell`'s `create_document` / `save_document` give the session its open/save loop; `test_cli` and the `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` / `vntest_cli_sigint` CTest smokes pass. The product id is `vntest` and both front ends declare it, so the console half loads the GUI's product tree plus the shared root. The build contract (F8 in `appfw-app-hosts.md`) is implemented: `vn_add_product(VnTestCli CONSOLE NAME vntest-cli)` under the root's `vn_begin_product(vntest)` writes the executable contract, `vn_add_plugin(... PRODUCT vntest)` writes the product domain for `demo_plugin` and `test_plugin`, and the shared identity unit under `src/apps/common` carries the version, links and credits.
 
 ### 9.2 Known Gaps and Backlog
 
@@ -481,7 +484,7 @@ Draft. The `vntest-cli` target, the action grammar (`exec`, `list-commands`, `li
 ### 9.3 Compatibility and Migration
 
 - The console front end is `VnTestCli` / `vntest-cli` and the GUI is `VnTest` / `vntest`; both declare `ID vntest` and share `plugins/vine/vntest`, so a product plugin installed once serves both.
-- The CLI is built with the framework, so it rides the current plugin ABI revision (`VN_APPFW_PLUGIN_ABI_VERSION` = 34u, `Plugin.hpp`), and a plugin it loads must be built for that revision. The help/JSON batch adds `CommandInfo::outputs`, `CommandManager::commandOutputs()`, `commandHelpText()` and `CliInvocation::debug`; none of them crosses the plugin boundary, so the ABI is unchanged. The `AppConfig` contract it consumes is `appfw-app-hosts.md` §9.3.
+- The CLI is built with the framework, so it rides the current plugin ABI revision (`VN_APPFW_PLUGIN_ABI_VERSION` = 52u, `Plugin.hpp`), and a plugin it loads must be built for that revision. The declared-action/runner changes (`appfw-cli.md` 9.3) are public CLI SDK changes for front ends but none crosses the plugin boundary, so the plugin ABI is unchanged. The `AppConfig` contract it consumes is `appfw-app-hosts.md` §9.3.
 - `AppInfo::name = "Vine Test CLI"` while `AppConfig::name = "Vine"` keeps the data directory shared; `AppConfig::product_id = "vntest"` selects the product plugin root, and a product that needs isolation declares a different id. The shared identity unit links both front ends; the version is `PROJECT_VERSION`, so a release bump does not edit a source file.
 - If `tools/urdf2vine` is later promoted, its argument handling becomes a command, not a second CLI.
 
@@ -550,3 +553,4 @@ A shared product-identity unit under `src/apps/common` carries the facts both fr
 - git: companion front ends sharing product configuration.
 - VS Code: `--disable-extensions`, `--extensions-dir` and `--list-extensions` as the shape of plugin-selection flags.
 - POSIX shells: exit code 130 for a process terminated by SIGINT; exit code 2 for usage errors.
+- `appfw-cli.md`: shared CLI action/grammar/runner/result/pre-host lifecycle infrastructure.

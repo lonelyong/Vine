@@ -14,9 +14,10 @@ namespace brepstudio
  * - The selection is view state addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`; the command
  *   declares `needs_view`, collects the selected face set (regardless of the active pick domain) and requires every
  *   selected address to name one part/body definition.
- * - `BrepDocument::deleteFaces()` calls the kit edit operation, installs the new source + paired projection under one
- *   revision, records undo history and announces one change. Shared part definitions are edited as definitions, so
- *   every occurrence path reaching that definition updates; the view reconciles selection after the change.
+ * - The command is `LongRunning`: it captures `BrepDocument::editRequest()`, runs the kit edit and paired projection
+ *   on a worker with progress/cancellation, and commits the validated result on the application thread through
+ *   `BrepDocument::commitEdit()`. Shared part definitions are edited as definitions, so every occurrence path reaching
+ *   that definition updates; the view reconciles selection after the change.
  */
 class DeleteFaceCommand : public vn::appfw::Command {
     VN_OBJECT_META_DECL;
@@ -29,7 +30,7 @@ class DeleteFaceCommand : public vn::appfw::Command {
 
     vn::appfw::CommandFlags flags() const override
     {
-        return vn::appfw::CommandFlags::None;
+        return vn::appfw::CommandFlags::LongRunning;
     }
 
     vn::appfw::CommandRequirements requirements() const override;

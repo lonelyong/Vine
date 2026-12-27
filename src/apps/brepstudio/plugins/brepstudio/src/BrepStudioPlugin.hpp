@@ -26,7 +26,8 @@ namespace brepstudio
  *
  * @details
  * - Every host gets the `brep` document surface, readable STEP/IGES/BREP formats (STEP also writable), product
- *   commands (`delete_face`, undo/redo, reload, frame, export_mesh) and the standalone CLI `convert` action. A host
+ *   commands (`delete_face`, `modify_face`, undo/redo, reload, frame, export_mesh) and the standalone CLI `convert`
+ *   action. A host
  *   with `Widgets`/`Render` also gets the 3D view, structure/information panels, B-Rep ribbon tab, Export Backstage
  *   page, and the dirty-document close/quit question.
  * - The document, view and panels are plugin-private; the editable source/projection rules live in

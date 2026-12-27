@@ -117,7 +117,7 @@ VN_APPFW_API String cliCommandListText(const CliListingContext& context, std::sp
  * @brief Formats the command listing as one JSON document.
  *
  * @details
- * - The schema is stable and versioned (`schema`): `product`, `product_id`, `host { kind, capabilities }`,
+ * - The schema is stable and versioned by the command vocabulary number (`schema`, `kCommandDocumentSchema`): `product`, `product_id`, `host { kind, capabilities }`,
  *   `commands []`. Each command carries name, group, description, owner, aliases, enabled, the generated `usage`
  *   text, flags, the DECLARATION (`parameter_sets` and `outputs`) and requirements (`needs_document`, `needs_view`,
  *   `document_types`, `host_capabilities`, `interactive`) and availability (`available`, `reason`, `detail`).

@@ -55,8 +55,8 @@ struct BREPSTUDIO_KIT_API BrepFileReadResult {
  *   for BREP) and projected through `brep::tessellateToAssembly()`. A fresh loader is used per call so its cache
  *   dies with the call while the returned source owns its immutable `BrepShape` handles.
  * - Progress is two bands of @p progress: the file read owns `kReadShare` and reports inside through
- *   `BrepLoader::loadAssembly`; the projection owns the rest. The projection has no cancellation seam, so a stop is
- *   observed before the read, inside the read and between the bands.
+ *   `BrepLoader::loadAssembly`; the projection owns the rest and passes its range to
+ *   `brep::tessellateToAssembly()`, so a stop is also observed during projection/meshing.
  * - `options.edges` defaults to false in `brep::TessellationOptions`; callers that display B-rep edges request them
  *   explicitly (BrepStudio's format reader does).
  *

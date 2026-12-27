@@ -8,8 +8,9 @@
 ## 1. Booleans and sewing
 
 - **Trigger**: a concrete need appears (a robot link's difference, an assembly fuse, a capsule).
-- **What**: `TKBO` / `TKBool`, switched on through `vn_link_opencascade(... BOOLEANS)`; not introduced before the need
-  appears.
+- **What**: General boolean/sewing operations (`TKBO` / `TKBool` APIs exposed through `brep`) remain absent until a
+  consumer asks. Note `TKBO`/`TKBool` are already linked transitively by `TKFeat` for the planar
+  `brep::offsetFace()` edit (`FACE_EDIT`), but no generic fuse/cut/sewing API is exposed until this trigger is met.
 
 ## 2. B-rep vertices in the tessellated model
 

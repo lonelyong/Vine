@@ -1,24 +1,28 @@
 # BrepStudio: the B-rep editing product
 
-> **Status**: draft (the product and first editing round are landed: `brepstudio::Kit` read/edit/export/convert
-> operations, `BrepDocument` with atomic source+projection install/undo/redo/baseline dirty state, `brep` document
-> type and STEP/IGES/BREP readers, split face/edge view with occurrence/body/face/edge selection/highlight/readout,
-> delete/undo/redo/reload/frame/export_mesh commands and the standalone CLI convert action, structure/information panels with assembly/part/body
-> rows, stable-id shared-subassembly product structure, derived mesh export with all/visible/selected scopes and the
-> Export Backstage page, the B-Rep ribbon, the `brepstudio-cli` console front end, STEP source save/save-as through
-> the registered `step` format, truthful dirty baseline and the product close/quit question; modify/replace-face
-> remains future work)
+> **Status**: draft (the product and its editing rounds are landed: `brepstudio::Kit` read/edit/export/convert
+> operations, `BrepDocument` with atomic source+projection install/undo/redo/baseline dirty state and a worker
+> `EditRequest` + main-thread `commitEdit` seam, `brep` document type and STEP/IGES/BREP readers, split face/edge view
+> with occurrence/body/face/edge selection/highlight/readout, delete/modify-face/undo/redo/reload/frame/export_mesh
+> commands with progress/cancellation and the standalone CLI convert action, structure/information panels with
+> assembly/part/body rows, stable-id shared-subassembly product structure, derived mesh export with
+> all/visible/selected scopes and the Export Backstage page, the B-Rep ribbon, the `brepstudio-cli` console front end,
+> STEP source save/save-as through the registered `step` format, truthful dirty baseline and the product close/quit
+> question; arbitrary replace-face remains backlog `BS8`)
 > **Last verified**: 2026-12-27
 > **Scope**: the `brepstudio` product: GUI and console front ends, a product library, a content plugin, one `brep`
 > document type owning an editable assembly source and its derived display, element selection and face editing
-> (delete, later modify/replace), the assembly tree and command/panel surfaces, and the reuse boundaries against
-> MeshStudio and the B-rep source model. It excludes the source-model/editing contracts (`brep-source.md`), generic
+> (delete, planar normal offset; arbitrary replace-face is backlog `BS8`), asynchronous edit pipeline and progress
+> reporting, the assembly tree and command/panel surfaces, and the reuse boundaries against MeshStudio and the B-rep
+> source model. It excludes the source-model/editing contracts (`brep-source.md`), generic
 > tessellation/display (`brep-operations.md`, `brep-display.md`), file format internals (`meshio-brepio-design.md`)
 > and framework composition rules (`apps-product-template.md`).
 > **Sources**: `src/apps/brepstudio/`, `src/apps/meshstudio/` (reference product composition),
 > `src/base/brep/`, `src/loaders/brepio/`, `tests/test_brepstudio`, `tests/test_gui` (BrepStudio cases),
 > `tests/test_cli` (BrepStudio CLI cases),
-> `.ai/decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md`.
+> `.ai/decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md`,
+> `.ai/decisions/ADR-2026-12-27-brep-face-offset-is-a-normal-offset-edit.md`,
+> `.ai/decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md`.
 > **Backlog**: `../backlog/brepstudio.md`
 
 ## 1. Overview
@@ -30,10 +34,11 @@ plugin, the `brep` document type with STEP/IGES/BREP formats, a product-owned sp
 selection/highlight, information/structure panels and a B-Rep ribbon. The product exists because MeshStudio is a
 mesh inspection/processing viewer: it has no editable B-rep source and no way to change the solid
 (`brep-display.md` 2.2, 2.3; `meshstudio.md` 2.22). A user of a B-rep editor needs to open a multi-part STEP
-assembly, see its shared-subassembly product structure, select a face and delete or replace it, keep selection and
-undo coherent, see only the changed part re-tessellated, and save the edited source back to STEP. This round
-establishes the stable-id source graph, read/edit/undo/occurrence-path selection pipeline and the save/dirty/close
-flow; modify/replace faces remain future work.
+assembly, see its shared-subassembly product structure, select a face and delete or offset it, keep selection and
+undo coherent, see only the changed part re-tessellated with progress/cancel, and save the edited source back to
+STEP. This round establishes the stable-id source graph, read/edit/undo/occurrence-path selection pipeline,
+worker-computed/main-thread-committed edits and the save/dirty/close flow; arbitrary surface/body face replacement
+remains backlog `BS8`.
 
 The source model is designed in `brep-source.md`: an immutable `brep::Assembly` tree of shared `Part`
 definitions and immutable `Body` revisions with stable `ElementId`s, projected by tessellation into a generic
@@ -54,8 +59,12 @@ library, one content plugin, document type/format registration, commands declare
   definitions; open IGES/BREP through the same source shape with a synthetic product structure.
 - Present an assembly/part/body tree and one 3D view; element picking selects faces and edges, with a selection
   readout and active selection domain; selection is view state, not document state.
-- Implement `delete_face` as the first B-rep edit and `modify_face`/`replace_face` against the same edit/result/map
-  contract; every edit produces a new source revision, re-tessellates only affected bodies and announces one change.
+- Implement `delete_face` and `modify_face` (planar face normal offset by a signed `distance`) against the same
+  edit/result/map contract; every edit produces a new source revision, re-tessellates only affected bodies and
+  announces one change. Arbitrary replace-face from a named surface/body is backlog `BS8`.
+- Run long B-rep edits/projections as `LongRunning` commands over an immutable edit request on a worker, commit the
+  validated result on the application thread with a revision guard, report progress and honour cancellation without
+  changing the old revision on a stop.
 - Export the current display projection as a mesh through `models::ModelSubset` and `meshio`, with all/visible/selected
   scopes (selected occurrences, placed bodies and faces) and an Export Backstage page; export is derived and never
   changes the source, projection or dirty state.
@@ -79,7 +88,10 @@ library, one content plugin, document type/format registration, commands declare
   shared shell (`apps-product-template.md`).
 - No B-rep editing in MeshStudio, and no reverse dependency of `brep`/`models`/`graphics` on BrepStudio.
 - No whole-assembly merge or default flattening; no geometry merge across part boundaries (`brep-source.md` 2.8).
-- No boolean/fuse or sewing tool in this round (`../backlog/brep.md` item 1).
+- No generic boolean/fuse or sewing tool in this round (`../backlog/brep.md` item 1); the planar face offset uses
+  OpenCASCADE feature modeling internally but exposes no boolean API.
+- No arbitrary `replace_face`/`replaceFaces` operation until a consumer can name a replacement surface/body (`BS8`);
+  `modify_face` is a one-planar-face normal offset, not a general surface replacement.
 - No per-instance definition override/unique copy UI until the trigger in `BS3`; the first rule is explicit shared
   definition editing (`brep-source.md` 2.6).
 - No second command system or CLI parser: `brepstudio-cli` is a thin host leaf over the shared command system, and
@@ -91,11 +103,12 @@ library, one content plugin, document type/format registration, commands declare
 ### 1.4 One-paragraph conclusion
 
 **BrepStudio is one product over one headless `brepstudio::Kit` with a GUI and a console front end: a `brep`
-document owns an immutable `brep::Assembly` source and its paired derived `TessellatedAssembly`; a B-rep edit command
-calls the `brep` edit operation, installs a new body/part/assembly revision, re-tessellates only changed bodies,
-remaps the view's selection by stable `ElementId`s and announces one change, while `models::Model` remains a generic
-display tree and no merge or topology table stands in for the product tree; `brepstudio-cli convert` composes the
-same kit read and derived mesh export without a document.**
+document owns an immutable `brep::Assembly` source and its paired derived `TessellatedAssembly`; a long B-rep edit
+command hands a worker an immutable `EditRequest`, the kit runs the `brep` edit operation and projection with
+progress/cancellation, and the application thread commits the validated result under one revision guard, remaps the
+view's selection by stable `ElementId`s and announces one change, while `models::Model` remains a generic display tree
+and no merge or topology table stands in for the product tree; `brepstudio-cli convert` composes the same kit read
+and derived mesh export without a document.**
 
 ```mermaid
 flowchart LR
@@ -167,27 +180,37 @@ flowchart LR
   `AssemblyTopology` beside it, not inside it. A generic mesh document (`ModelDocument`) is MeshStudio's type, not
   reused here; the document type answers B-rep source facts.
 
-### 2.3 An edit is one source-revision pipeline (G3, G4, G11)
+### 2.3 An edit computes on a worker and commits atomically on the application thread (G3, G4, G10, G11)
 
-- **What**: an editing command (`delete_face`) resolves the selected occurrence-path-qualified source element
-  addresses, checks they name one stable `PartId`/`BodyId` definition, and asks `BrepDocument::deleteFaces()`. The
-  document calls `brepstudio::Kit::deleteFacesInAssembly()`, which calls `brep::deleteFaces()` on the immutable body
-  (rebuilding the complete source topology incidence through the shared shape-to-topology builder, with surviving
-  element ids preserved and fresh ids mapped), commits a `brep::AssemblyEdit` transaction that replaces only that
-  body/part definition by stable id while sharing every unchanged definition/body/occurrence, and projects the new
-  snapshot with `tessellateToAssembly(assembly, options, &cache)` using the document-owned `TessellationCache`:
-  unchanged body revisions hit the cache while the new body revision misses (`brep-source.md` `F6`). The cache is
-  bounded by capacity with LRU eviction, so repeated edits cannot retain every old body revision forever. The kit returns one result carrying the new source + paired projection + `ElementMap` and
-  stable ids, or a refusal with no partial handles. `BrepDocument` validates the pair, pushes the prior
-  source+projection snapshot on undo, installs the new pair under one revision, records the element transition,
-  advances the revision and fires one `changed`. The view applies the transition map and drops addresses gone from the
-  new source; a refusal mutates nothing.
+- **What**: a long editing command (`delete_face`, `modify_face`) resolves the selected occurrence-path-qualified
+  source element addresses on the application thread, checks they name one stable `PartId`/`BodyId` definition (and
+  for `modify_face` exactly one planar face plus a finite non-zero `distance`), and captures
+  `BrepDocument::editRequest()`: the immutable source snapshot handle, projection options, document-owned
+  `TessellationCache*`, and current revision. The command is `CommandFlags::LongRunning`; it carves a progress range
+  through `beginOperationProgress()`/`workerStage()` and runs `brepstudio::Kit` on a worker (`runOnWorker`). The kit
+  applies `brep::deleteFaces()` or `brep::offsetFace()` to the immutable body revision through the shared
+  shape-to-topology builder, commits one `brep::AssemblyEdit` snapshot replacing only the edited definition/body by
+  stable id, and projects the new snapshot through `tessellateToAssembly(assembly, options, &cache, range)` with the
+  document-owned cache: unchanged body revisions hit the cache while the edited body revision misses. The kit returns
+  one `AssemblyEditResult` carrying the new source + paired projection + `ElementMap` and stable ids, or a refusal with
+  no partial handles; cancellation returns a refusal.
+- `BrepDocument::commitEdit(request, result)` runs on the application thread after
+  `MainThreadDispatcher::resumeOnMainThread()`. It refuses if the document revision/source handle no longer matches
+  the request (a stale background result never overwrites a newer edit/undo/reload), validates
+  `TessellatedAssembly::matches(*assembly)`, pushes the prior source+projection snapshot on undo, installs the new
+  pair under one revision, records the element transition, advances the revision and fires one `changed`; the view
+  applies the transition map and drops addresses gone from the new source. A refusal or cancellation mutates nothing
+  and returns the old revision intact. The synchronous `BrepDocument::deleteFaces()`/`offsetFace()` helpers run the
+  same compute+commit sequence inline for tests and in-process callers.
 - **Why**: `G3`, `G4`, `G11` - the user sees one edit action with one result; a failure cannot leave half a body or
-  half a model pressed into the document. Re-tessellating only changed bodies keeps a multi-part edit proportional to
-  the changed part (`G10`), and the explicit map makes selection update deterministic instead of guessing by index.
-- **Boundary**: the command/UI does not run OpenCASCADE or rewrite `models::Model`; the backend operation lives in
-  `brep`. Long tessellation may use the product's progress/cancellation seam if it blocks, but never changes the
-  atomic install rule: only the completed result is installed, and cancellation leaves the old revision intact.
+  half a model pressed into the document. `G10` - the immutable snapshot lets the backend work leave the UI thread,
+  so the progress bar paints and Cancel works; the cache is internally synchronized and only derived entries cross
+  the thread boundary; re-tessellating only changed bodies keeps a multi-part edit proportional to the changed part.
+  The explicit map makes selection update deterministic instead of guessing by index.
+- **Boundary**: the command/UI does not run OpenCASCADE, touch the document's source/projection/history from a worker
+  or rewrite `models::Model`; the backend operation lives in `brep` and the only worker-visible document data is the
+  immutable request plus the synchronized derived cache. Only the completed, revision-checked result is installed;
+  cancellation leaves the old revision intact (`brep-source.md` 2.5, `appfw-command-manager.md` 2.9).
 
 ### 2.4 Selection is a domain-addressed view state over stable source identity (G1, G4, G11, G14)
 
@@ -283,12 +306,12 @@ flowchart LR
 
   | Command | Kind | Meaning |
   | --- | --- | --- |
-  | `delete_face` | edit | implemented: delete selected faces of one stable `PartId`/`BodyId` definition; needs a face selection and a view |
+  | `delete_face` | edit | implemented: delete selected faces of one stable `PartId`/`BodyId` definition on a worker with progress/cancel; needs a face selection and a view |
   | `undo_edit` / `redo_edit` | document | implemented: restore the previous/next source+projection snapshot |
   | `frame_selection` | view | implemented: frame the union of selected occurrences and occurrences containing selected elements |
   | `reload_document` | document | implemented: reread the recorded source on a worker, replacing source and display only on success |
   | `export_mesh` | export | implemented: derive a mesh model from the current display projection for `all`/`visible`/`selected` scope and write it through `meshio`; selected occurrences, placed bodies and faces are additive; edge-only selection is refused; never mutates the document |
-  | `modify_face` / `replace_face` | edit | planned after `delete_face` on the same edit contract |
+  | `modify_face` | edit | implemented: offset one selected planar face along its outward normal by the declared required `distance` number (positive adds material, negative recesses it); runs on a worker with progress/cancel and the same atomic install path |
 
   `convert` is not a session command: it is a standalone `brepstudio-cli` product action (F8) taking explicit input,
   output and configuration, orchestrating the kit's read-and-export behavior without a document, plugin host or GUI; it
@@ -302,8 +325,9 @@ flowchart LR
   `BodyId`), so a multi-body part can export one body. The product contributes an Export Backstage page bound to
   `export_mesh`; the shell's Open page stays built from the `brep` type's readable formats. `brepstudio-cli` exposes
   `convert` as an explicit product action (F8) and reaches the session commands only through `exec` or the REPL; no
-  command name is treated as an action. The modify/replace command remains pending. Dialogs/forms are derived from
-  command parameter declarations, not from a per-command widget.
+  command name is treated as an action. `modify_face`'s `distance` parameter is a declared command parameter; its
+  generated form/dialog comes from the declaration, not from a per-command widget. Arbitrary `replace_face` is not a
+  current command; it returns through backlog `BS8` when a replacement input exists.
 - **Why**: `G4`, `G12` - a command name is the one identity shared by GUI button, console/script and history; a panel
   that writes state directly creates a second path around the document's atomic install. Command declarations keep
   parameters and requirements in one place and let the console front end exist without a second grammar.
@@ -331,10 +355,11 @@ flowchart LR
 
 - **What**: `brepstudio::Kit` (headless product library, no `vn::Appfw`/`vn::Graphics`, installed as the product's
   package with its ABI constant, currently 2u) holds the product-level operations: `readBrepFile()` (file -> source +
-  paired projection), `deleteFacesInAssembly()` (`Editing.hpp`: immutable body edit by stable `PartId`/`BodyId` ->
-  new assembly snapshot + paired projection + `ElementMap`, using a caller-owned bounded `TessellationCache`),
-  `buildMeshExportModel()`/`exportMesh()` (`Export.hpp`) and `convertBrepFile()`/`resolveMeshFormat()`
-  (`Operations.hpp`: headless one-shot B-rep file -> derived mesh file).
+  paired projection), `deleteFacesInAssembly()`/`offsetFaceInAssembly()` (`Editing.hpp`: immutable body edits by
+  stable `PartId`/`BodyId`/`ElementId` -> new assembly snapshot + paired projection + `ElementMap`, using a
+  caller-owned bounded `TessellationCache` and accepting a `ProgressRange`), `buildMeshExportModel()`/`exportMesh()`
+  (`Export.hpp`) and `convertBrepFile()`/`resolveMeshFormat()` (`Operations.hpp`: headless one-shot B-rep file ->
+  derived mesh file).
   Algorithms and backend operations stay in `brep`/`brepio`; the plugin holds `BrepDocument`, view, panels, session
   commands, format registration and resource/translation wiring. The CLI action table (`src/apps/brepstudio/cli/CliActions.cpp`)
   is product-front-end code that calls the kit directly; it is not a command registration and loads no plugin or GUI.
@@ -408,8 +433,8 @@ flowchart LR
 | F2 | `brep` document | `BrepDocument` owns source snapshot + paired projection + revision + undo/dirty | in place (source/projection/counts/undo/redo/baseline dirty/reload adoption/save baseline advancement/close refusal) |
 | F3 | Assembly open and structure panel | XCAF STEP/single-format open, definition/occurrence graph, expanded assembly/part/body tree, occurrence-path visibility/selection | in place (formats, shared-subassembly graph, hierarchy tree with body leaves, occurrence visibility, selection domain/range/readout) |
 | F4 | 3D view and selection | generic scene view over `TessellatedAssembly`, occurrence/body/face/edge selection domains, explicit modes, readout, highlight | in place (split face/edge scenes, Replace/Add/Remove/Toggle, multi-occurrence + body + range + Ctrl+A/Escape, occurrence-path source-address selection, address-indexed display map, highlight, hidden/ancestor pruning) |
-| F5 | Delete face edit and undo | `delete_face` command, `brep::deleteFaces` edit by stable ids, atomic install, element-map selection remap, undo | in place (`delete_face`, `undo_edit`, `redo_edit`, cache reuse, selection retarget by occurrence path/ids, shared-definition propagation) |
-| F6 | Modify/replace face edit | `modify_face`/`replace_face` on the same edit/map/revision contract | not started |
+| F5 | Delete face edit and undo | `delete_face` command, `brep::deleteFaces` edit by stable ids, worker compute + main-thread commit, progress/cancel, atomic install, element-map selection remap, undo | in place (`delete_face`, `undo_edit`, `redo_edit`, cache reuse, selection retarget by occurrence path/ids, shared-definition propagation) |
+| F6 | Modify face edit | `modify_face` (planar normal offset with required `distance`) on the same edit/map/revision/worker contract; arbitrary replace-face is backlog `BS8` | in place |
 | F7 | Reload and truthful save/export | reload source on success; STEP source save/save-as; derived mesh export with all/visible/selected scope; dirty close/quit question | in place (reload, writable `step` format/save baseline, `export_mesh`, close/quit question) |
 | F8 | Console front end and standalone convert action | `brepstudio-cli` declares `convert <input> <output> [--format] [--encoding]` as an explicit standalone product action (not a command); it reads a B-rep file and writes a derived mesh in the resolved format without a document/plugin/GUI host | in place |
 
@@ -506,15 +531,18 @@ flowchart LR
 
 ### 3.6 F5 Delete face edit and undo
 
-- **Behaviour**: `delete_face` consumes selected face ids of the active stable `PartId`/`BodyId` body, calls
-  `brep::deleteFaces()` through `brepstudio::Kit`, installs the resulting new body/part/assembly snapshot and
-  projection, remaps selection by `ElementMap`, pushes undo entry, selects remaining kept faces, and announces one
-  change; undo/redo restores snapshots/projection and selection mapping; refusal (stale/unknown id, backend/validation
-  failure, would empty body) leaves document/view unchanged and reports reason.
+- **Behaviour**: `delete_face` is a `LongRunning` command: it consumes selected face ids of the active stable
+  `PartId`/`BodyId` body, hands a worker the immutable `EditRequest`, calls `brep::deleteFaces()` through
+  `brepstudio::Kit` with the command's progress range, then resumes on the application thread to commit the validated
+  new body/part/assembly snapshot and projection under the request's revision guard; cancellation returns
+  `Cancelled` and leaves the old revision intact. It remaps selection by `ElementMap`, pushes undo entry, selects
+  remaining kept faces, and announces one change; undo/redo restores snapshots/projection and selection mapping;
+  refusal (stale/unknown id, backend/validation failure, would empty body) leaves document/view unchanged and reports
+  reason.
 - **Constraints** (C2, C4, C8): immutable source revision, explicit element map, shared definition semantics, no
   OCCT in command/UI.
-- **Requirements** (R2, R4, R5, R8): one atomic edit; open-shell results legal; unchanged bodies/parts shared;
-  undo/redo returns exactly prior source/projection.
+- **Requirements** (R2, R4, R5, R8, R12): one atomic edit; open-shell results legal; unchanged bodies/parts shared;
+  worker progress/cancel and revision-checked commit; undo/redo returns exactly prior source/projection.
 - **Acceptance** (T5):
   `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`,
   `BrepStudioKitTest.DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput`,
@@ -525,16 +553,26 @@ flowchart LR
 - **Caveats** (N5, N6): deleting a face can open the shell and rebuilds the body's wires/coedges/adjacency; editing a
   shared definition changes all instances.
 
-### 3.7 F6 Modify/replace face edit
+### 3.7 F6 Modify face edit (planar normal offset)
 
-- **Behaviour**: `modify_face`/`replace_face` uses the same edit result/element map/atomic install contract as F5;
-  the operation selects face ids and supplies the backend edit parameters defined by the `brep` contract. It is
-  planned after F5 so the revision/map/undo/selection pipeline is proven once before geometry replacement enters.
-- **Constraints** (C2, C4, C8): same source/revision contract; no second edit path.
-- **Requirements** (R3, R4, R8): edited body valid or refusal; identity map complete; one revision installed.
-- **Acceptance** (T6): planned - not started (kit edit produces new body, keeps unaffected ids, selection remap and
-  undo behave as in F5).
-- **Caveats** (N6): replacement can split/create faces; mapping must mark new ids and never guess by ordinal.
+- **Behaviour**: `modify_face` is a `LongRunning` command with one required declared `distance` number (finite and
+  non-zero) and a one-selected-planar-face rule. It uses the same `BrepDocument::editRequest()`/`commitEdit()` worker
+  pipeline, `ElementMap` remap, undo entry, selection retarget and one-change install as F5: `brep::offsetFace()`
+  moves the selected face along its outward normal by the signed distance (positive grows material, negative removes
+  it), unifies coplanar faces split by the backend, and rebuilds a new immutable body revision with complete
+  incidence and all-kind map. `brepstudio::Kit::offsetFaceInAssembly()` performs the assembly transaction and paired
+  projection with the document cache and progress range; a refusal/cancellation/stale revision leaves document and
+  view unchanged. Arbitrary `replace_face` from a named surface/body is not part of this feature; it is backlog
+  `BS8`.
+- **Constraints** (C2, C4, C8, C9): same source/revision contract; one planar face and one finite signed distance;
+  no second edit path; OCCT stays in `brep`.
+- **Requirements** (R3, R4, R5, R8, R12): edited body valid or refusal; identity map complete; one worker-computed,
+  revision-checked revision installed; cancellation preserves old state.
+- **Acceptance** (T6): `BrepStudioKitTest.OffsetFaceInAssemblyReplacesOneBodyAndReusesUnchangedProjection`,
+  `BrepStudioKitTest.OffsetFaceInAssemblyRefusesNonPlanarAndInvalidRequests`,
+  `BrepStudioTest.DocumentModifyFaceUndoRedoAndCommandKeepStateCoherent`.
+- **Caveats** (N6): the backend feature operation can split/create/rebuild faces and edges; mapping marks fresh ids
+  and selection never guesses by ordinal; offset is planar normal only, not arbitrary surface replacement.
 
 ### 3.8 F7 Reload and truthful save/export
 
@@ -566,17 +604,19 @@ flowchart LR
 
 ### 3.9 F8 Console front end and standalone convert action
 
-- **Behaviour**: `brepstudio-cli` is the product's console front end (`runCliFrontEnd`, `HostKind::Console`, no
-  `Widgets`/`Render`). It declares `convert` in its own explicit CLI action table (`brepstudio::cli::cliActions()`,
-  passed to `runCliFrontEnd`); `convert` is a standalone `CliProductAction`, not a `CommandManager` command.
-  `brepstudio-cli convert <input> <output> [--format <name>] [--encoding binary|text]` parses its explicit
-  input/output/configuration, runs before `Application`/QCoreApplication/plugin load/config/document, and orchestrates
-  the kit's read-and-export behavior: it reads a STEP/IGES/BREP file through `brepstudio::Kit`, resolves the output
-  mesh format (`--format` overrides the output extension) and writes the derived mesh, naming `output` and `format` in
-  its stdout result. A format without a text variant refuses `--encoding text`, an output path naming no format without
-  `--format` is refused, and unknown options/missing paths are caller errors (exit 2) that write nothing; a read/write
-  refusal exits 1. `brepstudio-cli help`/`help convert`/`convert --help` expose the action; session commands remain in
-  the plugin registry and are reachable only with `exec`/the REPL on an open document (`exec convert` is unknown).
+- **Behaviour**: `brepstudio-cli` is the product's console front end (`apps::runCliFrontEnd()` supplying the product
+  crash hook to `appfw::runCliFrontEnd()`, `HostKind::Console`, no `Widgets`/`Render`). It declares `convert` in its own
+  explicit CLI action table (`brepstudio::cli::cliActions()`, passed to `runCliFrontEnd`); `convert` is a standalone
+  `CliProductAction`, not a `CommandManager` command. Its declared `CommandParameterSet` parameters are positional
+  `input`/`output` files plus `--format` and `--encoding` choices; its declared outputs are `output` and `format`; its
+  typed handler receives canonical `CommandArguments` and `context.progress.range()`. The framework parses/helps/renders
+  and enforces the pre-host lifecycle; the handler validates kit-dependent format facts and orchestrates
+  `brepstudio::Kit`: read a STEP/IGES/BREP file, resolve the output mesh format (`--format` overrides the output
+  extension) and write the derived mesh. A format without a text variant refuses `--encoding text`, an output path
+  naming no format without `--format` is refused, and unknown/duplicate/missing/out-of-domain arguments are caller
+  errors (exit 2) that write nothing; a read/write refusal exits 1. `brepstudio-cli help`/`help convert`/`convert
+  --help` expose generated action help; session commands remain in the plugin registry and are reachable only with
+  `exec`/the REPL on an open document (`exec convert` is unknown).
 - **Constraints** (C1, C5, C8): thin console leaf; explicit product action, no second command system; conversion is a
   derived mesh artifact, never a B-rep/STEP save.
 - **Requirements** (R1, R6, R11): one product id/plugin root for both front ends; `convert` owns its explicit
@@ -600,9 +640,9 @@ Full signatures live in the owning headers when implemented; this table records 
 
 | Interface | Contract | Notes |
 | --- | --- | --- |
-| `brepstudio::Kit` | headless product library: `readBrepFile()`, `deleteFacesInAssembly()` by stable ids, `buildMeshExportModel()`/`exportMesh()`, `convertBrepFile()`/`resolveMeshFormat()` | implemented; no Appfw/Graphics; ABI 2u |
+| `brepstudio::Kit` | headless product library: `readBrepFile()`, `deleteFacesInAssembly()`/`offsetFaceInAssembly()` by stable ids with progress overloads, `buildMeshExportModel()`/`exportMesh()`, `convertBrepFile()`/`resolveMeshFormat()` | implemented; no Appfw/Graphics; ABI 2u (additive functions/overloads) |
 | `brepstudio::kit::AssemblyEditResult` | ok/changed/reason + new source snapshot + paired display + `ElementMap` + `PartId`/`BodyId` | implemented in `Editing.hpp`; refusal carries null handles |
-| `BrepDocument` | plugin-private document: source + paired projection + revision + undo/redo/baseline dirty + `DocumentSource` + `lastElementTransition()`; `markSaved()` advances the saved baseline; base close rule refuses dirty | implemented; type id `brep` |
+| `BrepDocument` | plugin-private document: source + paired projection + revision + undo/redo/baseline dirty + `DocumentSource` + `lastElementTransition()`; `markSaved()` advances the saved baseline; base close rule refuses dirty; `editRequest()` captures an immutable source/options/cache/revision base and `commitEdit()` installs a validated worker result on the application thread with a revision guard | implemented; type id `brep` |
 | `brepDocumentPayload()` | document -> `BrepDocumentPayload` content payload (paired source+display) for the type's `content` callback and format writers | implemented in `BrepDocumentOpeners.hpp`; inverse of the payload opener |
 | `step` writer registration | writable `step` format over `brepio::BrepExporter::exportAssembly()`; `iges`/`brep` readable-only | implemented in `BrepRead.hpp`; selected by the shell save/save-as flow |
 | `CloseQuestion` / `closeQuestion()` / `askToQuit()` | product wording over the shared `ProductSession` save/discard/cancel policy for document close and window quit | plugin-private (`BrepCloseQuestion.hpp`); wording in `brepstudio` catalog, policy in `src/apps/common` |
@@ -614,11 +654,11 @@ Full signatures live in the owning headers when implemented; this table records 
 | `export_mesh` | command: derive and write a mesh file for `all`/`visible`/`selected` scope; edge-only selection refused | implemented; one parameter set per mesh format; Backstage Export page |
 | `brepstudio::kit::ConvertOptions` / `ConvertResult` | headless one-shot B-rep file -> mesh file options (`input`, `output`, `format`, `text`) and result (`ok`, `reason`, `nodes`, `triangles`) | implemented in `Operations.hpp`; additive, ABI 2u |
 | `resolveMeshFormat()` / `convertBrepFile()` | resolve explicit format or output extension; read a B-rep file and write the derived mesh with progress/cancellation | implemented in `Operations.hpp`; derived artifact, never a B-rep writer |
-| `convert` | explicit standalone `CliProductAction` (`brepstudio::cli::cliActions()`): read a B-rep file, own input/output/format/encoding configuration and write the derived mesh; not a `CommandManager` command | implemented in `src/apps/brepstudio/cli/CliActions.*` |
+| `convert` | explicit standalone `CliProductAction` (`brepstudio::cli::cliActions()`): declared `input`/`output`/`--format`/`--encoding` parameters and `output`/`format` outputs; typed handler reads a B-rep file and writes the derived mesh; not a `CommandManager` command | implemented in `src/apps/brepstudio/cli/CliActions.*`; shared action/grammar/runner in `appfw-cli.md` |
 | `brepstudio-cli` | console front end: same product plugin for the session, explicit standalone `convert ...` action and version/help/list-commands/REPL; commands via `exec`/REPL only | implemented in `src/apps/brepstudio/cli/` |
-| `delete_face` | command: delete selected faces through `brep::deleteFaces` by stable ids, one atomic document install | implemented; requires one `PartId`/`BodyId` face selection/view |
+| `delete_face` | command: delete selected faces through `brep::deleteFaces` by stable ids, worker compute + main-thread commit, progress/cancel, one atomic document install | implemented; requires one `PartId`/`BodyId` face selection/view |
 | `undo_edit` / `redo_edit` | document commands: restore previous/next paired snapshot | implemented; `NotApplicable` when no history |
-| `modify_face` / `replace_face` | command: modify/replace selected faces on the same edit contract | planned; after F5 <!-- drift-ok --> |
+| `modify_face` | command: offset one selected planar face along its outward normal by a signed `distance` through `brep::offsetFace` and `offsetFaceInAssembly`, same worker/commit/edit/map path | implemented; requires one planar face, one `PartId`/`BodyId` body, view and non-zero `distance`; arbitrary replace-face is backlog `BS8` |
 | `frame_selection` | command: frame the union of selected occurrences and occurrences containing selected elements | implemented; view-only |
 | `reload_document` | command: reread recorded source on worker; replace source+projection only on success | implemented; product document command |
 
@@ -645,6 +685,9 @@ Full signatures live in the owning headers when implemented; this table records 
   and instances, export flattening is a derived uninstalled artifact.
 - `C8` OpenCASCADE headers/linkage stay private to `brep`/`brepio`; product kit/plugin public headers expose only
   `brep`/`models` values. The product kit links no `vn::Appfw`/`vn::Graphics`.
+- `C9` A worker edit receives only an immutable `EditRequest` (snapshot, options, synchronized derived cache pointer,
+  revision); it never mutates `BrepDocument`, its history, selection or view. Installation happens on the application
+  thread through `commitEdit()`, which refuses a stale revision/source or mismatched source/projection pair.
 
 ### 5.2 Requirements (R#)
 
@@ -664,8 +707,9 @@ Full signatures live in the owning headers when implemented; this table records 
   document/view and never mutate source directly; no hard-coded per-command dialog duplicates a declaration.
 - `R7` Empty/duplicate STEP names never become identity; display fallback text is viewer-owned and still permits
   selection/edit of unnamed nodes.
-- `R8` Deleting faces may legally produce an open shell; refusal (would leave no faces, stale id, backend failure)
-  changes nothing and reports why.
+- `R8` Deleting faces may legally produce an open shell; offsetting one planar face moves it by the signed normal
+  distance and reports the rebuild honestly; refusal (would leave no faces, stale/unknown/non-planar face, non-finite
+  or zero disallowed input, backend failure, cancellation) changes nothing and reports why.
 - `R9` Product surfaces state save/export capability truthfully from registered formats/writers: `step` save writes
   the source graph through `brepio`'s assembly writer, `iges`/`brep` stay readable-only, a successful save advances
   the clean baseline, a failed save changes nothing and a dirty document cannot close silently; `export_mesh` is an
@@ -675,6 +719,10 @@ Full signatures live in the owning headers when implemented; this table records 
 - `R11` `brepstudio-cli convert` reads a B-rep file and writes the requested mesh format (explicit `--format` or
   output extension), refuses invalid encoding/unknown format as caller errors without writing, and never claims
   B-rep round-trip save.
+- `R12` A long edit command declares `LongRunning`, reports through the execution's progress range, runs backend
+  computation on a worker and maps a cancellation to `CommandStatus::Cancelled`; only a revision-matching, valid
+  result is committed on the application thread, and a stale/failed/cancelled edit leaves document, view, undo and
+  dirty state unchanged.
 
 ### 5.3 Invariants (N#)
 
@@ -695,6 +743,9 @@ Full signatures live in the owning headers when implemented; this table records 
   the product close/quit question can save, discard or cancel, and an unattended host cancels.
 - `N8` A document/model revision pair is atomic; a stale `AssemblyTopology`/`TopologyMap` from another revision is
   refused, never resolved.
+- `N9` `modify_face`/`offsetFace` is a one-planar-face signed normal translation with backend coplanar-face
+  unification; it is not an arbitrary surface/body replacement (`BS8`), and its rebuilt faces/edges are defined only
+  by the returned `ElementMap`, never by old ordinals or face counts.
 
 ## 6. Caveats and Traps
 
@@ -759,6 +810,17 @@ Full signatures live in the owning headers when implemented; this table records 
 - **How to prevent it**: every undo/redo/reload snapshot pairs source + derived projection; validate the pair at
   install; one revision/broadcast (2.2, 2.3, `N8`).
 
+### 6.8 P8 A background edit commits onto a newer document or blocks the UI
+
+- **How it fails**: an edit worker finishes after the user undid/reloaded/changed the document and overwrites the
+  newer revision; or a synchronous edit/projection freezes the application thread so the bar cannot paint and
+  Cancel cannot be clicked.
+- **How to detect it**: `commitEdit()` called with a request whose revision/source differs from the document; or an
+  edit command that does not declare `LongRunning` and runs `brepstudio::Kit` directly on the application thread.
+- **How to prevent it**: capture `editRequest()` before the hop and refuse commit when its revision/source differs;
+  declare edit commands `LongRunning` and use the shared progress/worker/commit bridge; make the cache borrow safe
+  with its internal lock and never mutate document state from the worker (2.3, `C9`, `R12`).
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -771,6 +833,9 @@ Full signatures live in the owning headers when implemented; this table records 
 | D6 | Copy MeshStudio's plugin-private display/selection modules into BrepStudio now | plugin-to-plugin coupling or divergent product code; wait for the second real consumer and extract a shared product viewer (`BS2`) (`G5`, `G8`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
 | D7 | Use dense source/display node indices as product identity and expand shared subassemblies in the source | Indices break on structural edits and cannot distinguish placements of one shared definition; source expansion loses DAG scale (`G1`, `G4`, `G14`) | `../decisions/ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md` |
 | D8 | Export by flattening the source assembly or mutating the display model | loses assembly structure/identity and makes a derived artifact a second source; `models::ModelSubset` builds a temporary derived model instead (`G1`, `G13`, `G14`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
+| D9 | Run B-rep edits/projections synchronously on the application thread | UI cannot paint progress or receive Cancel during a long backend operation (`G3`, `G10`) | `../decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md` |
+| D10 | Let a worker mutate `BrepDocument`/history or commit without a revision guard | A stale result could overwrite a newer edit/undo/reload and document mutations would race the view (`G4`, `G11`, `G14`) | `../decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md` |
+| D11 | Add an arbitrary `replace_face`/`replaceFaces` operation before a replacement input exists | No consumer can name a surface/body replacement; invents an unused stitching/replacement contract (`G8`) | `../decisions/ADR-2026-12-27-brep-face-offset-is-a-normal-offset-edit.md` |
 
 ## 8. Tests and Acceptance
 
@@ -781,11 +846,12 @@ Full signatures live in the owning headers when implemented; this table records 
 | T3 | STEP assembly opens into the expected expanded tree, shared subassembly/part definitions, transforms and body rows; occurrence paths stay stable; empty names selectable | `BrepStudioKitTest.ReadBrepFileReturnsSourceAndProjectedHierarchy`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
 | T4 | Picking/selection resolves occurrence path + stable part/body/element ids through `PlacedBody`/`ElementAddress`; explicit domain/mode rules, multi-occurrence/body selection/range/Ctrl+A/readout/highlight work without per-element draws and shared subassembly placements select/hide independently; display map stores placed-body context once per placement and stable element id per range | `BrepStudioTest.AClickPicksAFaceAndCtrlASelectsAllVisibleFacesWithHighlight`, `BrepStudioTest.EdgeSelectionUsesTheTransparentLineSceneAndChordsSwitchDomains`, `BrepStudioTest.SelectionModesAndModifiersApplyReplaceAddToggleRemove`, `BrepStudioTest.MultipleOccurrencesSelectIndependentlyAndPanelReflectsTheSet`, `BrepStudioTest.DisplayMapStoresOwnerPerPlacementAndStableElementPerRange`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`, `BrepStudioTest.StructurePanelShowsTreeSelectionDomainReadoutAndHidesElements`, `BrepStudioTest.HiddenPlacementsAreNotPickableAndBecomePickableWhenShown`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths`, `BrepStudioTest.DocumentRefusesMismatchedPairsAndInfoPanelCountsPlacedElements`, `BrepSelectionModelTest.*` |
 | T5 | Delete face on a box yields five faces with map; stale id/refusal unchanged; undo restores six; selection remaps by occurrence path + stable ids | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.DeleteFacesInAssemblyRefusesInvalidTargetsWithoutMutatingInput`, `BrepStudioTest.DocumentDeleteFaceUndoRedoAndRefusalsKeepStateCoherent`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
-| T6 | Modify/replace face uses the same revision/map/install path and preserves unaffected ids | planned - not started (kit edit suite) |
+| T6 | Modify face (planar normal offset) uses the same worker/commit revision/map/install path, moves the selected face by the signed distance, refuses non-planar/invalid/cancelled requests, and remaps selection/undo/dirty correctly; arbitrary replace-face is backlog `BS8` | `BrepStudioKitTest.OffsetFaceInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepStudioKitTest.OffsetFaceInAssemblyRefusesNonPlanarAndInvalidRequests`, `BrepStudioTest.DocumentModifyFaceUndoRedoAndCommandKeepStateCoherent` |
 | T7 | Reload failed/success semantics and truthful save/export format surface: writable `step` writes the edited source and reloads, `iges`/`brep` are readable-only, save advances the baseline, dirty close/quit asks save/discard/cancel | `BrepStudioTest.ReloadDocumentReplacesContentOrLeavesItUnchanged`, `BrepStudioTest.StepFormatIsWritableAndSaveAdvancesTheCleanBaseline`, `BrepStudioTest.DirtyBrepDocumentRefusesSilentCloseAndQuitQuestionDecides`, `AssemblyLoadTest.StepAssemblyExport*` (`brep-source.md` T10) |
 | T8 | MeshStudio existing gui/B-rep suites remain green; no product-to-product include exists | existing suites continue to pass; no `meshstudio` include/dependency in `brepstudio` sources |
 | T9 | Derived mesh export covers all/visible/selected occurrence/body/face scopes, per-occurrence face selection of a shared part, additive selected scopes, STL writing, command selection mapping and Export Backstage page; edge-only selection and a source/display mismatch are refused | `BrepStudioKitTest.BuildMeshExportModelAllPreservesHierarchyAndSkipsEdgeEntries`, `BrepStudioKitTest.BuildMeshExportModelSelectedOccurrenceExportsOnlyThatSubtree`, `BrepStudioKitTest.BuildMeshExportModelSelectedBodyExportsOnlyThatBody`, `BrepStudioKitTest.BuildMeshExportModelSelectedFacesArePerOccurrenceForSharedPart`, `BrepStudioKitTest.BuildMeshExportModelSelectedScopesCombineAdditively`, `BrepStudioKitTest.BuildMeshExportModelVisibleExcludesHiddenOccurrenceAndDescendants`, `BrepStudioKitTest.BuildMeshExportModelRefusesEmptyAndInvalidSelections`, `BrepStudioKitTest.BuildMeshExportModelRefusesMismatchedSourceAndDisplay`, `BrepStudioKitTest.ExportMeshWritesSelectedOccurrenceToStl`, `BrepStudioTest.ExportMeshCommandExportsSelectedOccurrenceBodyAndFace`, `BrepStudioBackstageTest.*` |
 | T10 | Console front end and standalone convert action: version/list session commands, generated action usage/help, STEP->STL by extension, explicit `--format` override, invalid encoding/no-format caller errors write nothing, a stopped kit run writes nothing; convert is not a session command | `brepstudio_cli_version`, `brepstudio_cli_list_commands`, `brepstudio_cli_convert_usage`, `brepstudio_cli_convert`; `BrepStudioKitTest.ConvertBrepFileDefaultsFormatToOutputExtensionAndWritesMesh`, `BrepStudioKitTest.ConvertBrepFileHonoursExplicitFormatAndResolvesUnknownExtension`, `BrepStudioKitTest.ConvertBrepFileRefusesMissingPathsUnknownFormatAndUnreadableInput`, `BrepStudioKitTest.ConvertBrepFileRefusesAStoppedRunBeforeWriting` |
+| T11 | A worker edit request commits only against its original revision; a stale result is refused; a cancelled read/edit maps to Cancelled with the document unchanged; projection progress/cancel reaches kit read/edit | `BrepStudioTest.DocumentEditRequestCommitRefusesStaleRevision`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation`, `BrepStudioTest.DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView` |
 
 ## 9. Status and Evolution
 
@@ -793,14 +859,16 @@ Full signatures live in the owning headers when implemented; this table records 
 
 The product and its first editing round are landed: `src/apps/brepstudio/` builds `BrepStudio` (GUI),
 `brepstudio-cli` (console), `brepstudio::Kit` and the `brepstudio` content plugin. The kit reads a file into
-`{assembly, display}` (`readBrepFile()`), performs atomic assembly face edits (`deleteFacesInAssembly()`,
+`{assembly, display}` (`readBrepFile()`), performs atomic assembly face edits (`deleteFacesInAssembly()`/`offsetFaceInAssembly()`,
 `Editing.hpp`) through `brep::AssemblyEdit` and a caller-owned `brep::TessellationCache` so unchanged bodies reuse
-their projected meshes, derives/writes mesh exports (`buildMeshExportModel()`/`exportMesh()`, `Export.hpp`) through
-`models::ModelSubset` and `meshio`, and converts a B-rep file to a mesh file headlessly
-(`convertBrepFile()`/`resolveMeshFormat()`, `Operations.hpp`).
+their projected meshes, accepts progress/cancellation ranges through the kit and projection, derives/writes mesh
+exports (`buildMeshExportModel()`/`exportMesh()`, `Export.hpp`) through `models::ModelSubset` and `meshio`, and
+converts a B-rep file to a mesh file headlessly (`convertBrepFile()`/`resolveMeshFormat()`, `Operations.hpp`).
 `BrepDocument` owns paired source+projection snapshots, undo/redo, baseline dirty state, reload adoption and the last
-edit's element transition; its `deleteFaces()` validates the pair and installs one revision per edit. The
-document-owned `TessellationCache` is bounded with configurable LRU capacity (`brep-source.md` F6). The plugin registers the `brep` type,
+edit's element transition; its synchronous `deleteFaces()`/`offsetFace()` helpers compute+commit inline and its
+`editRequest()`/`commitEdit()` split lets `LongRunning` commands compute on a worker and install one validated,
+revision-checked revision on the application thread. The document-owned `TessellationCache` is bounded with
+configurable LRU capacity and internally synchronized (`brep-source.md` F6). The plugin registers the `brep` type,
 its `BrepDocumentPayload` content callback, readable `step`/`iges`/`brep` formats and the writable `step` source
 writer over `brepio::BrepExporter::exportAssembly()`, installs the shared-product-session close/quit question with
 BrepStudio wording, and provides the split face/edge assembly view with face/edge picking, domain/mode-driven
@@ -811,21 +879,21 @@ one `selectionChanged` signal, material/overlay highlight and hidden-occurrence/
 (expanded assembly/part/body tree, occurrence-path visibility, selection domain, range selection, readout),
 information panel, B-Rep ribbon and Export Backstage page. The source keeps shared subassembly definitions as a
 definition/occurrence DAG and the XCAF reader preserves them without expansion; projection expands occurrence paths
-for display. Commands `delete_face`, `undo_edit`, `redo_edit`, `reload_document`, `frame_selection`, `export_mesh` are registered
-(module queue) and covered by GUI tests; `brepstudio-cli` exposes `convert` as an explicit standalone product action
-covered by CLI/kit tests; kit tests cover cache reuse, edit refusals, mesh export scopes and headless conversion.
-STEP save/save-as with baseline-aware undo/dirty and the dirty close/quit question are covered by GUI tests and
-`test_brepio` round-trip cases. MeshStudio remains on its single-shape path until the follow-up removes its STEP
-support. Modify/replace-face and projection progress/cancellation remain pending.
+for display. Commands `delete_face`, `modify_face`, `undo_edit`, `redo_edit`, `reload_document`, `frame_selection` and
+`export_mesh` are registered (module queue) and covered by GUI tests; `brepstudio-cli` exposes `convert` as an
+explicit standalone product action covered by CLI/kit tests; kit tests cover cache reuse, edit refusals, progress and
+cancellation, offset-face edits, mesh export scopes and headless conversion. STEP save/save-as with baseline-aware
+undo/dirty and the dirty close/quit question are covered by GUI tests and `test_brepio` round-trip cases. MeshStudio
+remains on its single-shape path until the follow-up removes its STEP support. Projection progress/cancellation
+(`BS5`) and planar modify-face (F6) are landed; arbitrary replace-face remains backlog `BS8`.
 
 ### 9.2 Known Gaps and Backlog
 
-- Remaining gaps: F6 `modify_face`/`replace_face` (and `replaceFaces` in `brep`), projection progress/cancellation
-  (`BS5`). The cache is already bounded by capacity with LRU eviction; derived mesh export and STEP save/close are
-  landed.
+- Remaining gaps: arbitrary replace-face by a named surface/body (`BS8`); planar modify-face, worker progress/cancel
+  and the bounded thread-safe cache are landed. Derived mesh export and STEP save/close are landed.
 - Trigger-gated follow-ups are in `../backlog/brepstudio.md`: shared product viewer assessment/extraction (`BS2`),
-  per-instance unique copy (`BS3`), boolean/body merge (`BS4`), projection progress/cancellation (`BS5`), XCAF
-  colors/materials (`BS6`), 3D box selection/hover preselection (`BS7`).
+  per-instance unique copy (`BS3`), boolean/body merge (`BS4`), XCAF colors/materials (`BS6`), 3D box
+  selection/hover preselection (`BS7`), replace face (`BS8`).
 - Existing `brep.md` backlog remains the home for booleans/sewing and vertex elements.
 
 ### 9.3 Compatibility and Migration
@@ -836,12 +904,14 @@ view without a dependency between the two product plugins. BrepStudio's selectio
 `BrepSelection::selection()` and one `selectionChanged` signal; element
 storage remains addressed by occurrence path + stable `PartId`/`BodyId`/`ElementId`, and BrepStudio imports
 `brep::PlacedBody`/`ElementAddress` (`brep-source.md` 9.3) instead of defining product-local owner/address types. The
-bounded `TessellationCache` keeps the same projection answers with a default capacity of 64 body revisions. The `brep`
-source/tessellation/cache additions are additive (`brep-source.md` 9.3); the kit commits source edits through
-`brep::AssemblyEdit`, and
-`BREPSTUDIO_KIT_ABI_VERSION` is 2u because `AssemblyEditResult` and
-`deleteFacesInAssembly()` moved from dense part/body indices to stable `PartId`/`BodyId` ids; the additive
-`Export.hpp` types/functions and `Operations.hpp` conversion types/functions change no existing layout. BrepStudio's `SelectionDomain` adds `Body` (value 5) and
+bounded `TessellationCache` keeps the same projection answers with a default capacity of 64 body revisions and is
+now internally synchronized. The `brep` source/tessellation/cache/progress additions are additive
+(`brep-source.md` 9.3); the kit commits source edits through `brep::AssemblyEdit`, and
+`BREPSTUDIO_KIT_ABI_VERSION` remains 2u because `AssemblyEditResult`/`deleteFacesInAssembly()` keep their signatures
+and layouts while `offsetFaceInAssembly()` and the progress overloads add functions/symbols; the additive
+`Export.hpp` types/functions and `Operations.hpp` conversion types/functions change no existing layout. The plugin's
+`LongRunning` edit pipeline and `BrepDocument::editRequest()`/`commitEdit()` split are plugin-private and require
+rebuilding the plugin but change no framework plugin ABI. BrepStudio's `SelectionDomain` adds `Body` (value 5) and
 `SelectionChange` grows from 5 to 6 domains; `Body` is its own exclusive group and the structure panel selects
 placed bodies on body rows. `models` gains the additive `ModelSubset` header/source; `graphics` gains the additive
 `OrbitCameraManipulator::orbitAbout()`/`tumbleAbout()` pivot verbs (no existing layout or signature changed) and both

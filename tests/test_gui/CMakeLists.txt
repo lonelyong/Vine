@@ -111,6 +111,7 @@ target_sources(${TEST_NAME}
             # BrepStudio's editing/history/reload/frame commands: the BrepStudio cases run them through a REAL command
             # manager too, so their metadata and command implementations live in this target.
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/DeleteFaceCommand.cpp
+            ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/ModifyFaceCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/BrepReloadDocumentCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/BrepFrameSelectionCommand.cpp
             ${CMAKE_SOURCE_DIR}/src/apps/brepstudio/plugins/brepstudio/src/commands/UndoEditCommand.cpp

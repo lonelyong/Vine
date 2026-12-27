@@ -12,6 +12,7 @@
 
 #include <vine/Ptr.hpp>
 #include <vine/String.hpp>
+#include <vine/progress/ProgressRange.hpp>
 
 #include "Assembly.hpp"
 #include "Body.hpp"
@@ -95,8 +96,8 @@ class VN_BREP_API ElementMap {
  *
  * @details
  * - `ok` reports whether the operation was accepted; `changed` distinguishes a successful no-op from a new body.
- *   `reason` carries the refusal message when `ok` is false. `body` is the new immutable revision when changed;
- *   `elements` is the complete identity transition for a changed edit.
+ *   `reason` carries the refusal message when `ok` is false (including cancellation). `body` is the new immutable
+ *   revision when changed; `elements` is the complete identity transition for a changed edit.
  */
 struct EditResult {
     bool                    ok{ false };      ///< Whether the request was accepted.
@@ -124,6 +125,63 @@ struct EditResult {
  * @return The edit result; `ok && changed` when a new revision was produced.
  */
 [[nodiscard]] VN_BREP_API EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids);
+
+/**
+ * @brief Deletes selected faces from an immutable body revision while reporting progress and observing cancellation.
+ *
+ * @details
+ * - Same result, identity-map and refusal contract as `deleteFaces(body, face_ids)`.
+ * - @p progress is consumed by the call: it reports progress across the edit and is polled for cancellation before and
+ *   after the backend operation. A cancelled request returns `ok == false` with the cancellation reason and no new
+ *   body; the input revision is never mutated.
+ *
+ * @param body     Body revision to edit; borrowed.
+ * @param face_ids Face ids to remove.
+ * @param progress Caller-owned progress portion for this edit; empty = unobserved.
+ * @return The edit result; `ok && changed` when a new revision was produced.
+ */
+[[nodiscard]] VN_BREP_API EditResult deleteFaces(const Body& body, std::span<const ElementId> face_ids,
+                                                 vn::progress::ProgressRange progress);
+
+/**
+ * @brief Offsets one planar face of an immutable body revision along its outward normal.
+ *
+ * @details
+ * - `face_id` must name a face of @p body and that face must be planar; @p distance must be finite. A positive
+ *   distance moves the face outward (adding material), a negative one moves it inward (removing material), and zero
+ *   is an accepted no-op (`ok == true`, `changed == false`, null `body`). The backend feature operation extends or
+ *   trims the adjacent faces and unifies coplanar faces it splits, then the complete `Topology` (element tables,
+ *   boundary incidence and reverse adjacency) and all-kind `ElementMap` are rebuilt through the shared
+ *   shape-to-topology builder. The new revision carries the same `BodyId`; the input body is not mutated.
+ * - Unknown/stale/non-face ids, non-planar faces, non-finite distances and backend refusals return a refusal with no
+ *   new body. Identity is preserved only where the backend shape identity proves survival; rebuilt elements receive
+ *   fresh ids above the old maximum and are reported in the map rather than guessed from ordinals.
+ * - In a build without the OpenCASCADE backend the call refuses and leaves the input untouched. This is a
+ *   one-planar-face normal offset, not a general surface replacement or boolean/sewing operation.
+ *
+ * @param body     Body revision to edit; borrowed.
+ * @param face_id  Stable id of the planar face to move.
+ * @param distance Signed distance along the face's outward normal, in model units; must be finite.
+ * @return The edit result; `ok && changed` when a new revision was produced.
+ */
+[[nodiscard]] VN_BREP_API EditResult offsetFace(const Body& body, ElementId face_id, double distance);
+
+/**
+ * @brief Offsets one planar face while reporting progress and observing cancellation.
+ *
+ * @details
+ * - Same contract as `offsetFace(body, face_id, distance)`.
+ * - @p progress is consumed by the call and polled before and after the backend operation; a cancelled request
+ *   returns `ok == false` with the cancellation reason and no new body.
+ *
+ * @param body     Body revision to edit; borrowed.
+ * @param face_id  Stable id of the planar face to move.
+ * @param distance Signed distance along the face's outward normal, in model units; must be finite.
+ * @param progress Caller-owned progress portion for this edit; empty = unobserved.
+ * @return The edit result; `ok && changed` when a new revision was produced.
+ */
+[[nodiscard]] VN_BREP_API EditResult offsetFace(const Body& body, ElementId face_id, double distance,
+                                                vn::progress::ProgressRange progress);
 
 /**
  * @brief Atomic staged changes to an immutable `Assembly` snapshot.

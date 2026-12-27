@@ -2,7 +2,7 @@
 
 #include <vector>
 
-#include <vine/appfw/cli/CliOptions.hpp>
+#include <vine/appfw/cli/CliAction.hpp>
 
 namespace brepstudio::cli
 {

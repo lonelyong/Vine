@@ -1,6 +1,10 @@
 #include "CommandGrammar.hpp"
 
 #include <algorithm>
+#include <optional>
+#include <cstdlib>
+#include <climits>
+#include <cerrno>
 #include <cmath>
 #include <limits>
 #include <string>
@@ -953,5 +957,505 @@ bool CommandArgumentReading::isOptionParsingOpen() const noexcept
 {
     return std::ranges::none_of(words_, [](const CommandArgumentWord& word) { return word.kind == CommandArgumentWordKind::Terminator; });
 }
+
+namespace detail
+{
+/**
+ * @brief Parses the WHOLE token as an integer.
+ *
+ * String::toInt() stops at the first non-digit, which would accept `10abc`; a caller-typed token
+ * is either a value or an error, never a prefix of one.
+ *
+ * @param token Token to convert.
+ * @param value Receives the number when the token is a whole number.
+ * @return true when the whole token is an integer in range.
+ */
+bool parseIntegerToken(const String& token, int& value)
+{
+    const std::string text = token.as_std_str();
+    if (text.empty()) {
+        return false;
+    }
+    errno        = 0;
+    char*    end   = nullptr;
+    const long parsed = std::strtol(text.c_str(), &end, 10);
+    if (end != text.c_str() + text.size() || errno == ERANGE || parsed < INT_MIN || parsed > INT_MAX) {
+        return false;
+    }
+    value = static_cast<int>(parsed);
+    return true;
+}
+
+/**
+ * @brief Parses the WHOLE token as a finite number.
+ *
+ * @param token Token to convert.
+ * @param value Receives the number when the token is a finite number.
+ * @return true when the whole token parsed and is finite.
+ */
+bool parseDoubleToken(const String& token, double& value)
+{
+    const std::string text = token.trimmed().as_std_str();
+    if (text.empty()) {
+        return false;
+    }
+    char*        end    = nullptr;
+    const double parsed = std::strtod(text.c_str(), &end);
+    if (end != text.c_str() + text.size() || !std::isfinite(parsed)) {
+        return false;
+    }
+    value = parsed;
+    return true;
+}
+
+/**
+ * @brief Parses `x,y,z`, the same syntax UserIO::askPoint3dAsync() collects.
+ *
+ * @param token Token to convert.
+ * @param point Receives the point when the token holds exactly three finite numbers.
+ * @return true when the token is a well-formed point.
+ */
+bool parsePointToken(const String& token, math::Point3d& point)
+{
+    const std::vector<String> parts = token.split(u8',');
+    if (parts.size() != 3) {
+        return false;
+    }
+    double coordinates[3]{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (!parseDoubleToken(parts[i], coordinates[i])) {
+            return false;
+        }
+    }
+    point = math::Point3d(coordinates[0], coordinates[1], coordinates[2]);
+    return true;
+}
+
+/**
+ * @brief Converts one text token into the value the declared kind names; a path's empty text is not a path.
+ *
+ * @details
+ * - The kind's own invariant belongs here, as finiteness does for a number (`parseDoubleToken`): a `File`/`Directory`
+ *   token must name something, while a `String` token may be empty because an empty text IS a value. The typed entry
+ *   states the same rule in `detail::convertTypedValue` (`appfw-command-constraints.md` C1).
+ *
+ * @param token     Token as typed.
+ * @param parameter Declaration the token is read against.
+ * @param value     Receives the converted value.
+ * @return true when the token fits the kind; false is a caller error.
+ */
+bool convertToken(const String& token, const CommandParameter& parameter, CommandValue& value)
+{
+    switch (parameter.kind) {
+    case CommandParameterKind::String: value = CommandValue(token); return true;
+    case CommandParameterKind::File:
+    case CommandParameterKind::Directory:
+        if (token.empty()) {
+            return false;
+        }
+        value = CommandValue(token);
+        return true;
+    case CommandParameterKind::Source:
+        if (!sourceFromText(token).has_value()) {
+            return false;
+        }
+        value = CommandValue(token);
+        return true;
+    case CommandParameterKind::Integer: {
+        int parsed = 0;
+        if (!parseIntegerToken(token, parsed)) {
+            return false;
+        }
+        value = CommandValue(parsed);
+        return true;
+    }
+    case CommandParameterKind::Double: {
+        double parsed = 0.0;
+        if (!parseDoubleToken(token, parsed)) {
+            return false;
+        }
+        value = CommandValue(parsed);
+        return true;
+    }
+    case CommandParameterKind::Point3d: {
+        math::Point3d parsed;
+        if (!parsePointToken(token, parsed)) {
+            return false;
+        }
+        value = CommandValue(parsed);
+        return true;
+    }
+    case CommandParameterKind::Choice:
+        for (const String& choice : parameter.choices) {
+            if (detail::equalsIgnoreCase(choice, token)) {
+                value = CommandValue(choice); // the declared spelling wins, so a record replays deterministically
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+/**
+ * @brief Checks one shape nested in an output declaration: the static half of C15.
+ *
+ * @details
+ * - The rule is one recursion because a shape is one recursion: a leaf holds a kind other than `Choice`; a record has
+ *   at least one field, every field uniquely named with a declaration name, and a valid field shape; a list declares
+ *   exactly one element shape.
+ * - `place` names the node in the sentence ("output 'rows' field 'state'"), so the refusal points at the field the
+ *   declaration got wrong instead of at the output as a whole.
+ *
+ * @param shape Shape to check.
+ * @param place Where this node sits in the refusal sentence.
+ * @return What is wrong, or an empty string when the shape is valid.
+ */
+String shapeDeclarationProblem(const CommandShape& shape, const String& place)
+{
+    switch (shape.kind) {
+    case CommandShape::Kind::Leaf:
+        if (shape.leaf_kind == CommandParameterKind::Choice) {
+            return place + u8" cannot be a choice: an output has no list to choose from";
+        }
+        if (shape.leaf_kind == CommandParameterKind::Source) {
+            return place + u8" cannot be a source: a source is a parameter kind, not an output";
+        }
+        return {};
+    case CommandShape::Kind::List:
+        if (shape.children.size() != 1) {
+            return place + u8" is a list of " + String::fromUtf8(std::to_string(shape.children.size()))
+                 + u8" element shapes; exactly one is required";
+        }
+        return shapeDeclarationProblem(shape.children.front(), place);
+    case CommandShape::Kind::Record: {
+        if (shape.children.empty()) {
+            return place + u8" is a record with no field";
+        }
+
+        std::vector<String> names;
+        for (const CommandShape& field : shape.children) {
+            if (!detail::isDeclarationName(field.name)) {
+                return place + u8" has a field name that is not a single token";
+            }
+            if (std::ranges::find(names, field.name) != names.end()) {
+                return place + u8" declares field '" + field.name + u8"' twice";
+            }
+            names.push_back(field.name);
+            if (const String problem = shapeDeclarationProblem(field, place + u8" field '" + field.name + u8"'");
+                !problem.empty()) {
+                return problem;
+            }
+        }
+        return {};
+    }
+    }
+    return {};
+}
+
+/**
+ * @brief Checks a command's output declaration: the static half of C15.
+ *
+ * @param outputs Declaration to check.
+ * @return What is wrong, or an empty string when the declaration is valid.
+ */
+String outputDeclarationProblem(std::span<const CommandOutput> outputs)
+{
+    std::vector<String> names;
+    for (const CommandOutput& output : outputs) {
+        if (!detail::isDeclarationName(output.name)) {
+            return String(u8"output name '") + output.name + u8"' is not a single token";
+        }
+        if (std::ranges::find(names, output.name) != names.end()) {
+            return String(u8"output '") + output.name + u8"' is declared twice";
+        }
+        names.push_back(output.name);
+        if (const String problem = shapeDeclarationProblem(output.shape, String(u8"output '") + output.name + u8"'");
+            !problem.empty()) {
+            return problem;
+        }
+    }
+    return {};
+}
+
+/**
+ * @brief Whether a produced value holds exactly the declared kind.
+ *
+ * Exact, not convertible: an output has one author - the command - writing both the declaration and the value,
+ * so an integer produced for a declared number is the command contradicting itself, not a convenience for a
+ * caller (a typed PARAMETER value widens an integer to a number because the caller and the declaration are
+ * different authors).
+ *
+ * @param value Produced value.
+ * @param kind  Declared kind.
+ * @return true when the value holds the kind.
+ */
+bool valueFitsKind(const CommandValue& value, CommandParameterKind kind) noexcept
+{
+    switch (kind) {
+    case CommandParameterKind::String:
+    case CommandParameterKind::File:
+    case CommandParameterKind::Directory:
+    case CommandParameterKind::Choice:
+    case CommandParameterKind::Source: return value.stringValue() != nullptr;
+    case CommandParameterKind::Integer: return value.integerValue() != nullptr;
+    case CommandParameterKind::Double: return value.doubleValue() != nullptr;
+    case CommandParameterKind::Point3d: return value.pointValue() != nullptr;
+    }
+    return false;
+}
+
+/**
+ * @brief The text an output problem uses for the value the command actually produced.
+ *
+ * @param value Produced value.
+ * @return A readable description, "no value" included.
+ */
+String producedValueLabel(const CommandValue& value)
+{
+    switch (value.kind()) {
+    case CommandValue::Kind::None: return String(u8"no value");
+    case CommandValue::Kind::String: return String(u8"text");
+    case CommandValue::Kind::Integer: return String(u8"an integer");
+    case CommandValue::Kind::Double: return String(u8"a number");
+    case CommandValue::Kind::Point3d: return String(u8"a point");
+    case CommandValue::Kind::List: return String(u8"a list");
+    }
+    return String(u8"a value");
+}
+
+/**
+ * @brief The noun phrase a record-arity refusal uses for the values it was given.
+ *
+ * @param count How many items the produced sequence held.
+ * @return "one value" or "N values".
+ */
+String valueCountLabel(std::size_t count)
+{
+    return count == 1 ? String(u8"one value") : String::fromUtf8(std::to_string(count)) + u8" values";
+}
+
+/**
+ * @brief Checks one produced value against one declared shape: the run-time half of C15.
+ *
+ * @details
+ * - The check recurses with the declaration, so a record's field and a list's item are each compared and the refusal
+ *   names the exact position ("output 'rows' item 2 field 'state'"). A record compares its field COUNT first, because
+ *   a wrong count makes the per-field comparison meaningless.
+ * - `place` is the subject of the sentence; the caller prefixes the output's own name once, so one declaration and one
+ *   value are described with one voice.
+ *
+ * @param value Produced value.
+ * @param shape Declared shape to fit.
+ * @param place Where this node sits in the refusal sentence.
+ * @return The refusal sentence (without "is declared"), or `std::nullopt` when the value fits.
+ */
+std::optional<String> valueShapeProblem(const CommandValue& value, const CommandShape& shape, const String& place)
+{
+    const auto refusal = [&place](const CommandShape& declared, const CommandValue& produced) {
+        return place + u8" is declared " + detail::shapeLabel(declared) + u8" but produced " + producedValueLabel(produced);
+    };
+
+    if (shape.kind == CommandShape::Kind::Leaf) {
+        if (valueFitsKind(value, shape.leaf_kind)) {
+            return std::nullopt;
+        }
+        return refusal(shape, value);
+    }
+
+    const std::vector<CommandValue>* items = value.listValue();
+    if (items == nullptr) {
+        return refusal(shape, value);
+    }
+
+    if (shape.kind == CommandShape::Kind::List) {
+        // A list declares exactly one element shape (outputDeclarationProblem refuses the rest).
+        const CommandShape& element = shape.children.front();
+        for (std::size_t index = 0; index < items->size(); ++index) {
+            const String item_place = place + u8" item " + String::fromUtf8(std::to_string(index + 1));
+            if (std::optional<String> problem = valueShapeProblem((*items)[index], element, item_place)) {
+                return problem;
+            }
+        }
+        return std::nullopt;
+    }
+
+    if (items->size() != shape.children.size()) {
+        return place + u8" is declared " + detail::shapeLabel(shape) + u8" but produced " + valueCountLabel(items->size());
+    }
+    for (std::size_t index = 0; index < shape.children.size(); ++index) {
+        const CommandShape& field = shape.children[index];
+        if (std::optional<String> problem = valueShapeProblem((*items)[index], field, place + u8" field '" + field.name + u8"'")) {
+            return problem;
+        }
+    }
+    return std::nullopt;
+}
+
+/**
+ * @brief Checks one run's result against the command's declared outputs.
+ *
+ * @param declared Outputs the command declares.
+ * @param produced Values the result carries.
+ * @return What is wrong, or an empty string when declaration and result agree.
+ */
+String outputsProblem(std::span<const CommandOutput> declared, std::span<const std::pair<String, CommandValue>> produced)
+{
+    if (const String problem = outputDeclarationProblem(declared); !problem.empty()) {
+        return problem;
+    }
+    for (const std::pair<String, CommandValue>& entry : produced) {
+        const CommandOutput* output = nullptr;
+        for (const CommandOutput& candidate : declared) {
+            if (candidate.name == entry.first) {
+                output = &candidate;
+                break;
+            }
+        }
+        if (output == nullptr) {
+            return String(u8"output '") + entry.first + u8"' is not declared";
+        }
+        if (std::optional<String> problem = valueShapeProblem(entry.second, output->shape, String(u8"output '") + entry.first + u8"'")) {
+            return *problem;
+        }
+    }
+    return {};
+}
+
+
+/**
+ * @brief Validates one invocation against a declaration: the ONE function both carriers go through.
+ *
+ * @details
+ * - Selects the parameter set (an explicit discriminant, then the default set, then the only set).
+ * - Reads the words the token list spells through CommandArgumentReading - named tokens (`--name value`,
+ *   `--name=value`, `-s value`), positional tokens and `--` - then converts each value, fills defaults and refuses
+ *   whatever is left invalid. The grammar itself is that reading's, not a second copy of it.
+ * - A typed call (`fromValues`) skips the token grammar; its values are checked against the same
+ *   kinds and the same required/default rules.
+ *
+ * @param command_name Command the invocation names (used in the usage text only).
+ * @param sets         Declaration to validate against; must not be empty.
+ * @param input        What the entry point carried.
+ * @return The outcome; a canonical carrier when ok, a problem plus usage otherwise.
+ */
+DeclarationValidation validateInvocation(const String& command_name, std::span<const CommandParameterSet> sets, const CommandArguments& input)
+{
+    DeclarationValidation result;
+    const std::span<const String> tokens = input.tokens();
+    const std::span<const std::pair<String, CommandValue>> values = input.values();
+    const bool typed_input = !values.empty();
+
+    const auto reject = [&](const String& problem) {
+        result.ok      = false;
+        result.problem = problem;
+        return result;
+    };
+
+    // 1. Select the parameter set through the one function that states the rule. A typed call has no token grammar,
+    //    so it brings no discriminant and falls back to the default (or only) set.
+    std::size_t                   consumed = 0;
+    const std::span<const String> selection_tokens = typed_input ? std::span<const String>{} : tokens;
+    if (const std::optional<CommandSetSelection> selection = selectParameterSet(sets, selection_tokens)) {
+        result.set_index = static_cast<int>(selection->index);
+        consumed         = selection->consumed;
+    }
+    else {
+        for (const CommandParameterSet& set : sets) {
+            if (!set.name.empty()) {
+                result.set_names.push_back(set.name);
+            }
+        }
+        String problem{ u8"the command needs a parameter set" };
+        if (!result.set_names.empty()) {
+            problem += u8" (one of: ";
+            for (std::size_t index = 0; index < result.set_names.size(); ++index) {
+                if (index != 0) {
+                    problem += u8", ";
+                }
+                problem += result.set_names[index];
+            }
+            problem += u8")";
+        }
+        return reject(problem);
+    }
+
+    const CommandParameterSet& set = sets[static_cast<std::size_t>(result.set_index)];
+
+    // 2. Resolve what the invocation provides. A typed call has no token grammar: it is checked by the function both
+    //    entry points share with document creation, and it is complete at that point.
+    if (typed_input) {
+        const CheckedArguments checked = checkArguments(set, input);
+        if (!checked.ok) {
+            return reject(checked.problem);
+        }
+        result.canonical = checked.canonical;
+        return result;
+    }
+
+    std::vector<detail::ProvidedArgument> provided;
+
+    // One reading of the words serves both this validator and console completion; this loop only converts the values
+    // and turns the first illegal word into the refusal callers already know.
+    const std::span<const String> argument_tokens = tokens.subspan(consumed);
+    const CommandArgumentReading  reading(set, argument_tokens);
+    for (const CommandArgumentWord& word : reading.words()) {
+        const String& token = argument_tokens[word.token];
+
+        if (word.kind == CommandArgumentWordKind::Terminator) {
+            continue;
+        }
+
+        if (word.kind == CommandArgumentWordKind::Option) {
+            // A long option is named in a message without its attached `=value`; the short and stray spellings are
+            // the token itself.
+            String spelling = token;
+            if (const std::size_t equals = spelling.find(u8'='); token.startsWith(u8"--") && equals != String::npos) {
+                spelling = spelling.substr(0, equals);
+            }
+
+            // A name that is not declared is the more specific fact: only a declared option can be missing its
+            // value, so `--bogus` at the end of a line reports an unknown name (GNU's precedence), never a value it
+            // was never going to accept (G6).
+            if (word.parameter == nullptr) {
+                return reject(String(u8"unknown parameter ") + spelling);
+            }
+            if (!word.value_token.has_value()) {
+                return reject(String(u8"missing value for ") + spelling);
+            }
+            if (word.duplicate) {
+                return reject(String(u8"duplicate parameter --") + word.parameter->name);
+            }
+            CommandValue converted;
+            if (!convertToken(word.value(argument_tokens), *word.parameter, converted)) {
+                return reject(String(u8"parameter --") + word.parameter->name + u8" expects " + detail::parameterExpectation(*word.parameter));
+            }
+            provided.push_back({ word.parameter, converted });
+            continue;
+        }
+
+        if (word.parameter == nullptr) {
+            return reject(String(u8"unexpected argument: ") + token);
+        }
+        CommandValue converted;
+        if (!convertToken(token, *word.parameter, converted)) {
+            return reject(String(u8"parameter --") + word.parameter->name + u8" expects " + detail::parameterExpectation(*word.parameter));
+        }
+        provided.push_back({ word.parameter, converted });
+    }
+
+    // 3. Defaults, the missing report and the canonical record are the step both entries end in, so a token line and
+    //    a typed call cannot leave two different records behind (appfw-command-arguments.md 2.4).
+    detail::AssembledCall assembled = detail::assembleCall(set, provided);
+    result.missing_required         = std::move(assembled.missing_required);
+    if (!assembled.problem.empty()) {
+        return reject(assembled.problem);
+    }
+    result.canonical = std::move(assembled.canonical);
+    return result;
+}
+
+
+} // namespace detail
 
 VN_APPFW_NS_END

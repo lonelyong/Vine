@@ -2,9 +2,9 @@
 
 > **Status**: current (all three interfaces, both branches and the OpenCASCADE bodies are in place; the backend branch
 > is verified in a build with OpenCASCADE 8.0.2, see 9.1)
-> **Last verified**: 2026-12-26
+> **Last verified**: 2026-12-27
 > **Scope**: `src/base/brep`: where the runtime operations on a B-rep live (tessellation into a model, building a
-> solid from a primitive, and booleans later) and what their contract is.
+> solid from a primitive, and progress/cancellation of runtime operations) and what their contract is.
 > Excludes the data definition of `BrepShape` (see `graphics-geometry.md` §3.5), STEP/IGES reading and writing (see
 > `meshio-brepio-design.md`) and bounding boxes and OBBs (see `geometry-primitives.md`).
 > **Sources**: `src/base/brep/sdk/vine/brep/Backend.hpp`, `src/base/brep/sdk/vine/brep/Tessellation.hpp`,
@@ -66,14 +66,17 @@ model are the same kind of operation, and they share one module, one link and on
 | Module | Responsibility | Depends on | OpenCASCADE |
 |---|---|---|---|
 | `vn::Geometry` | shape data: `Shape` / `Mesh` / `Primitive` / `BrepShape` (a bare handle) | Math, Core | untouched |
-| `vn::Brep` | runtime operations: tessellation into a model, `makeBrep`, editable source/assembly projection, booleans later | Geometry, Models | optional, PRIVATE |
+| `vn::Brep` | runtime operations: tessellation into a model, `makeBrep`, editable source/assembly projection and edits, booleans later | Geometry, Models, Progress | optional, PRIVATE |
 | `vn::BrepIO` | files: reading and writing STEP/IGES/BREP, including the XCAF assembly read | Brep (public source values), Runtime, Geometry, Crypto, IOBase | optional, PRIVATE |
 
 `Brep` owns runtime operations and the editable source values; `BrepIO` depends on `Brep` because its public
 assembly read returns the immutable `brep::Assembly` value. `Brep` does not depend on `BrepIO`, so the
 dependency stays one-way (loaders above base). That satisfies `G1` (one boundary per responsibility) and `G5`
-(an expected change stays inside the module). The `XCAF` modules are linked PRIVATE only for the product-aware
-reader (`vn_link_opencascade(... XCAF)`); OCCT still never propagates to a consumer.
+(an expected change stays inside the module). `Progress` is PUBLIC because runtime entries accept a
+`vn::progress::ProgressRange` (`brep-source.md` 2.5); it is the base, dependency-free progress vocabulary.
+The `XCAF` modules are linked PRIVATE only for the product-aware reader (`vn_link_opencascade(... XCAF)`); the
+`FACE_EDIT` option links `TKFeat`/`TKShHealing` and their boolean dependencies for `brep::offsetFace()`
+(`vn_link_opencascade(... FACE_EDIT)`); OCCT still never propagates to a consumer.
 
 **Why `src/base` (G2, G5)**: the criterion is "the lowest layer that suffices", not "is there a third-party
 dependency" - `crypto` in `base` pulls in wolfSSL, `iobase` builds zlib, `window` uses platform APIs, `crash` uses
@@ -101,7 +104,9 @@ then fall back to plain `-l<name>` and pick the wrong configuration from a share
 PRIVATE is the point: a consumer of `vn::Brep` does not inherit OpenCASCADE (`G10` cares about real cost).
 
 The `BRepPrimAPI_*` classes used by construction live in `TKPrim`, which joins the helper's base module list;
-`BOOLEANS` (`TKBO` / `TKBool`) stays reserved for code that actually does booleans.
+`BOOLEANS` (`TKBO` / `TKBool`) stays reserved for code that actually does booleans. `FACE_EDIT` adds
+`TKFeat`, `TKShHealing` and the boolean modules `BRepFeat_MakePrism`/`ShapeUpgrade_UnifySameDomain` depend on
+for the planar face offset edit; those libraries stay PRIVATE to `brep` and expose no boolean API.
 
 Runtime deployment is part of the same helper: on Windows the OCCT runtime closure is copied next to the backend
 targets (a build that points `OpenCASCADE_DIR` at an installed tree does not get vcpkg's applocal step). The closure
@@ -238,6 +243,10 @@ flowchart LR
   chunk entries keeps the model object and draw count bounded while keeping B-rep identity in the `brep` sidecar.
   `tessellateToMesh()` stays for a consumer that wants triangles and no structure (a bounds round trip, a tool); both
   run the one face triangulation pass (`detail::tessellateFaces`), so they cannot describe different triangles.
+  Long tessellation entries accept an optional `vn::progress::ProgressRange`: the call opens its own
+  `ProgressScope`, reports body/mesher/extraction progress and observes cancellation, returning null on a stop; the
+  OCCT mesher adapter is private to `brep`, the same pattern `brepio` uses for file reads. Run-scoped progress/cancel
+  never enters `TessellationOptions` (`G14`; `brep-source.md` 2.5, 5.1 `C13`).
 - **Boundary**: no per-face or per-edge node/mesh/future; a face or edge that produced no geometry keeps its topology
   record with no span and never renumbers later elements. Extraction tasks work over bounded face/edge ranges rather
   than one task per element. Chunk budgets are display-model policy values, not mesh-format constants or public ABI
@@ -313,7 +322,7 @@ flowchart LR
 | Header | Content | Status |
 |---|---|---|
 | `src/base/brep/sdk/vine/brep/Backend.hpp` | `hasBackend()`: the module-level build capability | in place |
-| `src/base/brep/sdk/vine/brep/Tessellation.hpp` | `TessellationOptions{ deflection, angle, compute_normals, faces, edges }`, `TessellatedModel{ model, topology_map }`, `tessellateToModel()` (paired model + map over bounded chunk entries), `tessellateToMesh()` (one merged `TriangleMesh`) | in place |
+| `src/base/brep/sdk/vine/brep/Tessellation.hpp` | `TessellationOptions{ deflection, angle, compute_normals, faces, edges }`, `TessellatedModel{ model, topology_map }`, `tessellateToModel()` (paired model + map over bounded chunk entries), `tessellateToMesh()` (one merged `TriangleMesh`); trailing `ProgressRange` overloads | in place |
 | `src/base/brep/sdk/vine/brep/TopologyMap.hpp` | `ElementSpan`, `ElementRecord`, `TopologyMap`: ordered face/edge element records with entry-local geometry spans and bounds; `matchesModel()` checks every span against the paired model's triangle/segment counts | in place |
 | `src/base/brep/sdk/vine/brep/Construction.hpp` | `makeBrep(const geom::spatial::Primitive&)` | in place |
 
@@ -331,7 +340,9 @@ The complete contract is in the header comments; this page records ownership and
 - **C5**: A tessellated model holds one solid node referring to bounded face/edge chunk entries; chunk entries own
   contiguous buffers, an element is never split across chunks, and no face or edge gets its own node or mesh.
 - **R1**: No backend, an empty shape, both element options false, or nothing the options asked for produces geometry
-  -> a null tessellation result; `hasBackend()` reports the build's capability.
+  -> a null tessellation result; `hasBackend()` reports the build's capability. A cancelled `ProgressRange` stops
+  the operation and returns null without mutating the solid; an observed run reports monotonic progress through the
+  shared range.
 - **R2**: The interfaces still compile, link and are testable in a build without the backend.
 - **R3**: The backend dependency is linked PRIVATE and is not inherited by consumers.
 - **R4**: Construction throws nothing: no backend, an invalid primitive, a type outside the five and a backend failure
@@ -443,6 +454,7 @@ The complete contract is in the header comments; this page records ownership and
 | T7 | both the tessellation and the construction cases branch on the capability, so builds with and without the backend both pass (`P6`) | `tests/test_brep` |
 | T8 | a box becomes one solid node over bounded face chunk entries paired with a topology map listing six face and twelve edge records; face spans partition the face triangle stream; edge spans exist only when `edges` is true; `compute_normals == false` leaves no normals; edge-only output yields line chunks | `Tessellation.aBoxBecomesOneSolidNodeWithFaceChunksAndATopologyMap`, `Tessellation.theOptionsReachEveryFaceChunk`, `Tessellation.withoutFacesAndEdgesNothingIsProduced`, `Tessellation.anEdgeRequestProducesLineChunksAndEdgeSpans`, `Tessellation.anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords`; no-backend and empty-shape cases are `Tessellation.aBuildWithoutABackendProducesNoModel` and `Tessellation.aSolidWithoutAShapeProducesNoModel` |
 | T9 | with faces and edges requested, every rendered edge segment coincides with an edge of the tessellated face mesh on a curved solid | `Tessellation.edgesCoincideWithTessellatedFaceBoundaries` |
+| T10 | long tessellation reports progress through a borrowed `ProgressRange` and returns null when cancelled | `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `tests/test_brep/TessellationTest.cpp` |
 
 ## 9. Status and Evolution
 
@@ -461,7 +473,8 @@ The rendering path is connected: a `BrepShape` is tessellated into a paired `Tes
 partitions face chunks into the opaque scene and line chunks into the product-owned forward-only scene, each placement
 sharing its chunk mesh's buffers. The editable assembly projection, per-body `TessellationCache` and edit contracts
 built over the same tessellation worker live in `brep-source.md` (`Tessellation.hpp` also carries the cache and the
-three-argument `tessellateToAssembly()`). `graphics::sceneFromModel()` still converts an ordinary model, model entry by entry;
+progress-aware `tessellateToAssembly()`); the source's direct face offset uses the `FACE_EDIT` private
+OpenCASCADE modules through `vn_link_opencascade` and `brep::offsetFace()`. `graphics::sceneFromModel()` still converts an ordinary model, model entry by entry;
 the graphics image links no `vn::Brep` - element identity lives in the `brep::TopologyMap` sidecar consumed by the
 product.
 

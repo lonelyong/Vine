@@ -335,5 +335,37 @@
         <source>&quot;%1&quot; is still running; wait for it to finish before quitting.</source>
         <translation>“%1”仍在执行；请等它完成后再退出。</translation>
     </message>
+    <message>
+        <source>Modify Face</source>
+        <translation>修改面</translation>
+    </message>
+    <message>
+        <source>Offset the selected planar face</source>
+        <translation>偏移选中的平面</translation>
+    </message>
+    <message>
+        <source>Signed distance along the face outward normal</source>
+        <translation>沿面外法线的有符号距离</translation>
+    </message>
+    <message>
+        <source>The offset distance must be a non-zero finite number</source>
+        <translation>偏移距离必须是非零有限数值</translation>
+    </message>
+    <message>
+        <source>Select one face to modify</source>
+        <translation>一次只能修改一个面</translation>
+    </message>
+    <message>
+        <source>Deleting faces</source>
+        <translation>正在删除面</translation>
+    </message>
+    <message>
+        <source>Modifying the face</source>
+        <translation>正在修改面</translation>
+    </message>
+    <message>
+        <source>The B-rep edit failed</source>
+        <translation>B-Rep 编辑失败</translation>
+    </message>
 </context>
 </TS>

@@ -89,5 +89,6 @@ simplification and normal generation without implementing them yet.
 
 The clause that the headless one-shot path is a `Command` named `convert` is superseded by
 `ADR-2026-12-27-standalone-cli-actions-are-not-commands.md`: `convert` is now an explicit standalone
-`CliProductAction` in the product CLI's `CliActions` table, not a `CommandManager` command. The rest of this decision
-stands.
+`CliProductAction` in the product CLI's `CliActions` table, not a `CommandManager` command. Its raw-token contract is
+further superseded by `ADR-2026-12-27-cli-actions-are-declared-framework-jobs.md` (declared parameters/outputs, typed
+handler, framework runner). The rest of this decision stands.

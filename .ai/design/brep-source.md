@@ -4,9 +4,10 @@
 > (element tables with stable ids plus edge endpoints, face wires/coedges, shell face uses and indexed adjacency),
 > source-owned occurrence-qualified element addresses, the shared shape-to-topology builder with stable-id
 > preservation, atomic `AssemblyEdit` transaction with shared source validation, source/edit/assembly projection,
-> bounded per-body tessellation cache, XCAF assembly reader and STEP assembly writer are implemented in `brep` and
-> `brepio`; BrepStudio's document/edit/save commands consume them (`brepstudio.md`); `replaceFaces` remains future
-> work; the existing MeshStudio read-only path remains `brep-operations.md` + `brep-display.md`)
+> bounded per-body tessellation cache with progress/cancellation, planar face offset edit, XCAF assembly reader and
+> STEP assembly writer are implemented in `brep` and `brepio`; BrepStudio's document/edit/save commands consume them
+> (`brepstudio.md`); arbitrary surface/body replacement remains backlog `BS8`; the existing MeshStudio read-only path
+> remains `brep-operations.md` + `brep-display.md`)
 > **Last verified**: 2026-12-27
 > **Scope**: the editable B-rep source model a future editing product (`brepstudio.md`) owns: assembly/part/body
 > ownership, immutable body revisions, stable element identity, product structure read from STEP, edits that produce
@@ -19,7 +20,9 @@
 > `src/loaders/brepio/sdk/vine/brepio/BrepExporter.hpp`,
 > `.ai/decisions/ADR-2026-12-25-brep-topology-is-a-model-sidecar.md`,
 > `.ai/decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md`,
-> `.ai/decisions/ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md`.
+> `.ai/decisions/ADR-2026-12-26-brep-product-structure-is-a-definition-occurrence-dag.md`,
+> `.ai/decisions/ADR-2026-12-27-brep-face-offset-is-a-normal-offset-edit.md`,
+> `.ai/decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md`.
 > **Backlog**: `../backlog/brepstudio.md`
 
 ## 1. Overview
@@ -39,9 +42,9 @@ That works for inspecting a single solid, but it cannot answer the next product'
   instance transforms are lost.
 - **A part can contain several bodies, and a part definition can be instanced more than once.** A flat face table
   cannot say which body or instance a face belongs to, and a single `TopologyMap` assumes one solid-like shape.
-- **BrepStudio must edit and delete `TopoDS_Face` elements.** Deleting a face produces a new topological shape; the
-  source shape must still exist, the edit must be able to fail without changing the document, and the new shape's
-  face/edge order is not the old order.
+- **BrepStudio must edit and delete `TopoDS_Face` elements.** Deleting or offsetting a face produces a new
+  topological shape; the source shape must still exist, the edit must be able to fail without changing the document,
+  and the new shape's face/edge order is not the old order.
 - **Selection and edit history need an identity that survives an edit.** A face ordinal is a position in one
   revision's table, not a durable element identity; dense node/part/body indices shift when structure changes.
   Reusing either after an edit addresses the wrong face, occurrence or definition.
@@ -71,8 +74,12 @@ display projection without weakening either boundary.
 - Project a B-rep assembly into a generic `models::Model` plus an assembly topology sidecar: the projection expands
   occurrences into model nodes with unique occurrence paths while shared part definitions share tessellated entries,
   per-body `brep::TopologyMap`s describe element spans, and no face or edge becomes a model node.
-- State the edit contract for deleting (and later modifying/replacing) B-rep faces without prescribing every
-  OpenCASCADE algorithm in the design page.
+- State the edit contract for deleting faces and offsetting one planar face along its normal without prescribing
+  every OpenCASCADE algorithm in the design page; arbitrary replacement from a named surface/body is deferred
+  (`BS8`).
+- Expose progress and cancellation on long projection/edit operations through the shared base progress range rather
+  than product-specific callbacks, while keeping source snapshots immutable and derived caches safe to share across
+  the worker/application thread boundary.
 - Serialize a validated `Assembly` source graph back to a STEP product structure so an edited assembly can be saved
   without flattening its shared definitions, occurrences, names or transforms.
 - State why merging is a derivative/export or explicit edit, not the representation of an assembly.
@@ -81,6 +88,8 @@ display projection without weakening either boundary.
 
 - No parametric feature history (sketches, extrusions, fillets, patterns). This page owns direct B-rep source data and
   operations on it; a feature model would be a later layer that evaluates into `Assembly`.
+- No arbitrary replace-face operation against a caller-supplied surface or donor body until a consumer can name that
+  input (`BS8`); `offsetFace` is a one-planar-face signed normal offset, not a general surface-replacement tool.
 - No boolean/sewing implementation in this round (`../backlog/brep.md` item 1); a face deletion is a topological edit,
   not a boolean union.
 - No product-structure writer for IGES or BREP, and no persistence of in-memory stable ids/element ids in STEP. STEP
@@ -225,6 +234,9 @@ flowchart LR
       order follows wire connectivity, not raw backend subshape storage order.
     - `ShellFace { face, orientation }` per shell face use, in shell order; `orientation` is the face's cumulative
       orientation relative to the body shape (so winding/outward-normal decisions need no second orientation table).
+    - Subshape locations are composed when incidence traversal descends into a face's wires or a shell's faces, so a
+      located subshape emitted by a backend edit (for example an offset face) resolves against the same located
+      element table that `mapVertices`/`mapEdges`/`mapFaces`/`mapShells` indexed.
     - Reverse adjacency `vertexEdges()`, `edgeFaces()`, `faceShells()` (each row in ascending `ElementId` order,
       duplicates removed) plus indexed `ordinalOf()`; loop, coedge and shell-use order are revision-local incidence
       indices, not stable identities, and are rebuilt with every body revision. Missing incidence is represented as
@@ -236,7 +248,7 @@ flowchart LR
     a new shape, and rebuilds: each new subshape that is `IsSame` to a previous element of the same kind keeps its
     old `ElementId`, every new subshape gets a fresh id above the old maximum, and old ids absent from the result are
     deleted; the result carries the new complete topology plus the all-kind `ElementMap`. The builder is shared by
-    `deleteFaces()` and future replace/boolean/modeling operations, so no operation re-implements identity or
+    `deleteFaces()`, `offsetFace()` and future boolean/modeling operations, so no operation re-implements identity or
     incidence extraction.
 - **Why**: `G13` - the source body owns topology and identity; the display map only owns the projection. `G14` -
   `ElementKind`, `ElementId`, the ordered table and its incidence belong to the source because they describe
@@ -302,8 +314,13 @@ flowchart LR
   the cache changes no answer. The cache is bounded by a maximum entry count (default `TessellationCache::kDefaultCapacity`
   = 64, a fixed conservative bound rather than a measured tuning value) and evicts the least recently used body
   revision on overflow; `setCapacity()` lowers the bound immediately and a capacity of zero disables storage. An
-  eviction drops only a derived entry, so the next projection recomputes it with the same answer. Progress and
-  cancellation of long projections remain a product command concern (`BS5`).
+  eviction drops only a derived entry, so the next projection recomputes it with the same answer.
+  Long projection/edit entry points accept a caller-owned `vn::progress::ProgressRange`: the callee opens its own
+  scope, reports body/mesher/extraction progress and observes `isCancelled()`. Cancellation stops the operation and
+  returns a null projection or a refusal, never a partial model or body. `TessellationCache` synchronizes its entry
+  map/LRU internally, so a document may keep one cache borrowed by a worker while the application thread owns the
+  document; lookups/stores copy derived data under the lock and never hold it during backend tessellation. Progress
+  and cancel live in the run-scoped range, not in `TessellationOptions` or the source (`G14`).
 
 ### 2.6 Editing produces a new body revision and an explicit element map (G4, G11, G12)
 
@@ -345,6 +362,17 @@ flowchart LR
   unknown, stale, or not a face refuses the operation without changing anything; a backend/validation failure refuses
   it; an edit that would leave no faces/geometry refuses rather than silently deleting a whole solid. Removing faces
   from a closed solid may leave an open shell - that is a legal B-rep body result, not a silent solid repair.
+  The direct modification operation is `brep::offsetFace(body, face_id, distance)`: it requires one existing planar
+  face and a finite signed distance, computes that face's outward normal from its surface and orientation, moves the
+  face along the normal (positive grows the solid, negative recesses it), unifies coplanar faces the backend splits,
+  and rebuilds a new immutable `Body` revision through the same builder and `ElementMap`; a zero distance is an
+  accepted no-op, while unknown/non-planar faces, non-finite values and backend refusals return a refusal with no new
+  body. The product command `modify_face` exposes this operation with one `distance` parameter and a one-planar-face
+  selection rule. Arbitrary face replacement from a caller-named surface or donor body is not part of this contract;
+  it returns through backlog `BS8` when a concrete replacement input exists.
+  Every long edit entry accepts an optional `ProgressRange` overload (the existing shorter overloads forward an empty
+  range) and observes cancellation before/after the backend step and during projection; a cancelled edit returns a
+  refusal and leaves the input body/snapshot unchanged.
 - **Why**: `G4`, `G11`, `G12` - the caller needs one answer shape for success/refusal and one mapping for selection;
   a command must not re-implement topological logic or guess which face survived. `G13` - the backend operation and
   its validity checks belong in `brep`, not in the product kit or a Qt panel. Returning a new revision rather than
@@ -358,11 +386,11 @@ flowchart LR
   for every occurrence that reaches it, while every other definition/part/body is shared; editing one placement
   requires an explicit unique-part copy first (`BS3`), never an implicit clone. `AssemblyEdit` owns stage/validate/
   commit only; it owns no backend operation, projection, undo, selection or document, and every operation addresses
-  stable ids rather than dense indices. A future `replaceFaces`/`modifyFaces`, boolean/merge or modeling operation
-  follows the same result/map contract, uses the same shape-to-topology builder for the result shape, and commits
-  through the same transaction; the exact surface/trim inputs and replacement algorithms are a later refinement, not
-  a second edit protocol. Keeping incidence extraction (including loop ordering and orientation) in the builder is
-  what lets those operations add only their backend geometry step without re-deriving source topology.
+  stable ids rather than dense indices. A future boolean/merge or modeling operation follows the same result/map
+  contract, uses the same shape-to-topology builder for the result shape, and commits through the same transaction;
+  `offsetFace` is the second such operation today, while arbitrary replace-face remains backlog `BS8`. Keeping
+  incidence extraction (including loop ordering and orientation) in the builder is what lets those operations add only
+  their backend geometry step without re-deriving source topology.
 
 ### 2.7 STEP product structure comes from XCAF, not `OneShape()` (G4, G5, G12)
 
@@ -459,7 +487,9 @@ flowchart LR
   matches(assembly)` holds for the source snapshot, mirroring `ModelDocument`'s paired-slot rule (`brep-display.md`
   2.9). The document either holds both paired halves or is empty; a mismatched source/projection pair is refused at
   the opener and discarded by the document constructor. Source edits commit through `AssemblyEdit` against the one
-  source validator shared with tessellation; a refused transaction or projection returns no new snapshot/pair. The existing single-shape `BrepLoader::load()` and
+  source validator shared with tessellation; a refused transaction or projection returns no new snapshot/pair. A
+  cancelled projection/edit returns null/refusal with the input unchanged; the caller maps cancellation to its own
+  status rather than receiving a half-built body. The existing single-shape `BrepLoader::load()` and
   `tessellateToModel()` behavior remains unchanged until an explicit migration; a build without OCCT still compiles
   and answers capability/failure deterministically (`brep-operations.md` 2.3, 2.4).
 - **Why**: `G4`, `G11` - a user cannot act on "some shape changed"; a stream of partial edits and stale maps is
@@ -508,9 +538,9 @@ flowchart LR
 | F1 | Editable B-rep source graph | `brep::Assembly` immutable definition/occurrence DAG with stable ids, shared assembly/part definitions and body handles | in place |
 | F2 | Stable element identity, boundary incidence and edit map | `brep::Topology` orders vertices/edges/faces/shells by `ElementKind` with body-unique `ElementId` and records edge endpoints, face wires/coedges, shell face uses and adjacency; one builder preserves identity and returns all-kind `ElementMap` | in place |
 | F3 | Assembly-preserving tessellation projection | `brep::tessellateToAssembly()` expands occurrence paths into `models::Model` plus `AssemblyTopology` with per-body maps and shared entries | in place |
-| F4 | Delete B-rep faces | `brep::deleteFaces()` produces a new `Body` revision or a refusal, with an element map | partial (deleteFaces in place; replaceFaces planned) |
+| F4 | Delete and offset B-rep faces | `brep::deleteFaces()` / `brep::offsetFace()` produce a new `Body` revision or a refusal, with an element map; arbitrary replace-face is backlog `BS8` | in place (deleteFaces and planar offsetFace; replace-face deferred) |
 | F5 | XCAF STEP/BREP assembly reader | `brepio` reads product definitions/occurrences, names, transforms, shared subassemblies and bodies into `Assembly` | in place |
-| F6 | Derived tessellation cache by body revision | document/product caches derived body projection by immutable body revision with bounded LRU capacity | in place (bounded LRU capacity; progress/cancellation `BS5`) |
+| F6 | Derived tessellation cache and projection progress | document/product caches derived body projection by immutable body revision with bounded LRU capacity; long projection/edit entries observe progress/cancellation through a thread-safe derived cache | in place |
 | F7 | Atomic assembly edit transaction | `brep::AssemblyEdit` stages body/part/definition/root changes in stable ids, commits one validated snapshot or a refusal, and shares unchanged definitions/parts/bodies | in place |
 | F8 | Assembly STEP writer | `brepio::BrepExporter::exportAssembly()` validates an assembly snapshot and writes its reachable shared definition/occurrence graph, names, transforms and body shapes as a STEP product structure | in place |
 
@@ -581,7 +611,7 @@ flowchart LR
 - **Caveats** (N3, N8, N10): display tree is an expanded projection, not the source graph; topology sidecar is derived
   and paired.
 
-### 3.5 F4 Delete B-rep faces
+### 3.5 F4 Delete and offset B-rep faces
 
 - **Behaviour**: `brep::deleteFaces(const Body&, span<const ElementId>, ...)` validates all requested face ids,
   binds the input shape/topology, removes the faces with the backend topological edit, and rebuilds the complete
@@ -589,14 +619,26 @@ flowchart LR
   `ElementMap` through the shared shape-to-topology builder; it returns a new `Body` revision with the same
   `BodyId`, or a refusal with no changed body. Removing faces may yield an open shell whose adjacency loses the
   removed face's edge uses, and a reshaped shell receiving a fresh id when identity is unproven; an edit leaving no
-  faces/geometry is refused. `replaceFaces`/`modifyFaces` is planned as the same contract and builder.
-- **Constraints** (C3, C5, C8): immutability, stable edits with explicit map, OCCT stays behind `brep`.
-- **Requirements** (R2, R3, R4, R8): valid non-empty result or refusal; no in-place mutation; no whole-solid deletion
-  hidden as a face edit; unchanged bodies shared in the new assembly.
+  faces/geometry is refused. `brep::offsetFace(const Body&, ElementId face_id, double distance, ...)` uses the same
+  immutable result/builder: one existing planar face moves along its outward normal by the signed distance (positive
+  adds material, negative removes it), coplanar split faces are unified, and the all-kind map reports fresh ids for
+  rebuilt elements; zero is an accepted no-op and non-planar/unknown/non-finite/backend-refused requests refuse.
+  Both entry points have progress overloads and return a cancellation refusal without mutating input. Arbitrary
+  replace-face from a supplied surface/body is not defined (`BS8`).
+- **Constraints** (C3, C5, C8, C13): immutability, stable edits with explicit map, OCCT stays behind `brep`, and
+  cancellation leaves input untouched.
+- **Requirements** (R2, R3, R4, R8, R16, R17): valid non-empty result or refusal; no in-place mutation; no whole-solid
+  deletion hidden as a face edit; planar offset produces a valid non-empty body or refuses; unchanged bodies shared
+  in the new assembly; cancellation is a refusal.
 - **Acceptance** (T4): `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`,
   `BrepSourceTest.DeleteFaceRebuildsBoundaryIncidenceAndPreservesIdentity`,
-  `BrepSourceTest.DeleteRefusesStaleUnknownAndAllFacesWithoutMutation`.
-- **Caveats** (N6, N7): a face delete is not a boolean or a solid repair; backend-less builds return failure values.
+  `BrepSourceTest.DeleteRefusesStaleUnknownAndAllFacesWithoutMutation`,
+  `BrepSourceTest.OffsetFaceMovesAPlanarFaceAndReportsAnElementMap`,
+  `BrepSourceTest.OffsetFaceRefusesUnknownNonPlanarAndInvalidRequests`,
+  `BrepSourceTest.DeleteFaceStopsOnCancellationWithoutMutation`.
+- **Caveats** (N6, N7, N18): a face delete is not a boolean or a solid repair; backend-less builds return failure
+  values; offset is one planar face and flush-unifies coplanar splits, not a general surface replacement; backend
+  feature operations can rebuild adjacent elements, so only `ElementMap` defines survivors.
 
 ### 3.6 F5 XCAF STEP/BREP assembly reader
 
@@ -629,12 +671,19 @@ flowchart LR
   kept by the cache entry itself.
 - **Requirements** (R5, R8, R9, R14): project pairing stays valid; edit cost scales with changed body; cache size
   never exceeds capacity; eviction and dropping the cache change no answer.
+- **Progress/cancellation**: `tessellateToAssembly`/`tessellateToModel`/`tessellateToMesh` accept a
+  caller-owned `vn::progress::ProgressRange`; the projection reports body and mesher progress, checks cancellation
+  through the OCCT mesh progress adapter and extraction phases, and returns null when cancelled. `TessellationCache`
+  is internally synchronized so a document can lend it to a worker projection while remaining its owner; cache hits
+  still consume the body's progress step without recomputing.
 - **Acceptance** (T6): `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (one body
   edited, the other body's mesh pointers shared across old/new display models; cache hit on reprojection of the new
-  snapshot) plus `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`.
+  snapshot), `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`,
+  `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, plus
+  `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection`.
 - **Caveats** (N8, N16): a stale cached map must never resolve against a new model; document slot owns the live pair.
-  Capacity bounds entries, not bytes; progress/cancellation of long projections stays with the product command seam
-  (`BS5`).
+  Capacity bounds entries, not bytes; progress inside parallel extraction is phase-coarse while the OCCT mesher
+  reports its own progress; cancellation returns null and the caller checks the range's source for the status.
 
 ### 3.8 F7 Atomic assembly edit transaction
 
@@ -707,14 +756,14 @@ signatures and documentation become the contract when they land.
 | `PlacedBody` / `ElementAddress` | placed body identity (`occurrence`, `PartId`, `BodyId`) used for body selection/export and as element owner context; full occurrence-qualified element identity | implemented in `brep` SDK (`Address.hpp`); BrepStudio imports these names directly and never stores a display ordinal in an address |
 | `ElementMap` | kept/deleted/created ids across all element kinds for one revision transition | implemented; explicit, never ordinal-guessed |
 | `EditResult` | ok/changed/reason + new body + element map | implemented in `brep` SDK |
-| `deleteFaces` | immutable body edit over selected face ids | implemented; open shells legal, stale/all-face requests refused, all-kind element map |
+| `deleteFaces` | immutable body edit over selected face ids; optional trailing `ProgressRange` overload | implemented; open shells legal, stale/all-face requests refused, all-kind element map, cancellation refusal |
+| `offsetFace` | immutable body edit moving one planar face along its outward normal by a signed finite distance; optional trailing `ProgressRange` overload | implemented in `brep` SDK (`Edit.hpp`); zero no-op, non-planar/unknown/invalid refused, coplanar split faces unified; arbitrary replace-face is backlog `BS8` |
 | `validateAssembly` | validates one `Assembly` snapshot against the shared source invariants (root, ids, bodies/topology, occurrence targets, acyclicity) | implemented in `brep` SDK (`Assembly.hpp`); shared by edits, tessellation and the STEP writer |
 | `AssemblyEdit` / `CommitResult` | staged atomic assembly transaction: body replacements, whole part/definition changes, root change, validated commit | implemented in `brep` SDK; operations in staging order, unchanged objects shared, refusal carries no snapshot |
 | `BrepExporter::exportAssembly` | writes a validated `Assembly` source graph to a STEP product structure (stream or file); shared definitions, names, occurrence transforms and body shapes; stable ids/display state not written | implemented in `brepio` SDK (`BrepExporter.hpp`); STEP only, no partial file on refusal |
-| `replaceFaces` | same edit contract for face replacement/modification | planned; not in tree yet <!-- drift-ok --> |
 | `TessellatedAssembly` / `AssemblyTopology` | generic expanded `models::Model` + per-body topology maps and per-node occurrence/part records; `matchesModel()`, `matchesAssembly()` and `TessellatedAssembly::matches()` validate the source/model pair | implemented; derived projection |
-| `tessellateToAssembly` | projection of `Assembly` into `TessellatedAssembly`, optional `TessellationCache*` | implemented; one-body path remains special case |
-| `TessellationCache` | derived per-body projection cache keyed by immutable `Body` revision and options, bounded by capacity with LRU eviction | implemented in `brep` SDK; default capacity 64, `setCapacity()` may lower/raise it, zero disables storage; clear/drop anytime |
+| `tessellateToAssembly` | projection of `Assembly` into `TessellatedAssembly`, optional `TessellationCache*` and trailing `ProgressRange` overload | implemented; one-body path remains special case; cancellation returns null |
+| `TessellationCache` | derived per-body projection cache keyed by immutable `Body` revision and options, bounded by capacity with LRU eviction and internally synchronized | implemented in `brep` SDK; default capacity 64, `setCapacity()` may lower/raise it, zero disables storage; clear/drop anytime |
 | `loadAssembly` | assembly-preserving file read into `Assembly` | implemented as `BrepLoader::loadAssembly`; additive to `BrepLoader` |
 
 ## 5. Constraints, Requirements and Invariants
@@ -752,6 +801,10 @@ signatures and documentation become the contract when they land.
 - `C12` STEP assembly save validates the source snapshot through the shared `brep::validateAssembly()` and writes the
   reachable definition/occurrence graph as shared XCAF product labels; it is not a display projection export, never
   flattens the graph, and never treats in-memory stable ids or display state as file facts.
+- `C13` Run-scoped progress/cancellation travels as a consumed `vn::progress::ProgressRange` beside options, never
+  inside source values, `TessellationOptions` or a product-specific callback; long `brep` operations open their own
+  scope, observe cancellation, and leave input snapshots untouched on cancellation. `TessellationCache` is a
+  derived, bounded store safe to borrow from one worker while its owner keeps the document.
 
 ### 5.2 Requirements (R#)
 
@@ -793,6 +846,12 @@ signatures and documentation become the contract when they land.
   names, occurrence names and affine occurrence transforms through a read round-trip; an invalid snapshot/transform,
   non-STEP format or backend-less build refuses without writing a partial stream/file; existing single-shape
   `BrepExporter::exportAs` behavior stays unchanged.
+- `R16` A long `brep` projection/edit observes the supplied `ProgressRange` (body/mesher/extraction phases) and
+  returns null/refusal on cancellation without mutating input; a shared `TessellationCache` answers correctly and
+  stays bounded across concurrent projections.
+- `R17` A planar face offset produces a new valid non-empty `Body` revision with the same `BodyId` and complete
+  all-kind `ElementMap`, or refuses with a reason; input body/ids are not mutated, and a zero distance is a no-op
+  (`ok && !changed`).
 
 ### 5.3 Invariants (N#)
 
@@ -835,6 +894,10 @@ signatures and documentation become the contract when they land.
 - `N17` STEP stores product structure, names and shapes, not in-memory identities: stable definition/occurrence/body/
   element ids, body names, element maps and derived display/selection state are not written, so a reload assigns fresh
   ids; definitions/parts unreachable from the root are not written. IGES and BREP remain single-shape export formats.
+- `N18` A face offset is a planar-face normal translation with backend coplanar-face unification, not a general
+  surface replacement, curved-face offset or boolean/sewing operation; the feature operation may rebuild adjacent
+  elements, so only the returned `ElementMap` defines surviving ids and callers never infer preservation from face
+  counts.
 
 ## 6. Caveats and Traps
 
@@ -934,6 +997,29 @@ signatures and documentation become the contract when they land.
   `ElementId`s (`Face`/`Edge`/`Vertex`/`Shell`) and the shared builder extracts fresh incidence from the edited shape.
   Only the new revision's `Topology` owns its wire/coedge indices (`C4`, `C5`, `C10`).
 
+### 6.11 P11 A face offset is mistaken for a general surface replacement or boolean
+
+- **How it fails**: a user selects a curved face or expects an arbitrary donor surface to replace a face; the
+  feature operation only translates a planar face along its normal (positive adds material, negative cuts it), and
+  may split/merge adjacent coplanar faces through backend unification.
+- **How to detect it**: the request face's adaptor surface is not planar, a caller assumes arbitrary surface input,
+  or a caller reads old ordinal/face count instead of `ElementMap` after the edit.
+- **How to prevent it**: validate planarity and finite non-zero distance in `brep::offsetFace`, document the signed
+  normal and one-face rule in the header/command parameter, keep `replace_face` in backlog `BS8`, and test map
+  behavior over split/unified faces (`N18`, 2.6, 3.5).
+
+### 6.12 P12 A located subshape loses its placement in incidence extraction
+
+- **How it fails**: a backend edit or a located source shape leaves a non-identity `TopLoc_Location` on a face, wire or
+  edge; a wire/shell iterator that does not compose the parent's location yields a subshape whose location differs
+  from the `TopExp::MapShapes` element table, so `buildRelations` cannot resolve its id and the edit refuses with
+  "no indexable topology" even though the shape is valid.
+- **How to detect it**: a backend face-offset result has located faces/edges and `rebuildTopology()` returns no
+  value; inspecting the shape shows non-identity locations on some subshapes while `Topology` element lookup fails.
+- **How to prevent it**: `TopologyBuild` descends wires and shell faces with location composition (`cumLoc = true`) so
+  traversal and element maps share one located identity; the offset-face test exercises a located backend result (2.4,
+  3.5, `T4`).
+
 ## 7. Rejected Options
 
 | # | Option | Why not | ADR |
@@ -949,6 +1035,8 @@ signatures and documentation become the contract when they land.
 | D9 | Let each edit operation copy/replace `Assembly` vectors itself or mutate a shared draft snapshot | Duplicates replacement and validation rules per operation, risks partial/invalid snapshots and lets projection and edit disagree about valid graphs; one staged transaction owns the commit (`G1`, `G4`, `G11`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
 | D10 | Keep `Topology` face/edge-only and define separate vertex/shell ids or per-product `ElementKind` enums | A physical element gets a second identity/vocabulary in every consumer; adding vertices/shells or another element domain means editing every class and enum (`G1`, `G6`, `G9`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
 | D11 | Expose backend `TopoDS` maps or make coedges/wires independent `ElementKind` identities with stable ids | Leaks backend shape types into the source API, gives derived incidence a second durable identity that the next edit must map and validate, and turns every modeling operation into a coedge-identity migration; incidence is derived from the edited shape and addressed through stable element ids (`G2`, `G8`, `G13`, `G14`) | `../decisions/ADR-2026-12-26-brep-source-is-a-separate-layer.md` |
+| D12 | Add an arbitrary `replaceFaces`/`modifyFaces` surface or donor-body operation now | No consumer can name a replacement surface/body and no UI selection contract exists; inventing one would put an unused general geometry/stitching API in the SDK (`G8`) while an offset is a complete direct edit over one face and one number | `../decisions/ADR-2026-12-27-brep-face-offset-is-a-normal-offset-edit.md` |
+| D13 | Put progress/cancellation in `TessellationOptions` or pass a product callback into `brep` | Mixes run state with configuration (`G14`) and gives the base module a product/UI dependency; the shared `ProgressRange` is the dependency-free run-scoped seam (`G1`, `G2`) | `../decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md` |
 
 ## 8. Tests and Acceptance
 
@@ -957,13 +1045,14 @@ signatures and documentation become the contract when they land.
 | T1 | A multi-part STEP reads into a stable-id definition/occurrence graph with shared subassembly/part definitions, occurrence names/transforms and body counts | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `BrepSourceTest.AssemblyResolvesStableDefinitionIdsAndSortsById` |
 | T2 | `Topology` indexes vertices/edges/faces/shells by `ElementKind` with body-unique ids and complete boundary incidence (edge endpoints, ordered closed face wires of oriented coedges, oriented shell face uses, indexed reverse adjacency sorted ascending by `ElementId`); source element addresses carry a `PlacedBody` context plus kind and id; `ElementMap` preserves surviving ids and reports deleted/created elements across all kinds without ordinal guessing | `BrepSourceTest.MakeBodyIndexesShapeAndAssignsUniqueIds`, `BrepSourceTest.BoxTopologyExposesCompleteBoundaryIncidence`, `BrepSourceTest.CurvedPrimitiveTopologiesMaintainBoundaryLoopsAndAdjacency`, `BrepSourceTest.TopologyIncidenceQueriesRejectUnknownElements`, `BrepSourceTest.ElementAddressCarriesOccurrencePartBodyAndElementIdentity`, `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.ElementMapResolvesKeptDeletedAndCreated`, `BrepSourceTest.ValidateAssemblyAcceptsAValidSnapshotAndRefusesACycle` |
 | T3 | Assembly tessellation expands shared subassembly occurrences into unique paths, shares part entries across occurrences, pairs node/body records and creates no per-face nodes; pair validation rejects a projection of a structurally different, renamed or moved source snapshot | `BrepSourceTest.TessellateAssemblySharesPartEntriesAndPairsMaps`, `BrepSourceTest.TessellateAssemblyExpandsSharedSubassemblyDefinitionsWithUniquePaths`, `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs`, `BrepSourceTest.TessellatedAssemblyMatchesOnlyItsSourceAndNodePathsAreUnique`, `BrepStudioTest.SharedSubassemblyOccurrencesKeepDistinctSelectionAndVisibilityPaths` |
-| T4 | Deleting a face on a box yields a five-face open body with an all-kind element map (surviving vertices/edges/faces keep ids, reshaped shell gets a fresh id) and rebuilt boundary incidence/adjacency (boundary edges lose the removed face, open-shell edge uses update); stale ids/refusals leave input unchanged | `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.DeleteFaceRebuildsBoundaryIncidenceAndPreservesIdentity`, `BrepSourceTest.DeleteRefusesStaleUnknownAndAllFacesWithoutMutation` |
+| T4 | Deleting a face on a box yields a five-face open body with an all-kind element map (surviving vertices/edges/faces keep ids, reshaped shell gets a fresh id) and rebuilt boundary incidence/adjacency (boundary edges lose the removed face, open-shell edge uses update); offsetting one planar face moves it along its outward normal and reports an element map; stale/unknown/non-planar/non-finite requests leave input unchanged; cancellation refuses without mutation | `BrepSourceTest.DeleteFaceKeepsSurvivingIdentityAndReportsMap`, `BrepSourceTest.DeleteFaceRebuildsBoundaryIncidenceAndPreservesIdentity`, `BrepSourceTest.DeleteRefusesStaleUnknownAndAllFacesWithoutMutation`, `BrepSourceTest.OffsetFaceMovesAPlanarFaceAndReportsAnElementMap`, `BrepSourceTest.OffsetFaceRefusesUnknownNonPlanarAndInvalidRequests`, `BrepSourceTest.DeleteFaceStopsOnCancellationWithoutMutation` |
 | T5 | XCAF reader maps free shapes, assembly/part definitions, occurrences, names and transforms without expanding shared subassemblies; absent backend returns a failure value; file cache returns one immutable snapshot per content | `AssemblyLoadTest.StepAssemblyPreservesSharedDefinitionsInstancesAndNames`, `AssemblyLoadTest.StepAssemblyKeepsSharedSubassemblyDefinitionInsteadOfExpandingIt`, `AssemblyLoadTest.SingleShapeStepRoundTripsIntoOneBody`, `AssemblyLoadTest.FileEntryReadsAndCachesImmutableAssembly`, `AssemblyLoadTest.LoadAssemblyRefusesMissingOrUnknownSources` |
-| T6 | Editing one body reuses unchanged bodies' derived projection; bounded cache evicts least-recently-used revisions, respects capacity changes and changes no projection answer; model/revision sidecar pair remains valid | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepSourceTest.TessellationCacheTracksCapacityWithoutRequiringABackend`, `BrepSourceTest.TessellationCacheIsBoundedAndEvictsLeastRecentlyUsed`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection` |
+| T6 | Editing one body reuses unchanged bodies' derived projection; bounded cache evicts least-recently-used revisions, respects capacity changes, stays safe across concurrent projections and changes no projection answer; projection reports progress and stops on cancellation; model/revision sidecar pair remains valid | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection`, `BrepSourceTest.TessellationCacheTracksCapacityWithoutRequiringABackend`, `BrepSourceTest.TessellationCacheIsBoundedAndEvictsLeastRecentlyUsed`, `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `BrepStudioTest.EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelection` |
 | T7 | Merely displaying or tessellating an assembly leaves source bodies and ids unchanged | `BrepStudioKitTest.DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection` (input body revision/ids unchanged) and existing `BrepSourceTest` projection cases |
 | T8 | Existing single-shape `BrepLoader`/tessellation tests remain unchanged until explicit migration | existing `test_brep`, `test_brepio` suites continue to pass |
 | T9 | Staged assembly transactions commit multi-body/structural changes atomically, share unchanged definitions/parts/bodies and refuse invalid graphs without mutation | `BrepSourceTest.AssemblyEditReplacesMultipleBodiesInOneSnapshot`, `BrepSourceTest.AssemblyEditStagesPartAndDefinitionStructureChanges`, `BrepSourceTest.AssemblyEditRefusesInvalidStagedSnapshotsWithoutMutation` |
 | T10 | STEP assembly writing preserves reachable shared part/subassembly definitions, names, occurrence transforms and bodies; an edited body saves its edited faces; non-STEP/invalid/non-affine inputs refuse without bytes | `AssemblyLoadTest.StepAssemblyExportPreservesSharedPartDefinitionsNamesAndTransforms`, `AssemblyLoadTest.StepAssemblyExportPreservesSharedSubassembliesAndMultipleBodies`, `AssemblyLoadTest.ExportedEditedAssemblyReloadsTheEditedBody`, `AssemblyLoadTest.AssemblyExportRefusesInvalidInputsAndNonProductFormats` |
+| T11 | A cancelled projection/edit returns null/refusal with unchanged input; kit read/edit forwards its progress range into `brep` and reports cancellation; a shared cache is safe across concurrent projections | `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `BrepSourceTest.DeleteFaceStopsOnCancellationWithoutMutation`, `BrepSourceTest.TessellationCacheIsSafeAcrossConcurrentProjections`, `BrepStudioKitTest.ReadBrepFileRefusesAStoppedRun`, `BrepStudioKitTest.DeleteFacesInAssemblyReportsProgressAndStopsOnCancellation` |
 
 ## 9. Status and Evolution
 
@@ -972,28 +1061,28 @@ signatures and documentation become the contract when they land.
 Implemented: stable-id `brep::Assembly`/`AssemblyDefinition`/`Occurrence`/`OccurrencePath`/`Part`/`Body`/`Topology`
 with `ElementKind` tables for vertices, edges, faces and shells and body-unique `ElementId`s, complete boundary
 incidence (edge endpoints, face wires/coedges with outer flag, shell face uses, indexed reverse adjacency) built by
-the shared shape-to-topology builder, all-kind `ElementMap`, `EditResult`, `deleteFaces`, `AssemblyEdit` atomic source
-transactions with the shared source validator (`SourceValidation`), `AssemblyTopology`/`TessellatedAssembly` with
-expanded occurrence-path node records, `tessellateToAssembly` with the optional `TessellationCache`, and
-`BrepLoader::loadAssembly` over XCAF for STEP/IGES preserving shared subassembly/part definitions plus synthetic shape
-wrapping for BREP (`tests/test_brep`, `tests/test_brepio`). BrepStudio now consumes the source/cache through its
-`BrepDocument` and kit edit operations (`brepstudio.md` 9.1), and its tests cover cache reuse, edit refusals and
-shared-definition projection. The `TessellationCache` is bounded with configurable LRU capacity, `PlacedBody` and
+the shared shape-to-topology builder, all-kind `ElementMap`, `EditResult`, `deleteFaces`, planar `offsetFace`,
+`AssemblyEdit` atomic source transactions with the shared source validator (`SourceValidation`),
+`AssemblyTopology`/`TessellatedAssembly` with expanded occurrence-path node records, `tessellateToAssembly` with the
+optional `TessellationCache` and progress/cancellation overloads, and `BrepLoader::loadAssembly` over XCAF for
+STEP/IGES preserving shared subassembly/part definitions plus synthetic shape wrapping for BREP (`tests/test_brep`,
+`tests/test_brepio`). BrepStudio now consumes the source/cache through its `BrepDocument` and kit edit operations
+(`brepstudio.md` 9.1), and its tests cover cache reuse, edit refusals, cancellation and shared-definition projection.
+The `TessellationCache` is bounded with configurable LRU capacity and internally synchronized, `PlacedBody` and
 `ElementAddress` live in `brep` (imported by BrepStudio), `TessellatedAssembly::matches()` is the one source/display
-pair check, and `Topology` reverse adjacency rows are sorted by `ElementId`. The design's remaining gaps are `replaceFaces` (F4 second half),
-projection progress/cancellation (`BS5`) and per-instance unique copy (`BS3`). The STEP assembly writer and
-BrepStudio's save/close flow are landed (`brepstudio.md` 2.9). MeshStudio continues to use
-the single-shape read path; the source/topology types are new pre-release APIs, while the existing single-shape
-`BrepLoader`/tessellation contracts remain unchanged (`brep-source.md` 9.3).
+pair check, and `Topology` reverse adjacency rows are sorted by `ElementId`. The design's remaining gaps are
+arbitrary replace-face (`BS8`, backlog) and per-instance unique copy (`BS3`); projection progress/cancellation
+(`BS5`) is landed. The STEP assembly writer and BrepStudio's save/close flow are landed (`brepstudio.md` 2.9).
+MeshStudio continues to use the single-shape read path; the source/topology types are new pre-release APIs, while
+the existing single-shape `BrepLoader`/tessellation contracts remain unchanged (`brep-source.md` 9.3).
 
 ### 9.2 Known Gaps and Backlog
 
-- Remaining implementation: `replaceFaces` (same contract as `deleteFaces`), projection progress/cancellation
-  (`BS5`), and tests for unknown-backend paths optimized for assembly reads. BrepStudio's document/edit pipeline is in
-  `brepstudio.md` (F5/F7 partial; modify/replace and save remain gaps there).
+- Remaining implementation: arbitrary surface/body face replacement (`BS8`, backlog), tests for unknown-backend
+  paths optimized for assembly reads, and `BS3`. BrepStudio's document/edit pipeline is in `brepstudio.md` (F5/F6/F7
+  landed; arbitrary replace-face is backlog `BS8`).
 - Trigger-gated follow-ups: shared product viewer extraction (`BS2`), per-instance unique copy (`BS3`), boolean/body
-  merge (`BS4`), projection progress/cancellation (`BS5`), XCAF colors/materials (`BS6`) - see
-  `../backlog/brepstudio.md`.
+  merge (`BS4`), XCAF colors/materials (`BS6`), replace face (`BS8`) - see `../backlog/brepstudio.md`.
 - Booleans/sewing and vertex display records remain in `../backlog/brep.md` item 1 and item 2 until their consumers
   ask; source `Topology` already indexes vertices, edges, faces, shells and their boundary incidence (wires, coedges,
   shell uses, reverse adjacency), while display records for vertex/shell geometry remain future layers.
@@ -1017,7 +1106,12 @@ whole-definition operations `setPart`/`setDefinition`. The source address types 
 `vn::brep::ElementKind`, `PlacedBody` and `ElementAddress` instead of carrying duplicates. `makeBody()` replaces the
 redundant `makeBrepBody` spelling.
 `TessellationCache` now has a bounded LRU capacity (default `kDefaultCapacity` = 64, configurable via
-`setCapacity()`), closing the unbounded-retention gap without changing projection answers. The source types are
+`setCapacity()`), closing the unbounded-retention gap without changing projection answers; it is internally
+synchronized, and the progress/offset additions are overloads/functions on the pre-release source API.
+`deleteFaces`/`offsetFace`/tessellation retain their existing shorter overloads and add trailing `ProgressRange`
+forms; `brep` links `vn::Progress` PUBLIC and links OCCT's feature/healing modules PRIVATE through the helper's
+`FACE_EDIT` option. The kit ABI stays 2u because the new kit functions/overloads add symbols without changing an
+existing signature/layout; `BrepDocument`'s request/commit split is plugin-private. The source types are
 grouped into concept headers: `Topology.hpp` carries `ElementKind`, `ElementId`, `Orientation`, `EdgeEndpoints`,
 `Coedge`, `Wire`, `ShellFace` and `Topology`; `Body.hpp` carries `BodyId`, `Body` and `makeBody()`; `Part.hpp`
 carries `PartId` and `Part`; `Assembly.hpp` carries `AssemblyId`, `OccurrenceId`, `OccurrencePath`,
@@ -1038,7 +1132,9 @@ in force; this page extends it to the editable source and assembly layer rather 
   `src/base/models/sdk/vine/models/BrepShape.hpp`.
 - Current B-rep operations and topology map: `src/base/brep/sdk/vine/brep/TopologyMap.hpp`,
   `src/base/brep/sdk/vine/brep/Tessellation.hpp`, `src/base/brep/src/Tessellation.cpp` (`TessellationCache` and the
-  three-argument `tessellateToAssembly` overload).
+  progress-aware `tessellateToAssembly` overload), `src/base/brep/sdk/vine/brep/Edit.hpp`, `src/base/brep/src/Edit.cpp`.
+- Additional decisions: `../decisions/ADR-2026-12-27-brep-face-offset-is-a-normal-offset-edit.md`,
+  `../decisions/ADR-2026-12-27-brep-operations-observe-progress-on-a-worker.md`.
 - Current file loader and its XCAF assembly read/write: `src/loaders/brepio/sdk/vine/brepio/BrepLoader.hpp`,
   `src/loaders/brepio/sdk/vine/brepio/BrepExporter.hpp`, `src/loaders/brepio/src/BrepLoader.cpp`,
   `src/loaders/brepio/src/BrepExporter.cpp`.

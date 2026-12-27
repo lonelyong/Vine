@@ -1,8 +1,7 @@
 #include "DeleteFaceCommand.hpp"
 
-#include <cstdint>
-#include <optional>
-#include <unordered_set>
+#include <span>
+#include <utility>
 #include <vector>
 
 #include <vine/appfw/Translation.hpp>
@@ -48,44 +47,20 @@ vn::async::Task<vn::appfw::CommandResult> DeleteFaceCommand::execute(vn::appfw::
         co_return noBrepDocument();
     }
 
-    if (view->selection().count(ElementKind::Face) == 0u) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("brepstudio", "No face is selected"));
+    FaceSelection             selection;
+    vn::appfw::CommandResult refusal;
+    if (!collectFaceSelection(*view, selection, refusal)) {
+        co_return refusal;
     }
 
-    std::optional<vn::brep::PartId> part;
-    std::optional<vn::brep::BodyId> body;
-    bool                            mixed_bodies = false;
-    std::vector<vn::brep::ElementId> face_ids;
-    std::unordered_set<vn::brep::ElementId::Value> seen;
-    view->selection().forEachSelectedElement(ElementKind::Face,
-                                             [&](const PlacedBody& owner, ElementKind, vn::brep::ElementId id) {
-        if (!part.has_value()) {
-            part = owner.part;
-            body = owner.body;
-        }
-        else if (owner.part != *part || owner.body != *body) {
-            mixed_bodies = true;
-        }
-        if (seen.insert(id.value()).second) {
-            face_ids.push_back(id);
-        }
-    });
-    if (!part.has_value() || !body.has_value()) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::NotApplicable,
-                                           vn::appfw::translate("brepstudio", "No face is selected"));
-    }
-    if (mixed_bodies) {
-        co_return vn::appfw::CommandResult(
-          vn::appfw::CommandStatus::Failed,
-          vn::appfw::translate("brepstudio", "Select faces of one body at a time"));
-    }
-
-    const kit::AssemblyEditResult result = document->deleteFaces(*part, *body, face_ids);
-    if (!result.ok) {
-        co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Failed, result.reason);
-    }
-    co_return vn::appfw::CommandResult(vn::appfw::CommandStatus::Success);
+    const vn::String stage_label = vn::appfw::translate("brepstudio", "Deleting faces");
+    co_return co_await runBrepEditCommand(
+      context, document, stage_label,
+      [part = selection.part, body = selection.body, face_ids = selection.face_ids](
+        const BrepDocument::EditRequest& request, vn::progress::ProgressRange progress) {
+          return kit::deleteFacesInAssembly(*request.assembly, part, body, face_ids, request.options, request.cache,
+                                            std::move(progress));
+      });
 }
 
 } // namespace brepstudio

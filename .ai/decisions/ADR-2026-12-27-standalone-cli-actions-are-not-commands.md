@@ -77,3 +77,13 @@ implicit consequence of the command registry.
   `BrepConvertCommand` / `ConvertCommand` removed.
 - `tests/test_cli/CliOptionsTest.cpp`, `CliApplicationTest.cpp`, `BrepStudioConvert.cmake`,
   `MeshstudioConvert.cmake`, `MeshstudioConvertChain.cmake`.
+
+## Erratum (2026-12-27)
+
+The product-action contract clauses saying a product action receives raw tokens and owns its argument parser, result
+text and process exit code are superseded by
+`ADR-2026-12-27-cli-actions-are-declared-framework-jobs.md` and `../design/appfw-cli.md`: actions now declare
+`CommandParameterSet` parameters, declared outputs and a typed handler returning `CommandResult`, and the framework
+process runner owns parsing, help/usage, output rendering, exit codes and the pre-host lifecycle. The action-vs-command
+separation, the explicit action table, the pre-host execution boundary and `convert` as a standalone action remain in
+force.

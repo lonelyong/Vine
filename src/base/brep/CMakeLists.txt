@@ -10,8 +10,10 @@ include(VineOpenCASCADE)
 vn_add_library(BREP_TARGET_NAME Brep)
 
 # Geometry is PUBLIC because the operations speak in Aabb / Solid types; Models because they hand back
-# TriangleMesh values. Nothing else: a failure is a null value, so the module needs no error
-# vocabulary and no IO dependency of its own.
-target_link_libraries(${BREP_TARGET_NAME} PUBLIC vn::Geom vn::Models)
+# TriangleMesh values. Progress is PUBLIC because the long tessellation/edit entries accept a
+# vn::progress::ProgressRange (`brep-source.md` 2.5). Nothing else: a failure is a null value, so the module needs
+# no error vocabulary and no IO dependency of its own.
+target_link_libraries(${BREP_TARGET_NAME} PUBLIC vn::Geom vn::Models vn::Progress)
 
-vn_link_opencascade(${BREP_TARGET_NAME} VN_BREP_HAS_OCCT)
+# FACE_EDIT links the feature-modeling/healing OCCT modules for `brep::offsetFace()`; they stay PRIVATE.
+vn_link_opencascade(${BREP_TARGET_NAME} VN_BREP_HAS_OCCT FACE_EDIT)

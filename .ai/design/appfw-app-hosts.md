@@ -1,6 +1,6 @@
 # App host profiles and command availability
 
-> **Status**: draft
+> **Status**: living
 > **Last verified**: 2026-12-27
 > **Scope**: what an application declares about itself (host kind and capabilities), how plugins load and contribute without a whole-plugin gate, how a command declares and evaluates its availability (target presence, document type, host capability, interactive input; abilities are interfaces on the target), the product-level plugin policy, the CLI host leaf, and the contract every product under `src/apps/` follows. It does not cover the GUI shell, individual plugin behaviour or command bodies.
 > **Sources**: `Application.hpp`, `GuiApplication.hpp`, `AppConfig.hpp`, `AppBuilder.hpp`, `GuiAppBuilder.hpp`, `Plugin.hpp`, `PluginManager.hpp`, `PluginManager.cpp`, `Command.hpp`, `CommandManager.hpp`, `CommandManager.cpp`, `UserIO.hpp`, `DocumentView.hpp`, `DocumentManager.hpp`, `tests/test_appfw`, `tests/test_gui`.
@@ -127,9 +127,9 @@ The resolved profiles today and next:
 
 ### 2.8 The CLI is a third host leaf with explicit product actions (G1, G3, G6)
 
-- What: `CliApplication : Application` serves its intent in `started()`, the boot's fourth beat: by then the framework's plugin load (`startup()`) has run and the startup progress sink is closed. It dispatches one intent: run a session command, enter the REPL, or list commands/plugins. `--version` / `--help` and standalone product actions (`CliProductAction`, such as `convert`) are answered by `runCliFrontEnd()` before an `Application` exists; a product action receives the tokens after its name verbatim and owns its input, output, configuration and orchestration. `exec` uses `CommandArguments` directly and `CommandManager::executeCommandAsync()`; it does not introduce a `CliCommand`, and a command name is never a top-level action.
+- What: `CliApplication : Application` serves its host intent in `started()`, the boot's fourth beat: by then the framework's plugin load (`startup()`) has run and the startup progress sink is closed. It dispatches one host action: run a session command, enter the REPL, or list commands/plugins. `--version` / `--help` and standalone product actions (`CliProductAction`, such as `convert`) are answered by `appfw::runCliFrontEnd()` before an `Application` exists. A product action declares `CommandParameterSet` parameters, `CommandOutput` outputs and a typed handler over canonical `CommandArguments`; the framework validates the action table, parses the tokens, generates help/usage, validates outputs and renders/exit-maps the result, and gives a pre-host action a stop token/progress context (`appfw-cli.md` 2.2-2.7). `apps::runCliFrontEnd()` is the product wrapper that supplies the product crash identity hook. `exec` uses `CommandArguments` directly and `CommandManager::executeCommandAsync()`; it does not introduce a `CliCommand`, and a command name is never a top-level action.
 - Why: session commands already have names, aliases, tokens, history, cancellation, events and `NeedsView` / `NeedsDocument`; a second hierarchy duplicates all of it and diverges at the first new flag. A product action is the opposite kind of job: a complete standalone operation with explicit file/config inputs that must work without an open document, a plugin host or a GUI. The serving beat is not optional for commands: `StartupProgress` owns a foreground `ProgressHost`, and the command serialization gate refuses ordinary top-level commands while it is current, so a dispatch from `startup()` is refused (`appfw-startup-phases.md` §6.4).
-- Boundary: the CLI owns process concerns (argv, exit code, signals, streams); the command owns meaning for a session target. `NeedsView` declares presence; a view ability (a 3D area) is the command's own check, so a headless run is refused by the framework and a view without the ability refuses with a detail from the command. A product action owns its own complete job and returns process output/exit code; it does not enter the command registry, requirements, history or command result document.
+- Boundary: the CLI owns process concerns (argv, exit code, signals, streams, console logging); the command owns meaning for a session target. `NeedsView` declares presence; a view ability (a 3D area) is the command's own check, so a headless run is refused by the framework and a view without the ability refuses with a detail from the command. A product action owns a declared complete pre-host job; it does not enter the command registry, requirements, history or command result document. A directly constructed `CliApplication` refuses pre-boot invocations as usage errors; the runner is the one pre-boot dispatcher.
 
 ### 2.9 Config persistence is a three-state contract (G1, G4)
 
@@ -145,7 +145,7 @@ The resolved profiles today and next:
 
 ### 2.11 One product identity, a name per front end (G1, G6)
 
-- What: `vntest` and `vntest-cli` are one product. Both use `AppConfig::name = "Vine"` (process identity and data directory) and both declare `AppConfig::product_id = "vntest"` (one product plugin root); they differ only in `AppInfo::name` - `"Vine Test"` and `"Vine Test CLI"` - which is the display name and the `--version` line. `meshstudio` uses the same process identity and declares its own id. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links, credits, the shell's about logo and the standard build facts (`apps::buildFacts()`); `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. The standard boot is there too: `apps::runGuiFrontEnd()` / `apps::runCliFrontEnd()` install the crash identity and the logging policy and run the host, so a front end is a declaration plus one call (`apps-product-template.md`). The console front end installs its log sink and level BEFORE constructing the host, because `Application::initialize()` already logs the language decision; the GUI front end installs its file sink after construction because the data directory is a boot product (`app-vntest-cli.md` F9). Each front end supplies only its display name, its description and - read from the build, never written again - its product id (`apps::kProductId`, §2.10 / N12).
+- What: `vntest` and `vntest-cli` are one product. Both use `AppConfig::name = "Vine"` (process identity and data directory) and both declare `AppConfig::product_id = "vntest"` (one product plugin root); they differ only in `AppInfo::name` - `"Vine Test"` and `"Vine Test CLI"` - which is the display name and the `--version` line. `meshstudio` uses the same process identity and declares its own id. Every front end shares `installed.d`, plugin data and the user preference. The shared facts live in one unit under `src/apps/common`: `apps::productConfig()` fills the process name, the build's version, copyright, licence, links, credits, the shell's about logo and the standard build facts (`apps::buildFacts()`); `apps::buildKind()` and `apps::crashIdentityLine()` are the same facts for the crash report. The standard boot is there too: `apps::runGuiFrontEnd()` installs the GUI crash/log policy and runs the GUI host; `apps::runCliFrontEnd()` delegates to `appfw::runCliFrontEnd()` with a product crash-identity hook, so a front end is a declaration plus one call (`apps-product-template.md`, `appfw-cli.md` 2.6). The framework CLI runner installs the console log sink and level BEFORE a product action or constructing the host, because `Application::initialize()` already logs the language decision; the GUI front end installs its file sink after construction because the data directory is a boot product (`app-vntest-cli.md` F9). Pre-boot answers call no hook and install no logging or crash identity. Each front end supplies only its display name, its description and - read from the build, never written again - its product id (`apps::kProductId`, §2.10 / N12).
 - Why: a plugin installed once should be visible to every front end of its product, so the id cannot be per-executable; a user who disables a plugin in the GUI should not have to disable it again in the CLI. The executable still has to say which front end it is, and that is a display name, not an id. Two mains setting the same version and links is two answers to one question (G1).
 - Boundary: another product (an OEM build, `meshstudio`) declares a different id and changes `AppConfig::name` if it needs its own data; the framework does not special-case the CLI.
 
@@ -233,14 +233,14 @@ The resolved profiles today and next:
 | F2 | Command requirements | `CommandRequirements` (target presence, document types, host capabilities, interactive) + `CommandAvailability` evaluator; abilities are interfaces on the target | implemented |
 | F3 | Plugin state and order | One `PluginState`, one decision order, dependency reason; no `Incompatible` | implemented |
 | F4 | Product plugin policy | `PluginPolicy { load, allow, deny }` in `AppConfig`; the CLI maps `--no-plugins`, `--plugins` and `--skip-plugin` | implemented |
-| F5 | CLI host | `CliApplication`, `CliInvocation`, `CliExitCode`, `CliProductAction`, `createCliApplication` | implemented |
+| F5 | CLI host | `CliApplication` (host actions), `CliInvocation`, `CliExitCode`, `createCliApplication`; shared declared actions/runner in `appfw-cli.md` | implemented |
 | F6 | Config persistence | `None` / `ReadOnly` / `ReadWrite` | implemented |
 | F7 | CLI queries | `--version`, `--help`, `--list-commands`, `--list-plugins` with requirements, availability and the generated usage | implemented |
 | F8 | Product/build contract | `vn_add_product`; layout-based plugin directory; shared product identity | implemented |
 | F9 | Conditional contributions | `app_shell` / `demo_plugin` load everywhere; `meshstudio` loads in its product; GUI parts guarded by capability | implemented |
 | F10 | Plugin domains | Shared root for cross-app plugins; product root for one product; deterministic precedence and shadowing | implemented |
 | F11 | GUI invocation grammar | `parseGuiInvocation()` parses `--open <type-id>` and the positional files once, from `QCoreApplication::arguments()` | implemented |
-| F12 | Product CLI actions | `CliProductAction` declares a standalone job explicitly in the front end; `runCliFrontEnd()` runs it before the host with its own arguments and output | implemented |
+| F12 | Product CLI actions | `CliProductAction` declares a standalone job with `CommandParameterSet` inputs, `CommandOutput` outputs and a typed handler; `appfw::runCliFrontEnd()` validates/parses/helps/runs/renders it before the host; `apps::runCliFrontEnd()` supplies the crash hook | implemented |
 
 ### 3.1.1 F1 Host profile
 
@@ -276,11 +276,11 @@ The resolved profiles today and next:
 
 ### 3.1.5 F5 CLI host
 
-- **Behaviour**: `CliApplication` serves an intent in `started()` (after the plugin load and after the startup progress sink is closed), dispatches one session command or the REPL, maps the result to an exit code, and exits. `runCliFrontEnd()` answers `--version` / `--help` and runs explicit product actions before constructing an application; `exec` remains the only entry to a `CommandManager` command.
-- **Constraints** (C5, C6, C8, C9): console subsystem; `argv` not re-tokenised; `--json` for a query or a command result (not the REPL); no separate command hierarchy.
-- **Requirements** (R6, R8, R9): pre-boot version/help; explicit exit codes; `--` ends options.
-- **Acceptance** (T7, T8, T10, T13): command dispatch, exit codes, argv separation, SIGINT.
-- **Caveats** (N4, N5): one app per process; default ReadOnly config. SIGINT cancellation is `app-vntest-cli.md` F8 and is implemented by the CLI's own watcher (the framework keeps no signal handling).
+- **Behaviour**: `CliApplication` serves host actions in `started()` (after the plugin load and after the startup progress sink is closed), dispatches one session command/query or the REPL, maps the result to an exit code, and exits. `appfw::runCliFrontEnd()` validates the action table, parses the invocation, answers `--version` / `--help` / product-action help and runs explicit declared product actions before constructing an application; `apps::runCliFrontEnd()` supplies the product crash hook. `exec` remains the only entry to a `CommandManager` command.
+- **Constraints** (C5, C6, C8, C9): console subsystem; `argv` not re-tokenised; `--json` for a query or a command result (not the REPL); no separate command hierarchy; process options/options help generated from their tables (`appfw-cli.md` 2.4).
+- **Requirements** (R6, R8, R9): pre-boot version/help/product actions; explicit exit codes; `--` ends options; a malformed action table is a setup failure before pre-boot.
+- **Acceptance** (T7, T8, T10, T13, T37): command dispatch, exit codes, argv separation, SIGINT, declared actions.
+- **Caveats** (N4, N5): one app per process; default ReadOnly config. SIGINT cancellation uses the shared `CliSignalSource` (`CliStopWatcher` host / `CliActionStopWatcher` pre-host, `appfw-cli.md` 2.7).
 
 ### 3.1.6 F6 Config persistence
 
@@ -367,7 +367,7 @@ Current matrix (what loads and what each plugin contributes; not a whole-plugin 
 | `vn_add_product` | CMake product target | `GUI` / `CONSOLE` selects the subsystem, `ID <id>` names the executable and the product plugin domain, the folder is `vine/apps`, and the install rule targets `CMAKE_INSTALL_BINDIR` |
 | `vn_add_plugin` | CMake plugin target | one entry point; optional `PRODUCT <id>` selects the product root, the install destination and the RUNPATH depth; `NO_INSTALL` writes no install rule for a fixture; output/install dir from the layout, not a target |
 
-### 4.2 Proposed additions
+### 4.2 Host and CLI surface
 
 ```cpp
 enum class HostKind : std::uint8_t { Unspecified, Desktop, Console, Server, Test };
@@ -500,40 +500,46 @@ class PluginManager {
 };
 ```
 
-The CLI additions live in a `cli/` subtree of appfw:
+The CLI additions live in a `cli/` subtree of appfw; the action model, grammar, runner, result and pre-host lifecycle are specified in `appfw-cli.md` §2/§4. The host-facing excerpt is:
 
 ```cpp
 enum class CliAction : std::uint8_t {
     Exec, ListCommands, ListPlugins, Repl, Version, Help, ProductAction,
 };
 
-struct CliProductActionOutcome {
-    CliExitCode code = CliExitCode::Success;
-    String      output;      ///< stdout text; empty writes nothing.
-    String      diagnostic;  ///< stderr text; empty writes nothing.
+using CliActionResult = CommandResult;
+
+struct CliActionContext {
+    String              program;
+    std::stop_token     stop_token;
+    OperationProgress   progress;
+    bool isCancelled() const noexcept;
 };
 
 struct CliProductAction {
-    String       name;       ///< First token selecting this action; distinct from built-in names.
-    String       usage;      ///< Usage line after the program name.
-    String       summary;    ///< One sentence for the action list.
-    std::function<CliProductActionOutcome(std::span<const String>)> run;
+    String                             name;
+    String                             summary;
+    String                             description;
+    std::vector<CommandParameterSet>   parameters;
+    std::vector<CommandOutput>         outputs;
+    std::function<CliActionResult(const CliActionContext&, const CommandArguments&)> run;
 };
 
 struct CliInvocation {
     CliAction              action = CliAction::Repl;
-    String                 command;        ///< `Exec` only: the registered session command name.
-    CommandArguments       arguments;      ///< `Exec` only: every token after it, verbatim.
-    String                 product_action; ///< `ProductAction` only: the declared product action name.
-    std::vector<String>    product_arguments; ///< `ProductAction` only: every token after the name, verbatim.
-    String                 format;         ///< `Exec` only: the result document; empty = human text.
-    bool                   json = false;   ///< `version` / `list-*`: that action's one document.
-    String                 help_action;    ///< `help` only: an action name; empty = the grammar.
+    String                 command;          ///< `Exec` only: the registered session command name.
+    CommandArguments       arguments;        ///< `Exec` only: every token after it, verbatim.
+    String                 product_action;   ///< `ProductAction` only: the declared product action name.
+    CommandArguments       product_arguments;///< `ProductAction` only: canonical declared arguments.
+    bool                   action_help = false; ///< `ProductAction` only: generated action help requested.
+    String                 format;           ///< `Exec` only: the result document; empty = human text.
+    bool                   json = false;     ///< `version` / `list-*`: that action's one document.
+    String                 help_action;      ///< `help` only: an action name; empty = the grammar.
     bool                   quiet = false;
     bool                   verbose = false;
     bool                   debug = false;
     bool                   non_interactive = false;
-    std::optional<QuitPolicy> quit_policy; ///< empty keeps the product default.
+    std::optional<QuitPolicy> quit_policy;   ///< empty keeps the product default.
     bool                   no_plugins = false;
     std::vector<String>    allow_plugins;
     std::vector<String>    skip_plugins;
@@ -543,28 +549,21 @@ struct CliInvocation {
     bool                   no_config = false;
 };
 
-enum class CliExitCode : int {
-    Success = 0, Failed = 1, Usage = 2, NotApplicable = 3, Cancelled = 130, Terminated = 143,
+struct CliProcessHooks {
+    std::function<void(const AppConfig&, const CliInvocation&)> prepare;
 };
 
-class CliApplication : public Application {
-  public:
-    CliApplication(const AppConfig& config, CliInvocation invocation, int argc, char** argv);
-    ...
-  protected:
-    vn::async::Task<void> started() override;
-};
+int runCliFrontEnd(const AppConfig& config, std::span<const CliProductAction> product_actions,
+                   int argc, char** argv, const CliProcessHooks& hooks = {});
 
-std::unique_ptr<CliApplication> createCliApplication(
-    const AppConfig& config, CliInvocation invocation, int argc, char** argv);
-
+String cliActionTableProblem(std::span<const CliProductAction> actions);
 CliParseResult parseCliInvocation(std::span<const String> tokens,
                                   std::span<const CliProductAction> product_actions = {});
 String cliHelpText(const String& program, const String& action = {},
                    std::span<const CliProductAction> product_actions = {});
 ```
 
-The built-in process-action vocabulary is one table in `CliOptions.cpp` — `{action, name, usage, summary, takes_json, takes_format, preboot, arguments}` per row, indexed by the enumerator — and the parser, the refusals and both forms of `cliHelpText()` read it, so a built-in action's name, options and summary cannot disagree with the help a user is shown. A console front end may additionally pass an explicit table of `CliProductAction`s (name, usage, summary and runner): the parser matches those names alongside the built-in table and carries every token after a product action's name verbatim to its runner. A product action is a complete standalone job (`brepstudio-cli convert <input> <output> [--format] [--encoding]`), runs before the host exists — no Application, QCoreApplication, plugin load, document or configuration read — and is not a `CommandManager` command. A command name is never an implicit action: session commands stay in the command registry and run only through `exec` or the REPL. Product actions join the action list and answer `help <name>` / `<action> --help`.
+The built-in process-action vocabulary is one table in `CliOptions.cpp` indexed by the enumerator; the parser, refusals and `cliHelpText()` read it. A console front end additionally passes its explicit `CliProductAction` declarations: `cliActionTableProblem()` validates names/summary/runner/parameters/outputs, the shared `CommandParameterSet` grammar parses tokens into canonical `CommandArguments`, and the framework runner renders the typed `CommandResult` and maps its status to the process exit code (`appfw-cli.md` 2.2-2.7). A product action is a complete standalone job (`brepstudio-cli convert <input> <output> [--format] [--encoding]`), runs before the host exists — no Application, QCoreApplication, plugin load, document or configuration read — and is not a `CommandManager` command. A command name is never an implicit action: session commands stay in the command registry and run only through `exec` or the REPL. Product actions join the action list and answer `help <name>` / `<action> --help`; an option-word `--help`/`-h` before `--` requests generated action help without running the handler.
 
 `CliInvocation::applyTo(AppConfig&)` is the single mapping from the run flags to `PluginPolicy`, `ConfigPersistence`, `built_in_plugin_dir` and the configuration path; no other layer re-reads the flags.
 
@@ -585,7 +584,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **C5** `ConfigPersistence::None` and `ReadOnly` never write the configuration file.
 - **C6** The CLI target is a console executable on Windows (`WIN32_EXECUTABLE FALSE`).
 - **C7** The plugin output/install directory is computed from the build/install layout, not from an app target.
-- **C8** `argv` tokens enter `CommandArguments` verbatim, and a product action receives the tokens after its name verbatim in `product_arguments`; only a text line is tokenised.
+- **C8** `argv` tokens are not re-tokenised: `exec` carries them into `CommandArguments` verbatim, and a declared product action receives canonical `CommandArguments` parsed from its declared `CommandParameterSet` grammar. Only a text line is tokenised.
 - **C9** `--json` writes one document to stdout for a query and for a command run and switches the human result channel off, so the document carries the whole answer: the declared outputs, or the status alone when a command answers in prose (`app-vntest-cli.md` C4, C9).
 - **C10** CLI and GUI share the product data directory by default.
 - **C11** `CommandRequirements` is typed data; no string `when` expression is evaluated.
@@ -593,7 +592,7 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **C13** A plugin's domain is its discovery root; `PluginInfo` carries no app list and no product id.
 - **C14** A shared plugin resolves dependencies only in the shared domain; a product plugin resolves product first, then shared.
 - **C15** The GUI invocation is parsed from `QCoreApplication::arguments()` (never the raw `argv()`); the parser states syntax only, with no filesystem probe and no command resolution.
-- **C16** A CLI action is a built-in process action or an explicitly declared `CliProductAction`; a `CommandManager` command name is never an action. A product action runs before the host exists (no Application, QCoreApplication, plugin load, document or configuration) and owns every token after its name.
+- **C16** A CLI action is a built-in process action or an explicitly declared `CliProductAction`; a `CommandManager` command name is never an action. A product action runs before the host exists (no Application, QCoreApplication, plugin load, document or configuration), declares its parameters/outputs and returns a typed result; the framework runner validates the table and parses its tokens (`appfw-cli.md` 2.2-2.7).
 
 ### 5.2 Requirements (R#)
 
@@ -602,10 +601,10 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 - **R3** Every discovered plugin appears in `pluginEntries()` with a state, including `Unavailable`, denied, skipped and disabled ones.
 - **R4** A dependent whose dependency is unavailable is `BlockedByDependency`, naming the dependency and its state.
 - **R5** `--list-plugins` and the manager dialog report the same state and reason for every plugin; `--list-commands`, the manager dialog and `CommandBinding` report the same declared command availability for the same context.
-- **R6** `--version`, global `--help` and product actions return before an `Application` is constructed; they read no configuration and create no data directory. Product actions also load no plugin and build no QCoreApplication.
+- **R6** `--version`, global `--help` and product actions return before an `Application` is constructed; they read no configuration, install no hook/log and create no data directory. Product actions also load no plugin and build no QCoreApplication; product-action help calls no handler/hook.
 - **R7** `--list-commands` and `--list-plugins` use `ConfigPersistence::ReadOnly` so user preferences are visible but not rewritten.
-- **R8** A command result maps explicitly: `Success` → 0, `Failed` → 1, `NotApplicable` → 3, `Cancelled` → 130; a usage error is 2.
-- **R9** Global option parsing stops at the first non-option token; `--` forces the next token to be the action; the remaining tokens are the action's arguments (or the command's arguments inside `exec`). A product action takes no process option.
+- **R8** A command/declared-action result maps explicitly: `Success` → 0, `Failed` → 1, `InvalidArguments`/usage error → 2, `NotApplicable` → 3, `Cancelled` → 130; SIGTERM termination reports 143 from the signal path.
+- **R9** Global option parsing stops at the first non-option token; `--` forces the next token to be the action; the remaining tokens are the action's arguments (or the command's arguments inside `exec`). A product action takes no process option; its own tokens parse through its declared `CommandParameterSet` grammar.
 - **R10** Every product in one prefix reads the same built-in plugin root.
 - **R11** `Application::host()` returns the resolved value; no caller derives capabilities from the leaf type.
 - **R12** A plugin's `load()` is host-neutral: it may branch on `hasCapability()`, but it must not assume a capability it did not check.
@@ -852,15 +851,15 @@ CMake: `vn_add_product(TARGET GUI|CONSOLE ID <product_id>)` sets `VN_PRODUCT_ID`
 | T34 | A product's id is stated by the build only | CTest `check_product_ids`, three rules: an id the build declares must not appear as a literal in a front end's own sources and every `.product_id` assignment there must name `apps::kProductId`; and no CMakeLists under `src/` may hand `PRODUCT <id>` to `vn_add_plugin` for an id a product root in this tree declares (the ownership is the directory) |
 | T35 | The navigation preference is stored under `general.behavior.navigation_mode` and the stored and live values follow each other; an unknown stored value falls back to the default, and the link lets go with its owner | `AppShellCatalogueTest.TheStoredPreferenceAndTheLiveOneFollowEachOther` |
 | T36 | `--open`'s value, Qt's consumed options and unknown options are not files; `--` makes everything after it a file; order is kept; a non-ASCII path survives | `GuiOptionsTest.*`; `MeshStudioLaunchedFilesTest.*` for the product side |
-| T37 | A product action is explicit, receives its tokens verbatim, takes no process option and answers help; a command name is not an action | `CliOptionsTest.AProductActionIsExplicitAndCarriesItsOwnTokens`, `CliOptionsTest.ACommandNameIsNotAnAction`, `CliOptionsTest.AProductActionTakesNoProcessOption`, `CliOptionsTest.AProcessSeparatorReachesAProductAction`, `CliOptionsTest.HelpTextIsGeneratedFromTheActionTable`, `CliApplicationTest.ACommandNameIsNotATopLevelAction`; `brepstudio_cli_convert_usage`, `brepstudio_cli_convert` |
+| T37 | A product action is explicit, declares parameters/outputs and a typed result, takes no process option and answers generated help; malformed tables are setup failures; a command name is not an action | `CliOptionsTest.AProductActionIsExplicitAndCarriesItsOwnTokens`, `CliOptionsTest.ACommandNameIsNotAnAction`, `CliOptionsTest.AProductActionTakesNoProcessOption`, `CliOptionsTest.AProcessSeparatorReachesAProductAction`, `CliOptionsTest.HelpTextIsGeneratedFromTheActionTable`, `CliActionTest.*`, `CliFrontEndTest.*`, `CliApplicationTest.ACommandNameIsNotATopLevelAction`; `brepstudio_cli_convert_usage`, `brepstudio_cli_convert` |
 
 ## 9. Status and Evolution
 
 ### 9.1 Current Status
 
-Draft. Host profile (F1), command requirements and the one evaluator (F2), the plugin state (F3), the product plugin policy (F4), the CLI host and its queries (F5–F7), the product/build contract (F8), conditional contributions (F9), the shared/product domains (F10), the GUI invocation grammar (F11) and explicit product CLI actions (F12) are implemented, with the plugin ABI at 28u; `test_appfw`, `test_cli` and `test_gui` pass. A target's abilities are asked of the object through a capability interface (see the ADR): the framework carries no presentation taxonomy, `NeedsView` is presence, `gui::View3D` names the 3D area, and the shell's shading commands (moved out of `meshstudio`) declare `NeedsView` only and check the area by casting the target view. The plugin manager resolves one state in the documented order (including `Unavailable`, `Shadowed` and `BlockedByDependency`), scans the product root when `AppConfig::product_id` is set, and applies `PluginPolicy`'s deny list and allow roots. `PluginPolicy::load` gates the boot's own `loadAllAsync()`, while an explicit `loadAll()` a tool or a test performs still runs.
+Living. Host profile (F1), command requirements and the one evaluator (F2), the plugin state (F3), the product plugin policy (F4), the CLI host and its queries (F5–F7), the product/build contract (F8), conditional contributions (F9), the shared/product domains (F10), the GUI invocation grammar (F11) and explicit product CLI actions (F12) are implemented, with the current plugin ABI (52u); `test_appfw`, `test_cli` and `test_gui` pass. A target's abilities are asked of the object through a capability interface (see the ADR): the framework carries no presentation taxonomy, `NeedsView` is presence, `gui::View3D` names the 3D area, and the shell's shading commands (moved out of `meshstudio`) declare `NeedsView` only and check the area by casting the target view. The plugin manager resolves one state in the documented order (including `Unavailable`, `Shadowed` and `BlockedByDependency`), scans the product root when `AppConfig::product_id` is set, and applies `PluginPolicy`'s deny list and allow roots. `PluginPolicy::load` gates the boot's own `loadAllAsync()`, while an explicit `loadAll()` a tool or a test performs still runs.
 
-The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` - sharing `AppConfig::name = "Vine"` (data directory, registrations, user preference). The two `vntest` front ends declare `product_id = "vntest"` and scan the shared domain plus `plugins/vine/vntest`, which is where the product's own content (`demo_plugin`, `test_plugin`) lives; `meshstudio` declares `meshstudio` and scans the shared domain plus `plugins/vine/meshstudio`, which is where its `meshstudio` plugin lives. `vn_add_product` writes each executable's subsystem, name, folder and install rule; `vn_add_plugin` derives the plugin roots from the runtime/install layout, and the shared identity unit under `src/apps/common` carries the facts every front end shares. The source tree states the same split as the installed one: each product is one root (`src/apps/<id>/`) holding its front ends and its own plugins, with the id written once by `vn_begin_product` (§2.16), so a product plugin no longer names its product. The CLI's SIGINT cancellation (`app-vntest-cli.md` F8) is implemented by the CLI's own watcher, not by the framework: the handler only wakes the application thread, which cancels the live chains, unblocks a pending read and exits 130.
+The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` - sharing `AppConfig::name = "Vine"` (data directory, registrations, user preference). The two `vntest` front ends declare `product_id = "vntest"` and scan the shared domain plus `plugins/vine/vntest`, which is where the product's own content (`demo_plugin`, `test_plugin`) lives; `meshstudio` declares `meshstudio` and scans the shared domain plus `plugins/vine/meshstudio`, which is where its `meshstudio` plugin lives. `vn_add_product` writes each executable's subsystem, name, folder and install rule; `vn_add_plugin` derives the plugin roots from the runtime/install layout, and the shared identity unit under `src/apps/common` carries the facts every front end shares. The source tree states the same split as the installed one: each product is one root (`src/apps/<id>/`) holding its front ends and its own plugins, with the id written once by `vn_begin_product` (§2.16), so a product plugin no longer names its product. The CLI's signal handling (`app-vntest-cli.md` F8, `appfw-cli.md` 2.7) uses the framework `appfw` shared `CliSignalSource` and watchers: the host watcher wakes the application thread to cancel chains/unblock a read/exit, and the pre-host action watcher feeds the action stop token/progress context without a Qt event loop.
 
 ### 9.2 Known Gaps and Backlog
 
@@ -906,40 +905,9 @@ The prefix installs three front ends - `vntest`, `vntest-cli` and `meshstudio` -
 - `src/apps/common/vine/apps/ProductIdentity.hpp`, `src/apps/common/src/ProductIdentity.cpp`: the facts every front end shares.
 - `src/apps/common/vine/apps/ProductRun.hpp`, `src/apps/common/src/ProductRun.cpp`: the standard GUI and console boot the front ends call.
 - `src/apps/vntest/`: the harness product root - `cli/` (console front end), `gui/` (GUI front end) and `plugins/` (`demo_plugin`, `test_plugin`); `src/apps/meshstudio/`: the meshstudio product root - `gui/` (`meshstudio` executable) and `plugins/meshstudio`; `src/plugins/`: the plugins every product loads (`app_shell`, the render backends).
-- `sdk/vine/appfw/cli/CliOptions.hpp`, `CliApplication.hpp`, `CliAppBuilder.hpp`: the CLI surface; `src/cli/CliApplication.cpp`, `CliOptions.cpp`, `CliAppBuilder.cpp`, `CliListing.hpp` (`CliListingText.cpp` / `CliListingJson.cpp`), `CliResult.cpp`, `CliReplCommand.cpp`: its implementation.
+- `sdk/vine/appfw/cli/CliAction.hpp`, `CliFrontEnd.hpp`, `CliOptions.hpp`, `CliApplication.hpp`, `CliAppBuilder.hpp`: the CLI surface; `src/cli/CliOptions.cpp`, `CliFrontEnd.cpp`, `CliProcess.cpp`, `CliSignalSource.cpp`, `CliActionStopWatcher.cpp`, `CliStopWatcher.cpp`, `CliApplication.cpp`, `CliAppBuilder.cpp`, `CliListing.hpp` (`CliListingText.cpp` / `CliListingJson.cpp`), `CliResult.cpp`, `CliReplCommand.cpp`, `TerminalColumns.cpp`: its implementation. The action/grammar/runner/lifecycle design is `appfw-cli.md`.
 - `command_export.hpp`: the module command queue behind `VN_DECLARE_COMMAND`, copied into each `CommandManager`.
 - Tests: `tests/test_appfw`, `tests/test_cli`, `tests/test_gui`.
-
-Proposed new files:
-
-```text
-src/fw/appfw/sdk/vine/appfw/HostProfile.hpp
-src/fw/appfw/sdk/vine/appfw/cli/CliOptions.hpp
-src/fw/appfw/sdk/vine/appfw/cli/CliApplication.hpp
-src/fw/appfw/sdk/vine/appfw/cli/CliAppBuilder.hpp
-src/fw/appfw/src/cli/CliApplication.cpp
-src/fw/appfw/src/cli/CliOptions.cpp
-src/fw/appfw/src/cli/CliAppBuilder.cpp
-src/fw/appfw/src/cli/CliListing.hpp
-src/fw/appfw/src/cli/CliListingJson.cpp
-src/fw/appfw/src/cli/CliListingText.cpp
-src/fw/appfw/src/cli/CliResult.cpp
-src/fw/appfw/src/cli/CliReplCommand.cpp
-src/apps/vntest/CMakeLists.txt
-src/apps/vntest/cli/main.cpp
-src/apps/vntest/cli/CMakeLists.txt
-src/apps/meshstudio/gui/main.cpp
-src/apps/meshstudio/gui/CMakeLists.txt
-src/fw/appfw/sdk/vine/appfw/gui/View3D.hpp
-src/fw/appfw/src/gui/View3D.cpp
-tests/test_cli/
-tests/test_cli/product_plugin/
-cmake/VineProductHelper.cmake
-src/apps/common/vine/apps/BuildProductId.hpp
-src/apps/common/vine/apps/ProductIdentity.hpp
-src/apps/common/src/ProductIdentity.cpp
-src/apps/common/CMakeLists.txt
-```
 
 The product-identity unit is `src/apps/common` (`apps::productConfig()`, `apps::buildKind()`, `apps::crashIdentityLine()`), linked by every product; the CMake helper pair is `cmake/VineProductHelper.cmake` (`vn_add_product`) and `cmake/VinePluginHelper.cmake` (`vn_add_plugin`, including `PRODUCT` and `NO_INSTALL`). T32's fixture is `tests/test_cli/product_plugin`.
 

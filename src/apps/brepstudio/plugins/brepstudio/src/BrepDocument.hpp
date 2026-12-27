@@ -67,6 +67,21 @@ class BrepDocument : public vn::appfw::ContentDocument {
         vn::brep::ElementMap elements; ///< Old-to-new element id map of the edit.
     };
 
+    /**
+     * @brief Immutable base captured on the application thread for one worker edit.
+     *
+     * @details
+     * - `assembly` and `options` are values; `cache` points at the document-owned derived cache, which is internally
+     *   synchronized and outlives the command while the document target lives. `revision` is the document revision
+     *   the request was taken from; `commitEdit()` refuses a result when the document moved on.
+     */
+    struct EditRequest {
+        vn::sptr<const vn::brep::Assembly> assembly;    ///< Source snapshot the edit is computed against.
+        vn::brep::TessellationOptions       options;    ///< Projection options for the edited snapshot.
+        vn::brep::TessellationCache*        cache{ nullptr }; ///< Synchronized derived cache borrowed by the worker.
+        std::uint64_t                       revision{ 0 };   ///< Document revision the request was captured at.
+    };
+
   public:
     /**
      * @brief Builds a document from an immutable source snapshot and its display projection.
@@ -255,6 +270,79 @@ class BrepDocument : public vn::appfw::ContentDocument {
     }
 
     /**
+     * @brief Captures the immutable base and revision for a worker edit.
+     *
+     * @details
+     * - Called on the application thread by a `LongRunning` edit command before it hops to a worker. The request
+     *   shares the source snapshot and borrows the synchronized derived cache; a worker must only call the kit
+     *   operation over this request and must not touch the document itself.
+     *
+     * @return The immutable edit request; `assembly` is null for an empty document.
+     */
+    EditRequest editRequest()
+    {
+        EditRequest request;
+        request.assembly = assembly_;
+        request.options  = tessellation_options_;
+        request.cache    = &tessellation_cache_;
+        request.revision = revision_;
+        return request;
+    }
+
+    /**
+     * @brief Installs a worker-computed edit result on the application thread.
+     *
+     * @details
+     * - Refuses when the request's source/revision no longer matches the document (a newer edit, undo, redo or reload
+     *   won), or when the result is not a valid paired source/projection; such a refusal leaves document, history,
+     *   dirty state and view untouched. A non-success or no-op result is returned unchanged.
+     * - On success pushes the prior snapshot on undo, clears redo, installs both halves under one revision, records
+     *   the element transition, advances the revision and fires one `changed`.
+     *
+     * @param request Request the edit was computed from; borrowed.
+     * @param result  Worker result; moved into the returned value.
+     * @return The committed result, or a refusal with a reason and null handles.
+     */
+    kit::AssemblyEditResult commitEdit(const EditRequest& request, kit::AssemblyEditResult result)
+    {
+        if (assembly_ == nullptr || request.assembly == nullptr) {
+            result.ok       = false;
+            result.changed  = false;
+            result.reason   = vn::String::fromUtf8("the document has no B-rep source");
+            result.assembly.reset();
+            result.display.reset();
+            return result;
+        }
+        if (request.revision != revision_ || request.assembly.get() != assembly_.get()) {
+            result.ok       = false;
+            result.changed  = false;
+            result.reason   = vn::String::fromUtf8("the document changed while the edit was running");
+            result.assembly.reset();
+            result.display.reset();
+            return result;
+        }
+        if (!result.ok || !result.changed) {
+            return result;
+        }
+        if (!isValidPair(result.assembly, result.display)) {
+            result.ok       = false;
+            result.changed  = false;
+            result.reason   = vn::String::fromUtf8("the edited source and display projection do not form a valid pair");
+            result.assembly.reset();
+            result.display.reset();
+            return result;
+        }
+
+        undo_stack_.push_back(currentSnapshot());
+        redo_stack_.clear();
+        installSnapshot(result.assembly, result.display);
+        last_transition_ = ElementTransition{ result.part, result.body, result.elements };
+        ++revision_;
+        commitChange();
+        return result;
+    }
+
+    /**
      * @brief Deletes faces from one body definition and atomically installs the edited source + projection.
      *
      * @details
@@ -264,6 +352,8 @@ class BrepDocument : public vn::appfw::ContentDocument {
      * - On success the new source and paired projection are installed under one revision, the previous snapshot is
      *   pushed on the undo stack, the redo stack is cleared, the element transition is recorded and one `changed`
      *   signal is fired. Editing a shared part definition affects every occurrence path reaching it.
+     * - This is the inline convenience for direct callers and tests; a `LongRunning` command takes `editRequest()`,
+     *   computes `deleteFacesInAssembly()` on a worker and installs through `commitEdit()`.
      *
      * @param part     Stable part definition id to edit.
      * @param body     Stable body definition id inside that definition.
@@ -280,28 +370,41 @@ class BrepDocument : public vn::appfw::ContentDocument {
             refusal.reason = vn::String::fromUtf8("the document has no B-rep source");
             return refusal;
         }
-
+        const EditRequest request = editRequest();
         kit::AssemblyEditResult result =
           kit::deleteFacesInAssembly(*assembly_, part, body, face_ids, tessellation_options_, &tessellation_cache_);
-        if (!result.ok || !result.changed) {
-            return result;
-        }
-        if (!isValidPair(result.assembly, result.display)) {
-            result.ok       = false;
-            result.changed  = false;
-            result.reason   = vn::String::fromUtf8("the edited source and display projection do not form a valid pair");
-            result.assembly.reset();
-            result.display.reset();
-            return result;
-        }
+        return commitEdit(request, std::move(result));
+    }
 
-        undo_stack_.push_back(currentSnapshot());
-        redo_stack_.clear();
-        installSnapshot(result.assembly, result.display);
-        last_transition_ = ElementTransition{ part, body, result.elements };
-        ++revision_;
-        commitChange();
-        return result;
+    /**
+     * @brief Offsets one planar face of a body definition and atomically installs the edited source + projection.
+     *
+     * @details
+     * - Calls `offsetFaceInAssembly()` on the current snapshot with this document's projection cache and installs the
+     *   result through the same revision, undo, transition and `changed` path as `deleteFaces()`. A refusal leaves
+     *   document source, projection, revision, dirty flag and history untouched. This is the inline convenience; a
+     *   `LongRunning` command uses `editRequest()`/`commitEdit()` with `offsetFaceInAssembly()` on a worker.
+     *
+     * @param part     Stable part definition id to edit.
+     * @param body     Stable body definition id inside that definition.
+     * @param face_id  Stable planar face element id to move.
+     * @param distance Signed distance along the face's outward normal; finite.
+     * @return The kit edit result, including `elements` on success or `reason` on refusal.
+     */
+    kit::AssemblyEditResult offsetFace(const vn::brep::PartId part, const vn::brep::BodyId body,
+                                       const vn::brep::ElementId face_id, const double distance)
+    {
+        if (assembly_ == nullptr) {
+            kit::AssemblyEditResult refusal;
+            refusal.part   = part;
+            refusal.body   = body;
+            refusal.reason = vn::String::fromUtf8("the document has no B-rep source");
+            return refusal;
+        }
+        const EditRequest request = editRequest();
+        kit::AssemblyEditResult result = kit::offsetFaceInAssembly(
+          *assembly_, part, body, face_id, distance, tessellation_options_, &tessellation_cache_);
+        return commitEdit(request, std::move(result));
     }
 
     /**

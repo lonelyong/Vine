@@ -114,9 +114,11 @@ src/apps/<id>/
 
 - **What**: `apps::runGuiFrontEnd(config, argc, argv)` installs the crash identity, builds the GUI application, installs
   the console and daily-file log sinks under `<data>/logs/<product-id>.log`, installs the `VN_BOOT_TIMING` probe and
-  runs the loop. `apps::runCliFrontEnd(config, argc, argv)` answers `--version` and `--help` before an application
-  exists, installs the crash identity, builds the console host, maps `--quiet` / `--verbose` to the log level and
-  returns the host's exit code, mapping usage errors and uncaught exceptions to `CliExitCode`.
+  runs the loop. `apps::runCliFrontEnd(config, argc, argv, product_actions)` keeps the product-facing call and delegates
+  to `appfw::runCliFrontEnd()` (`appfw-cli.md` 2.6), passing a `CliProcessHooks::prepare` callback that installs the
+  product crash identity only; the framework answers pre-boot queries/product-action help, validates/parses/renders
+  declared actions, installs console logging before an action or host, builds the console host and maps results to
+  `CliExitCode`.
 - **Why**: the boot is a sequence of five steps with an order that matters (crash before Qt, log after the data
   directory, pre-boot answers before any host). Two copies of an order are two places a future step can land in only
   one front end (`G7`: the complexity is absorbed once instead of handed to every product).
@@ -296,7 +298,7 @@ src/apps/<id>/
 | --- | --- | --- | --- |
 | F1 | Product declaration | `AppConfig` from `apps::productConfig()`; front ends add display name, description, id, splash and `Render` | landed |
 | F2 | GUI front end | `apps::runGuiFrontEnd()` installs crash/log/probe and runs the GUI host | landed |
-| F3 | Console front end | `apps::runCliFrontEnd()` answers pre-boot queries, installs crash/log and runs the console host | landed |
+| F3 | Console front end | `apps::runCliFrontEnd()` supplies the product crash hook and delegates to `appfw::runCliFrontEnd()` (pre-boot, declared actions, console log, host) | landed |
 | F4 | Product library | `meshstudio::Kit` is the one image the plugin, both front ends and the suites link | landed |
 | F5 | Content plugin | registers the document type, openers, view, panels, ribbon, Backstage and commands | landed |
 | F6 | Shell contributions | ribbon tab by id, Backstage pages by role and provider | landed |
@@ -320,8 +322,10 @@ src/apps/<id>/
 ### 3.3 F2/F3 Front ends
 
 - **Behaviour**: `runGuiFrontEnd()` installs the crash identity, creates the GUI host, installs the file log and the
-  boot-timing probe and returns `Application::run()`. `runCliFrontEnd()` answers `--version` / `--help` before any
-  host exists, then installs the crash identity, creates the console host and returns the host's exit code.
+  boot-timing probe and returns `Application::run()`. `runCliFrontEnd()` delegates to `appfw::runCliFrontEnd()` with a
+  product crash-identity hook: the framework answers `--version` / `--help` and product-action help before any host,
+  validates/runs declared product actions before the host and owns console logging, streams and exit codes
+  (`appfw-cli.md` 2.6).
 - **Constraints**: `C1`, `C3`.
 - **Requirements**: `R1`, `R2`, `R3`.
 - **Acceptance**: `T1`, `T2`, `T4`, `T5`.
@@ -434,7 +438,7 @@ src/apps/<id>/
 | `productConfig` | identity -> `AppConfig` with the shared facts filled | add splash / `Render` in the front end |
 | `buildFacts` | Qt, compiler and build kind rows | a product may append rows |
 | `runGuiFrontEnd` | config + argc/argv -> exit code | crash, host, file log, boot probe, loop |
-| `runCliFrontEnd` | config + argc/argv -> exit code | pre-boot queries, crash, host, console log, exit codes |
+| `runCliFrontEnd` | config + argc/argv + declared actions -> exit code | product crash hook; delegates framework runner (`appfw-cli.md`) for pre-boot, actions, console log, host, exit codes |
 | `KeepChangesAnswer` / `CloseQuestion` / `CloseQuestionTexts` / `makeCloseQuestion` / `askToQuit` | shared product-session dirty close/quit policy: product-owned wording, Qt save/discard/cancel dialog, save-in-place/save-as through `DocumentManager`, repeated-pass quit walk over the open set | `ProductSession` static library; wording stays in each product's translation catalog |
 
 ### 4.2 Build contract (`cmake/`)
@@ -574,7 +578,7 @@ states only what every product has, so one product's vocabulary never becomes pa
   `<data>/`; a query on a build machine now mutates the user's home.
 - **How to detect it**: run `--version` with a temporary `HOME` and look for a created data directory (`test_cli` does
   this).
-- **How to prevent it**: keep the parse and the two answers in `runCliFrontEnd` before `createCliApplication`.
+- **How to prevent it**: keep the parse and pre-boot answers in `appfw::runCliFrontEnd()` before hook/logging/`createCliApplication`; `apps::runCliFrontEnd()` only supplies the crash-identity hook.
 
 ### 6.6 P6 A template that claims the editing session
 

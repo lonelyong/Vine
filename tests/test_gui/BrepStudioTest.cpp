@@ -55,6 +55,7 @@
 #include "BrepRenderView.hpp"
 #include "BrepStructurePanel.hpp"
 #include "commands/DeleteFaceCommand.hpp"
+#include "commands/ModifyFaceCommand.hpp"
 #include "commands/BrepFrameSelectionCommand.hpp"
 #include "commands/ExportMeshCommand.hpp"
 #include "commands/RedoEditCommand.hpp"
@@ -826,6 +827,110 @@ TEST(BrepStudioTest, EditingASharedDefinitionUpdatesBothInstancesAndRemapsSelect
     EXPECT_EQ(document->faceCount(), 10u);
 }
 
+TEST(BrepStudioTest, DocumentModifyFaceUndoRedoAndCommandKeepStateCoherent)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+    EXPECT_EQ(document->revision(), 0u);
+    EXPECT_FALSE(document->isDirty());
+
+    const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId face = body->topology().element(vn::brep::ElementKind::Face, 0u);
+
+    const kit::AssemblyEditResult edited = document->offsetFace(
+      vn::brep::PartId(1u), vn::brep::BodyId(1u), face, 1.0);
+    ASSERT_TRUE(edited.ok) << edited.reason.as_std_str();
+    ASSERT_TRUE(edited.changed);
+    EXPECT_EQ(document->revision(), 1u);
+    EXPECT_TRUE(document->isDirty());
+    EXPECT_TRUE(document->canUndo());
+    EXPECT_EQ(document->faceCount(), 6u);
+    ASSERT_TRUE(document->lastElementTransition().has_value());
+    EXPECT_EQ(document->lastElementTransition()->part, vn::brep::PartId(1u));
+    EXPECT_EQ(document->lastElementTransition()->body, vn::brep::BodyId(1u));
+    EXPECT_FALSE(edited.elements.created().empty());
+
+    const kit::AssemblyEditResult noop = document->offsetFace(
+      vn::brep::PartId(1u), vn::brep::BodyId(1u), document->assembly()->parts()[0]->bodies()[0]->topology().element(
+        vn::brep::ElementKind::Face, 0u), 0.0);
+    EXPECT_TRUE(noop.ok);
+    EXPECT_FALSE(noop.changed);
+    EXPECT_EQ(document->revision(), 1u);
+
+    const kit::AssemblyEditResult unknown = document->offsetFace(
+      vn::brep::PartId(1u), vn::brep::BodyId(1u), vn::brep::ElementId(999999u), 1.0);
+    EXPECT_FALSE(unknown.ok);
+    EXPECT_EQ(document->revision(), 1u);
+    EXPECT_EQ(document->faceCount(), 6u);
+
+    EXPECT_TRUE(document->undo());
+    EXPECT_EQ(document->revision(), 2u);
+    EXPECT_FALSE(document->isDirty());
+    EXPECT_TRUE(document->canRedo());
+    EXPECT_EQ(document->faceCount(), 6u);
+    EXPECT_TRUE(document->redo());
+    EXPECT_EQ(document->revision(), 3u);
+    EXPECT_TRUE(document->isDirty());
+
+    vn::appfw::CommandManager commands(vn::appfw::Application::current());
+    ASSERT_TRUE(commands.registerCommand<ModifyFaceCommand>(vn::String(u8"modify_face")));
+    ASSERT_TRUE(commands.registerCommand<UndoEditCommand>(vn::String(u8"undo_edit")));
+    ASSERT_TRUE(commands.registerCommand<RedoEditCommand>(vn::String(u8"redo_edit")));
+    const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&fixture.window_);
+    ASSERT_EQ(vn::appfw::gui::targetView(target), fixture.view_);
+
+    const auto run_async = [&](const vn::String& name, const vn::appfw::CommandArguments& arguments) {
+        return vn::appfw::MainThreadDispatcher::runToCompletion(commands.executeCommandAsync(name, arguments, target));
+    };
+    const vn::appfw::CommandArguments arguments = vn::appfw::CommandArguments::fromValues(
+      { { vn::String(u8"distance"), vn::appfw::CommandValue(1.0) } });
+    EXPECT_EQ(run_async(vn::String(u8"modify_face"), arguments).status(), vn::appfw::CommandStatus::NotApplicable)
+      << "a distance without a selected face is refused before work";
+
+    const auto address = BrepStudioFixture::firstAddress(*fixture.view_, ElementKind::Face, 1u);
+    ASSERT_TRUE(address.has_value());
+    fixture.view_->selectElement(*address, SelectionMode::Replace);
+    const auto modified = run_async(vn::String(u8"modify_face"), arguments);
+    EXPECT_EQ(modified.status(), vn::appfw::CommandStatus::Success) << modified.message().as_std_str();
+    EXPECT_EQ(document->revision(), 4u);
+    EXPECT_EQ(document->faceCount(), 6u);
+
+    const vn::appfw::CommandArguments zero = vn::appfw::CommandArguments::fromValues(
+      { { vn::String(u8"distance"), vn::appfw::CommandValue(0.0) } });
+    EXPECT_EQ(run_async(vn::String(u8"modify_face"), zero).status(), vn::appfw::CommandStatus::InvalidArguments);
+    EXPECT_EQ(document->revision(), 4u);
+}
+
+TEST(BrepStudioTest, DocumentEditRequestCommitRefusesStaleRevision)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(1));
+    ASSERT_NE(document, nullptr);
+    const vn::sptr<const vn::brep::Body> body = document->assembly()->parts()[0]->bodies()[0];
+    const vn::brep::ElementId face = body->topology().element(vn::brep::ElementKind::Face, 0u);
+
+    const BrepDocument::EditRequest stale_request = document->editRequest();
+    kit::AssemblyEditResult stale_result = kit::deleteFacesInAssembly(
+      *stale_request.assembly, vn::brep::PartId(1u), vn::brep::BodyId(1u),
+      std::span<const vn::brep::ElementId>(&face, 1u), stale_request.options, stale_request.cache);
+    ASSERT_TRUE(stale_result.ok) << stale_result.reason.as_std_str();
+
+    const kit::AssemblyEditResult fresh = document->offsetFace(
+      vn::brep::PartId(1u), vn::brep::BodyId(1u), face, 1.0);
+    ASSERT_TRUE(fresh.ok) << fresh.reason.as_std_str();
+    EXPECT_EQ(document->revision(), 1u);
+    const auto current_source = document->assembly();
+
+    const kit::AssemblyEditResult committed = document->commitEdit(stale_request, std::move(stale_result));
+    EXPECT_FALSE(committed.ok);
+    EXPECT_FALSE(committed.changed);
+    EXPECT_FALSE(committed.reason.empty());
+    EXPECT_EQ(document->revision(), 1u);
+    EXPECT_EQ(document->assembly(), current_source);
+}
+
 TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
 {
     BrepStudioFixture fixture;
@@ -842,8 +947,11 @@ TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
     const vn::appfw::CommandTarget target = vn::appfw::gui::resolveCommandTarget(&fixture.window_);
     ASSERT_EQ(vn::appfw::gui::targetView(target), fixture.view_);
 
-    EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"delete_face"), target).status(),
-              vn::appfw::CommandStatus::NotApplicable);
+    const auto run_delete = [&]() {
+        return vn::appfw::MainThreadDispatcher::runToCompletion(
+          commands.executeCommandAsync(vn::String(u8"delete_face"), target));
+    };
+    EXPECT_EQ(run_delete().status(), vn::appfw::CommandStatus::NotApplicable);
     EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"undo_edit"), target).status(),
               vn::appfw::CommandStatus::NotApplicable);
     EXPECT_EQ(commands.executeCommandAndWait(vn::String(u8"redo_edit"), target).status(),
@@ -856,7 +964,7 @@ TEST(BrepStudioTest, DeleteFaceUndoRedoAndFrameCommandsDriveTheDocumentAndView)
     fixture.view_->selectElement(*face, SelectionMode::Replace);
     ASSERT_EQ(fixture.view_->selection().count(ElementKind::Face), 1u);
 
-    const auto deleted = commands.executeCommandAndWait(vn::String(u8"delete_face"), target);
+    const auto deleted = run_delete();
     EXPECT_EQ(deleted.status(), vn::appfw::CommandStatus::Success) << deleted.message().as_std_str();
     EXPECT_EQ(document->faceCount(), 5u);
     EXPECT_TRUE(document->isDirty());

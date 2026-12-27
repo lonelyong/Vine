@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <optional>
 #include <span>
 #include <vector>
@@ -13,6 +12,8 @@
 
 #include <vine/appfw/CommandArguments.hpp>
 #include <vine/appfw/HostProfile.hpp>
+
+#include <vine/appfw/cli/CliAction.hpp>
 
 VN_APPFW_NS_BEGIN
 
@@ -65,65 +66,18 @@ enum class CliExitCode : int
 };
 
 /**
- * @brief What one standalone product action produced for the process contract.
- *
- * @details
- * - A product action answers in process terms - an exit code and text for each stream - rather than in
- *   `CommandResult` terms: it is a complete job of the front end, not a session command with declared outputs and a
- *   target. The host adds no prefix or wrapping, so an action owns its exact text.
- */
-struct VN_APPFW_API CliProductActionOutcome
-{
-    /// Process exit code the action produced.
-    CliExitCode code = CliExitCode::Success;
-
-    /// Text written to stdout; empty writes nothing.
-    String output;
-
-    /// Text written to stderr; empty writes nothing.
-    String diagnostic;
-};
-
-/**
- * @brief One explicit product action a console front end contributes as a top-level action.
- *
- * @details
- * - An ACTION is a complete standalone job with its own input, output and configuration; the product front end
- *   declares it explicitly, and it orchestrates the product library directly. It is NOT a `Command` registered in `CommandManager`:
- *   commands are session operations, generally based on the open document, and run through `exec` or the REPL.
- * - The product owns the action's arguments and validation; the shared parser carries every token after the action
- *   name to @ref run verbatim and never consults the command registry for it.
- * - Names must not collide with the built-in process-action names, which are matched first; a product action table is
- *   fixed for the process lifetime.
- */
-struct VN_APPFW_API CliProductAction
-{
-    /// First token selecting this action; distinct from the built-in action names.
-    String name;
-
-    /// Usage line shown after the program name, e.g. `convert <input> <output> [options]`.
-    String usage;
-
-    /// One sentence for the action list.
-    String summary;
-
-    /// Executes the action from the tokens after its name, verbatim; must be set.
-    std::function<CliProductActionOutcome(std::span<const String> arguments)> run;
-};
-
-/**
- * @brief The parsed command line: one action, its tokens and the run overrides.
+ * @brief The parsed command line: one action, its arguments and the run overrides.
  *
  * @details
  * - The grammar is `app [process options] <action> [action options] [arguments]`. Process options describe the run
  *   and end at the action; every token after a built-in action is read under that action's own table, so an option at
  *   the wrong level is a usage error instead of a silent no-op.
- * - `Exec` carries its command name and every token after it verbatim into `arguments` (R9); no other layer
- *   re-tokenises them, and dispatch is the only validator of what they mean. A command is a session operation, not a
+ * - `Exec` carries its command name and every token after it verbatim into `arguments`; no other layer re-tokenises
+ *   them, and command dispatch is the only validator of what they mean. A command is a session operation, not a
  *   top-level product action.
- * - `ProductAction` carries its name in `product_action` and every token after the name verbatim in
- *   `product_arguments`; the action owns their grammar and configuration, and no framework action option is parsed
- *   between the name and those tokens.
+ * - `ProductAction` names a declared `CliProductAction` in `product_action`; `product_arguments` holds the canonical
+ *   `CommandArguments` its parameter declaration parsed (typed values, defaults filled). An option-word `--help`/`-h`
+ *   before `--` sets `action_help` and the runner prints the generated action help without invoking the handler.
  * - `--format` names a COMMAND RESULT's document, so it belongs to `Exec` alone; a query prints exactly one document
  *   and `json` asks for it. Keeping the two fields apart is what stops one flag meaning two documents depending on an
  *   earlier token.
@@ -144,8 +98,11 @@ struct VN_APPFW_API CliInvocation
     /// Product action name; `ProductAction` only.
     String product_action;
 
-    /// Tokens after the product action name, verbatim; `ProductAction` only.
-    std::vector<String> product_arguments;
+    /// Canonical typed arguments of the product action; `ProductAction` only.
+    CommandArguments product_arguments;
+
+    /// Whether the product action was asked for its generated help (`--help`/`-h` before `--`); `ProductAction` only.
+    bool action_help = false;
 
     /// Document format an `Exec` run asks for (`--format`, or `--json` as its alias); empty = the host's human text.
     ///
@@ -217,7 +174,9 @@ struct VN_APPFW_API CliInvocation
  * @brief The outcome of parsing one command line.
  *
  * @details
- * - An invalid line carries the diagnostic to print on stderr; the caller prints it with the usage hint and exits 2.
+ * - An invalid line carries the diagnostic to print on stderr; a declared-action argument error already names the
+ *   action and its generated usage, while other errors get the process-usage hint from the runner. The caller prints
+ *   the diagnostic and exits 2.
  * - The invocation is only meaningful when ok is true.
  */
 struct CliParseResult
@@ -230,6 +189,12 @@ struct CliParseResult
 
     /// Human-readable diagnostic; empty when ok is true.
     String error;
+
+    /// Generated usage for a declared action's argument error; empty for other parse errors.
+    ///
+    /// The runner renders this with the error through the same result channel a handler's
+    /// `InvalidArguments` uses; a generic process usage error gets the process help hint instead.
+    String usage;
 };
 
 /**
@@ -237,9 +202,10 @@ struct CliParseResult
  *
  * @details
  * - This is the pure entry point; the argv overload converts and delegates, so the grammar has one implementation.
- * - Product actions are supplied explicitly by the front end: a first token matching one selects `ProductAction` and
- *   every token after its name is carried verbatim into `product_arguments`. No `CommandManager` name is consulted
- *   here, so a session command cannot become an action implicitly.
+ * - Product actions are supplied explicitly by the front end and validated first: a first token matching one selects
+ *   `ProductAction`, and the tokens after its name are read through the action's declared `CommandParameterSet` grammar
+ *   into canonical `product_arguments` (or action help when an option-word `--help`/`-h` appears before `--`). No
+ *   `CommandManager` name is consulted here, so a session command cannot become an action implicitly.
  * - Tokens are not re-tokenised: `--` ends process options, inside `exec` it also ends action options, and
  *   everything after a command name is carried into CommandArguments as-is.
  *
@@ -295,8 +261,9 @@ VN_APPFW_API String cliVersionJson(const AppInfo& info);
  * @details
  * - Both forms are generated from the same action table the parser reads, so an action's name, usage line, accepted
  *   options and summary cannot drift from the text a user is shown.
- * - The product actions passed by the front end join the action list and answer their own `help <name>` block; the
- *   shared help states that they are standalone jobs while commands run through `exec`.
+ * - The product actions passed by the front end join the action list and answer their own `help <name>` block; their
+ *   usage, argument/option rows and output rows are generated from their declarations, and the shared help states
+ *   that they are standalone jobs while commands run through `exec`.
  * - The text is a process contract read by scripts as much as by people: it names every action, every process option,
  *   where `--` is legal, and every exit code.
  *

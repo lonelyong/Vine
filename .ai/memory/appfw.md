@@ -158,35 +158,63 @@
 - Shared identity lives in `src/apps/common` (`apps::productConfig()`, `apps::buildFacts()`, `apps::buildKind()`,
   `apps::crashIdentityLine()`); it links into both products and takes the version from `PROJECT_VERSION`.
   `main` supplies only display name, product id, description, splash and the `Render` bit, then calls
-  `apps::runGuiFrontEnd()` or `apps::runCliFrontEnd()`. The console boot (`--version` / `--help` before a host, crash
-  identity, log level, exit codes) is `runCliFrontEnd()`; do not copy it back into a `main`.
+  `apps::runGuiFrontEnd()` or `apps::runCliFrontEnd()`. The console boot is `appfw::runCliFrontEnd()` (called by the
+  product wrapper `apps::runCliFrontEnd()` with a crash-identity hook): it owns table validation, `--version` / `--help` /
+  product-action help before a host, declared product actions, console logging, streams, exceptions and exit codes; do not
+  copy it back into a `main` (`appfw-cli.md` 2.6).
 - The crash report and the GUI log are named after the **product id** (`<product-id>_crash.log`,
   `<data>/logs/<product-id>.log`), so the two front ends of one product never overwrite each other.
 - Product identity/design contract: `../design/apps-product-template.md` (MeshStudio is the reference).
 - Plugin targets are `vn_plugin_<short_name>` (`vn_add_plugin()` returns it) and the module file keeps `<short_name>`;
   `ninja meshstudio` therefore builds `bin/meshstudio`, and `ninja vn_plugin_meshstudio` builds the plugin. (Before
   2026-12-02 the target was the short name, so ninja's output alias shadowed it - `apps-product-template.md` 2.10.)
-- `CliApplication` serves its intent in `started()` (not `startup()`: the boot's progress sink is a foreground host and
-  commands are refused while it is current). The `version` / `help` ACTIONS are answered in `runCliFrontEnd()` before
-  any `Application`; `-v`, `--version`, `-h` and `--help` are refused with the action they now name.
+- `CliApplication` serves HOST actions in `started()` (not `startup()`: the boot's progress sink is a foreground host
+  and commands are refused while it is current). The `version` / `help` / product-action pre-boot answers belong to
+  `appfw::runCliFrontEnd()` before any `Application`; a directly constructed `CliApplication` with one refuses it as a
+  usage error (exit 2). `-v`, `--version`, `-h` and `--help` are refused with the action they now name.
 - Actions vs commands: a top-level CLI action is built-in (`exec`, `list-commands`, `list-plugins`, `repl`, `version`,
-  `help`) or an explicit `CliProductAction` declared by the product front end and passed to `apps::runCliFrontEnd()`
-  (`brepstudio-cli convert` / `meshstudio-cli convert`). Product actions run before `Application`, plugins, config or
-  QCoreApplication, receive every token after their name verbatim and own their validation/result text; they are NOT
-  `CommandManager` commands. Commands are session operations based on the open document/view and run only through
-  `exec`/REPL; a bare command name is an unknown action. Commands were removed from product plugins:
-  `BrepConvertCommand` and `meshstudio::ConvertCommand` no longer exist; each product's explicit table lives in
-  `src/apps/<id>/cli/CliActions.cpp`. `help`/`help <action>` cover built-in and declared product actions.
-- Parser and help/version text: `sdk/vine/appfw/cli/CliOptions.hpp`; host leaf: `CliApplication.hpp` / `CliAppBuilder.hpp`;
-  listings: private `src/cli/CliListing.hpp` (words from `CommandDocumentVocabulary.hpp` and `PluginManager.hpp`, one TU
-  per medium: `CliListingText.cpp` / `CliListingJson.cpp`); one run's result: `CliResult.hpp`; the REPL is the host
-  command `repl`.
-- Exit codes: 0 success, 1 failed, 2 usage, 3 not applicable, 130 cancelled. Config defaults to `ReadOnly`;
+  `help`) or an explicit `CliProductAction` declared by the product front end and passed to `runCliFrontEnd()`
+  (`brepstudio-cli convert` / `meshstudio-cli convert`). `CliProductAction` owns `name`, required `summary`,
+  `description`, `parameters` (`CommandParameterSet`), `outputs` (`CommandOutput`) and typed `run(context, arguments)`.
+  `cliActionTableProblem()` validates the table before pre-boot answers (process setup failure `Failed` 1; names exact
+  lookup, case-insensitive collision refusal against built-ins/siblings; summary/run/parameter/output checks); the parser
+  also applies it. Product actions run before `Application`, plugins, config or QCoreApplication; the shared grammar
+  parses their tokens into canonical `CommandArguments` (empty parameters = no arguments; multiple sets follow
+  `selectParameterSet`), help/usage is generated, and handlers return `CliActionResult` (`CommandResult`). An option-word
+  `--help` / `-h` before `--` prints generated action help without running the handler; option values and tokens after `--`
+  are data; commands keep first-token `--help`. They are NOT `CommandManager` commands. Commands are session operations
+  based on the open document/view and run only through `exec`/REPL; a bare command name is an unknown action. Commands
+  were removed from product plugins: `BrepConvertCommand` and `meshstudio::ConvertCommand` no longer exist; each
+  product's declared table lives in `src/apps/<id>/cli/CliActions.cpp` (Brep/Mesh `convert` declares positional
+  input/output, format/encoding choices and Mesh's simplify range/normals, outputs `output`/`format`; handlers check
+  `context.isCancelled()` after kit calls). `help`/`help <action>` cover built-in and declared product actions.
+- Parser/help/version/action/runner SDK: `sdk/vine/appfw/cli/CliAction.hpp` (`CliProductAction`, `CliActionContext`,
+  `CliActionResult`, `CliProductActionRunner`, `cliActionTableProblem`), `CliFrontEnd.hpp` (`CliProcessHooks`,
+  `runCliFrontEnd`), `CliOptions.hpp` (`CliInvocation` with canonical `product_arguments` / `action_help`, `CliParseResult`
+  with `usage`, `parseCliInvocation`, `cliHelpText`), `CliApplication.hpp` / `CliAppBuilder.hpp`. Implementation:
+  `src/cli/CliOptions.cpp` (private `ProcessOptionSpec` table drives parser + help; nonrepeatable options refuse a second
+  spelling, `--skip-plugin`/flags repeatable; `--on-quit wait` and `--on-quit=wait` both work), `CliFrontEnd.cpp`,
+  `CliProcess.{hpp,cpp}`, `TerminalColumns.{hpp,cpp}`, `CliResult.{hpp,cpp}`, `CliListing.hpp` (`CliListingText.cpp` /
+  `CliListingJson.cpp`), `CliSignalSource.{hpp,cpp}`, `CliActionStopWatcher.{hpp,cpp}`, `CliStopWatcher.{hpp,cpp}`,
+  `CliReplCommand.cpp`. `parseCliInvocation` returns `CliParseResult::error` bare for action arg errors plus
+  `CliParseResult::usage`; shared `detail::validateInvocation()` in `CommandGrammar` returns canonical args + bare
+  `problem` (callers append their usage); shared `detail::outputDeclarationProblem()` / `detail::outputsProblem()` check
+  action/command output shapes; one `detail::cliWrite*` / `cliExitCodeFor()` / `cliProgramName()` implementation. The
+  command listing and command result share `kCommandDocumentSchema`; the plugin listing has its own schema `1`; version
+  has no schema. The REPL is the host command `repl`.
+- Exit codes: 0 success, 1 failed, 2 usage, 3 not applicable, 130 cancelled, 143 terminated (signal-derived; not a
+  `CommandStatus`). `detail::cliPrintResult` renders command/declared-action results (success stdout, non-success stderr;
+  action `InvalidArguments` gets generated usage and an action-neutral fallback sentence; parse-time action argument
+  errors use the same path). `detail::terminalColumns()` owns the TTY/COLUMNS/80 width query shared by CLI/runner; the
+  GUI asks `ConsolePanel::columns()`. Config defaults to `ReadOnly`;
   `--save-config` is the only opt-in. `--json` is a query OR a command result: one document on stdout, human text
   switched OFF (`ConsoleUserIO::setResultEnabled(false)`), so the document is the run's only output - a command that
   answers in prose answers a format run with its status only; refused for the REPL and the `help` action.
-- Log levels: the sink is installed BEFORE `createCliApplication()` (`Application::initialize()` logs the language
-  decision); the one-shot default is `Warn`, `--verbose` = `Info`, `--debug` = `Debug`, `--quiet` = `Error`.
+- Log levels: `appfw::runCliFrontEnd()` installs the console sink/level before a product action or
+  `createCliApplication()` (`Application::initialize()` logs the language decision); the one-shot default is `Warn`,
+  `--verbose` = `Info`, `--debug` = `Debug`, `--quiet` = `Error`. Product actions accept no process option and use the
+  default; pre-boot answers/parse errors/table failures install no logging or crash hook. `CliProcessHooks::prepare`
+  supplies product crash identity only and must not read config/create data dir/Application.
 - Help is generated: `commandHelpText()` = usage + description + `arguments:` / `options:` / `outputs:`. `help <command>`
   lives on the NAME entry (`executeNamedCommand`) and answers the same text as `<command> --help` / `-h`, without
   instantiating. An unknown name is `InvalidArguments` (exit 2), not `Failed`.
@@ -203,9 +231,9 @@
   **serializer** (`ICommandOutputSerializer::serialize()`); the human text is the **renderer** (`commandResultText`).
   No `formatter` spelling exists - json/xml are documents, not layouts.
 - **The medium states the width** (2.25): `commandResultText(result, declared, columns)` and
-  `cliPluginListText(..., columns)`; the CLI asks `ConsoleUserIO::terminalColumns()` (`TIOCGWINSZ` /
-  `GetConsoleScreenBufferInfo` on stdout then stderr, then `COLUMNS`, then the documented 80), the GUI asks
-  `ConsolePanel::columns()` (fixed font advance over the viewport). `src/TextTable.hpp/.cpp` owns the table: the first
+  `cliPluginListText(..., columns)`; `detail::terminalColumns()` (`TIOCGWINSZ` / `GetConsoleScreenBufferInfo` on stdout
+  then stderr, then `COLUMNS`, then 80) is shared by `ConsoleUserIO::terminalColumns()` and the pre-host runner; the GUI
+  asks `ConsolePanel::columns()` (fixed font advance over the viewport). `src/TextTable.hpp/.cpp` owns the table: the first
   eligible column is the row identity and always stays, later columns join while they fit the budget, the rest print as
   `field: value` under the row, the last column is unpadded, and prose lines are never wrapped by us.
 - `CommandInfo::outputs` and `commandOutputs()` cache the result declaration; `commandOutputsForLine()` answers it for
@@ -217,19 +245,15 @@
   `CommandDocumentVocabulary.hpp`); `pluginStateName()` / `pluginDomainName()` / `pluginScopeName()` are the plugin
   model's.
 - `--no-plugins` conflicts with `--plugins` / `--plugin-dir`; a list query rejects `--save-config`.
-- Tests: `tests/test_cli` (parser, formatting, in-process host against the real plugin tree) plus the
-  `vntest_cli_version` / `vntest_cli_list_commands` / `vntest_cli_product_plugin` CTest smokes.
+- Tests: `tests/test_cli` (`CliOptionsTest`, `CliActionTest` table/grammar/help, `CliFrontEndTest` runner/result/
+  hook/context/SIGINT/progress, `CliListingTest`, `CliResultTest`, formatting and in-process host against the real plugin
+  tree) plus the `vntest_cli_*` / `meshstudio_cli_*` / `brepstudio_cli_*` CTest smokes.
 - Trap: a command dispatched from `startup()` is refused by the serialization gate (exit 2 if the host maps it to
   usage, no output); serve from `started()`. See `appfw-startup-phases.md` §6.4 / `appfw-app-hosts.md` §6.21.
-- SIGINT (F8, implemented): `CliSigintWatcher` (private `src/cli`) installs a POSIX handler that writes one byte to a
-  process-wide self-pipe, or a Windows console-control handler that sets an event; a `QSocketNotifier` /
-  `QWinEventNotifier` on the application thread runs the callback once: `commandManager()->cancelAll()`,
-  `userIO()->cancelPendingInput()` (a REPL read holds no token), then `exit(130)`. The handler does nothing else; the
-  watcher restores the previous disposition on destruction. `vntest_cli_sigint` (POSIX only) runs `test_wait` from
-  `test_plugin`, which sleeps with its stop token and prints started/cancelled.
-- Quit policy (F7, implemented 2026-12-06): the SIGINT watcher is now `CliStopWatcher` (both signals, one delivery
-  per request) and the answer is `QuitPolicy` - `CancelWork` (default: cancel + 130/143) or `WaitForWork` (let the
-  work finish, exit with its own code; a second request escalates). CLI: `--on-quit=cancel|wait`, product default
+- Signals (F8 / `appfw-cli.md` 2.7): `CliSignalSource` (private `src/cli`) installs the one POSIX self-pipe handler / Windows console-control handler and owns the wait primitive; the host `CliStopWatcher` uses `QSocketNotifier` / `QWinEventNotifier` on the application thread to cancelAll/cancelPendingInput/exit 130; the pre-host `CliActionStopWatcher` runs a watcher thread over the same source and requests stop on the action's shared `std::stop_source`. A pre-host action gets `CliActionContext{program, stop_token, OperationProgress(&host)}` with `ProgressHost` foreground and `ConsoleProgressReporter` writing stderr; first signal requests cooperative stop, second exits immediately 130/143; watcher joins/restores dispositions before the runner renders result/exit. `CliFrontEndTest.ProductActionObservesSigint` and `ActionProgressIsReportedOnStderr` cover it; `vntest_cli_sigint` covers the host path.
+- Quit policy (F7, implemented 2026-12-06): the host watcher `CliStopWatcher` delivers both signals per request and the
+  answer is `QuitPolicy` - `CancelWork` (default: cancel + 130/143) or `WaitForWork` (let the work finish, exit with its
+  own code; a second request escalates). CLI: `--on-quit cancel|wait` or `--on-quit=cancel|wait`, product default
   `AppConfig::quit_policy`. A REPL parked on its own prompt is released by a wait stop; a command's read is not.
   `vntest_cli_stop_policies` covers wait, escalation and SIGTERM. `DocumentManager::close()` now returns
   `CloseResult{closed, refusal(Gate|Document|Question|NotOpen), reason}`, `Window` has a close gate, `CommandExecutionContext` has

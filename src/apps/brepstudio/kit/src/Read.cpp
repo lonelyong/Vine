@@ -61,10 +61,9 @@ BrepFileReadResult readBrepFile(const std::filesystem::path& file_path, const vn
             return result;
         }
 
-        vn::progress::ProgressScope projection_stage(scope.next(1.0 - kReadShare), {}, 1.0);
-        vn::sptr<vn::brep::TessellatedAssembly> projected = vn::brep::tessellateToAssembly(*assembly, options);
+        vn::sptr<vn::brep::TessellatedAssembly> projected =
+          vn::brep::tessellateToAssembly(*assembly, options, nullptr, scope.next(1.0 - kReadShare));
         loader.clearCache();
-        projection_stage.complete();
         if (scope.isCancelled()) {
             result.reason = vn::String::fromUtf8("the operation was cancelled");
             return result;
