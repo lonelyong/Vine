@@ -492,6 +492,49 @@ TEST(SceneBuildTest, EachLeafCarriesTheModelNodeAndEntryItDraws)
     EXPECT_EQ(twice.leaf_entries[1].entry, 0U);
 }
 
+TEST(SceneBuildTest, FilteredBuildKeepsTheTreeAndAllocatesOnlyIncludedEntries)
+{
+    Model       model;
+    Model::Node root;
+    root.name     = u8"assembly";
+    root.children = { 1U };
+    Model::Node part;
+    part.name   = u8"part";
+    part.meshes = { 0U, 1U, 2U };
+    model.setNodes({ root, part });
+    model.setRoot(0U);
+    std::vector<Model::Entry> entries;
+    for (const char8_t* name : { u8"first", u8"second", u8"third" }) {
+        Model::Entry entry;
+        entry.mesh = makeTriangle(name);
+        entries.push_back(entry);
+    }
+    model.setMeshes(entries);
+
+    const std::uint32_t included[] = { 2U, 0U, 99U };
+    const vn::graphics::SceneBuild scene = sceneFromModel(model, included);
+    ASSERT_NE(scene.root, nullptr);
+    ASSERT_EQ(scene.nodes.size(), 2U);
+    ASSERT_NE(scene.nodes[1], nullptr);
+    EXPECT_EQ(scene.nodes[1]->name(), vn::String(u8"part"));
+    ASSERT_EQ(scene.leaves.size(), 2U);
+    ASSERT_EQ(scene.leaf_entries.size(), 2U);
+    EXPECT_EQ(scene.geometries, 2U);
+    EXPECT_EQ(scene.skipped_meshes, 0U) << "an entry outside the filter is not a malformed reference";
+    EXPECT_EQ(scene.leaf_entries[0].node, 1U);
+    EXPECT_EQ(scene.leaf_entries[0].entry, 0U);
+    EXPECT_EQ(scene.leaf_entries[1].entry, 2U);
+    EXPECT_EQ(scene.leaves[0]->name(), vn::String(u8"first"));
+    EXPECT_EQ(scene.leaves[1]->name(), vn::String(u8"third"));
+
+    const vn::graphics::SceneBuild none = sceneFromModel(model, std::span<const std::uint32_t>{});
+    ASSERT_NE(none.root, nullptr);
+    EXPECT_EQ(none.geometries, 0U);
+    EXPECT_TRUE(none.leaves.empty());
+    EXPECT_TRUE(none.leaf_entries.empty());
+    EXPECT_EQ(none.nodes[1]->name(), vn::String(u8"part"));
+}
+
 TEST(SceneBuildTest, ABrepProjectionBecomesChunkedOrdinaryGeometryLeaves)
 {
     if (!vn::brep::hasBackend()) {

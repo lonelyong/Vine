@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -559,6 +560,47 @@ TEST(BrepStudioTest, DisplayMapStoresOwnerPerPlacementAndStableElementPerRange)
     }
     EXPECT_EQ(face_ranges, 6u);
     EXPECT_EQ(edge_ranges, 12u);
+}
+
+TEST(BrepStudioTest, DisplayMapSharesOneRangeTablePerBodyEntryAcrossOccurrences)
+{
+    BrepStudioFixture fixture;
+    BrepDocument* document = fixture.open(makeBoxScene(2));
+    ASSERT_NE(document, nullptr);
+    ASSERT_NE(fixture.view_, nullptr);
+
+    const BrepDisplayMap& map = fixture.view_->displayMap();
+    std::map<std::pair<std::uint32_t, ElementKind>, const BrepDisplayRange*> first_range;
+    std::size_t shared_entries = 0u;
+    for (std::uint32_t placement = 0u; placement < map.placements().size(); ++placement) {
+        const BrepDisplayPlacement& row = map.placements()[placement];
+        const std::span<const BrepDisplayRange> ranges = map.placementRanges(placement);
+        ASSERT_FALSE(ranges.empty());
+        const auto key = std::make_pair(row.entry, row.kind);
+        const auto found = first_range.find(key);
+        if (found == first_range.end()) {
+            first_range.emplace(key, ranges.data());
+        }
+        else {
+            EXPECT_EQ(found->second, ranges.data())
+              << "the same body entry's ranges are one shared table, not copied per occurrence";
+            ++shared_entries;
+        }
+    }
+    EXPECT_GT(shared_entries, 0u);
+
+    // Address lookup still returns both occurrence-specific placements and their owners.
+    const std::uint32_t face_placement = 0u;
+    const BrepDisplayPlacement& face_row = map.placements()[face_placement];
+    const std::span<const BrepDisplayRange> ranges = map.placementRanges(face_placement);
+    ASSERT_FALSE(ranges.empty());
+    const std::optional<ElementAddress> address = map.addressAt(face_placement, 0u);
+    ASSERT_TRUE(address.has_value());
+    const std::vector<std::uint32_t> same_address = map.placementsOf(*address);
+    EXPECT_EQ(same_address, std::vector<std::uint32_t>{ face_placement })
+      << "an occurrence-qualified address names only that occurrence's placement";
+    EXPECT_EQ(address->owner, face_row.owner);
+    EXPECT_NE(face_row.owner.occurrence, vn::brep::OccurrencePath{});
 }
 
 TEST(BrepStudioTest, SelectionModesAndModifiersApplyReplaceAddToggleRemove)

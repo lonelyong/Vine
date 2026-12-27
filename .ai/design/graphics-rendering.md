@@ -158,7 +158,9 @@ unchanged.
 | `ModelScene` / `ModelScene.hpp` / `ModelScene.cpp` / `ModelSceneTest` | `SceneBuild` / `SceneBuild.hpp` / `SceneBuild.cpp` / `SceneBuildTest` | the RESULT of `sceneFromModel()`: a node tree plus the conversion's counts, which the caller attaches to a scene of its choosing - the old name read as "the model's scene" | `BC-35` <!-- drift-ok --> |
 
 - What it is: names only. The three `DepthPolicy` values keep their meaning, `sceneFromModel()` keeps its name, and
-  `SceneBuild` keeps its four members (`root`, `geometries`, `skipped_meshes`, `skipped_nodes`).
+  `SceneBuild` keeps its conversion counts (`root`, `geometries`, `skipped_meshes`, `skipped_nodes`); later additive
+  members (`nodes`, `leaf_entries`, `leaves`) and the entry-filtered `sceneFromModel()` overload are separate
+  contracts (`brep-display.md` 2.5).
 - Why: the trigger was "the next batch that touches either type for another reason" (a word sweep alone has no witness,
   `G8`); it was taken on an explicit go because a reader hits `DepthMode` beside `DepthState` and `ModelScene` meaning
   "not a scene" and has to re-learn both - the mixture the names create is the witness.

@@ -5,6 +5,7 @@
 #include <vector>
 
 #include <vine/Buffer.hpp>
+#include <vine/math/Transform3.hpp>
 #include <vine/math/Vector2.hpp>
 #include <vine/math/Vector3.hpp>
 
@@ -315,6 +316,51 @@ TEST(PickerTest, ALinePickReturnsTheSegmentOrdinalWithinPixelTolerance)
     // Hidden geometry is not picked, exactly as the triangle query.
     root->setVisible(false);
     EXPECT_FALSE(picker.pickLine(centreX(800), centreY(800), 4.0).hit);
+}
+
+TEST(PickerTest, ALinePickHonorsConformalAndNonUniformPlacements)
+{
+    auto lines = makeLines({ -0.5f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f }, { 0u, 1u }, u8"local");
+
+    // Uniform scale + rotation + translation: local x in [-0.5, 0.5] becomes world y in [0, 2] at x = 2, z = 5.
+    const vn::math::Mat4d conformal = vn::math::translate(2.0, 1.0, 5.0) *
+                                         vn::math::rotate(vn::math::Vec3d(0.0, 0.0, 1.0), vn::math::PI_HALF) *
+                                         vn::math::scale(2.0);
+    const vn::graphics::LinePickTolerance tolerance{ 0.0, 0.05 };
+    const vn::geom::spatial::Rayd          ray(vn::math::Point3d(2.0, 1.0, 10.0),
+                                                vn::math::Vec3d(0.0, 0.0, -1.0));
+    const vn::graphics::LineIntersectionResult conformal_hit =
+      vn::graphics::RayIntersection::intersectLine(ray, lines, conformal, tolerance);
+    ASSERT_TRUE(conformal_hit.hit);
+    EXPECT_EQ(conformal_hit.segmentIndex, 0u);
+    EXPECT_NEAR(conformal_hit.point.x, 2.0, 1e-6);
+    EXPECT_NEAR(conformal_hit.point.y, 1.0, 1e-6);
+    EXPECT_NEAR(conformal_hit.point.z, 5.0, 1e-6);
+    EXPECT_NEAR(conformal_hit.distance, 5.0, 1e-6);
+
+    // Exactly on the tolerance boundary of the conformal path, and outside it.
+    const vn::geom::spatial::Rayd near_ray(vn::math::Point3d(2.04, 1.0, 10.0),
+                                           vn::math::Vec3d(0.0, 0.0, -1.0));
+    EXPECT_TRUE(vn::graphics::RayIntersection::intersectLine(near_ray, lines, conformal, tolerance).hit);
+    const vn::geom::spatial::Rayd far_ray(vn::math::Point3d(2.1, 1.0, 10.0),
+                                          vn::math::Vec3d(0.0, 0.0, -1.0));
+    EXPECT_FALSE(vn::graphics::RayIntersection::intersectLine(far_ray, lines, conformal, tolerance).hit);
+
+    // Non-uniform scale uses the exact world-space fallback and still reports the same point/ordinal.
+    const vn::math::Mat4d stretched =
+      vn::math::translate(0.0, 2.0, 0.0) * vn::math::scale(3.0, 1.0, 1.0);
+    const vn::geom::spatial::Rayd stretched_ray(vn::math::Point3d(0.75, 2.0, 10.0),
+                                                vn::math::Vec3d(0.0, 0.0, -1.0));
+    const vn::graphics::LineIntersectionResult stretched_hit =
+      vn::graphics::RayIntersection::intersectLine(stretched_ray, lines, stretched, tolerance);
+    ASSERT_TRUE(stretched_hit.hit);
+    EXPECT_NEAR(stretched_hit.point.x, 0.75, 1e-6);
+    EXPECT_NEAR(stretched_hit.point.y, 2.0, 1e-6);
+    EXPECT_NEAR(stretched_hit.distance, 10.0, 1e-6);
+
+    // A singular placement has no volume to intersect, matching the triangle query's contract.
+    const vn::math::Mat4d singular = vn::math::scale(0.0, 1.0, 1.0);
+    EXPECT_FALSE(vn::graphics::RayIntersection::intersectLine(ray, lines, singular, tolerance).hit);
 }
 
 TEST(PickerTest, ALinePickSupportsLineStripsAndIgnoresTrianglePrimitives)

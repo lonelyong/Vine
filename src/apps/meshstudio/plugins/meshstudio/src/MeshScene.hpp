@@ -12,7 +12,6 @@
 #include <vine/Colorf.hpp>
 #include <vine/Ptr.hpp>
 #include <vine/graphics/Geometry.hpp>
-#include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/MaterialBinding.hpp>
 #include <vine/graphics/Node.hpp>
@@ -146,12 +145,9 @@ class MeshScene {
     /// Ensures the shared default material exists.
     void ensureMaterial();
 
-    /// Applies @p shared to every material-less geometry leaf under @p node.
-    static void applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared);
-
-    /// Collects the geometry leaves under @p node in creation order.
-    static void collectLeaves(const vn::sptr<vn::graphics::Node>& node,
-                              std::vector<vn::sptr<vn::graphics::Geometry>>& out);
+    /// Applies @p shared to every material-less geometry leaf in @p leaves.
+    static void applyDefaultMaterials(std::span<const vn::sptr<vn::graphics::Geometry>> leaves,
+                                      const vn::sptr<vn::graphics::Material>& shared);
 
     vn::sptr<vn::graphics::Node>                  root_;
     std::vector<vn::sptr<vn::graphics::Node>>     nodes_;
@@ -170,38 +166,12 @@ inline void MeshScene::ensureMaterial()
     }
 }
 
-inline void MeshScene::applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared)
+inline void MeshScene::applyDefaultMaterials(const std::span<const vn::sptr<vn::graphics::Geometry>> leaves,
+                                             const vn::sptr<vn::graphics::Material>& shared)
 {
-    if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(&node)) {
-        if (geometry->material().empty()) {
+    for (const vn::sptr<vn::graphics::Geometry>& geometry : leaves) {
+        if (geometry != nullptr && geometry->material().empty()) {
             geometry->setMaterial(vn::graphics::MaterialBinding(shared));
-        }
-        return;
-    }
-    if (auto* group = dynamic_cast<vn::graphics::Group*>(&node)) {
-        for (const auto& child : group->children()) {
-            if (child != nullptr) {
-                applyDefaultMaterials(*child, shared);
-            }
-        }
-    }
-}
-
-inline void MeshScene::collectLeaves(const vn::sptr<vn::graphics::Node>& node,
-                                     std::vector<vn::sptr<vn::graphics::Geometry>>& out)
-{
-    if (node == nullptr) {
-        return;
-    }
-    if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(node); geometry != nullptr) {
-        out.push_back(geometry);
-        return;
-    }
-    if (const auto* group = dynamic_cast<const vn::graphics::Group*>(node.get())) {
-        for (const auto& child : group->children()) {
-            if (child != nullptr) {
-                collectLeaves(child, out);
-            }
         }
     }
 }
@@ -231,17 +201,15 @@ inline void MeshScene::build(const vn::models::Model& model)
     }
 
     ensureMaterial();
-    applyDefaultMaterials(*build.root, default_material_);
+    applyDefaultMaterials(build.leaves, default_material_);
 
-    std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
-    collectLeaves(build.root, leaves);
-    const std::size_t row_count = std::min(leaves.size(), build.leaf_entries.size());
+    const std::size_t row_count = std::min(build.leaves.size(), build.leaf_entries.size());
     placements_.reserve(row_count);
     placement_index_.reserve(row_count);
     for (std::size_t row = 0u; row < row_count; ++row) {
         const vn::graphics::SceneBuild::LeafEntry& leaf = build.leaf_entries[row];
         MeshPlacement placement;
-        placement.geometry = std::move(leaves[row]);
+        placement.geometry = build.leaves[row];
         placement.node     = leaf.node;
         placement.entry    = leaf.entry;
         placement_index_.emplace(placement.geometry.get(), placements_.size());

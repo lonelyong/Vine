@@ -16,7 +16,6 @@
 #include <vine/brep/Tessellation.hpp>
 #include <vine/brep/Topology.hpp>
 #include <vine/graphics/Geometry.hpp>
-#include <vine/graphics/Group.hpp>
 #include <vine/graphics/Material.hpp>
 #include <vine/graphics/MaterialBinding.hpp>
 #include <vine/graphics/Node.hpp>
@@ -34,8 +33,9 @@ namespace brepstudio
  *
  * @details
  * - Partitioning mirrors the generic face/edge display policy: face entries go to the opaque main scene and line
- *   entries go to the forward-only transparent edge scene, both converted by `graphics::sceneFromModel()` from
- *   filtered model values that share the source node table transforms and entry mesh buffers.
+ *   entries go to the forward-only transparent edge scene, both converted by `graphics::sceneFromModel(model,
+ *   included_entries)` over the one source model, sharing its node table transforms and entry mesh buffers without
+ *   copying the model or cloning its node structure.
  * - Placements record `(node, entry, kind)` per built geometry leaf and feed `BrepDisplayMap`, which adds the source
  *   element addresses (occurrence path, `PartId`/`BodyId`, kind, `ElementId`) through the assembly topology sidecar.
  * - The class owns scene roots, node tables, placements and the display map only; installing roots into the view,
@@ -143,19 +143,12 @@ class BrepScene {
     [[nodiscard]] vn::sptr<vn::graphics::Node> nodeForFrame(std::uint32_t index) const;
 
   private:
-    struct Partition {
-        vn::graphics::SceneBuild    build;
-        std::vector<std::uint32_t>  subentry_to_original;
-    };
-
     /// Ensures the shared face and edge base materials exist.
     void ensureMaterials();
 
-    /// Applies @p shared to every material-less geometry leaf under @p node.
-    static void applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared);
-
-    /// Partitions the model's entries into face or edge entries and builds scene leaves.
-    static Partition buildPartition(const vn::models::Model& model, bool want_edges);
+    /// Applies @p shared to every material-less geometry leaf in @p leaves.
+    static void applyDefaultMaterials(std::span<const vn::sptr<vn::graphics::Geometry>> leaves,
+                                      const vn::sptr<vn::graphics::Material>& shared);
 
     vn::sptr<vn::graphics::Node>              main_root_;
     vn::sptr<vn::graphics::Node>              edge_root_;
@@ -182,67 +175,14 @@ inline void BrepScene::ensureMaterials()
     }
 }
 
-inline void BrepScene::applyDefaultMaterials(vn::graphics::Node& node, const vn::sptr<vn::graphics::Material>& shared)
+inline void BrepScene::applyDefaultMaterials(const std::span<const vn::sptr<vn::graphics::Geometry>> leaves,
+                                             const vn::sptr<vn::graphics::Material>& shared)
 {
-    if (auto* geometry = dynamic_cast<vn::graphics::Geometry*>(&node)) {
-        if (geometry->material().empty()) {
+    for (const vn::sptr<vn::graphics::Geometry>& geometry : leaves) {
+        if (geometry != nullptr && geometry->material().empty()) {
             geometry->setMaterial(vn::graphics::MaterialBinding(shared));
         }
-        return;
     }
-    if (auto* group = dynamic_cast<vn::graphics::Group*>(&node)) {
-        for (const auto& child : group->children()) {
-            if (child != nullptr) {
-                applyDefaultMaterials(*child, shared);
-            }
-        }
-    }
-}
-
-inline BrepScene::Partition BrepScene::buildPartition(const vn::models::Model& model, const bool want_edges)
-{
-    Partition partition;
-    if (model.nodes().empty() || model.root() >= model.nodes().size()) {
-        return partition;
-    }
-
-    vn::models::Model subset;
-    std::vector<std::uint32_t> original_to_sub(model.meshes().size(), 0xFFFFFFFFu);
-    std::vector<vn::models::Model::Entry> entries;
-    entries.reserve(model.meshes().size());
-    for (std::size_t entry_index = 0u; entry_index < model.meshes().size(); ++entry_index) {
-        const vn::models::Model::Entry& entry = model.meshes()[entry_index];
-        if (entry.mesh == nullptr) {
-            continue;
-        }
-        const bool is_line = entry.mesh->shapeType() == vn::models::ShapeType::LineMesh;
-        if (is_line != want_edges) {
-            continue;
-        }
-        original_to_sub[entry_index] = static_cast<std::uint32_t>(entries.size());
-        partition.subentry_to_original.push_back(static_cast<std::uint32_t>(entry_index));
-        entries.push_back(entry);
-    }
-    if (entries.empty()) {
-        return partition;
-    }
-
-    std::vector<vn::models::Model::Node> nodes = model.nodes();
-    for (vn::models::Model::Node& node : nodes) {
-        std::vector<std::uint32_t> filtered;
-        filtered.reserve(node.meshes.size());
-        for (const std::uint32_t entry_index : node.meshes) {
-            if (entry_index < original_to_sub.size() && original_to_sub[entry_index] != 0xFFFFFFFFu) {
-                filtered.push_back(original_to_sub[entry_index]);
-            }
-        }
-        node.meshes = std::move(filtered);
-    }
-    subset.setRoot(model.root());
-    subset.setNodes(std::move(nodes));
-    subset.setMeshes(std::move(entries));
-    partition.build = vn::graphics::sceneFromModel(subset);
-    return partition;
 }
 
 inline void BrepScene::clear()
@@ -265,48 +205,47 @@ inline void BrepScene::build(vn::sptr<const vn::brep::Assembly> assembly,
     }
     const vn::models::Model& model = *display->model;
 
-    Partition faces = buildPartition(model, false);
-    Partition edges = buildPartition(model, true);
+    std::vector<std::uint32_t> face_entries;
+    std::vector<std::uint32_t> edge_entries;
+    face_entries.reserve(model.meshes().size());
+    edge_entries.reserve(model.meshes().size());
+    for (std::size_t entry_index = 0u; entry_index < model.meshes().size(); ++entry_index) {
+        const vn::models::Model::Entry& entry = model.meshes()[entry_index];
+        if (entry.mesh == nullptr) {
+            continue;
+        }
+        if (entry.mesh->shapeType() == vn::models::ShapeType::LineMesh) {
+            edge_entries.push_back(static_cast<std::uint32_t>(entry_index));
+        }
+        else {
+            face_entries.push_back(static_cast<std::uint32_t>(entry_index));
+        }
+    }
 
-    const vn::graphics::SceneBuild& face_build = faces.build;
-    const vn::graphics::SceneBuild& edge_build = edges.build;
+    const vn::graphics::SceneBuild face_build =
+      face_entries.empty() ? vn::graphics::SceneBuild{} : vn::graphics::sceneFromModel(model, face_entries);
+    const vn::graphics::SceneBuild edge_build =
+      edge_entries.empty() ? vn::graphics::SceneBuild{} : vn::graphics::sceneFromModel(model, edge_entries);
+
     std::vector<BrepDisplayPlacement> placements;
-    const auto collect_placements = [&](const Partition& partition, const vn::graphics::SceneBuild& build,
-                                        ElementKind kind) {
+    const auto collect_placements = [&](const vn::graphics::SceneBuild& build, ElementKind kind) {
         if (build.root == nullptr) {
             return;
         }
-        std::vector<vn::sptr<vn::graphics::Geometry>> leaves;
-        const auto collect = [&](auto&& self, const vn::sptr<vn::graphics::Node>& node) -> void {
-            if (const auto geometry = vn::dynamic_pointer_cast<vn::graphics::Geometry>(node); geometry != nullptr) {
-                leaves.push_back(geometry);
-                return;
-            }
-            if (const auto* group = dynamic_cast<const vn::graphics::Group*>(node.get())) {
-                for (const auto& child : group->children()) {
-                    if (child != nullptr) {
-                        self(self, child);
-                    }
-                }
-            }
-        };
-        collect(collect, build.root);
-        const std::size_t row_count = std::min(leaves.size(), build.leaf_entries.size());
+        const std::size_t row_count = std::min(build.leaves.size(), build.leaf_entries.size());
+        placements.reserve(placements.size() + row_count);
         for (std::size_t row = 0u; row < row_count; ++row) {
             const vn::graphics::SceneBuild::LeafEntry& leaf = build.leaf_entries[row];
-            if (leaf.entry >= partition.subentry_to_original.size()) {
-                continue;
-            }
-            BrepDisplayPlacement placement;
-            placement.geometry = leaves[row];
+            BrepDisplayPlacement                       placement;
+            placement.geometry = build.leaves[row];
             placement.node     = leaf.node;
-            placement.entry    = partition.subentry_to_original[leaf.entry];
+            placement.entry    = leaf.entry;
             placement.kind     = kind;
             placements.push_back(std::move(placement));
         }
     };
-    collect_placements(faces, face_build, ElementKind::Face);
-    collect_placements(edges, edge_build, ElementKind::Edge);
+    collect_placements(face_build, ElementKind::Face);
+    collect_placements(edge_build, ElementKind::Edge);
 
     display_map_.build(std::move(assembly), display->topology, std::move(placements));
 
@@ -314,12 +253,8 @@ inline void BrepScene::build(vn::sptr<const vn::brep::Assembly> assembly,
         return;
     }
     ensureMaterials();
-    if (face_build.root != nullptr) {
-        applyDefaultMaterials(*face_build.root, face_material_);
-    }
-    if (edge_build.root != nullptr) {
-        applyDefaultMaterials(*edge_build.root, edge_material_);
-    }
+    applyDefaultMaterials(face_build.leaves, face_material_);
+    applyDefaultMaterials(edge_build.leaves, edge_material_);
 
     face_nodes_.assign(model.nodes().size(), vn::sptr<vn::graphics::Node>{});
     for (std::size_t index = 0u; index < face_build.nodes.size() && index < face_nodes_.size(); ++index) {

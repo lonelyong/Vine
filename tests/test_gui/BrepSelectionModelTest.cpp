@@ -248,6 +248,31 @@ TEST(BrepSelectionModelTest, ElementStorageIsDeterministicAndRetargetsOnlyEdited
     EXPECT_EQ(remaining.element, ElementId(5u));
 }
 
+TEST(BrepSelectionModelTest, PerOwnerCountsAndVisitsReadTheSelectedStorage)
+{
+    BrepSelection selection;
+    const PlacedBody owner{ path(1u), PartId(1u), BodyId(1u) };
+    const PlacedBody other{ path(2u), PartId(1u), BodyId(1u) };
+    selection.selectElement(ElementAddress{ owner, ElementKind::Face, ElementId(7u) }, SelectionMode::Replace);
+    selection.selectElement(ElementAddress{ owner, ElementKind::Face, ElementId(2u) }, SelectionMode::Add);
+    selection.selectElement(ElementAddress{ other, ElementKind::Face, ElementId(3u) }, SelectionMode::Add);
+
+    EXPECT_EQ(selection.count(owner, ElementKind::Face), 2u);
+    EXPECT_EQ(selection.count(other, ElementKind::Face), 1u);
+    EXPECT_EQ(selection.count(owner, ElementKind::Edge), 0u);
+    EXPECT_EQ(selection.count(PlacedBody{ path(3u), PartId(1u), BodyId(1u) }, ElementKind::Face), 0u);
+    std::vector<vn::brep::ElementId> visited;
+    selection.forEachSelectedElement(owner, ElementKind::Face, [&](const vn::brep::ElementId id) {
+        visited.push_back(id);
+    });
+    EXPECT_EQ(visited, (std::vector<vn::brep::ElementId>{ ElementId(2u), ElementId(7u) }));
+    std::vector<vn::brep::ElementId> none;
+    selection.forEachSelectedElement(owner, ElementKind::Edge, [&](const vn::brep::ElementId id) {
+        none.push_back(id);
+    });
+    EXPECT_TRUE(none.empty());
+}
+
 TEST(BrepSelectionModelTest, BodySelectionIsExclusiveAndRemoveIsPure)
 {
     BrepSelection selection;

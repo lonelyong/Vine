@@ -51,6 +51,8 @@ float roughnessFromShininess(float shininess) noexcept
 struct Conversion {
     const vn::models::Model&                                     model;
     SceneBuild&                                                  scene;
+    /// One flag per model entry; null includes every entry.
+    const std::vector<bool>*                                     included{ nullptr };
     std::unordered_map<const vn::models::Material*, sptr<Material>> materials;
     std::vector<bool>                                              on_path;
 
@@ -90,6 +92,9 @@ struct Conversion {
                 ++scene.skipped_meshes;
                 continue;
             }
+            if (included != nullptr && !(*included)[entry_index]) {
+                continue; // deliberately outside this partition, not a malformed reference
+            }
             const vn::models::Model::Entry& entry = model.meshes()[entry_index];
             if (entry.mesh == nullptr) {
                 ++scene.skipped_meshes;
@@ -106,6 +111,7 @@ struct Conversion {
             // The leaf's model address, recorded where it is created: a pick returns the geometry and a triangle
             // ordinal, and an element edit needs the entry behind it (SceneBuild::LeafEntry).
             scene.leaf_entries.push_back({ index, entry_index });
+            scene.leaves.push_back(leaf);
             if (entry.material != nullptr) {
                 leaf->setMaterial(sharedMaterial(*entry.material));
                 // PBR carries a per-material opacity; the engine's transparency is the NODE's (a shared material's
@@ -146,9 +152,8 @@ struct Conversion {
     }
 };
 
-} // namespace
-
-SceneBuild sceneFromModel(const vn::models::Model& model)
+/// Builds one conversion over @p model, optionally filtered by @p included (one flag per entry; null = all).
+SceneBuild buildScene(const vn::models::Model& model, const std::vector<bool>* included)
 {
     SceneBuild scene;
     if (model.nodes().empty()) {
@@ -160,9 +165,27 @@ SceneBuild sceneFromModel(const vn::models::Model& model)
         return scene;
     }
 
-    Conversion conversion{ model, scene, {}, std::vector<bool>(model.nodes().size(), false) };
+    Conversion conversion{ model, scene, included, {}, std::vector<bool>(model.nodes().size(), false) };
     scene.root = conversion.node(model.root());
     return scene;
+}
+
+} // namespace
+
+SceneBuild sceneFromModel(const vn::models::Model& model)
+{
+    return buildScene(model, nullptr);
+}
+
+SceneBuild sceneFromModel(const vn::models::Model& model, const std::span<const std::uint32_t> included_entries)
+{
+    std::vector<bool> included(model.meshes().size(), false);
+    for (const std::uint32_t entry : included_entries) {
+        if (entry < included.size()) {
+            included[entry] = true;
+        }
+    }
+    return buildScene(model, &included);
 }
 
 sptr<Material> materialFrom(const vn::models::Material& material)

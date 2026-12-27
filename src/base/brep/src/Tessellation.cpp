@@ -25,12 +25,11 @@
 #    include <BRepMesh_IncrementalMesh.hxx>
 #    include <BRepTools.hxx>
 #    include <BRep_Tool.hxx>
-#    include <GCPnts_QuasiUniformDeflection.hxx>
+#    include <GCPnts_TangentialDeflection.hxx>
 #    include <GeomLib.hxx>
 #    include <Geom_Surface.hxx>
 #    include <IMeshTools_Parameters.hxx>
 #    include <Message_ProgressIndicator.hxx>
-#    include <Poly_Connect.hxx>
 #    include <Poly_PolygonOnTriangulation.hxx>
 #    include <Poly_Triangulation.hxx>
 #    include <Poly_Triangle.hxx>
@@ -164,34 +163,34 @@ void appendFaceNormals(const TopoDS_Face&                     face,
         normals.emplace_back(static_cast<float>(placed.X()), static_cast<float>(placed.Y()), static_cast<float>(placed.Z()));
     };
 
-    Poly_Connect connect(triangulation);
+    // Sum the unit normals of the triangles around each node in one pass, so a large triangle does not outweigh a
+    // small one; the sums also give the winding direction each node normal must agree with.
+    std::vector<gp_XYZ> incident(static_cast<std::size_t>(node_count), gp_XYZ(0.0, 0.0, 0.0));
+    for (int triangle_index = 1; triangle_index <= triangulation->NbTriangles(); ++triangle_index) {
+        int first  = 0;
+        int second = 0;
+        int third  = 0;
+        triangulation->Triangle(triangle_index).Get(first, second, third);
 
-    // Average the unit normals of the triangles around one node, so a large triangle does not outweigh a small one.
-    const auto incident_normal = [&](const int node) {
-        gp_XYZ accumulated(0.0, 0.0, 0.0);
-        for (connect.Initialize(node); connect.More(); connect.Next()) {
-            int first  = 0;
-            int second = 0;
-            int third  = 0;
-            triangulation->Triangle(connect.Value()).Get(first, second, third);
+        const gp_XYZ edge_a = triangulation->Node(second).Coord() - triangulation->Node(first).Coord();
+        const gp_XYZ edge_b = triangulation->Node(third).Coord() - triangulation->Node(second).Coord();
+        const gp_XYZ cross  = edge_a ^ edge_b;
 
-            const gp_XYZ edge_a = triangulation->Node(second).Coord() - triangulation->Node(first).Coord();
-            const gp_XYZ edge_b = triangulation->Node(third).Coord() - triangulation->Node(second).Coord();
-            const gp_XYZ cross  = edge_a ^ edge_b;
-
-            const double length = cross.Modulus();
-            if (length > Precision::Confusion()) {
-                accumulated += cross / length;
-            }
+        const double length = cross.Modulus();
+        if (length <= Precision::Confusion()) {
+            continue;
         }
-        return accumulated;
-    };
+        const gp_XYZ unit = cross / length;
+        incident[static_cast<std::size_t>(first - 1)] += unit;
+        incident[static_cast<std::size_t>(second - 1)] += unit;
+        incident[static_cast<std::size_t>(third - 1)] += unit;
+    }
 
     if (triangulation->HasNormals()) {
         for (int node = 1; node <= node_count; ++node) {
             gp_Dir       direction = triangulation->Normal(node);
-            const gp_XYZ incident  = incident_normal(node);
-            if (incident.Modulus() > Precision::Confusion() && direction.XYZ().Dot(incident) < 0.0) {
+            const gp_XYZ& sum      = incident[static_cast<std::size_t>(node - 1)];
+            if (sum.Modulus() > Precision::Confusion() && direction.XYZ().Dot(sum) < 0.0) {
                 direction.Reverse();
             }
             append_direction(direction);
@@ -210,18 +209,18 @@ void appendFaceNormals(const TopoDS_Face&                     face,
             const bool has_estimate =
               !surface.IsNull() && triangulation->HasUVNodes() &&
               GeomLib::NormEstim(surface, triangulation->UVNode(node), Precision::Confusion(), estimated) <= 1;
-            const gp_XYZ incident = incident_normal(node);
+            const gp_XYZ& sum = incident[static_cast<std::size_t>(node - 1)];
 
             if (has_estimate) {
-                if (incident.Modulus() > Precision::Confusion() && estimated.XYZ().Dot(incident) < 0.0) {
+                if (sum.Modulus() > Precision::Confusion() && estimated.XYZ().Dot(sum) < 0.0) {
                     estimated.Reverse();
                 }
                 append_direction(estimated);
                 continue;
             }
 
-            if (incident.Modulus() > Precision::Confusion()) {
-                estimated.SetCoord(incident.X(), incident.Y(), incident.Z());
+            if (sum.Modulus() > Precision::Confusion()) {
+                estimated.SetCoord(sum.X(), sum.Y(), sum.Z());
                 append_direction(estimated);
             }
             else {
@@ -273,9 +272,9 @@ void appendFaceNormals(const TopoDS_Face&                     face,
     }
 
     for (int triangle_index = 1; triangle_index <= triangulation->NbTriangles(); ++triangle_index) {
-        Standard_Integer first  = 0;
-        Standard_Integer second = 0;
-        Standard_Integer third  = 0;
+        int first  = 0;
+        int second = 0;
+        int third  = 0;
         triangulation->Triangle(triangle_index).Get(first, second, third);
 
         if (face.Orientation() == TopAbs_REVERSED) {
@@ -485,11 +484,11 @@ struct EdgePolyline {
  *   coordinate space in both paths.
  *
  * @param edge          Edge to discretize.
- * @param deflection    Maximum distance between the curve and its polyline for the curve fallback.
+ * @param options       Deflection and angular tolerance for the curve fallback.
  * @param use_face_mesh Whether the current tessellation run meshed faces whose triangulations hold edge polygons.
  * @return The polyline points; fewer than two points means no segment.
  */
-[[nodiscard]] EdgePolyline extractEdgePolyline(const TopoDS_Edge& edge, double deflection, bool use_face_mesh)
+[[nodiscard]] EdgePolyline extractEdgePolyline(const TopoDS_Edge& edge, const TessellationOptions& options, bool use_face_mesh)
 {
     EdgePolyline polyline;
     if (BRep_Tool::Degenerated(edge)) {
@@ -508,9 +507,9 @@ struct EdgePolyline {
     }
 
     try {
-        BRepAdaptor_Curve                      curve(edge);
-        GCPnts_QuasiUniformDeflection distribution(curve, deflection);
-        if (!distribution.IsDone() || distribution.NbPoints() < 2) {
+        BRepAdaptor_Curve            curve(edge);
+        GCPnts_TangentialDeflection distribution(curve, options.angle, options.deflection);
+        if (distribution.NbPoints() < 2) {
             return polyline;
         }
         polyline.points.reserve(static_cast<std::size_t>(distribution.NbPoints()));
@@ -547,7 +546,7 @@ std::vector<EdgePolyline> extractEdgePolylines(const std::vector<TopoDS_Edge>& e
             if (cancel_scope != nullptr && cancel_scope->isCancelled()) {
                 return;
             }
-            polylines[edge_index] = extractEdgePolyline(edges[edge_index], options.deflection, use_face_mesh);
+            polylines[edge_index] = extractEdgePolyline(edges[edge_index], options, use_face_mesh);
         }
     }, cancel_scope);
     return polylines;
@@ -590,6 +589,99 @@ std::vector<EdgePolyline> extractEdgePolylines(const std::vector<TopoDS_Edge>& e
         }
     }
     return normals;
+}
+
+/**
+ * @brief Spreads 21 bits of @p value into every third bit of a 64-bit Morton code.
+ *
+ * @param value 21-bit coordinate.
+ * @return Bit-interleaved contribution for one axis.
+ */
+std::uint64_t spreadMortonBits(std::uint32_t value)
+{
+    std::uint64_t spread = 0u;
+    for (int bit = 0; bit < 21; ++bit) {
+        spread |= static_cast<std::uint64_t>((value >> bit) & 1u) << (3 * bit);
+    }
+    return spread;
+}
+
+/**
+ * @brief Returns @p candidates ordered by the Morton code of their AABB centers.
+ *
+ * @details
+ * - Chunk budgets bound triangle/segment counts; spatial order bounds how much of the model one chunk spans.
+ *   Grouping neighboring demands first makes each chunk's AABB a local box, so frustum culling, the per-draw BVH
+ *   and line-pick bounds rejection can reject whole chunks instead of every chunk covering the body.
+ * - The order is deterministic: Morton code ascending, then original element index. Elements whose bounds are
+ *   absent are left at the end in index order (callers filter them out before calling).
+ *
+ * @param candidates Element indices to sort.
+ * @param bounds     Element bounds indexed by element index; invalid bounds sort after valid ones.
+ * @return Sorted element indices; same size as @p candidates.
+ */
+std::vector<std::uint32_t> spatialElementOrder(const std::vector<std::uint32_t>& candidates,
+                                               const std::vector<vn::geom::spatial::Aabbf>& bounds)
+{
+    vn::geom::spatial::Aabbf global = vn::geom::spatial::Aabbf::empty();
+    for (const std::uint32_t index : candidates) {
+        if (index < bounds.size() && bounds[index].isValid()) {
+            global.expandBy(bounds[index]);
+        }
+    }
+    if (!global.isValid()) {
+        return candidates;
+    }
+    const vn::math::Point3f minimum = global.min();
+    const vn::math::Point3f maximum = global.max();
+    const double extent_x = static_cast<double>(maximum.x) - static_cast<double>(minimum.x);
+    const double extent_y = static_cast<double>(maximum.y) - static_cast<double>(minimum.y);
+    const double extent_z = static_cast<double>(maximum.z) - static_cast<double>(minimum.z);
+    constexpr double kQuantizationMax = static_cast<double>((1u << 21) - 1u);
+
+    struct Keyed {
+        std::uint64_t code{ 0 };
+        std::uint32_t index{ 0 };
+        bool          valid{ false };
+    };
+    std::vector<Keyed> keyed;
+    keyed.reserve(candidates.size());
+    for (const std::uint32_t index : candidates) {
+        Keyed entry;
+        entry.index = index;
+        if (index < bounds.size() && bounds[index].isValid()) {
+            const vn::math::Point3f center = bounds[index].center();
+            const auto quantize = [&](const float value, const float start, const double extent) {
+                if (!(extent > 0.0)) {
+                    return std::uint32_t{ 0 };
+                }
+                const double normalized =
+                  std::clamp((static_cast<double>(value) - static_cast<double>(start)) / extent, 0.0, 1.0);
+                return static_cast<std::uint32_t>(normalized * kQuantizationMax);
+            };
+            const std::uint64_t x = spreadMortonBits(quantize(center.x, minimum.x, extent_x));
+            const std::uint64_t y = spreadMortonBits(quantize(center.y, minimum.y, extent_y));
+            const std::uint64_t z = spreadMortonBits(quantize(center.z, minimum.z, extent_z));
+            entry.code  = x | (y << 1) | (z << 2);
+            entry.valid = true;
+        }
+        keyed.push_back(entry);
+    }
+    std::sort(keyed.begin(), keyed.end(), [](const Keyed& left, const Keyed& right) {
+        if (left.valid != right.valid) {
+            return left.valid;
+        }
+        if (left.valid && left.code != right.code) {
+            return left.code < right.code;
+        }
+        return left.index < right.index;
+    });
+    std::vector<std::uint32_t> order;
+    order.reserve(keyed.size());
+    for (const Keyed& entry : keyed) {
+        order.push_back(entry.index);
+    }
+    return order;
 }
 
 /**
@@ -724,22 +816,57 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
             }
             face_mesh_ran = true;
 
-            struct FaceCounts {
+            struct FaceSize {
                 std::uint32_t nodes{ 0 };
                 std::uint32_t triangles{ 0 };
             };
-            std::vector<FaceCounts> counts(faces.size());
-            for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
-                if ((face_index & 0xFFu) == 0u && faces_stage.isCancelled()) {
+            std::vector<FaceSize>                 sizes(faces.size());
+            std::vector<vn::geom::spatial::Aabbf> face_bounds(faces.size());
+            {
+                vn::progress::ProgressScope sizes_stage(faces_stage.next(0.10), {}, 1.0);
+                const std::size_t sizes_task_count =
+                  (faces.size() + kExtractionElementsPerTask - 1u) / kExtractionElementsPerTask;
+                runExtractionTasks(sizes_task_count, [&](const std::size_t task_index) {
+                    const std::size_t begin = task_index * kExtractionElementsPerTask;
+                    const std::size_t end   = std::min(begin + kExtractionElementsPerTask, faces.size());
+                    for (std::size_t face_index = begin; face_index < end; ++face_index) {
+                        if (sizes_stage.isCancelled()) {
+                            return;
+                        }
+                        TopLoc_Location location;
+                        const Handle(Poly_Triangulation) triangulation =
+                          BRep_Tool::Triangulation(faces[face_index], location);
+                        if (triangulation.IsNull() || triangulation->NbTriangles() <= 0) {
+                            continue;
+                        }
+                        sizes[face_index].nodes     = static_cast<std::uint32_t>(triangulation->NbNodes());
+                        sizes[face_index].triangles = static_cast<std::uint32_t>(triangulation->NbTriangles());
+                        vn::geom::spatial::Aabbf bounds = vn::geom::spatial::Aabbf::empty();
+                        const gp_Trsf transformation    = location.Transformation();
+                        for (int node = 1; node <= triangulation->NbNodes(); ++node) {
+                            gp_Pnt point = triangulation->Node(node);
+                            point.Transform(transformation);
+                            bounds.expandBy(vn::math::Vec3f(static_cast<float>(point.X()),
+                                                            static_cast<float>(point.Y()),
+                                                            static_cast<float>(point.Z())));
+                        }
+                        face_bounds[face_index] = bounds;
+                    }
+                }, &sizes_stage);
+                if (sizes_stage.isCancelled() || faces_stage.isCancelled()) {
                     return false;
                 }
-                TopLoc_Location location;
-                const Handle(Poly_Triangulation) triangulation = BRep_Tool::Triangulation(faces[face_index], location);
-                if (!triangulation.IsNull() && triangulation->NbTriangles() > 0) {
-                    counts[face_index].nodes     = static_cast<std::uint32_t>(triangulation->NbNodes());
-                    counts[face_index].triangles = static_cast<std::uint32_t>(triangulation->NbTriangles());
+                sizes_stage.complete();
+            }
+
+            std::vector<std::uint32_t> face_candidates;
+            face_candidates.reserve(faces.size());
+            for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
+                if (sizes[face_index].triangles > 0u) {
+                    face_candidates.push_back(static_cast<std::uint32_t>(face_index));
                 }
             }
+            const std::vector<std::uint32_t> face_order = spatialElementOrder(face_candidates, face_bounds);
 
             std::vector<FaceChunkBuild> chunks;
             std::vector<FacePlacement>  placements(faces.size());
@@ -769,17 +896,15 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 chunk_open = false;
             };
 
-            for (std::size_t face_index = 0u; face_index < faces.size(); ++face_index) {
+            for (const std::uint32_t face_index : face_order) {
                 if (faces_stage.isCancelled()) {
                     return false;
                 }
-                if (counts[face_index].triangles == 0u) {
-                    continue;
-                }
+                const FaceSize& size = sizes[face_index];
                 if (!chunk_open) {
                     openChunk();
                 }
-                else if (chunk_triangles + counts[face_index].triangles > kFaceChunkTriangleBudget) {
+                else if (chunk_triangles + size.triangles > kFaceChunkTriangleBudget) {
                     closeChunk();
                     openChunk();
                 }
@@ -794,10 +919,10 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 placements[face_index]   = placement;
 
                 FaceChunkBuild& chunk = chunks.back();
-                chunk.face_indices.push_back(static_cast<std::uint32_t>(face_index));
-                chunk_triangles += counts[face_index].triangles;
-                chunk_positions += counts[face_index].nodes;
-                chunk_first_triangle += counts[face_index].triangles;
+                chunk.face_indices.push_back(face_index);
+                chunk_triangles += size.triangles;
+                chunk_positions += size.nodes;
+                chunk_first_triangle += size.triangles;
             }
             closeChunk();
 
@@ -901,6 +1026,9 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 chunk_open = false;
             };
 
+            std::vector<std::uint32_t>              edge_candidates;
+            std::vector<vn::geom::spatial::Aabbf> edge_bounds(edges.size());
+            edge_candidates.reserve(edges.size());
             for (std::size_t edge_index = 0u; edge_index < edges.size(); ++edge_index) {
                 if (edges_stage.isCancelled()) {
                     return false;
@@ -909,6 +1037,20 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                 if (polyline.points.size() < 2u) {
                     continue;
                 }
+                vn::geom::spatial::Aabbf bounds = vn::geom::spatial::Aabbf::empty();
+                for (const vn::math::Vec3f& point : polyline.points) {
+                    bounds.expandBy(point);
+                }
+                edge_bounds[edge_index] = bounds;
+                edge_candidates.push_back(static_cast<std::uint32_t>(edge_index));
+            }
+            const std::vector<std::uint32_t> edge_order = spatialElementOrder(edge_candidates, edge_bounds);
+
+            for (const std::uint32_t edge_index : edge_order) {
+                if (edges_stage.isCancelled()) {
+                    return false;
+                }
+                const EdgePolyline& polyline = polylines[edge_index];
                 const std::uint32_t segments = static_cast<std::uint32_t>(polyline.points.size() - 1u);
                 if (!chunk_open) {
                     openEdgeChunk();
@@ -927,16 +1069,12 @@ bool tessellateShapeBody(const TopoDS_Shape& solid, const TessellationOptions& o
                     chunk.indices.push_back(base_position + segment);
                     chunk.indices.push_back(base_position + segment + 1u);
                 }
-                vn::geom::spatial::Aabbf bounds = vn::geom::spatial::Aabbf::empty();
-                for (const vn::math::Vec3f& point : polyline.points) {
-                    bounds.expandBy(point);
-                }
                 ElementSpan span;
                 span.entry         = 0; // patched with the final entry index when the chunk closes
                 span.first_ordinal = first_segment;
                 span.count         = segments;
-                span.bounds        = bounds;
-                chunk.spans.emplace_back(static_cast<std::uint32_t>(edge_index), span);
+                span.bounds        = edge_bounds[edge_index];
+                chunk.spans.emplace_back(edge_index, span);
                 chunk_segments += segments;
                 chunk_positions += static_cast<std::uint32_t>(polyline.points.size());
             }
@@ -1247,10 +1385,14 @@ vn::rptr<const AssemblyBodyRecord> AssemblyTopology::body(PartId part, BodyId bo
     if (!part.isValid() || !body.isValid()) {
         return nullptr;
     }
-    const auto found = std::find_if(bodies_.begin(), bodies_.end(), [part, body](const AssemblyBodyRecord& record) {
-        return record.part == part && record.body == body;
-    });
-    return found != bodies_.end() ? &*found : nullptr;
+    // The sidecar contract stores body records in ascending (part, body) order, so lookup is logarithmic rather than
+    // a scan over every body definition of a large assembly.
+    const auto found = std::lower_bound(bodies_.begin(), bodies_.end(), std::pair{ part, body },
+                                        [](const AssemblyBodyRecord& record, const std::pair<PartId, BodyId>& key) {
+                                            return record.part < key.first ||
+                                                   (record.part == key.first && record.body < key.second);
+                                        });
+    return found != bodies_.end() && found->part == part && found->body == body ? &*found : nullptr;
 }
 
 vn::rptr<const AssemblyBodyRecord> AssemblyTopology::bodyForNodeEntry(std::uint32_t node, std::uint32_t entry) const noexcept

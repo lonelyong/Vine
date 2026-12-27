@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include <vine/Ptr.hpp>
@@ -20,6 +21,8 @@ class Material;
 } // namespace vn::models
 
 VN_GRAPHICS_NS_BEGIN
+
+class Geometry;
 
 /**
  * @brief What sceneFromModel() built: the node tree, and how much of the model it could turn into draws.
@@ -64,6 +67,8 @@ struct VN_GRAPHICS_API SceneBuild {
     };
     /// One row per geometry leaf, parallel to the leaves in creation order (see LeafEntry).
     std::vector<LeafEntry> leaf_entries;
+    /// The geometry leaf handles in creation order, parallel to @ref leaf_entries.
+    std::vector<sptr<Geometry>> leaves;
     /// How many `Geometry` leaves the tree holds (one per (node, mesh entry) pair).
     std::size_t geometries{ 0 };
     /// How many mesh entries were skipped because they do not describe vertex data the engine can draw.
@@ -104,6 +109,25 @@ struct VN_GRAPHICS_API SceneBuild {
  * @return The built tree and the conversion's counts.
  */
 VN_GRAPHICS_API SceneBuild sceneFromModel(const vn::models::Model& model);
+
+/**
+ * @brief Turns one selected subset of a model's entries into scene nodes without copying the model.
+ *
+ * @details
+ * - The node tree, names, transforms and node-to-node structure are converted exactly as the unfiltered overload;
+ *   only entry references whose index appears in @p included_entries become geometry leaves. References to other
+ *   entries are deliberately outside this build and are neither converted nor counted in `skipped_meshes`;
+ *   out-of-range indices in @p included_entries are ignored and duplicates are harmless.
+ * - This is the partition primitive for a product that draws one model's entries through more than one scene
+ *   (BrepStudio's opaque face scene and transparent edge scene): each scene gets the same node tree over its own
+ *   entries, with no model copy and no second source of truth for the model's structure.
+ *
+ * @param model           Model to convert; an empty model yields a null root.
+ * @param included_entries Model entry indices this build includes; order is irrelevant.
+ * @return The built tree, its leaf table and its counts.
+ */
+VN_GRAPHICS_API SceneBuild sceneFromModel(const vn::models::Model& model,
+                                          std::span<const std::uint32_t> included_entries);
 
 /**
  * @brief Converts one geometry material into the material a draw uses.

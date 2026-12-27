@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -34,8 +35,11 @@
 #include <vine/models/Shape.hpp>
 #include <vine/progress/ProgressIndicator.hpp>
 
+#include <vine/models/TriangleMesh.hpp>
+
 #if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
 #    include <BRepPrimAPI_MakeBox.hxx>
+#    include <BRepPrimAPI_MakeSphere.hxx>
 #    include <BRep_Builder.hxx>
 #    include <STEPCAFControl_Writer.hxx>
 #    include <STEPControl_StepModelType.hxx>
@@ -289,6 +293,82 @@ TEST(BrepStudioKitTest, ReadBrepFileRefusesMissingAndGarbageFiles)
     EXPECT_FALSE(result.reason.empty());
     EXPECT_EQ(result.assembly, nullptr);
     EXPECT_EQ(result.display, nullptr);
+}
+
+TEST(BrepStudioKitTest, TessellationPacksFaceChunksBySpatialLocality)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend";
+    }
+#if defined(VN_BREPSTUDIO_TEST_HAS_OCCT)
+    // The compound inserts left-cluster and right-cluster spheres alternately. Topological order therefore puts
+    // both clusters in every sequential chunk; spatial chunk packing sorts by face position first, so chunks at the
+    // ends of the order cover one cluster each. That is what makes a chunk's AABB useful for culling, BVH rejection
+    // and line-pick bounds rejection.
+    TopoDS_Compound compound;
+    BRep_Builder    builder;
+    builder.MakeCompound(compound);
+    constexpr int kSphereCount = 36;
+    for (int index = 0; index < kSphereCount; ++index) {
+        const double x = (index % 2 == 0) ? -20.0 : 20.0;
+        gp_Trsf      translation;
+        translation.SetTranslation(gp_Vec(x, 0.0, 0.0));
+        const TopoDS_Shape sphere = BRepPrimAPI_MakeSphere(0.25).Shape().Located(TopLoc_Location(translation));
+        builder.Add(compound, sphere);
+    }
+    auto shape = vn::make_shared<vn::models::BrepShape>();
+    shape->setShape(std::make_shared<const TopoDS_Shape>(compound));
+    const vn::sptr<const Body> body = makeBody(BodyId(1u), shape);
+    ASSERT_NE(body, nullptr);
+    EXPECT_EQ(body->topology().elementCount(vn::brep::ElementKind::Face), static_cast<std::size_t>(kSphereCount));
+
+    const auto part = vn::make_shared<Part>(PartId(1u), vn::String::fromUtf8("spheres"),
+                                            std::vector<vn::sptr<const Body>>{ body });
+    Occurrence occurrence;
+    occurrence.id     = OccurrenceId(1u);
+    occurrence.name   = vn::String::fromUtf8("spheres");
+    occurrence.target = part->id();
+    const auto root = vn::make_shared<AssemblyDefinition>(
+      AssemblyId(1u), vn::String::fromUtf8("root"), std::vector<Occurrence>{ occurrence });
+    std::vector<vn::sptr<const Part>>               parts{ part };
+    std::vector<vn::sptr<const AssemblyDefinition>> definitions{ root };
+    const auto assembly = vn::make_shared<Assembly>(root->id(), std::move(definitions), std::move(parts));
+
+    TessellationOptions options;
+    options.angle           = 0.08;
+    options.compute_normals = false;
+    options.faces           = true;
+    options.edges           = false;
+    const auto display = tessellateToAssembly(*assembly, options);
+    ASSERT_NE(display, nullptr);
+
+    std::size_t left_chunks  = 0u;
+    std::size_t right_chunks = 0u;
+    std::size_t face_entries = 0u;
+    for (const vn::models::Model::Entry& entry : display->model->meshes()) {
+        ASSERT_NE(entry.mesh, nullptr);
+        if (entry.mesh->shapeType() == vn::models::ShapeType::LineMesh) {
+            continue;
+        }
+        ++face_entries;
+        const auto& mesh = vn::obj_cast<vn::models::TriangleMesh>(*entry.mesh);
+        float       xmin = std::numeric_limits<float>::infinity();
+        float       xmax = -std::numeric_limits<float>::infinity();
+        for (const vn::math::Vec3f& position : mesh.positions()) {
+            xmin = std::min(xmin, position.x);
+            xmax = std::max(xmax, position.x);
+        }
+        if (xmax < 0.0f) {
+            ++left_chunks;
+        }
+        if (xmin > 0.0f) {
+            ++right_chunks;
+        }
+    }
+    EXPECT_GT(face_entries, 2u) << "the fixture must span more than one face chunk";
+    EXPECT_GT(left_chunks, 0u) << "a chunk entirely inside the left cluster proves spatial grouping";
+    EXPECT_GT(right_chunks, 0u) << "a chunk entirely inside the right cluster proves spatial grouping";
+#endif
 }
 
 TEST(BrepStudioKitTest, DeleteFacesInAssemblyReplacesOneBodyAndReusesUnchangedProjection)

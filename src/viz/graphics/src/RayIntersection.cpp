@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -576,7 +577,176 @@ double closestRaySegment(const vn::geom::spatial::Rayd& ray,
 }
 
 /**
+ * @brief Applies only the linear part of @p m to @p v (a direction, not a point).
+ *
+ * @param m Affine transform matrix.
+ * @param v Direction vector.
+ * @return Rotated/scaled direction in the matrix's target space.
+ */
+Vec3d transformDirection(const Mat4d& m, const Vec3d& v)
+{
+    return Vec3d(m.element(0, 0) * v.x + m.element(0, 1) * v.y + m.element(0, 2) * v.z,
+                 m.element(1, 0) * v.x + m.element(1, 1) * v.y + m.element(1, 2) * v.z,
+                 m.element(2, 0) * v.x + m.element(2, 1) * v.y + m.element(2, 2) * v.z);
+}
+
+/**
+ * @brief Describes whether an affine placement is conformal (rotation/reflection plus uniform scale).
+ *
+ * @details
+ * - Only a conformal placement preserves closest-point pairs and scales all lengths by one factor. A rigid CAD
+ *   placement or a uniformly scaled part takes the local-space line walk; a non-uniform/sheared placement falls
+ *   back to the exact world-space walk so its anisotropic metric cannot change which segment is nearest.
+ */
+struct LinePlacementMetric {
+    bool   conformal{ false };
+    double scale{ 1.0 };
+};
+
+LinePlacementMetric placementMetric(const Mat4d& m)
+{
+    const Vec3d c0(m.element(0, 0), m.element(1, 0), m.element(2, 0));
+    const Vec3d c1(m.element(0, 1), m.element(1, 1), m.element(2, 1));
+    const Vec3d c2(m.element(0, 2), m.element(1, 2), m.element(2, 2));
+    const double l0 = c0.dot(c0);
+    const double l1 = c1.dot(c1);
+    const double l2 = c2.dot(c2);
+    const double largest = std::max({ l0, l1, l2 });
+    if (!(largest > 0.0) || !std::isfinite(largest)) {
+        return {};
+    }
+    const double length_tolerance = largest * 1.0e-9;
+    if (std::abs(l0 - l1) > length_tolerance || std::abs(l0 - l2) > length_tolerance ||
+        std::abs(c0.dot(c1)) > length_tolerance || std::abs(c0.dot(c2)) > length_tolerance ||
+        std::abs(c1.dot(c2)) > length_tolerance) {
+        return {};
+    }
+    return LinePlacementMetric{ true, std::sqrt(l0) };
+}
+
+/**
+ * @brief Closest approach between an arbitrary-direction ray and a segment in the ray's own space.
+ *
+ * @details
+ * - Directions are not required to be unit length: the ray parameter `s` is the parameter of
+ *   `origin + s * direction` (and for a ray mapped from a unit world ray it is the world distance along it).
+ * - The quadratic over `s >= 0`, `u in [0, 1]` is convex; an interior stationary point is used when it lies in
+ *   the domain, otherwise the three boundary edges supply the minimum.
+ *
+ * @param origin      Ray origin.
+ * @param direction   Ray direction; its squared length is @p dir_len_sq.
+ * @param dir_len_sq  squared length of @p direction (> 0).
+ * @param a           Segment start.
+ * @param b           Segment end.
+ * @param ray_param   Receives closest ray parameter (>= 0).
+ * @param point       Receives closest point on the segment.
+ * @return Perpendicular distance in this space.
+ */
+double closestLocalRaySegment(const Vec3d& origin,
+                              const Vec3d& direction,
+                              double       dir_len_sq,
+                              const Vec3d& a,
+                              const Vec3d& b,
+                              double&      ray_param,
+                              Vec3d&       point)
+{
+    const Vec3d  edge  = b - a;
+    const double edge_len_sq = edge.dot(edge);
+    const Vec3d  w     = origin - a;
+    const double dw    = direction.dot(w);
+    const double ew    = edge.dot(w);
+    double       s     = 0.0;
+    double       u     = 0.0;
+
+    if (edge_len_sq <= 1e-24) {
+        s = std::max(0.0, -dw / dir_len_sq);
+    }
+    else {
+        const double de  = direction.dot(edge);
+        const double det = dir_len_sq * edge_len_sq - de * de;
+        bool         solved = false;
+        if (det > 1e-24 * dir_len_sq * edge_len_sq) {
+            const double s_candidate = (de * ew - edge_len_sq * dw) / det;
+            const double u_candidate = (dir_len_sq * ew - de * dw) / det;
+            if (s_candidate >= 0.0 && u_candidate >= 0.0 && u_candidate <= 1.0) {
+                s      = s_candidate;
+                u      = u_candidate;
+                solved = true;
+            }
+        }
+        if (!solved) {
+            const auto distance_sq = [&](const double sc, const double uc) {
+                const Vec3d delta = w + direction * sc - edge * uc;
+                return delta.dot(delta);
+            };
+            const double s_u0 = std::max(0.0, -dw / dir_len_sq);
+            const double s_u1 = std::max(0.0, -(dw - de) / dir_len_sq);
+            const double u_s0 = std::clamp(ew / edge_len_sq, 0.0, 1.0);
+            double       best = distance_sq(s_u0, 0.0);
+            s                  = s_u0;
+            u                  = 0.0;
+            const double at_u1 = distance_sq(s_u1, 1.0);
+            if (at_u1 < best) {
+                best = at_u1;
+                s    = s_u1;
+                u    = 1.0;
+            }
+            const double at_s0 = distance_sq(0.0, u_s0);
+            if (at_s0 < best) {
+                s = 0.0;
+                u = u_s0;
+            }
+        }
+    }
+    ray_param = s;
+    point     = a + edge * u;
+    return (origin + direction * s - point).length();
+}
+
+/**
+ * @brief Rejects a line geometry whose transformed local bounds cannot contain a hit under @p tolerance.
+ *
+ * @details
+ * - Conservative bounding-sphere test: for any point P inside the box, its closest ray parameter is at most
+ *   `t_c + R` and its distance to the ray is at least `d - R`, where `C` is the box center, `R` its half-diagonal,
+ *   `d` the ray-to-C distance and `t_c` the clamped projection of `C - ray.origin` onto the unit ray direction.
+ */
+bool lineBoundsMayHit(const Aabbd& local_bounds,
+                      const Mat4d& placement,
+                      const vn::geom::spatial::Rayd& ray,
+                      const LinePickTolerance& tolerance)
+{
+    if (!local_bounds.isValid()) {
+        return true;
+    }
+    const Aabbd world_bounds = local_bounds.transformed(placement);
+    if (!world_bounds.isValid()) {
+        return true;
+    }
+    const vn::math::Point3d center_point = world_bounds.center();
+    const auto              size         = world_bounds.size();
+    const Vec3d             center(center_point.x, center_point.y, center_point.z);
+    const Vec3d             origin(ray.origin.x, ray.origin.y, ray.origin.z);
+    const Vec3d             direction(ray.direction.x, ray.direction.y, ray.direction.z);
+    const double            radius = 0.5 * std::sqrt(size.x * size.x + size.y * size.y + size.z * size.z);
+    const Vec3d             to_center = center - origin;
+    const double            t_center  = std::max(0.0, to_center.dot(direction));
+    const double            distance  = (to_center - direction * t_center).length();
+    return distance <= radius + tolerance.radiusAt(t_center + radius);
+}
+
+/**
  * @brief Walks every line/segment primitive of @p geometry and reports each hit within @p tolerance.
+ *
+ * @details
+ * - Rigid and uniformly scaled placements are queried in the geometry's LOCAL space (the same trick the triangle
+ *   picker uses): the ray is transformed once per placement and the per-segment walk avoids transforming both
+ *   endpoints of every segment. A conformal placement preserves closest-point pairs and scales distances by one
+ *   factor, so its local distance is multiplied back by that factor before the world tolerance test; non-conformal
+ *   placements take the exact world-space walk.
+ * - The geometry's cached local bounds give a conservative world-space bounding-sphere rejection before any
+ *   segment is read, which keeps chunks far from the pointer out of the walk (spatial chunking makes those boxes
+ *   tight).
  *
  * @param geometry  Geometry to intersect.
  * @param ray       World-space ray.
@@ -598,6 +768,7 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
     if (positions == nullptr || positions->components < 3u || positions->empty()) {
         return;
     }
+    const Aabbd local_bounds = geometry->localBounds();
 
     const auto read_position = [&](std::size_t vertex) -> Vec3d {
         if (positions->components == 3u) {
@@ -630,7 +801,35 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
             out = static_cast<std::uint32_t>(index);
             return true;
         };
-        const auto walk = [&](const Mat4d& placement, std::uint32_t instance) {
+        const auto emit = [&](const std::uint32_t instance, const std::size_t segment, const Vec3d& point,
+                              const double ray_distance) {
+            LineIntersectionResult hit;
+            hit.hit            = true;
+            hit.point          = point;
+            hit.distance       = ray_distance;
+            hit.geometry       = geometry;
+            hit.instanceIndex  = instance;
+            hit.primitiveIndex = static_cast<std::uint32_t>(primitive_index);
+            hit.segmentIndex   = segment;
+            visit(hit);
+        };
+        const auto walk = [&](const Mat4d& placement, const std::uint32_t instance) {
+            if (!lineBoundsMayHit(local_bounds, placement, ray, tolerance)) {
+                return;
+            }
+            Mat4d inv = placement;
+            if (!inv.invert()) {
+                return;
+            }
+            const Vec3d local_origin = toWorld(inv, ray.origin.x, ray.origin.y, ray.origin.z);
+            const Vec3d local_dir = toWorld(inv, ray.origin.x + ray.direction.x, ray.origin.y + ray.direction.y,
+                                            ray.origin.z + ray.direction.z) - local_origin;
+            const double dir_len_sq = local_dir.dot(local_dir);
+            if (!(dir_len_sq > 0.0)) {
+                return;
+            }
+            const LinePlacementMetric metric = placementMetric(placement);
+
             for (std::size_t segment = 0u; segment < segment_count; ++segment) {
                 std::uint32_t first  = 0;
                 std::uint32_t second = 0;
@@ -644,23 +843,28 @@ void forEachLineHit(const sptr<Geometry>&       geometry,
                 }
                 const Vec3d local_a = read_position(first);
                 const Vec3d local_b = read_position(second);
-                const Vec3d a       = toWorld(placement, local_a.x, local_a.y, local_a.z);
-                const Vec3d b       = toWorld(placement, local_b.x, local_b.y, local_b.z);
+                if (metric.conformal) {
+                    double ray_distance = 0.0;
+                    Vec3d  local_point;
+                    const double local_distance =
+                      closestLocalRaySegment(local_origin, local_dir, dir_len_sq, local_a, local_b, ray_distance,
+                                             local_point);
+                    if (local_distance * metric.scale > tolerance.radiusAt(ray_distance)) {
+                        continue;
+                    }
+                    const Vec3d point = toWorld(placement, local_point.x, local_point.y, local_point.z);
+                    emit(instance, segment, point, ray_distance);
+                    continue;
+                }
+                const Vec3d a = toWorld(placement, local_a.x, local_a.y, local_a.z);
+                const Vec3d b = toWorld(placement, local_b.x, local_b.y, local_b.z);
                 double      ray_distance = 0.0;
                 Vec3d       point;
                 const double distance = closestRaySegment(ray, a, b, ray_distance, point);
                 if (distance > tolerance.radiusAt(ray_distance)) {
                     continue;
                 }
-                LineIntersectionResult hit;
-                hit.hit            = true;
-                hit.point          = point;
-                hit.distance       = ray_distance;
-                hit.geometry       = geometry;
-                hit.instanceIndex  = instance;
-                hit.primitiveIndex = static_cast<std::uint32_t>(primitive_index);
-                hit.segmentIndex   = segment;
-                visit(hit);
+                emit(instance, segment, point, ray_distance);
             }
         };
 

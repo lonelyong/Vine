@@ -29,6 +29,7 @@
 - **What**: record draw items per frame, open time, memory, cold/warm pick latency (triangle and line picking) and
   hide/rebuild cost for the chunked model/topology-map path; tune the internal face-triangle and edge-segment chunk
   budgets from that measurement, and decide from the line-pick numbers whether a generic lazy line tree is needed.
-  Structural scale work (chunk entries, topology map, lazy triangle BVH, line picking and BrepStudio's product
-  display/selection/highlight) has landed per `../design/brep-display.md` 8/9.1-9.2; the fixed-fixture 200,000-face/edge
-  benchmark and a structural-scale product case remain open.
+  Structural scale work has landed: chunk entries with spatial Morton packing, topology map, lazy triangle BVH,
+  generic line picking with bounds rejection and local-space conformal walks, shared per-body display range tables,
+  and an address-driven highlight planner (`../design/brep-display.md` 2.4-2.8, 8, 9.1-9.2). The fixed-fixture
+  200,000-face/edge benchmark, chunk-budget tuning and the measured decision on a lazy generic line tree remain open.

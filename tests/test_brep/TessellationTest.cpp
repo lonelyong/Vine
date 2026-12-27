@@ -434,6 +434,55 @@ TEST(Tessellation, anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecord
     EXPECT_FALSE(tessellateToMesh(*solid, options)) << "a line-only result has no triangles to serialize";
 }
 
+TEST(Tessellation, anEdgeOnlyRequestHonorsAngularDeflectionOnSmallCurves)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    // Edge-only requests discretize the curves directly instead of copying a face mesh boundary. They must honour
+    // the angular tolerance too, or a small circle collapses to a coarse polygon when linear deflection is large.
+    constexpr float kRadius = 0.01f;
+    constexpr float kHeight = 0.04f;
+    const auto      solid   = vn::brep::makeBrep(vn::models::Cylinder(kRadius, kHeight));
+    ASSERT_TRUE(solid);
+
+    vn::brep::TessellationOptions options;
+    options.faces = false;
+    options.edges = true;
+    ASSERT_GT(options.deflection, static_cast<double>(kRadius));
+
+    const auto result = projectOneBody(solid, options);
+    ASSERT_TRUE(result.value);
+    ASSERT_NE(result.model, nullptr);
+
+    std::vector<double> angles;
+    for (const vn::models::Model::Entry& entry : result.model->meshes()) {
+        if (!entry.mesh || entry.mesh->shapeType() != vn::models::ShapeType::LineMesh) {
+            continue;
+        }
+        const vn::models::LineMesh& line = lineMeshOf(entry);
+        for (const vn::math::Vec3f& position : line.positions()) {
+            const double radius = std::hypot(static_cast<double>(position.x), static_cast<double>(position.y));
+            if (std::abs(radius - kRadius) <= static_cast<double>(kRadius) * 1.0e-3) {
+                angles.push_back(std::atan2(static_cast<double>(position.y), static_cast<double>(position.x)));
+            }
+        }
+    }
+    ASSERT_GE(angles.size(), 2u);
+    std::sort(angles.begin(), angles.end());
+    angles.erase(std::unique(angles.begin(), angles.end(),
+                             [](double left, double right) { return std::abs(left - right) < 1.0e-4; }),
+                 angles.end());
+
+    double largest_gap = 0.0;
+    for (std::size_t index = 0u; index < angles.size(); ++index) {
+        const double next = index + 1u < angles.size() ? angles[index + 1u] : angles.front() + 2.0 * vn::math::PI;
+        largest_gap       = std::max(largest_gap, next - angles[index]);
+    }
+    EXPECT_LE(largest_gap, options.angle + 1.0e-3) << "largest angular step " << largest_gap;
+}
+
 TEST(Tessellation, edgesCoincideWithTessellatedFaceBoundaries)
 {
     if (!hasBackend()) {

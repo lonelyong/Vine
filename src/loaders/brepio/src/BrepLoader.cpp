@@ -24,12 +24,14 @@
 
 #    include <BRepTools.hxx>
 #    include <BRep_Builder.hxx>
+#    include <DESTEP_Parameters.hxx>
 #    include <IFSelect_ReturnStatus.hxx>
 #    include <IGESCAFControl_Reader.hxx>
 #    include <IGESControl_Reader.hxx>
 #    include <Message_ProgressIndicator.hxx>
 #    include <Message_ProgressRange.hxx>
 #    include <NCollection_Sequence.hxx>
+#    include <Resource_FormatType.hxx>
 #    include <STEPCAFControl_Reader.hxx>
 #    include <STEPControl_Reader.hxx>
 #    include <TCollection_AsciiString.hxx>
@@ -559,7 +561,7 @@ void collectBodyShapes(const TopoDS_Shape& shape, std::vector<TopoDS_Shape>& out
     const TopAbs_ShapeEnum type = shape.ShapeType();
     if (type == TopAbs_COMPOUND || type == TopAbs_COMPSOLID) {
         const std::size_t before = out.size();
-        for (TopoDS_Iterator it(shape, false, false); it.More(); it.Next()) {
+        for (TopoDS_Iterator it(shape, false, true); it.More(); it.Next()) {
             collectBodyShapes(it.Value(), out);
         }
         if (out.size() == before && hasElements(shape)) {
@@ -987,12 +989,20 @@ vn::sptr<const vn::brep::Assembly> readStepAssembly(std::istream& in, const char
     reader.SetLayerMode(false);
     reader.SetPropsMode(false);
 
+    // Tessellated shapes are a fallback for STEP files without B-rep only. Exact B-rep faces must not import a
+    // file-supplied mesh: it can be coarse or disagree with the exact surface, and the display projection rebuilds
+    // its own mesh anyway. UTF-8 matches FreeCAD's STEP reader and keeps product names stable.
+    DESTEP_Parameters parameters;
+    parameters.InitFromStatic();
+    parameters.ReadTessellated = DESTEP_Parameters::RWMode_Tessellated_OnNoBRep;
+    parameters.ReadCodePage    = Resource_FormatType_UTF8;
+
     const bool   report_progress = byte_length > 0U;
     const double parse_length    = report_progress ? static_cast<double>(byte_length) : 1.0;
     const bool   ok = parseAndTransferXcaf(reader, document, scope, parse_length, [&](vn::progress::ProgressScope& parse_stage) {
         CountingStreamBuf counted(in.rdbuf(), parse_stage, report_progress);
         std::istream      stream(&counted);
-        return reader.ReadStream(name, stream) == IFSelect_RetDone;
+        return reader.ChangeReader().ReadStream(name, parameters, stream) == IFSelect_RetDone;
     });
     if (!ok) {
         return {};

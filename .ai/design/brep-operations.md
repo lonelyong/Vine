@@ -225,7 +225,10 @@ flowchart LR
   in `brep-source.md` 2.5): its generic model holds expanded occurrence nodes over bounded per-body chunk entries in
   the source bodies' own space - face chunks are `TriangleMesh` entries and edge chunks are `LineMesh` entries, with
   null `Entry::material`. A chunk budget stops a chunk before its triangle or segment budget would be exceeded; one
-  element larger than the budget occupies a chunk of its own and is never split. `TessellationOptions::faces` selects
+  element larger than the budget occupies a chunk of its own and is never split. Before greedy packing, faces and
+  edges are ordered by the Morton code of their bounds (deterministic, original ordinal as tie-break), so a chunk's
+  AABB covers a local region for rendering/picking rejection without changing element ordinals or spans.
+  `TessellationOptions::faces` selects
   face chunks and `TessellationOptions::edges` selects edge chunks; edge chunks use independent line-segment pairs
   (`graphics::Topology::Lines` form), never a line strip. When faces are tessellated, each edge polyline is taken from
   the mesher's boundary polygon of an adjacent face triangulation, so the edge overlay lies exactly on the rendered
@@ -461,7 +464,7 @@ The complete contract is in the header comments; this page records ownership and
 | T5 | for each of the five primitives, "build → tessellate → the bounding box equals the analytic size" (the ellipsoid within a tolerance) | `tests/test_brep/ConstructionTest.cpp` |
 | T6 | an invalid size or an unknown type → an empty handle; `name()` is inherited | `tests/test_brep/ConstructionTest.cpp` |
 | T7 | both the tessellation and the construction cases branch on the capability, so builds with and without the backend both pass (`P6`) | `tests/test_brep` |
-| T8 | a one-body assembly projection has one occurrence node over bounded face chunk entries paired with a topology map listing six face and twelve edge records; face spans partition the face triangle stream; edge spans exist only when `edges` is true; `compute_normals == false` leaves no normals; edge-only output yields line chunks | `Tessellation.aBoxProjectsIntoBoundedFaceChunksAndATopologyMap`, `Tessellation.theOptionsReachEveryFaceChunk`, `Tessellation.withoutFacesAndEdgesNothingIsProduced`, `Tessellation.anEdgeRequestProducesLineChunksAndEdgeSpans`, `Tessellation.anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords`; malformed-graph cases are `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs` |
+| T8 | a one-body assembly projection has one occurrence node over bounded face chunk entries paired with a topology map listing six face and twelve edge records; face spans partition the face triangle stream; edge spans exist only when `edges` is true; `compute_normals == false` leaves no normals; edge-only output yields line chunks; face chunks group spatially separated faces into localized bounds | `Tessellation.aBoxProjectsIntoBoundedFaceChunksAndATopologyMap`, `Tessellation.theOptionsReachEveryFaceChunk`, `Tessellation.withoutFacesAndEdgesNothingIsProduced`, `Tessellation.anEdgeRequestProducesLineChunksAndEdgeSpans`, `Tessellation.anEdgeOnlyRequestProducesLineGeometryAndKeepsAllElementRecords`, `BrepStudioKitTest.TessellationPacksFaceChunksBySpatialLocality`; malformed-graph cases are `BrepSourceTest.TessellateAssemblyRejectsMalformedGraphs` |
 | T9 | with faces and edges requested, every rendered edge segment coincides with an edge of the tessellated face mesh on a curved solid | `Tessellation.edgesCoincideWithTessellatedFaceBoundaries` |
 | T10 | long tessellation reports progress through a borrowed `ProgressRange` and returns null when cancelled | `BrepSourceTest.TessellationReportsProgressAndStopsOnCancellation`, `tests/test_brep/TessellationTest.cpp` |
 
@@ -478,9 +481,10 @@ Building a solid from a primitive (F2) (`2.7`-`2.11`, `3.2`) shares that same de
 tessellation; both sides were verified on one machine.
 
 The structured rendering path is the assembly projection: `brep::tessellateToAssembly()` produces a generic model
-over bounded face/edge chunk entries paired with `AssemblyTopology` and per-body `TopologyMap` records; BrepStudio's
-display builder partitions face chunks into the opaque scene and line chunks into its forward-only scene, each
-placement sharing its chunk mesh's buffers (`brepstudio.md` 2.4). The editable source/cache/edit contracts built over
+over bounded face/edge chunk entries (spatially ordered within each body) paired with `AssemblyTopology` and
+per-body `TopologyMap` records; BrepStudio's display builder partitions face chunks into the opaque scene and line
+chunks into its forward-only scene through the filtered `sceneFromModel()` overload, each placement sharing its chunk
+mesh's buffers (`brepstudio.md` 2.4). The editable source/cache/edit contracts built over
 the same tessellation worker live in `brep-source.md`; the source's direct face offset uses the `FACE_EDIT` private
 OpenCASCADE modules through `vn_link_opencascade` and `brep::offsetFace()`. `graphics::sceneFromModel()` still
 converts an ordinary model entry by entry; the graphics image links no `vn::Brep` - element identity lives in the
