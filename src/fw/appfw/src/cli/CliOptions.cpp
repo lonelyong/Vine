@@ -21,6 +21,7 @@
 
 #include "../CommandGrammar.hpp"
 #include "CliActionTable.hpp"
+#include "CliProcessOptions.hpp"
 #include "CliResult.hpp"
 #include "CommandJsonValue.hpp"
 #include "TextConversion.hpp"
@@ -355,12 +356,28 @@ String productActionHelpText(const String& program, const CliProductAction& acti
     }
     text += u8"\n\nThis is a standalone product action: it owns its declared arguments and output contract and runs "
             u8"before the application host.\n";
-    text += String(u8"Log options (--quiet/--verbose/--debug) and '--result-format <name>' come before '") + action.name
-            + u8"'; host process options are refused.\n";
+    text += String(u8"Log options (--quiet/--verbose/--debug) and '--result-format <name>' may appear before or after '")
+            + action.name + u8"'; host process options are refused.\n";
     return text;
 }
 
 } // namespace
+
+namespace detail
+{
+
+bool isProcessOptionName(const String& name)
+{
+    for (const ProcessOptionSpec& spec : kProcessOptions) {
+        const String option_name = String::fromUtf8(spec.name);
+        if (option_name.size() > 2 && name == option_name.substr(2)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace detail
 
 CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<const CliProductAction> product_actions)
 {
@@ -384,78 +401,49 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     };
 
     String      error;
-    std::size_t index                  = 0;
     bool        any_process_option     = false;
     const char* host_option            = nullptr; // first host-scoped process option, for the product-action refusal
     const char* product_option         = nullptr; // first product-action-scoped option, for the host-action refusal
     std::array<bool, kProcessOptionCount> option_seen{};
 
-    // 1. Process options describe the run. They end at `--`, at the action token, or at the first token that is not an
-    //    option. An option this level does not know is a mistake, not an action: the action never starts with '-'.
-    while (index < tokens.size()) {
-        const String& token = tokens[index];
-
-        if (token == u8"--") {
-            ++index;
-            break;
-        }
-        if (token.empty() || token == u8"-" || !token.startsWith(u8"-")) {
-            break;
-        }
-
-        // Reaching the checks below means the token is an option of this level: every branch below consumes it, and the
-        // two refusals return.
-        String                  attached;
-        bool                    has_attached = false;
-        const ProcessOptionSpec* option       = findProcessOption(token, attached, has_attached);
-        if (option == nullptr) {
-            // A spelling this grammar replaced is named with its replacement; anything else is simply not a process
-            // option.
-            if (const char* replacement = replacementForRemovedSpelling(token); replacement != nullptr) {
-                return fail(String(u8"unknown option '") + token + u8"'; the action is '"
-                                  + String::fromUtf8(replacement) + u8"'");
-            }
-            return fail(String(u8"unknown option '") + token + u8"'; process options come before the action");
-        }
-
+    // Reads one recognised process option from `source[token_index]`, updates the invocation and advances past its
+    // value. The same helper serves the options before the action and the ones interleaved with action arguments.
+    const auto consumeProcessOption = [&](const ProcessOptionSpec& option,
+                                          const String&           token,
+                                          std::span<const String> source,
+                                          std::size_t             token_index,
+                                          std::size_t&            next_index) -> String {
         any_process_option = true;
-        if (option->scope == ProcessOptionScope::HostAction && host_option == nullptr) {
-            host_option = option->name;
+        if (option.scope == ProcessOptionScope::HostAction && host_option == nullptr) {
+            host_option = option.name;
         }
-        if (option->scope == ProcessOptionScope::ProductAction && product_option == nullptr) {
-            product_option = option->name;
+        if (option.scope == ProcessOptionScope::ProductAction && product_option == nullptr) {
+            product_option = option.name;
         }
 
-        const std::size_t slot = static_cast<std::size_t>(option->id);
-        if (!option->repeatable && option_seen[slot]) {
-            return fail(String(u8"'") + String::fromUtf8(option->name) + u8"' was given twice");
+        const String option_name = String::fromUtf8(option.name);
+        const std::size_t slot   = static_cast<std::size_t>(option.id);
+        if (!option.repeatable && option_seen[slot]) {
+            return String(u8"'") + option_name + u8"' was given twice";
         }
         option_seen[slot] = true;
 
         OptionValue value;
-        if (option->takes_value) {
-            if (has_attached) {
-                value.matched  = true;
-                value.consumed = 1;
-                value.value    = std::move(attached);
-                value.ok       = !value.value.empty();
-            }
-            else {
-                value = takeOptionValue(token, tokens, index, String::fromUtf8(option->name));
-            }
+        if (option.takes_value) {
+            value = takeOptionValue(token, source, token_index, option_name);
             if (!value.ok) {
-                return fail(String(u8"'") + String::fromUtf8(option->name) + u8"' needs a value");
+                return String(u8"'") + option_name + u8"' needs a value";
             }
         }
 
-        switch (option->id) {
+        switch (option.id) {
         case ProcessOptionId::Quiet: invocation.quiet = true; break;
         case ProcessOptionId::Verbose: invocation.verbose = true; break;
         case ProcessOptionId::Debug: invocation.debug = true; break;
         case ProcessOptionId::ResultFormat:
             if (!cliResultFormatKnown(value.value)) {
-                return fail(String(u8"no result format is named '") + value.value + u8"'; installed: "
-                                  + cliResultFormatNames());
+                return String(u8"no result format is named '") + value.value + u8"'; installed: "
+                       + cliResultFormatNames();
             }
             invocation.result_format = value.value;
             break;
@@ -465,7 +453,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         case ProcessOptionId::NonInteractive: invocation.non_interactive = true; break;
         case ProcessOptionId::Plugins:
             if (!splitPluginNames(value.value, invocation.allow_plugins, error)) {
-                return fail(std::move(error));
+                return error;
             }
             break;
         case ProcessOptionId::SkipPlugin: invocation.skip_plugins.push_back(value.value); break;
@@ -483,12 +471,45 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
                 invocation.quit_policy = QuitPolicy::WaitForWork;
             }
             else {
-                return fail(String(u8"--on-quit takes 'cancel' or 'wait'"));
+                return String(u8"--on-quit takes 'cancel' or 'wait'");
             }
             break;
         }
 
-        index += option->takes_value ? value.consumed : 1;
+        next_index = token_index + (option.takes_value ? value.consumed : 1);
+        return {};
+    };
+
+    // 1. Leading process options. They end at `--`, at the action token, or at the first token that is not an option.
+    //    An option this level does not know is a mistake, not an action: the action never starts with '-'.
+    std::size_t index = 0;
+    while (index < tokens.size()) {
+        const String& token = tokens[index];
+
+        if (token == u8"--") {
+            ++index;
+            break;
+        }
+        if (token.empty() || token == u8"-" || !token.startsWith(u8"-")) {
+            break;
+        }
+
+        String                   attached;
+        bool                     has_attached = false;
+        const ProcessOptionSpec* option       = findProcessOption(token, attached, has_attached);
+        if (option == nullptr) {
+            if (const char* replacement = replacementForRemovedSpelling(token); replacement != nullptr) {
+                return fail(String(u8"unknown option '") + token + u8"'; the action is '"
+                                  + String::fromUtf8(replacement) + u8"'");
+            }
+            return fail(String(u8"unknown option '") + token + u8"'; run 'help' for the grammar");
+        }
+
+        std::size_t next = index;
+        if (String problem = consumeProcessOption(*option, token, tokens, index, next); !problem.empty()) {
+            return fail(std::move(problem));
+        }
+        index = next;
     }
 
     // 2. The action is the next token: one of the built-in process actions or one of the product actions the front
@@ -513,37 +534,119 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     }
     invocation.action = action;
 
-    // A product action is a complete standalone job: it answers before the application host exists, so a host-scoped
-    // process option has nothing to configure and is refused rather than silently ignored. Process-wide options (the
-    // log level) still describe this process and are accepted. Its declared grammar reads its own tokens.
+    const CliProductAction* declared_product =
+      product_action ? detail::findProductAction(invocation.product_action, product_actions) : nullptr;
+
+    struct ActionOptionSpelling
+    {
+        bool declared{ false };
+        bool attached{ false };
+    };
+
+    // Recognises one declared option of a product action (long, short or `--name=value`) so its value token is never
+    // mistaken for a process option.
+    const auto matchActionOption = [&declared_product](const String& token) -> ActionOptionSpelling {
+        if (declared_product == nullptr) {
+            return {};
+        }
+        if (token.size() > 2 && token[0] == u8'-' && token[1] == u8'-') {
+            String            name     = token.substr(2);
+            const std::size_t equals   = name.find(u8'=');
+            const bool        attached = equals != String::npos;
+            if (attached) {
+                name = name.substr(0, equals);
+            }
+            for (const CommandParameterSet& set : declared_product->parameters) {
+                for (const CommandParameter& parameter : set.parameters) {
+                    if (parameter.name == name) {
+                        return { true, attached };
+                    }
+                }
+            }
+            return {};
+        }
+        if (token.size() == 2 && token[0] == u8'-' && token[1] != u8'-') {
+            for (const CommandParameterSet& set : declared_product->parameters) {
+                for (const CommandParameter& parameter : set.parameters) {
+                    if (parameter.short_name != 0 && parameter.short_name == token[1]) {
+                        return { true, false };
+                    }
+                }
+            }
+        }
+        return {};
+    };
+
+    // 3. Remaining process options may appear anywhere in the action's option area, before `--`. Declared action
+    //    options keep their value token intact; every other token is left for the action's own validation.
+    std::vector<String> action_tokens;
+    action_tokens.reserve(tokens.size() - index);
+    bool        options_open = true;
+    std::size_t scan         = index;
+    while (scan < tokens.size()) {
+        const String& token = tokens[scan];
+        if (options_open && token == u8"--") {
+            for (; scan < tokens.size(); ++scan) {
+                action_tokens.push_back(tokens[scan]);
+            }
+            break;
+        }
+        if (options_open) {
+            if (const ActionOptionSpelling spelling = matchActionOption(token); spelling.declared) {
+                action_tokens.push_back(token);
+                ++scan;
+                if (!spelling.attached && scan < tokens.size()) {
+                    action_tokens.push_back(tokens[scan]);
+                    ++scan;
+                }
+                continue;
+            }
+            String attached;
+            bool   has_attached = false;
+            if (const ProcessOptionSpec* option = findProcessOption(token, attached, has_attached); option != nullptr) {
+                std::size_t next = scan;
+                if (String problem = consumeProcessOption(*option, token, tokens, scan, next); !problem.empty()) {
+                    return fail(std::move(problem));
+                }
+                scan = next;
+                continue;
+            }
+        }
+        action_tokens.push_back(token);
+        ++scan;
+    }
+
+    // 4. A product action is a complete standalone job: it answers before the application host exists, so a host-scoped
+    //    process option has nothing to configure and is refused rather than silently ignored. Process-wide options (the
+    //    log level) and `--result-format` still describe this run and are accepted. Its declared grammar reads its own
+    //    tokens.
     if (product_action) {
         if (host_option != nullptr) {
             return fail(invocation.product_action + u8" takes no process option for the host ('"
                               + String::fromUtf8(host_option) + u8"'); it is a standalone action");
         }
-        const CliProductAction* declared = detail::findProductAction(invocation.product_action, product_actions);
-        const std::span<const String> arguments = tokens.subspan(index);
-        if (actionArgumentsRequestHelp(*declared, arguments)) {
+        const std::span<const String> arguments(action_tokens.begin(), action_tokens.end());
+        if (actionArgumentsRequestHelp(*declared_product, arguments)) {
             if (any_process_option) {
-                return fail(declared->name + u8" --help takes no process option; it answers before the action runs");
+                return fail(declared_product->name + u8" --help takes no process option; it answers before the action runs");
             }
             invocation.action_help = true;
             CliParseResult result;
             result.invocation = std::move(invocation);
             return result;
         }
-        if (declared->parameters.empty()) {
+        if (declared_product->parameters.empty()) {
             if (!arguments.empty()) {
-                return fail(declared->name + u8" takes no arguments (got '" + arguments.front() + u8"')");
+                return fail(declared_product->name + u8" takes no arguments (got '" + arguments.front() + u8"')");
             }
         }
         else {
             std::vector<String> argument_tokens(arguments.begin(), arguments.end());
-            const detail::DeclarationValidation validation =
-              detail::validateInvocation(declared->name, declared->parameters, CommandArguments(std::move(argument_tokens)));
+            const detail::DeclarationValidation validation = detail::validateInvocation(
+              declared_product->name, declared_product->parameters, CommandArguments(std::move(argument_tokens)));
             if (!validation.ok) {
                 CliParseResult failed = fail(std::move(validation.problem));
-                failed.usage          = commandUsageText(declared->name, declared->parameters);
+                failed.usage          = commandUsageText(declared_product->name, declared_product->parameters);
                 return failed;
             }
             invocation.product_arguments = validation.canonical;
@@ -565,9 +668,10 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
                           + u8"' applies only to a standalone product action");
     }
 
-    // 3. Action options belong to the action's own table; the same token is a mistake at the other level.
-    while (index < tokens.size()) {
-        const String& token = tokens[index];
+    // 5. Built-in action options belong to the action's own table; only `--json` is declared there.
+    index = 0;
+    while (index < action_tokens.size()) {
+        const String& token = action_tokens[index];
 
         if (token == u8"--") {
             ++index;
@@ -595,11 +699,11 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         return fail(String(u8"'") + token + u8"' is not an option of '" + detail::actionName(action) + u8"'");
     }
 
-    // 4. The action's arguments, per its own rule.
+    // 6. The action's arguments, per its own rule.
     switch (spec.arguments) {
     case detail::ActionArguments::ActionName: {
-        if (index < tokens.size()) {
-            const String& action_name = tokens[index];
+        if (index < action_tokens.size()) {
+            const String& action_name = action_tokens[index];
             if (detail::findBuiltinAction(action_name) == nullptr
                 && detail::findProductAction(action_name, product_actions) == nullptr) {
                 return fail(String(u8"'") + action_name
@@ -613,11 +717,11 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     case detail::ActionArguments::None: break;
     }
 
-    if (index < tokens.size()) {
-        return fail(detail::actionName(action) + u8" takes no arguments (got '" + tokens[index] + u8"')");
+    if (index < action_tokens.size()) {
+        return fail(detail::actionName(action) + u8" takes no arguments (got '" + action_tokens[index] + u8"')");
     }
 
-    // 5. The combinations no single option row can express.
+    // 7. The combinations no single option row can express.
     if (static_cast<int>(invocation.quiet) + static_cast<int>(invocation.verbose) + static_cast<int>(invocation.debug) > 1) {
         return fail(String(u8"'--quiet', '--verbose' and '--debug' cannot be combined"));
     }
@@ -735,7 +839,7 @@ String cliHelpText(const String& program, const String& action, std::span<const 
             text += "This action answers before the process exists: it takes no process option and loads no plugin.\n";
         }
         else {
-            text += "Process options come before the action; run '" + name + " help' for the grammar.\n";
+            text += "Process options may appear before or after the action; run '" + name + " help' for the grammar.\n";
         }
         return String::fromUtf8(text);
     }
@@ -779,7 +883,7 @@ String cliHelpText(const String& program, const String& action, std::span<const 
         text += "\n";
     }
 
-    text += "\nProcess options (before the action):\n";
+    text += "\nProcess options (before or after the action, until '--'):\n";
     std::size_t option_width = 0;
     for (const ProcessOptionSpec& option : kProcessOptions) {
         std::size_t length = std::strlen(option.name);

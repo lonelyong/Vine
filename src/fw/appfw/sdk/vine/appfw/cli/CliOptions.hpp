@@ -42,17 +42,19 @@ enum class CliExitCode : int
  * @brief The parsed command line: one action, its arguments and the run overrides.
  *
  * @details
- * - The grammar is `app [process options] <action> [action options] [arguments]`. Process options describe the run
- *   and end at the action; every token after a built-in action is read under that action's own table, so an option at
- *   the wrong level is a usage error instead of a silent no-op.
+ * - The grammar is `app [process options] <action> [action options] [arguments]`. Process options describe the run and
+ *   may appear before or after the action, up to `--`; a token after the action is first matched against the action's
+ *   declared option names (so it can be an action option's value) and otherwise its own table, so an option at the
+ *   wrong level is a usage error instead of a silent no-op. Process-option long names are reserved from action
+ *   parameters.
  * - Session commands are not top-level actions: they need the open document/view of an application session and run in
  *   the `repl` host command. The command registry never contributes an action; a standalone file job is an explicitly
  *   declared `CliProductAction` instead.
  * - `ProductAction` names a declared `CliProductAction` in `product_action`; `product_arguments` holds the canonical
  *   `CommandArguments` its parameter declaration parsed (typed values, defaults filled). An option-word `--help`/`-h`
  *   before `--` sets `action_help` and the runner prints the generated action help without invoking the handler.
- *   `--result-format <name>` before the action selects the built-in machine document the runner prints on stdout for
- *   every status; empty keeps the human text/stream rendering. Once parsed, the selection survives a later parse
+ *   `--result-format <name>` (before or after the action) selects the built-in machine document the runner prints on
+ *   stdout for every status; empty keeps the human text/stream rendering. Once parsed, the selection survives a later parse
  *   refusal through `CliParseResult::invocation` and that refusal answers the same document.
  * - A query prints exactly one document and its own `--json` asks for it; a product action selects its machine document
  *   with the process-level `--result-format`. The two fields stay apart because the options name different documents
@@ -179,8 +181,9 @@ struct CliParseResult
  *   `ProductAction`, and the tokens after its name are read through the action's declared `CommandParameterSet` grammar
  *   into canonical `product_arguments` (or action help when an option-word `--help`/`-h` appears before `--`). No
  *   `CommandManager` name is consulted here, so a session command cannot become an action implicitly.
- * - Tokens are not re-tokenised: `--` ends process options and action options; a declared product action receives its
- *   tokens through its declaration, and session commands are entered in the `repl` action.
+ * - Tokens are not re-tokenised: process options may be interleaved in the action's option area until `--`; a declared
+ *   product action receives its remaining tokens through its declaration, and session commands are entered in the
+ *   `repl` action.
  *
  * @param tokens          Command line tokens after argv[0].
  * @param product_actions Product actions this front end exposes; empty for a host with none.

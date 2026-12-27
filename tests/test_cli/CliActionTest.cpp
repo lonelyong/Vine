@@ -141,6 +141,12 @@ TEST(CliActionTest, ValidateRejectsMissingAndDuplicateFields)
                 .find("not a single token"),
               std::string::npos);
 
+    CliProductAction reserved_parameter = changeAction();
+    reserved_parameter.parameters[0].parameters[2].name = u8"quiet";
+    EXPECT_NE(text(vn::appfw::cliActionTableProblem(std::span<const CliProductAction>(&reserved_parameter, 1)))
+                .find("uses a reserved process option name"),
+              std::string::npos);
+
     CliProductAction bad_output = changeAction();
     bad_output.outputs          = { CommandOutput{ String(u8"bad"),
                                                     CommandShape::leaf(CommandParameterKind::Choice) } };

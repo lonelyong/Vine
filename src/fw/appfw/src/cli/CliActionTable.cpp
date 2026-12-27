@@ -3,6 +3,7 @@
 #include <cstddef>
 
 #include "../CommandGrammar.hpp"
+#include "CliProcessOptions.hpp"
 
 VN_APPFW_NS_BEGIN
 
@@ -108,6 +109,14 @@ String cliActionTableProblem(std::span<const CliProductAction> actions)
         }
         if (const String problem = declarationProblem(action.parameters); !problem.empty()) {
             return String(u8"product action '") + action.name + u8"': " + problem;
+        }
+        for (const CommandParameterSet& set : action.parameters) {
+            for (const CommandParameter& parameter : set.parameters) {
+                if (detail::isProcessOptionName(parameter.name)) {
+                    return String(u8"product action '") + action.name + u8"': parameter '" + parameter.name
+                           + u8"' uses a reserved process option name";
+                }
+            }
         }
         if (const String problem = detail::outputDeclarationProblem(action.outputs); !problem.empty()) {
             return String(u8"product action '") + action.name + u8"': " + problem;

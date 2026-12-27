@@ -198,8 +198,10 @@
   `src/cli/CliActionTable.{hpp,cpp}` (built-in action table, lookup, `cliActionTableProblem`), `CliOptions.cpp`
   (private `ProcessOptionSpec` table drives parser + help; each row has a scope: `--quiet`/`--verbose`/`--debug` are
   `AnyAction`, `--result-format` is `ProductAction` and refused with host/pre-boot actions, the other rows are
-  `HostAction` and refused with a product action naming host+option; nonrepeatable value options refuse a second
-  spelling, `--skip-plugin`/flags repeatable; `--on-quit wait` and `--on-quit=wait` both work), `CliFrontEnd.cpp`,
+  `HostAction` and refused with a product action naming host+option; process options may appear before or after the
+  action until `--`, declared action option values stay intact, and their long names are reserved via
+  `CliProcessOptions.hpp`; nonrepeatable value options refuse a second spelling across both positions,
+  `--skip-plugin`/flags repeatable; `--on-quit wait` and `--on-quit=wait` both work), `CliFrontEnd.cpp`,
   `CliProcess.{hpp,cpp}`, `TerminalColumns.{hpp,cpp}`, `CliResult.{hpp,cpp}`, `CliListing.hpp` (`CliListingText.cpp` /
   `CliListingJson.cpp`), `CliSignalSource.{hpp,cpp}`, `CliActionStopWatcher.{hpp,cpp}`, `CliStopWatcher.{hpp,cpp}`,
   `CliReplCommand.cpp`. `parseCliInvocation` returns `CliParseResult::error` bare for action arg errors plus
@@ -219,9 +221,11 @@
 - Log levels: `appfw::runCliFrontEnd()` installs the console sink/level before a product action or
   `createCliApplication()` (`Application::initialize()` logs the language decision); the one-shot default is `Warn`,
   `--verbose` = `Info`, `--debug` = `Debug`, `--quiet` = `Error`. Product actions accept these run-wide log options
-  before the action (and `--quiet` mutes the pre-host progress reporter) but no host-scoped process option; pre-boot
-  answers/parse errors/table failures install no logging or crash hook. `CliProcessHooks::prepare` supplies product
-  crash identity only and must not read config/create data dir/Application.
+  before or after the action (and `--quiet` mutes the pre-host progress reporter) but no host-scoped process option;
+  pre-boot answers/parse errors/table failures install no logging or crash hook. `CliProcessHooks::prepare` supplies
+  product crash identity only and must not read config/create data dir/Application. Process options are common CLI
+  options accepted before or after the action until `--`; action option values stay intact, and process-option long
+  names are reserved from action parameters.
 - Help is generated: `commandHelpText()` = usage + description + `arguments:` / `options:` / `outputs:`. `help <command>`
   lives on the NAME entry (`executeNamedCommand`) and answers the same text as `<command> --help` / `-h`, without
   instantiating. An unknown name is `InvalidArguments` (exit 2), not `Failed`.

@@ -176,15 +176,20 @@ TEST(CliOptionsTest, ACommandNameIsNotAnAction)
 
 TEST(CliOptionsTest, AProductActionTakesNoHostProcessOption)
 {
-    const CliParseResult outcome = parseWithProduct({ "--no-config", "convert", "in.step", "out.stl" });
-    EXPECT_FALSE(outcome.ok);
-    EXPECT_NE(text(outcome.error).find("convert takes no process option for the host"), std::string::npos);
-    EXPECT_NE(text(outcome.error).find("'--no-config'"), std::string::npos);
+    const CliParseResult before = parseWithProduct({ "--no-config", "convert", "in.step", "out.stl" });
+    EXPECT_FALSE(before.ok);
+    EXPECT_NE(text(before.error).find("convert takes no process option for the host"), std::string::npos);
+    EXPECT_NE(text(before.error).find("'--no-config'"), std::string::npos);
+
+    const CliParseResult after = parseWithProduct({ "convert", "in.step", "out.stl", "--no-config" });
+    EXPECT_FALSE(after.ok);
+    EXPECT_NE(text(after.error).find("convert takes no process option for the host"), std::string::npos);
+    EXPECT_NE(text(after.error).find("'--no-config'"), std::string::npos);
 }
 
 TEST(CliOptionsTest, AProductActionAcceptsProcessLogOptions)
 {
-    // Logging describes the process itself, so it precedes and applies to a pre-host product action too.
+    // Logging describes the process itself, so it applies to a pre-host product action before or after its name.
     const CliParseResult quiet = parseWithProduct({ "--quiet", "convert", "in.step", "out.stl" });
     ASSERT_TRUE(quiet.ok) << text(quiet.error);
     EXPECT_TRUE(quiet.invocation.quiet);
@@ -197,9 +202,18 @@ TEST(CliOptionsTest, AProductActionAcceptsProcessLogOptions)
     ASSERT_TRUE(debug.ok) << text(debug.error);
     EXPECT_TRUE(debug.invocation.debug);
 
-    // A log option after the action belongs to the product action's own declaration and is refused there.
     const CliParseResult late = parseWithProduct({ "convert", "in.step", "out.stl", "--verbose" });
-    EXPECT_FALSE(late.ok);
+    ASSERT_TRUE(late.ok) << text(late.error);
+    EXPECT_TRUE(late.invocation.verbose);
+    EXPECT_EQ(*late.invocation.product_arguments.value<String>(u8"output"), String(u8"out.stl"));
+
+    // Interleaving a process option with declared options keeps action option values intact.
+    const CliParseResult interleaved =
+      parseWithProduct({ "convert", "in.step", "--quiet", "--format", "obj", "out.stl" });
+    ASSERT_TRUE(interleaved.ok) << text(interleaved.error);
+    EXPECT_TRUE(interleaved.invocation.quiet);
+    EXPECT_EQ(*interleaved.invocation.product_arguments.value<String>(u8"format"), String(u8"obj"));
+    EXPECT_EQ(*interleaved.invocation.product_arguments.value<String>(u8"output"), String(u8"out.stl"));
 }
 
 TEST(CliOptionsTest, ResultFormatSelectsAStandaloneActionDocument)
@@ -242,7 +256,13 @@ TEST(CliOptionsTest, ResultFormatSelectsAStandaloneActionDocument)
         << "a process refusal keeps every option parsed before it";
 
     const CliParseResult late = parseWithProduct({ "convert", "in.step", "out.stl", "--result-format", "json" });
-    EXPECT_FALSE(late.ok);
+    ASSERT_TRUE(late.ok) << text(late.error);
+    EXPECT_EQ(late.invocation.result_format, String(u8"json"));
+
+    const CliParseResult duplicate_across_action =
+      parseWithProduct({ "--result-format", "json", "convert", "in.step", "out.stl", "--result-format=json" });
+    EXPECT_FALSE(duplicate_across_action.ok);
+    EXPECT_NE(text(duplicate_across_action.error).find("'--result-format' was given twice"), std::string::npos);
 
     // Product-action help answers before the action runs, so it cannot act on a process option either.
     const CliParseResult help_with_format = parseWithProduct({ "--result-format", "json", "convert", "--help" });
@@ -317,23 +337,63 @@ TEST(CliOptionsTest, EmptyPluginNameIsAUsageError)
 
 TEST(CliOptionsTest, AnOptionAtTheWrongLevelIsRefusedByItsLevel)
 {
-    // A process option after the action belongs to that action's own table, and the other way round.
-    const CliParseResult late = parse({ "list-plugins", "--no-config" });
-    EXPECT_FALSE(late.ok);
-    EXPECT_NE(text(late.error).find("is not an option of 'list-plugins'"), std::string::npos);
+    // Process options are common and accepted before or after the action; action options stay after the action.
+    const CliParseResult late_common = parse({ "list-plugins", "--no-config" });
+    ASSERT_TRUE(late_common.ok) << text(late_common.error);
+    EXPECT_TRUE(late_common.invocation.no_config);
+    EXPECT_EQ(late_common.invocation.action, CliAction::ListPlugins);
 
-    const CliParseResult early = parse({ "--format", "json", "list-plugins" });
-    EXPECT_FALSE(early.ok);
-    EXPECT_NE(text(early.error).find("process options come before the action"), std::string::npos);
+    const CliParseResult early_action = parse({ "--format", "json", "list-plugins" });
+    EXPECT_FALSE(early_action.ok);
+    EXPECT_NE(text(early_action.error).find("unknown option '--format'"), std::string::npos);
 
-    const CliParseResult product_option = parse({ "--result-format", "json", "repl" });
-    EXPECT_FALSE(product_option.ok);
-    EXPECT_NE(text(product_option.error).find("'--result-format' applies only to a standalone product action"),
+    const CliParseResult query_action_option = parse({ "list-plugins", "--format", "json" });
+    EXPECT_FALSE(query_action_option.ok);
+    EXPECT_NE(text(query_action_option.error).find("'--format' is not an option of 'list-plugins'"), std::string::npos);
+
+    const CliParseResult product_option_before = parse({ "--result-format", "json", "repl" });
+    EXPECT_FALSE(product_option_before.ok);
+    EXPECT_NE(text(product_option_before.error).find("'--result-format' applies only to a standalone product action"),
+              std::string::npos);
+
+    const CliParseResult product_option_after = parse({ "repl", "--result-format", "json" });
+    EXPECT_FALSE(product_option_after.ok);
+    EXPECT_NE(text(product_option_after.error).find("'--result-format' applies only to a standalone product action"),
               std::string::npos);
 
     const CliParseResult unknown = parse({ "--not-an-option" });
     EXPECT_FALSE(unknown.ok);
     EXPECT_NE(text(unknown.error).find("--not-an-option"), std::string::npos);
+}
+
+TEST(CliOptionsTest, AnActionOptionValueIsNotANeededProcessOption)
+{
+    // `--quiet` is the value of the declared `--format` option, so it is validated as a choice, not consumed as a log
+    // option; the action option's value binding wins over process-option scanning.
+    const CliParseResult value = parseWithProduct({ "convert", "in.step", "out.stl", "--format", "--quiet" });
+    EXPECT_FALSE(value.ok);
+    EXPECT_NE(text(value.error).find("parameter --format expects one of obj, stl"), std::string::npos);
+    EXPECT_FALSE(value.invocation.quiet);
+
+    // After `--` everything is action data, including a token that spells a process option.
+    const CliParseResult escaped = parse({ "list-plugins", "--", "--quiet" });
+    EXPECT_FALSE(escaped.ok);
+    EXPECT_FALSE(escaped.invocation.quiet);
+    EXPECT_NE(text(escaped.error).find("list-plugins takes no arguments"), std::string::npos);
+}
+
+TEST(CliOptionsTest, ProcessOptionsAfterTheActionKeepTheirRunScope)
+{
+    const CliParseResult quiet = parse({ "list-plugins", "--json", "--no-config", "--quiet" });
+    ASSERT_TRUE(quiet.ok) << text(quiet.error);
+    EXPECT_TRUE(quiet.invocation.json);
+    EXPECT_TRUE(quiet.invocation.no_config);
+    EXPECT_TRUE(quiet.invocation.quiet);
+
+    const CliParseResult attach = parse({ "repl", "--config=/tmp/vine.json", "--on-quit=wait" });
+    ASSERT_TRUE(attach.ok) << text(attach.error);
+    EXPECT_EQ(attach.invocation.config_file, std::filesystem::path("/tmp/vine.json"));
+    EXPECT_EQ(attach.invocation.quit_policy, vn::appfw::QuitPolicy::WaitForWork);
 }
 
 TEST(CliOptionsTest, ValueOptionsRequireAValue)
@@ -431,6 +491,8 @@ TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
     const std::string help = text(vn::appfw::cliHelpText(String(u8"vntest-cli")));
     EXPECT_NE(help.find("Usage: vntest-cli [process options] <action> [action options] [arguments]"),
               std::string::npos);
+    EXPECT_NE(help.find("Process options (before or after the action, until '--')"), std::string::npos);
+    EXPECT_EQ(help.find("Process options (before the action)"), std::string::npos);
     EXPECT_EQ(help.find("exec <command>"), std::string::npos) << "the one-shot command action was removed";
     EXPECT_NE(help.find("Session commands are not top-level actions: run 'repl'"), std::string::npos);
     EXPECT_NE(help.find("list-commands"), std::string::npos);
