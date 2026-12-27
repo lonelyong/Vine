@@ -226,8 +226,9 @@ vn::async::Task<void> CliApplication::started()
             exit(static_cast<int>(CliExitCode::Usage));
             co_return;
         }
+        // The REPL renders every line it runs (and owns the quit/EOF diagnostics), so its overall result is only the
+        // process outcome here; printing it again would repeat the last line's message or failure sentence.
         const CommandResult result = co_await commandManager()->executeCommandAsync(String(u8"repl"), CommandTarget{});
-        cliPrintResult(result, {}, static_cast<ConsoleUserIO*>(userIO())->terminalColumns());
         exit(static_cast<int>(detail::cliExitCodeFor(result.status())));
         co_return;
     }

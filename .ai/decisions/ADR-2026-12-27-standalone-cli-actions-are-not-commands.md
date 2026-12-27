@@ -87,3 +87,8 @@ text and process exit code are superseded by
 process runner owns parsing, help/usage, output rendering, exit codes and the pre-host lifecycle. The action-vs-command
 separation, the explicit action table, the pre-host execution boundary and `convert` as a standalone action remain in
 force.
+
+The clause saying a product action takes no process option is refined by the same design: process options carry a
+scope, the run-wide log options (`--quiet`/`--verbose`/`--debug`) apply to every executing action including a product
+action, and only the host-scoped options (plugin policy, configuration, interaction, quit policy) are refused because
+the product action answers before that host exists.

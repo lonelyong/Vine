@@ -1,6 +1,7 @@
 #include "CliActionStopWatcher.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <thread>
 #include <utility>
 
@@ -51,7 +52,7 @@ struct CliActionStopWatcher::Impl
         while (!stopping.load(std::memory_order_acquire)) {
 #if defined(_WIN32)
             const HANDLE event = static_cast<HANDLE>(source.waitHandle());
-            const DWORD  woke  = ::WaitForSingleObject(event, 50);
+            const DWORD  woke  = ::WaitForSingleObject(event, INFINITE);
             if (woke == WAIT_OBJECT_0) {
                 int       signal  = 0;
                 const int pending = source.takePending(signal);
@@ -61,11 +62,14 @@ struct CliActionStopWatcher::Impl
             pollfd descriptor{};
             descriptor.fd     = source.readDescriptor();
             descriptor.events = POLLIN;
-            const int ready   = ::poll(&descriptor, 1, 50);
+            const int ready   = ::poll(&descriptor, 1, -1);
             if (ready > 0 && (descriptor.revents & (POLLIN | POLLERR | POLLHUP)) != 0) {
                 int       signal  = 0;
                 const int pending = source.takePending(signal);
                 replay(pending, signal);
+            }
+            else if (ready < 0 && errno == EINTR) {
+                continue;
             }
 #endif
         }

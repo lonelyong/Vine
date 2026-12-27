@@ -1,5 +1,6 @@
 #include <vine/appfw/cli/CliOptions.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +20,7 @@
 #include <vine/appfw/Plugin.hpp>
 
 #include "../CommandGrammar.hpp"
+#include "CliActionTable.hpp"
 #include "CommandJsonValue.hpp"
 #include "TextConversion.hpp"
 
@@ -121,110 +123,6 @@ CliParseResult usageError(String message)
     return result;
 }
 
-/// How an action reads the tokens that follow its options.
-enum class ActionArguments : std::uint8_t
-{
-    Command,    ///< One command name, then every token verbatim.
-    None,       ///< No positional token.
-    ActionName, ///< Zero or one action name.
-};
-
-/**
- * @brief One row of the action vocabulary: everything the parser, `help` and the refusals read.
- *
- * @details
- * - The array is indexed by `CliAction` (checked at compile time), so the row of an action is an index rather than a
- *   search and a forgotten row cannot compile.
- * - `preboot` marks the actions answered before an `Application` exists: they take no PROCESS option, because an
- *   option describes the run that this answer arrives before. `--json`, which chooses which of the action's own
- *   documents to print, is not one of those and stays legal.
- */
-struct ActionSpec
-{
-    CliAction       action;
-    const char*     name;    ///< The word that selects it.
-    const char*     usage;   ///< The line `help` prints for it, after the program name.
-    const char*     summary; ///< One sentence for the action table.
-    bool            takes_json;
-    bool            takes_format;
-    bool            preboot;
-    ActionArguments arguments;
-};
-
-constexpr ActionSpec kActions[] = {
-    { CliAction::Exec, "exec", "exec <command> [tokens...]", "Run one registered command",
-      true, true, false, ActionArguments::Command },
-    { CliAction::ListCommands, "list-commands", "list-commands",
-      "List every registered command and its declaration", true, false, false, ActionArguments::None },
-    { CliAction::ListPlugins, "list-plugins", "list-plugins",
-      "List every discovered plugin with its state and origin", true, false, false, ActionArguments::None },
-    { CliAction::Repl, "repl", "repl", "Read command lines from the terminal",
-      false, false, false, ActionArguments::None },
-    { CliAction::Version, "version", "version", "Print the product and framework version",
-      true, false, true, ActionArguments::None },
-    { CliAction::Help, "help", "help [action]", "Show this help, or one action's usage",
-      false, false, true, ActionArguments::ActionName },
-};
-
-constexpr std::size_t kActionCount = sizeof(kActions) / sizeof(kActions[0]);
-
-/**
- * @brief Answers whether every enumerator has its row at its own index.
- */
-constexpr bool actionsAreIndexed()
-{
-    for (std::size_t index = 0; index < kActionCount; ++index) {
-        if (static_cast<std::size_t>(kActions[index].action) != index) {
-            return false;
-        }
-    }
-    return kActionCount == static_cast<std::size_t>(CliAction::Help) + 1;
-}
-
-static_assert(actionsAreIndexed(), "kActions holds one row per CliAction, in enumerator order");
-
-/**
- * @brief Returns the action whose name is exactly `name`, or nullptr.
- */
-const ActionSpec* findAction(const String& name)
-{
-    for (const ActionSpec& spec : kActions) {
-        if (name == String::fromUtf8(spec.name)) {
-            return &spec;
-        }
-    }
-    return nullptr;
-}
-
-/**
- * @brief Returns the product action whose name is exactly `name`, or nullptr.
- */
-const CliProductAction* findProductAction(const String& name, std::span<const CliProductAction> actions)
-{
-    for (const CliProductAction& action : actions) {
-        if (action.name == name) {
-            return &action;
-        }
-    }
-    return nullptr;
-}
-
-/**
- * @brief Returns the row of an action; total because kActions is indexed by the enumerator.
- */
-const ActionSpec& specFor(CliAction action)
-{
-    return kActions[static_cast<std::size_t>(action)];
-}
-
-/**
- * @brief Returns an action's name as an SDK string, for a diagnostic.
- */
-String actionName(CliAction action)
-{
-    return String::fromUtf8(specFor(action).name);
-}
-
 /**
  * @brief Returns the action name a removed option spelling now wants, or nullptr.
  *
@@ -270,33 +168,55 @@ enum class ProcessOptionId : std::uint8_t
     OnQuit,
 };
 
+/**
+ * @brief Which runs a process option applies to.
+ *
+ * @details
+ * - `AnyAction` describes the process itself (logging verbosity): it applies to a host action and to a pre-host
+ *   standalone product action alike, because both execute inside this process and install the console logger.
+ * - `HostAction` configures the application host (plugin policy, configuration persistence/path, interaction and quit
+ *   policy). A product action answers before that host exists, so accepting the option would silently ignore it; the
+ *   parser refuses it and names the host as its subject.
+ */
+enum class ProcessOptionScope : std::uint8_t
+{
+    AnyAction,
+    HostAction,
+};
+
 struct ProcessOptionSpec
 {
-    ProcessOptionId id;
-    const char*     name;
-    bool            takes_value;
-    bool            repeatable;
-    const char*     value_label;
-    const char*     description;
+    ProcessOptionId     id;
+    const char*         name;
+    bool                takes_value;
+    bool                repeatable;
+    ProcessOptionScope  scope;
+    const char*         value_label;
+    const char*         description;
 };
 
 constexpr ProcessOptionSpec kProcessOptions[] = {
-    { ProcessOptionId::Quiet, "--quiet", false, true, nullptr, "Log errors only" },
-    { ProcessOptionId::Verbose, "--verbose", false, true, nullptr,
+    { ProcessOptionId::Quiet, "--quiet", false, true, ProcessOptionScope::AnyAction, nullptr, "Log errors only" },
+    { ProcessOptionId::Verbose, "--verbose", false, true, ProcessOptionScope::AnyAction, nullptr,
       "Log informational messages (the default is warnings and errors only)" },
-    { ProcessOptionId::Debug, "--debug", false, true, nullptr, "Log debug messages" },
-    { ProcessOptionId::NoPlugins, "--no-plugins", false, true, nullptr, "Load no plugins in this run" },
-    { ProcessOptionId::Plugins, "--plugins", true, false, "<names>",
+    { ProcessOptionId::Debug, "--debug", false, true, ProcessOptionScope::AnyAction, nullptr, "Log debug messages" },
+    { ProcessOptionId::NoPlugins, "--no-plugins", false, true, ProcessOptionScope::HostAction, nullptr,
+      "Load no plugins in this run" },
+    { ProcessOptionId::Plugins, "--plugins", true, false, ProcessOptionScope::HostAction, "<names>",
       "Load only these plugin roots (comma separated; dependencies are pulled in)" },
-    { ProcessOptionId::SkipPlugin, "--skip-plugin", true, true, "<name>", "Skip one plugin in this run (repeatable)" },
-    { ProcessOptionId::PluginDir, "--plugin-dir", true, false, "<dir>", "Built-in plugin directory (overrides the default)" },
-    { ProcessOptionId::ConfigFile, "--config", true, false, "<file>", "Configuration file to read" },
-    { ProcessOptionId::NoConfig, "--no-config", false, true, nullptr, "Neither read nor write the configuration" },
-    { ProcessOptionId::SaveConfig, "--save-config", false, true, nullptr,
+    { ProcessOptionId::SkipPlugin, "--skip-plugin", true, true, ProcessOptionScope::HostAction, "<name>",
+      "Skip one plugin in this run (repeatable)" },
+    { ProcessOptionId::PluginDir, "--plugin-dir", true, false, ProcessOptionScope::HostAction, "<dir>",
+      "Built-in plugin directory (overrides the default)" },
+    { ProcessOptionId::ConfigFile, "--config", true, false, ProcessOptionScope::HostAction, "<file>",
+      "Configuration file to read" },
+    { ProcessOptionId::NoConfig, "--no-config", false, true, ProcessOptionScope::HostAction, nullptr,
+      "Neither read nor write the configuration" },
+    { ProcessOptionId::SaveConfig, "--save-config", false, true, ProcessOptionScope::HostAction, nullptr,
       "Write the configuration on exit (a command run only)" },
-    { ProcessOptionId::NonInteractive, "--non-interactive", false, true, nullptr,
+    { ProcessOptionId::NonInteractive, "--non-interactive", false, true, ProcessOptionScope::HostAction, nullptr,
       "Refuse commands that need user input" },
-    { ProcessOptionId::OnQuit, "--on-quit", true, false, "<when>",
+    { ProcessOptionId::OnQuit, "--on-quit", true, false, ProcessOptionScope::HostAction, "<when>",
       "What a quit request does while work runs: cancel (130/143) or wait" },
 };
 
@@ -393,17 +313,38 @@ bool actionArgumentsRequestHelp(const CliProductAction& action, std::span<const 
 }
 
 /**
- * @brief Returns the usage line a product action shows in the action list, generated from its declaration.
+ * @brief Returns the usage lines a product action shows in the action list, generated from its declaration.
+ *
+ * @details
+ * - One line per declared parameter set; the first line drops the `usage: ` lead-in the generated grammar carries, and
+ *   continuation lines drop their alignment indent so the caller can place every spelling at the same action column.
+ * - A multi-set action must show all its spellings here: the action list is the only place a reader learns them before
+ *   asking for `help <action>`.
+ *
+ * @param action Product action declaration.
+ * @return The usage lines, in declaration order; never empty.
  */
-String productActionUsageLine(const CliProductAction& action)
+std::vector<std::string> productActionUsageLines(const CliProductAction& action)
 {
-    const String usage = commandUsageText(action.name, action.parameters);
-    std::size_t  end   = usage.find(u8'\n');
-    String       line  = end == String::npos ? usage : usage.substr(0, end);
-    if (line.startsWith(u8"usage: ")) {
-        line = line.substr(7);
+    const String     usage = commandUsageText(action.name, action.parameters);
+    std::vector<std::string> lines;
+    std::size_t      begin = 0;
+    while (true) {
+        std::size_t end = usage.find(u8'\n', begin);
+        if (end == String::npos) {
+            end = usage.size();
+        }
+        String line = usage.substr(begin, end - begin);
+        if (lines.empty() && line.startsWith(u8"usage: ")) {
+            line = line.substr(7);
+        }
+        lines.push_back(line.trimmed().as_std_str());
+        if (end == usage.size()) {
+            break;
+        }
+        begin = end + 1;
     }
-    return line;
+    return lines;
 }
 
 /**
@@ -412,92 +353,20 @@ String productActionUsageLine(const CliProductAction& action)
 String productActionHelpText(const String& program, const CliProductAction& action)
 {
     const String description = action.description.empty() ? action.summary : action.description;
-    const String generated   = commandHelpText(action.name, description, action.parameters, action.outputs);
-    const std::size_t blank  = generated.find(u8"\n\n");
-    const String usage_block = blank == String::npos ? generated : generated.substr(0, blank);
-    const String rest        = blank == String::npos ? String{} : generated.substr(blank);
-
-    String              usage;
-    std::size_t         begin = 0;
-    bool                first = true;
-    while (true) {
-        std::size_t end = usage_block.find(u8'\n', begin);
-        if (end == String::npos) {
-            end = usage_block.size();
-        }
-        String line = usage_block.substr(begin, end - begin);
-        if (first) {
-            if (line.startsWith(u8"usage: ")) {
-                usage += String(u8"Usage: ") + program + u8" " + line.substr(7);
-            }
-            else {
-                usage += line;
-            }
-            first = false;
-        }
-        else {
-            const std::size_t name_at = line.find(action.name);
-            if (name_at == String::npos) {
-                usage += line;
-            }
-            else {
-                usage += line.substr(0, name_at) + program + u8" " + line.substr(name_at);
-            }
-        }
-        if (end == usage_block.size()) {
-            break;
-        }
-        usage += u8"\n";
-        begin = end + 1;
+    // The shared help generator already renders multi-set usage lines and indents continuation lines under the command
+    // name; passing `program action` as the command name puts the program in every usage line without a string rewrite.
+    String text = commandHelpText(program + u8" " + action.name, description, action.parameters, action.outputs);
+    if (text.startsWith(u8"usage: ")) {
+        text = String(u8"Usage: ") + text.substr(7);
     }
-
-    String text = usage + rest;
     text += u8"\n\nThis is a standalone product action: it owns its declared arguments and output contract and runs "
             u8"before the application host.\n";
+    text += String(u8"Log options (--quiet/--verbose/--debug) come before '") + action.name
+            + u8"'; host process options are refused.\n";
     return text;
 }
 
 } // namespace
-
-/**
- * @brief Checks the declared product action table at the process boundary.
- *
- * @param actions Product action table supplied by the front end.
- * @return What is wrong, or an empty string when every row is a valid action declaration.
- */
-String cliActionTableProblem(std::span<const CliProductAction> actions)
-{
-    for (std::size_t index = 0; index < actions.size(); ++index) {
-        const CliProductAction& action = actions[index];
-        if (!detail::isDeclarationName(action.name)) {
-            return String(u8"product action name '") + action.name + u8"' is not a single token";
-        }
-        for (const ActionSpec& builtin : kActions) {
-            if (detail::equalsIgnoreCase(action.name, String::fromUtf8(builtin.name))) {
-                return String(u8"product action '") + action.name + u8"' uses the built-in action name '"
-                       + String::fromUtf8(builtin.name) + u8"'";
-            }
-        }
-        for (std::size_t previous = 0; previous < index; ++previous) {
-            if (detail::equalsIgnoreCase(action.name, actions[previous].name)) {
-                return String(u8"product action '") + action.name + u8"' is declared twice";
-            }
-        }
-        if (action.summary.empty()) {
-            return String(u8"product action '") + action.name + u8"' needs a summary";
-        }
-        if (!action.run) {
-            return String(u8"product action '") + action.name + u8"' needs a run function";
-        }
-        if (const String problem = declarationProblem(action.parameters); !problem.empty()) {
-            return String(u8"product action '") + action.name + u8"': " + problem;
-        }
-        if (const String problem = detail::outputDeclarationProblem(action.outputs); !problem.empty()) {
-            return String(u8"product action '") + action.name + u8"': " + problem;
-        }
-    }
-    return {};
-}
 
 CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<const CliProductAction> product_actions)
 {
@@ -508,9 +377,11 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     CliInvocation invocation;
 
     String      error;
-    std::size_t index               = 0;
-    bool        process_option_seen = false;
-    bool        format_alias_seen   = false; // `--json` was typed on `exec`, where it spells `--format json`.
+    std::size_t index                  = 0;
+    bool        any_process_option     = false;
+    const char* host_option            = nullptr; // first host-scoped process option, for the product-action refusal
+    bool        format_seen            = false;   // `exec --format` is a non-repeatable value option
+    bool        format_alias_seen      = false; // `--json` was typed on `exec`, where it spells `--format json`.
     std::array<bool, kProcessOptionCount> option_seen{};
 
     // 1. Process options describe the run. They end at `--`, at the action token, or at the first token that is not an
@@ -527,9 +398,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         }
 
         // Reaching the checks below means the token is an option of this level: every branch below consumes it, and the
-        // two refusals return. So this flag is "a process option was given", read only once the line parsed.
-        process_option_seen = true;
-
+        // two refusals return.
         String                  attached;
         bool                    has_attached = false;
         const ProcessOptionSpec* option       = findProcessOption(token, attached, has_attached);
@@ -541,6 +410,11 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
                                   + String::fromUtf8(replacement) + u8"'");
             }
             return usageError(String(u8"unknown option '") + token + u8"'; process options come before the action");
+        }
+
+        any_process_option = true;
+        if (option->scope == ProcessOptionScope::HostAction && host_option == nullptr) {
+            host_option = option->name;
         }
 
         const std::size_t slot = static_cast<std::size_t>(option->id);
@@ -607,11 +481,11 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     bool      product_action = false;
     if (index < tokens.size()) {
         const String& name = tokens[index];
-        if (const ActionSpec* found = findAction(name); found != nullptr) {
+        if (const detail::BuiltinActionSpec* found = detail::findBuiltinAction(name); found != nullptr) {
             action = found->action;
             ++index;
         }
-        else if (findProductAction(name, product_actions) != nullptr) {
+        else if (detail::findProductAction(name, product_actions) != nullptr) {
             action                    = CliAction::ProductAction;
             product_action            = true;
             invocation.product_action = name;
@@ -623,13 +497,15 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     }
     invocation.action = action;
 
-    // A product action is a complete standalone job: it answers before the process host exists, so a process option has
-    // nothing to configure and is refused rather than silently ignored. Its declared grammar reads its own tokens.
+    // A product action is a complete standalone job: it answers before the application host exists, so a host-scoped
+    // process option has nothing to configure and is refused rather than silently ignored. Process-wide options (the
+    // log level) still describe this process and are accepted. Its declared grammar reads its own tokens.
     if (product_action) {
-        if (process_option_seen) {
-            return usageError(invocation.product_action + u8" takes no process option; it is a standalone action");
+        if (host_option != nullptr) {
+            return usageError(invocation.product_action + u8" takes no process option for the host ('"
+                              + String::fromUtf8(host_option) + u8"'); it is a standalone action");
         }
-        const CliProductAction* declared = findProductAction(invocation.product_action, product_actions);
+        const CliProductAction* declared = detail::findProductAction(invocation.product_action, product_actions);
         const std::span<const String> arguments = tokens.subspan(index);
         if (actionArgumentsRequestHelp(*declared, arguments)) {
             invocation.action_help = true;
@@ -658,12 +534,12 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         return result;
     }
 
-    const ActionSpec& spec = specFor(action);
+    const detail::BuiltinActionSpec& spec = detail::builtinActions()[static_cast<std::size_t>(action)];
 
     // A pre-boot action answers before the process exists, so no process option could have been acted on: refusing it
     // is the honest answer, and it is a usage error rather than a silent no-op.
-    if (spec.preboot && process_option_seen) {
-        return usageError(actionName(action) + u8" takes no process option; it answers before the process exists");
+    if (spec.preboot && any_process_option) {
+        return usageError(detail::actionName(action) + u8" takes no process option; it answers before the process exists");
     }
 
     // 3. Action options belong to the action's own table; the same token is a mistake at the other level.
@@ -691,10 +567,14 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
                 ++index;
                 continue;
             }
-            return usageError(String(u8"'--json' is not an option of '") + actionName(action) + u8"'");
+            return usageError(String(u8"'--json' is not an option of '") + detail::actionName(action) + u8"'");
         }
         if (spec.takes_format) {
             if (const OptionValue value = takeOptionValue(token, tokens, index, u8"--format"); value.matched) {
+                if (format_seen) {
+                    return usageError(String(u8"'--format' was given twice"));
+                }
+                format_seen = true;
                 if (!value.ok) {
                     return usageError(String(u8"'--format' needs a format name"));
                 }
@@ -712,16 +592,17 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         }
         if (spec.preboot) {
             if (isProcessOptionToken(token)) {
-                return usageError(actionName(action) + u8" takes no process option; it answers before the process exists");
+                return usageError(detail::actionName(action)
+                                  + u8" takes no process option; it answers before the process exists");
             }
-            return usageError(String(u8"'") + token + u8"' is not an option of '" + actionName(action) + u8"'");
+            return usageError(String(u8"'") + token + u8"' is not an option of '" + detail::actionName(action) + u8"'");
         }
-        return usageError(String(u8"'") + token + u8"' is not an option of '" + actionName(action) + u8"'");
+        return usageError(String(u8"'") + token + u8"' is not an option of '" + detail::actionName(action) + u8"'");
     }
 
     // 4. The action's arguments, per its own rule.
     switch (spec.arguments) {
-    case ActionArguments::Command: {
+    case detail::ActionArguments::Command: {
         if (index >= tokens.size()) {
             return usageError(String(u8"exec needs a command name"));
         }
@@ -735,10 +616,11 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         invocation.arguments = CommandArguments(std::move(arguments));
         break;
     }
-    case ActionArguments::ActionName: {
+    case detail::ActionArguments::ActionName: {
         if (index < tokens.size()) {
             const String& action_name = tokens[index];
-            if (findAction(action_name) == nullptr && findProductAction(action_name, product_actions) == nullptr) {
+            if (detail::findBuiltinAction(action_name) == nullptr
+                && detail::findProductAction(action_name, product_actions) == nullptr) {
                 return usageError(String(u8"'") + action_name
                                   + u8"' is not an action; for a command's help, use 'exec help " + action_name + u8"'");
             }
@@ -747,11 +629,11 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         }
         break;
     }
-    case ActionArguments::None: break;
+    case detail::ActionArguments::None: break;
     }
 
     if (index < tokens.size()) {
-        return usageError(actionName(action) + u8" takes no arguments (got '" + tokens[index] + u8"')");
+        return usageError(detail::actionName(action) + u8" takes no arguments (got '" + tokens[index] + u8"')");
     }
 
     // 5. The combinations no single option row can express.
@@ -856,7 +738,9 @@ String cliHelpText(const String& program, const String& action, std::span<const 
     const std::string name = program.as_std_str();
     std::string       text;
 
-    if (const ActionSpec* spec = action.empty() ? nullptr : findAction(action); spec != nullptr) {
+    if (const detail::BuiltinActionSpec* spec =
+          action.empty() ? nullptr : detail::findBuiltinAction(action);
+        spec != nullptr) {
         text += "Usage: " + name + " ";
         text += spec->usage;
         text += "\n\n";
@@ -882,45 +766,43 @@ String cliHelpText(const String& program, const String& action, std::span<const 
         }
         return String::fromUtf8(text);
     }
-    if (const CliProductAction* product = action.empty() ? nullptr : findProductAction(action, product_actions);
+    if (const CliProductAction* product =
+          action.empty() ? nullptr : detail::findProductAction(action, product_actions);
         product != nullptr) {
         return productActionHelpText(program, *product);
     }
 
     text += "Usage: " + name + " [process options] <action> [action options] [arguments]\n\n";
     text += "Actions:\n";
-    std::vector<std::string> product_usage;
-    product_usage.reserve(product_actions.size());
-    for (const CliProductAction& row : product_actions) {
-        product_usage.push_back(productActionUsageLine(row).as_std_str());
+    struct ActionRow
+    {
+        std::string usage;
+        std::string summary;
+    };
+    std::vector<ActionRow> rows;
+    const std::span<const detail::BuiltinActionSpec> builtins = detail::builtinActions();
+    rows.reserve(builtins.size() + product_actions.size());
+    for (const detail::BuiltinActionSpec& row : builtins) {
+        rows.push_back(ActionRow{ row.usage, row.summary });
+    }
+    for (const CliProductAction& product : product_actions) {
+        const std::vector<std::string> lines = productActionUsageLines(product);
+        rows.push_back(ActionRow{ lines.front(), product.summary.as_std_str() });
+        for (std::size_t line = 1; line < lines.size(); ++line) {
+            rows.push_back(ActionRow{ lines[line], {} });
+        }
     }
     std::size_t width = 0;
-    for (const ActionSpec& row : kActions) {
-        const std::size_t length = std::strlen(row.usage);
-        if (length > width) {
-            width = length;
-        }
+    for (const ActionRow& row : rows) {
+        width = std::max(width, row.usage.size());
     }
-    for (const std::string& usage : product_usage) {
-        const std::size_t length = usage.size();
-        if (length > width) {
-            width = length;
-        }
-    }
-    for (const ActionSpec& row : kActions) {
+    for (const ActionRow& row : rows) {
         text += "  ";
         text += row.usage;
-        text += std::string(width - std::strlen(row.usage) + 3, ' ');
-        text += row.summary;
-        text += "\n";
-    }
-    for (std::size_t row_index = 0; row_index < product_actions.size(); ++row_index) {
-        const CliProductAction& row = product_actions[row_index];
-        const std::string&      usage = product_usage[row_index];
-        text += "  ";
-        text += usage;
-        text += std::string(width - usage.size() + 3, ' ');
-        text += row.summary.as_std_str();
+        if (!row.summary.empty()) {
+            text += std::string(width - row.usage.size() + 3, ' ');
+            text += row.summary;
+        }
         text += "\n";
     }
 
@@ -950,6 +832,8 @@ String cliHelpText(const String& program, const String& action, std::span<const 
     text += "\n'exec' takes --format <name> ('--json' is '--format json'); every token after the command\n";
     text += "is the command's own. A command is a session operation, usually based on the open document.\n";
     text += "A product action listed above is a standalone job with its own arguments and configuration.\n";
+    text += "Log options (--quiet/--verbose/--debug) apply to every executing action, including a product action;\n";
+    text += "the other process options configure the application host and are refused with a product action.\n";
     text += "A query takes '--json' only. '--' right after exec lets a command name itself start with '-'.\n";
     text += "\nWithout an action, an interactive shell starts when stdin is a terminal.\n";
     text += "\nExit codes: 0 success, 1 failed, 2 usage error, 3 not applicable, 130 cancelled, 143 terminated.\n";

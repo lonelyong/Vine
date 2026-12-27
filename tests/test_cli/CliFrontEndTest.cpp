@@ -18,6 +18,8 @@
 #include <vine/appfw/cli/CliFrontEnd.hpp>
 #include <vine/appfw/cli/CliOptions.hpp>
 
+#include "cli/CliSignalSource.hpp"
+
 namespace
 {
 
@@ -323,6 +325,27 @@ TEST(CliFrontEndTest, InvalidActionTableIsASetupFailure)
 }
 
 #if !defined(_WIN32)
+TEST(CliFrontEndTest, SignalSourceCarriesEveryRequestThroughThePipe)
+{
+    vn::appfw::CliSignalSource source;
+    ASSERT_TRUE(source.isInstalled());
+
+    int signal = 0;
+    EXPECT_EQ(source.takePending(signal), 0);
+    EXPECT_EQ(signal, 0);
+
+    // Two requests before the consumer drains them are two records, and the last signal is the one kept.
+    std::raise(SIGINT);
+    std::raise(SIGTERM);
+    EXPECT_EQ(source.takePending(signal), 2);
+    EXPECT_EQ(signal, SIGTERM);
+
+    // A wakeup without a request leaves the pending count at zero.
+    source.wake();
+    EXPECT_EQ(source.takePending(signal), 0);
+    EXPECT_EQ(signal, 0);
+}
+
 TEST(CliFrontEndTest, ProductActionObservesSigint)
 {
     CliProductAction action;
@@ -370,4 +393,32 @@ TEST(CliFrontEndTest, ActionProgressIsReportedOnStderr)
     EXPECT_TRUE(outcome.out.empty());
     EXPECT_FALSE(outcome.err.empty()) << "the framework reports pre-host action progress on stderr";
     EXPECT_NE(outcome.err.find("Progress"), std::string::npos);
+
+    // The process-wide log option reaches a pre-host action and mutes its progress lines.
+    const RunOutcome quiet = runFrontEnd({ "--quiet", "progressive" }, actions);
+    EXPECT_EQ(quiet.code, 0) << quiet.err;
+    EXPECT_TRUE(quiet.out.empty());
+    EXPECT_TRUE(quiet.err.empty()) << "--quiet mutes the framework's pre-host progress lines";
+}
+
+TEST(CliFrontEndTest, ProductActionAcceptsProcessLogOptionBeforeItsName)
+{
+    int prepare_calls = 0;
+    CliProcessHooks hooks;
+    hooks.prepare = [&prepare_calls](const AppConfig&, const vn::appfw::CliInvocation&) { ++prepare_calls; };
+
+    bool ran = false;
+    CliProductAction action;
+    action.name    = u8"logged";
+    action.summary = u8"Run with a log option";
+    action.run     = [&ran](const CliActionContext&, const CommandArguments&) {
+        ran = true;
+        return CliActionResult(CommandStatus::Success);
+    };
+    const CliProductAction actions[]{ action };
+
+    const RunOutcome outcome = runFrontEnd({ "--verbose", "logged" }, actions, hooks);
+    EXPECT_EQ(outcome.code, 0) << outcome.err;
+    EXPECT_TRUE(ran);
+    EXPECT_EQ(prepare_calls, 1);
 }

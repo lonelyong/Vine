@@ -1,5 +1,6 @@
 #include "CliSignalSource.hpp"
 
+#include <cerrno>
 #include <csignal>
 
 #if defined(_WIN32)
@@ -61,31 +62,32 @@ int s_signal_pipe_write = -1;
 /// Write side currently owned by the active source; -1 when no source is installed.
 volatile std::sig_atomic_t s_active_pipe_write = -1;
 
-/// Requests that arrived since the last wakeup, and the last one's signal number.
-volatile std::sig_atomic_t s_pending_requests = 0;
-volatile std::sig_atomic_t s_last_signal      = 0;
+/// Record bytes written into the self-pipe: one record per delivered signal, plus a zero byte for wake().
+constexpr char kSignalRecordWake     = 0;
+constexpr char kSignalRecordInt      = 1;
+constexpr char kSignalRecordTerminate = 2;
 
 /**
- * @brief SIGINT / SIGTERM handler: one async-signal-safe write, no allocation and no locks.
+ * @brief SIGINT / SIGTERM handler: one async-signal-safe record write, no allocation and no locks.
+ *
+ * @details
+ * - The signal number travels in the record byte itself; the consumer counts records, so no shared counter crosses
+ *   the handler/consumer thread boundary and a request arriving during a drain cannot be lost.
+ * - `errno` is saved and restored: a non-blocking write may fail with `EAGAIN` when the pipe is full, and a signal
+ *   handler must not change the interrupted thread's error state.
  *
  * @param signal_number The delivered signal.
  */
 extern "C" void cliSignalHandler(int signal_number)
 {
-    s_last_signal = signal_number;
-    // Saturating: a storm of requests needs no more than the replay bound below, and the counter must stay exact
-    // enough for "there was more than one".
-    if (s_pending_requests < kMaxReplayedRequests) {
-        s_pending_requests = s_pending_requests + 1;
+    const int saved_errno = errno;
+    const int fd          = static_cast<int>(s_active_pipe_write);
+    if (fd >= 0) {
+        const char record = signal_number == SIGTERM ? kSignalRecordTerminate : kSignalRecordInt;
+        // A full pipe already has a wakeup pending; the consumer drains every record that was written.
+        static_cast<void>(::write(fd, &record, 1));
     }
-    const int fd = static_cast<int>(s_active_pipe_write);
-    if (fd < 0) {
-        return;
-    }
-
-    const char wakeup = 1;
-    // A full pipe means a wakeup is already pending, which is all the consumer thread needs.
-    static_cast<void>(::write(fd, &wakeup, 1));
+    errno = saved_errno;
 }
 
 /**
@@ -118,14 +120,40 @@ bool ensureSignalPipe()
 }
 
 /**
- * @brief Reads everything the pipe holds; returns after the first would-block.
+ * @brief Reads every record the pipe holds, counts signal records and keeps the last signal number.
+ *
+ * @param signal_number Receives the last signal number seen, or 0 when no signal record was drained.
+ * @return Number of signal records drained (zero-byte wake records are ignored).
  */
-void drainSignalPipe()
+int consumeSignalRecords(int& signal_number) noexcept
 {
-    char buffer[64];
-    while (::read(s_signal_pipe_read, buffer, sizeof buffer) > 0) {
-        static_cast<void>(buffer);
+    signal_number = 0;
+    if (s_signal_pipe_read < 0) {
+        return 0;
     }
+
+    int         pending = 0;
+    char        buffer[64];
+    while (true) {
+        const ssize_t got = ::read(s_signal_pipe_read, buffer, sizeof buffer);
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got <= 0) {
+            break;
+        }
+        for (ssize_t index = 0; index < got; ++index) {
+            if (buffer[index] == kSignalRecordInt) {
+                ++pending;
+                signal_number = SIGINT;
+            }
+            else if (buffer[index] == kSignalRecordTerminate) {
+                ++pending;
+                signal_number = SIGTERM;
+            }
+        }
+    }
+    return pending;
 }
 
 #endif
@@ -163,10 +191,9 @@ struct CliSignalSource::Impl
         if (!ensureSignalPipe()) {
             return;
         }
-        // A byte left by a previous source would look like a fresh signal: drop it before this source owns the pipe.
-        drainSignalPipe();
-        s_pending_requests  = 0;
-        s_last_signal       = 0;
+        // A record left by a previous source would look like a fresh signal: drop it before this source owns the pipe.
+        int stale_signal = 0;
+        static_cast<void>(consumeSignalRecords(stale_signal));
         s_active_pipe_write = s_signal_pipe_write;
         previous_int        = std::signal(SIGINT, &cliSignalHandler);
         previous_term       = std::signal(SIGTERM, &cliSignalHandler);
@@ -241,11 +268,8 @@ int CliSignalSource::takePending(int& signal_number) noexcept
     signal_number     = static_cast<int>(::InterlockedCompareExchange(&s_last_signal, 0, 0));
     return pending < 0 ? 0 : (pending > kMaxReplayedRequests ? kMaxReplayedRequests : pending);
 #else
-    drainSignalPipe();
-    const int pending = static_cast<int>(s_pending_requests);
-    s_pending_requests = 0;
-    signal_number      = static_cast<int>(s_last_signal);
-    return pending < 0 ? 0 : (pending > kMaxReplayedRequests ? kMaxReplayedRequests : pending);
+    const int pending = consumeSignalRecords(signal_number);
+    return pending > kMaxReplayedRequests ? kMaxReplayedRequests : pending;
 #endif
 }
 
@@ -257,7 +281,7 @@ void CliSignalSource::wake() noexcept
 #if defined(_WIN32)
     ::SetEvent(s_ctrl_event);
 #else
-    const char wakeup = 0;
+    const char wakeup = kSignalRecordWake;
     static_cast<void>(::write(s_signal_pipe_write, &wakeup, 1));
 #endif
 }

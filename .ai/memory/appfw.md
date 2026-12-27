@@ -188,12 +188,17 @@
   product's declared table lives in `src/apps/<id>/cli/CliActions.cpp` (Brep/Mesh `convert` declares positional
   input/output, format/encoding choices and Mesh's simplify range/normals, outputs `output`/`format`; handlers check
   `context.isCancelled()` after kit calls). `help`/`help <action>` cover built-in and declared product actions.
-- Parser/help/version/action/runner SDK: `sdk/vine/appfw/cli/CliAction.hpp` (`CliProductAction`, `CliActionContext`,
-  `CliActionResult`, `CliProductActionRunner`, `cliActionTableProblem`), `CliFrontEnd.hpp` (`CliProcessHooks`,
-  `runCliFrontEnd`), `CliOptions.hpp` (`CliInvocation` with canonical `product_arguments` / `action_help`, `CliParseResult`
-  with `usage`, `parseCliInvocation`, `cliHelpText`), `CliApplication.hpp` / `CliAppBuilder.hpp`. Implementation:
-  `src/cli/CliOptions.cpp` (private `ProcessOptionSpec` table drives parser + help; nonrepeatable options refuse a second
-  spelling, `--skip-plugin`/flags repeatable; `--on-quit wait` and `--on-quit=wait` both work), `CliFrontEnd.cpp`,
+- Parser/help/version/action/runner SDK: `sdk/vine/appfw/cli/CliAction.hpp` (`CliAction`, `CliProductAction`,
+  `CliActionContext`, `CliActionResult`, `CliProductActionRunner`, `cliActionTableProblem`), `CliFrontEnd.hpp`
+  (`CliProcessHooks`, `runCliFrontEnd`), `CliOptions.hpp` (`CliExitCode`, `CliInvocation` with canonical
+  `product_arguments` / `action_help`, `CliParseResult` with `usage`, `parseCliInvocation`, `cliHelpText`),
+  `CliApplication.hpp` / `CliAppBuilder.hpp`. Implementation:
+  `src/cli/CliActionTable.{hpp,cpp}` (built-in action table, lookup, `cliActionTableProblem`), `CliOptions.cpp`
+  (private `ProcessOptionSpec` table drives parser + help; each row has a scope: `--quiet`/`--verbose`/`--debug` are
+  `AnyAction` and also apply to standalone product actions, the other rows are `HostAction` and are refused with a
+  product action naming host+option; nonrepeatable value options refuse a second spelling, `--skip-plugin`/flags
+  repeatable; `--on-quit wait` and `--on-quit=wait` both work; `exec --format` refuses a second `--format`),
+  `CliFrontEnd.cpp`,
   `CliProcess.{hpp,cpp}`, `TerminalColumns.{hpp,cpp}`, `CliResult.{hpp,cpp}`, `CliListing.hpp` (`CliListingText.cpp` /
   `CliListingJson.cpp`), `CliSignalSource.{hpp,cpp}`, `CliActionStopWatcher.{hpp,cpp}`, `CliStopWatcher.{hpp,cpp}`,
   `CliReplCommand.cpp`. `parseCliInvocation` returns `CliParseResult::error` bare for action arg errors plus
@@ -212,9 +217,10 @@
   answers in prose answers a format run with its status only; refused for the REPL and the `help` action.
 - Log levels: `appfw::runCliFrontEnd()` installs the console sink/level before a product action or
   `createCliApplication()` (`Application::initialize()` logs the language decision); the one-shot default is `Warn`,
-  `--verbose` = `Info`, `--debug` = `Debug`, `--quiet` = `Error`. Product actions accept no process option and use the
-  default; pre-boot answers/parse errors/table failures install no logging or crash hook. `CliProcessHooks::prepare`
-  supplies product crash identity only and must not read config/create data dir/Application.
+  `--verbose` = `Info`, `--debug` = `Debug`, `--quiet` = `Error`. Product actions accept these run-wide log options
+  before the action (and `--quiet` mutes the pre-host progress reporter) but no host-scoped process option; pre-boot
+  answers/parse errors/table failures install no logging or crash hook. `CliProcessHooks::prepare` supplies product
+  crash identity only and must not read config/create data dir/Application.
 - Help is generated: `commandHelpText()` = usage + description + `arguments:` / `options:` / `outputs:`. `help <command>`
   lives on the NAME entry (`executeNamedCommand`) and answers the same text as `<command> --help` / `-h`, without
   instantiating. An unknown name is `InvalidArguments` (exit 2), not `Failed`.
@@ -230,6 +236,8 @@
   Vocabulary: `--format` selects an output FORMAT (a document kind, `json`); the SDK object that writes it is a
   **serializer** (`ICommandOutputSerializer::serialize()`); the human text is the **renderer** (`commandResultText`).
   No `formatter` spelling exists - json/xml are documents, not layouts.
+- REPL output: the REPL renders each line itself and `CliApplication::started()` uses its overall result only for the
+  exit code (no second print after the REPL returns); quit/EOF notices go through `detail::cliWriteStderr`. `ConsoleUserIO` result/prompt/progress writes also go through `detail::cliWriteStdout` / `cliWriteStderr`, so all CLI streams share one serializer.
 - **The medium states the width** (2.25): `commandResultText(result, declared, columns)` and
   `cliPluginListText(..., columns)`; `detail::terminalColumns()` (`TIOCGWINSZ` / `GetConsoleScreenBufferInfo` on stdout
   then stderr, then `COLUMNS`, then 80) is shared by `ConsoleUserIO::terminalColumns()` and the pre-host runner; the GUI
@@ -250,7 +258,7 @@
   tree) plus the `vntest_cli_*` / `meshstudio_cli_*` / `brepstudio_cli_*` CTest smokes.
 - Trap: a command dispatched from `startup()` is refused by the serialization gate (exit 2 if the host maps it to
   usage, no output); serve from `started()`. See `appfw-startup-phases.md` §6.4 / `appfw-app-hosts.md` §6.21.
-- Signals (F8 / `appfw-cli.md` 2.7): `CliSignalSource` (private `src/cli`) installs the one POSIX self-pipe handler / Windows console-control handler and owns the wait primitive; the host `CliStopWatcher` uses `QSocketNotifier` / `QWinEventNotifier` on the application thread to cancelAll/cancelPendingInput/exit 130; the pre-host `CliActionStopWatcher` runs a watcher thread over the same source and requests stop on the action's shared `std::stop_source`. A pre-host action gets `CliActionContext{program, stop_token, OperationProgress(&host)}` with `ProgressHost` foreground and `ConsoleProgressReporter` writing stderr; first signal requests cooperative stop, second exits immediately 130/143; watcher joins/restores dispositions before the runner renders result/exit. `CliFrontEndTest.ProductActionObservesSigint` and `ActionProgressIsReportedOnStderr` cover it; `vntest_cli_sigint` covers the host path.
+- Signals (F8 / `appfw-cli.md` 2.7): `CliSignalSource` (private `src/cli`) installs the one POSIX self-pipe handler / Windows console-control handler and owns the wait primitive; on POSIX each delivered signal writes one signal-record byte to the process-wide non-blocking pipe and `takePending()` drains/counts records (no shared counter, errno saved/restored around the handler's write); Windows records atomically with a manual-reset event. The host `CliStopWatcher` uses `QSocketNotifier` / `QWinEventNotifier` on the application thread to cancelAll/cancelPendingInput/exit 130; the pre-host `CliActionStopWatcher` runs a watcher thread over the same source (blocking poll/wait until `wake()`) and requests stop on the action's shared `std::stop_source`. A pre-host action gets `CliActionContext{program, stop_token, OperationProgress(&host)}` with `ProgressHost` foreground and `ConsoleProgressReporter` writing stderr (unless `--quiet`); first signal requests cooperative stop, second exits immediately 130/143; watcher joins/restores dispositions before the runner renders result/exit. `CliFrontEndTest.ProductActionObservesSigint`, `ActionProgressIsReportedOnStderr` and `SignalSourceCarriesEveryRequestThroughThePipe` cover it; `vntest_cli_sigint` covers the host path.
 - Quit policy (F7, implemented 2026-12-06): the host watcher `CliStopWatcher` delivers both signals per request and the
   answer is `QuitPolicy` - `CancelWork` (default: cancel + 130/143) or `WaitForWork` (let the work finish, exit with its
   own code; a second request escalates). CLI: `--on-quit cancel|wait` or `--on-quit=cancel|wait`, product default

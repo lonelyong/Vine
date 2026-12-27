@@ -21,33 +21,6 @@ struct AppConfig;
 struct AppInfo;
 
 /**
- * @brief What one command line asks the process to do: the action.
- *
- * @details
- * - The built-in process actions are a closed framework vocabulary: `exec`, `list-commands`, `list-plugins`, `repl`,
- *   `version`, `help`. A process runs exactly one action, so the value is a discriminant rather than a flag, and every
- *   "which door" rule reads one field.
- * - A console front end may explicitly contribute `CliProductAction`s. A product action is a complete standalone job
- *   (`convert <input> <output> [options]`): it owns its inputs, outputs and configuration and runs without a document
- *   or a GUI host. It is not a `CommandManager` command: commands are session operations, generally based on the open
- *   document, and are reached through `exec` or the REPL.
- * - A hyphenated action names a PROCESS operation. An underscored command name (`list_commands`) is a session
- *   operation: it runs through `Exec` and is owned by the command registry, which never contributes an action.
- * - `Version` and `Help` answer before an `Application` exists, which is why the action vocabulary cannot be the
- *   command registry: the registry is filled by plugins that have not loaded yet.
- */
-enum class CliAction : std::uint8_t
-{
-    Exec,          ///< `exec <command> [tokens...]`: run one registered session command.
-    ListCommands,  ///< `list-commands`: every registered command with its requirements and declared availability.
-    ListPlugins,   ///< `list-plugins`: every discovered plugin with its resolved state, domain and scope.
-    Repl,          ///< `repl`: read command lines until `quit`, `exit` or end of input.
-    Version,       ///< `version`: the product/framework/ABI line; no application is constructed.
-    Help,          ///< `help [action]`: the grammar or one action's usage; no application is constructed.
-    ProductAction, ///< A product-supplied `CliProductAction`: a complete standalone job, not a session command.
-};
-
-/**
  * @brief The process exit-code contract of the CLI.
  *
  * @details

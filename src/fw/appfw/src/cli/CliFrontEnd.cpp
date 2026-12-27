@@ -24,6 +24,7 @@
 
 #include "../CommandGrammar.hpp"
 #include "CliActionStopWatcher.hpp"
+#include "CliActionTable.hpp"
 #include "CliProcess.hpp"
 #include "CliResult.hpp"
 #include "TerminalColumns.hpp"
@@ -32,19 +33,6 @@ VN_APPFW_NS_BEGIN
 
 namespace
 {
-
-/**
- * @brief Finds a declared product action by its exact name in the validated table.
- */
-const CliProductAction* findProductAction(const String& name, std::span<const CliProductAction> actions)
-{
-    for (const CliProductAction& action : actions) {
-        if (action.name == name) {
-            return &action;
-        }
-    }
-    return nullptr;
-}
 
 /**
  * @brief Installs the console log policy of a CLI run before product services or the host log anything.
@@ -105,8 +93,12 @@ int runProductAction(const String&                      program,
     ProgressHost host(stop_source, action.summary);
     host.setForeground(true);
 
+    // `--quiet` mutes the console progress surface the same way it does in the host's ConsoleUserIO: the host still
+    // observes progress and cancellation, the process just prints no progress lines.
     ConsoleProgressReporter reporter([](const String& line) { detail::cliWriteStderr(line); });
-    reporter.start();
+    if (!invocation.quiet) {
+        reporter.start();
+    }
 
     CliActionContext context;
     context.program    = program;
@@ -197,7 +189,7 @@ int runCliFrontEnd(const AppConfig&                     config,
 
     const CliProductAction* product = nullptr;
     if (invocation.action == CliAction::ProductAction) {
-        product = findProductAction(invocation.product_action, product_actions);
+        product = detail::findProductAction(invocation.product_action, product_actions);
         if (product == nullptr || !product->run) {
             detail::cliWriteStderr(program + u8": invalid action table: product action '"
                                    + invocation.product_action + u8"' is not available");

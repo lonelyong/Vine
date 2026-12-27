@@ -17,6 +17,7 @@
 
 #include <vine/logging/Log.hpp>
 
+#include "cli/CliProcess.hpp"
 #include "cli/TerminalColumns.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -233,9 +234,9 @@ void ConsoleUserIO::writeLine(const String& str)
         return;
     }
 
-    // The stream is shared: a command writes from whatever thread it resumed on.
-    std::lock_guard lock(output_mutex_);
-    std::cout << str.as_std_str() << std::endl;
+    // The stream is shared with the framework CLI result/usage writers: both go through the one process-stream
+    // serializer so a result line and a progress/prompt line can never interleave inside one write.
+    detail::cliWriteStdout(str);
 }
 
 void ConsoleUserIO::writeProgressLine(const String& str)
@@ -245,9 +246,12 @@ void ConsoleUserIO::writeProgressLine(const String& str)
     }
 
     // A progress line is a diagnostic, not the command's result: the CLI keeps it on stderr so stdout stays parseable.
-    std::lock_guard lock(output_mutex_);
-    std::ostream&     stream = progress_to_stderr_.load(std::memory_order_relaxed) ? std::cerr : std::cout;
-    stream << str.as_std_str() << std::endl;
+    if (progress_to_stderr_.load(std::memory_order_relaxed)) {
+        detail::cliWriteStderr(str);
+    }
+    else {
+        detail::cliWriteStdout(str);
+    }
 }
 
 void ConsoleUserIO::setNonInteractive(bool non_interactive)

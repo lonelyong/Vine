@@ -1,7 +1,6 @@
 #include "CliReplCommand.hpp"
 
 #include <cstddef>
-#include <iostream>
 #include <optional>
 #include <string>
 #include <vector>
@@ -14,6 +13,7 @@
 #include <vine/appfw/cli/CliApplication.hpp>
 
 #include "../ConsoleUserIO.hpp"
+#include "CliProcess.hpp"
 #include "CliResult.hpp"
 
 VN_APPFW_NS_BEGIN
@@ -63,7 +63,7 @@ void reportDiscardedDocuments(const DocumentManager* documents)
     }
     const String refusal = cliReplQuitRefusal(*documents);
     if (!refusal.empty()) {
-        std::cerr << refusal.as_std_str() << ". The unsaved changes are discarded." << std::endl;
+        detail::cliWriteStderr(refusal + String(u8". The unsaved changes are discarded."));
     }
 }
 
@@ -133,7 +133,7 @@ vn::async::Task<CommandResult> CliReplCommand::execute(CommandExecutionContext* 
             if (refusal.empty()) {
                 co_return CommandResult(CommandStatus::Success);
             }
-            std::cerr << refusal.as_std_str() << ". Save them first, or type quit! to discard." << std::endl;
+            detail::cliWriteStderr(refusal + String(u8". Save them first, or type quit! to discard."));
             continue;
         }
         if (trimmed == u8"quit!" || trimmed == u8"exit!") {

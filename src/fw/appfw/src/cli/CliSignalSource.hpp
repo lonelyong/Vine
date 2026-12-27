@@ -11,9 +11,10 @@ VN_APPFW_NS_BEGIN
  * @brief Process-level SIGINT/SIGTERM source shared by the host and pre-host CLI watchers.
  *
  * @details
- * - Installs the platform signal handlers once for its lifetime: on POSIX a handler writes one byte to a process-wide
- *   self-pipe; on Windows a console control handler records the request and sets a manual-reset event. The handler
- *   itself performs only async-signal-safe work.
+ * - Installs the platform signal handlers once for its lifetime: on POSIX a handler writes one signal-record byte per
+ *   delivered signal to a process-wide self-pipe and the consumer counts the drained records; on Windows a console
+ *   control handler records the request atomically and sets a manual-reset event. The handler itself performs only
+ *   async-signal-safe work, and no shared counter crosses a handler/consumer thread boundary.
  * - A consumer (the host's Qt notifier or the action watcher's thread) waits on the source's platform wait handle and
  *   calls takePending() to drain the wakeup and collect the coalesced requests. This class owns no event loop, so the
  *   same source serves both a Qt-driven host and a pre-host synchronous action.

@@ -173,11 +173,32 @@ TEST(CliOptionsTest, ACommandNameIsNotAnAction)
     EXPECT_NE(text(undeclared.error).find("unknown action 'convert'"), std::string::npos);
 }
 
-TEST(CliOptionsTest, AProductActionTakesNoProcessOption)
+TEST(CliOptionsTest, AProductActionTakesNoHostProcessOption)
 {
     const CliParseResult outcome = parseWithProduct({ "--no-config", "convert", "in.step", "out.stl" });
     EXPECT_FALSE(outcome.ok);
-    EXPECT_NE(text(outcome.error).find("convert takes no process option"), std::string::npos);
+    EXPECT_NE(text(outcome.error).find("convert takes no process option for the host"), std::string::npos);
+    EXPECT_NE(text(outcome.error).find("'--no-config'"), std::string::npos);
+}
+
+TEST(CliOptionsTest, AProductActionAcceptsProcessLogOptions)
+{
+    // Logging describes the process itself, so it precedes and applies to a pre-host product action too.
+    const CliParseResult quiet = parseWithProduct({ "--quiet", "convert", "in.step", "out.stl" });
+    ASSERT_TRUE(quiet.ok) << text(quiet.error);
+    EXPECT_TRUE(quiet.invocation.quiet);
+
+    const CliParseResult verbose = parseWithProduct({ "--verbose", "convert", "in.step", "out.stl" });
+    ASSERT_TRUE(verbose.ok) << text(verbose.error);
+    EXPECT_TRUE(verbose.invocation.verbose);
+
+    const CliParseResult debug = parseWithProduct({ "--debug", "convert", "in.step", "out.stl" });
+    ASSERT_TRUE(debug.ok) << text(debug.error);
+    EXPECT_TRUE(debug.invocation.debug);
+
+    // A log option after the action belongs to the product action's own declaration and is refused there.
+    const CliParseResult late = parseWithProduct({ "convert", "in.step", "out.stl", "--verbose" });
+    EXPECT_FALSE(late.ok);
 }
 
 TEST(CliOptionsTest, AProcessSeparatorReachesAProductAction)
@@ -387,6 +408,9 @@ TEST(CliOptionsTest, HelpTextIsGeneratedFromTheActionTable)
     EXPECT_NE(help.find("list-commands"), std::string::npos);
     EXPECT_NE(help.find("list-plugins"), std::string::npos);
     EXPECT_NE(help.find("--quiet"), std::string::npos);
+    EXPECT_NE(help.find("Log options (--quiet/--verbose/--debug) apply to every executing action"),
+              std::string::npos)
+        << "the option-scope rule is stated in the help, not only in a refusal";
     EXPECT_NE(help.find("143"), std::string::npos) << "a script reads every exit code here";
 
     const std::string product_help = text(vn::appfw::cliHelpText(String(u8"vntest-cli"), {}, product_actions));
@@ -428,6 +452,16 @@ TEST(CliOptionsTest, ExecNamesTheDocumentItsCommandResultAsksFor)
     EXPECT_EQ(attached.invocation.format, String(u8"xml"));
 
     EXPECT_FALSE(parse({ "exec", "--format", "", "list_plugins" }).ok) << "an empty name is not a format";
+}
+
+TEST(CliOptionsTest, ExecRefusesASecondFormat)
+{
+    const CliParseResult duplicate = parse({ "exec", "--format", "json", "--format", "yaml", "list_plugins" });
+    EXPECT_FALSE(duplicate.ok);
+    EXPECT_NE(text(duplicate.error).find("'--format' was given twice"), std::string::npos);
+
+    const CliParseResult same = parse({ "exec", "--format", "json", "--format=json", "list_plugins" });
+    EXPECT_FALSE(same.ok) << "--format is a non-repeatable value option like the process options";
 }
 
 TEST(CliOptionsTest, ExecJsonIsTheAliasOfTheJsonFormat)

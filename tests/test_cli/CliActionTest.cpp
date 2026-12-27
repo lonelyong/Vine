@@ -274,6 +274,22 @@ TEST(CliActionTest, DeclaredActionHelpNamesItsArgumentsAndOutputs)
     EXPECT_NE(block.find("format: text"), std::string::npos);
 }
 
+TEST(CliActionTest, ActionListShowsEveryParameterSet)
+{
+    CliProductAction action = changeAction();
+    CommandParameterSet alternate;
+    alternate.name        = u8"brief";
+    alternate.description = u8"Brief spelling";
+    alternate.parameters  = action.parameters[0].parameters;
+    action.parameters.push_back(alternate);
+
+    const std::vector<CliProductAction> table{ action };
+    const std::string list = text(vn::appfw::cliHelpText(String(u8"prog"), {}, table));
+    EXPECT_NE(list.find("change <input:"), std::string::npos);
+    EXPECT_NE(list.find("change brief <input:"), std::string::npos)
+        << "the action list must show every declared spelling, not only the first usage line";
+}
+
 TEST(CliActionTest, EmptyParameterActionTakesNoArgumentsButStillHelps)
 {
     CliProductAction action;
