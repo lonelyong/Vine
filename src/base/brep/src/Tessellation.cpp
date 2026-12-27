@@ -1403,13 +1403,14 @@ vn::rptr<const AssemblyBodyRecord> AssemblyTopology::bodyForNodeEntry(std::uint3
     if (node >= nodes_.size() || !nodes_[node].part.isValid()) {
         return nullptr;
     }
-    const PartId part = nodes_[node].part;
-    for (const AssemblyBodyRecord& body : bodies_) {
-        if (body.part != part) {
-            continue;
-        }
-        if (std::find(body.entries.begin(), body.entries.end(), entry) != body.entries.end()) {
-            return &body;
+    const PartId part  = nodes_[node].part;
+    const auto   first = std::lower_bound(bodies_.begin(), bodies_.end(), part,
+                                          [](const AssemblyBodyRecord& record, const PartId wanted) {
+                                              return record.part < wanted;
+                                          });
+    for (auto body = first; body != bodies_.end() && body->part == part; ++body) {
+        if (std::find(body->entries.begin(), body->entries.end(), entry) != body->entries.end()) {
+            return &*body;
         }
     }
     return nullptr;
@@ -1457,7 +1458,20 @@ bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
 
     const std::span<const vn::models::Model::Entry> entries = model.meshes();
     std::vector<bool>                               owned_entry(entries.size(), false);
+    // Body records are stored by ascending part/body id. Precompute each part's flattened entry list once so the
+    // per-node check below is a lookup instead of an O(nodes x bodies) scan with a temporary allocation per node.
+    std::vector<std::pair<PartId, std::vector<std::uint32_t>>> entries_by_part;
+    entries_by_part.reserve(bodies_.size());
+    bool   seen_body = false;
+    PartId previous_part;
+    BodyId previous_body;
     for (const AssemblyBodyRecord& body : bodies_) {
+        if (seen_body && (body.part < previous_part || (body.part == previous_part && body.body <= previous_body))) {
+            return false;
+        }
+        seen_body     = true;
+        previous_part = body.part;
+        previous_body = body.body;
         if (!body.part.isValid() || !body.body.isValid() || body.topology_map == nullptr ||
             !body.topology_map->matchesModel(model)) {
             return false;
@@ -1481,6 +1495,11 @@ bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
                 return false;
             }
         }
+        if (entries_by_part.empty() || entries_by_part.back().first != body.part) {
+            entries_by_part.emplace_back(body.part, std::vector<std::uint32_t>{});
+        }
+        entries_by_part.back().second.insert(entries_by_part.back().second.end(), body.entries.begin(),
+                                             body.entries.end());
     }
     if (std::find(owned_entry.begin(), owned_entry.end(), false) != owned_entry.end()) {
         return false;
@@ -1488,17 +1507,6 @@ bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
 
     // Every model node must carry exactly the entries its part's body records own, and no entries for assembly/root
     // nodes. Body records are stored by ascending part/body id, so the concatenation is deterministic.
-    bool seen_body = false;
-    PartId previous_part;
-    BodyId previous_body;
-    for (const AssemblyBodyRecord& body : bodies_) {
-        if (seen_body && (body.part < previous_part || (body.part == previous_part && body.body <= previous_body))) {
-            return false;
-        }
-        seen_body     = true;
-        previous_part = body.part;
-        previous_body = body.body;
-    }
     for (std::size_t node_index = 0u; node_index < nodes_.size(); ++node_index) {
         const AssemblyNodeRecord&      node       = nodes_[node_index];
         const vn::models::Model::Node& model_node = model.nodes()[node_index];
@@ -1508,13 +1516,10 @@ bool AssemblyTopology::matchesModel(const vn::models::Model& model) const
             }
             continue;
         }
-        std::vector<std::uint32_t> expected_entries;
-        for (const AssemblyBodyRecord& body : bodies_) {
-            if (body.part == node.part) {
-                expected_entries.insert(expected_entries.end(), body.entries.begin(), body.entries.end());
-            }
-        }
-        if (expected_entries.empty() || model_node.meshes != expected_entries) {
+        const auto found = std::lower_bound(entries_by_part.begin(), entries_by_part.end(), node.part,
+                                            [](const auto& entry, const PartId wanted) { return entry.first < wanted; });
+        if (found == entries_by_part.end() || found->first != node.part || found->second.empty() ||
+            model_node.meshes != found->second) {
             return false;
         }
     }

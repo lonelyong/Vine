@@ -530,6 +530,9 @@ class BrepRenderView final : public vn::appfw::gui::DocumentView,
 
     bool occurrenceHidden(const vn::brep::OccurrencePath& path) const
     {
+        if (hidden_.empty()) {
+            return false;
+        }
         if (hidden_.contains(vn::brep::OccurrencePath{})) {
             return true;
         }

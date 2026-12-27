@@ -594,6 +594,67 @@ TEST(TopologyMapTest, MatchesSpanRangesAgainstThePairedModel)
     EXPECT_FALSE(vn::brep::TopologyMap({ spanned(1u, 0u, 1u) }, {}).matchesModel(model)) << "a face span cannot address line geometry";
 }
 
+TEST(Tessellation, AssemblyTopologyMatchesEntriesPerPartAndResolvesEachBody)
+{
+    auto triangle = vn::make_shared<vn::models::TriangleMesh>();
+    triangle->setPositions({ { 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } });
+    triangle->setIndices({ 0u, 1u, 2u });
+
+    vn::models::Model model;
+    std::vector<vn::models::Model::Entry> entries(3u);
+    for (vn::models::Model::Entry& entry : entries) {
+        entry.mesh = triangle;
+    }
+    model.setMeshes(std::move(entries));
+    model.setRoot(0u);
+
+    vn::models::Model::Node root;
+    root.children = { 1u, 2u };
+    vn::models::Model::Node first_part;
+    first_part.meshes = { 0u, 1u };
+    vn::models::Model::Node second_part;
+    second_part.meshes = { 2u };
+    model.setNodes({ root, first_part, second_part });
+
+    const auto empty_map = vn::make_shared<vn::brep::TopologyMap>();
+    std::vector<vn::brep::AssemblyBodyRecord> bodies(3u);
+    bodies[0].part = vn::brep::PartId(1u);
+    bodies[0].body = vn::brep::BodyId(1u);
+    bodies[0].topology_map = empty_map;
+    bodies[0].entries = { 0u };
+    bodies[1].part = vn::brep::PartId(1u);
+    bodies[1].body = vn::brep::BodyId(2u);
+    bodies[1].topology_map = empty_map;
+    bodies[1].entries = { 1u };
+    bodies[2].part = vn::brep::PartId(2u);
+    bodies[2].body = vn::brep::BodyId(1u);
+    bodies[2].topology_map = empty_map;
+    bodies[2].entries = { 2u };
+
+    std::vector<vn::brep::AssemblyNodeRecord> nodes(3u);
+    nodes[0].path = vn::brep::OccurrencePath{};
+    nodes[1].path = vn::brep::OccurrencePath{ { vn::brep::OccurrenceId(1u) } };
+    nodes[1].part = vn::brep::PartId(1u);
+    nodes[2].path = vn::brep::OccurrencePath{ { vn::brep::OccurrenceId(2u) } };
+    nodes[2].part = vn::brep::PartId(2u);
+
+    const vn::brep::AssemblyTopology topology(std::move(bodies), std::move(nodes));
+    EXPECT_TRUE(topology.matchesModel(model));
+    EXPECT_EQ(topology.bodyForNodeEntry(1u, 0u), &topology.bodies()[0]);
+    EXPECT_EQ(topology.bodyForNodeEntry(1u, 1u), &topology.bodies()[1]);
+    EXPECT_EQ(topology.bodyForNodeEntry(2u, 2u), &topology.bodies()[2]);
+    EXPECT_EQ(topology.bodyForNodeEntry(1u, 2u), nullptr);
+    EXPECT_EQ(topology.bodyForNodeEntry(2u, 0u), nullptr);
+    EXPECT_EQ(topology.bodyForNodeEntry(0u, 0u), nullptr);
+    EXPECT_EQ(topology.bodyForNodeEntry(3u, 0u), nullptr);
+
+    vn::models::Model wrong = model;
+    std::vector<vn::models::Model::Node> wrong_nodes = wrong.nodes();
+    wrong_nodes[1].meshes = { 1u, 0u };
+    wrong.setNodes(std::move(wrong_nodes));
+    EXPECT_FALSE(topology.matchesModel(wrong)) << "a part node must list its bodies' entries in record order";
+}
+
 TEST(Tessellation, aCurvedFaceKeepsItsChunkAndTopologySpansAcrossRuns)
 {
     if (!hasBackend()) {

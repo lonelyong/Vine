@@ -339,16 +339,19 @@ inline vn::sptr<vn::graphics::Node> BrepScene::nodeForFrame(const std::uint32_t 
  */
 [[nodiscard]] inline bool brepPlacementVisible(const vn::graphics::Geometry* leaf, const vn::graphics::Scene& scene)
 {
-    if (leaf == nullptr || !scene.isVisible() || scene.root() == nullptr) {
+    if (leaf == nullptr || !scene.isVisible()) {
         return false;
     }
-    const vn::graphics::Node* root    = scene.root().get();
+    const vn::sptr<vn::graphics::Node> root = scene.root();
+    if (root == nullptr || root->parent() != nullptr) {
+        return false;
+    }
     const vn::graphics::Node* current = leaf;
     while (current != nullptr) {
         if (!current->isVisible()) {
             return false;
         }
-        if (current == root) {
+        if (current == root.get()) {
             return true;
         }
         current = current->parent();

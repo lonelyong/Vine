@@ -331,6 +331,7 @@ inline void BrepDisplayMap::build(vn::sptr<const vn::brep::Assembly> assembly,
     placement_by_geometry_.reserve(placements_.size());
 
     for (std::uint32_t index = 0u; index < placements_.size(); ++index) {
+        placements_[index].owner = PlacedBody{};
         if (placements_[index].geometry != nullptr) {
             placement_by_geometry_[placements_[index].geometry.get()] = index;
         }

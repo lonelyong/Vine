@@ -922,16 +922,28 @@ inline SelectionChange BrepSelection::selectAllVisibleBodies(
     SelectionChange change = domains_.activate(SelectionDomain::Body, [this](const SelectionDomain other) {
         return clearDomainStorage(other);
     });
-    std::vector<PlacedBody> next;
+    std::vector<const PlacedBody*> visible_owners;
     const std::span<const BrepDisplayPlacement> placements = map.placements();
+    visible_owners.reserve(placements.size());
     for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
         if (!placement_visible(placement)) {
             continue;
         }
         const PlacedBody& owner = placements[placement].owner;
         if (owner.part.isValid() && owner.body.isValid()) {
-            next.push_back(owner);
+            visible_owners.push_back(&owner);
         }
+    }
+    std::sort(visible_owners.begin(), visible_owners.end(), [](const PlacedBody* left, const PlacedBody* right) {
+        return *left < *right;
+    });
+    visible_owners.erase(std::unique(visible_owners.begin(), visible_owners.end(),
+                                     [](const PlacedBody* left, const PlacedBody* right) { return *left == *right; }),
+                         visible_owners.end());
+    std::vector<PlacedBody> next;
+    next.reserve(visible_owners.size());
+    for (const PlacedBody* owner : visible_owners) {
+        next.push_back(*owner);
     }
     if (bodies_.assign(std::move(next))) {
         change.markDomainChanged(SelectionDomain::Body);
@@ -994,24 +1006,18 @@ inline SelectionChange BrepSelection::pruneHidden(
     }
 
     if (!bodies_.empty()) {
-        std::vector<PlacedBody> visible_owners;
-        const std::span<const BrepDisplayPlacement> placements = map.placements();
-        visible_owners.reserve(placements.size());
-        for (std::uint32_t placement = 0u; placement < placements.size(); ++placement) {
-            if (!placement_visible(placement)) {
-                continue;
-            }
-            const PlacedBody& owner = placements[placement].owner;
-            if (owner.part.isValid() && owner.body.isValid()) {
-                visible_owners.push_back(owner);
-            }
-        }
-        std::sort(visible_owners.begin(), visible_owners.end());
-        visible_owners.erase(std::unique(visible_owners.begin(), visible_owners.end()), visible_owners.end());
         std::vector<PlacedBody> kept;
         kept.reserve(bodies_.size());
         for (const PlacedBody& body : bodies_.values()) {
-            if (std::binary_search(visible_owners.begin(), visible_owners.end(), body)) {
+            bool visible = false;
+            for (const ElementKind kind : { ElementKind::Face, ElementKind::Edge }) {
+                map.forEachBodyPlacement(body, kind, [&](const std::uint32_t placement, const BrepDisplayPlacement&) {
+                    if (!visible && placement_visible(placement)) {
+                        visible = true;
+                    }
+                });
+            }
+            if (visible) {
                 kept.push_back(body);
             }
         }
