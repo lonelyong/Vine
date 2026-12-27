@@ -198,6 +198,39 @@ TEST(Tessellation, aSmallCurvedFaceStillFollowsTheAngularDeflection)
       << "a small face must still honour the angular deflection; largest angular step " << largest_gap;
 }
 
+TEST(Tessellation, aSecondRequestRemeshesInsteadOfReusingAnAttachedTriangulation)
+{
+    if (!hasBackend()) {
+        GTEST_SKIP() << "a solid needs the backend to exist";
+    }
+
+    // A STEP file can carry a triangulation of its own, and OpenCASCADE keeps an attached triangulation whose
+    // deflection looks adequate even when a later request asks for a different angle. A fresh request must rebuild
+    // from the faces instead of displaying the earlier or imported mesh with its stale normals.
+    const auto solid = vn::brep::makeBrep(vn::models::Cylinder(10.0f, 20.0f));
+    ASSERT_TRUE(solid);
+
+    vn::brep::TessellationOptions coarse_options;
+    coarse_options.deflection = 1.0;
+    coarse_options.angle      = 1.5;
+    const auto coarse_mesh = tessellateToMesh(*solid, coarse_options);
+    ASSERT_TRUE(coarse_mesh);
+
+    vn::brep::TessellationOptions fine_options = coarse_options;
+    fine_options.angle                         = 0.05;
+    const auto remeshed = tessellateToMesh(*solid, fine_options);
+    ASSERT_TRUE(remeshed);
+
+    const auto fresh_solid = vn::brep::makeBrep(vn::models::Cylinder(10.0f, 20.0f));
+    ASSERT_TRUE(fresh_solid);
+    const auto fresh_mesh = tessellateToMesh(*fresh_solid, fine_options);
+    ASSERT_TRUE(fresh_mesh);
+
+    EXPECT_GT(remeshed->triangleCount(), coarse_mesh->triangleCount());
+    EXPECT_EQ(remeshed->triangleCount(), fresh_mesh->triangleCount());
+    EXPECT_EQ(remeshed->vertexCount(), fresh_mesh->vertexCount());
+}
+
 TEST(Tessellation, aBoxProjectsIntoBoundedFaceChunksAndATopologyMap)
 {
     if (!hasBackend()) {

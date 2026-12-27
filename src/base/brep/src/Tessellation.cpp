@@ -23,6 +23,7 @@
 #if defined(VN_BREP_HAS_OCCT)
 #    include <BRepAdaptor_Curve.hxx>
 #    include <BRepMesh_IncrementalMesh.hxx>
+#    include <BRepTools.hxx>
 #    include <BRep_Tool.hxx>
 #    include <GCPnts_QuasiUniformDeflection.hxx>
 #    include <GeomLib.hxx>
@@ -133,9 +134,10 @@ class OcctProgress final : public Message_ProgressIndicator {
  * @brief Appends one normal per node of @p triangulation, in the solid's own space.
  *
  * @details
- * - Normals stored in the triangulation are used as they are; otherwise the surface normal at the node's UV
- *   coordinate is estimated, and a face without UV nodes falls back to the area-weighted average of its incident
- *   triangles.
+ * - Normals stored in the triangulation are used when present; otherwise the surface normal at the node's UV
+ *   coordinate is estimated, and a face without UV nodes falls back to the average of its incident triangles.
+ * - Each direction is oriented to the winding of the triangles that actually render around it, so a coarse triangle
+ *   or an imported normal block cannot shade opposite to its own face.
  * - A reversed face flips the block it appended, because its triangulation carries the surface's own orientation.
  *
  * @param face          The face the triangulation belongs to.
@@ -150,21 +152,52 @@ void appendFaceNormals(const TopoDS_Face&                     face,
 {
     const std::size_t block_begin = normals.size();
     const int         node_count  = triangulation->NbNodes();
+    const gp_Trsf     transformation = location.Transformation();
+    const bool        mirrored       = transformation.VectorialPart().Determinant() < 0.0;
 
     const auto append_direction = [&](const gp_Dir& direction) {
         gp_Dir placed = direction;
-        placed.Transform(location.Transformation());
+        placed.Transform(transformation);
+        if (mirrored) {
+            placed.Reverse(); // a reflection reverses the surface orientation as well as its vectors
+        }
         normals.emplace_back(static_cast<float>(placed.X()), static_cast<float>(placed.Y()), static_cast<float>(placed.Z()));
+    };
+
+    Poly_Connect connect(triangulation);
+
+    // Average the unit normals of the triangles around one node, so a large triangle does not outweigh a small one.
+    const auto incident_normal = [&](const int node) {
+        gp_XYZ accumulated(0.0, 0.0, 0.0);
+        for (connect.Initialize(node); connect.More(); connect.Next()) {
+            int first  = 0;
+            int second = 0;
+            int third  = 0;
+            triangulation->Triangle(connect.Value()).Get(first, second, third);
+
+            const gp_XYZ edge_a = triangulation->Node(second).Coord() - triangulation->Node(first).Coord();
+            const gp_XYZ edge_b = triangulation->Node(third).Coord() - triangulation->Node(second).Coord();
+            const gp_XYZ cross  = edge_a ^ edge_b;
+
+            const double length = cross.Modulus();
+            if (length > Precision::Confusion()) {
+                accumulated += cross / length;
+            }
+        }
+        return accumulated;
     };
 
     if (triangulation->HasNormals()) {
         for (int node = 1; node <= node_count; ++node) {
-            append_direction(triangulation->Normal(node));
+            gp_Dir       direction = triangulation->Normal(node);
+            const gp_XYZ incident  = incident_normal(node);
+            if (incident.Modulus() > Precision::Confusion() && direction.XYZ().Dot(incident) < 0.0) {
+                direction.Reverse();
+            }
+            append_direction(direction);
         }
     }
     else {
-        Poly_Connect connect(triangulation);
-
         // The face's location is cleared first: BRep_Tool::Surface wants the surface the face lies on, and the
         // placement is applied to the normal through @p location afterwards.
         const Handle(Geom_Surface) surface = BRep_Tool::Surface(TopoDS::Face(face.Located(TopLoc_Location{})));
@@ -174,33 +207,21 @@ void appendFaceNormals(const TopoDS_Face&                     face,
 
             // NormEstim answers 0 (D1), 1 (quasi-singular D2 estimate) or >= 2 (undefined): only the first two carry a
             // usable direction, and a failed status leaves `estimated` untouched.
-            if (!surface.IsNull() && triangulation->HasUVNodes() &&
-                GeomLib::NormEstim(surface, triangulation->UVNode(node), Precision::Confusion(), estimated) <= 1) {
+            const bool has_estimate =
+              !surface.IsNull() && triangulation->HasUVNodes() &&
+              GeomLib::NormEstim(surface, triangulation->UVNode(node), Precision::Confusion(), estimated) <= 1;
+            const gp_XYZ incident = incident_normal(node);
+
+            if (has_estimate) {
+                if (incident.Modulus() > Precision::Confusion() && estimated.XYZ().Dot(incident) < 0.0) {
+                    estimated.Reverse();
+                }
                 append_direction(estimated);
                 continue;
             }
 
-            // No surface estimate: average the unit normals of the triangles around this node, so a large triangle
-            // does not outweigh a small one.
-            gp_XYZ accumulated(0.0, 0.0, 0.0);
-            for (connect.Initialize(node); connect.More(); connect.Next()) {
-                Standard_Integer first  = 0;
-                Standard_Integer second = 0;
-                Standard_Integer third  = 0;
-                triangulation->Triangle(connect.Value()).Get(first, second, third);
-
-                const gp_XYZ edge_a = triangulation->Node(second).Coord() - triangulation->Node(first).Coord();
-                const gp_XYZ edge_b = triangulation->Node(third).Coord() - triangulation->Node(second).Coord();
-                const gp_XYZ cross  = edge_a ^ edge_b;
-
-                const double length = cross.Modulus();
-                if (length > Precision::Confusion()) {
-                    accumulated += cross / length;
-                }
-            }
-
-            if (accumulated.Modulus() > Precision::Confusion()) {
-                estimated.SetCoord(accumulated.X(), accumulated.Y(), accumulated.Z());
+            if (incident.Modulus() > Precision::Confusion()) {
+                estimated.SetCoord(incident.X(), incident.Y(), incident.Z());
                 append_direction(estimated);
             }
             else {
@@ -282,12 +303,18 @@ void appendFaceNormals(const TopoDS_Face&                     face,
  */
 void runMesher(const TopoDS_Shape& solid, const TessellationOptions& options, vn::progress::ProgressScope& stage)
 {
+    // A STEP file may carry a triangulation of its own (for example an AP242 tessellated representation), and
+    // BRepMesh_IncrementalMesh reuses an attached triangulation whose deflection looks adequate even when the
+    // requested angle or normals differ. Drop it so the mesher always rebuilds from the exact geometry and the
+    // requested options; the viewer's normals then come from the true faces rather than the file's cached mesh.
+    BRepTools::Clean(solid, true);
+
     IMeshTools_Parameters parameters;
     parameters.Deflection           = options.deflection;
     parameters.Angle                = options.angle;
     parameters.InParallel           = true;
     parameters.Relative             = false; // the option is an absolute length, not a fraction of the face
-    parameters.InternalVerticesMode = false;
+    parameters.InternalVerticesMode = true;
     parameters.CleanModel           = true;
     // OCCT derives MinSize as 0.1 * Deflection when it is unset. That floor is an edge length in model units, so a
     // small feature compared with the linear deflection stops refining at its four-point minimum and breaks the
