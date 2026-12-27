@@ -224,8 +224,9 @@
   before or after the action (and `--quiet` mutes the pre-host progress reporter) but no host-scoped process option;
   pre-boot answers/parse errors/table failures install no logging or crash hook. `CliProcessHooks::prepare` supplies
   product crash identity only and must not read config/create data dir/Application. Process options are common CLI
-  options accepted before or after the action until `--`; action option values stay intact, and process-option long
-  names are reserved from action parameters.
+  options accepted before or after the action until `--`; action option values stay intact, process-option long names
+  are reserved from action parameters, and combination rules (exclusive log levels, conflicting host options) apply to
+  product actions too. Built-in query `--json` is non-repeatable.
 - Help is generated: `commandHelpText()` = usage + description + `arguments:` / `options:` / `outputs:`. `help <command>`
   lives on the NAME entry (`executeNamedCommand`) and answers the same text as `<command> --help` / `-h`, without
   instantiating. An unknown name is `InvalidArguments` (exit 2), not `Failed`.

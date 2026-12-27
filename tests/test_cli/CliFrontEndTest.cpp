@@ -273,6 +273,12 @@ TEST(CliFrontEndTest, ProductActionPrintsMachineResultDocument)
     EXPECT_EQ(value.value("kind").toString(), QStringLiteral("string"));
     EXPECT_EQ(value.value("value").toString(), QStringLiteral("ok"));
 
+    const RunOutcome late_success = runFrontEnd({ "report", "--result-format", "json" }, actions);
+    ASSERT_EQ(late_success.code, 0) << late_success.err;
+    EXPECT_TRUE(late_success.err.empty());
+    EXPECT_EQ(parseJson(late_success.out).value("status").toString(), QStringLiteral("success"))
+        << "the machine document option keeps its run scope after the action";
+
     const CliProductAction failed =
       emptyAction(u8"fail", CliActionResult(CommandStatus::Failed, String(u8"broken")));
     const CliProductAction failure_actions[]{ failed };
@@ -305,6 +311,14 @@ TEST(CliFrontEndTest, ProductActionMachineRefusalCarriesUsageAndInvalidDocument)
     const QJsonObject parse_root = parseJson(parse_refusal.out);
     EXPECT_EQ(parse_root.value("status").toString(), QStringLiteral("invalid_arguments"));
     EXPECT_TRUE(parse_root.value("message").toString().contains(QStringLiteral("usage: greet <name:text>")));
+
+    const RunOutcome late_parse_refusal = runFrontEnd({ "greet", "--result-format", "json" }, actions);
+    EXPECT_EQ(late_parse_refusal.code, 2);
+    EXPECT_TRUE(late_parse_refusal.err.empty());
+    const QJsonObject late_root = parseJson(late_parse_refusal.out);
+    EXPECT_EQ(late_root.value("status").toString(), QStringLiteral("invalid_arguments"));
+    EXPECT_TRUE(late_root.value("message").toString().contains(QStringLiteral("usage: greet <name:text>")))
+        << "a refusal after a trailing --result-format answers the selected document";
 
     // Any refusal after `--result-format` was parsed keeps the one-document answer, including a process option the
     // standalone action cannot accept and a process-level token error before the action is resolved.

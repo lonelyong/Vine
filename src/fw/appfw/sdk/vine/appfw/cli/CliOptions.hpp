@@ -149,7 +149,8 @@ struct VN_APPFW_API CliInvocation
  * @details
  * - An invalid line carries the diagnostic; a declared-action argument error also carries its generated `usage`, while
  *   other errors get the process-usage hint from the runner. The caller prints the diagnostic and exits 2; when the
- *   line selected `--result-format <name>` before the refusal, the runner writes that one document on stdout instead.
+ *   line selected `--result-format <name>` anywhere before the refusal, the runner writes that one document on stdout
+ *   instead.
  * - `invocation` is PARTIAL when ok is false: every field parsed before the refusal is kept (notably `result_format`),
  *   while fields not yet reached keep their defaults. Only `result_format` is meaningful to a failed parse's renderer;
  *   do not read `product_arguments` or another semantic payload field from a failed parse.

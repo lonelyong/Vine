@@ -107,17 +107,26 @@ std::array<CliProductAction, 1> productActions()
 }
 
 /**
- * @brief Parses tokens with the fake product action table supplied.
+ * @brief Parses tokens against one product action declaration.
  */
-CliParseResult parseWithProduct(std::initializer_list<const char*> tokens)
+CliParseResult parseWithAction(const CliProductAction& action, std::initializer_list<const char*> tokens)
 {
     std::vector<String> values;
     values.reserve(tokens.size());
     for (const char* token : tokens) {
         values.push_back(String::fromUtf8(token));
     }
-    const std::array<CliProductAction, 1> actions = productActions();
+    const std::array<CliProductAction, 1> actions{ action };
     return vn::appfw::parseCliInvocation(std::span<const String>(values), std::span<const CliProductAction>(actions));
+}
+
+/**
+ * @brief Parses tokens with the fake product action table supplied.
+ */
+CliParseResult parseWithProduct(std::initializer_list<const char*> tokens)
+{
+    const std::array<CliProductAction, 1> actions = productActions();
+    return parseWithAction(actions.front(), tokens);
 }
 
 } // namespace
@@ -319,6 +328,17 @@ TEST(CliOptionsTest, LogLevelsAreExclusive)
     EXPECT_FALSE(parse({ "--quiet", "--debug", "repl" }).ok);
     EXPECT_FALSE(parse({ "--verbose", "--debug", "repl" }).ok);
     EXPECT_TRUE(parse({ "--debug", "repl" }).ok);
+
+    // The same combination rules gate a standalone product action, whichever side of its name they appear on.
+    const CliParseResult product_before =
+      parseWithProduct({ "--quiet", "--verbose", "convert", "in.step", "out.stl" });
+    EXPECT_FALSE(product_before.ok);
+    EXPECT_NE(text(product_before.error).find("cannot be combined"), std::string::npos);
+
+    const CliParseResult product_after =
+      parseWithProduct({ "convert", "in.step", "out.stl", "--quiet", "--debug" });
+    EXPECT_FALSE(product_after.ok);
+    EXPECT_NE(text(product_after.error).find("cannot be combined"), std::string::npos);
 }
 
 TEST(CliOptionsTest, PluginsListIsSplitAndTrimmed)
@@ -380,6 +400,21 @@ TEST(CliOptionsTest, AnActionOptionValueIsNotANeededProcessOption)
     EXPECT_FALSE(escaped.ok);
     EXPECT_FALSE(escaped.invocation.quiet);
     EXPECT_NE(text(escaped.error).find("list-plugins takes no arguments"), std::string::npos);
+
+    // A declared short option protects its value the same way.
+    CliProductAction short_format = convertAction();
+    short_format.parameters[0].parameters[2].short_name = u8'f';
+    const CliParseResult short_value =
+      parseWithAction(short_format, { "convert", "in.step", "out.stl", "-f", "--quiet" });
+    EXPECT_FALSE(short_value.ok);
+    EXPECT_NE(text(short_value.error).find("parameter --format expects one of obj, stl"), std::string::npos);
+    EXPECT_FALSE(short_value.invocation.quiet);
+
+    // The terminator also stops process-option scanning for a product action.
+    const CliParseResult product_escaped = parseWithProduct({ "convert", "in.step", "out.stl", "--", "--quiet" });
+    EXPECT_FALSE(product_escaped.ok);
+    EXPECT_FALSE(product_escaped.invocation.quiet);
+    EXPECT_NE(text(product_escaped.error).find("--quiet"), std::string::npos);
 }
 
 TEST(CliOptionsTest, ProcessOptionsAfterTheActionKeepTheirRunScope)
@@ -544,6 +579,10 @@ TEST(CliOptionsTest, AQueryTakesJsonOnly)
     EXPECT_FALSE(parse({ "repl", "--json" }).ok) << "the interactive shell is text, not a document";
     EXPECT_FALSE(parse({ "repl", "x" }).ok) << "the shell takes no argument";
     EXPECT_FALSE(parse({ "help", "--json" }).ok);
+
+    const CliParseResult duplicate = parse({ "version", "--json", "--json" });
+    EXPECT_FALSE(duplicate.ok);
+    EXPECT_NE(text(duplicate.error).find("'--json' was given twice"), std::string::npos);
 }
 
 TEST(CliOptionsTest, AQueryTakesNoArguments)

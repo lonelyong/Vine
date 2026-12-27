@@ -297,7 +297,7 @@ The shared CLI action/invocation/types are specified in `appfw-cli.md` §4 (`Cli
 - **C8** The REPL is a host command registered by the CLI host; it is not a second command type.
 - **C9** `list-plugins --json` emits one JSON document on stdout; logs and progress stay on stderr.
 - **C10** The CLI declares neither `Widgets` nor `Render` in this revision; `AppConfig::product_id` is `vntest`, and the product plugin root is `plugins/vine/vntest`.
-- **C11** A token at the wrong level is a usage error: a process option after the action is not an action option, a pre-boot `version` / `help` takes no process option (`version --json` is its own action option). A removed action spelling (including `exec` and old flag spellings) is refused with the spelling that works, never rewritten; a command name is not an action and runs only in `repl`. A malformed product action table is a setup error (`Failed` 1) checked before pre-boot answers; a declared action's argument error carries generated action usage and exits 2.
+- **C11** A token at the wrong level is a usage error: an action option before its action is refused, while a process option may appear before or after the action until `--`; a pre-boot `version` / `help` takes no process option (`version --json` is its own action option). A removed action spelling (including `exec` and old flag spellings) is refused with the spelling that works, never rewritten; a command name is not an action and runs only in `repl`. A malformed product action table is a setup error (`Failed` 1) checked before pre-boot answers; a declared action's argument error carries generated action usage and exits 2.
 
 ### 5.2 Requirements (R#)
 

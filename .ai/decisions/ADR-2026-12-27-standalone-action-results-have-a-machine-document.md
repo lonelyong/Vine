@@ -75,3 +75,9 @@ The host's one-shot `exec` action was removed, so host actions have no command-r
 action keeps only its own `--json` (`ADR-2026-12-27-cli-has-no-one-shot-exec-action.md`). The shared JSON result
 serializer still backs both the product-action machine document and the framework's result vocabulary. MeshStudio now
 has three product actions (`convert`, `simplify`, `generate-normals`); each gains the same document contract.
+
+## Correction (appended 2026-12-27): option placement
+
+`--result-format <name>` is a process option, so it follows `ADR-2026-12-27-process-options-are-position-independent.md`:
+it is accepted before or after a declared standalone product action until `--`, with the same `ProductAction` scope
+and refusals. The before-action placement in the decision above records the grammar at the time of that decision.

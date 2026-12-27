@@ -249,7 +249,7 @@ TEST(CliActionTest, ActionHelpIsAnOptionAnywhereBeforeTheTerminator)
     EXPECT_NE(help.find("outputs:"), std::string::npos);
     EXPECT_NE(help.find("standalone product action"), std::string::npos);
     EXPECT_NE(help.find("--result-format <name>"), std::string::npos)
-        << "the action help names the machine document option that precedes the action";
+        << "the action help names the machine document option";
 }
 
 TEST(CliActionTest, InvalidActionArgumentsCarryGeneratedUsage)
@@ -316,4 +316,11 @@ TEST(CliActionTest, EmptyParameterActionTakesNoArgumentsButStillHelps)
     const CliParseResult help = parseWith(table, { "noop", "--help" });
     ASSERT_TRUE(help.ok) << text(help.error);
     EXPECT_TRUE(help.invocation.action_help);
+
+    // `--help` after an unknown option's consumed value is data, matching the declared-parameter grammar rather than
+    // a separate empty-set token scan.
+    const CliParseResult hidden_help = parseWith(table, { "noop", "--bogus", "--help" });
+    EXPECT_FALSE(hidden_help.ok);
+    EXPECT_FALSE(hidden_help.invocation.action_help);
+    EXPECT_NE(text(hidden_help.error).find("noop takes no arguments"), std::string::npos);
 }

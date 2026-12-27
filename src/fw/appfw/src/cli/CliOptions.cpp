@@ -220,40 +220,21 @@ constexpr std::size_t kProcessOptionCount = sizeof(kProcessOptions) / sizeof(kPr
 /**
  * @brief Finds the process option a token names, in either `--name` or `--name=value` spelling.
  *
- * @param token         Token to classify.
- * @param attached      Receives the text after `=` for the attached spelling.
- * @param has_attached  Receives whether the token used the attached spelling.
+ * @param token Token to classify.
  * @return The matching row, or nullptr when the token names no process option.
  */
-const ProcessOptionSpec* findProcessOption(const String& token, String& attached, bool& has_attached)
+const ProcessOptionSpec* findProcessOption(const String& token)
 {
-    attached     = {};
-    has_attached = false;
     for (const ProcessOptionSpec& spec : kProcessOptions) {
         const String name = String::fromUtf8(spec.name);
         if (token == name) {
             return &spec;
         }
-        if (spec.takes_value) {
-            const String prefix = name + String(u8"=");
-            if (token.startsWith(prefix)) {
-                attached     = token.substr(prefix.size());
-                has_attached = true;
-                return &spec;
-            }
+        if (spec.takes_value && token.startsWith(name + String(u8"="))) {
+            return &spec;
         }
     }
     return nullptr;
-}
-
-/**
- * @brief Reports whether a token belongs to the process-level option vocabulary.
- */
-bool isProcessOptionToken(const String& token)
-{
-    String attached;
-    bool   has_attached = false;
-    return findProcessOption(token, attached, has_attached) != nullptr;
 }
 
 /**
@@ -284,17 +265,10 @@ bool readingRequestsHelp(const CommandParameterSet& set, std::span<const String>
 bool actionArgumentsRequestHelp(const CliProductAction& action, std::span<const String> tokens)
 {
     if (action.parameters.empty()) {
-        bool options_open = true;
-        for (const String& token : tokens) {
-            if (options_open && token == u8"--") {
-                options_open = false;
-                continue;
-            }
-            if (options_open && (token == u8"--help" || token == u8"-h")) {
-                return true;
-            }
-        }
-        return false;
+        // Read the tokens against ONE empty set through the same word grammar as a declared parameter set; a manual
+        // token scan would disagree with it about an unknown option borrowing the following token as its value.
+        const CommandParameterSet empty;
+        return readingRequestsHelp(empty, tokens);
     }
     if (const std::optional<CommandSetSelection> selection = selectParameterSet(action.parameters, tokens)) {
         return readingRequestsHelp(action.parameters[selection->index], tokens.subspan(selection->consumed));
@@ -361,6 +335,36 @@ String productActionHelpText(const String& program, const CliProductAction& acti
     return text;
 }
 
+/**
+ * @brief Returns the combination rule no single option row can express, or empty when the parsed options fit.
+ *
+ * @details
+ * - The rule is shared by host and product actions, so a product action cannot bypass `--quiet`/`--verbose`/`--debug`
+ *   exclusivity or the host conflict checks just because it returns before the host is constructed.
+ *
+ * @param invocation Parsed options and action.
+ * @return The refusal sentence, or empty when the options are compatible.
+ */
+String processOptionCombinationProblem(const CliInvocation& invocation)
+{
+    if (static_cast<int>(invocation.quiet) + static_cast<int>(invocation.verbose)
+          + static_cast<int>(invocation.debug)
+        > 1) {
+        return String(u8"'--quiet', '--verbose' and '--debug' cannot be combined");
+    }
+    if (invocation.no_plugins && (!invocation.allow_plugins.empty() || !invocation.plugin_dir.empty())) {
+        return String(u8"'--no-plugins' cannot be combined with '--plugins' or '--plugin-dir'");
+    }
+    if (invocation.no_config && (invocation.save_config || !invocation.config_file.empty())) {
+        return String(u8"'--no-config' cannot be combined with '--save-config' or '--config'");
+    }
+    if (invocation.save_config
+        && (invocation.action == CliAction::ListCommands || invocation.action == CliAction::ListPlugins)) {
+        return String(u8"a list query never writes the configuration; drop '--save-config'");
+    }
+    return {};
+}
+
 } // namespace
 
 namespace detail
@@ -421,8 +425,8 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
             product_option = option.name;
         }
 
-        const String option_name = String::fromUtf8(option.name);
-        const std::size_t slot   = static_cast<std::size_t>(option.id);
+        const String      option_name = String::fromUtf8(option.name);
+        const std::size_t slot        = static_cast<std::size_t>(&option - kProcessOptions);
         if (!option.repeatable && option_seen[slot]) {
             return String(u8"'") + option_name + u8"' was given twice";
         }
@@ -494,9 +498,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
             break;
         }
 
-        String                   attached;
-        bool                     has_attached = false;
-        const ProcessOptionSpec* option       = findProcessOption(token, attached, has_attached);
+        const ProcessOptionSpec* option = findProcessOption(token);
         if (option == nullptr) {
             if (const char* replacement = replacementForRemovedSpelling(token); replacement != nullptr) {
                 return fail(String(u8"unknown option '") + token + u8"'; the action is '"
@@ -601,9 +603,7 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
                 }
                 continue;
             }
-            String attached;
-            bool   has_attached = false;
-            if (const ProcessOptionSpec* option = findProcessOption(token, attached, has_attached); option != nullptr) {
+            if (const ProcessOptionSpec* option = findProcessOption(token); option != nullptr) {
                 std::size_t next = scan;
                 if (String problem = consumeProcessOption(*option, token, tokens, scan, next); !problem.empty()) {
                     return fail(std::move(problem));
@@ -651,6 +651,9 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
             }
             invocation.product_arguments = validation.canonical;
         }
+        if (String problem = processOptionCombinationProblem(invocation); !problem.empty()) {
+            return fail(std::move(problem));
+        }
         CliParseResult result;
         result.invocation = std::move(invocation);
         return result;
@@ -669,7 +672,8 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     }
 
     // 5. Built-in action options belong to the action's own table; only `--json` is declared there.
-    index = 0;
+    index          = 0;
+    bool json_seen = false;
     while (index < action_tokens.size()) {
         const String& token = action_tokens[index];
 
@@ -682,19 +686,16 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
         }
 
         if (token == u8"--json") {
-            if (spec.takes_json) {
-                invocation.json = true;
-                ++index;
-                continue;
+            if (!spec.takes_json) {
+                return fail(String(u8"'--json' is not an option of '") + detail::actionName(action) + u8"'");
             }
-            return fail(String(u8"'--json' is not an option of '") + detail::actionName(action) + u8"'");
-        }
-        if (spec.preboot) {
-            if (isProcessOptionToken(token)) {
-                return fail(detail::actionName(action)
-                                  + u8" takes no process option; it answers before the process exists");
+            if (json_seen) {
+                return fail(String(u8"'--json' was given twice"));
             }
-            return fail(String(u8"'") + token + u8"' is not an option of '" + detail::actionName(action) + u8"'");
+            json_seen       = true;
+            invocation.json = true;
+            ++index;
+            continue;
         }
         return fail(String(u8"'") + token + u8"' is not an option of '" + detail::actionName(action) + u8"'");
     }
@@ -722,17 +723,8 @@ CliParseResult parseCliInvocation(std::span<const String> tokens, std::span<cons
     }
 
     // 7. The combinations no single option row can express.
-    if (static_cast<int>(invocation.quiet) + static_cast<int>(invocation.verbose) + static_cast<int>(invocation.debug) > 1) {
-        return fail(String(u8"'--quiet', '--verbose' and '--debug' cannot be combined"));
-    }
-    if (invocation.no_plugins && (!invocation.allow_plugins.empty() || !invocation.plugin_dir.empty())) {
-        return fail(String(u8"'--no-plugins' cannot be combined with '--plugins' or '--plugin-dir'"));
-    }
-    if (invocation.no_config && (invocation.save_config || !invocation.config_file.empty())) {
-        return fail(String(u8"'--no-config' cannot be combined with '--save-config' or '--config'"));
-    }
-    if (invocation.save_config && (action == CliAction::ListCommands || action == CliAction::ListPlugins)) {
-        return fail(String(u8"a list query never writes the configuration; drop '--save-config'"));
+    if (String problem = processOptionCombinationProblem(invocation); !problem.empty()) {
+        return fail(std::move(problem));
     }
 
     CliParseResult result;

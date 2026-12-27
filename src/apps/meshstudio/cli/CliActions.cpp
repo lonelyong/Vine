@@ -8,6 +8,7 @@
 #include <vine/apps/CliMeshFile.hpp>
 #include <vine/appfw/CommandDeclaration.hpp>
 #include <vine/meshio/MeshFormat.hpp>
+#include <vine/progress/ProgressRange.hpp>
 
 namespace meshstudio::cli
 {
@@ -116,13 +117,42 @@ CliActionResult fileJobFailure(const CliActionContext& context, const meshstudio
 }
 
 /**
+ * @brief Runs one mesh file action through the shared resolution, kit-call and result mapping seam.
+ *
+ * @details
+ * - Every MeshStudio file action shares the same declaration mapping, format/encoding check, cancellation result and
+ *   success output shape; only the kit call between resolution and the result differs, so it is passed as the job.
+ * - A caller error returns `InvalidArguments`; the runner appends the generated usage and maps the status to exit
+ *   code 2. A stopped kit job maps to `Cancelled`, and success declares the written path and resolved format.
+ *
+ * @param context   Action execution facts, including progress and stop token.
+ * @param arguments Canonical declared arguments with defaults filled.
+ * @param job       Kit call receiving the file options and the action's progress range.
+ * @return The action result.
+ */
+template <typename Job>
+CliActionResult runMeshFileJob(const CliActionContext& context, const CommandArguments& arguments, Job&& job)
+{
+    const vn::apps::MeshFileValues         values   = vn::apps::meshFileValues(arguments);
+    const meshstudio::kit::MeshFileOptions file     = fileOptions(values);
+    const vn::meshio::MeshFormat           resolved = meshstudio::kit::resolveFormat(file);
+    if (const String problem = vn::apps::meshFileArgumentProblem(resolved, file.text); !problem.empty()) {
+        return CliActionResult(CommandStatus::InvalidArguments, problem);
+    }
+
+    const meshstudio::kit::OperationResult result = job(file, context.progress.range());
+    if (!result.ok) {
+        return fileJobFailure(context, result);
+    }
+    return vn::apps::meshFileSuccess(file.output, resolved);
+}
+
+/**
  * @brief Runs the complete mesh file -> mesh file conversion from canonical declared arguments.
  *
  * @details
- * - The framework has already parsed and validated the declared values; this handler maps them to the kit options,
- *   keeps the kit-dependent format/encoding checks, then calls the kit with the action's progress/cancellation range.
- *   A caller error returns `InvalidArguments`; the runner appends the generated usage and maps the status to exit
- *   code 2.
+ * - `kit::convert()` writes the loaded model as-is in the resolved format and encoding; the shared file-job seam owns
+ *   the format/encoding check, cancellation mapping and success result.
  *
  * @param context   Action execution facts, including progress and stop token.
  * @param arguments Canonical declared arguments with defaults filled.
@@ -130,19 +160,10 @@ CliActionResult fileJobFailure(const CliActionContext& context, const meshstudio
  */
 CliActionResult runConvert(const CliActionContext& context, const CommandArguments& arguments)
 {
-    const vn::apps::MeshFileValues values = vn::apps::meshFileValues(arguments);
-    const meshstudio::kit::MeshFileOptions options = fileOptions(values);
-
-    const vn::meshio::MeshFormat resolved = meshstudio::kit::resolveFormat(options);
-    if (const String problem = vn::apps::meshFileArgumentProblem(resolved, options.text); !problem.empty()) {
-        return CliActionResult(CommandStatus::InvalidArguments, problem);
-    }
-
-    const meshstudio::kit::OperationResult result = meshstudio::kit::convert(options, context.progress.range());
-    if (!result.ok) {
-        return fileJobFailure(context, result);
-    }
-    return vn::apps::meshFileSuccess(options.output, resolved);
+    return runMeshFileJob(context, arguments,
+                          [](const meshstudio::kit::MeshFileOptions& file, vn::progress::ProgressRange progress) {
+                              return meshstudio::kit::convert(file, std::move(progress));
+                          });
 }
 
 /**
@@ -158,22 +179,14 @@ CliActionResult runConvert(const CliActionContext& context, const CommandArgumen
  */
 CliActionResult runSimplify(const CliActionContext& context, const CommandArguments& arguments)
 {
-    const vn::apps::MeshFileValues values = vn::apps::meshFileValues(arguments);
-    const meshstudio::kit::MeshFileOptions file = fileOptions(values);
-
-    const vn::meshio::MeshFormat resolved = meshstudio::kit::resolveFormat(file);
-    if (const String problem = vn::apps::meshFileArgumentProblem(resolved, file.text); !problem.empty()) {
-        return CliActionResult(CommandStatus::InvalidArguments, problem);
-    }
-
     meshstudio::kit::SimplifyOptions simplify;
     simplify.ratio = *arguments.value<double>(u8"ratio");
 
-    const meshstudio::kit::OperationResult result = meshstudio::kit::simplifyFile(file, simplify, context.progress.range());
-    if (!result.ok) {
-        return fileJobFailure(context, result);
-    }
-    return vn::apps::meshFileSuccess(file.output, resolved);
+    return runMeshFileJob(context, arguments,
+                          [&simplify](const meshstudio::kit::MeshFileOptions& file,
+                                      vn::progress::ProgressRange       progress) {
+                              return meshstudio::kit::simplifyFile(file, simplify, std::move(progress));
+                          });
 }
 
 /**
@@ -188,23 +201,14 @@ CliActionResult runSimplify(const CliActionContext& context, const CommandArgume
  */
 CliActionResult runGenerateNormals(const CliActionContext& context, const CommandArguments& arguments)
 {
-    const vn::apps::MeshFileValues values = vn::apps::meshFileValues(arguments);
-    const meshstudio::kit::MeshFileOptions file = fileOptions(values);
-
-    const vn::meshio::MeshFormat resolved = meshstudio::kit::resolveFormat(file);
-    if (const String problem = vn::apps::meshFileArgumentProblem(resolved, file.text); !problem.empty()) {
-        return CliActionResult(CommandStatus::InvalidArguments, problem);
-    }
-
     meshstudio::kit::GenerateNormalsOptions normals;
     normals.smooth = *arguments.value<String>(u8"mode") != u8"flat";
 
-    const meshstudio::kit::OperationResult result =
-      meshstudio::kit::generateNormalsFile(file, normals, context.progress.range());
-    if (!result.ok) {
-        return fileJobFailure(context, result);
-    }
-    return vn::apps::meshFileSuccess(file.output, resolved);
+    return runMeshFileJob(context, arguments,
+                          [&normals](const meshstudio::kit::MeshFileOptions& file,
+                                     vn::progress::ProgressRange       progress) {
+                              return meshstudio::kit::generateNormalsFile(file, normals, std::move(progress));
+                          });
 }
 
 } // namespace
